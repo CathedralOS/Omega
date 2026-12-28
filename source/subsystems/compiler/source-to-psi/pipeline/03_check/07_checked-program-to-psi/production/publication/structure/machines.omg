@@ -105,6 +105,7 @@ machine finish_progress(
                         @mutable workspace.input,
                         program,
                         state,
+                        site.callee,
                         |checked_verdict|::progress_at_global_slot(verdict, site.instruction)
                     ) {
                     true -> record_calls(program, verdict, numbering, workspace, calls, index + 1),

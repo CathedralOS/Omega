@@ -39,6 +39,7 @@ public data CallSite [copy] {
     instruction: u64;
     machine_id: u64;
     ordinal: u64;
+    callee: u64;
 }
 
 public data BlockScratch [linear] {
