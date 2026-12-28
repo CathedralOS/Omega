@@ -315,11 +315,17 @@ public machine present(
         requires source_height > 0 && source_height <= 8192
         requires pixels.length == (source_width as u64) * (source_height as u64)
     {
+        // A hidden window can submit many frames without polling. Drain
+        // temporary AppKit objects per frame, keeping the outer NSEvent
+        // pool and the image retained by the view alive.
+        let pool: u64 = |cocoa|::ObjectiveC::pool_push();
         let snapshot_handle: u64 = |image|::macos_image_snapshot(source_width, source_height, pixels, window_state.space);
-        transition snapshot_handle != 0 {
+        let copied: u32 = match snapshot_handle != 0 {
             true -> image(window_state, source_width, source_height, snapshot_handle),
             false -> 0
-        }
+        };
+        _ = |cocoa|::ObjectiveC::pool_pop(pool);
+        copied
     }
 
     machine image(
