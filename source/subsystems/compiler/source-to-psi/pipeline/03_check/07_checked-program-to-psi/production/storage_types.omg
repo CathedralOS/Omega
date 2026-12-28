@@ -468,6 +468,7 @@ public machine fixed_cast_scalar(
                         is_signed && width == 16u32 -> |typed_table|::TYPE_I16,
                         is_signed && width == 32u32 -> |typed_table|::TYPE_I32,
                         is_signed && width == 64u32 -> |typed_table|::TYPE_I64,
+                        width == 128u32 -> effective,
                         _ -> |typed_table|::TYPE_NONE
                     }
                 },

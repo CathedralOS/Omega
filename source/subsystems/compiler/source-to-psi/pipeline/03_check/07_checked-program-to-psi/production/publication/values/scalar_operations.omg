@@ -6,12 +6,17 @@ use production/publication/values/value_bindings.omg;
 use production/publication/values/numeric_calls.omg;
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use production/storage_types.omg as storage;
+use production/values/field_projection.omg as projection;
 use production/values/integer_evidence.omg as evidence;
 use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_block_wire}/block_wire.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
+use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
@@ -295,7 +300,7 @@ machine emit_exact_cast(
     let outcome: |block_state|::MachineBlockState = match {
         instruction.arg_b != 0 || instruction.selection != 0 || operand == 0 || operand > slot || operand > program.insts.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
-        !|value_bindings|::is_fixed_integer_scalar(source_type) || !|value_bindings|::is_fixed_integer_scalar(target_type) || |storage|::fixed_cast_scalar(typed, instruction.type_id as u32) == |typed_table|::TYPE_NONE ->
+        (!|scalar_body|::fixed_integer(source_type) && !|scalar_body|::same_type(source_type, |scalar_body|::address_type())) || (!|scalar_body|::fixed_integer(target_type) && !|scalar_body|::same_type(target_type, |scalar_body|::address_type())) || |storage|::fixed_cast_scalar(typed, instruction.type_id as u32) == |typed_table|::TYPE_NONE ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
         slot >= verdict.value_rows.length || !|checked_verdict|::exact_arithmetic_proved_at(verdict, slot) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
@@ -961,7 +966,97 @@ machine resolve_float_operation(
     outcome
 }
 
+machine source_case_is_boolean_flag(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    result_type_id: u32,
+    source_case: |lowered_ir|::SourceCase
+) -> bool8 {
+    let field_index: u64 = source_case.first as u64;
+    let outcome: bool8 = match source_case.count == 1u32 && field_index < program.field_count && field_index < program.fields.length {
+        false -> false,
+        true -> {
+            let field: |lowered_ir|::SourceField = |lowered_ir|::fields_at(program, field_index);
+            let applied_type: u32 = |typed_table|::applied_field_type(typed, result_type_id, field.symbol);
+            !field.erased && |scalar_body|::is_boolean(|storage|::scalar_type_for_type_id(typed, applied_type))
+        }
+    };
+    outcome
+}
+
+machine published_case_is_scalar_payload(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    variant: |canonical_publish|::PublishedStructuralCase
+) -> bool8 {
+    let outcome: bool8 = match variant.field_count == 1u64 && variant.first_field < input.structural_field_count && variant.first_field < input.structural_fields.length {
+        false -> false,
+        true -> {
+            let field: |canonical_publish|::PublishedStructuralField = input.structural_fields[variant.first_field];
+            field.relevance == |field_wire|::TAG_RELEVANCE_RELEVANT && (field.field_type in |field_wire|::FieldType::Scalar)
+        }
+    };
+    outcome
+}
+
+machine float_classify_shape_valid(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    input: @|canonical_publish|::CanonicalPublishInput,
+    result_type_id: u32,
+    storage_id: u64
+) -> bool8 {
+    let owner: u64 = |typed_table|::type_data_a(@typed.pool, result_type_id) as u64;
+    let source_ok: bool8 = match owner > 0u64 {
+        false -> false,
+        true ->
+            match |lowered_ir|::record_at(program, owner - 1u64) {
+                |lowered_ir|::SourceRecord::Cases { first, count } -> {
+                    let start: u64 = first as u64;
+                    match count == 5u32 && start <= program.case_count && 5u64 <= program.case_count - start && start <= program.cases.length
+                            && 5u64 <= program.cases.length - start {
+                        false -> false,
+                        true ->
+                            |lowered_ir|::cases_at(program, start).count == 0u32 && source_case_is_boolean_flag(
+                                typed,
+                                program,
+                                result_type_id,
+                                |lowered_ir|::cases_at(program, start + 1u64)
+                            ) && source_case_is_boolean_flag(typed, program, result_type_id, |lowered_ir|::cases_at(program, start + 2u64)) && source_case_is_boolean_flag(
+                                typed,
+                                program,
+                                result_type_id,
+                                |lowered_ir|::cases_at(program, start + 3u64)
+                            ) && source_case_is_boolean_flag(typed, program, result_type_id, |lowered_ir|::cases_at(program, start + 4u64))
+                    }
+                },
+                |lowered_ir|::SourceRecord::Absent -> false,
+                |lowered_ir|::SourceRecord::Fields { .. } -> false,
+                |lowered_ir|::SourceRecord::Opaque -> false
+            }
+    };
+    let outcome: bool8 = match source_ok && storage_id > 0u64 && storage_id <= input.structural_type_count && storage_id <= input.structural_types.length {
+        false -> false,
+        true -> {
+            let spec: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[storage_id - 1u64];
+            let case_start: u64 = spec.first_case;
+            match spec.id == storage_id && spec.shape_tag == |type_wire|::TAG_SUM && spec.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED
+                    && spec.case_count == 5u64 && case_start <= input.structural_case_count && 5u64 <= input.structural_case_count - case_start
+                    && input.structural_cases.length >= 5u64 && case_start <= input.structural_cases.length - 5u64 {
+                false -> false,
+                true ->
+                    input.structural_cases[case_start].field_count == 0u64 && published_case_is_scalar_payload(input, input.structural_cases[case_start + 1u64])
+                        && published_case_is_scalar_payload(input, input.structural_cases[case_start + 2u64]) && published_case_is_scalar_payload(
+                        input,
+                        input.structural_cases[case_start + 3u64]
+                    ) && published_case_is_scalar_payload(input, input.structural_cases[case_start + 4u64])
+            }
+        }
+    };
+    outcome
+}
+
 public machine emit_float_operation_op(
+    resolved_pub: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     instruction: |lowered_ir|::LoweredInst,
@@ -974,6 +1069,8 @@ public machine emit_float_operation_op(
     let unsupported: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
     let is_f32_fma: bool8 = instruction.arg_a == 14u32 && instruction.selection == 0u32;
     let is_f64_fma: bool8 = instruction.arg_a == 15u32 && instruction.selection == 0u32;
+    let is_f32_classify: bool8 = instruction.arg_a == 56u32 && instruction.selection == 0u32;
+    let is_f64_classify: bool8 = instruction.arg_a == 57u32 && instruction.selection == 0u32;
     let arguments_start: u64 = instruction.arg_b as u64;
     let argument_count: u64 = instruction.imm_u64;
     let outcome: |block_state|::MachineBlockState = match {
@@ -1017,6 +1114,80 @@ public machine emit_float_operation_op(
                                 workspace,
                                 arenas
                             )
+                    }
+                }
+            },
+        is_f32_classify || is_f64_classify ->
+            match argument_count != 1u64 || arguments_start >= (program.arg_count as u64) || arguments_start >= program.args.length {
+                true -> invalid,
+                false -> {
+                    let expected_param_type_id: u32 = match is_f32_classify {
+                        true -> |typed_table|::TYPE_F32,
+                        false -> |typed_table|::TYPE_F64
+                    };
+                    let float_format: u8 = match is_f32_classify {
+                        true -> |ni|::FLOAT_FORMAT_F32,
+                        false -> |ni|::FLOAT_FORMAT_F64
+                    };
+                    let param_carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, expected_param_type_id);
+                    let raw0: u32 = |lowered_ir|::args_at(program, arguments_start);
+                    let id0: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), raw0);
+                    let type0: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw0);
+                    let result_type_id: u32 = instruction.type_id as u32;
+                    match id0 != 0u64 && |scalar_body|::same_type(type0, param_carrier) && |projection|::nominal(@typed.pool, result_type_id) {
+                        false -> invalid,
+                        true ->
+                            match |storage|::declare(
+                                    resolved_pub,
+                                    typed,
+                                    program,
+                                    result_type_id,
+                                    false,
+                                    @mutable arenas.storage_types,
+                                    @mutable workspace.input
+                                ) {
+                                |storage|::Declaration::Unsupported -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
+                                |storage|::Declaration::Full -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                |storage|::Declaration::Ready { id as result_storage_id } ->
+                                    match float_classify_shape_valid(typed, program, @workspace.input, result_type_id, result_storage_id) {
+                                        false -> invalid,
+                                        true -> {
+                                            let result_place_id: u64 = |numeric_calls|::emit_float_classify(
+                                                |ni|::numeric_intrinsic_builtin(|ni|::FLOAT_BUILTIN_CLASSIFY, float_format),
+                                                instruction.arg_a as u64,
+                                                param_carrier,
+                                                result_storage_id,
+                                                id0,
+                                                state.next_op_id,
+                                                workspace
+                                            );
+                                            match result_place_id == 0u64 {
+                                                true ->
+                                                    match workspace.input.exhausted {
+                                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                                        false -> invalid
+                                                    },
+                                                false -> {
+                                                    |arenas_mod|::set_value_places(
+                                                        arenas,
+                                                        inst_slot,
+                                                        |projection|::Place {
+                                                            id: result_place_id,
+                                                            storage: result_storage_id,
+                                                            access: |declaration|::ACCESS_OWNED,
+                                                            ..
+                                                        }
+                                                    );
+                                                    |block_state|::block_state_with_op_and_value(
+                                                        state,
+                                                        |block_state|::increment_u64_clamped(state.next_op_id),
+                                                        state.next_value_id
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
                     }
                 }
             },

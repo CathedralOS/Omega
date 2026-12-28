@@ -477,8 +477,15 @@ machine emit_one_inst(
             apply_next_state(state, next);
         },
         |lowered_ir|::OP_FLOAT_OPERATION -> {
+            match original.arg_a == 56u32 || original.arg_a == 57u32 {
+                true -> {
+                    workspace.value_places_dirty = true;
+                },
+                false -> {}
+            };
             let current: |block_state|::MachineBlockState = $state;
             let next: |block_state|::MachineBlockState = |scalar_operations|::emit_float_operation_op(
+                resolved,
                 typed,
                 program,
                 original,
@@ -523,6 +530,7 @@ machine emit_one_inst(
             let next: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
                 resolved,
                 typed,
+                verdict,
                 program,
                 original,
                 instruction_slot,
