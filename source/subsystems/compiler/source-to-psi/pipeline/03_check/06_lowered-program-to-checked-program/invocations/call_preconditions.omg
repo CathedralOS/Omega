@@ -104,6 +104,7 @@ machine check_preconditions(
                                 program,
                                 facts,
                                 workspace,
+                                block,
                                 base,
                                 index - 1,
                                 callee_id,
@@ -119,6 +120,7 @@ machine check_preconditions(
                                 program,
                                 facts,
                                 workspace,
+                                block,
                                 base,
                                 index - 1,
                                 callee_id,
@@ -373,6 +375,7 @@ machine check_preconditions(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
+        block: u64,
         base: u32,
         owner: u64,
         callee_id: u32,
@@ -421,6 +424,15 @@ machine check_preconditions(
                                             verdict,
                                             |lowered_program|::args_at(program, argument_index),
                                             bound
+                                        ) || |embed_equations|::proves_param_field_bound_at_call(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            workspace,
+                                            machine_idx,
+                                            block,
+                                            |lowered_program|::args_at(program, argument_index),
+                                            bound
                                         ),
                                     true ->
                                         |cp_fields|::prove_indexed_param_field_bound(
@@ -452,6 +464,7 @@ machine check_preconditions(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
+        block: u64,
         base: u32,
         owner: u64,
         callee_id: u32,
@@ -470,11 +483,12 @@ machine check_preconditions(
                 refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
             _ -> {
                 let bound: |lowered_program|::ParameterFieldBound = |lowered_program|::param_field_bounds_at(program, slot_one_based - 1u64);
-                prove_one_param_field_bound(program, facts, workspace, base, owner, callee_id, machine_idx, block_idx, inst_id, bound, verdict);
+                prove_one_param_field_bound(program, facts, workspace, block, base, owner, callee_id, machine_idx, block_idx, inst_id, bound, verdict);
                 prove_param_field_bounds_indexed(
                     program,
                     facts,
                     workspace,
+                    block,
                     base,
                     owner,
                     callee_id,
@@ -493,6 +507,7 @@ machine check_preconditions(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
+        block: u64,
         base: u32,
         owner: u64,
         callee_id: u32,
@@ -510,8 +525,8 @@ machine check_preconditions(
                 refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
             _ -> {
                 let bound: |lowered_program|::ParameterFieldBound = |lowered_program|::param_field_bounds_at(program, remaining - 1u64);
-                prove_one_param_field_bound(program, facts, workspace, base, owner, callee_id, machine_idx, block_idx, inst_id, bound, verdict);
-                prove_param_field_bounds(program, facts, workspace, base, owner, callee_id, machine_idx, block_idx, inst_id, remaining - 1u64, verdict)
+                prove_one_param_field_bound(program, facts, workspace, block, base, owner, callee_id, machine_idx, block_idx, inst_id, bound, verdict);
+                prove_param_field_bounds(program, facts, workspace, block, base, owner, callee_id, machine_idx, block_idx, inst_id, remaining - 1u64, verdict)
             }
         };
     }
@@ -856,7 +871,21 @@ public machine comparison_holds(
         true -> true,
         false ->
             match relation {
-                |lowered_program|::ParameterRelation::Equal -> false,
+                |lowered_program|::ParameterRelation::Equal ->
+                    carrier == |lowered_types|::TYPE_U64 && |embed_equations|::proves_subject_eq(
+                        program,
+                        facts,
+                        verdict,
+                        workspace,
+                        caller_machine_idx,
+                        block,
+                        left,
+                        0u32,
+                        left_length,
+                        right,
+                        0u32,
+                        right_length
+                    ),
                 |lowered_program|::ParameterRelation::Less -> {
                     match call_strict_upper_bound_holds(
                             program,
@@ -883,6 +912,20 @@ public machine comparison_holds(
                             left,
                             right,
                             verdict
+                        )) || (carrier == |lowered_types|::TYPE_U64 && |embed_equations|::proves_subject_plus_delta_le(
+                            program,
+                            facts,
+                            verdict,
+                            workspace,
+                            caller_machine_idx,
+                            block,
+                            left,
+                            0u32,
+                            left_length,
+                            right,
+                            0u32,
+                            right_length,
+                            1u64
                         )) {
                         true -> true,
                         false -> {

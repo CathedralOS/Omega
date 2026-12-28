@@ -1,0 +1,85 @@
+data Extent [copy] {
+    base: u64;
+    length: u64;
+}
+
+data Run [copy]
+    requires self.stride == 8u64, embed(self.count) * 8 <= 18446744073709551615, embed(self.byte_length) == embed(self.count) * 8
+{
+    base: u64;
+    count: u64;
+    stride: u64;
+    byte_length: u64;
+}
+
+data PageRun [copy]
+    requires embed(self.run.count) * 8 + embed(self.tail_slack.length) <= 18446744073709551615, self.run.count != 0u64
+        || self.tail_slack.base == self.run.base, self.tail_slack.length == 0u64
+        || embed(self.tail_slack.base) == embed(self.run.base) + embed(self.run.count) * 8
+{
+    run: Run;
+    tail_slack: Extent;
+}
+
+data SplitExtent [copy] {
+    taken: Extent;
+    rest: Extent;
+}
+
+machine split_extent(
+    storage: Extent,
+    prefix_bytes: u64
+) -> SplitExtent
+    requires prefix_bytes <= storage.length
+    ensures result.taken.base == storage.base, result.taken.length == prefix_bytes, result.rest.length == storage.length - prefix_bytes, result.rest.length == 0u64
+        || embed(result.rest.base) == embed(storage.base) + embed(prefix_bytes)
+    crashes? Trap
+    reaches none
+{
+    crash Trap;
+}
+
+machine adopt_run_bad(
+    storage: Extent,
+    count: u64
+) -> PageRun
+    requires embed(count) * 8 <= embed(storage.length), embed(storage.base) + embed(storage.length) <= 18446744073709551615
+    ensures result.run.base == storage.base, result.run.count == count, embed(result.tail_slack.length) == embed(storage.length) - embed(count) * 8, result.tail_slack.length == 0u64
+        || embed(result.tail_slack.base) == embed(storage.base) + embed(count) * 8
+    crashes? Trap
+    reaches none
+{
+    let outcome: PageRun = match count == 0u64 {
+        true ->
+            PageRun {
+                run: Run {
+                    base: storage.base,
+                    count: 0u64,
+                    stride: 8u64,
+                    byte_length: 0u64
+                },
+                tail_slack: Extent { base: storage.base, length: 0u64 }
+            },
+        false -> {
+            let prefix_bytes: u64 = count * 8u64;
+            let split: SplitExtent = split_extent(storage, prefix_bytes);
+            let { taken, rest } = split;
+            PageRun {
+                run: Run {
+                    base: taken.base,
+                    count: count,
+                    stride: 8u64,
+                    byte_length: taken.length
+                },
+                tail_slack: rest
+            }
+        }
+    };
+    outcome
+}
+
+machine main()
+    crashes? Trap
+{
+    _ = adopt_run_bad(Extent { base: 4096u64, length: 128u64 }, 4u64);
+}

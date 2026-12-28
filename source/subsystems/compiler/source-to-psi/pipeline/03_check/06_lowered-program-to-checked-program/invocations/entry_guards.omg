@@ -1910,6 +1910,29 @@ public machine admits(
                     branches,
                     positive,
                     negative
+                ) || (
+                    guard.carrier == |types|::TYPE_U64 && left_a.local != 0u32 && left_b.local != 0u32 && |embed_equations|::proves_linear_relation(
+                        program,
+                        facts,
+                        verdict,
+                        workspace,
+                        caller_machine_idx,
+                        block_local,
+                        actual(program, call, left_a),
+                        left_a.field,
+                        left_a.is_length,
+                        actual(program, call, left_b),
+                        left_b.field,
+                        left_b.is_length,
+                        match right.local != 0u32 {
+                            true -> actual(program, call, right),
+                            false -> 0u32
+                        },
+                        right.field,
+                        right.is_length,
+                        right_const,
+                        equal
+                    )
                 )
             },
             |lowered_program|::ScalarGuard::QuotientUpper { value, numerator, divisor, strict } ->
@@ -1939,6 +1962,20 @@ public machine admits(
                     negative,
                     actual(program, call, value),
                     actual(program, call, upper),
+                    delta
+                )) || (guard.carrier == |types|::TYPE_U64 && |embed_equations|::proves_subject_plus_delta_le(
+                    program,
+                    facts,
+                    verdict,
+                    workspace,
+                    caller_machine_idx,
+                    block_local,
+                    actual(program, call, value),
+                    value.field,
+                    value.is_length,
+                    actual(program, call, upper),
+                    upper.field,
+                    upper.is_length,
                     delta
                 )),
             |lowered_program|::ScalarGuard::NotEqual { subject, value } -> {
