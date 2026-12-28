@@ -1278,7 +1278,7 @@ public machine array_domain_name(
         declare: bool8,
         resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable
     ) -> u32 {
-        mutable text: [u8; 1044];
+        mutable text: [u8; |identifiers|::IDENT_TEXT_CAP + 20u64];
         let outcome: u32 = match element.length <= |identifiers|::IDENT_TEXT_CAP && member.length <= |identifiers|::IDENT_TEXT_CAP - element.length
                 && element.length + member.length + 7 <= |identifiers|::IDENT_TEXT_CAP {
             false -> 0,
