@@ -175,7 +175,7 @@ fn saved_publication_rejects_evidence_from_another_module_or_obligation() {
                 .clone()
                 .with_proof_ledger(terminal_codec::proof_ledger::ProofLedger::new(
                     ledger.index.clone(),
-                    ledger.evidence.clone(),
+                    ledger.decode_all_seals().unwrap(),
                 ))
         }
         None => published.clone(),

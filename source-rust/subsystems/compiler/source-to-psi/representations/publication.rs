@@ -42,6 +42,10 @@ impl AcceptedTerminalSummary {
     pub fn source_map(&self) -> Option<&std::sync::Arc<crate::source_inputs::SourceMap>> {
         Some(&self.sources)
     }
+
+    pub(crate) fn into_published(self) -> checked_program_to_psi::AcceptedTerminalSummary {
+        self.published
+    }
 }
 
 impl std::ops::Deref for AcceptedTerminalSummary {

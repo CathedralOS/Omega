@@ -324,10 +324,6 @@ fn lookup_sorted_by<T>(items: &[T], compare: impl Fn(&T) -> std::cmp::Ordering) 
         .map(|offset| &middle[offset])
 }
 
-fn contains_sorted_ref<T: Ord>(items: &[T], target: &T) -> bool {
-    lookup_sorted_by(items, |item| item.cmp(target)).is_some()
-}
-
 fn return_structural_claims(
     machine: &TerminalMachine,
 ) -> impl Iterator<Item = &[StructuralResultClaimBinding]> {
@@ -447,9 +443,9 @@ pub(crate) fn validate_call_machine(
     let expected = &contract.result_claim_paths;
     if !strictly_increasing(expected.iter())
         || bindings.len() != expected.len()
-        || bindings
-            .iter()
-            .any(|binding| !contains_sorted_ref(expected, &binding.path))
+        || bindings.iter().any(|binding| {
+            lookup_sorted_by(expected, |item| item.as_slice().cmp(binding.path.as_ref())).is_none()
+        })
     {
         return malformed("machine call result changes the retained owned paths");
     }

@@ -247,5 +247,5 @@ impl Section6InterfaceBundle {
 pub fn emit_section6_interface_bundle_from_checked_program(
     program: &checked_program::CheckedProgram,
 ) -> Result<Section6InterfaceBundle, terminal_codec::InterfaceSummaryError> {
-    Section6InterfaceBundle::from_terminal_module(&program.elaboration().module)
+    Section6InterfaceBundle::from_terminal_module(program.module())
 }

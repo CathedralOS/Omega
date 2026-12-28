@@ -385,7 +385,7 @@ impl TerminalExecution<'_> {
             let (place, descriptor_binding) = activation_descriptor_binding(
                 value.opaque_identity,
                 shape.claim_type,
-                binding.path.clone(),
+                binding.path.to_vec(),
                 home,
                 bound,
                 owner,
@@ -721,7 +721,7 @@ impl TerminalExecution<'_> {
             let (place, descriptor_binding) = activation_descriptor_binding(
                 value.opaque_identity,
                 claim_type,
-                binding.path.clone(),
+                binding.path.to_vec(),
                 home.clone(),
                 capacity,
                 referent.clone(),
@@ -759,10 +759,9 @@ impl TerminalExecution<'_> {
             })
         };
         publication.descriptors.retain(|descriptor, _| {
-            result
-                .claims
-                .iter()
-                .any(|binding| on_case(binding) && binding.path == descriptor.path)
+            result.claims.iter().any(|binding| {
+                on_case(binding) && binding.path.as_ref() == descriptor.path.as_slice()
+            })
         });
         for binding in &result.claims {
             if !matches!(binding.path.last(), Some(StructuralPathSegment::Field(_)))

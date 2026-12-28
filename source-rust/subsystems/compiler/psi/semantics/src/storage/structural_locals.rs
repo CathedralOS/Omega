@@ -115,7 +115,7 @@ mod tests {
             .claims
             .push(terminal_psi::StructuralResultClaimBinding {
                 claim: semantic_vocabulary::ClaimId::new(1).unwrap(),
-                path: Vec::new(),
+                path: [].into(),
             });
         assert!(validate_vacant_structural_local_declaration(&declaration, &result).is_err());
     }

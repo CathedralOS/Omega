@@ -141,6 +141,7 @@ struct PublicationRows {
 
 fn publication_rows(
     elaboration: &Elaboration,
+    module: &terminal_psi::TerminalModule,
     kind: terminal_codec::TerminalPublication,
 ) -> Result<PublicationRows, Vec<Diagnostic>> {
     use semantic_vocabulary::InvocationSite;
@@ -155,21 +156,16 @@ fn publication_rows(
         companions,
         provenance,
     } = &mut rows;
-    let request_rows = checked_request_boundaries(elaboration, kind)?;
+    let request_rows = checked_request_boundaries(elaboration, module, kind)?;
     let protocols = &elaboration.build_protocol_boundaries;
     let selections = std::cell::OnceCell::new();
     let mut shapes = None;
     let mut shape = |id| {
         if shapes.is_none() {
-            shapes =
-                Some(NativeLocatorShapes::new(&elaboration.module).map_err(|error| vec![error])?);
+            shapes = Some(NativeLocatorShapes::new(module).map_err(|error| vec![error])?);
         }
-        collect_shape(
-            &elaboration.module,
-            id,
-            shapes.as_mut().expect("initialized above"),
-        )
-        .map_err(|error| vec![error])
+        collect_shape(module, id, shapes.as_mut().expect("initialized above"))
+            .map_err(|error| vec![error])
     };
     let refuse = |detail: String| {
         vec![
@@ -193,8 +189,7 @@ fn publication_rows(
     }
     for &(boundary, protocol) in protocols {
         let mut row = boundaries.get(boundary.get()).unwrap_or_default();
-        let declaration = elaboration
-            .module
+        let declaration = module
             .boundary_machine(boundary)
             .ok_or_else(|| refuse("Build operation lost its checked boundary".into()))?;
         if row.protocol.replace((protocol, declaration)).is_some() {
@@ -204,12 +199,10 @@ fn publication_rows(
     }
 
     // for_root copies existing names. Establish callers before adding names.
-    if let Some(semantic_vocabulary::TargetMachineCallable::Machine(entry)) =
-        elaboration.module.entry
-    {
-        *provenance = provenance.for_root(&elaboration.module, entry, None);
+    if let Some(semantic_vocabulary::TargetMachineCallable::Machine(entry)) = module.entry {
+        *provenance = provenance.for_root(module, entry, None);
     }
-    for machine in &elaboration.module.machines {
+    for machine in &module.machines {
         let name = elaboration.names.get(machine.id).ok_or_else(|| {
             vec![
                 Diagnostic::error(
@@ -360,8 +353,7 @@ fn publication_rows(
                                 source_span: *source_span,
                                 operands: Arc::from([published_operand]),
                             });
-                            let shape =
-                                super::shape::declaration_query_shape(&elaboration.module, decl)?;
+                            let shape = super::shape::declaration_query_shape(module, decl)?;
                             companions.queries.push(crate::TerminalBuildQueryCall {
                                 site,
                                 action,
@@ -602,7 +594,7 @@ fn publication_rows(
                                 let service_id = readiness_service.ok_or_else(|| {
                                     refuse("provider readiness lost its resolved service".into())
                                 })?;
-                                let interfaces = &elaboration.module.interfaces;
+                                let interfaces = &module.interfaces;
                                 let service = interfaces
                                     .services
                                     .iter()
@@ -761,11 +753,12 @@ pub struct PreparedTerminalPublication {
 }
 
 /// Authenticate every declared request before joining it to emitted calls.
-fn checked_request_boundaries(
-    elaboration: &Elaboration,
+fn checked_request_boundaries<'a>(
+    elaboration: &'a Elaboration,
+    module: &terminal_psi::TerminalModule,
     kind: terminal_codec::TerminalPublication,
 ) -> Result<
-    &[(
+    &'a [(
         semantic_vocabulary::BoundaryMachineId,
         crate::TerminalBuildRequestOperation,
     )],
@@ -784,7 +777,6 @@ fn checked_request_boundaries(
                 .with_refusal_kind(diagnostics::PublicationRefusalKind::BuildCompanionRefused),
         ]
     };
-    let module = &elaboration.module;
     if module.identities.invocation_scope().is_none() {
         return Err(refused(
             "Build requests require an invocation-scoped module",
@@ -819,7 +811,7 @@ fn checked_request_boundaries(
 }
 
 fn collect_build_transfers(
-    elaboration: &Elaboration,
+    module: &terminal_psi::TerminalModule,
     build_requests: &[crate::TerminalBuildRequestCall],
     companions: &ExtractedBuildCompanions,
 ) -> Vec<terminal_codec::BuildTransfer> {
@@ -839,9 +831,8 @@ fn collect_build_transfers(
     // A declared suspension ceiling need not be exercised. Keep the exact
     // synchronous request sites so the local host still has to own them.
     if transfers.is_empty()
-        && let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = elaboration.module.entry
-        && elaboration
-            .module
+        && let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = module.entry
+        && module
             .machine(entry)
             .is_some_and(|body| body.published_may_suspend)
     {
@@ -920,12 +911,13 @@ impl PreparedTerminalPublication {
         kind: terminal_codec::TerminalPublication,
     ) -> Result<Self, Vec<Diagnostic>> {
         let elaboration = closure.elaboration();
+        let module_ref = closure.module();
         let PublicationRows {
             requests: build_requests,
             companions,
             provenance,
-        } = publication_rows(elaboration, kind)?;
-        let transfers = collect_build_transfers(elaboration, &build_requests, &companions);
+        } = publication_rows(elaboration, module_ref, kind)?;
+        let transfers = collect_build_transfers(module_ref, &build_requests, &companions);
         let calling_locations = collect_calling_locations(elaboration);
         let prepared = if transfers.is_empty() {
             closure.prepare_publication()
@@ -954,12 +946,13 @@ impl PreparedTerminalPublication {
     ) -> Result<(Self, CheckedProgram), Vec<Diagnostic>> {
         let (build_requests, companions, transfers, provenance, calling_locations) = {
             let elaboration = closure.elaboration();
+            let module_ref = closure.module();
             let PublicationRows {
                 requests: build_requests,
                 companions,
                 provenance,
-            } = publication_rows(elaboration, kind)?;
-            let transfers = collect_build_transfers(elaboration, &build_requests, &companions);
+            } = publication_rows(elaboration, module_ref, kind)?;
+            let transfers = collect_build_transfers(module_ref, &build_requests, &companions);
             let calling_locations = collect_calling_locations(elaboration);
             (
                 build_requests,
@@ -971,7 +964,7 @@ impl PreparedTerminalPublication {
         };
         let (module, remainder) = if transfers.is_empty() {
             let (prepared, remainder) = closure
-                .prepare_publication_owned()
+                .prepare_publication_owned(kind)
                 .map_err(publication_failure)?;
             (prepared, remainder)
         } else {
@@ -1678,12 +1671,24 @@ impl AcceptedTerminalSummary {
         &self.dependency_calls
     }
 
+    pub fn into_checked_program_and_calls(
+        self,
+    ) -> Option<(
+        Arc<CheckedProgram>,
+        Vec<lowered_source_publication::SourceDependencyCallSummary>,
+    )> {
+        match self.program {
+            AcceptedSummaryProgram::Checked(closure) => Some((closure, self.dependency_calls)),
+            AcceptedSummaryProgram::PreProvedBuild { .. } => None,
+        }
+    }
+
     pub fn module(&self) -> &terminal_psi::TerminalModule {
         if let Some(published) = self.published_module.as_deref() {
             return published;
         }
         match &self.program {
-            AcceptedSummaryProgram::Checked(closure) => &closure.elaboration().module,
+            AcceptedSummaryProgram::Checked(closure) => closure.module(),
             AcceptedSummaryProgram::PreProvedBuild { module, .. } => module,
         }
     }

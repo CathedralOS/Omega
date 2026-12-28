@@ -56,7 +56,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         state.put(ClaimLocation {
                             identity: binding.claim,
                             place: result.place,
-                            path: binding.path,
+                            path: binding.path.to_vec(),
                         })?;
                     }
                 }
@@ -96,7 +96,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 if let FieldCustody::Resident { installed, .. } = &mut backing {
                     installed.get_or_insert_with(Vec::new).push(Binding {
                         claim: claim.identity,
-                        path: claim.path,
+                        path: Arc::from(claim.path),
                     });
                 } else if let FieldCustody::Local {
                     resident,
@@ -230,7 +230,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         state.put(ClaimLocation {
                             identity: binding.claim,
                             place: result.place,
-                            path: binding.path,
+                            path: binding.path.to_vec(),
                         })?;
                     }
                 }
@@ -295,7 +295,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 state.put(ClaimLocation {
                     identity: binding.claim,
                     place,
-                    path: binding.path.clone(),
+                    path: binding.path.to_vec(),
                 })?;
             }
             if settled {
@@ -372,7 +372,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
             rows.iter()
                 .map(|binding| Binding {
                     claim: binding.claim,
-                    path: [region, binding.path.as_slice()].concat(),
+                    path: Arc::from([region, binding.path.as_ref()].concat()),
                 })
                 .collect()
         };

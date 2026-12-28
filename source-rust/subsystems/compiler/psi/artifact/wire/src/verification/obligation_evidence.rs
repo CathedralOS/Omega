@@ -393,6 +393,14 @@ impl EvidenceSealList {
     pub fn shares_storage(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
+
+    pub fn downgrade(&self) -> std::sync::Weak<Vec<ObligationEvidenceSeal>> {
+        std::sync::Arc::downgrade(&self.0)
+    }
+
+    pub fn matches_weak(&self, weak: &std::sync::Weak<Vec<ObligationEvidenceSeal>>) -> bool {
+        weak.strong_count() > 0 && std::ptr::eq(std::sync::Arc::as_ptr(&self.0), weak.as_ptr())
+    }
 }
 
 /// The seals produced beside one in-memory module, bound to that module's

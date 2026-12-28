@@ -52,6 +52,18 @@ impl SemanticImage {
         self.bytes.get().is_none()
     }
 
+    fn from_streamed_bytes(bytes: Vec<u8>, identity: TerminalPsiIdentity) -> Self {
+        let wire = std::sync::OnceLock::new();
+        let _ = wire.set(Ok(bytes));
+        let id_cell = std::sync::OnceLock::new();
+        let _ = id_cell.set(identity);
+        Self {
+            module: Arc::new(std::sync::OnceLock::new()),
+            bytes: Arc::new(wire),
+            identity: Arc::new(id_cell),
+        }
+    }
+
     pub(crate) fn module_arc(&self) -> Arc<TerminalModule> {
         Arc::clone(self.module.get_or_init(|| {
             let bytes = self
@@ -158,6 +170,69 @@ impl PartialEq for DeferredEvidence {
 
 impl Eq for DeferredEvidence {}
 
+/// Lightweight module header facts retained when a portable
+/// `ClosedTerminalModule` streams into compact Format 330 wire bytes so Stage
+/// 07 entry custody and metadata validation never rehydrate `TerminalModule`.
+#[derive(Debug)]
+pub struct CompactPublicationFacts {
+    pub is_portable: bool,
+    pub machine_ids: Box<[semantic_vocabulary::MachineId]>,
+    pub unoptimized_machine_ids: Box<[semantic_vocabulary::MachineId]>,
+    pub entry_declarations: Box<[(terminal_psi::TerminalIdentityIndex, Option<Arc<str>>)]>,
+    pub calling_policy_requests:
+        Box<[Option<(terminal_psi::TerminalIdentityIndex, Option<Arc<str>>)>]>,
+}
+
+impl CompactPublicationFacts {
+    pub(crate) fn from_module(module: &TerminalModule) -> Self {
+        let mut machine_ids: Vec<semantic_vocabulary::MachineId> =
+            module.machines.iter().map(|machine| machine.id).collect();
+        if !machine_ids.is_sorted() {
+            machine_ids.sort_unstable();
+        }
+        let mut unoptimized_machine_ids: Vec<semantic_vocabulary::MachineId> = module
+            .execution
+            .unoptimized_behavior
+            .iter()
+            .map(|body| body.machine)
+            .collect();
+        if !unoptimized_machine_ids.is_sorted() {
+            unoptimized_machine_ids.sort_unstable();
+        }
+        let entry_declarations: Box<[(terminal_psi::TerminalIdentityIndex, Option<Arc<str>>)]> =
+            module
+                .interfaces
+                .program_entry_contracts
+                .iter()
+                .map(|contract| {
+                    let id = contract.schema_declaration;
+                    let text = module.identities.text(id).map(Arc::<str>::from);
+                    (id, text)
+                })
+                .collect();
+        let calling_policy_requests: Box<
+            [Option<(terminal_psi::TerminalIdentityIndex, Option<Arc<str>>)>],
+        > = module
+            .interfaces
+            .calling_policy_requests
+            .iter()
+            .map(|request| {
+                request.declaration.as_ref().ok().copied().map(|id| {
+                    let text = module.identities.text(id).map(Arc::<str>::from);
+                    (id, text)
+                })
+            })
+            .collect();
+        Self {
+            is_portable: module.identities.invocation_scope().is_none(),
+            machine_ids: machine_ids.into_boxed_slice(),
+            unoptimized_machine_ids: unoptimized_machine_ids.into_boxed_slice(),
+            entry_declarations,
+            calling_policy_requests,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ClosedTerminalModule {
     pub(crate) image: SemanticImage,
@@ -177,6 +252,9 @@ pub struct ClosedTerminalModule {
     /// Sorted `(MachineId, declaration_text)` retained when compacted to wire so
     /// sidecar symbol maps never need to rehydrate the full `TerminalModule`.
     compacted_machine_declarations: Option<Arc<[(semantic_vocabulary::MachineId, Arc<str>)]>>,
+    /// Compact module header facts retained when streamed into wire bytes so
+    /// Stage 07 custody and publication checks never rehydrate `TerminalModule`.
+    publication_facts: Option<Arc<CompactPublicationFacts>>,
 }
 
 /// Equality compares the program. Where its bytes came from does not change
@@ -202,12 +280,114 @@ impl ClosedTerminalModule {
         Self::from_parts(module, None, types, None)
     }
 
-    /// Portable publication consumes the image immediately. The encoder
-    /// admits the same fields as close_execution_module and also returns the
-    /// integer catalogue, so there is no separate throwaway traversal.
+    /// Constructs a portable `ClosedTerminalModule` directly from streamed
+    /// Format 330 wire bytes, closed type catalog, synchronization summary, and
+    /// compact machine declarations without retaining an unpacked `TerminalModule`.
+    pub(crate) fn from_streamed_wire(
+        bytes: Vec<u8>,
+        types: ClosedTypeCatalog,
+        synchronization: crate::synchronization::ClosedSynchronization,
+        identity: TerminalPsiIdentity,
+        compacted_machine_declarations: Arc<[(semantic_vocabulary::MachineId, Arc<str>)]>,
+        publication_facts: Arc<CompactPublicationFacts>,
+    ) -> Self {
+        Self {
+            synchronization,
+            package_policies: None,
+            build_waits: None,
+            image: SemanticImage::from_streamed_bytes(bytes, identity),
+            types,
+            received: None,
+            contained: false,
+            compacted_machine_declarations: Some(compacted_machine_declarations),
+            publication_facts: Some(publication_facts),
+        }
+    }
+
+    /// Portable publication consumes `module` immediately, streaming its
+    /// machines wave-by-wave into canonical Format 330 wire bytes and releasing
+    /// unpacked `TerminalModule` bodies so published artifacts retain only the
+    /// compact wire image (`~8.8 MiB` on `tools/xtask`) plus small headers.
     pub fn for_publication(module: TerminalModule) -> Result<Self, CodecError> {
-        let (bytes, types) = terminal_wire::sealing::encode_closed_execution_module(&module)?;
-        Ok(Self::from_parts(module, Some(bytes), types, None))
+        let synchronization = crate::synchronization::ClosedSynchronization::inspect(&module);
+        let facts = Arc::new(CompactPublicationFacts::from_module(&module));
+        let mut declarations: Vec<(semantic_vocabulary::MachineId, Arc<str>)> = module
+            .machines
+            .iter()
+            .filter_map(|machine| {
+                let checked = machine.declaration.as_ref()?;
+                let text = module.identities.text(checked.machine.identity())?;
+                Some((machine.id, Arc::from(text)))
+            })
+            .collect();
+        if !declarations.is_sorted_by_key(|(id, _)| *id) {
+            declarations.sort_unstable_by_key(|(id, _)| *id);
+        }
+        let (bytes, types, identity) =
+            terminal_wire::sealing::encode_closed_execution_module_consuming(module)?;
+        Ok(Self::from_streamed_wire(
+            bytes,
+            types,
+            synchronization,
+            identity,
+            Arc::from(declarations),
+            facts,
+        ))
+    }
+
+    /// Completes portable publication from pre-encoded Format 330 wire bytes
+    /// without re-encoding or retaining the unpacked `TerminalModule`.
+    pub fn for_pre_encoded_publication(
+        module: TerminalModule,
+        bytes: Vec<u8>,
+        types: ClosedTypeCatalog,
+        identity: TerminalPsiIdentity,
+    ) -> Self {
+        let synchronization = crate::synchronization::ClosedSynchronization::inspect(&module);
+        let facts = Arc::new(CompactPublicationFacts::from_module(&module));
+        let mut declarations: Vec<(semantic_vocabulary::MachineId, Arc<str>)> = module
+            .machines
+            .iter()
+            .filter_map(|machine| {
+                let checked = machine.declaration.as_ref()?;
+                let text = module.identities.text(checked.machine.identity())?;
+                Some((machine.id, Arc::from(text)))
+            })
+            .collect();
+        if !declarations.is_sorted_by_key(|(id, _)| *id) {
+            declarations.sort_unstable_by_key(|(id, _)| *id);
+        }
+        drop(module);
+        Self::from_streamed_wire(
+            bytes,
+            types,
+            synchronization,
+            identity,
+            Arc::from(declarations),
+            facts,
+        )
+    }
+
+    pub fn is_portable(&self) -> bool {
+        if let Some(facts) = &self.publication_facts {
+            return facts.is_portable;
+        }
+        self.module().identities.invocation_scope().is_none()
+    }
+
+    pub fn invocation_scope(&self) -> Option<&terminal_psi::InvocationCodeScope> {
+        if self
+            .publication_facts
+            .as_ref()
+            .is_some_and(|facts| facts.is_portable)
+        {
+            return None;
+        }
+        self.module().identities.invocation_scope()
+    }
+
+    pub fn publication_facts(&self) -> Option<&CompactPublicationFacts> {
+        self.publication_facts.as_deref()
     }
 
     pub fn from_semantic_bytes(bytes: &[u8]) -> Result<Self, CodecError> {
@@ -274,6 +454,7 @@ impl ClosedTerminalModule {
             received,
             contained: false,
             compacted_machine_declarations: None,
+            publication_facts: None,
         }
     }
 
@@ -395,6 +576,10 @@ impl ClosedTerminalModule {
         self.synchronization.admit_preparation()
     }
 
+    pub fn admit_psi_publication(&self) -> Result<(), String> {
+        self.synchronization.admit_publication()
+    }
+
     pub fn first_unreviewed_publication_row(
         &self,
         root: Option<terminal_psi::TargetMachineCallable>,
@@ -438,6 +623,12 @@ impl ClosedTerminalModule {
         } else {
             None
         };
+        let facts = self.publication_facts.clone().or_else(|| {
+            self.image
+                .module
+                .get()
+                .map(|module| Arc::new(CompactPublicationFacts::from_module(module)))
+        });
         let compacted_image = self.image.compact_to_wire()?;
         Ok(Self {
             image: compacted_image,
@@ -448,6 +639,7 @@ impl ClosedTerminalModule {
             received: self.received,
             contained: self.contained,
             compacted_machine_declarations: declarations,
+            publication_facts: facts,
         })
     }
 

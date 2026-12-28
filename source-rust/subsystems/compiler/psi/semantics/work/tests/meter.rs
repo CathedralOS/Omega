@@ -158,7 +158,7 @@ fn current_vocabulary_has_explicit_costs_and_attribution() {
         source: place_id(1),
         returned_claims: vec![terminal_psi::StructuralResultClaimBinding {
             claim: semantic_vocabulary::ClaimId::new(1).unwrap(),
-            path: Vec::new(),
+            path: [].into(),
         }],
         cleanup_actions: Vec::new(),
     };

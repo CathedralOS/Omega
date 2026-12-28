@@ -151,6 +151,14 @@ pub fn judge_publication<Input: CompilationForPublication>(
             &warnings,
         ));
         drop(warnings);
+        // Source advisories are now materialized; strip Pass-1-only diagnostic
+        // tables (`~110 MiB` on large products) while retaining provenance
+        // (`machine`, `declared`, `state`) for Pass 2 and Stage 07.
+        if let Some(names_table) = closure.elaboration.names.get_mut_if_unique() {
+            for (_, entry) in names_table.iter_mut() {
+                entry.strip_to_provenance();
+            }
+        }
         #[cfg(feature = "publication-profile")]
         crate::reports::profile::boundary("advisories_ready");
 
@@ -173,6 +181,10 @@ pub fn judge_publication<Input: CompilationForPublication>(
         let changes =
             optimization::apply_closure(&mut closure.elaboration, &selections, monitor.handle())
                 .map_err(PublicationRejection::non_witness)?;
+        closure.elaboration.module.pack_mutated_machine_waves(256);
+        if closure.elaboration.module.machines.len() >= 256 {
+            worker_budget::purge_phase_memory();
+        }
         #[cfg(feature = "publication-profile")]
         drop(sample);
         #[cfg(feature = "publication-profile")]

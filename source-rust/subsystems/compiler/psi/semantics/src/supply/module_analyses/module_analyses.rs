@@ -510,6 +510,7 @@ struct CallerLink {
 }
 
 type SharedRowResult = Result<SharedRow, DescriptorGraphError>;
+type CachedCalleesResult = Result<Arc<[MachineId]>, DescriptorGraphError>;
 
 /// The descriptor rows of one slot kind, one per machine, each adapted on
 /// first use with the default inputs.
@@ -517,7 +518,8 @@ pub struct DescriptorRowFamily {
     identity: RowFamilyIdentity, // Bumped on slot invalidation so stale summaries are rejected.
     slot_kind: DescriptorSlotKind, // Slot kind shared by every row in `by_slot`.
     types_len: usize,            // Guards `entry_state_cell` against mismatched type tables.
-    by_slot: Arc<[OnceLock<SharedRowResult>]>, // Indexed by position in `module.machines`.
+    by_slot: Arc<[OnceLock<SharedRowResult>]>, // Indexed by position in `module.machines`; evictable between waves.
+    callees_by_slot: Arc<[OnceLock<CachedCalleesResult>]>, // Compact callee roster (~16 B/machine) surviving row eviction.
 }
 
 impl DescriptorRowFamily {
@@ -527,6 +529,7 @@ impl DescriptorRowFamily {
             slot_kind,
             types_len,
             by_slot: (0..machines).map(|_| OnceLock::new()).collect(),
+            callees_by_slot: (0..machines).map(|_| OnceLock::new()).collect(),
         }
     }
 
@@ -540,6 +543,41 @@ impl DescriptorRowFamily {
             .map(|row| row.machine.as_ref())
     }
 
+    /// Counts how many slots currently hold an adapted `DescriptorMachine`.
+    fn populated_rows(&self) -> usize {
+        self.by_slot
+            .iter()
+            .filter(|cell| cell.get().is_some())
+            .count()
+    }
+
+    /// Drops heavy adapted `DescriptorMachine` rows while preserving
+    /// `identity` and `callees_by_slot` so already-published `ModuleSummaries`
+    /// remain valid and callers can traverse callees without re-adapting.
+    fn evict_rows(&mut self) {
+        let count = self.by_slot.len();
+        self.by_slot = (0..count).map(|_| OnceLock::new()).collect();
+    }
+
+    /// Drops adapted `DescriptorMachine` rows for completed slots whose
+    /// callers have all finished, preserving `identity`, `callees_by_slot`,
+    /// and every still-needed callee row.
+    fn evict_slots(&mut self, slots: &[usize]) {
+        if slots.is_empty() {
+            return;
+        }
+        let Some(by_slot) = Arc::get_mut(&mut self.by_slot) else {
+            return;
+        };
+        for &slot in slots {
+            if let Some(entry) = by_slot.get_mut(slot)
+                && entry.get().is_some()
+            {
+                *entry = OnceLock::new();
+            }
+        }
+    }
+
     fn invalidate_slots(&mut self, slots: &[usize]) {
         if slots.is_empty() {
             return;
@@ -551,6 +589,13 @@ impl DescriptorRowFamily {
         for &slot in slots {
             if let Some(entry) = by_slot.get_mut(slot) {
                 *entry = OnceLock::new();
+            }
+        }
+        if let Some(callees_by_slot) = Arc::get_mut(&mut self.callees_by_slot) {
+            for &slot in slots {
+                if let Some(entry) = callees_by_slot.get_mut(slot) {
+                    *entry = OnceLock::new();
+                }
             }
         }
     }
@@ -575,6 +620,7 @@ impl DescriptorRowFamily {
         let Some(by_slot) = Arc::get_mut(&mut self.by_slot) else {
             return;
         };
+        let mut callees_by_slot = Arc::get_mut(&mut self.callees_by_slot);
         let mut any_changed = false;
         let mut new_defs: Vec<crate::descriptor_lifetimes::DescriptorLocation> = Vec::new();
         for &slot in slots {
@@ -583,6 +629,11 @@ impl DescriptorRowFamily {
             };
             let Some(machine) = module.machines.get(slot) else {
                 *entry = OnceLock::new();
+                if let Some(callees) = callees_by_slot.as_deref_mut()
+                    && let Some(cell) = callees.get_mut(slot)
+                {
+                    *cell = OnceLock::new();
+                }
                 any_changed = true;
                 continue;
             };
@@ -649,6 +700,11 @@ impl DescriptorRowFamily {
                 Some(false) => {}
                 None => {
                     *entry = OnceLock::new();
+                    if let Some(callees) = callees_by_slot.as_deref_mut()
+                        && let Some(cell) = callees.get_mut(slot)
+                    {
+                        *cell = OnceLock::new();
+                    }
                     any_changed = true;
                 }
             }
@@ -662,8 +718,9 @@ impl DescriptorRowFamily {
 /// The descriptor rows of one closure.
 pub enum DescriptorRows<'a> {
     /// Members of a bundle's row family, in module order. Every member's row
-    /// was adapted and succeeded before this value was built.
+    /// was validated before this value was built; evicted rows re-adapt lazily.
     Shared {
+        analyses: &'a ModuleAnalyses<'a>,
         family: &'a DescriptorRowFamily,
         machine_slots: &'a MachineSlots,
         members: Vec<usize>,
@@ -713,11 +770,13 @@ pub struct DescriptorRowView<'a> {
 enum ViewRows<'a> {
     Slice(&'a [DescriptorMachine]),
     Shared {
+        analyses: &'a ModuleAnalyses<'a>,
         family: &'a DescriptorRowFamily,
         machine_slots: &'a MachineSlots,
         members: &'a [usize],
     },
     SharedWithOverrides {
+        analyses: &'a ModuleAnalyses<'a>,
         family: &'a DescriptorRowFamily,
         machine_slots: &'a MachineSlots,
         members: &'a [usize],
@@ -730,6 +789,7 @@ enum ViewRows<'a> {
 /// every machine unaffected by `CheckedProvider` boundary calls, overriding
 /// only the machines that actually invoke a checked provider body.
 pub(crate) struct HybridWriteFrameRows<'a> {
+    analyses: &'a ModuleAnalyses<'a>,
     family: &'a DescriptorRowFamily,
     machine_slots: &'a MachineSlots,
     members: Arc<[usize]>,
@@ -742,6 +802,7 @@ impl<'a> HybridWriteFrameRows<'a> {
     pub(crate) fn view(&self) -> DescriptorRowView<'_> {
         DescriptorRowView {
             rows: ViewRows::SharedWithOverrides {
+                analyses: self.analyses,
                 family: self.family,
                 machine_slots: self.machine_slots,
                 members: &self.members,
@@ -761,6 +822,7 @@ impl<'a> HybridWriteFrameRows<'a> {
 
     pub(crate) fn shared_rows(&self) -> DescriptorRows<'a> {
         DescriptorRows::Shared {
+            analyses: self.analyses,
             family: self.family,
             machine_slots: self.machine_slots,
             members: self.members.to_vec(),
@@ -774,9 +836,13 @@ impl<'a> DescriptorRowView<'a> {
         let (slice, shared, hybrid) = match self.rows {
             ViewRows::Slice(rows) => (rows, None, None),
             ViewRows::Shared {
-                family, members, ..
-            } => (&[][..], Some((family, members)), None),
+                analyses,
+                family,
+                members,
+                ..
+            } => (&[][..], Some((analyses, family, members)), None),
             ViewRows::SharedWithOverrides {
+                analyses,
                 family,
                 members,
                 overrides,
@@ -785,28 +851,40 @@ impl<'a> DescriptorRowView<'a> {
             } => (
                 &[][..],
                 None,
-                Some((family, members, overrides, slot_to_override)),
+                Some((analyses, family, members, overrides, slot_to_override)),
             ),
         };
         slice
             .iter()
-            .chain(shared.into_iter().flat_map(|(family, members)| {
-                members.iter().filter_map(move |slot| family.adapted(*slot))
+            .chain(shared.into_iter().flat_map(|(analyses, family, members)| {
+                members.iter().filter_map(move |&slot| {
+                    family.adapted(slot).or_else(|| {
+                        analyses
+                            .shared_row(family.slot_kind, family, slot)
+                            .as_ref()
+                            .ok()
+                            .map(|row| row.machine.as_ref())
+                    })
+                })
             }))
-            .chain(
-                hybrid
-                    .into_iter()
-                    .flat_map(|(family, members, overrides, slot_to_override)| {
-                        members.iter().filter_map(move |&slot| {
-                            let ov = slot_to_override[slot];
-                            if ov != u32::MAX {
-                                overrides.get(ov as usize)
-                            } else {
-                                family.adapted(slot)
-                            }
-                        })
-                    }),
-            )
+            .chain(hybrid.into_iter().flat_map(
+                |(analyses, family, members, overrides, slot_to_override)| {
+                    members.iter().filter_map(move |&slot| {
+                        let ov = slot_to_override[slot];
+                        if ov != u32::MAX {
+                            overrides.get(ov as usize)
+                        } else {
+                            family.adapted(slot).or_else(|| {
+                                analyses
+                                    .shared_row(family.slot_kind, family, slot)
+                                    .as_ref()
+                                    .ok()
+                                    .map(|row| row.machine.as_ref())
+                            })
+                        }
+                    })
+                },
+            ))
     }
 
     pub fn len(self) -> usize {
@@ -845,6 +923,29 @@ impl<'a> DescriptorRowView<'a> {
             ViewRows::Shared { .. } | ViewRows::SharedWithOverrides { .. } => {
                 self.shared_member(machine)
             }
+        }
+    }
+
+    /// Whether `machine` has a unique row in this view without forcing
+    /// lazy re-adaptation of an evicted `DescriptorMachine` row.
+    pub(crate) fn contains_member(self, machine: MachineId) -> bool {
+        match self.rows {
+            ViewRows::Slice(rows) => {
+                let mut matching = rows.iter().filter(|row| row.id == machine);
+                matching.next().is_some() && matching.next().is_none()
+            }
+            ViewRows::Shared {
+                machine_slots,
+                members,
+                ..
+            }
+            | ViewRows::SharedWithOverrides {
+                machine_slots,
+                members,
+                ..
+            } => machine_slots
+                .slot(machine)
+                .is_some_and(|slot| members_contains(members, slot)),
         }
     }
 
@@ -910,19 +1011,27 @@ impl<'a> DescriptorRowView<'a> {
         slot_kind: DescriptorSlotKind,
         types_len: usize,
     ) -> Option<&'a OnceLock<Option<crate::descriptors::dataflow::engine::State>>> {
-        let (family, machine_slots, members, slot_to_override) = match self.rows {
+        let (analyses, family, machine_slots, members, slot_to_override) = match self.rows {
             ViewRows::Shared {
+                analyses,
                 family,
                 machine_slots,
                 members,
-            } => (family, machine_slots, members, None),
+            } => (analyses, family, machine_slots, members, None),
             ViewRows::SharedWithOverrides {
+                analyses,
                 family,
                 machine_slots,
                 members,
                 slot_to_override,
                 ..
-            } => (family, machine_slots, members, Some(slot_to_override)),
+            } => (
+                analyses,
+                family,
+                machine_slots,
+                members,
+                Some(slot_to_override),
+            ),
             ViewRows::Slice(_) => return None,
         };
         if family.slot_kind != slot_kind || family.types_len != types_len {
@@ -937,13 +1046,20 @@ impl<'a> DescriptorRowView<'a> {
         {
             return None;
         }
-        let row = family.by_slot.get(slot)?.get()?.as_ref().ok()?;
+        let row = family
+            .by_slot
+            .get(slot)?
+            .get()
+            .unwrap_or_else(|| analyses.shared_row(family.slot_kind, family, slot))
+            .as_ref()
+            .ok()?;
         std::ptr::eq(row.machine.as_ref(), machine).then_some(&row.entry_state)
     }
 
     fn shared_member(self, machine: MachineId) -> Option<&'a DescriptorMachine> {
         match self.rows {
             ViewRows::Shared {
+                analyses,
                 family,
                 machine_slots,
                 members,
@@ -952,9 +1068,16 @@ impl<'a> DescriptorRowView<'a> {
                 if !members_contains(members, slot) {
                     return None;
                 }
-                family.adapted(slot)
+                family.adapted(slot).or_else(|| {
+                    analyses
+                        .shared_row(family.slot_kind, family, slot)
+                        .as_ref()
+                        .ok()
+                        .map(|row| row.machine.as_ref())
+                })
             }
             ViewRows::SharedWithOverrides {
+                analyses,
                 family,
                 machine_slots,
                 members,
@@ -969,7 +1092,13 @@ impl<'a> DescriptorRowView<'a> {
                 if ov != u32::MAX {
                     overrides.get(ov as usize)
                 } else {
-                    family.adapted(slot)
+                    family.adapted(slot).or_else(|| {
+                        analyses
+                            .shared_row(family.slot_kind, family, slot)
+                            .as_ref()
+                            .ok()
+                            .map(|row| row.machine.as_ref())
+                    })
                 }
             }
             ViewRows::Slice(_) => None,
@@ -1025,15 +1154,17 @@ impl<'a, const N: usize> From<&'a [DescriptorMachine; N]> for DescriptorRowView<
     }
 }
 
-impl<'a> From<&'a DescriptorRows<'_>> for DescriptorRowView<'a> {
-    fn from(rows: &'a DescriptorRows<'_>) -> Self {
+impl<'a> From<&'a DescriptorRows<'a>> for DescriptorRowView<'a> {
+    fn from(rows: &'a DescriptorRows<'a>) -> Self {
         match rows {
             DescriptorRows::Shared {
+                analyses,
                 family,
                 machine_slots,
                 members,
             } => Self {
                 rows: ViewRows::Shared {
+                    analyses,
                     family,
                     machine_slots,
                     members,
@@ -1141,6 +1272,51 @@ pub struct ReusableModuleAnalyses {
 }
 
 impl ReusableModuleAnalyses {
+    /// Drops heavy adapted `DescriptorMachine` rows and `ValidatedGraph`s while
+    /// keeping `ModuleSummaries`, `callees_by_slot`, `CallFences`,
+    /// `ClaimCatalogue`, and all module indices warm for subsequent waves.
+    pub fn evict_descriptor_rows(&mut self) {
+        for family in &mut self.rows {
+            if let Some(family) = family.get_mut() {
+                family.evict_rows();
+            }
+        }
+        if let Some(summaries) = self.descriptor_summaries.as_mut() {
+            summaries.evict_validated_graphs();
+        }
+    }
+
+    /// Evicts adapted `DescriptorMachine` rows and `ValidatedGraph`s only for
+    /// completed machine slots whose remaining caller count reached zero,
+    /// avoiding any re-adaptation while keeping wave memory bounded.
+    pub fn evict_slots(&mut self, slots: &[usize]) {
+        if slots.is_empty() {
+            return;
+        }
+        for family in &mut self.rows {
+            if let Some(family) = family.get_mut() {
+                family.evict_slots(slots);
+            }
+        }
+        if let Some(summaries) = self.descriptor_summaries.as_mut() {
+            summaries.evict_validated_graphs_for_slots(slots);
+        }
+    }
+
+    /// Evicts adapted `DescriptorMachine` rows only when total resident rows
+    /// across families exceed `max_rows`, bounding wave RAM while keeping small
+    /// modules and hot callees warm across consecutive waves.
+    pub fn evict_descriptor_rows_if_over(&mut self, max_rows: usize) {
+        let populated: usize = self
+            .rows
+            .iter()
+            .filter_map(|family| family.get().map(DescriptorRowFamily::populated_rows))
+            .sum();
+        if populated > max_rows {
+            self.evict_descriptor_rows();
+        }
+    }
+
     /// Extracts the adapted borrowed-storage descriptor row and optional
     /// dataflow summary for `slot` when the detached bundle had no dynamic calls
     /// and the slot's machine identity matches `machine_id`.
@@ -1486,6 +1662,10 @@ impl<'m> ModuleAnalyses<'m> {
                 continue;
             }
             if let Some(cell) = family.by_slot.get(*slot) {
+                let _ = family
+                    .callees_by_slot
+                    .get(*slot)
+                    .map(|callees_cell| callees_cell.set(Ok(Arc::clone(&entry.callees))));
                 let _ = cell.set(Ok(SharedRow {
                     machine: SharedDescriptorMachine::Seeded(Arc::clone(&entry.row)),
                     callees: SharedCallees::Seeded(Arc::clone(&entry.callees)),
@@ -1514,6 +1694,50 @@ impl<'m> ModuleAnalyses<'m> {
                     descriptor_summaries.seed_published(entry.machine_id, summary.clone());
                 }
             }
+        }
+    }
+
+    /// Drops heavy adapted `DescriptorMachine` rows and `ValidatedGraph`s
+    /// between waves while keeping `ModuleSummaries`, `callees_by_slot`,
+    /// `CallFences`, `ClaimCatalogue`, and all module indices intact.
+    pub fn evict_descriptor_rows(&mut self) {
+        for family in &mut self.rows {
+            if let Some(family) = family.get_mut() {
+                family.evict_rows();
+            }
+        }
+        if let Some(summaries) = self.descriptor_summaries.get_mut() {
+            summaries.evict_validated_graphs();
+        }
+    }
+
+    /// Evicts adapted `DescriptorMachine` rows and `ValidatedGraph`s only for
+    /// completed machine slots whose remaining caller count reached zero,
+    /// avoiding any re-adaptation while keeping wave memory bounded.
+    pub fn evict_slots(&mut self, slots: &[usize]) {
+        if slots.is_empty() {
+            return;
+        }
+        for family in &mut self.rows {
+            if let Some(family) = family.get_mut() {
+                family.evict_slots(slots);
+            }
+        }
+        if let Some(summaries) = self.descriptor_summaries.get_mut() {
+            summaries.evict_validated_graphs_for_slots(slots);
+        }
+    }
+
+    /// Evicts adapted `DescriptorMachine` rows only when total resident rows
+    /// across families exceed `max_rows`.
+    pub fn evict_descriptor_rows_if_over(&mut self, max_rows: usize) {
+        let populated: usize = self
+            .rows
+            .iter()
+            .filter_map(|family| family.get().map(DescriptorRowFamily::populated_rows))
+            .sum();
+        if populated > max_rows {
+            self.evict_descriptor_rows();
         }
     }
 
@@ -1631,6 +1855,9 @@ impl<'m> ModuleAnalyses<'m> {
                 summary_changed_slots,
                 |id| {
                     let slot = machine_slots.slot(id)?;
+                    if let Some(callees) = family.callees_by_slot.get(slot)?.get() {
+                        return callees.as_ref().ok().map(Arc::as_ref);
+                    }
                     let row = family.by_slot.get(slot)?.get()?.as_ref().ok()?;
                     Some(row.callees.as_slice())
                 },
@@ -1988,12 +2215,33 @@ impl<'m> ModuleAnalyses<'m> {
                 .iter()
                 .filter_map(|&root| self.machine_slots.slot(root)),
         );
+        let dynamic_slots = self.dynamic_slots();
+        let can_skip_cached = dynamic_slots.is_empty();
+        let root_flags = if can_skip_cached {
+            let mut flags = vec![false; self.module.machines.len()];
+            for &root in &roots {
+                if let Some(slot) = self.machine_slots.slot(root) {
+                    flags[slot] = true;
+                }
+            }
+            flags
+        } else {
+            Vec::new()
+        };
         let reached = self.reach(roots.iter().copied(), |slot, pending| {
+            if can_skip_cached
+                && !root_flags[slot]
+                && let Some(cached) = family.callees_by_slot[slot].get()
+            {
+                if let Ok(callees) = cached {
+                    pending.extend_from_slice(callees.as_ref());
+                }
+                return;
+            }
             if let Ok(row) = self.shared_row(kind, family, slot) {
                 pending.extend_from_slice(row.callees.as_slice());
             }
         });
-        let dynamic_slots = self.dynamic_slots();
         if !dynamic_slots.is_empty()
             && reached.slots.iter().any(|slot| {
                 family.adapted(*slot).is_some() && members_contains(dynamic_slots, *slot)
@@ -2005,17 +2253,20 @@ impl<'m> ModuleAnalyses<'m> {
                 .collect::<Result<Vec<_>, _>>()
                 .map(DescriptorRows::Owned);
         }
-        if let Some(error) = reached
-            .slots
-            .iter()
-            .find_map(|slot| self.shared_row(kind, family, *slot).as_ref().err())
-        {
+        if let Some(error) = reached.slots.iter().find_map(|slot| {
+            if let Some(cached) = family.callees_by_slot[*slot].get() {
+                cached.as_ref().err()
+            } else {
+                self.shared_row(kind, family, *slot).as_ref().err()
+            }
+        }) {
             return Err(*error);
         }
         if let Some(machine) = reached.missing.first() {
             return Err(DescriptorGraphError::MissingOrAmbiguousMachine(*machine));
         }
         Ok(DescriptorRows::Shared {
+            analyses: self,
             family,
             machine_slots: &self.machine_slots,
             members: reached.slots,
@@ -2092,12 +2343,16 @@ impl<'m> ModuleAnalyses<'m> {
         let family = self.family(DescriptorSlotKind::BorrowedStorage);
         let mut link_count = 0usize;
         for (slot, machine) in self.module.machines.iter().enumerate() {
-            let row = if let Some(existing) = family.by_slot[slot].get() {
-                existing.as_ref().ok()?
+            let callees: &[MachineId] = if let Some(existing) = family.callees_by_slot[slot].get() {
+                existing.as_ref().ok()?.as_ref()
+            } else if let Some(existing) = family.by_slot[slot].get() {
+                existing.as_ref().ok()?.callees.as_slice()
             } else if slots[slot].affected {
                 self.shared_row(DescriptorSlotKind::BorrowedStorage, family, slot)
                     .as_ref()
                     .ok()?
+                    .callees
+                    .as_slice()
             } else if !machine.blocks.is_empty()
                 && machine_has_borrowed_storage(self.types(), machine)
             {
@@ -2105,20 +2360,30 @@ impl<'m> ModuleAnalyses<'m> {
             } else {
                 continue;
             };
-            slots[slot].has_callees = !row.callees.as_slice().is_empty();
-            link_count = link_count.checked_add(row.callees.as_slice().len())?;
+            slots[slot].has_callees = !callees.is_empty();
+            link_count = link_count.checked_add(callees.len())?;
         }
 
         // Shared rows already contain distinct callees. Each call pair needs
         // exactly one link, even when many machines call the same target.
         u32::try_from(link_count).ok()?;
         let mut links = Vec::with_capacity(link_count);
-        for (caller_slot, cell) in family.by_slot.iter().enumerate() {
+        for caller_slot in 0..slot_count {
             if !slots[caller_slot].has_callees {
                 continue;
             }
-            let row = cell.get()?.as_ref().ok()?;
-            for &callee in row.callees.as_slice() {
+            let callees: &[MachineId] =
+                if let Some(existing) = family.callees_by_slot[caller_slot].get() {
+                    existing.as_ref().ok()?.as_ref()
+                } else {
+                    family.by_slot[caller_slot]
+                        .get()?
+                        .as_ref()
+                        .ok()?
+                        .callees
+                        .as_slice()
+                };
+            for &callee in callees {
                 let target = &mut slots[self.machine_slots.slot(callee)?];
                 links.push(CallerLink {
                     caller_slot: caller_slot as u32,
@@ -2308,7 +2573,13 @@ impl<'m> ModuleAnalyses<'m> {
         slot: usize,
     ) -> &'f SharedRowResult {
         family.by_slot[slot].get_or_init(|| {
-            let machine = self.adapt(kind, slot, &[], GenericCallInputs::default(), None)?;
+            let machine = match self.adapt(kind, slot, &[], GenericCallInputs::default(), None) {
+                Ok(machine) => machine,
+                Err(error) => {
+                    let _ = family.callees_by_slot[slot].set(Err(error));
+                    return Err(error);
+                }
+            };
             let mut callees = Vec::new();
             push_callees(&machine, &mut callees);
             if callees.len() > 1 {
@@ -2317,9 +2588,11 @@ impl<'m> ModuleAnalyses<'m> {
                 }
                 callees.dedup();
             }
+            let callees: Arc<[MachineId]> = Arc::from(callees);
+            let _ = family.callees_by_slot[slot].set(Ok(Arc::clone(&callees)));
             Ok(SharedRow {
                 machine: SharedDescriptorMachine::Inline(machine),
-                callees: SharedCallees::Inline(Arc::from(callees)),
+                callees: SharedCallees::Inline(callees),
                 entry_state: OnceLock::new(),
             })
         })
@@ -2437,10 +2710,47 @@ impl<'m> ModuleAnalyses<'m> {
         let mut members = Vec::with_capacity(worklist.len());
         let mut missing: Option<MachineId> = None;
         let mut reverse_edges = Vec::new();
+        let initial_roots = worklist.len();
         let mut cursor = 0usize;
         while cursor < worklist.len() {
             let slot = worklist[cursor];
+            let is_root = cursor < initial_roots;
             cursor += 1;
+            let mut visit_callee = |id: MachineId| {
+                if let Some(callee_slot) = self.machine_slots.slot(id) {
+                    reverse_edges.push((callee_slot as u32, slot as u32));
+                    if !visited[callee_slot] {
+                        visited[callee_slot] = true;
+                        worklist.push(callee_slot);
+                    }
+                } else {
+                    missing = Some(missing.map_or(id, |old| old.min(id)));
+                }
+            };
+            if !checked_provider_slots[slot]
+                && !is_root
+                && let Some(cached) = family.callees_by_slot[slot].get()
+            {
+                match cached {
+                    Ok(callees) => {
+                        for &id in callees.iter() {
+                            visit_callee(id);
+                        }
+                        members.push(slot);
+                    }
+                    Err(
+                        error @ (DescriptorGraphError::IncompleteMachine { .. }
+                        | DescriptorGraphError::InexactReferenceBacking { .. }),
+                    ) => unreadable(*error)?,
+                    Err(DescriptorGraphError::MissingOrAmbiguousMachine(machine)) => {
+                        return Err(crate::borrowed_storage::WriteFrameError {
+                            machine: Some(*machine),
+                            detail: "write frame has no unique machine",
+                        });
+                    }
+                }
+                continue;
+            }
             let row_res: Result<&DescriptorMachine, DescriptorGraphError> =
                 if checked_provider_slots[slot] {
                     let prepared = std::mem::replace(&mut slot_to_override[slot], u32::MAX);
@@ -2468,17 +2778,7 @@ impl<'m> ModuleAnalyses<'m> {
                 };
             match row_res {
                 Ok(machine_row) => {
-                    for_each_callee(machine_row, |id| {
-                        if let Some(callee_slot) = self.machine_slots.slot(id) {
-                            reverse_edges.push((callee_slot as u32, slot as u32));
-                            if !visited[callee_slot] {
-                                visited[callee_slot] = true;
-                                worklist.push(callee_slot);
-                            }
-                        } else {
-                            missing = Some(missing.map_or(id, |old| old.min(id)));
-                        }
-                    });
+                    for_each_callee(machine_row, visit_callee);
                     members.push(slot);
                 }
                 Err(
@@ -2509,6 +2809,7 @@ impl<'m> ModuleAnalyses<'m> {
         crate::dependents::mark_dependents(&reverse_edges, &mut affected_by_override)
             .map_err(|_| graph_error())?;
         Ok(HybridWriteFrameRows {
+            analyses: self,
             family,
             machine_slots: &self.machine_slots,
             members: Arc::from(members),
@@ -2565,6 +2866,7 @@ impl<'m> ModuleAnalyses<'m> {
             });
         }
         Ok(DescriptorRows::Shared {
+            analyses: self,
             family,
             machine_slots: &self.machine_slots,
             members,
@@ -2594,24 +2896,50 @@ impl<'m> ModuleAnalyses<'m> {
             }
         }
         self.prepare_root_rows(kind, family, worklist.iter().copied());
+        let initial_roots = worklist.len();
         let mut members = Vec::with_capacity(worklist.len());
         let mut missing: Option<MachineId> = None;
         let mut cursor = 0usize;
         while cursor < worklist.len() {
             let slot = worklist[cursor];
+            let is_root = cursor < initial_roots;
             cursor += 1;
+            let mut visit_callee = |id: MachineId| {
+                if let Some(callee_slot) = self.machine_slots.slot(id) {
+                    if !visited[callee_slot] {
+                        visited[callee_slot] = true;
+                        worklist.push(callee_slot);
+                    }
+                } else {
+                    missing = Some(missing.map_or(id, |old| old.min(id)));
+                }
+            };
+            if !is_root && let Some(cached) = family.callees_by_slot[slot].get() {
+                match cached {
+                    Ok(callees) => {
+                        for &id in callees.iter() {
+                            visit_callee(id);
+                        }
+                        members.push(slot);
+                    }
+                    Err(
+                        error @ (DescriptorGraphError::IncompleteMachine { .. }
+                        | DescriptorGraphError::InexactReferenceBacking { .. }),
+                    ) => unreadable(*error)?,
+                    Err(DescriptorGraphError::MissingOrAmbiguousMachine(machine)) => {
+                        return Err(crate::borrowed_storage::WriteFrameError {
+                            machine: Some(*machine),
+                            detail: "write frame has no unique machine",
+                        });
+                    }
+                }
+                continue;
+            }
             match self.shared_row(kind, family, slot) {
                 Ok(shared) => {
-                    for_each_callee(shared.machine.as_ref(), |id| {
-                        if let Some(callee_slot) = self.machine_slots.slot(id) {
-                            if !visited[callee_slot] {
-                                visited[callee_slot] = true;
-                                worklist.push(callee_slot);
-                            }
-                        } else {
-                            missing = Some(missing.map_or(id, |old| old.min(id)));
-                        }
-                    });
+                    for &id in shared.callees.as_slice() {
+                        visit_callee(id);
+                    }
                     members.push(slot);
                 }
                 Err(
@@ -2636,6 +2964,7 @@ impl<'m> ModuleAnalyses<'m> {
             members.sort_unstable();
         }
         Ok(DescriptorRows::Shared {
+            analyses: self,
             family,
             machine_slots: &self.machine_slots,
             members,

@@ -216,7 +216,7 @@ fn cycle_claim_lifetime_distinguishes_in_cycle_multi_block_release_from_escape()
             additional_input_qualifications: Vec::new(),
             qualification_establishments: Vec::new(),
             claims: vec![StructuralResultClaimBinding {
-                path: claim_path.clone(),
+                path: claim_path.clone().into(),
                 claim: claim_id,
             }],
         })),

@@ -431,6 +431,11 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
             )
         }),
     )?;
+    if let Some(table) = names.get_mut_if_unique() {
+        for (_, entry) in table.iter_mut() {
+            entry.compact();
+        }
+    }
 
     let mut deferred_const_declarations = Vec::new();
     let deferred_consts = std::mem::take(&mut context.deferred_const_initializers);
@@ -896,6 +901,9 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
     drop(record_declarations);
     drop(declarations);
     drop(binder_crash_relaxations);
+    if elaboration.module.machines.len() >= 256 {
+        worker_budget::purge_phase_memory();
+    }
     elaboration.names = names;
     for group in context.clause_calls.chunk_by(|a, b| a.0 == b.0) {
         let machine_id = group[0].0;

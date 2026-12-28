@@ -584,10 +584,10 @@ impl BlockBindings {
                     .filter(|(id, claim)| kept(id, claim))
             };
             if !remaining()
-                .map(|(id, claim)| (claim.place, *id, &claim.path))
+                .map(|(id, claim)| (claim.place, *id, claim.path.as_slice()))
                 .eq(expected
                     .iter()
-                    .map(|binding| (Some(source), binding.claim, &binding.path)))
+                    .map(|binding| (Some(source), binding.claim, binding.path.as_ref())))
             {
                 let mut actual = Vec::new();
                 let mut unreturned = Vec::new();
@@ -595,7 +595,7 @@ impl BlockBindings {
                     if claim.place == Some(source) {
                         actual.push(terminal_psi::StructuralResultClaimBinding {
                             claim: *id,
-                            path: claim.path.clone(),
+                            path: claim.path.clone().into(),
                         });
                     } else {
                         unreturned.push(*id);

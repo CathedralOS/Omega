@@ -192,7 +192,7 @@ impl SharedClaimCatalogue {
         &self,
         declarations: &[StructuralTypeDeclaration],
         root: StructuralTypeId,
-    ) -> Result<&[Vec<Path>], Error> {
+    ) -> Result<&[Arc<[Path]>], Error> {
         let position = self
             .sorted_entries
             .binary_search_by_key(&root, |&(id, _)| id)
@@ -201,7 +201,7 @@ impl SharedClaimCatalogue {
             let lookup = |identity| self.declaration(declarations, identity);
             let claim_types = crate::owned_structure::ClaimTypes::prepared(&lookup, &self.roster);
             crate::owned_structure::claim_catalogue(&claim_types, root, usize::MAX)
-                .map(Arc::from)
+                .map(|paths| paths.into_iter().map(Arc::from).collect())
                 .map_err(Error::malformed)
         }) {
             Ok(paths) => Ok(paths.as_ref()),
@@ -252,7 +252,7 @@ impl<'types> Catalogues<'types> {
             types: crate::owned_structure::ClaimTypes::new(types).map_err(Error::malformed)?,
         })
     }
-    pub(super) fn paths(&mut self, root: StructuralTypeId) -> Result<&[Vec<Path>], Error> {
+    pub(super) fn paths(&mut self, root: StructuralTypeId) -> Result<&[Arc<[Path]>], Error> {
         let position = self
             .rows
             .binary_search_by_key(&root, |row| row.structural_type)
@@ -261,6 +261,7 @@ impl<'types> Catalogues<'types> {
         if paths.is_none() {
             *paths = Some(
                 crate::owned_structure::claim_catalogue(&self.types, root, usize::MAX)
+                    .map(|rows| rows.into_iter().map(Arc::from).collect())
                     .map_err(Error::malformed)?,
             );
         }
@@ -269,7 +270,7 @@ impl<'types> Catalogues<'types> {
 }
 
 impl<'shared, 'types> CatalogueLedger<'shared, 'types> {
-    pub(super) fn paths(&mut self, root: StructuralTypeId) -> Result<&[Vec<Path>], Error> {
+    pub(super) fn paths(&mut self, root: StructuralTypeId) -> Result<&[Arc<[Path]>], Error> {
         match self {
             Self::Shared {
                 shared,
@@ -330,14 +331,17 @@ pub(super) fn fresh(next: &mut u64) -> Result<ClaimId, Error> {
         .ok_or_else(|| Error::malformed("claim identity overflows"))?;
     Ok(id)
 }
-pub(super) fn validate_bindings(expected: &[Vec<Path>], supplied: &[Binding]) -> Result<(), Error> {
+pub(super) fn validate_bindings<P: AsRef<[Path]>>(
+    expected: &[P],
+    supplied: &[Binding],
+) -> Result<(), Error> {
     validate_binding_paths(expected, supplied, true)
 }
 
 /// A known value carries its active case's paths. An incoming unknown value
 /// needs a guarded binding for every potentially active claim in its type.
-pub(super) fn validate_binding_paths(
-    expected: &[Vec<Path>],
+pub(super) fn validate_binding_paths<P: AsRef<[Path]>>(
+    expected: &[P],
     supplied: &[Binding],
     complete: bool,
 ) -> Result<(), Error> {
@@ -352,7 +356,9 @@ pub(super) fn validate_binding_paths(
     }
     if supplied.len() == 1 {
         let valid = (!complete || expected.len() == 1)
-            && expected.iter().any(|path| path == &supplied[0].path);
+            && expected
+                .iter()
+                .any(|path| path.as_ref() == supplied[0].path.as_ref());
         return if valid {
             Ok(())
         } else {
@@ -372,7 +378,7 @@ pub(super) fn validate_binding_paths(
     }
     let mut paths = supplied
         .iter()
-        .map(|row| row.path.as_slice())
+        .map(|row| row.path.as_ref())
         .collect::<Vec<_>>();
     if !paths.is_sorted() {
         paths.sort_unstable();
@@ -380,7 +386,7 @@ pub(super) fn validate_binding_paths(
     if paths.windows(2).any(|pair| pair[0] == pair[1])
         || expected
             .iter()
-            .filter(|path| paths.binary_search(&path.as_slice()).is_ok())
+            .filter(|path| paths.binary_search(&path.as_ref()).is_ok())
             .count()
             != paths.len()
     {
@@ -428,14 +434,18 @@ pub fn publish_callable_claims(
                 for path in catalogue.paths(parameter.structural_type)? {
                     entries.push(terminal_psi::TerminalDynamicClaimPath {
                         root: argument_index,
-                        path: path.clone(),
+                        path: path.to_vec(),
                     });
                 }
             }
         }
         contract.entry_claim_paths = entries;
         contract.result_claim_paths = match contract.result.structural() {
-            Some(carrier) => catalogue.paths(carrier)?.to_vec(),
+            Some(carrier) => catalogue
+                .paths(carrier)?
+                .iter()
+                .map(|path| path.to_vec())
+                .collect(),
             None => Vec::new(),
         };
     }
@@ -456,7 +466,7 @@ pub(super) fn publish_entry_claims(
             entries.push(EntryClaim {
                 claim: fresh(&mut next)?,
                 input: formal.place,
-                path: path.clone(),
+                path: path.to_vec(),
             });
         }
     }
@@ -561,7 +571,7 @@ pub(super) fn prepare_loan_completions(
                 .map(|path| {
                     Ok(Binding {
                         claim: fresh(next)?,
-                        path,
+                        path: Arc::from(path),
                     })
                 })
                 .collect::<Result<Vec<_>, Error>>()?

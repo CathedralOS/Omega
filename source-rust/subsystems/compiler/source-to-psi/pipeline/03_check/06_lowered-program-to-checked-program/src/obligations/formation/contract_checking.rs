@@ -300,7 +300,23 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
         let shared_analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
             .ok()
             .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls));
-        let run_shape_and_formation = || {
+        // Validate write frames across active machines reusing the shared
+        // module analyses so Stage 06 Pass 1/2 inherits warm descriptor caches.
+        // Formation and clause errors still precede write-frame refusals.
+        let write_frames_res = if skip_unchanged_non_scalar {
+            Ok(())
+        } else {
+            let _sub = monitor.phase("prepare_contract_checking/write_frames");
+            if let Some(analyses) = shared_analyses.as_ref() {
+                terminal_semantics::borrowed_storage::validate_write_frames_for_machines_with_analyses(
+                    analyses,
+                    pass_one_reuse.map(|reuse| reuse.changed_cfg_or_non_scalar.as_ref()),
+                )
+            } else {
+                terminal_semantics::borrowed_storage::validate_write_frames(&elaboration.module)
+            }
+        };
+        let shape_result = {
             use terminal_semantics::structural_qualifications::{
                 GenericShapeValidationRequest, validate_generic_shape,
             };
@@ -354,26 +370,6 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                 Err(errors) => Err(Ok(errors)),
             }
         };
-        let run_write_frames = || {
-            if skip_unchanged_non_scalar {
-                return Ok(());
-            }
-            let _sub = monitor.phase("prepare_contract_checking/write_frames");
-            if let Some(analyses) = &shared_analyses {
-                terminal_semantics::borrowed_storage::validate_write_frames_for_machines_with_analyses(
-                    analyses,
-                    pass_one_reuse.map(|reuse| reuse.changed_cfg_or_non_scalar.as_ref()),
-                )
-            } else {
-                terminal_semantics::borrowed_storage::validate_write_frames(&elaboration.module)
-            }
-        };
-        // Write frames request all published bodies together. Let that
-        // check populate shared descriptor rows in parallel before shape
-        // validation follows individual roots through the same call graph.
-        // Formation and clause errors still precede write-frame refusals.
-        let write_frames_res = run_write_frames();
-        let shape_result = run_shape_and_formation();
         let reusable_analyses = if shape_result.is_ok() && write_frames_res.is_ok() {
             shared_analyses.map(|analyses| CarriedPreparedAnalyses {
                 analyses: analyses.into_reusable(),

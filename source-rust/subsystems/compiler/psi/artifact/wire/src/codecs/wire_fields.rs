@@ -77,7 +77,7 @@ wire_record! {
         foreign_descriptor: Flag,
         abstract_opaque: Flag,
     }
-    ClaimBinding: StructuralResultClaimBinding { claim: Id, path: Path }
+    ClaimBinding: StructuralResultClaimBinding { claim: Id, path: ArcPath }
 }
 
 pub(crate) type Resident = Optional<ResidentSource>;
@@ -92,6 +92,22 @@ pub(crate) type CrashRoutes = List<super::super::contract_wire::Bucket>;
 pub(crate) use psi_callable_encoding::contracts::MachineDeclaration;
 pub(crate) use psi_callable_encoding::signatures::{ArgumentSubstitution, Commitment};
 pub(crate) use psi_declaration_encoding::structural_fields::FieldPath;
+
+pub(crate) struct ArcPath;
+impl Field<std::sync::Arc<[terminal_psi::StructuralPathSegment]>> for ArcPath {
+    fn write(
+        writer: &mut Writer,
+        value: &std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
+    ) -> Result<(), CodecError> {
+        psi_declaration_encoding::places::encode_structural_path(writer, "operation path", value)
+    }
+    fn read(
+        reader: &mut Reader<'_>,
+    ) -> Result<std::sync::Arc<[terminal_psi::StructuralPathSegment]>, CodecError> {
+        Path::<{ psi_declaration_encoding::fields::STRUCTURAL_PATH }>::read(reader)
+            .map(std::sync::Arc::from)
+    }
+}
 
 pub(crate) struct I64;
 impl Field<i64> for I64 {

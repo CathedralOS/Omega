@@ -115,12 +115,18 @@ impl<'input> EncodedPsiSections<'input> {
 }
 
 /// Facts needed to reopen a published program after the producing process exits.
+///
+/// Stores the canonical compressed `metadata_len || metadata || PSIOEVD\0` wire
+/// section directly and populates `evidence` lazily on demand so published
+/// artifacts never hold hundreds of megabytes of unpacked proof seals in RAM.
 #[derive(Debug, Clone)]
 struct PublicationSection {
     metadata: std::sync::Arc<psi_publication_records::PublishedEntryMetadata>,
     metadata_bytes: std::sync::Arc<[u8]>, // Eagerly encoded & limit-checked entry metadata bytes.
-    evidence: Option<crate::EncodedOperationEvidence>,
-    wire_bytes: std::sync::Arc<std::sync::OnceLock<Vec<u8>>>, // Lazily materialized `metadata_len || metadata || PSIOEVD\0`.
+    has_evidence: bool,
+    seals_origin: Option<std::sync::Weak<Vec<crate::ObligationEvidenceSeal>>>, // Zero-retention identity token for `with_publication_from_prior`.
+    evidence: std::sync::Arc<std::sync::OnceLock<crate::EncodedOperationEvidence>>,
+    wire_bytes: std::sync::Arc<std::sync::OnceLock<Vec<u8>>>, // Canonical `metadata_len || metadata || PSIOEVD\0`.
     rebind_seed: Option<(
         std::sync::Arc<std::sync::OnceLock<Vec<u8>>>,
         terminal_psi::TerminalPsiIdentity,
@@ -273,7 +279,7 @@ impl CanonicalTerminalArtifact {
     fn require_portable_scope(
         closed: &ClosedTerminalModule,
     ) -> Result<(), CanonicalTerminalArtifactError> {
-        if closed.module().identities.invocation_scope().is_some() {
+        if !closed.is_portable() {
             return Err(CanonicalTerminalArtifactError::Semantic(
                 CodecError::MalformedStructuralFoundation(
                     "invocation code cannot enter a portable Terminal artifact",
@@ -343,7 +349,7 @@ impl CanonicalTerminalArtifact {
                 && let Some(prior_bytes) = prior_wire.get()
             {
                 let mut cloned = prior_bytes.clone();
-                if section.evidence.is_some() {
+                if section.has_evidence {
                     // Offset: 8 (metadata_len) + metadata_bytes + 8 (PSIOEVD\0) + 2 (format marker).
                     let identity_offset = 8 + section.metadata_bytes.len() + 10;
                     debug_assert!(cloned.len() >= identity_offset + 34);
@@ -357,7 +363,9 @@ impl CanonicalTerminalArtifact {
             let mut bytes = Vec::with_capacity(8 + section.metadata_bytes.len());
             encode_section_len(&mut bytes, section.metadata_bytes.len());
             bytes.extend_from_slice(&section.metadata_bytes);
-            if let Some(encoded) = &section.evidence {
+            if section.has_evidence
+                && let Some(encoded) = section.evidence.get()
+            {
                 let encoded_bytes = crate::encode_operation_evidence(encoded.evidence())
                     .expect("validated operation evidence must encode canonically");
                 bytes.extend_from_slice(&encoded_bytes);
@@ -366,13 +374,35 @@ impl CanonicalTerminalArtifact {
         })
     }
 
+    fn validate_publication_metadata(
+        &self,
+        metadata: &psi_publication_records::PublishedEntryMetadata,
+    ) -> bool {
+        if let Some(facts) = self.semantic_module.publication_facts() {
+            let entry_ids: Vec<terminal_psi::TerminalIdentityIndex> =
+                facts.entry_declarations.iter().map(|&(id, _)| id).collect();
+            let calling_ids: Vec<Option<terminal_psi::TerminalIdentityIndex>> = facts
+                .calling_policy_requests
+                .iter()
+                .map(|row| row.as_ref().map(|&(id, _)| id))
+                .collect();
+            return metadata.validate_declarations_against_facts(
+                &facts.machine_ids,
+                &facts.unoptimized_machine_ids,
+                &entry_ids,
+                &calling_ids,
+            );
+        }
+        metadata.validate_declarations(self.semantic_module())
+    }
+
     pub fn with_publication(
         mut self,
         metadata: std::sync::Arc<psi_publication_records::PublishedEntryMetadata>,
         evidence: Option<std::sync::Arc<crate::EvidenceSeals>>,
     ) -> Result<Self, CanonicalTerminalArtifactError> {
         if self.publication.is_some()
-            || !metadata.validate_declarations(self.semantic_module())
+            || !self.validate_publication_metadata(&metadata)
             || evidence
                 .as_ref()
                 .is_some_and(|evidence| evidence.module != self.view().identity())
@@ -387,15 +417,17 @@ impl CanonicalTerminalArtifact {
         encode_section_len(&mut bytes, metadata_bytes.len());
         bytes.extend_from_slice(&metadata_bytes);
         let metadata_bytes: std::sync::Arc<[u8]> = metadata_bytes.into();
-        // Encode and verify `PSIOEVD\0` once so `manifest()` and `to_bytes()`
-        // never re-serialize or re-verify seals, while deferring the whole-section
-        // `manifest.with_publication` BLAKE3 hash until `manifest()` is requested.
-        let evidence = evidence
-            .map(|evidence| {
-                crate::EncodedOperationEvidence::encode_into_bytes(evidence, &mut bytes)
-            })
-            .transpose()
-            .map_err(CanonicalTerminalArtifactError::Semantic)?;
+        // Encode and verify `PSIOEVD\0` once into compact compressed wire bytes
+        // and immediately release the unpacked `EvidenceSeals` (`~240 MiB` on
+        // xtask); `encoded_evidence()` lazily rehydrates from `wire_bytes` only
+        // when a downstream native consumer inspects seals.
+        let has_evidence = evidence.is_some();
+        let seals_origin = evidence.as_ref().map(|ev| ev.seals.downgrade());
+        if let Some(evidence) = evidence {
+            let encoded = crate::EncodedOperationEvidence::encode_into_bytes(evidence, &mut bytes)
+                .map_err(CanonicalTerminalArtifactError::Semantic)?;
+            drop(encoded);
+        }
         let wire_bytes = std::sync::OnceLock::new();
         let _ = wire_bytes.set(bytes);
         self.published_manifest = std::sync::Arc::new(std::sync::OnceLock::new());
@@ -404,7 +436,9 @@ impl CanonicalTerminalArtifact {
         self.publication = Some(PublicationSection {
             metadata,
             metadata_bytes,
-            evidence,
+            has_evidence,
+            seals_origin,
+            evidence: std::sync::Arc::new(std::sync::OnceLock::new()),
             wire_bytes: std::sync::Arc::new(wire_bytes),
             rebind_seed: None,
         });
@@ -424,25 +458,39 @@ impl CanonicalTerminalArtifact {
         };
         let target_identity = self.view().identity();
         if self.publication.is_some()
-            || !prior_section
-                .metadata
-                .validate_declarations(self.semantic_module())
+            || !self.validate_publication_metadata(&prior_section.metadata)
             || evidence
                 .as_ref()
                 .is_some_and(|evidence| evidence.module != target_identity)
         {
             return Err(CanonicalTerminalArtifactEnvelopeError::InvalidPublication.into());
         }
-        let evidence = match (&prior_section.evidence, evidence) {
-            (Some(prior_encoded), Some(new_evidence)) => Some(
-                prior_encoded
+        if prior_section.has_evidence != evidence.is_some() {
+            return Err(CanonicalTerminalArtifactEnvelopeError::InvalidPublication.into());
+        }
+        let evidence_cell = std::sync::Arc::new(std::sync::OnceLock::new());
+        let seals_origin = if let Some(new_evidence) = evidence {
+            let origin = new_evidence.seals.downgrade();
+            if let Some(prior_encoded) = prior_section.evidence.get() {
+                let rebound = prior_encoded
                     .rebind_module(new_evidence)
-                    .ok_or(CanonicalTerminalArtifactEnvelopeError::InvalidPublication)?,
-            ),
-            (None, None) => None,
-            (Some(_), None) | (None, Some(_)) => {
+                    .ok_or(CanonicalTerminalArtifactEnvelopeError::InvalidPublication)?;
+                let _ = evidence_cell.set(rebound);
+            } else if prior_section
+                .seals_origin
+                .as_ref()
+                .is_some_and(|weak| new_evidence.seals.matches_weak(weak))
+                && prior_section.wire_bytes.get().is_some()
+            {
+                // `prior` already verified and compressed this exact seal
+                // allocation into `prior_section.wire_bytes`; keep `evidence_cell`
+                // empty so rebinding retains zero unpacked seals in RAM.
+            } else {
                 return Err(CanonicalTerminalArtifactEnvelopeError::InvalidPublication.into());
             }
+            Some(origin)
+        } else {
+            None
         };
         let rebind_seed = Some((
             std::sync::Arc::clone(&prior_section.wire_bytes),
@@ -454,7 +502,9 @@ impl CanonicalTerminalArtifact {
         self.publication = Some(PublicationSection {
             metadata: std::sync::Arc::clone(&prior_section.metadata),
             metadata_bytes: std::sync::Arc::clone(&prior_section.metadata_bytes),
-            evidence,
+            has_evidence: prior_section.has_evidence,
+            seals_origin,
+            evidence: evidence_cell,
             wire_bytes: std::sync::Arc::new(std::sync::OnceLock::new()),
             rebind_seed,
         });
@@ -491,7 +541,16 @@ impl CanonicalTerminalArtifact {
     }
 
     pub fn encoded_evidence(&self) -> Option<&crate::EncodedOperationEvidence> {
-        self.publication.as_ref()?.evidence.as_ref()
+        let section = self.publication.as_ref()?;
+        if !section.has_evidence {
+            return None;
+        }
+        Some(section.evidence.get_or_init(|| {
+            let wire = Self::publication_bytes(section);
+            let psioevd_offset = 8 + section.metadata_bytes.len();
+            crate::EncodedOperationEvidence::decode(&wire[psioevd_offset..])
+                .expect("validated publication PSIOEVD section must decode")
+        }))
     }
 
     /// This is a proof-search input only. No host trust is inherited.
@@ -846,10 +905,20 @@ impl CanonicalTerminalArtifact {
             // spellings. Commit the original section without assembling a copy.
             let manifest = artifact.headers().base_manifest.with_publication(section);
             artifact.published_manifest = std::sync::Arc::new(std::sync::OnceLock::from(manifest));
+            let has_evidence = evidence.is_some();
+            let seals_origin = evidence
+                .as_ref()
+                .map(|encoded| encoded.evidence().seals.downgrade());
+            let evidence_cell = std::sync::OnceLock::new();
+            if let Some(encoded) = evidence {
+                let _ = evidence_cell.set(encoded);
+            }
             artifact.publication = Some(PublicationSection {
                 metadata: std::sync::Arc::new(declarations),
                 metadata_bytes: canonical.into(),
-                evidence,
+                has_evidence,
+                seals_origin,
+                evidence: std::sync::Arc::new(evidence_cell),
                 wire_bytes: Default::default(),
                 rebind_seed: None,
             });
@@ -944,11 +1013,23 @@ impl CanonicalTerminalArtifact {
         }
     }
 
-    /// Compact the embedded `ClosedTerminalModule` to its canonical Format 330
-    /// wire bytes so downstream native emission stages do not hold the unpacked
-    /// `TerminalModule` in RAM once Native 03 target lowering has finished.
+    /// Compact the embedded `ClosedTerminalModule` and `PublicationSection` to
+    /// their canonical wire bytes so downstream stages and finished products do
+    /// not hold the unpacked `TerminalModule` or unpacked `EvidenceSeals` in RAM.
     pub fn compact_to_wire(&self) -> Result<Self, CodecError> {
         let compacted = std::sync::Arc::new(self.semantic_module.compact_to_wire()?);
+        let publication = self.publication.as_ref().map(|section| {
+            let _ = Self::publication_bytes(section);
+            PublicationSection {
+                metadata: std::sync::Arc::clone(&section.metadata),
+                metadata_bytes: std::sync::Arc::clone(&section.metadata_bytes),
+                has_evidence: section.has_evidence,
+                seals_origin: section.seals_origin.clone(),
+                evidence: std::sync::Arc::new(std::sync::OnceLock::new()),
+                wire_bytes: std::sync::Arc::clone(&section.wire_bytes),
+                rebind_seed: None,
+            }
+        });
         Ok(Self {
             ledger_bytes: self.ledger_bytes.clone(),
             ledger: self.ledger.clone(),
@@ -956,7 +1037,7 @@ impl CanonicalTerminalArtifact {
             pending: self.pending.clone(),
             debug_bytes: self.debug_bytes.clone(),
             published_manifest: std::sync::Arc::clone(&self.published_manifest),
-            publication: self.publication.clone(),
+            publication,
             semantic_module: compacted,
         })
     }
@@ -1013,6 +1094,8 @@ impl CanonicalTerminalArtifact {
             let PublicationSection {
                 metadata,
                 metadata_bytes,
+                has_evidence: _,
+                seals_origin: _,
                 evidence,
                 wire_bytes,
                 rebind_seed,
@@ -1021,7 +1104,7 @@ impl CanonicalTerminalArtifact {
             drop(metadata_bytes);
             drop(wire_bytes);
             drop(rebind_seed);
-            let encoded = evidence?;
+            let encoded = std::sync::Arc::into_inner(evidence)?.into_inner()?;
             let evidence_arc = std::sync::Arc::clone(encoded.evidence());
             drop(encoded);
             let evidence_seals = std::sync::Arc::into_inner(evidence_arc)?;
@@ -1176,13 +1259,12 @@ pub(crate) mod execution_code {
         pub fn custody_identity(self) -> TerminalExecutionIdentity {
             TerminalExecutionIdentity {
                 semantic: SemanticCustody::Local(self.0.image.clone()),
-                invocation: self.module().identities.invocation_scope().cloned(),
+                invocation: self.0.invocation_scope().cloned(),
             }
         }
         pub fn same_custody(self, other: Self) -> bool {
             (self.0.image.same_storage(&other.0.image) || self.identity() == other.identity())
-                && self.module().identities.invocation_scope()
-                    == other.module().identities.invocation_scope()
+                && self.0.invocation_scope() == other.0.invocation_scope()
         }
         pub fn module(self) -> &'code TerminalModule {
             self.0.module()
@@ -1726,7 +1808,7 @@ mod tests {
         if let Some(ledger) = received.proof_ledger() {
             rebuilt = rebuilt.with_proof_ledger(crate::proof_ledger::ProofLedger::new(
                 ledger.index.clone(),
-                ledger.evidence.clone(),
+                ledger.decode_all_seals().unwrap(),
             ));
         }
         assert_eq!(
@@ -2086,7 +2168,10 @@ mod tests {
             .expect("direct ledger decode succeeds on valid artifact");
         let full = CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
         assert_eq!(direct.index, full.proof_ledger().unwrap().index);
-        assert_eq!(direct.evidence, full.proof_ledger().unwrap().evidence);
+        assert_eq!(
+            direct.decode_all_seals().unwrap(),
+            full.proof_ledger().unwrap().decode_all_seals().unwrap()
+        );
         assert!(
             CanonicalTerminalArtifact::decode_verified_stdlib_ledger(
                 &bytes, [0x11; 32], [0x55; 32]

@@ -71,6 +71,7 @@ impl Drop for ProductStep<'_> {
 
 pub(in super::super) fn compile_product_for_extent_target(
     source: &crate::StageSource<'_>,
+    owned_syntax: Option<&mut crate::SourceSyntax>,
     entry: super::super::ProductEntry<'_>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
@@ -87,20 +88,47 @@ pub(in super::super) fn compile_product_for_extent_target(
         ProductEntry::EmitPsi(session) => (None, Some(session)),
     };
     let started = Instant::now();
+    // Single-target builds can never trigger multi-target provider cohort
+    // re-runs, so move `SourceSyntax` directly into Stage 02 without retaining
+    // a duplicate `Arc<SyntaxTrees>` across Stages 02–07.
+    let can_consume_syntax =
+        extent_target_override.is_none() && source.product.realization_targets.len() == 1;
     let request = timings.record_scope(
         StageMeta::new(
             "Product/assemble",
             "ParsedStageSources",
             "ResolutionRequest",
         ),
-        |timings| {
-            crate::driver::side_table_pipeline::side_table_request_from_stage_source(
+        |timings| match owned_syntax {
+            Some(syntax_slot) if can_consume_syntax => {
+                crate::driver::side_table_pipeline::side_table_request_from_owned_syntax(
+                    std::mem::take(syntax_slot),
+                    &source.parsed.files,
+                    &source.parsed.imports,
+                    &source.product,
+                    explicit_entry_machine,
+                    timings,
+                    None,
+                )
+            }
+            Some(syntax_slot) => {
+                crate::driver::side_table_pipeline::side_table_request_from_owned_syntax(
+                    syntax_slot.clone(),
+                    &source.parsed.files,
+                    &source.parsed.imports,
+                    &source.product,
+                    explicit_entry_machine,
+                    timings,
+                    None,
+                )
+            }
+            None => crate::driver::side_table_pipeline::side_table_request_from_stage_source(
                 &source.parsed,
                 &source.product,
                 explicit_entry_machine,
                 timings,
                 None,
-            )
+            ),
         },
     )?;
     let optimization = request.optimization.clone();
@@ -398,6 +426,7 @@ pub(in super::super) fn compile_product_for_extent_target(
             for (cohort_index, &cohort_target) in cohort_targets.iter().enumerate() {
                 let compiled = compile_product_for_extent_target(
                     source,
+                    None,
                     entry,
                     if cohort_index == last_index {
                         declaration_usage.take()
@@ -2146,6 +2175,9 @@ pub(in super::super) fn compile_product_for_extent_target(
         }
         drop(extra_root_machines);
         drop(typed);
+        if elaboration.module.machines.len() >= 256 {
+            worker_budget::purge_phase_memory();
+        }
     }
 
     let lowered_instructions = elaboration.lowered_instruction_count();
@@ -2235,19 +2267,15 @@ pub(in super::super) fn compile_product_for_extent_target(
     {
         crate::registered_tests::verify_adapter(
             binding,
-            &checked.program().elaboration().module,
+            checked.program().module(),
             entry,
             selected,
         )?;
     }
-    validate_foreign_crash_routes(
-        &checked.program().elaboration().module,
-        &exports,
-        &exported_data,
-    )?;
+    validate_foreign_crash_routes(checked.program().module(), &exports, &exported_data)?;
     validate_synchronization_progress_profile_admission(
         root_purpose,
-        &checked.program().elaboration().module,
+        checked.program().module(),
         &prepared_provider_selections,
         &prepared_product.policy.grants,
     )?;
@@ -2267,6 +2295,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     );
     let dependency_calls = build_side_table_dependency_calls(
         checked.program().elaboration(),
+        checked.program().module(),
         &collected_calls,
         &source.parsed.imports,
     );
@@ -2332,53 +2361,25 @@ pub(in super::super) fn compile_product_for_extent_target(
         )
     };
 
-    let (psi, program_arc, published_module) = match Arc::try_unwrap(program_arc) {
-        Ok(program) => {
-            let (psi, remainder) = timings.record_scope(stages::EMIT_PSI, |timings| {
-                let (prepared_pub, remainder) =
-                    checked_program_to_psi::PreparedTerminalPublication::from_checked_program_owned(
-                        program,
-                        terminal_codec::TerminalPublication::Portable,
-                    )?;
-                let psi = finish_publish(prepared_pub, timings)?;
-                Ok::<_, Vec<Diagnostic>>((psi, remainder))
-            })?;
-            let published_module = psi.semantic_module_arc();
-            (Ok(psi), Arc::new(remainder), Some(published_module))
-        }
-        Err(program_arc) => {
-            let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
-                let prepared_pub =
-                    checked_program_to_psi::PreparedTerminalPublication::from_checked_program(
-                        &program_arc,
-                        terminal_codec::TerminalPublication::Portable,
-                    )?;
-                finish_publish(prepared_pub, timings)
-            });
-            (psi, program_arc, None)
-        }
-    };
-
-    let mut inner_summary = checked_program_to_psi::AcceptedTerminalSummary::from_checked_program(
-        program_arc,
-        terminal_codec::TerminalPublication::Portable,
-    )
-    .with_dependency_calls(dependency_calls);
-    if let Some(module) = published_module {
-        inner_summary = inner_summary.with_published_module(module);
-    }
-    let summary = crate::publication::AcceptedTerminalSummary::new(
-        inner_summary,
+    // Run unsafe-service collection, target dependency admission, and native
+    // supply completion while `program_arc` still owns the in-memory checked
+    // module (whose blocks are cold) so Stage 07 can stream the module directly
+    // into compact Format 330 wire bytes without any downstream rehydration.
+    let pre_summary = crate::publication::AcceptedTerminalSummary::new(
+        checked_program_to_psi::AcceptedTerminalSummary::from_checked_program(
+            program_arc,
+            terminal_codec::TerminalPublication::Portable,
+        )
+        .with_dependency_calls(dependency_calls),
         Arc::clone(&source.parsed.files),
     );
-
     let unsafe_services = timings.record_result(
         StageMeta::new(
             "Product/collect unsafe services",
             "TerminalSummary",
             "UnsafeServices",
         ),
-        || Ok::<_, std::convert::Infallible>(summary.unsafe_services()),
+        || Ok::<_, std::convert::Infallible>(pre_summary.unsafe_services()),
     );
     let Ok(unsafe_services) = unsafe_services;
     let started_admission = Instant::now();
@@ -2386,7 +2387,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     let settled_admissions: Vec<(Box<str>, Result<(), Vec<Diagnostic>>)> = match &unsafe_services {
         Ok(unsafe_services) => {
             let inputs = DependencyAdmissionInputs {
-                summary: &summary,
+                summary: &pre_summary,
                 exports: &exports,
                 providers: &prepared_product.providers,
                 lowered_requirements: &lowered_requirements,
@@ -2419,9 +2420,63 @@ pub(in super::super) fn compile_product_for_extent_target(
             admission_time.as_micros(),
         );
     }
+    let native_supplies_result = timings.record_result(stages::CHECK_SELECTIONS, || {
+        Ok::<_, std::convert::Infallible>(complete_native_supplies(
+            &prepared_product.native_supplies,
+            &default_body_native_bindings,
+            &lowered_requirements,
+            &pre_summary,
+            source.product.native_bindings.formations,
+        ))
+    });
+    let Ok(native_supplies_result) = native_supplies_result;
+    let (program_arc, dependency_calls) = pre_summary
+        .into_published()
+        .into_checked_program_and_calls()
+        .expect("product summary owns checked program");
+
+    let (psi, program_arc) = match Arc::try_unwrap(program_arc) {
+        Ok(program) => {
+            let (psi, remainder) = timings.record_scope(stages::EMIT_PSI, |timings| {
+                let (prepared_pub, remainder) =
+                    checked_program_to_psi::PreparedTerminalPublication::from_checked_program_owned(
+                        program,
+                        terminal_codec::TerminalPublication::Portable,
+                    )?;
+                let psi = finish_publish(prepared_pub, timings)?;
+                Ok::<_, Vec<Diagnostic>>((psi, remainder))
+            })?;
+            (Ok(psi), Arc::new(remainder))
+        }
+        Err(program_arc) => {
+            let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
+                let prepared_pub =
+                    checked_program_to_psi::PreparedTerminalPublication::from_checked_program(
+                        &program_arc,
+                        terminal_codec::TerminalPublication::Portable,
+                    )?;
+                finish_publish(prepared_pub, timings)
+            });
+            (psi, program_arc)
+        }
+    };
+
+    let inner_summary = checked_program_to_psi::AcceptedTerminalSummary::from_checked_program(
+        program_arc,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .with_dependency_calls(dependency_calls);
+    let summary = crate::publication::AcceptedTerminalSummary::new(
+        inner_summary,
+        Arc::clone(&source.parsed.files),
+    );
+
     // Section 6 commits to the sealed publication. Keep the artifact owned
     // until the ledger has been encoded, then share it with consumers once.
     let mut psi = psi?;
+    if lowered_instructions >= 50_000 {
+        worker_budget::purge_phase_memory();
+    }
     if let Some(ledger) = proof_session.and_then(crate::ProofSession::take_output) {
         psi = timings.record_scope(
             StageMeta::new("Product/encode proof ledger", "ProofLedger", "PublishedPsi"),
@@ -2429,16 +2484,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         );
     }
     let psi = Arc::new(psi);
-    let native_supplies = timings.record_result(stages::CHECK_SELECTIONS, || {
-        complete_native_supplies(
-            &prepared_product.native_supplies,
-            &default_body_native_bindings,
-            &lowered_requirements,
-            &summary,
-            source.product.native_bindings.formations,
-        )
-    })?;
-
+    let native_supplies = native_supplies_result?;
     let unsafe_services = unsafe_services?;
     stats.record_baseline(started.elapsed());
     Ok(SideTableCompiledProduct {

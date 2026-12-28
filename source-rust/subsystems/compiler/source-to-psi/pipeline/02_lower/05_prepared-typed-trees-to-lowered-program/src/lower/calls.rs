@@ -52,8 +52,8 @@ pub(crate) fn publish_write_frames(
     } = dirty;
     use terminal_semantics::borrowed_storage::{
         DirectWriteFrameRequest, direct_write_frame_dependencies, inferred_published_write_frames,
-        inferred_published_write_frames_for_in, inferred_published_write_frames_in,
-        portable_write_frame, portable_write_frame_dependency,
+        inferred_published_write_frames_streaming, portable_write_frame,
+        portable_write_frame_dependency,
     };
     let selected = tables.machines.iter().flat_map(|(_, machine)| {
         machine
@@ -86,14 +86,16 @@ pub(crate) fn publish_write_frames(
             .ok()
         }
     }) {
-        Some(analyses) => {
+        Some(mut analyses) => {
             let inferred = if has_finished {
-                inferred_published_write_frames_for_in(&analyses, selected, &|machine| {
+                inferred_published_write_frames_streaming(&mut analyses, selected, &|machine| {
                     let slot = (machine.id.get() - 1) as usize;
                     !machine.blocks.is_empty() && !finished_slots[slot]
                 })
             } else {
-                inferred_published_write_frames_in(&analyses, selected)
+                inferred_published_write_frames_streaming(&mut analyses, selected, &|machine| {
+                    !machine.blocks.is_empty()
+                })
             };
             (inferred, Some(analyses.into_reusable()))
         }

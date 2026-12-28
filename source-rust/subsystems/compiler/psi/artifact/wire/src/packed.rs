@@ -215,6 +215,155 @@ pub(crate) fn write_tables(writer: &mut Writer, tables: &[&[u8]]) {
     debug_assert_eq!(packed.len(), 0);
 }
 
+/// Streams uncompressed table bytes into independent `PAGE`-sized (`1 MiB`)
+/// compressed pages without holding the full uncompressed table in RAM.
+/// Output written by [`Self::finish_into`] or [`finish_streaming_tables`] is
+/// bit-for-bit identical to [`write_tables`].
+pub(crate) struct StreamingPackedColumn {
+    total_len: usize,
+    pending: Vec<u8>,
+    compressed: Vec<u8>,
+}
+
+impl Default for StreamingPackedColumn {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StreamingPackedColumn {
+    pub(crate) fn new() -> Self {
+        Self {
+            total_len: 0,
+            pending: Vec::new(),
+            compressed: Vec::new(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn push_bytes(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        self.total_len = self
+            .total_len
+            .checked_add(bytes.len())
+            .expect("packed table byte length overflow");
+        self.pending.extend_from_slice(bytes);
+        if self.pending.len() >= PAGE {
+            self.flush_full_pages();
+        }
+    }
+
+    pub(crate) fn flush_full_pages(&mut self) {
+        let full_pages = self.pending.len() / PAGE;
+        if full_pages == 0 {
+            return;
+        }
+        let consumed = full_pages * PAGE;
+        if full_pages == 1
+            || std::thread::available_parallelism().map_or(1, |count| count.get()) <= 1
+        {
+            with_page_scratch(|scratch| {
+                let mut writer = Writer::with_bytes(std::mem::take(&mut self.compressed));
+                let (pages, _) = self.pending[..consumed].as_chunks::<PAGE>();
+                for page in pages {
+                    encode_page_with_scratch(&mut writer, page, scratch);
+                }
+                self.compressed = writer.finish();
+            });
+        } else {
+            let (raw_pages, _) = self.pending[..consumed].as_chunks::<PAGE>();
+            let pages: Vec<&[u8]> = raw_pages.iter().map(|page| page.as_slice()).collect();
+            let packed = terminal_semantics::ordered_work::map_batches(pages, |page| {
+                with_page_scratch(|scratch| {
+                    let mut buffer = Writer::default();
+                    encode_page_with_scratch(&mut buffer, page, scratch);
+                    buffer.finish()
+                })
+            });
+            for page in packed {
+                self.compressed.extend_from_slice(&page);
+            }
+        }
+        let remainder = self.pending.len() - consumed;
+        if remainder > 0 {
+            self.pending.copy_within(consumed.., 0);
+        }
+        self.pending.truncate(remainder);
+    }
+
+    fn take_tail_pages(&mut self) -> Option<Vec<Vec<u8>>> {
+        if self.total_len <= INLINE {
+            return None;
+        }
+        let mut pages = Vec::new();
+        for chunk in self.pending.chunks(PAGE) {
+            pages.push(chunk.to_vec());
+        }
+        self.pending.clear();
+        self.pending.shrink_to_fit();
+        Some(pages)
+    }
+}
+
+/// Finalizes an array of `StreamingPackedColumn`s into `writer` in canonical
+/// order, compressing any remaining tail pages in parallel. Output is
+/// bit-for-bit identical to [`write_tables`].
+pub(crate) fn finish_streaming_tables<const COLUMNS: usize>(
+    writer: &mut Writer,
+    mut columns: [StreamingPackedColumn; COLUMNS],
+) {
+    let mut tail_page_counts = [0usize; COLUMNS];
+    let mut tail_pages: Vec<Vec<u8>> = Vec::new();
+    for (index, column) in columns.iter_mut().enumerate() {
+        if let Some(pages) = column.take_tail_pages() {
+            tail_page_counts[index] = pages.len();
+            tail_pages.extend(pages);
+        }
+    }
+    let total_tail_bytes: usize = tail_pages.iter().map(Vec::len).sum();
+    let parallel = tail_pages.len() > 1
+        && total_tail_bytes >= 64 * 1024
+        && std::thread::available_parallelism().map_or(1, |count| count.get()) > 1;
+    let mut encoded_tails = if parallel {
+        terminal_semantics::ordered_work::map_batches(tail_pages, |page| {
+            with_page_scratch(|scratch| {
+                let mut buffer = Writer::default();
+                encode_page_with_scratch(&mut buffer, &page, scratch);
+                buffer.finish()
+            })
+        })
+        .into_iter()
+    } else {
+        with_page_scratch(|scratch| {
+            tail_pages
+                .into_iter()
+                .map(|page| {
+                    let mut buffer = Writer::default();
+                    encode_page_with_scratch(&mut buffer, &page, scratch);
+                    buffer.finish()
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+        })
+    };
+    for (index, column) in columns.into_iter().enumerate() {
+        put(writer, column.total_len as u64);
+        if column.total_len <= INLINE {
+            debug_assert!(column.compressed.is_empty());
+            debug_assert_eq!(column.pending.len(), column.total_len);
+            writer.bytes(&column.pending);
+        } else {
+            writer.bytes(&column.compressed);
+            for encoded in encoded_tails.by_ref().take(tail_page_counts[index]) {
+                writer.bytes(&encoded);
+            }
+        }
+    }
+    debug_assert_eq!(encoded_tails.len(), 0);
+}
+
 #[allow(unsafe_code)]
 mod pages;
 
@@ -879,6 +1028,24 @@ mod tests {
             }
             assert_eq!(ordered.as_bytes(), writer.as_bytes());
             assert_eq!(&*expand(writer.as_bytes()).unwrap(), &input[..length]);
+
+            // Streaming column fed in irregular chunks must be bit-identical.
+            let mut column = StreamingPackedColumn::new();
+            let mut offset = 0usize;
+            for step in [17usize, 111, 4096, 131_072, PAGE / 2, PAGE + 7]
+                .into_iter()
+                .cycle()
+            {
+                if offset >= length {
+                    break;
+                }
+                let end = (offset + step).min(length);
+                column.push_bytes(&input[offset..end]);
+                offset = end;
+            }
+            let mut streamed = Writer::default();
+            finish_streaming_tables(&mut streamed, [column]);
+            assert_eq!(streamed.as_bytes(), writer.as_bytes());
         }
     }
 

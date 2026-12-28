@@ -54,7 +54,7 @@ fn source_claim(
             {
                 for binding in &result.claims {
                     traversal.visit()?;
-                    if binding.path == path {
+                    if binding.path.as_ref() == path {
                         retain(binding.claim)?;
                     }
                 }

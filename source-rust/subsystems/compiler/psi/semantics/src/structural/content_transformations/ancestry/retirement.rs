@@ -127,7 +127,7 @@ fn produced_claim(operation: &Operation, identity: ClaimId) -> Result<ClaimLocat
     Ok(ClaimLocation {
         identity,
         place: result.place,
-        path: claim.path.clone(),
+        path: claim.path.to_vec(),
     })
 }
 

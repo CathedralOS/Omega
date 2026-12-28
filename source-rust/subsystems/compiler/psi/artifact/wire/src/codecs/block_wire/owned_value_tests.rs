@@ -238,7 +238,7 @@ fn owned_value_wire_preserves_projected_source_and_claim_identity() {
             qualification_establishments: Vec::new(),
             claims: vec![StructuralResultClaimBinding {
                 claim: ClaimId::new(8).unwrap(),
-                path: Vec::new(),
+                path: [].into(),
             }],
         })),
     };

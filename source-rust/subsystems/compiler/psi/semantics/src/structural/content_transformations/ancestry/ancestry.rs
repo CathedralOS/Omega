@@ -479,7 +479,7 @@ fn boundary_input_origins(
             &returned.segments,
         )
         .ok_or("content ancestry boundary output path is not a declared projection")?;
-        if path != binding.path {
+        if path.as_slice() != binding.path.as_ref() {
             continue;
         }
         let [input] = row.input_claims.as_slice() else {
@@ -621,7 +621,9 @@ pub(super) fn local_roots(
                                                 carrier,
                                                 path,
                                             )
-                                            .is_some_and(|resolved| resolved == binding.path)
+                                            .is_some_and(|resolved| {
+                                                resolved.as_slice() == binding.path.as_ref()
+                                            })
                                         })
                                     });
                                 establishes_at_path

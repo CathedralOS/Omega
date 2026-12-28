@@ -16,7 +16,6 @@ pub struct ModuleSlab<T> {
 #[derive(Clone)]
 pub struct SlabRange<T>(Storage<T>);
 
-#[derive(Clone)]
 enum Storage<T> {
     Building(Vec<T>),
     Sealed {
@@ -24,6 +23,19 @@ enum Storage<T> {
         start: usize,
         len: usize,
     },
+}
+
+impl<T: Clone> Clone for Storage<T> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Building(rows) => Self::Building(rows.clone()),
+            Self::Sealed { slab, start, len } => Self::Sealed {
+                slab: Arc::clone(slab),
+                start: *start,
+                len: *len,
+            },
+        }
+    }
 }
 
 impl<T> Default for SlabRange<T> {
@@ -79,12 +91,33 @@ impl<T> SlabRange<T> {
     pub fn as_slice(&self) -> &[T] {
         self
     }
+
+    pub fn len(&self) -> usize {
+        match &self.0 {
+            Storage::Building(rows) => rows.len(),
+            Storage::Sealed { len, .. } => *len,
+        }
+    }
+
+    /// True when this range owns a non-empty `Building` vector (e.g. after an
+    /// optimizer edit detached it from a shared `ModuleSlab`).
+    pub fn is_building_non_empty(&self) -> bool {
+        matches!(&self.0, Storage::Building(rows) if !rows.is_empty())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 impl<T: Clone> SlabRange<T> {
     fn edit(&mut self) -> &mut Vec<T> {
-        if let Storage::Sealed { .. } = self.0 {
-            *self = self.to_vec().into();
+        match &mut self.0 {
+            Storage::Building(_) => {}
+            Storage::Sealed { slab, start, len } => {
+                let rows = slab.rows[*start..*start + *len].to_vec();
+                self.0 = Storage::Building(rows);
+            }
         }
         let Storage::Building(rows) = &mut self.0 else {
             unreachable!("detached range")
@@ -203,10 +236,13 @@ impl<T: Clone> ModuleSlab<T> {
 }
 
 impl TerminalModule {
-    /// Freeze block children before moving the blocks themselves. Machine,
-    /// block and operation IDs remain local to their original owner.
-    pub fn pack_machine_columns(&mut self) {
-        let machines = &mut self.machines;
+    /// Pack one contiguous slice of machines into dedicated wave slabs so
+    /// worker-allocated vectors are consolidated immediately and can be
+    /// released per wave during Format 330 streaming publication.
+    pub fn pack_machines_slice(machines: &mut [crate::TerminalMachine]) {
+        if machines.is_empty() {
+            return;
+        }
         ModuleSlab::pack(
             machines
                 .iter_mut()
@@ -256,6 +292,50 @@ impl TerminalModule {
                 .iter_mut()
                 .map(|machine| &mut machine.content_partition_compositions),
         );
+    }
+
+    /// Freeze block children before moving the blocks themselves, partitioned
+    /// into independent wave-sized slabs so Stage 07 streaming drops each wave
+    /// immediately as its Format 330 bytes are emitted.
+    pub fn pack_machine_columns_in_waves(&mut self, wave_size: usize) {
+        let chunk = wave_size.max(1);
+        for wave in self.machines.chunks_mut(chunk) {
+            Self::pack_machines_slice(wave);
+        }
+    }
+
+    /// Re-packs only wave slices containing at least one detached `Building`
+    /// range (such as waves touched by Stage 06 `apply_closure`) so untouched
+    /// sealed waves stay zero-cost while mutated waves release old pinned slabs.
+    pub fn pack_mutated_machine_waves(&mut self, wave_size: usize) {
+        let chunk = wave_size.max(1);
+        for wave in self.machines.chunks_mut(chunk) {
+            let needs_repack = wave.iter().any(|machine| {
+                machine.blocks.is_building_non_empty()
+                    || machine.structural_places.is_building_non_empty()
+                    || machine.call_formations.is_building_non_empty()
+                    || machine.block_entry_claims.is_building_non_empty()
+                    || machine.loan_completions.is_building_non_empty()
+                    || machine.content_identity_reshuffles.is_building_non_empty()
+                    || machine
+                        .content_partition_compositions
+                        .is_building_non_empty()
+                    || machine.blocks.iter().any(|block| {
+                        block.operations.is_building_non_empty()
+                            || block.parameters.is_building_non_empty()
+                            || block.structural_parameters.is_building_non_empty()
+                    })
+            });
+            if needs_repack {
+                Self::pack_machines_slice(wave);
+            }
+        }
+    }
+
+    /// Freeze block children before moving the blocks themselves. Machine,
+    /// block and operation IDs remain local to their original owner.
+    pub fn pack_machine_columns(&mut self) {
+        self.pack_machine_columns_in_waves(256);
     }
 }
 

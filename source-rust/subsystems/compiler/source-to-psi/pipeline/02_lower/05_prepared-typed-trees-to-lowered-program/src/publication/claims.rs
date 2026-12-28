@@ -472,7 +472,7 @@ pub(crate) fn publish(
     Option<terminal_semantics::ReusableModuleAnalyses>,
     crate::lower::machine_order::DirtySlots,
 )> {
-    const CLAIM_PUBLISH_WAVE: usize = 256;
+    const CLAIM_PUBLISH_WAVE: usize = 512;
     let ClaimPublishInputs {
         origins,
         nominal_calls,

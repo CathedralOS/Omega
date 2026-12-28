@@ -109,7 +109,7 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
     } else {
         let mut sorted: Vec<_> = catalogue
             .iter()
-            .map(|binding| binding.path.as_slice())
+            .map(|binding| binding.path.as_ref())
             .collect();
         sorted.sort_unstable();
         sorted.windows(2).any(|pair| pair[1].starts_with(pair[0]))
@@ -123,11 +123,16 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
         .map_err(|_| ResultClaimCatalogError::TypedFrontierMismatch)?;
     let expected = super::owned_structure::claim_catalogue(&claim_types, root, catalogue.len())
         .map_err(|_| ResultClaimCatalogError::TypedFrontierMismatch)?;
-    let mut paths = catalogue.iter().map(|binding| &binding.path);
+    let mut paths = catalogue.iter().map(|binding| binding.path.as_ref());
     let matches_frontier = if ordered {
-        paths.eq(&expected)
+        paths.eq(expected.iter().map(Vec::as_slice))
     } else {
-        expected.len() == catalogue.len() && paths.all(|path| expected.binary_search(path).is_ok())
+        expected.len() == catalogue.len()
+            && paths.all(|path| {
+                expected
+                    .binary_search_by(|candidate| candidate.as_slice().cmp(path))
+                    .is_ok()
+            })
     };
     if !matches_frontier {
         return Err(ResultClaimCatalogError::TypedFrontierMismatch);
@@ -166,7 +171,7 @@ pub fn validate_result_claim_catalog_in<'returns>(
     } else {
         let mut sorted: Vec<_> = catalogue
             .iter()
-            .map(|binding| binding.path.as_slice())
+            .map(|binding| binding.path.as_ref())
             .collect();
         sorted.sort_unstable();
         sorted.windows(2).any(|pair| pair[1].starts_with(pair[0]))
@@ -181,11 +186,16 @@ pub fn validate_result_claim_catalog_in<'returns>(
     let claim_types = super::owned_structure::ClaimTypes::prepared(&lookup, roster);
     let expected = super::owned_structure::claim_catalogue(&claim_types, root, catalogue.len())
         .map_err(|_| ResultClaimCatalogError::TypedFrontierMismatch)?;
-    let mut paths = catalogue.iter().map(|binding| &binding.path);
+    let mut paths = catalogue.iter().map(|binding| binding.path.as_ref());
     let matches_frontier = if ordered {
-        paths.eq(&expected)
+        paths.eq(expected.iter().map(Vec::as_slice))
     } else {
-        expected.len() == catalogue.len() && paths.all(|path| expected.binary_search(path).is_ok())
+        expected.len() == catalogue.len()
+            && paths.all(|path| {
+                expected
+                    .binary_search_by(|candidate| candidate.as_slice().cmp(path))
+                    .is_ok()
+            })
     };
     if !matches_frontier {
         return Err(ResultClaimCatalogError::TypedFrontierMismatch);
@@ -195,11 +205,11 @@ pub fn validate_result_claim_catalog_in<'returns>(
         .ok_or(ResultClaimCatalogError::ReturnPathMismatch)
 }
 
-pub fn result_claim_paths_match_returns<'returns>(
-    catalogue: &[Vec<StructuralPathSegment>],
+pub fn result_claim_paths_match_returns<'returns, P: AsRef<[StructuralPathSegment]>>(
+    catalogue: &[P],
     returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
 ) -> bool {
-    matches_paths(catalogue, Vec::as_slice, returns)
+    matches_paths(catalogue, AsRef::as_ref, returns)
 }
 
 /// Caller and provider claim identities are local to their own machines.
@@ -208,7 +218,7 @@ pub fn result_claim_bindings_match_returns<'returns>(
     catalogue: &[StructuralResultClaimBinding],
     returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
 ) -> bool {
-    matches_paths(catalogue, |binding| binding.path.as_slice(), returns)
+    matches_paths(catalogue, |binding| binding.path.as_ref(), returns)
 }
 
 fn matches_paths<'returns, Entry>(
@@ -251,7 +261,7 @@ fn matches_ordered_paths<'returns, Entry>(
             bindings.len() != catalogue.len()
                 || !bindings
                     .iter()
-                    .map(|binding| binding.path.as_slice())
+                    .map(|binding| binding.path.as_ref())
                     .eq(catalogue.iter().map(&path_of))
                 || !claims_increasing(bindings)
         })

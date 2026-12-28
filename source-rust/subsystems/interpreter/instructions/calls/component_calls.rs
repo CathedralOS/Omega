@@ -341,7 +341,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                             left.structural_type,
                             &binding.path,
                         )?;
-                        let Some(index) = remaining.iter().position(|claim| claim.path == path)
+                        let Some(index) = remaining
+                            .iter()
+                            .position(|claim| claim.path.as_ref() == path.as_slice())
                         else {
                             return Err(reject("component result claim path differs".to_owned()));
                         };

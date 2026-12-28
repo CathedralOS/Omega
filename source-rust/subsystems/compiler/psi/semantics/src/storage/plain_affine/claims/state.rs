@@ -412,7 +412,32 @@ impl ClaimsState {
         self.at(place)
             .map(|claim| Binding {
                 claim: claim.identity,
-                path: claim.path.clone(),
+                path: Arc::from(claim.path.as_slice()),
+            })
+            .collect()
+    }
+    /// Like [`Self::under`], reusing canonical `Arc<[Path]>` slices from the
+    /// module's `SharedClaimCatalogue` so published `StructuralResultClaimBinding`
+    /// rows share path allocations across the entire module.
+    pub(super) fn under_interned(&self, place: PlaceId, catalogue: &[Arc<[Path]>]) -> Vec<Binding> {
+        self.at(place)
+            .map(|claim| {
+                let target = claim.path.as_slice();
+                let shared = catalogue
+                    .binary_search_by(|candidate| candidate.as_ref().cmp(target))
+                    .ok()
+                    .map(|index| Arc::clone(&catalogue[index]))
+                    .or_else(|| {
+                        catalogue
+                            .iter()
+                            .find(|candidate| candidate.as_ref() == target)
+                            .map(Arc::clone)
+                    })
+                    .unwrap_or_else(|| Arc::from(target));
+                Binding {
+                    claim: claim.identity,
+                    path: shared,
+                }
             })
             .collect()
     }

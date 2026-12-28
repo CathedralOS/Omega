@@ -279,6 +279,7 @@ pub(crate) fn rejudge_optimized_closure(
             }
             if needs_proof {
                 slot.machine = None;
+                slot.seals = None;
             }
         }
         if crate::reports::slow_check::timed() {

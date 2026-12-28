@@ -396,7 +396,7 @@ impl TerminalExecution<'_> {
                 .map(
                     |(identity, claim)| terminal_psi::StructuralResultClaimBinding {
                         claim: identity,
-                        path: claim.path,
+                        path: claim.path.into(),
                     },
                 )
                 .collect(),

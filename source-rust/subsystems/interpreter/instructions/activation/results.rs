@@ -441,12 +441,9 @@ impl ActivationCase {
         let claim_paths_match_lockstep = active
             .iter()
             .zip(self.claim_paths.iter())
-            .all(|(binding, actual_path)| binding.path.as_slice() == actual_path);
+            .all(|(binding, actual_path)| binding.path.as_ref() == actual_path);
         if !claim_paths_match_lockstep {
-            let mut required: Vec<_> = active
-                .iter()
-                .map(|binding| binding.path.as_slice())
-                .collect();
+            let mut required: Vec<_> = active.iter().map(|binding| binding.path.as_ref()).collect();
             if !required.is_sorted() {
                 required.sort_unstable();
             }
@@ -600,7 +597,7 @@ impl TerminalExecution<'_> {
                     .iter()
                     .map(|(claim, live)| terminal_psi::StructuralResultClaimBinding {
                         claim: *claim,
-                        path: live.path.clone(),
+                        path: live.path.clone().into(),
                     })
                     .collect();
                 let (bytes, view) = match (&self.structural_declaration(value_type)?.shape, &child)
@@ -907,7 +904,7 @@ impl TerminalExecution<'_> {
                     .iter()
                     .map(|(claim, live)| terminal_psi::StructuralResultClaimBinding {
                         claim: *claim,
-                        path: live.path.clone(),
+                        path: live.path.clone().into(),
                     })
                     .collect();
                 // A descriptor returned as the whole reply also needs its normal

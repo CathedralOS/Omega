@@ -407,9 +407,7 @@ pub fn encode_stdlib_build_psi(inputs: StdlibBuildEmissionInputs<'_>) -> Result<
     let artifact = CanonicalTerminalArtifact::from_closed_parts(closed, optimization, None)
         .map_err(|error| format!("cannot wrap stdlib Build artifact: {error}"))?;
     ledger.index.source_digest = source_digest;
-    for seals in &mut ledger.evidence {
-        seals.clear();
-    }
+    ledger.clear_evidence();
     ledger.build_companion = Some(companion_bytes);
     let sealed = artifact.with_proof_ledger(ledger);
     Ok(sealed.to_bytes())

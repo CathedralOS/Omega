@@ -1,5 +1,6 @@
 pub(crate) fn build_side_table_dependency_calls(
     elaboration: &terminal_check_tables::program::Elaboration,
+    module: &terminal_psi::TerminalModule,
     collected_calls: &[prepared_typed_trees_to_lowered_program::SideTableCallSite],
     imports: &[crate::source_symbols::SourceScopedTopLevelBinding],
 ) -> Vec<lowered_source_publication::SourceDependencyCallSummary> {
@@ -152,7 +153,7 @@ pub(crate) fn build_side_table_dependency_calls(
         };
 
     let mut summaries = Vec::new();
-    for machine in &elaboration.module.machines {
+    for machine in &module.machines {
         collect_machine(machine, &mut summaries);
     }
     summaries

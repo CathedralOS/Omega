@@ -277,7 +277,7 @@ impl State {
             if live.place.root == root
                 && let Some(binding) = claims
                     .iter()
-                    .find(|binding| binding.path == live.place.path)
+                    .find(|binding| binding.path.as_ref() == live.place.path.as_slice())
             {
                 live.claim = binding.claim;
             }
@@ -985,7 +985,7 @@ fn run_flow(
                         claim: binding.claim,
                         place: Place {
                             root: result.place,
-                            path: binding.path.clone(),
+                            path: binding.path.to_vec(),
                         },
                         pending: Some((
                             Place {
@@ -1064,7 +1064,7 @@ fn run_flow(
                         claim: binding.claim,
                         place: Place {
                             root: result.place,
-                            path: binding.path.clone(),
+                            path: binding.path.to_vec(),
                         },
                         pending: Some((root.clone(), *covered_case)),
                         counts_demand: true,
@@ -1081,7 +1081,7 @@ fn run_flow(
                         claim: restored.claim,
                         place: Place {
                             root: result.place,
-                            path: restored.path.clone(),
+                            path: restored.path.to_vec(),
                         },
                         pending: Some((root, *rejected_case)),
                         counts_demand: false,
@@ -1150,7 +1150,7 @@ fn run_flow(
                         claim: covered.claim,
                         place: Place {
                             root: result.place,
-                            path: covered.path.clone(),
+                            path: covered.path.to_vec(),
                         },
                         pending: Some((root.clone(), *covered_case)),
                         counts_demand: true,
@@ -1166,7 +1166,7 @@ fn run_flow(
                             claim: binding.claim,
                             place: Place {
                                 root: result.place,
-                                path: binding.path.clone(),
+                                path: binding.path.to_vec(),
                             },
                             pending: Some((root.clone(), *rejected_case)),
                             counts_demand: false,

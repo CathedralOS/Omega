@@ -66,7 +66,9 @@ impl StructuralOperationResult {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StructuralResultClaimBinding {
     pub claim: ClaimId,
-    pub path: Vec<StructuralPathSegment>,
+    /// Shared across identical type-catalogue claim paths so large modules do
+    /// not allocate hundreds of thousands of duplicate path vectors.
+    pub path: std::sync::Arc<[StructuralPathSegment]>,
 }
 
 impl OperationResult {

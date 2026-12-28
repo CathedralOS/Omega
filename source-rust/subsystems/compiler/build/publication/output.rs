@@ -1009,7 +1009,7 @@ impl CompletedProduct {
             .ok_or("saving requires a portable program")?;
         let artifact = first.unpublished_psi()?;
         // Every other target must produce these same canonical bytes below.
-        terminal_codec::admit_psi_publication(artifact.semantic_module())?;
+        artifact.view().closed_module().admit_psi_publication()?;
         if !path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))

@@ -256,8 +256,10 @@ impl Call<'_, '_> {
         {
             return Err("content call requires the active case of its projected output claim");
         }
-        exactly_one(self.result.claims.iter(), |binding| binding.path == path)
-            .ok_or("content call has no unique returned claim at its exact result path")?;
+        exactly_one(self.result.claims.iter(), |binding| {
+            binding.path.as_ref() == path.as_slice()
+        })
+        .ok_or("content call has no unique returned claim at its exact result path")?;
         Ok(ContentStructuralPlace {
             root: self.result.place,
             version: ContentPlaceVersion::Current,

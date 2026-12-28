@@ -69,34 +69,62 @@ impl ProductSchemaCustody {
         artifact: terminal_codec::TerminalExecutionView<'_>,
         questions: &SelectionQuestions,
     ) -> Self {
-        let module = artifact.module();
-        let policy_requests = &module.interfaces.calling_policy_requests;
-        let entry_contracts = &module.interfaces.program_entry_contracts;
-        if policy_requests.is_empty() && entry_contracts.is_empty() {
-            return Self {
-                artifact: artifact.custody_identity(),
-                declarations: Vec::new(),
-            };
-        }
         let mut requests: Vec<(&str, SchemaDeclaration)> =
-            Vec::with_capacity(policy_requests.len() + entry_contracts.len());
-        for request in policy_requests {
-            if let Ok(identity) = request.declaration.as_ref()
-                && let Some(name) = module.identities.text(*identity)
-            {
-                let mut declaration = SchemaDeclaration::new(*identity);
-                declaration.calling_policy = true;
-                requests.push((name, declaration));
-            }
-        }
-        for contract in entry_contracts {
-            let identity = contract.schema_declaration;
-            if let Some(name) = module.identities.text(identity) {
-                let mut declaration = SchemaDeclaration::new(identity);
-                declaration.entry = true;
-                requests.push((name, declaration));
-            }
-        }
+            if let Some(facts) = artifact.closed_module().publication_facts() {
+                if facts.calling_policy_requests.is_empty() && facts.entry_declarations.is_empty() {
+                    return Self {
+                        artifact: artifact.custody_identity(),
+                        declarations: Vec::new(),
+                    };
+                }
+                let mut rows = Vec::with_capacity(
+                    facts.calling_policy_requests.len() + facts.entry_declarations.len(),
+                );
+                for request in facts.calling_policy_requests.iter().flatten() {
+                    if let Some(name) = request.1.as_deref() {
+                        let mut declaration = SchemaDeclaration::new(request.0);
+                        declaration.calling_policy = true;
+                        rows.push((name, declaration));
+                    }
+                }
+                for (identity, name) in facts.entry_declarations.iter() {
+                    if let Some(name) = name.as_deref() {
+                        let mut declaration = SchemaDeclaration::new(*identity);
+                        declaration.entry = true;
+                        rows.push((name, declaration));
+                    }
+                }
+                rows
+            } else {
+                let module = artifact.module();
+                let policy_requests = &module.interfaces.calling_policy_requests;
+                let entry_contracts = &module.interfaces.program_entry_contracts;
+                if policy_requests.is_empty() && entry_contracts.is_empty() {
+                    return Self {
+                        artifact: artifact.custody_identity(),
+                        declarations: Vec::new(),
+                    };
+                }
+                let mut rows = Vec::with_capacity(policy_requests.len() + entry_contracts.len());
+                for request in policy_requests {
+                    if let Ok(identity) = request.declaration.as_ref()
+                        && let Some(name) = module.identities.text(*identity)
+                    {
+                        let mut declaration = SchemaDeclaration::new(*identity);
+                        declaration.calling_policy = true;
+                        rows.push((name, declaration));
+                    }
+                }
+                for contract in entry_contracts {
+                    let identity = contract.schema_declaration;
+                    if let Some(name) = module.identities.text(identity) {
+                        let mut declaration = SchemaDeclaration::new(identity);
+                        declaration.entry = true;
+                        rows.push((name, declaration));
+                    }
+                }
+                rows
+            };
         if requests.len() > 1 && !requests.windows(2).all(|rows| rows[0].0 < rows[1].0) {
             if !requests.is_sorted_by_key(|(name, _)| *name) {
                 // Stable sort preserves the first-seen `identity` per `name`.

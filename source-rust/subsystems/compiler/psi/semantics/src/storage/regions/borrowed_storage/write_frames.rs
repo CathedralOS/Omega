@@ -64,6 +64,171 @@ pub fn inferred_published_write_frames_in(
     })
 }
 
+/// Orders `slots` (indices into `module.machines`) into bottom-up static
+/// call-graph waves of at most `max_wave` machines so callees run before their
+/// callers and `ModuleAnalyses::evict_descriptor_rows` can release
+/// `DescriptorMachine` rows after each wave while keeping `ModuleSummaries` warm.
+pub fn bottom_up_slot_waves(
+    module: &terminal_psi::TerminalModule,
+    slots: &[usize],
+    max_wave: usize,
+) -> Vec<Vec<usize>> {
+    let max_wave = max_wave.max(1);
+    if slots.len() <= max_wave {
+        return if slots.is_empty() {
+            Vec::new()
+        } else {
+            vec![slots.to_vec()]
+        };
+    }
+    let machine_count = module.machines.len();
+    let dense_ids = module
+        .machines
+        .iter()
+        .enumerate()
+        .all(|(slot, machine)| machine.id.get() as usize == slot + 1);
+    let mut in_subset = vec![u32::MAX; machine_count];
+    for (local_idx, &slot) in slots.iter().enumerate() {
+        if slot < machine_count {
+            in_subset[slot] = local_idx as u32;
+        }
+    }
+    let local_count = slots.len();
+    let mut in_degree = vec![0u32; local_count];
+    let mut rev_counts = vec![0u32; local_count];
+    let mut edge_pairs: Vec<(u32, u32)> = Vec::new();
+    let mut seen_callees: Vec<u32> = Vec::new();
+    for (local_caller, &slot) in slots.iter().enumerate() {
+        let Some(machine) = module.machines.get(slot) else {
+            continue;
+        };
+        seen_callees.clear();
+        let mut record_callee = |callee_id: MachineId| {
+            let callee_slot = if dense_ids {
+                usize::try_from(callee_id.get() - 1).ok()
+            } else {
+                module.machine_position(callee_id)
+            };
+            let Some(callee_slot) = callee_slot.filter(|&index| index < machine_count) else {
+                return;
+            };
+            let local_callee = in_subset[callee_slot];
+            if local_callee != u32::MAX && local_callee as usize != local_caller {
+                seen_callees.push(local_callee);
+            }
+        };
+        for call in machine.module_invocations() {
+            record_callee(call.inputs.callee);
+        }
+        for block in &machine.blocks {
+            if let terminal_psi::Terminator::InvokeNoNormal { callee, .. } = &block.terminator {
+                record_callee(*callee);
+            }
+            for (_, actions) in block.terminator.cleanup_rosters() {
+                for action in actions {
+                    if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action
+                    {
+                        record_callee(cleanup.cleanup_machine);
+                    }
+                }
+            }
+        }
+        if seen_callees.len() > 1 {
+            seen_callees.sort_unstable();
+            seen_callees.dedup();
+        }
+        in_degree[local_caller] = seen_callees.len() as u32;
+        for &local_callee in &seen_callees {
+            rev_counts[local_callee as usize] += 1;
+            edge_pairs.push((local_callee, local_caller as u32));
+        }
+    }
+    let mut rev_offsets = vec![0u32; local_count + 1];
+    let mut total_edges = 0usize;
+    for index in 0..local_count {
+        rev_offsets[index] = total_edges as u32;
+        total_edges += rev_counts[index] as usize;
+    }
+    rev_offsets[local_count] = total_edges as u32;
+    let mut rev_edges = vec![0u32; total_edges];
+    let mut cursors = rev_offsets[..local_count].to_vec();
+    for (callee, caller) in edge_pairs {
+        let cursor = cursors[callee as usize] as usize;
+        rev_edges[cursor] = caller;
+        cursors[callee as usize] += 1;
+    }
+    let mut scheduled = vec![false; local_count];
+    let mut ready: Vec<usize> = (0..local_count)
+        .filter(|&index| in_degree[index] == 0)
+        .collect();
+    let mut next_ready: Vec<usize> = Vec::new();
+    let mut waves: Vec<Vec<usize>> = Vec::new();
+    let mut scheduled_count = 0usize;
+    let mut next_unscheduled = 0usize;
+    while scheduled_count < local_count {
+        if ready.is_empty() {
+            while next_unscheduled < local_count && scheduled[next_unscheduled] {
+                next_unscheduled += 1;
+            }
+            if next_unscheduled >= local_count {
+                break;
+            }
+            // Pull a bounded chunk of remaining cycle members so eviction stays bounded.
+            let mut cursor = next_unscheduled;
+            while cursor < local_count && ready.len() < max_wave {
+                if !scheduled[cursor] {
+                    ready.push(cursor);
+                }
+                cursor += 1;
+            }
+        }
+        next_ready.clear();
+        for &local_index in &ready {
+            if scheduled[local_index] {
+                continue;
+            }
+            scheduled[local_index] = true;
+            scheduled_count += 1;
+            if waves.is_empty() || waves[waves.len() - 1].len() >= max_wave {
+                waves.push(Vec::with_capacity(
+                    max_wave.min(local_count - scheduled_count + 1),
+                ));
+            }
+            waves
+                .last_mut()
+                .expect("wave created above")
+                .push(slots[local_index]);
+            let start = rev_offsets[local_index] as usize;
+            let end = rev_offsets[local_index + 1] as usize;
+            for &caller in &rev_edges[start..end] {
+                let caller_index = caller as usize;
+                if !scheduled[caller_index] && in_degree[caller_index] > 0 {
+                    in_degree[caller_index] -= 1;
+                    if in_degree[caller_index] == 0 {
+                        next_ready.push(caller_index);
+                    }
+                }
+            }
+        }
+        if next_ready.len() > 1 && !next_ready.is_sorted() {
+            next_ready.sort_unstable();
+        }
+        std::mem::swap(&mut ready, &mut next_ready);
+    }
+    waves
+}
+
+/// Like [`inferred_published_write_frames_for_in`], streaming inference in
+/// bottom-up call-graph waves and evicting adapted `DescriptorMachine` rows
+/// between waves while keeping `ModuleSummaries` and callee rosters warm.
+pub fn inferred_published_write_frames_streaming(
+    analyses: &mut crate::module_analyses::ModuleAnalyses<'_>,
+    _selected_operations: impl Iterator<Item = MachineId>,
+    include: &(impl Fn(&terminal_psi::TerminalMachine) -> bool + Sync),
+) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
+    derive_write_frames_streaming(analyses, include, &|_| Ok(()))
+}
+
 /// Like [`inferred_published_write_frames_in`], computing published write frames
 /// only for machines selected by `include` (while still reading callee summaries
 /// for the full module graph).
@@ -73,6 +238,153 @@ pub fn inferred_published_write_frames_for_in(
     include: &(impl Fn(&terminal_psi::TerminalMachine) -> bool + Sync),
 ) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
     derive_write_frames(analyses.module(), Some(analyses), include, &|_| Ok(()))
+}
+
+fn derive_write_frames_streaming(
+    analyses: &mut crate::module_analyses::ModuleAnalyses<'_>,
+    include: &(impl Fn(&terminal_psi::TerminalMachine) -> bool + Sync),
+    unreadable: &impl Fn(DescriptorGraphError) -> Result<(), WriteFrameError>,
+) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
+    const WRITE_FRAME_WAVE_MACHINES: usize = 512;
+    let module = analyses.module();
+    let mut frames = IdTable::default();
+    let mut included_slots = Vec::new();
+    for (slot, machine) in module.machines.iter().enumerate() {
+        if frames.push(None) != machine.id {
+            return Err(WriteFrameError::at(
+                machine.id,
+                "write-frame machines are not at their declared positions",
+            ));
+        }
+        if include(machine) {
+            included_slots.push(slot);
+        }
+    }
+    if included_slots.is_empty() {
+        return Ok(frames);
+    }
+    if !analyses.has_no_dynamic_calls() {
+        return derive_write_frames(module, Some(analyses), include, unreadable);
+    }
+    let mut checked_provider_slots: Vec<bool> = Vec::new();
+    let mut checked_provider_count = 0usize;
+    if !module.interfaces.provider_selections.is_empty() {
+        let checked_ids = analyses.boundary_providers().checked_provider_ids();
+        if !checked_ids.is_empty() {
+            checked_provider_slots = vec![false; module.machines.len()];
+            for (slot, machine) in module.machines.iter().enumerate() {
+                if machine.operations().any(|operation| {
+                    matches!(
+                        &operation.kind,
+                        terminal_psi::OperationKind::BoundaryCall { boundary, .. }
+                            if checked_ids.binary_search(boundary).is_ok()
+                    ) && matches!(
+                        crate::descriptor_results::boundary_calls::boundary_call_write_effect_for_row_indexed_with_providers(
+                            module,
+                            analyses.types(),
+                            analyses.unsafe_write_services(),
+                            Some(analyses.boundary_providers()),
+                            machine,
+                            operation,
+                            true,
+                            |place| machine.structural_place_type(place),
+                        ),
+                        crate::descriptor_results::ProviderWriteEffect::CheckedProvider(_)
+                    )
+                }) {
+                    checked_provider_slots[slot] = true;
+                    checked_provider_count += 1;
+                }
+            }
+        }
+    }
+    checked_provider_count += analyses.mark_stale_write_frame_slots(&mut checked_provider_slots);
+    let waves = bottom_up_slot_waves(module, &included_slots, WRITE_FRAME_WAVE_MACHINES);
+    let affected_summaries = (checked_provider_count > 0)
+        .then(|| crate::descriptors::dataflow::ModuleSummaries::for_replaced_rows(module));
+    for wave_slots in waves {
+        if checked_provider_count == 0 {
+            let shared_rows =
+                analyses.borrowed_storage_write_frame_rows_for(&wave_slots, unreadable)?;
+            let new_analysis = || {
+                analyses.analysis(
+                    crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                    &shared_rows,
+                )
+            };
+            let infer = |analysis: &mut DescriptorAnalysis<'_>, slot: usize| {
+                let machine = &module.machines[slot];
+                let result = machine_write_frame(machine, analysis)
+                    .map_err(|detail| WriteFrameError::at(machine.id, detail));
+                analysis.release_storage_snapshots();
+                result.map(|frame| (machine.id, frame))
+            };
+            for result in crate::ordered_work::map_in_order(wave_slots, new_analysis, infer) {
+                let (identity, frame) = result?;
+                *frames.get_mut(identity).ok_or_else(|| {
+                    WriteFrameError::at(identity, "write-frame owner disappeared")
+                })? = frame;
+            }
+        } else {
+            let affected_summaries = affected_summaries
+                .as_ref()
+                .expect("affected summaries prepared for hybrid write frames");
+            let hybrid = analyses.hybrid_write_frame_rows(
+                &wave_slots,
+                &checked_provider_slots,
+                unreadable,
+            )?;
+            let shared_for_unaffected = hybrid.shared_rows();
+            let new_analyses = || {
+                let shared_analysis = analyses.analysis(
+                    crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                    &shared_for_unaffected,
+                );
+                let mut hybrid_analysis = DescriptorAnalysis::with_type_index(
+                    analyses,
+                    hybrid.view(),
+                    crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                );
+                if let Some(summaries) = analyses.borrowed_storage_summaries() {
+                    hybrid_analysis.share_with_replaced_rows(
+                        affected_summaries,
+                        crate::descriptors::dataflow::engine::ReplacedRows {
+                            slots: analyses.machine_slots(),
+                            affected: hybrid.affected_slice(),
+                            original: summaries,
+                        },
+                    );
+                }
+                (shared_analysis, hybrid_analysis)
+            };
+            let frame_of = |machine: &terminal_psi::TerminalMachine,
+                            analysis: &mut DescriptorAnalysis<'_>| {
+                let frame = machine_write_frame(machine, analysis)
+                    .map_err(|detail| WriteFrameError::at(machine.id, detail));
+                analysis.release_storage_snapshots();
+                frame.map(|frame| (machine.id, frame))
+            };
+            let infer = |(shared_analysis, hybrid_analysis): &mut (
+                DescriptorAnalysis<'_>,
+                DescriptorAnalysis<'_>,
+            ),
+                         slot: usize| {
+                let machine = &module.machines[slot];
+                if hybrid.is_affected(slot) {
+                    frame_of(machine, hybrid_analysis)
+                } else {
+                    frame_of(machine, shared_analysis)
+                }
+            };
+            for result in crate::ordered_work::map_in_order(wave_slots, new_analyses, infer) {
+                let (identity, frame) = result?;
+                *frames.get_mut(identity).ok_or_else(|| {
+                    WriteFrameError::at(identity, "write-frame owner disappeared")
+                })? = frame;
+            }
+        }
+    }
+    Ok(frames)
 }
 
 fn derive_write_frames(
@@ -236,21 +548,38 @@ fn derive_write_frames(
             }
         }
     }
-    let graph_refs: Vec<&DescriptorMachine> = match &shared_rows {
-        Some(rows) => rows.iter().collect(),
-        None => owned_graph.iter().collect(),
-    };
-    let new_analysis = || match (analyses, &shared_rows) {
-        (Some(analyses), Some(rows)) => analyses.analysis(
-            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-            rows,
-        ),
-        (Some(analyses), None) => DescriptorAnalysis::with_borrowed_storage_slots_indexed(
+    if let Some(rows) = &shared_rows {
+        let analyses = analyses.expect("shared-row guard checked analyses");
+        let new_analysis = || {
+            analyses.analysis(
+                crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                rows,
+            )
+        };
+        let infer = |analysis: &mut DescriptorAnalysis<'_>, slot: usize| {
+            let machine = &module.machines[slot];
+            let result = machine_write_frame(machine, analysis)
+                .map_err(|detail| WriteFrameError::at(machine.id, detail));
+            analysis.release_storage_snapshots();
+            result.map(|frame| (machine.id, frame))
+        };
+        for result in crate::ordered_work::map_in_order(included_slots, new_analysis, infer) {
+            let (identity, frame) = result?;
+            *frames
+                .get_mut(identity)
+                .ok_or_else(|| WriteFrameError::at(identity, "write-frame owner disappeared"))? =
+                frame;
+        }
+        return Ok(frames);
+    }
+    let graph_refs: Vec<&DescriptorMachine> = owned_graph.iter().collect();
+    let new_analysis = || match analyses {
+        Some(analyses) => DescriptorAnalysis::with_borrowed_storage_slots_indexed(
             &module.types.structural_types,
             analyses.types(),
             &owned_graph,
         ),
-        (None, _) => DescriptorAnalysis::with_borrowed_storage_slots(
+        None => DescriptorAnalysis::with_borrowed_storage_slots(
             &module.types.structural_types,
             &owned_graph,
         ),
@@ -265,30 +594,13 @@ fn derive_write_frames(
         analysis.release_storage_snapshots();
         result.map(|frame| Some((machine.id, frame)))
     };
-    let mut publish = |selected: Option<(MachineId, terminal_psi::PublishedWriteFrame)>| {
-        if let Some((identity, frame)) = selected {
+    let mut analysis = new_analysis();
+    for body in &graph_refs {
+        if let Some((identity, frame)) = infer(&mut analysis, body)? {
             *frames
                 .get_mut(identity)
                 .ok_or_else(|| WriteFrameError::at(identity, "write-frame owner disappeared"))? =
                 frame;
-        }
-        Ok::<_, WriteFrameError>(())
-    };
-    // Immutable shared rows expose the same callee summaries to every
-    // worker. Keep publication and refusal order identical to the serial walk.
-    if shared_rows.is_some() && crate::ordered_work::workers_for(included_slots.len()) > 1 {
-        use worker_budget::prelude::*;
-        let results = graph_refs
-            .par_iter()
-            .map_init(new_analysis, infer)
-            .collect::<Vec<_>>();
-        for result in results {
-            publish(result?)?;
-        }
-    } else {
-        let mut analysis = new_analysis();
-        for body in &graph_refs {
-            publish(infer(&mut analysis, body)?)?;
         }
     }
     Ok(frames)
@@ -949,6 +1261,84 @@ pub fn validate_write_frames_with_analyses(
     analyses: &crate::module_analyses::ModuleAnalyses<'_>,
 ) -> Result<(), WriteFrameError> {
     validate_write_frames_inner(analyses.module(), Some(analyses), None)
+}
+
+/// Like [`validate_write_frames_for_machines_with_analyses`], streaming
+/// validation in bottom-up call-graph waves and evicting adapted
+/// `DescriptorMachine` rows between waves while retaining `ModuleSummaries`.
+pub fn validate_write_frames_streaming(
+    analyses: &mut crate::module_analyses::ModuleAnalyses<'_>,
+    changed_non_scalar: Option<&[bool]>,
+) -> Result<(), WriteFrameError> {
+    let module = analyses.module();
+    if module
+        .execution
+        .declaration_contracts
+        .iter()
+        .any(|contract| contract.published_writes.is_some())
+    {
+        return Err(WriteFrameError {
+            machine: None,
+            detail: "a bodyless contract claims an inferred write frame",
+        });
+    }
+    let matches_mask = |machine: &terminal_psi::TerminalMachine| {
+        let Some(mask) = changed_non_scalar else {
+            return true;
+        };
+        if mask.len() != module.machines.len() {
+            return true;
+        }
+        !matches!(usize::try_from(machine.id.get() - 1), Ok(slot) if mask.get(slot) == Some(&false))
+    };
+    if module
+        .machines
+        .iter()
+        .all(|machine| machine.contract.published_writes.is_none() || !matches_mask(machine))
+    {
+        return Ok(());
+    }
+    let inferred = derive_write_frames_streaming(
+        analyses,
+        &|machine| machine.contract.published_writes.is_some() && matches_mask(machine),
+        &|error| {
+            let machine = error.machine();
+            if frame_owner(module, machine)?
+                .contract
+                .published_writes
+                .is_some()
+            {
+                return Err(WriteFrameError::at(
+                    machine,
+                    error.detail().unwrap_or(
+                        "cannot read the storage used by a body with a published write frame",
+                    ),
+                ));
+            }
+            Ok(())
+        },
+    )?;
+    for machine in &module.machines {
+        if !matches_mask(machine) {
+            continue;
+        }
+        let Some(published) = &machine.contract.published_writes else {
+            continue;
+        };
+        let Some(writes) = inferred.get(machine.id).and_then(Option::as_ref) else {
+            return Err(WriteFrameError::at(
+                machine.id,
+                "cannot infer the writes of a body with a published write frame",
+            ));
+        };
+        if writes != published {
+            return Err(WriteFrameError::at(
+                machine.id,
+                "published write frame differs from its body",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Like [`validate_write_frames_with_analyses`], restricting validation to

@@ -394,7 +394,7 @@ impl<'a> Batch<'a> {
         let prior = session
             .prior
             .as_ref()
-            .filter(|prior| prior.evidence.len() == index.machines.len());
+            .filter(|prior| prior.machine_count() == index.machines.len());
         let dirty = prior.and_then(|prior| dirty(&index, &prior.index));
         let clean_mask: Option<Arc<[bool]>> = dirty
             .as_ref()
@@ -412,10 +412,12 @@ impl<'a> Batch<'a> {
                 Arc::new(MachineProofs {
                     position,
                     prior: prior.filter(|_| clean).cloned(),
+                    prior_seals: OnceLock::new(),
                     prior_post_opt: None,
                     stdlib_prior,
                     stdlib_seals: OnceLock::new(),
                     output: Mutex::default(),
+                    sealed_output: Mutex::default(),
                     searched: AtomicBool::new(!clean && !has_stdlib),
                     pass_reused: AtomicBool::new(false),
                     hits: AtomicUsize::new(0),
@@ -446,7 +448,7 @@ impl<'a> Batch<'a> {
             return Self::prepare_stdlib_only(session, module);
         }
         let pass_one = session.pass_one_output()?;
-        if pass_one.evidence.len() != module.machines.len() {
+        if pass_one.machine_count() != module.machines.len() {
             return None;
         }
         let prior_clean = session.pass_one_clean();
@@ -462,12 +464,14 @@ impl<'a> Batch<'a> {
                 Arc::new(MachineProofs {
                     position,
                     prior: Some(Arc::clone(&pass_one)),
+                    prior_seals: OnceLock::new(),
                     prior_post_opt: prior_artifact.filter(|_| clean).cloned(),
                     stdlib_prior: module.machines.get(position).and_then(|machine| {
                         session.lookup_stdlib(machine_identity_hash(module, machine))
                     }),
                     stdlib_seals: OnceLock::new(),
                     output: Mutex::default(),
+                    sealed_output: Mutex::default(),
                     searched: AtomicBool::new(false),
                     pass_reused: AtomicBool::new(false),
                     hits: AtomicUsize::new(0),
@@ -501,10 +505,12 @@ impl<'a> Batch<'a> {
                 Arc::new(MachineProofs {
                     position,
                     prior: None,
+                    prior_seals: OnceLock::new(),
                     prior_post_opt: None,
                     stdlib_prior,
                     stdlib_seals: OnceLock::new(),
                     output: Mutex::default(),
+                    sealed_output: Mutex::default(),
                     searched: AtomicBool::new(!has_stdlib),
                     pass_reused: AtomicBool::new(false),
                     hits: AtomicUsize::new(0),
@@ -523,18 +529,17 @@ impl<'a> Batch<'a> {
         let mut hits = 0;
         match self.phase {
             BatchPhase::PassOne { session, mut index } => {
-                let mut evidence = Vec::with_capacity(self.machines.len());
+                let mut blobs = Vec::with_capacity(self.machines.len());
                 for machine in self.machines {
-                    let Ok(mut output) = machine.output.lock() else {
+                    let sealed = machine.take_sealed_output();
+                    let Some(blob) = sealed else {
                         return (0, 0);
                     };
-                    let mut records = std::mem::take(&mut *output);
-                    retain_unique_obligation_seals(&mut records);
                     if !machine.pass_reused() && !machine.rechecked() {
                         reused += 1;
                     }
                     hits += machine.hits.load(Ordering::Relaxed);
-                    evidence.push(records);
+                    blobs.push(blob);
                 }
                 if index.source_digest == [0; 32] {
                     // Nominal `identity_hash` is only read by `MappedStdlibLedger`
@@ -544,8 +549,10 @@ impl<'a> Batch<'a> {
                         machine.identity_hash = [0; 32];
                     }
                 }
-                if let Ok(mut output) = session.output.lock() {
-                    *output = Some(Arc::new(ProofLedger::new(index, evidence)));
+                if let Some(ledger) = ProofLedger::from_compressed_blobs(index, blobs)
+                    && let Ok(mut output) = session.output.lock()
+                {
+                    *output = Some(Arc::new(ledger));
                 }
             }
             BatchPhase::PassTwo | BatchPhase::StdlibOnly => {
@@ -564,10 +571,12 @@ impl<'a> Batch<'a> {
 pub(super) struct MachineProofs {
     position: usize,
     prior: Option<Arc<ProofLedger>>,
+    prior_seals: OnceLock<Vec<ObligationEvidenceSeal>>, // Lazily decoded on first lookup from compressed prior `ProofLedger`.
     prior_post_opt: Option<Arc<ProofLedger>>,
     stdlib_prior: Option<(Arc<MappedStdlibLedger>, usize)>, // Verified shipped stdlib ledger and its machine slot.
     stdlib_seals: OnceLock<Vec<ObligationEvidenceSeal>>, // Lazily decoded from the read-only `mmap` on first lookup.
     output: Mutex<Vec<ObligationEvidenceSeal>>,
+    sealed_output: Mutex<Option<(u32, Vec<u8>)>>, // Compact compressed `PSIOEVD\0` blob sealed immediately when machine finishes Pass 1.
     searched: AtomicBool,
     pass_reused: AtomicBool,
     hits: AtomicUsize,
@@ -575,6 +584,41 @@ pub(super) struct MachineProofs {
 }
 
 impl MachineProofs {
+    /// Compresses this machine's Pass 1 output seals into its compact
+    /// `PSIOEVD\0` blob right after machine completion and releases all
+    /// unpacked `ObligationEvidenceSeal`s so Pass 1 never accumulates
+    /// whole-program unpacked seals across all machines.
+    pub fn seal_machine_output(&self) {
+        if !self.record_output {
+            return;
+        }
+        let Ok(mut output) = self.output.lock() else {
+            return;
+        };
+        let mut records = std::mem::take(&mut *output);
+        drop(output);
+        retain_unique_obligation_seals(&mut records);
+        let blob = terminal_codec::proof_ledger::encode_machine_seals_blob(self.position, &records);
+        drop(records);
+        if let Ok(mut sealed) = self.sealed_output.lock() {
+            *sealed = blob;
+        }
+    }
+
+    fn take_sealed_output(&self) -> Option<(u32, Vec<u8>)> {
+        if let Ok(mut sealed) = self.sealed_output.lock()
+            && let Some(blob) = sealed.take()
+        {
+            return Some(blob);
+        }
+        let Ok(mut output) = self.output.lock() else {
+            return None;
+        };
+        let mut records = std::mem::take(&mut *output);
+        drop(output);
+        retain_unique_obligation_seals(&mut records);
+        terminal_codec::proof_ledger::encode_machine_seals_blob(self.position, &records)
+    }
     pub fn rechecked(&self) -> bool {
         self.searched.load(Ordering::Relaxed)
     }
@@ -646,19 +690,19 @@ impl MachineProofs {
         obligation: ObligationId,
         goal: &Proposition,
     ) -> Option<&ObligationEvidenceSeal> {
-        let same_program = self
-            .prior
-            .as_ref()
-            .and_then(|prior| prior.evidence.get(self.position))
-            .and_then(|records| {
-                let seal = records.get(
-                    records
-                        .binary_search_by_key(&obligation, |seal| seal.obligation)
-                        .ok()?,
-                )?;
-                (seal.machine == machine && seal.goal_matches(goal).ok() == Some(true))
-                    .then_some(seal)
+        let same_program = self.prior.as_ref().and_then(|prior| {
+            let records = self.prior_seals.get_or_init(|| {
+                prior
+                    .decode_machine_seals(self.position)
+                    .unwrap_or_default()
             });
+            let seal = records.get(
+                records
+                    .binary_search_by_key(&obligation, |seal| seal.obligation)
+                    .ok()?,
+            )?;
+            (seal.machine == machine && seal.goal_matches(goal).ok() == Some(true)).then_some(seal)
+        });
         same_program.or_else(|| self.stdlib_candidate(obligation, goal))
     }
 

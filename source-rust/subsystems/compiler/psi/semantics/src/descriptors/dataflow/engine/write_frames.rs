@@ -966,7 +966,7 @@ impl<'a> DescriptorDataflow<'a> {
                         return Ok(None);
                     }
                 };
-                if self.machine(callee).is_some() && self.cached_write_frame(callee).is_none() {
+                if self.cached_write_frame(callee).is_none() && self.has_machine(callee) {
                     self.prepare_write_frame(callee)?;
                 }
                 let is_opaque = self
@@ -1400,7 +1400,7 @@ impl<'a> DescriptorDataflow<'a> {
     }
 
     pub(crate) fn prepare_write_frame(&mut self, identity: MachineId) -> Result<(), &'static str> {
-        if self.machine(identity).is_none() {
+        if !self.has_machine(identity) {
             return Err("write frame has no owning machine");
         }
         self.prepare_precise_write_frame(identity)
@@ -1429,9 +1429,9 @@ impl<'a> DescriptorDataflow<'a> {
         if let Some(active_index) = active.iter().position(|&entry| entry == identity) {
             return Ok(active_index);
         }
-        let Some(machine) = self.machine(identity) else {
+        if !self.has_machine(identity) {
             return Ok(usize::MAX);
-        };
+        }
         let excluded = self.is_excluded_shared(identity);
         if let Some((_, acyclic)) = self.local_write_frames.get(&identity) {
             return Ok(if *acyclic { usize::MAX } else { 0 });
@@ -1444,6 +1444,9 @@ impl<'a> DescriptorDataflow<'a> {
             self.local_write_frames.insert(identity, (cached, true));
             return Ok(usize::MAX);
         }
+        let Some(machine) = self.machine(identity) else {
+            return Ok(usize::MAX);
+        };
         if self.machine_has_only_whole_local_writes(machine) {
             let writes = if self.validate_graph_cached(machine).is_some()
                 && self.can_build_initial(machine)
@@ -1504,7 +1507,7 @@ impl<'a> DescriptorDataflow<'a> {
                 };
                 if let Some(callee) = callee
                     && callee != identity
-                    && self.machine(callee).is_some()
+                    && self.has_machine(callee)
                 {
                     callees.push(callee);
                 }
@@ -1770,13 +1773,17 @@ impl<'a> DescriptorDataflow<'a> {
                     | DescriptorInvocationTarget::PrepareWorker { .. } => continue,
                 },
             };
-            let Some(callee_body) = self.machine(callee) else {
+            if !self.has_machine(callee) {
                 return false;
-            };
+            }
             if let Some(frame) = self
                 .cached_write_frame(callee)
                 .and_then(|writes| writes.as_ref().as_ref())
+                && !frame.is_empty()
             {
+                let Some(callee_body) = self.machine(callee) else {
+                    return false;
+                };
                 for target in frame {
                     if let StorageWriteTarget::Storage(written) = target
                         && self.parameter(callee_body, written.root).is_none()
@@ -2287,6 +2294,12 @@ impl<'a> DescriptorDataflow<'a> {
                     _ => return None,
                 };
                 let cached = self.cached_write_frame(callee_id)?;
+                if cached.as_deref().is_some_and(<[_]>::is_empty) {
+                    if !self.has_machine(callee_id) {
+                        return None;
+                    }
+                    continue;
+                }
                 let callee_body = self.machine(callee_id)?;
                 let Some(callee_frame) = cached.as_deref() else {
                     // Opaque callee: soundly bound its writes to writable plain-owned
@@ -2646,7 +2659,7 @@ impl<'a> DescriptorDataflow<'a> {
     }
 
     pub(crate) fn prepare_access_frame(&mut self, identity: MachineId) -> Result<(), &'static str> {
-        if self.machine(identity).is_none() {
+        if !self.has_machine(identity) {
             return Err("access frame has no owning machine");
         }
         if self.summary(identity, 0).is_none() {
@@ -3084,7 +3097,7 @@ impl<'a> DescriptorDataflow<'a> {
         if self.prepare_states(identity).is_none() {
             return Ok(RawDirectWriteFrameDependency::opaque());
         }
-        if self.machine(identity).is_none() {
+        if !self.has_machine(identity) {
             return Err("write-frame dependency owner disappeared");
         }
         let positions: Vec<_> = self

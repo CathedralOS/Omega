@@ -131,6 +131,7 @@ pub(crate) fn install(
     // active machine in one parallel pass against the warm `ModuleWalks` round
     // that just produced `candidates`, then apply in machine order and return
     // the mutated slots as `dirty` for subsequent passes.
+    const REFERENCE_ENDS_WAVE: usize = 512;
     let (planned_machines, carried) = {
         let module = &*module;
         let walks = match scope {
@@ -161,47 +162,84 @@ pub(crate) fn install(
                 summary_changed,
             } => walks.reference_end_affected_machines(local_only, summary_changed),
         };
-        let candidates = walks
-            .reference_end_candidates_for(only_machines.as_deref())
-            .map_err(|error| candidates_refusal(error, sources_ref))?;
-        let allowed_set: Option<arena::IdSet<MachineId>> = only_machines.as_ref().map(|machines| {
-            let mut set = arena::IdSet::new();
-            for &machine in machines {
-                set.insert(machine);
-            }
-            set
-        });
-        let active: Vec<usize> = module
-            .machines
-            .iter()
-            .enumerate()
-            .filter_map(|(index, machine)| {
-                if let Some(ref allowed) = allowed_set
-                    && !allowed.contains(machine.id)
-                {
-                    return None;
+        let target_slots: Vec<usize> = match &only_machines {
+            Some(machines) => {
+                let mut set = arena::IdSet::new();
+                for &machine in machines {
+                    set.insert(machine);
                 }
-                candidates
-                    .get(machine.id)
-                    .is_none_or(|candidate_list| !candidate_list.is_empty())
-                    .then_some(index)
-            })
-            .collect();
-        if active.is_empty() {
+                module
+                    .machines
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(slot, machine)| set.contains(machine.id).then_some(slot))
+                    .collect()
+            }
+            None => (0..module.machines.len()).collect(),
+        };
+        if target_slots.is_empty() {
             return Ok((walks.into_reusable(), Vec::new()));
         }
-        let planned = crate::lower::machine_order::map_ordered(parallel, active, |index| {
-            (
-                index,
-                plan_machine_reference_ends(
-                    &walks,
-                    &module.machines[index],
-                    &candidates,
-                    sources_ref,
-                ),
-            )
-        });
-        (planned, walks.into_reusable())
+        let waves = terminal_semantics::borrowed_storage::bottom_up_slot_waves(
+            module,
+            &target_slots,
+            REFERENCE_ENDS_WAVE,
+        );
+        let mut planned_all = Vec::new();
+        for wave_slots in waves {
+            let mut wave_ids: Vec<MachineId> = wave_slots
+                .iter()
+                .map(|&slot| module.machines[slot].id)
+                .collect();
+            if wave_ids.len() > 1 && !wave_ids.is_sorted() {
+                wave_ids.sort_unstable();
+            }
+            let candidates = match walks.reference_end_candidates_for(Some(&wave_ids)) {
+                Ok(candidates) => candidates,
+                Err(error) => {
+                    // Preserve lowest-ID error reporting across waves.
+                    let earlier: Vec<MachineId> = target_slots
+                        .iter()
+                        .map(|&slot| module.machines[slot].id)
+                        .filter(|&id| id < error.machine)
+                        .collect();
+                    if !earlier.is_empty()
+                        && let Err(earlier_error) =
+                            walks.reference_end_candidates_for(Some(&earlier))
+                    {
+                        return Err(candidates_refusal(earlier_error, sources_ref));
+                    }
+                    return Err(candidates_refusal(error, sources_ref));
+                }
+            };
+            let active: Vec<usize> = wave_slots
+                .into_iter()
+                .filter(|&slot| {
+                    candidates
+                        .get(module.machines[slot].id)
+                        .is_none_or(|candidate_list| !candidate_list.is_empty())
+                })
+                .collect();
+            if !active.is_empty() {
+                let wave_planned =
+                    crate::lower::machine_order::map_ordered(parallel, active, |index| {
+                        (
+                            index,
+                            plan_machine_reference_ends(
+                                &walks,
+                                &module.machines[index],
+                                &candidates,
+                                sources_ref,
+                            ),
+                        )
+                    });
+                planned_all.extend(wave_planned);
+            }
+        }
+        if planned_all.len() > 1 && !planned_all.is_sorted_by_key(|(index, _)| *index) {
+            planned_all.sort_unstable_by_key(|(index, _)| *index);
+        }
+        (planned_all, walks.into_reusable())
     };
     // Every inserted operation has the same source origin. Retain only
     // counts until the ordered installation has checked all end positions.

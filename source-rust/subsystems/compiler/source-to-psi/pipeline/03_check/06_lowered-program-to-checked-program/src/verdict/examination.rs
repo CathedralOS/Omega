@@ -1313,7 +1313,8 @@ mod refusal_tests {
                             .values()
                             .all(|machine| machine.verdicts.values().all(Result::is_ok))
                     );
-                    let seals = examined.discharged.seals;
+                    assert!(examined.discharged.seals.is_empty());
+                    let seals = snapshots.expect("captured snapshots").decode_seals();
                     let evidence = terminal_codec::EvidenceSeals::for_module(
                         &examined.elaboration.module,
                         seals.clone(),
@@ -1364,14 +1365,15 @@ mod refusal_tests {
             lower(1),
             crate::PassOneDischargeReuse::Capture(&mut captured),
         );
-        let mut discharge = first.discharged;
-        let seals = std::mem::take(&mut discharge.seals);
-        assert!(!seals.is_empty());
+        let discharge = first.discharged;
+        let snapshots = captured.expect("snapshots");
+        assert!(discharge.seals.is_empty());
+        assert!(!snapshots.decode_seals().is_empty());
         let count = discharge.machines.len();
         let reuse = crate::PassOneMachineReuse::build(
-            captured.expect("snapshots"),
+            snapshots,
             discharge,
-            seals,
+            Vec::new(),
             None,
             &vec![true; count],
             vec![false; count],

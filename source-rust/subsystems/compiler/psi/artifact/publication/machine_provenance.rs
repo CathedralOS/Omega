@@ -65,6 +65,22 @@ impl TerminalMachineProvenance {
                 .all(|&(callee, caller)| known(callee) && known(caller))
     }
 
+    pub(super) fn references_known_machine_ids(
+        &self,
+        machine_ids: &[MachineId],
+        unoptimized_machine_ids: &[MachineId],
+    ) -> bool {
+        let known = |machine| {
+            machine_ids.binary_search(&machine).is_ok()
+                || unoptimized_machine_ids.binary_search(&machine).is_ok()
+        };
+        self.machines.iter().all(|&(machine, _)| known(machine))
+            && self
+                .callers
+                .iter()
+                .all(|&(callee, caller)| known(callee) && known(caller))
+    }
+
     fn machine_entry(&self, machine: MachineId) -> Option<&(Box<str>, Option<SourceSpan>)> {
         let first = self.machines.first()?;
         if machine <= first.0 {

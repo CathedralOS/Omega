@@ -70,7 +70,7 @@ use compile_product::{CompletedProductSource, ProductEntry};
 use diagnostics::Diagnostic;
 
 pub(crate) fn publish_stage(
-    source: StageSource<'_>,
+    mut source: StageSource<'_>,
     entry: ProductEntry<'_>,
     advisories: Option<&mut Vec<Diagnostic>>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
@@ -78,8 +78,8 @@ pub(crate) fn publish_stage(
     stats: Option<&mut frontend_stats::FrontendStageStats>,
 ) -> Result<(PublishedPsi, CompletedProductSource), Vec<Diagnostic>> {
     let started_at = stats.as_ref().map(|_| std::time::Instant::now());
-    let compiled = compile_product::compile_product_via_side_tables_with_entry(
-        &source,
+    let compiled = compile_product::compile_product_via_side_tables_with_entry_mut(
+        &mut source,
         entry,
         declaration_usage,
         timings,

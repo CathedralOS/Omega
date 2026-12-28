@@ -203,7 +203,7 @@ fn returning_relay(linear: bool) -> TerminalMachine {
         });
         vec![StructuralResultClaimBinding {
             claim: id(2),
-            path: Vec::new(),
+            path: [].into(),
         }]
     } else {
         Vec::new()
@@ -322,7 +322,7 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
             id(2),
             vec![Binding {
                 claim: id(11),
-                path: guarded.clone(),
+                path: guarded.clone().into(),
             }],
         ),
         false,
@@ -391,7 +391,7 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
     assert!(matches!(
         verify(vec![Binding {
             claim: id(12),
-            path: guarded
+            path: guarded.into()
         }]),
         Err(Error::Malformed {
             detail: "operation result claims do not match transported custody",
@@ -406,11 +406,11 @@ fn provider_returns_match_borrowed_paths_across_machine_local_claim_ids() {
     let mut caller = [
         Binding {
             claim: id(7),
-            path: vec![Path::Case(id(2))],
+            path: vec![Path::Case(id(2))].into(),
         },
         Binding {
             claim: id(9),
-            path: vec![Path::FixedIndex(3)],
+            path: vec![Path::FixedIndex(3)].into(),
         },
     ];
     let provider = [
@@ -449,7 +449,7 @@ fn ordered_return_claims_still_require_unique_paths_and_increasing_claims() {
         .enumerate()
         .map(|(index, path)| Binding {
             claim: id(index as u64 + 1),
-            path: path.clone(),
+            path: path.clone().into(),
         })
         .collect::<Vec<_>>();
     let mut reordered = ordered.clone();
@@ -490,15 +490,15 @@ fn return_claim_masks_reset_and_cover_word_boundaries() {
         catalogue.push(required.clone());
         let optional = Binding {
             claim: id(1),
-            path: catalogue[0].clone(),
+            path: catalogue[0].clone().into(),
         };
         let mandatory = Binding {
             claim: id(2),
-            path: required.clone(),
+            path: required.clone().into(),
         };
         let duplicate = Binding {
             claim: id(3),
-            path: required,
+            path: required.into(),
         };
         let both = [optional.clone(), mandatory.clone()];
         let repeated = [mandatory.clone(), duplicate];
@@ -539,7 +539,7 @@ fn typed_claim_catalogues_check_prefixes_in_any_order() {
         let bindings = (0..count)
             .map(|index| Binding {
                 claim: id(index + 1),
-                path: vec![Path::FixedIndex(index)],
+                path: vec![Path::FixedIndex(index)].into(),
             })
             .collect::<Vec<_>>();
         let validate = |paths: &[Binding]| {
@@ -554,7 +554,7 @@ fn typed_claim_catalogues_check_prefixes_in_any_order() {
             validate(&reordered),
             Err(crate::ResultClaimCatalogError::OverlappingPaths)
         );
-        reordered.last_mut().unwrap().path.clear();
+        reordered.last_mut().unwrap().path = [].into();
         assert_eq!(
             validate(&reordered),
             Err(crate::ResultClaimCatalogError::OverlappingPaths)
@@ -588,7 +588,7 @@ fn affine_parents_retain_exact_linear_siblings_and_active_case_claims() {
         .enumerate()
         .map(|(index, path)| terminal_psi::StructuralResultClaimBinding {
             claim: id(index as u64 + 1),
-            path: path.clone(),
+            path: path.clone().into(),
         })
         .collect::<Vec<_>>();
     crate::validate_result_claim_catalog(types.iter(), id(2), &bindings, [bindings.as_slice()])
@@ -611,7 +611,7 @@ fn affine_parents_retain_exact_linear_siblings_and_active_case_claims() {
     );
     let collapsed = [terminal_psi::StructuralResultClaimBinding {
         claim: id(9),
-        path: Vec::new(),
+        path: [].into(),
     }];
     assert_eq!(
         crate::validate_result_claim_catalog(
@@ -653,7 +653,7 @@ fn affine_parents_retain_exact_linear_siblings_and_active_case_claims() {
     let active = vec![StructuralPathSegment::Case(id(1)), siblings[0][0].clone()];
     let guarded = [terminal_psi::StructuralResultClaimBinding {
         claim: id(1),
-        path: active.clone(),
+        path: active.clone().into(),
     }];
     crate::validate_result_claim_catalog(types.iter(), id(2), &guarded, [guarded.as_slice(), &[]])
         .unwrap();

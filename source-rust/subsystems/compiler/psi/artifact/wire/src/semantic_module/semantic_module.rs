@@ -148,6 +148,17 @@ pub fn encode_closed_execution_module(
     Ok((bytes, types))
 }
 
+/// Validates and streams `module` directly into canonical Format 330 wire bytes
+/// wave-by-wave, dropping each wave of machines immediately and returning the
+/// compact `(bytes, types, identity)` without retaining `TerminalModule`.
+pub fn encode_closed_execution_module_consuming(
+    module: TerminalModule,
+) -> Result<(Vec<u8>, crate::ClosedTypeCatalog, TerminalPsiIdentity), CodecError> {
+    scalar_qualification_wire::validate(&module.types.scalar_qualifications)?;
+    validate_canonical_order(&module)?;
+    module_wire::encode_raw_closed_consuming(module)
+}
+
 pub use psi_declaration_encoding::encode_structural_domain_declaration;
 
 pub fn encode_structural_type_declaration(

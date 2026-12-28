@@ -191,27 +191,42 @@ pub(crate) fn expand_unmatched_sums(
     // walked again. An expansion adds a case dispatch inside its own machine
     // and changes no caller-visible summary, so machines of one round do not
     // depend on each other's expansions.
+    const SUM_DISPOSAL_WAVE: usize = 512;
     while !pending.is_empty() {
-        let (missing, next_carried) = {
-            let module = &*module;
-            let walks = ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty);
-            let plans = crate::lower::machine_order::map_ordered(*parallel, &pending, |&slot| {
-                let wants_claims = with_claims.get(slot).copied().unwrap_or(false);
-                disposal_plan(&walks, module.machines[slot].id, wants_claims)
-            });
-            let mut missing = Vec::new();
-            for (&slot, plan) in pending.iter().zip(plans) {
-                match plan {
-                    DisposalPlan::Complete(plan) => ledger.deposit(slot, plan),
-                    DisposalPlan::MissingCase(case) => missing.push((slot, case)),
-                    // Roster planning reports these failures with source locations.
-                    DisposalPlan::Refused => continue,
+        let mut missing = Vec::new();
+        let waves = terminal_semantics::borrowed_storage::bottom_up_slot_waves(
+            module,
+            &pending,
+            SUM_DISPOSAL_WAVE,
+        );
+        for wave_slots in waves {
+            let (wave_missing, next_carried) = {
+                let module = &*module;
+                let walks =
+                    ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty);
+                let plans =
+                    crate::lower::machine_order::map_ordered(*parallel, &wave_slots, |&slot| {
+                        let wants_claims = with_claims.get(slot).copied().unwrap_or(false);
+                        disposal_plan(&walks, module.machines[slot].id, wants_claims)
+                    });
+                let mut wave_missing = Vec::new();
+                for (&slot, plan) in wave_slots.iter().zip(plans) {
+                    match plan {
+                        DisposalPlan::Complete(plan) => ledger.deposit(slot, plan),
+                        DisposalPlan::MissingCase(case) => wave_missing.push((slot, case)),
+                        // Roster planning reports these failures with source locations.
+                        DisposalPlan::Refused => continue,
+                    }
                 }
-            }
-            (missing, walks.into_reusable())
-        };
-        carried = next_carried;
-        dirty.clear();
+                (wave_missing, walks.into_reusable())
+            };
+            carried = next_carried;
+            dirty.clear();
+            missing.extend(wave_missing);
+        }
+        if missing.len() > 1 && !missing.is_sorted_by_key(|(slot, _)| *slot) {
+            missing.sort_unstable_by_key(|(slot, _)| *slot);
+        }
         for (slot, (edge, place, path, structural_type)) in missing {
             let machine_id = module.machines[slot].id;
             // An expansion preserves its original edge. Asking for that same

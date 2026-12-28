@@ -1174,7 +1174,7 @@ pub(super) fn check(
                     let mut forwarded = Vec::new();
                     for output in outputs {
                         if crate::exactly_one::exactly_one(returned_claims.iter(), |claim| {
-                            claim.path == output.path
+                            claim.path.as_ref() == output.path.as_slice()
                         })
                         .is_none()
                         {
