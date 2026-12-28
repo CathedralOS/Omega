@@ -351,7 +351,7 @@ public machine test_last_token_and_literal_slots(
     crashes? Trap
 {
     // Dynamic growth past the retired 204,800-token and 262,144-byte caps.
-    let count: u64 = |compact|::COMPACT_MAX_TOKENS + 16u64;
+    let count: u64 = 204800u64 + 16u64;
     |compact|::stream_init(@mutable bufs.stream, count as u32);
     bufs.stream.token_len = count - 1u64;
     require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, (count - 1u64) as u32));

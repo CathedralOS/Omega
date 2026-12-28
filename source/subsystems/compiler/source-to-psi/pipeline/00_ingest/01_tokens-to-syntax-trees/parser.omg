@@ -584,8 +584,13 @@ public machine parse_into_reusing(
     crashes? Trap
 {
     clear(roots);
-    let outcome: ParseResult = match generation != 0u32 && stream.finished && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && (stream.source_len as u64) == source.length
-            && retain_spellings(source, stream, 0, @mutable roots.tables.spellings) {
+    let outcome: ParseResult = match generation != 0u32 && stream.finished && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && stream.token_len <= stream.kinds.length
+            && stream.token_len < stream.starts.length && (stream.source_len as u64) == source.length && retain_spellings(
+            source,
+            stream,
+            0,
+            @mutable roots.tables.spellings
+        ) {
         true -> {
             roots.tables.spellings.length = source.length;
             mutable cursor: |input|::ParserCursor = |input|::cursor_new(stream, source_id);

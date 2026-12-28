@@ -1,0 +1,58 @@
+use {psi_tokens}/keywords.omg;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/storage/relocation.omg;
+
+// Pattern markers have no source span. Their identity is the spelling alone.
+// Search the committed prefix so rewinding a speculative parse also rolls back
+// its markers. Captured subjects still get their own offset-qualified names.
+public machine intern(
+    arena: @mutable |identifiers|::IdentifierTextArena,
+    spelling: @[u8]
+) -> |identifiers|::Identifier {
+    let used: u64 = arena.owned_len;
+    let outcome: |identifiers|::Identifier = match used <= arena.owned_bytes.length && spelling.length > 0u64 {
+        false -> |identifiers|::ident_missing(),
+        true -> {
+            let start: u64 = locate(@arena.owned_bytes[..used], spelling, 0u64);
+            match start < used && spelling.length <= used - start {
+                true -> |identifiers|::Identifier {
+                        kind: |identifiers|::IDENT_KIND_OWNED,
+                        owned_start: start as u16,
+                        owned_len: spelling.length as u16,
+                        ..
+                    },
+                false -> |identifiers|::ident_new_owned(arena, spelling, |relocation|::SyntaxSourceSpan { .. })
+            }
+        }
+    };
+    outcome
+
+    machine locate(
+        bytes: @[u8],
+        spelling: @[u8],
+        start: u64
+    ) -> u64
+        requires start <= bytes.length
+        terminates by bytes.length - start
+    {
+        transition {
+            start >= bytes.length || spelling.length > bytes.length - start -> bytes.length,
+            _ -> compare(bytes, spelling, start)
+        }
+    }
+
+    machine compare(
+        bytes: @[u8],
+        spelling: @[u8],
+        start: u64
+    ) -> u64
+        requires start < bytes.length && spelling.length <= bytes.length - start
+        terminates by bytes.length - start
+    {
+        let found: bool8 = |keywords|::lexeme_equals(@bytes[start..start + spelling.length], spelling);
+        transition found {
+            true -> start,
+            false -> locate(bytes, spelling, start + 1u64)
+        }
+    }
+}
