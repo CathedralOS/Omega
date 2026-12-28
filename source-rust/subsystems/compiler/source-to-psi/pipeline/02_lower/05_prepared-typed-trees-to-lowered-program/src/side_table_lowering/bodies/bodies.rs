@@ -554,6 +554,46 @@ pub(super) fn lower_machine_bodies_with_tail(
     // Indexed preparation and lowering borrow the same plan prefix. Qualified
     // specializations append their additional plans only after both passes.
     let plan_count = context.machine_plans.len();
+    if !context.resolved.deferred_body_symbols.is_empty() {
+        let mut deferred_symbols: Vec<u32> = context
+            .resolved
+            .deferred_body_symbols
+            .iter()
+            .map(|symbol| symbol.raw())
+            .collect();
+        deferred_symbols.sort_unstable();
+        for slot in 0..plan_count {
+            let plan = context.machine_plans[slot];
+            let plan_symbol = match plan.source {
+                MachineSource::Item(handle) => {
+                    context.resolved.item_symbol(context.dense_index, handle)
+                }
+                MachineSource::ConformanceMember {
+                    conformance_item,
+                    member_index,
+                }
+                | MachineSource::TraitDefault {
+                    conformance_item,
+                    index: member_index,
+                } => context
+                    .resolved
+                    .item_symbol(context.dense_index, conformance_item)
+                    .and_then(|conf_sym| {
+                        context
+                            .resolved
+                            .conformance_member_symbol(conf_sym.raw(), member_index)
+                    }),
+            };
+            if let Some(symbol) = plan_symbol
+                && deferred_symbols.binary_search(&symbol.raw()).is_ok()
+            {
+                return Err(Unserved::Machine(
+                    "attempted to lower a machine whose body remained deferred",
+                )
+                .at_machine(plan.machine_id));
+            }
+        }
+    }
     for slot in 0..plan_count {
         let plan = context.machine_plans[slot];
         if let Some(tail) = frozen_tail

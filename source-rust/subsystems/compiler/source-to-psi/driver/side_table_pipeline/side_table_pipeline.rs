@@ -791,6 +791,7 @@ fn lower_syntax(
         syntax_trees_to_symbol_resolved_trees::ResolutionOptions {
             imported_interfaces: &request.imported_interfaces,
             deferred_test_groups: None,
+            deferred_stdlib_sources: None,
         },
     );
     stats.record_resolved_side_table(&resolved_program.side_table);

@@ -1279,6 +1279,14 @@ fn resolve_call_expression(
             type_lookup: Some(TypeLookup::Call(sink.current_item)),
         });
     };
+    if sink.deferred_wakes.is_some() && call.receiver.is_valid() {
+        let target_name = call.target.as_str(ast);
+        if !target_name.is_empty()
+            && let Some(target_name_id) = symbols.names.lookup(target_name)
+        {
+            sink.note_deferred_member_name(target_name_id);
+        }
+    }
     let receiver_symbol = if call.receiver.is_valid() {
         resolve_expression(ast, sink, symbols, scope, source_id, call.receiver, false)
     } else {

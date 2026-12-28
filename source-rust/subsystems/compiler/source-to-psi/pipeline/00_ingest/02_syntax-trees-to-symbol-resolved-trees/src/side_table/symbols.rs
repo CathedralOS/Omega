@@ -400,6 +400,10 @@ impl NamePool {
     }
 
     #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.spans.len()
+    }
+
     pub(crate) fn lookup(&self, text: &str) -> Option<u32> {
         let needle = text.as_bytes();
         let hash_low = hash_name_bytes(needle) as u32;
@@ -1259,6 +1263,37 @@ impl SideTableSymbolIndex {
     }
 
     #[inline(always)]
+    pub(super) fn for_each_overload_sibling(
+        &self,
+        symbol: SymbolId,
+        mut visit: impl FnMut(SymbolId),
+    ) {
+        let group = self
+            .decl_meta_by_slot(symbol.zero_based_index())
+            .and_then(|meta| meta.overload_group);
+        let target_group = group.unwrap_or(symbol);
+        let mut scan = |members: &[(SymbolId, SymbolId)]| {
+            if members.is_empty() {
+                return;
+            }
+            let start =
+                members.partition_point(|&(candidate_group, _)| candidate_group < target_group);
+            for &(candidate_group, member) in &members[start..] {
+                if candidate_group != target_group {
+                    break;
+                }
+                visit(member);
+            }
+        };
+        if let Some(prefix) = &self.installed {
+            scan(&prefix.overload_group_members);
+        }
+        scan(&self.local.overload_group_members);
+        if target_group != symbol {
+            visit(target_group);
+        }
+    }
+
     pub(super) fn lookup_parent_name_last(&self, parent: SymbolId, name_id: u32) -> u32 {
         if name_id == 0 {
             return 0;

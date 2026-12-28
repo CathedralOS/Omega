@@ -360,6 +360,9 @@ impl<'input> SideTableTyper<'input> {
                     self.type_machine_body(machine, symbol);
                 }
                 Item::Conformance(conformance) => {
+                    if symbol.is_some_and(|sym| self.is_deferred_body_symbol(sym)) {
+                        continue;
+                    }
                     let conf_sym = symbol.map_or(0, SymbolId::raw);
                     let saved_lifetimes = self.push_lifetimes(&conformance.lifetime_parameters);
                     let saved_generics = self.push_existing_owner_generic_params(conf_sym);

@@ -8,7 +8,17 @@ impl SideTableSymbolIndex {
         &self,
         resolved: &mut symbol_resolved_trees::side_table::ResolvedSideTable,
     ) {
-        self.publish_intrinsics_from(resolved, 0);
+        self.publish_declaration_intrinsics_from(resolved, 0);
+        self.publish_transient_builtin_types(resolved);
+    }
+
+    pub(in crate::side_table) fn publish_transient_builtin_types(
+        &self,
+        resolved: &mut ResolvedSideTable,
+    ) {
+        resolved
+            .builtin_types
+            .extend_from_slice(&self.transient_builtin_types);
     }
 
     pub(in crate::side_table) fn publish_intrinsics_from(
@@ -16,12 +26,18 @@ impl SideTableSymbolIndex {
         resolved: &mut ResolvedSideTable,
         first: usize,
     ) {
+        self.publish_declaration_intrinsics_from(resolved, first);
+        self.publish_transient_builtin_types(resolved);
+    }
+
+    pub(in crate::side_table) fn publish_declaration_intrinsics_from(
+        &self,
+        resolved: &mut ResolvedSideTable,
+        first: usize,
+    ) {
         use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
         let total_decls = self.declaration_count();
         if first >= total_decls {
-            resolved
-                .builtin_types
-                .extend_from_slice(&self.transient_builtin_types);
             return;
         }
         // Module symbols are allocated before declarations. Limit the
@@ -382,9 +398,6 @@ impl SideTableSymbolIndex {
             resolved.intrinsics.push((symbol, intrinsic));
         }
         resolved.intrinsics.sort_unstable_by_key(|row| row.0.raw());
-        resolved
-            .builtin_types
-            .extend_from_slice(&self.transient_builtin_types);
     }
 
     #[inline]

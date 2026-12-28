@@ -106,6 +106,28 @@ fn sum_tier6a_pass_metric(stderr: &str, pass: u8, key: &str) -> usize {
     total
 }
 
+fn find_product_prepared_bodies(stderr: &str) -> u64 {
+    let line = stderr
+        .lines()
+        .find(|line| line.contains("Product (") && line.contains("/ Psi 04:"))
+        .unwrap_or_else(|| {
+            panic!(
+                "missing Product Psi 04 timing line in stderr:
+{stderr}"
+            )
+        });
+    let after_arrow = line
+        .rsplit("-> ")
+        .next()
+        .unwrap_or_else(|| panic!("missing `-> ` count in Psi 04 line: {line}"));
+    after_arrow
+        .split_whitespace()
+        .next()
+        .unwrap_or_else(|| panic!("missing prepared_bodies number in Psi 04 line: {line}"))
+        .parse()
+        .unwrap_or_else(|err| panic!("invalid prepared_bodies count in `{line}`: {err}"))
+}
+
 fn find_work_counters(stderr: &str) -> &str {
     stderr
         .lines()
@@ -282,6 +304,15 @@ fn shipped_format_330_stdlib_psi_verifies_accelerates_and_fails_closed() {
     assert!(
         warm_counters.contains("compile_time_judgments=1 "),
         "shipped Build .psi should skip compiling system/build.omg: {warm_counters}"
+    );
+
+    // Tier 5 frontend reuse: verified shipped stdlib skips resolving/typing/preparing
+    // unreferenced bundled stdlib bodies while preserving bit-identical output.
+    let cold_prepared_bodies = find_product_prepared_bodies(&cold.stderr);
+    let warm_prepared_bodies = find_product_prepared_bodies(&warm.stderr);
+    assert!(
+        warm_prepared_bodies * 2 < cold_prepared_bodies,
+        "expected verified stdlib bundle to eliminate >50% of unused prepared bodies (cold={cold_prepared_bodies}, warm={warm_prepared_bodies})"
     );
 
     // Path B: Stage 06 Pass 1 kernel-verified shipped stdlib proof certificates.
@@ -480,6 +511,11 @@ fn shipped_format_330_stdlib_psi_verifies_accelerates_and_fails_closed() {
         find_work_counters(&tampered.stderr).contains("compile_time_judgments=2 "),
         "tampered Build .psi must fail closed to cold compile"
     );
+    assert_eq!(
+        find_product_prepared_bodies(&tampered.stderr),
+        cold_prepared_bodies,
+        "tampered stdlib .psi must fail closed to full cold frontend preparation"
+    );
 
     // 5. Missing and relative OMEGA_STDLIB_PSI_DIR fail closed cleanly to cold compilation.
     let missing_dir = scratch.path().join("does-not-exist");
@@ -492,6 +528,11 @@ fn shipped_format_330_stdlib_psi_verifies_accelerates_and_fails_closed() {
         assert_eq!(
             parse_metric(find_tier6a_pass(&fallback.stderr, 1), "reused"),
             0
+        );
+        assert_eq!(
+            find_product_prepared_bodies(&fallback.stderr),
+            cold_prepared_bodies,
+            "missing/relative OMEGA_STDLIB_PSI_DIR must fail closed to full cold preparation"
         );
     }
 
@@ -547,6 +588,11 @@ fn shipped_format_330_stdlib_psi_verifies_accelerates_and_fails_closed() {
         0
     );
     assert!(find_work_counters(&core_edit.stderr).contains("compile_time_judgments=2 "));
+    assert_eq!(
+        find_product_prepared_bodies(&core_edit.stderr),
+        cold_prepared_bodies,
+        "live source/library/core edit must fail closed to full cold preparation"
+    );
 
     // 7. `--verify` and `--floor-only` never consult shipped stdlib `.psi`.
     for (mode_flag, expect_success) in [("--verify", true), ("--floor-only", false)] {
@@ -585,5 +631,15 @@ fn shipped_format_330_stdlib_psi_verifies_accelerates_and_fails_closed() {
             find_work_counters(&mode_stderr).contains("compile_time_judgments=2 "),
             "{mode_flag} must never consult shipped Build .psi"
         );
+        if expect_success {
+            // `omega --check --verify` checks every target partition (summed across `[n=K]`),
+            // and every partition must run full cold preparation with zero stdlib deferral.
+            let verify_prepared_bodies = find_product_prepared_bodies(&mode_stderr);
+            assert!(
+                verify_prepared_bodies >= cold_prepared_bodies
+                    && verify_prepared_bodies.is_multiple_of(cold_prepared_bodies),
+                "{mode_flag} must never defer stdlib bodies (verify={verify_prepared_bodies}, cold_per_target={cold_prepared_bodies})"
+            );
+        }
     }
 }

@@ -328,7 +328,16 @@ fn prepare_indexed(
     };
     for machine_pos in 0..index.machines.len() {
         let record = index.machines[machine_pos];
-        if !deferred_symbols.is_empty() && deferred_symbols.binary_search(&record.symbol_id).is_ok()
+        if !deferred_symbols.is_empty()
+            && (deferred_symbols.binary_search(&record.symbol_id).is_ok()
+                || matches!(
+                    record.body_source,
+                    MachineBodySource::ConformanceMember {
+                        conformance_item, ..
+                    } if resolved
+                        .item_symbol(dense_index, conformance_item)
+                        .is_some_and(|sym| deferred_symbols.binary_search(&sym.raw()).is_ok())
+                ))
         {
             continue;
         }

@@ -1066,6 +1066,7 @@ pub(super) fn resolve_static_machine_argument(
                         .side_table
                         .bind_static_descriptor(name.source_span(), descriptor)
                     {
+                        sink.note_deferred_symbol(symbol);
                         return Some(symbol);
                     }
                     SideTableSymbolIndex::record_refusal(
