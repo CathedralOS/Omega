@@ -117,7 +117,7 @@ fn mix_obligation_coordinate((owner, obligation): ObligationCoordinate) -> u64 {
 // every obligation evidence seal (refusing mismatched or unattached seals),
 // and issues `OptimizedAbstractProgram::unoptimized` so the receiving native
 // lowerer runs no Psi passes (`wiki/spec/terminal-psi/product.md#optimization-ordering`).
-pub(crate) fn admit_abstract_body(
+pub(crate) fn admit_abstract_body<Workers: optimization_core::function_ranges::FunctionRanges>(
     mut input: VerifiedPsiOptimizationInput,
     target: target::NativeTarget,
     selections: &optimization_core::OptimizationSelections,
@@ -145,13 +145,13 @@ pub(crate) fn admit_abstract_body(
         || selections.contains(optimization_core::Optimization::SelectedPackedVectorPromotion);
     let take_blocks = !retain_original && wants_inlining && plan.functions.len() >= 2;
     if take_blocks {
-        optimization_unit::take_plan_blocks_for_inlining(&mut plan, &mut unit);
+        optimization_unit::take_plan_blocks_for_inlining::<Workers>(&mut plan, &mut unit);
     } else if retain_original {
         // The inliner skips single-function plans. Only validators need
         // a second copy of those blocks alongside the optimization unit.
         optimization_unit::restore_plan_blocks(&mut plan, &unit);
     }
-    let modified_machines = crate::abstract_inlining::inline_acyclic_calls(
+    let modified_machines = crate::abstract_inlining::inline_acyclic_calls::<Workers>(
         &mut plan,
         &mut unit,
         &lowering_facts,

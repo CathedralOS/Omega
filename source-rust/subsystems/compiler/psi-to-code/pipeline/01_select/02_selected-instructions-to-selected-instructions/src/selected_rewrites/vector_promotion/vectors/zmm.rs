@@ -5,7 +5,7 @@ use super::*;
 
 use crate::selected_rewrites::structural_rewrites::instruction_from_row;
 use selected_instructions::{
-    SelectedInstructionKind as Kind, SelectedProgramContracts,
+    SelectedInstructionKind as Kind,
     instructions::{IntegerBinary512 as Binary, IntegerUnary512 as Unary},
 };
 use target::X86TargetFeature;
@@ -192,7 +192,7 @@ fn can_advance_load(rows: &[SelectedInstruction], start: usize, load: usize) -> 
 #[cfg(test)]
 pub(super) fn promote(
     functions: &mut [SelectedFunction],
-    contracts: &SelectedProgramContracts,
+    contracts: &selected_instructions::SelectedProgramContracts,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
 ) -> Result<(), StructuralRewriteError> {
@@ -206,26 +206,35 @@ pub(super) fn promote(
     promote_with_entries(
         functions,
         &entries,
-        contracts,
-        environment,
+        &mut MachineContexts::new(contracts, environment),
         keys,
         ranges.iter_mut(),
+        &mut PromotionScratch::default(),
     )
+}
+
+#[derive(Default)]
+pub(super) struct PromotionScratch {
+    baseline: BaselineScratch,
+    widened_stores: ScratchArena<SelectedInstructionId>,
+    reconcile: cleanup::ReconcileScratch,
+    compaction: selected_instructions::compaction::CompactionScratch,
 }
 
 pub(super) fn promote_with_entries<'ranges>(
     functions: &mut [SelectedFunction],
     entries: &[target::X86FeatureSet],
-    contracts: &SelectedProgramContracts,
-    environment: &ValidatedTargetRegisterEnvironment,
+    machines: &mut MachineContexts<'_>,
     keys: &SelectedConstraintKeys,
     ranges: impl ExactSizeIterator<Item = &'ranges mut Option<Arc<SelectedValueRanges>>>,
+    scratch: &mut PromotionScratch,
 ) -> Result<(), StructuralRewriteError> {
     use X86TargetFeature::{Avx512bw, Avx512f};
     assert_eq!(functions.len(), ranges.len());
     debug_assert_eq!(functions.len(), entries.len());
-    let mut baseline = BaselineScratch::default();
-    let mut widened_stores = Vec::new();
+    let contracts = machines.contracts();
+    let environment = machines.environment();
+    let widened_stores = scratch.widened_stores.reset();
     let mut run = |machines: &mut MachineContexts<'_>,
                    ranges: &mut Option<Arc<SelectedValueRanges>>,
                    (function, &entry): (&mut SelectedFunction, &target::X86FeatureSet)|
@@ -442,7 +451,7 @@ pub(super) fn promote_with_entries<'ranges>(
                     &contracts_mut.memory_accesses,
                     store_512_key,
                     &mut builder,
-                    &mut widened_stores,
+                    widened_stores,
                 )? {
                     changed = true;
                     folded_average = true;
@@ -463,22 +472,27 @@ pub(super) fn promote_with_entries<'ranges>(
                 }
             }
             if folded_average {
-                baseline.run_dce(function);
+                scratch.baseline.run_dce(function);
             }
             if folded_average || has_wide_storage {
                 // DCE can remove address materializations as well as the
                 // XMM average tree. Retire their accesses before renumbering.
-                reconcile_memory_accesses_with(function, |_| None, |_| false);
-                selected_instructions::compaction::CompactionScratch::default()
+                cleanup::reconcile_memory_accesses_with_scratch(
+                    function,
+                    |_| None,
+                    |_| false,
+                    &mut scratch.reconcile,
+                );
+                scratch
+                    .compaction
                     .prune(function, ranges.as_mut().map(Arc::make_mut));
             }
             renumber_function(function);
         }
         Ok(())
     };
-    let mut machines = MachineContexts::new(contracts, environment);
     for (item, ranges) in functions.iter_mut().zip(entries.iter()).zip(ranges) {
-        run(&mut machines, ranges, item)?;
+        run(machines, ranges, item)?;
     }
     Ok(())
 }

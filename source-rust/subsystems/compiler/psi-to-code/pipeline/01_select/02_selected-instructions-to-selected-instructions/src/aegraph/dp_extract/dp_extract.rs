@@ -37,6 +37,7 @@ mod simd;
 pub(super) use simd::{placed_gpr_pressure, placed_score};
 
 use super::egraph::{AeGraph, EClassId, ENode, ENodeId, RegFileClass};
+use crate::selected_rewrites::vector_promotion::ScratchArena;
 
 /// Calibrated per-ISA instruction latency, reciprocal-throughput, and register
 /// file budget table for bottom-up Sethi-Ullman DP extraction.
@@ -438,11 +439,17 @@ pub(crate) struct DpExtraction {
     pressure_overrode_bytes: bool,
 }
 
-/// Reusable scratch buffers hoisted across pure regions to eliminate per-region
-/// topological-sort, price, reachability, and schedule heap allocations.
-/// Scratch workspace passed into [`DpExtraction::solve_with_scratch`].
+/// Reuse topological traversal, price and sharing tables across pure regions.
 #[derive(Default)]
-pub(crate) struct DpScratch {}
+pub(crate) struct DpScratch {
+    topo_state: ScratchArena<u8>,
+    topo_stack: ScratchArena<(EClassId, usize)>,
+    order: ScratchArena<EClassId>,
+    prices: ScratchArena<u32>,
+    reachable: ScratchArena<bool>,
+    shared: ScratchArena<bool>,
+    last_parent: ScratchArena<Option<EClassId>>,
+}
 
 // No choice (None), priced extraction (Some), or a recorded fallback.
 pub(super) type ExtractionRoute = Result<Option<u8>, &'static str>;
@@ -589,7 +596,7 @@ impl DpExtraction {
         roots: &[EClassId],
         callbacks: DpSolveCallbacks<CanEmit, Price, PreservesExact>,
         mut route: Option<&mut ExtractionRoute>,
-        _scratch: &mut DpScratch,
+        scratch: &mut DpScratch,
     ) -> Option<Self>
     where
         CanEmit: Fn(ENode) -> bool,
@@ -601,14 +608,14 @@ impl DpExtraction {
             price,
             preserves_exact,
         } = callbacks;
-        let mut topo_state: Vec<u8> = Vec::new();
-        let mut topo_stack: Vec<(EClassId, usize)> = Vec::new();
-        let mut order_buf: Vec<EClassId> = Vec::new();
-        eg.topological_order_into(&mut topo_state, &mut topo_stack, &mut order_buf);
-        let order = &order_buf;
+        let order = scratch.order.reset();
+        eg.topological_order_into(
+            scratch.topo_state.reset(),
+            scratch.topo_stack.reset(),
+            order,
+        );
         let competing = order.iter().any(|&class| eg.class_nodes(class).len() > 1);
-        let mut prices_buf: Vec<u32> = Vec::new();
-        let prices = &mut prices_buf;
+        let prices = scratch.prices.reset();
         if competing {
             for &node_id in order.iter().flat_map(|&class| eg.class_nodes(class)) {
                 let node = eg.node(node_id);
@@ -656,12 +663,9 @@ impl DpExtraction {
             });
         }
         let class_count = eg.class_count();
-        let mut reachable_buf = vec![false; class_count];
-        let reachable = &mut reachable_buf;
-        let mut shared_buf = vec![false; class_count];
-        let shared = &mut shared_buf;
-        let mut last_parent_buf = vec![None; class_count];
-        let last_parent = &mut last_parent_buf;
+        let reachable = scratch.reachable.filled(class_count, false);
+        let shared = scratch.shared.filled(class_count, false);
+        let last_parent = scratch.last_parent.filled(class_count, None);
         for &root in roots {
             reachable[eg.find_const(root).0 as usize] = true;
         }
@@ -770,7 +774,7 @@ impl DpExtraction {
                 let index = class.0 as usize;
                 !shared[index] && winner.costs[index].is_some_and(|cost| cost.cycle_cost != 0)
             });
-            for available in [&reachable, &shared]
+            for available in [&*reachable, &*shared]
                 .into_iter()
                 .take(1 + usize::from(has_private_work))
             {

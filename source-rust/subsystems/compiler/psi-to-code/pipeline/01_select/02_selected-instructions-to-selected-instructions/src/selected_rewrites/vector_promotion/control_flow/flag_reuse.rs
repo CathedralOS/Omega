@@ -204,7 +204,9 @@ fn count_function_vreg_uses_and_multi_def_into(
     function: &SelectedFunction,
     accounting: &mut VregAccounting,
     block_entry_param_seen: &mut StampSet,
+    origins: &mut OriginInstructionIndex,
 ) {
+    use selected_instructions::compaction::RegisterReference;
     let cap = function
         .virtual_registers
         .iter()
@@ -235,44 +237,26 @@ fn count_function_vreg_uses_and_multi_def_into(
             accounting.bump_use(register);
         }
     }
-    for block in function.blocks.iter() {
-        for inst in &block.instructions {
-            for op in &inst.operands {
-                if !matches!(op.access, RegisterOperandAccess::Def) {
-                    accounting.bump_use(op.virtual_register);
-                }
-                if matches!(
-                    op.access,
-                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                ) {
-                    accounting.bump_def(op.virtual_register);
-                }
+    origins.rebuild_with(function, |register, reference| match reference {
+        RegisterReference::Instruction(access) | RegisterReference::Terminator(access) => {
+            if access.reads() {
+                accounting.bump_use(register);
+            }
+            if access.writes() {
+                accounting.bump_def(register);
             }
         }
-        for op in &terminator_instruction(&block.terminator).operands {
-            if !matches!(op.access, RegisterOperandAccess::Def) {
-                accounting.bump_use(op.virtual_register);
-            }
-            if matches!(
-                op.access,
-                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-            ) {
-                accounting.bump_def(op.virtual_register);
+        RegisterReference::Edge(
+            EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case,
+        ) => {
+            accounting.bump_use(register);
+        }
+        RegisterReference::Edge(EdgeRegister::Parameter | EdgeRegister::CaseParameter) => {
+            if block_entry_param_seen.insert(register.0) {
+                accounting.bump_def(register);
             }
         }
-        for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, register| match role {
-                EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case => {
-                    accounting.bump_use(register);
-                }
-                EdgeRegister::Parameter | EdgeRegister::CaseParameter => {
-                    if block_entry_param_seen.insert(register.0) {
-                        accounting.bump_def(register);
-                    }
-                }
-            });
-        }
-    }
+    });
 }
 
 #[derive(Clone, Copy)]
@@ -352,6 +336,7 @@ pub(in crate::selected_rewrites::vector_promotion) struct FlagReuseScratch {
     mem_access_insts: StampSet,
     settled_blocks: StampSet,
     vreg_accounting: VregAccounting,
+    origins: OriginInstructionIndex,
     block_entry_param_seen: StampSet,
     global_const_01: StampMap<u8>,
     const_01: StampMap<u8>,
@@ -457,7 +442,7 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
         mem_access_insts.insert(access.instruction.0);
     }
     let has_mem_accesses = !function.memory_accesses.is_empty();
-    let origin_index = OriginInstructionIndex::from_function(function);
+    let origin_index = &mut scratch.origins;
     let has_settlements = !function.boundary_settlements.is_empty();
     let settled_blocks = &mut scratch.settled_blocks;
     settled_blocks.clear();
@@ -470,6 +455,7 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
         function,
         &mut scratch.vreg_accounting,
         &mut scratch.block_entry_param_seen,
+        origin_index,
     );
     let vreg_accounting = &mut scratch.vreg_accounting;
     let flags_live_on_entry = scratch.flags.compute(&function.blocks, nzcv_units);
@@ -1709,6 +1695,7 @@ mod tests {
             &function,
             &mut accounting,
             &mut block_entry_param_seen,
+            &mut OriginInstructionIndex::default(),
         );
         assert_eq!(accounting.use_count(VirtualRegisterId(0)), 1);
         assert_eq!(accounting.use_count(VirtualRegisterId(1)), 1);

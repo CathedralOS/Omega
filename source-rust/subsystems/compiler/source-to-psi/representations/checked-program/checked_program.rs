@@ -200,7 +200,8 @@ impl CheckedProgram {
 
     /// Moves the checked module directly into publication, streaming portable
     /// publications straight into canonical Format 330 wire bytes so unpacked
-    /// `TerminalModule` bodies are released immediately at Stage 07. When
+    /// `TerminalModule` bodies can be released on export. Deployment keeps the
+    /// checked module for native compilation. When
     /// `compact_remainder` is true on a portable `Program`, also drops heavy
     /// source-map/name/conformance tables from `self.elaboration` while
     /// retaining compact machine/boundary/supplied indices for summaries.
@@ -208,6 +209,7 @@ impl CheckedProgram {
         mut self,
         kind: terminal_codec::TerminalPublication,
         compact_remainder: bool,
+        consumer: terminal_codec::PublicationUse,
     ) -> Result<(CheckedPublicationModule, Self), PublicationError> {
         let purpose = self.elaboration.purpose;
         if self.elaboration.purpose == PublicationPurpose::PackageReview
@@ -248,6 +250,7 @@ impl CheckedProgram {
                                 bytes.into_vec(),
                                 types,
                                 identity,
+                                consumer,
                             );
                         finish_closed_publication(
                             request,
@@ -1527,25 +1530,34 @@ mod tests {
 
         // Positive twin: releases CheckTables, withholds unpublishable ensures,
         // and fixes canonical_identity() to match the published artifact identity.
-        let mut clean_program = make_program(false);
-        let ready = clean_program
-            .prepare_for_portable_admission()
-            .expect("valid checked program prepares cleanly");
-        assert!(ready);
-        assert!(clean_program.elaboration.tables.machines.is_empty());
-        assert!(
-            clean_program.module().machines[0]
-                .contract
-                .ensures
-                .is_empty()
-        );
-        let pre_emit_identity = clean_program.canonical_identity().expect("identity");
-        let (prepared_pub, remainder) = clean_program
-            .prepare_publication_owned(terminal_codec::TerminalPublication::Portable, true)
-            .expect("owned portable publication succeeds");
-        let published = prepared_pub.publish().expect("publish");
-        assert_eq!(published.artifact.view().identity(), pre_emit_identity);
-        assert!(remainder.elaboration.sources.is_empty());
-        assert!(remainder.elaboration.names.is_empty());
+        for consumer in [
+            terminal_codec::PublicationUse::Export,
+            terminal_codec::PublicationUse::Deployment,
+        ] {
+            let mut clean_program = make_program(false);
+            let ready = clean_program
+                .prepare_for_portable_admission()
+                .expect("valid checked program prepares cleanly");
+            assert!(ready);
+            assert!(clean_program.elaboration.tables.machines.is_empty());
+            assert!(
+                clean_program.module().machines[0]
+                    .contract
+                    .ensures
+                    .is_empty()
+            );
+            let pre_emit_identity = clean_program.canonical_identity().expect("identity");
+            let (prepared_pub, remainder) = clean_program
+                .prepare_publication_owned(
+                    terminal_codec::TerminalPublication::Portable,
+                    true,
+                    consumer,
+                )
+                .expect("owned portable publication succeeds");
+            let published = prepared_pub.publish().expect("publish");
+            assert_eq!(published.artifact.view().identity(), pre_emit_identity);
+            assert!(remainder.elaboration.sources.is_empty());
+            assert!(remainder.elaboration.names.is_empty());
+        }
     }
 }

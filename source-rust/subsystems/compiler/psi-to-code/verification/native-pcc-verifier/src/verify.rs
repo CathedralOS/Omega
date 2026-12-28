@@ -905,7 +905,11 @@ fn verify_x86_64_function(
             }
             current_body_span = None;
             body_span_sp_delta = 0;
-            body_span_temp_save.reset();
+            // Recording the first save is the only way to leave the initial
+            // state. Discard even clean backups at the end of their span.
+            if body_span_temp_save.used_temp_save {
+                body_span_temp_save = BodySpanTempCalleeSave::default();
+            }
         }
 
         // Finish previous epilogue span when transitioning to a new span.
@@ -1057,7 +1061,6 @@ fn verify_x86_64_function(
             if current_body_span != Some(record.span_index) {
                 current_body_span = Some(record.span_index);
                 body_span_sp_delta = 0;
-                body_span_temp_save.reset();
             }
             // 1. Body instructions must keep RSP balanced within every OpSpan.
             //    `TemporaryBytesV1` spans (e.g. `pushfq; pop`, `push; popfq`, or
@@ -1173,22 +1176,24 @@ fn verify_x86_64_function(
 
             // Writing the volatile holding register invalidates its saved backup; if the
             // backed callee-saved register is already dirty, fail closed immediately.
-            for reg_idx in 0..16usize {
-                if recorded_entry_save_for == Some(reg_idx as u8) {
-                    continue;
-                }
-                if let Some(hold_reg) = body_span_temp_save.saved_in[reg_idx]
-                    && (insn.gpr_writes & gpr_bit(hold_reg)) != 0
-                {
-                    if (body_span_temp_save.dirty_mask & gpr_bit(reg_idx as u8)) != 0 {
-                        return Err(NativePccError::CalleeSavedRegisterClobbered {
-                            machine_id,
-                            offset: record.offset,
-                            register: reg_idx as u8,
-                            is_vector: false,
-                        });
+            if body_span_temp_save.used_temp_save && insn.gpr_writes != 0 {
+                for register_index in 0..16usize {
+                    if recorded_entry_save_for == Some(register_index as u8) {
+                        continue;
                     }
-                    body_span_temp_save.saved_in[reg_idx] = None;
+                    if let Some(holding_register) = body_span_temp_save.saved_in[register_index]
+                        && (insn.gpr_writes & gpr_bit(holding_register)) != 0
+                    {
+                        if (body_span_temp_save.dirty_mask & gpr_bit(register_index as u8)) != 0 {
+                            return Err(NativePccError::CalleeSavedRegisterClobbered {
+                                machine_id,
+                                offset: record.offset,
+                                register: register_index as u8,
+                                is_vector: false,
+                            });
+                        }
+                        body_span_temp_save.saved_in[register_index] = None;
+                    }
                 }
             }
 
@@ -1615,10 +1620,6 @@ struct BodySpanTempCalleeSave {
 }
 
 impl BodySpanTempCalleeSave {
-    fn reset(&mut self) {
-        *self = Self::default();
-    }
-
     fn first_dirty_error(&self, machine_id: u64) -> Option<NativePccError> {
         if self.dirty_mask == 0 {
             return None;

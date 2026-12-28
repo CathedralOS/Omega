@@ -465,7 +465,7 @@ pub fn borrowed_projection_geometry_at(
     let selected = expected
         .filter(|expected| {
             terminal_semantics::borrowed_referent_presentation(
-                declarations.iter(),
+                declarations.indexed(),
                 geometry.selected,
                 expected.id,
             ) == Some(terminal_semantics::BorrowedReferentPresentation::Unchanged)
@@ -538,7 +538,7 @@ pub(super) fn runtime_storage_projection<'types>(
             .is_some_and(|(shape, _, _)| matches!(*shape, StructuralTypeShape::ByteSequence(_)))
     {
         let scalar =
-            terminal_semantics::primitive_projection_type(declarations.iter(), root, path)?;
+            terminal_semantics::primitive_projection_type(declarations.indexed(), root, path)?;
         let (offset, _, elements) = primitive_geometry(root, path, scalar, declarations)?;
         return Some((
             std::borrow::Cow::Owned(StructuralFieldType::Scalar(scalar)),

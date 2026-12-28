@@ -589,6 +589,9 @@ fn produce_inner(
                     drop(exports);
                     drop(authorization);
                     archive.compact_psi_artifact()?;
+                    // Release the planner’s freed graph pages before streaming. Worker
+                    // scratch created below remains live across every function and wave.
+                    worker_budget::purge_phase_memory();
                     register::finish_hosted(
                         planned,
                         archive,

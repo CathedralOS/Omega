@@ -903,6 +903,15 @@ pub fn prepare_frame_demands(
     machine: &Arc<PostAllocationMachinePlan>,
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<machine_code::frame_demands::MachineFrameDemands, TargetFrameLayoutError> {
+    prepare_frame_demands_with_scratch(machine, environment, &mut LocalOverlayScratch::default())
+}
+
+/// The streaming allocator reuses the same overlay tables across functions.
+pub fn prepare_frame_demands_with_scratch(
+    machine: &Arc<PostAllocationMachinePlan>,
+    environment: &ValidatedTargetRegisterEnvironment,
+    overlay_scratch: &mut LocalOverlayScratch,
+) -> Result<machine_code::frame_demands::MachineFrameDemands, TargetFrameLayoutError> {
     use machine_code::frame_demands::*;
     let (stack_pointer_units, link_units): (Option<UnitMask<'_>>, Option<UnitMask<'_>>) =
         if machine.functions().is_empty() {
@@ -931,7 +940,6 @@ pub fn prepare_frame_demands(
             };
             (Some(UnitMask::from_slice(stack_pointer_units)), link_units)
         };
-    let mut overlay_scratch = local_lifetimes::LocalOverlayScratch::default();
     let mut build_demands = |function_index: usize| -> FunctionFrameDemands {
         let function = &machine.functions().at(function_index);
         let selected_function = machine
@@ -952,7 +960,7 @@ pub fn prepare_frame_demands(
         let local_overlays = local_lifetimes::local_storage_overlays_with_scratch(
             function,
             selected_function,
-            &mut overlay_scratch,
+            overlay_scratch,
         );
         FunctionFrameDemands {
             machine: function.machine,

@@ -8,6 +8,8 @@ use crate::{
     ObjectArtifact, ObjectCodeAttribution, ObjectFunction, ObjectScalarCallStack,
     ObjectScalarStack, ObjectUnitCallStack, ObjectUnitStack,
 };
+use machine_code::PlacedFunctionFragment;
+use published_object::ObjectFunctionLocation;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,10 +51,20 @@ pub fn prepare_object_for_image(
     let frame_index = source::frame_index(source);
     let internal_calls = source::InternalCallIndex::build(source);
     let rosters = source::FunctionRosters::build(source);
-    // Each function reads only the shared rosters, so workers project them
-    // independently. Collection keeps placed order and the first error in it.
-    let project = |location: published_object::ObjectFunctionLocation| {
+    // Object assembly emits one location per placed function in text order.
+    // Check that pairing before projecting caller spans from the placed row.
+    if locations.len() != text.functions.len() {
+        return Err(Error::Mismatch(
+            "object location count differs from placed functions",
+        ));
+    }
+    let project = |(location, placed): (ObjectFunctionLocation, &PlacedFunctionFragment)| {
         let machine = location.machine;
+        if machine != placed.machine {
+            return Err(Error::Mismatch(
+                "object location order differs from placed functions",
+            ));
+        }
         let fragment = rosters
             .fragment(machine)
             .ok_or(Error::Mismatch("missing placed fragment"))?;
@@ -101,7 +113,7 @@ pub fn prepare_object_for_image(
         for call in source::stack_calls_indexed(
             source,
             &rosters,
-            machine,
+            placed,
             callable_invocations,
             &internal_calls,
         )? {
@@ -192,6 +204,7 @@ pub fn prepare_object_for_image(
     let projected = locations
         .iter()
         .cloned()
+        .zip(&text.functions)
         .map(project)
         .collect::<Result<Vec<_>, Error>>();
     let image_data = super::image_data::ObjectImageData::prepare(source);
@@ -368,7 +381,7 @@ pub fn prepare_streamed_object_for_image(
     let frame_index = source::frame_index(source);
     let internal_calls = source::InternalCallIndex::build(source);
     let rosters = source::FunctionRosters::build(source);
-    if projections.len() != locations.len() {
+    if projections.len() != locations.len() || locations.len() != text.functions.len() {
         return Err(Error::Mismatch(
             "streamed projection count differs from placed functions",
         ));
@@ -393,9 +406,14 @@ pub fn prepare_streamed_object_for_image(
     let mut port_effects = Vec::new();
     let mut boundary_settlements = Vec::new();
 
-    for (location, projection) in locations.iter().cloned().zip(projections) {
+    for ((location, placed), projection) in locations
+        .iter()
+        .cloned()
+        .zip(&text.functions)
+        .zip(projections)
+    {
         let machine = location.machine;
-        if projection.machine != machine {
+        if projection.machine != machine || machine != placed.machine {
             return Err(Error::Mismatch(
                 "streamed projection order differs from placed functions",
             ));
@@ -430,7 +448,7 @@ pub fn prepare_streamed_object_for_image(
         for call in source::stack_calls_indexed(
             source,
             &rosters,
-            machine,
+            placed,
             callable_invocations,
             &internal_calls,
         )? {

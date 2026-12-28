@@ -12,6 +12,7 @@
 // - `source_evaluated_bindings`: pre-admission preparation of source-evaluated
 //   import and syscall execution evidence and same-stack reserves.
 
+pub(crate) mod boundary_calls;
 #[path = "compiler_builtins/compiler_builtins.rs"]
 pub(crate) mod compiler_builtins;
 pub(crate) mod native_binding_settlements;

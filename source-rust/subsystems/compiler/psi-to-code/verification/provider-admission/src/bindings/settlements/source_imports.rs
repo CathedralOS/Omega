@@ -155,6 +155,7 @@ struct ImportCoverageRows<'input> {
 
 pub(super) fn derive_source_evaluated_mechanisms(
     input: &crate::AdmissionSource<'_>,
+    calls: &crate::bindings::boundary_calls::BoundaryCalls<'_>,
     selected_plans: &build_providers::selections::SelectedProviderPlanFacts,
     native_bindings: &native_binding_admission::RetainedNativeBindings,
     installed_calling: &[calling_conventions::BoundaryCallingApplication],
@@ -167,10 +168,9 @@ pub(super) fn derive_source_evaluated_mechanisms(
     ),
     Vec<Diagnostic>,
 > {
-    let plan = input.plan();
     let demanded = join_import_coverage_rows(
         input,
-        plan,
+        calls,
         selected_plans,
         native_bindings,
         installed_calling,
@@ -211,7 +211,7 @@ pub(super) fn derive_source_evaluated_mechanisms(
                 crate::terminal_authority_policy::conservative_syscall_terminal_mechanism(
                     target_profile,
                     *number,
-                    plan,
+                    calls,
                     rows.boundary,
                     input.closed_module(),
                 )
@@ -310,13 +310,14 @@ fn selected_darwin_clock_row(
 
 fn join_import_coverage_rows<'input>(
     input: &crate::AdmissionSource<'_>,
-    plan: &'input abstract_operations::AbstractOperationPlan,
+    calls: &'input crate::bindings::boundary_calls::BoundaryCalls<'_>,
     selected_plans: &'input build_providers::selections::SelectedProviderPlanFacts,
     native_bindings: &'input native_binding_admission::RetainedNativeBindings,
     installed_calling: &'input [calling_conventions::BoundaryCallingApplication],
     external_binding_rows: &'input [calling_conventions::ExternalBindingRow],
     native_callbacks: &'input [NativeCallbackArgumentProposal],
 ) -> Result<Vec<ImportCoverageRows<'input>>, Vec<Diagnostic>> {
+    let plan = calls.plan();
     let boundary_identities = BoundaryIdentityIndex::build(
         &plan.boundary_machines,
         &plan.identities,
@@ -346,14 +347,7 @@ fn join_import_coverage_rows<'input>(
         }
         callback_boundaries.dedup_by_key(|(key, _)| *key);
     }
-    for (machine, operation) in plan.functions.iter().flat_map(|function| {
-        function
-            .operations()
-            .map(move |operation| (function.machine, operation))
-    }) {
-        let Some((boundary, site, _)) = crate::abstract_boundary_invocation(operation) else {
-            continue;
-        };
+    for (machine, boundary, site) in calls.sites() {
         if seen_boundaries.insert(boundary) {
             let Some(requirement) = boundary_identities.get(boundary) else {
                 return Err(vec![

@@ -330,6 +330,7 @@ fn recover_and_verify(
                         block,
                         point,
                     },
+                    &mut selected_instruction_analyses::ReanalysisScratch::default(),
                     environment,
                     &availability,
                     budget(),
@@ -340,13 +341,7 @@ fn recover_and_verify(
                         environment.target()
                     )
                 });
-            let mut updated_plan = (*selected.plan).clone();
-            updated_plan.functions = vec![(*pre.function).clone()].into();
-            selected = SelectedProgram {
-                plan: Arc::new(updated_plan),
-                optimization_unit: selected.optimization_unit,
-                work_schedule: selected.work_schedule,
-            };
+            selected = pre.program;
             let liveness = analyze_liveness(&selected).unwrap();
             let ranges = analyze_live_ranges(&selected, &liveness).unwrap();
             let legality = analyze_allocation_legality(

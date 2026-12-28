@@ -8,6 +8,8 @@ This stage chooses target machine instructions for Stage 04's execution plan. St
 
 When multiple cleanups run on one edge, each call records the claims transferred by its own argument and the return records its own ownership events. Object verification compares transferred claims against the source cleanup at the same edge and action ordinal.
 
+The [scalar selector](selection/scalar_graph/control_flow/operation_control.rs) keeps earlier instructions addressable by ID until it has emitted the last block. Closing a block records its body range. At publication, the worker checks that the ranges are disjoint, moves each body out of the staging buffer and restores block ID order. Terminators and edge work own the rows between body ranges.
+
 ## Counted elementwise maps on AArch64
 
 With `AutoVectorize` enabled, the [loop matcher](../../../../../../representations/selected-instructions/analyses/src/auto_vectorize.rs)

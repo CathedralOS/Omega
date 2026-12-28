@@ -9,13 +9,12 @@ use super::*;
 pub(super) fn for_each_proven_x86_block(
     functions: &mut [SelectedFunction],
     entries: &[target::X86FeatureSet],
-    contracts: Option<&selected_instructions::SelectedProgramContracts>,
-    environment: &ValidatedTargetRegisterEnvironment,
+    machines: &mut MachineContexts<'_>,
     feature: target::X86TargetFeature,
     promote: impl Fn(&mut selected_instructions::SelectedBlock) + Sync,
 ) {
-    let Some(contracts) = contracts else { return };
-    if environment.target().architecture != target::Architecture::X86_64 {
+    let contracts = machines.contracts();
+    if machines.environment().target().architecture != target::Architecture::X86_64 {
         return;
     }
     debug_assert_eq!(functions.len(), entries.len());
@@ -36,9 +35,8 @@ pub(super) fn for_each_proven_x86_block(
             }
         }
     };
-    let mut machines = MachineContexts::new(contracts, environment);
     for item in functions.iter_mut().zip(entries.iter()) {
-        run(&mut machines, item);
+        run(machines, item);
     }
 }
 
@@ -58,16 +56,23 @@ pub(super) fn promote_bmi2_shifts(
         contracts,
         &[target::X86TargetFeature::Bmi2],
     );
-    promote_bmi2_shifts_with_entries(functions, &entries, contracts, environment, keys);
+    if let Some(contracts) = contracts {
+        promote_bmi2_shifts_with_entries(
+            functions,
+            &entries,
+            &mut MachineContexts::new(contracts, environment),
+            keys,
+        );
+    }
 }
 
 pub(super) fn promote_bmi2_shifts_with_entries(
     functions: &mut [SelectedFunction],
     entries: &[target::X86FeatureSet],
-    contracts: Option<&selected_instructions::SelectedProgramContracts>,
-    environment: &ValidatedTargetRegisterEnvironment,
+    machines: &mut MachineContexts<'_>,
     keys: &SelectedConstraintKeys,
 ) {
+    let environment = machines.environment();
     // The x86 add constraint describes the untied GPR use/use/def shape
     // shared with LEA. Flag effects belong to the selected operation.
     let Some(shift_row) = environment.constraint(keys.add_i64) else {
@@ -76,8 +81,7 @@ pub(super) fn promote_bmi2_shifts_with_entries(
     for_each_proven_x86_block(
         functions,
         entries,
-        contracts,
-        environment,
+        machines,
         target::X86TargetFeature::Bmi2,
         |block| {
             promote_block_shifts(block, shift_row);
@@ -198,16 +202,23 @@ pub(super) fn promote_avx_byte_loops(
         contracts,
         &[target::X86TargetFeature::Avx2],
     );
-    promote_avx_byte_loops_with_entries(functions, &entries, contracts, environment, keys);
+    if let Some(contracts) = contracts {
+        promote_avx_byte_loops_with_entries(
+            functions,
+            &entries,
+            &mut MachineContexts::new(contracts, environment),
+            keys,
+        );
+    }
 }
 
 pub(super) fn promote_avx_byte_loops_with_entries(
     functions: &mut [SelectedFunction],
     entries: &[target::X86FeatureSet],
-    contracts: Option<&selected_instructions::SelectedProgramContracts>,
-    environment: &ValidatedTargetRegisterEnvironment,
+    machines: &mut MachineContexts<'_>,
     keys: &SelectedConstraintKeys,
 ) {
+    let environment = machines.environment();
     let (Some(vector_copy_key), Some(vector_zero_key)) =
         (keys.vector_copy_bytes, keys.vector_zero_bytes)
     else {
@@ -222,8 +233,7 @@ pub(super) fn promote_avx_byte_loops_with_entries(
     for_each_proven_x86_block(
         functions,
         entries,
-        contracts,
-        environment,
+        machines,
         target::X86TargetFeature::Avx2,
         |block| {
             for instruction in &mut block.instructions {
@@ -1017,6 +1027,7 @@ pub(super) fn promote_function(
     } else {
         scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
     };
+    folded_ext_load_ids.clear();
     let pre_dce = dce_scratch.run_detailed(
         function,
         cleanup::DceInputs {
@@ -1026,8 +1037,8 @@ pub(super) fn promote_function(
             allow_store_forwarding: true,
             run_dse: true,
         },
-        &|v| multi_def_vregs.contains(&v),
-        &|_| false,
+        &multi_def_vregs.membership(),
+        &folded_ext_load_ids.membership(),
     );
     let pre_dce_changed = pre_dce.changed;
     mutated |= pre_dce_changed;
@@ -1103,7 +1114,6 @@ pub(super) fn promote_function(
     all_non_escaping.extend(split_forwarded_slots);
     let all_edge_reads = &slot_analysis.structural_edge_read_slots;
 
-    folded_ext_load_ids.clear();
     // `pre_dce` already converged to a fixed point on `slot_analysis.non_escaping_slots`;
     // only re-run when `forward_split_store32_to_load64` created new work or deletions.
     if split_forwarded_any || has_mem_delete {
@@ -1120,8 +1130,8 @@ pub(super) fn promote_function(
                 allow_store_forwarding: true,
                 run_dse: true,
             },
-            &|v| multi_def_vregs.contains(&v),
-            &|id| folded_ext_load_ids.contains(&id),
+            &multi_def_vregs.membership(),
+            &folded_ext_load_ids.membership(),
         );
     }
 
@@ -1174,8 +1184,8 @@ pub(super) fn promote_function(
                 allow_store_forwarding: true,
                 run_dse: true,
             },
-            &|v| multi_def_vregs.contains(&v),
-            &|id| folded_ext_load_ids.contains(&id),
+            &multi_def_vregs.membership(),
+            &folded_ext_load_ids.membership(),
         );
     }
 
@@ -1208,8 +1218,8 @@ pub(super) fn promote_function(
                 allow_store_forwarding: true,
                 run_dse: true,
             },
-            &|v| multi_def_vregs.contains(&v),
-            &|id| folded_ext_load_ids.contains(&id),
+            &multi_def_vregs.membership(),
+            &folded_ext_load_ids.membership(),
         );
     }
 
@@ -1234,8 +1244,8 @@ pub(super) fn promote_function(
                 allow_store_forwarding: true,
                 run_dse: true,
             },
-            &|v| multi_def_vregs.contains(&v),
-            &|id| folded_ext_load_ids.contains(&id),
+            &multi_def_vregs.membership(),
+            &folded_ext_load_ids.membership(),
         );
     }
 
@@ -1313,8 +1323,8 @@ pub(super) fn promote_function(
                 allow_store_forwarding: true,
                 run_dse: split_tbl || elided_mul || mid_const,
             },
-            &|v| multi_def_vregs.contains(&v),
-            &|id| folded_ext_load_ids.contains(&id),
+            &multi_def_vregs.membership(),
+            &folded_ext_load_ids.membership(),
         );
     let movemask_fused = has_packed_op
         && fuse_movemask_bitwise_ops(
@@ -1335,8 +1345,8 @@ pub(super) fn promote_function(
                 allow_store_forwarding: true,
                 run_dse: true,
             },
-            &|v| multi_def_vregs.contains(&v),
-            &|id| folded_ext_load_ids.contains(&id),
+            &multi_def_vregs.membership(),
+            &folded_ext_load_ids.membership(),
         );
     }
     if mid_dce_changed || movemask_fused {
@@ -1484,8 +1494,8 @@ pub(super) fn promote_function(
                     allow_store_forwarding: true,
                     run_dse: true,
                 },
-                &|v| multi_def_vregs.contains(&v),
-                &|id| folded_ext_load_ids.contains(&id),
+                &multi_def_vregs.membership(),
+                &folded_ext_load_ids.membership(),
             );
             let inner_fold2 = (inner_bool1 || inner_dce1)
                 && cleanup::fold_scalar_immediates_with_scratch(
@@ -1522,8 +1532,8 @@ pub(super) fn promote_function(
                         allow_store_forwarding: true,
                         run_dse: inner_const2,
                     },
-                    &|v| multi_def_vregs.contains(&v),
-                    &|id| folded_ext_load_ids.contains(&id),
+                    &multi_def_vregs.membership(),
+                    &folded_ext_load_ids.membership(),
                 );
             let blocks_before_merge = function.blocks.len();
             let threaded_inner =
@@ -1596,8 +1606,8 @@ pub(super) fn promote_function(
                         allow_store_forwarding: true,
                         run_dse: post_merge_split,
                     },
-                    &|v| multi_def_vregs.contains(&v),
-                    &|id| folded_ext_load_ids.contains(&id),
+                    &multi_def_vregs.membership(),
+                    &folded_ext_load_ids.membership(),
                 );
                 cleanup::fold_scalar_immediates_with_scratch(
                     function,
@@ -1616,8 +1626,8 @@ pub(super) fn promote_function(
                             allow_store_forwarding: true,
                             run_dse: true,
                         },
-                        &|v| multi_def_vregs.contains(&v),
-                        &|id| folded_ext_load_ids.contains(&id),
+                        &multi_def_vregs.membership(),
+                        &folded_ext_load_ids.membership(),
                     );
                 }
             }
@@ -1652,8 +1662,8 @@ pub(super) fn promote_function(
                     allow_store_forwarding: true,
                     run_dse: true,
                 },
-                &|v| multi_def_vregs.contains(&v),
-                &|id| folded_ext_load_ids.contains(&id),
+                &multi_def_vregs.membership(),
+                &folded_ext_load_ids.membership(),
             );
             crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
                 function,
@@ -1707,8 +1717,8 @@ pub(super) fn promote_function(
                 allow_store_forwarding: true,
                 run_dse: true,
             },
-            &|v| multi_def_vregs.contains(&v),
-            &|id| folded_ext_load_ids.contains(&id),
+            &multi_def_vregs.membership(),
+            &folded_ext_load_ids.membership(),
         );
         cleanup::reconcile_memory_accesses_with_scratch(
             function,
@@ -1798,8 +1808,8 @@ pub(super) fn promote_function(
                 allow_store_forwarding: true,
                 run_dse: true,
             },
-            &|v| multi_def_vregs.contains(&v),
-            &|id| folded_ext_load_ids.contains(&id),
+            &multi_def_vregs.membership(),
+            &folded_ext_load_ids.membership(),
         );
         cleanup::reconcile_memory_accesses_with_scratch(
             function,
@@ -1824,8 +1834,8 @@ pub(super) fn promote_function(
                 allow_store_forwarding: false,
                 run_dse: false,
             },
-            &|v| multi_def_vregs.contains(&v),
-            &|id| folded_ext_load_ids.contains(&id),
+            &multi_def_vregs.membership(),
+            &folded_ext_load_ids.membership(),
         );
         if flag_dce.deleted_mem_or_addr {
             cleanup::reconcile_memory_accesses_with_scratch(
@@ -1896,8 +1906,8 @@ pub(super) fn promote_function(
                     allow_store_forwarding: true,
                     run_dse: true,
                 },
-                &|v| multi_def_vregs.contains(&v),
-                &|id| folded_ext_load_ids.contains(&id),
+                &multi_def_vregs.membership(),
+                &folded_ext_load_ids.membership(),
             );
             cleanup::reconcile_memory_accesses_with_scratch(
                 function,
@@ -1924,7 +1934,7 @@ pub(super) fn promote_function(
             environment,
             keys,
             gpr64_class,
-            &|v| multi_def_vregs.contains(&v),
+            &multi_def_vregs.membership(),
             true,
         ) | (is_aarch64
             && address_cse::split_aarch64_large_address_offsets(function, environment)));
@@ -2097,7 +2107,7 @@ pub(super) fn promote_function(
             environment,
             keys,
             gpr64_class,
-            &|v| multi_def_vregs.contains(&v),
+            &multi_def_vregs.membership(),
             true,
         );
         true
@@ -2158,8 +2168,8 @@ pub(super) fn promote_function(
                 allow_store_forwarding: true,
                 run_dse: false,
             },
-            &|v| multi_def_vregs.contains(&v),
-            &|id| folded_ext_load_ids.contains(&id),
+            &multi_def_vregs.membership(),
+            &folded_ext_load_ids.membership(),
         );
         cleanup::reconcile_memory_accesses_with_scratch(
             function,
@@ -2231,8 +2241,8 @@ pub(super) fn promote_function(
                         allow_store_forwarding: true,
                         run_dse: true,
                     },
-                    &|v| multi_def_vregs.contains(&v),
-                    &|id| folded_ext_load_ids.contains(&id),
+                    &multi_def_vregs.membership(),
+                    &folded_ext_load_ids.membership(),
                 );
                 cleanup::reconcile_memory_accesses_with_scratch(
                     function,
@@ -2270,8 +2280,8 @@ pub(super) fn promote_function(
                     allow_store_forwarding: true,
                     run_dse: false,
                 },
-                &|v| multi_def_vregs.contains(&v),
-                &|id| folded_ext_load_ids.contains(&id),
+                &multi_def_vregs.membership(),
+                &folded_ext_load_ids.membership(),
             );
             cleanup::reconcile_memory_accesses_with_scratch(
                 function,

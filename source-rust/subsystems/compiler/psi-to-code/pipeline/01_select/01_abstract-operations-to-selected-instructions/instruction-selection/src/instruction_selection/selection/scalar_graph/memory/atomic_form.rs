@@ -67,11 +67,7 @@ pub(crate) fn form(
                     == Some(layout) => {}
         _ => return None,
     }
-    let cell = terminal_semantics::atomic_cell_type(
-        signature.structural_types.iter(),
-        root,
-        &location.path,
-    )?;
+    let cell = terminal_semantics::atomic_cell_type(source.declarations(), root, &location.path)?;
     let logical_type = cell.scalar_type();
     // Preparation closed the cell's storage integer. A Boolean cell keeps
     // its own type; every other atomic cell's logical type is that same

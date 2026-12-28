@@ -25,7 +25,8 @@ pub fn projected_scalar_codec(
 ) -> Option<runtime_abi::ScalarStorageCodec> {
     let (root, path) = referent_projection(root, path, declarations)?;
     if let Some((StructuralPathSegment::Field(_), prefix)) = path.split_last() {
-        let field = terminal_semantics::runtime_structural_field(declarations.iter(), root, path)?;
+        let field =
+            terminal_semantics::runtime_structural_field(declarations.indexed(), root, path)?;
         return scalar_field_codec(root, prefix, field.id, declarations);
     }
     let (storage, _, _) = runtime_storage_projection(root, path, declarations)?;
@@ -59,7 +60,7 @@ pub fn projected_scalar_fragments<'declarations>(
     let (StructuralPathSegment::Field(_), prefix) = path.split_last()? else {
         return None;
     };
-    let field = terminal_semantics::runtime_structural_field(declarations.iter(), root, path)?;
+    let field = terminal_semantics::runtime_structural_field(declarations.indexed(), root, path)?;
     scalar_field_fragments(root, prefix, field.id, declarations)
 }
 
@@ -125,7 +126,7 @@ fn scalar_field_declaration<'declarations>(
     declarations: &'declarations NativeGeometry<'_>,
 ) -> Option<&'declarations terminal_psi::StructuralFieldDeclaration> {
     let (root, path) = referent_projection(root, path, declarations)?;
-    terminal_semantics::projected_field_declaration(declarations.iter(), root, path, field)
+    terminal_semantics::projected_field_declaration(declarations.indexed(), root, path, field)
 }
 
 pub fn field_shape(
@@ -149,9 +150,10 @@ pub fn case_projection(
     path: &[semantic_vocabulary::CanonicalStructuralPathSegment],
     declarations: &NativeGeometry<'_>,
 ) -> Option<ReferenceSourceGeometry> {
-    let endpoint = terminal_semantics::canonical_case_leaf_type(declarations.iter(), root, path)?;
+    let endpoint =
+        terminal_semantics::canonical_case_leaf_type(declarations.indexed(), root, path)?;
     let storage_path =
-        terminal_semantics::canonical_structural_storage_path(declarations.iter(), root, path)?;
+        terminal_semantics::canonical_structural_storage_path(declarations.indexed(), root, path)?;
     let geometry = leaf_copy_geometry(root, None, &storage_path, endpoint, declarations)?;
     (geometry.selected == endpoint
         && geometry.readable

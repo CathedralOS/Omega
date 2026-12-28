@@ -165,6 +165,7 @@ pub(crate) fn compute_function_flow(
 
 pub use flow::FlowScratch;
 
+#[cfg(test)]
 pub(crate) fn compute_function_flow_compact(
     function_index: usize,
     function: &SelectedFunction,

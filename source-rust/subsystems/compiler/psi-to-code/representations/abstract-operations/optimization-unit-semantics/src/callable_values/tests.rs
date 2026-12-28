@@ -17,6 +17,20 @@ use terminal_psi::{
 };
 use terminal_semantics::callable_values::{ReachedCallableTarget, reachable_callable_invocations};
 
+// Finish the later range first while returning results in source order.
+struct TwoRanges;
+impl FunctionRanges for TwoRanges {
+    fn workers() -> usize {
+        2
+    }
+
+    fn map<T: Send, R: Send>(jobs: Vec<T>, run: impl Fn(T) -> R + Sync + Send) -> Vec<R> {
+        let mut results: Vec<_> = jobs.into_iter().rev().map(run).collect();
+        results.reverse();
+        results
+    }
+}
+
 fn machine(id: u64) -> MachineId {
     MachineId::new(id).unwrap()
 }
@@ -279,7 +293,7 @@ fn static_calls_preserve_actuals_positions_and_dead_blocks_across_flow_reuse() {
         )),
     ];
     let catalog = catalog();
-    let compact = project(&catalog, &[], &[], &functions, None, &[]).unwrap();
+    let compact = project::<SingleRange>(&catalog, &[], &[], &functions, None, &[]).unwrap();
     let reached = reachable_callable_invocations(&compact, [machine(1)]).unwrap();
     assert_eq!(
         reached.reached_machines,
@@ -307,8 +321,14 @@ fn static_calls_preserve_actuals_positions_and_dead_blocks_across_flow_reuse() {
     assert!(compact.graph[0].flow.len() < 10);
     assert!(compact.graph[1].flow.is_empty());
 
+    let split = project::<TwoRanges>(&catalog, &[], &[], &functions, None, &[]).unwrap();
+    assert_eq!(
+        reachable_callable_invocations(&split, [machine(1)]).unwrap(),
+        reached
+    );
+
     for invalidated in [&[][..], &[machine(1)][..]] {
-        let full = crate::descriptor_results::optimized_reference_catalog_graph_tracked::<
+        let mut full = crate::descriptor_results::optimized_reference_catalog_graph_tracked::<
             optimization_unit::function_ranges::SingleRange,
         >(
             &functions,
@@ -320,7 +340,10 @@ fn static_calls_preserve_actuals_positions_and_dead_blocks_across_flow_reuse() {
             None,
         )
         .unwrap();
-        let reused = project(&catalog, &[], &[], &functions, Some(full), invalidated).unwrap();
+        full.machines.reverse();
+        full.boundary_adjusted.reverse();
+        let reused =
+            project::<TwoRanges>(&catalog, &[], &[], &functions, Some(full), invalidated).unwrap();
         assert_eq!(
             reachable_callable_invocations(&reused, [machine(1)]).unwrap(),
             reached
@@ -333,7 +356,7 @@ fn unrelated_scalar_definitions_still_require_unique_ssa_identities() {
     let mut caller = seed(function(1, Vec::new(), vec![boolean(1), boolean(2)]));
     caller.blocks[0].nodes[1].definitions = caller.blocks[0].nodes[0].definitions.clone();
     assert_eq!(
-        project(
+        project::<SingleRange>(
             &TerminalCallableCatalog::default(),
             &[],
             &[],
@@ -368,7 +391,7 @@ fn static_invocations_refuse_missing_and_mistyped_scalar_actuals() {
                 Vec::new(),
             )),
         ];
-        let program = project(&catalog, &[], &[], &functions, None, &[]).unwrap();
+        let program = project::<SingleRange>(&catalog, &[], &[], &functions, None, &[]).unwrap();
         let expected = if actual == value(1) {
             "callable invocation scalar actual has the wrong selected formal type"
         } else {
@@ -420,7 +443,7 @@ fn control_only_projection_preserves_constant_branch_feasibility() {
         seed(function(3, Vec::new(), Vec::new())),
     ];
     let summary = |catalog: &TerminalCallableCatalog| {
-        let program = project(catalog, &[], &[], &functions, None, &[]).unwrap();
+        let program = project::<SingleRange>(catalog, &[], &[], &functions, None, &[]).unwrap();
         reachable_callable_invocations(&program, [machine(1)]).unwrap()
     };
     let compact = summary(&TerminalCallableCatalog::default());
@@ -622,7 +645,7 @@ fn callable_projection_preserves_transitive_callee_descriptor_flows() {
     ];
     let types = [record_decl];
     let catalog = catalog();
-    let program = project(&catalog, &types, &[], &functions, None, &[]).unwrap();
+    let program = project::<SingleRange>(&catalog, &types, &[], &functions, None, &[]).unwrap();
 
     // Transitive callees (m=5 and m=4) retain full flows so DescriptorAnalysis
     // on m=1 can summarize them and resolve payload_targets at the sibling store.
@@ -676,7 +699,8 @@ fn callable_projection_preserves_transitive_callee_descriptor_flows() {
     // Without callable contracts, no storage queries can run, so callable-free
     // callees remain minimal.
     let empty_catalog = TerminalCallableCatalog::default();
-    let compact = project(&empty_catalog, &types, &[], &functions, None, &[]).unwrap();
+    let compact =
+        project::<SingleRange>(&empty_catalog, &types, &[], &functions, None, &[]).unwrap();
     assert!(
         compact
             .graph

@@ -22,6 +22,8 @@ against their installed declarations, parent and revision, even when the produce
 supplies no service mappings. The [Product driver](../../../driver/compile_product/compile_product.rs)
 checks the resulting atoms against the subject's Build permissions.
 
+When dependency admission has already encoded a checked program, an immediate deployment moves that same module into the published artifact with its canonical bytes. The [native driver](../../../../psi-to-code/driver/driver.rs) releases the decoded module after target planning. Portable exports keep just the wire image and compact publication facts. Both uses carry the same identity and proof seals.
+
 For package review, the [lowered publication](../../../representations/lowered-source-publication/lowered_source_publication.rs)
 keeps the source symbols of defined mathematical functions and non-assumed
 laws with the primary form. The accepted source exposes these owners after the

@@ -166,15 +166,106 @@ fn reads_only_as_base(
         })
 }
 
+/// A selected instruction can have several access rows. Keep all rows for an
+/// instruction linked in declaration order, even when unrelated rows intervene.
+/// A worker fills each table on first use and resets it for the next function.
+#[derive(Default)]
+pub(super) struct InstructionIndex {
+    calls: selected_instructions::scratch::StampMap<usize>,
+    first_access: selected_instructions::scratch::StampMap<u32>,
+    next_access: selected_instructions::scratch::StampMap<u32>,
+}
+
+pub(super) struct AddressFacts<'function> {
+    selected: &'function SelectedFunction,
+    index: &'function mut InstructionIndex,
+    calls_indexed: bool,
+    accesses_indexed: bool,
+}
+
+impl InstructionIndex {
+    pub(super) fn retained_bytes(&self) -> usize {
+        self.calls.retained_bytes()
+            + self.first_access.retained_bytes()
+            + self.next_access.retained_bytes()
+    }
+
+    pub(super) fn bind<'function>(
+        &'function mut self,
+        selected: &'function SelectedFunction,
+    ) -> Option<AddressFacts<'function>> {
+        // Rows are addressed by u32. A non-representable roster cannot prove
+        // confinement, so its frame homes must remain private.
+        u32::try_from(selected.memory_accesses.len()).ok()?;
+        Some(AddressFacts {
+            selected,
+            index: self,
+            calls_indexed: false,
+            accesses_indexed: false,
+        })
+    }
+}
+
+impl<'function> AddressFacts<'function> {
+    fn accesses(
+        &mut self,
+        instruction: SelectedInstructionId,
+    ) -> impl Iterator<Item = &'function selected_instructions::SelectedMemoryAccess> + '_ {
+        if !self.accesses_indexed {
+            self.index.first_access.clear();
+            self.index.next_access.clear();
+            for (row, access) in self.selected.memory_accesses.iter().enumerate().rev() {
+                if let Some(next) = self
+                    .index
+                    .first_access
+                    .insert(access.instruction.0, row as u32)
+                {
+                    self.index.next_access.insert(row as u32, next);
+                }
+            }
+            self.accesses_indexed = true;
+        }
+        let first = self.index.first_access.get(instruction.0).copied();
+        let next = &self.index.next_access;
+        let rows = &self.selected.memory_accesses;
+        std::iter::successors(first, move |&row| next.get(row).copied())
+            .map(move |row| &rows[row as usize])
+    }
+
+    fn call(
+        &mut self,
+        instruction: SelectedInstructionId,
+    ) -> Option<&'function selected_instructions::SelectedCallContract> {
+        if !self.calls_indexed {
+            self.index.calls.clear();
+            for (row, call) in self.selected.calls.iter().enumerate() {
+                self.index
+                    .calls
+                    .get_or_insert_with(call.instruction.0, || row);
+            }
+            self.calls_indexed = true;
+        }
+        self.index
+            .calls
+            .get(instruction.0)
+            .map(|&row| &self.selected.calls[row])
+    }
+}
+
+pub(super) struct LocalAddress {
+    pub(super) slot: LocalStorageSlotId,
+    pub(super) byte_offset: u32,
+    pub(super) size: u32,
+}
+
 fn has_full_slot_write_access(
-    selected: &SelectedFunction,
+    facts: &mut AddressFacts<'_>,
     instruction_id: SelectedInstructionId,
     slot: LocalStorageSlotId,
     slot_byte_size: u32,
 ) -> bool {
-    selected.memory_accesses.iter().any(|access| {
-        access.instruction == instruction_id
-            && access.byte_offset == 0
+    facts.accesses(instruction_id).any(|access| {
+        access.byte_offset == 0
             && access.byte_count == slot_byte_size
             && match access.role {
                 SelectedMemoryAccessRole::WriteLocal { slot: target_slot } => target_slot == slot,
@@ -206,39 +297,38 @@ fn has_full_slot_write_access(
 }
 
 fn has_slot_read_access(
-    selected: &SelectedFunction,
+    facts: &mut AddressFacts<'_>,
     instruction_id: SelectedInstructionId,
     slot: LocalStorageSlotId,
 ) -> bool {
-    selected.memory_accesses.iter().any(|access| {
-        access.instruction == instruction_id
-            && match access.role {
-                SelectedMemoryAccessRole::ReadLocal { slot: target_slot } => target_slot == slot,
-                SelectedMemoryAccessRole::ReadPlace
-                | SelectedMemoryAccessRole::ReadBacking
-                | SelectedMemoryAccessRole::ReadBackingSpan
-                | SelectedMemoryAccessRole::ReadReturnedView { .. }
-                | SelectedMemoryAccessRole::ReadByteSpan { .. }
-                | SelectedMemoryAccessRole::ReadByteSequence { .. }
-                | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
-                | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
-                | SelectedMemoryAccessRole::ReadElementView { .. } => {
-                    slot.structural_place() == Some(access.place)
-                }
-                SelectedMemoryAccessRole::WritePlace
-                | SelectedMemoryAccessRole::WriteBacking
-                | SelectedMemoryAccessRole::WriteBackingSpan
-                | SelectedMemoryAccessRole::WriteLocal { .. }
-                | SelectedMemoryAccessRole::WriteByteSpan { .. }
-                | SelectedMemoryAccessRole::WriteByteSequence { .. }
-                | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
-                | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
-                | SelectedMemoryAccessRole::WriteElementView { .. }
-                | SelectedMemoryAccessRole::AddressLocal { .. }
-                | SelectedMemoryAccessRole::WriteOutgoing { .. }
-                | SelectedMemoryAccessRole::AddressOutgoing { .. } => false,
+    facts
+        .accesses(instruction_id)
+        .any(|access| match access.role {
+            SelectedMemoryAccessRole::ReadLocal { slot: target_slot } => target_slot == slot,
+            SelectedMemoryAccessRole::ReadPlace
+            | SelectedMemoryAccessRole::ReadBacking
+            | SelectedMemoryAccessRole::ReadBackingSpan
+            | SelectedMemoryAccessRole::ReadReturnedView { .. }
+            | SelectedMemoryAccessRole::ReadByteSpan { .. }
+            | SelectedMemoryAccessRole::ReadByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+            | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::ReadElementView { .. } => {
+                slot.structural_place() == Some(access.place)
             }
-    })
+            SelectedMemoryAccessRole::WritePlace
+            | SelectedMemoryAccessRole::WriteBacking
+            | SelectedMemoryAccessRole::WriteBackingSpan
+            | SelectedMemoryAccessRole::WriteLocal { .. }
+            | SelectedMemoryAccessRole::WriteByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSequence { .. }
+            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+            | SelectedMemoryAccessRole::WriteElementView { .. }
+            | SelectedMemoryAccessRole::AddressLocal { .. }
+            | SelectedMemoryAccessRole::WriteOutgoing { .. }
+            | SelectedMemoryAccessRole::AddressOutgoing { .. } => false,
+        })
 }
 
 fn constant_count_equals(
@@ -295,7 +385,7 @@ struct TrackedPointer<'a> {
 fn classify_pointer_use(
     instruction: &PostAllocationMachineInstruction,
     selected_instruction: &SelectedInstruction,
-    selected: &SelectedFunction,
+    facts: &mut AddressFacts<'_>,
     block: usize,
     position: usize,
     tracked: TrackedPointer<'_>,
@@ -385,12 +475,8 @@ fn classify_pointer_use(
         }
         let full_write = in_origin_block
             && base_offset == 0
-            && (has_full_slot_write_access(
-                selected,
-                selected_instruction.id,
-                slot,
-                slot_byte_size,
-            ) || constant_count_equals(selected, block, position, 1, slot_byte_size));
+            && (has_full_slot_write_access(facts, selected_instruction.id, slot, slot_byte_size)
+                || constant_count_equals(facts.selected, block, position, 1, slot_byte_size));
         return Some((0, slot_byte_size, full_write));
     }
     if matches!(
@@ -427,11 +513,11 @@ fn classify_pointer_use(
             let full_write = in_origin_block
                 && base_offset == 0
                 && (has_full_slot_write_access(
-                    selected,
+                    facts,
                     selected_instruction.id,
                     slot,
                     slot_byte_size,
-                ) || constant_count_equals(selected, block, position, 2, slot_byte_size));
+                ) || constant_count_equals(facts.selected, block, position, 2, slot_byte_size));
             return Some((0, slot_byte_size, full_write));
         }
         return None;
@@ -446,10 +532,7 @@ fn classify_pointer_use(
             target: SelectedCallTarget::Machine(_),
         }
     ) {
-        let call_contract = selected
-            .calls
-            .iter()
-            .find(|contract| contract.instruction == selected_instruction.id)?;
+        let call_contract = facts.call(selected_instruction.id)?;
         if call_contract.call.suspension_crossing.is_some()
             || !call_contract.call.descriptor_origins.is_empty()
         {
@@ -489,7 +572,7 @@ fn classify_pointer_use(
                 SelectedInstructionKind::CallAggregate { .. }
             )
             && is_indirect_sret_operand
-            && !has_slot_read_access(selected, selected_instruction.id, slot)
+            && !has_slot_read_access(facts, selected_instruction.id, slot)
             && (call_contract
                 .call
                 .structural_result
@@ -499,7 +582,7 @@ fn classify_pointer_use(
                         && call_contract.owner.operation() == slot.operation()
                 })
                 || has_full_slot_write_access(
-                    selected,
+                    facts,
                     selected_instruction.id,
                     slot,
                     slot_byte_size,
@@ -755,13 +838,18 @@ fn selected_instruction_at(
 
 pub(super) fn confined_accesses(
     function: &PostAllocationMachineFunction,
-    selected: &SelectedFunction,
+    facts: &mut AddressFacts<'_>,
     origin: usize,
     point: usize,
-    slot: LocalStorageSlotId,
-    byte_offset: u32,
-    size: u32,
-) -> Option<Vec<super::Access>> {
+    address: LocalAddress,
+    mut record: impl FnMut(super::Access),
+) -> Option<()> {
+    let LocalAddress {
+        slot,
+        byte_offset,
+        size,
+    } = address;
+    let selected = facts.selected;
     let [pointer] = function.blocks.at(origin).instructions.at(point).operands else {
         return None;
     };
@@ -770,7 +858,6 @@ pub(super) fn confined_accesses(
         return None;
     }
     let pointer_units = PointerUnitMask::from_units(units);
-    let mut accesses = Vec::new();
     let mut pointer = pointer;
     let mut indexed = false;
     let mut crossed_direct_call_clobber = false;
@@ -825,7 +912,7 @@ pub(super) fn confined_accesses(
             let (start, end, write) = classify_pointer_use(
                 &instruction,
                 selected_instruction,
-                selected,
+                facts,
                 origin,
                 position,
                 TrackedPointer {
@@ -838,7 +925,7 @@ pub(super) fn confined_accesses(
                     indexed,
                 },
             )?;
-            accesses.push(super::Access {
+            record(super::Access {
                 block: origin as u32,
                 point: position as u32,
                 start,
@@ -877,7 +964,7 @@ pub(super) fn confined_accesses(
         }
     }
     if killed {
-        return Some(accesses);
+        return Some(());
     }
     let mut visited = None;
     let mut pending = PendingBlocks::new();
@@ -910,7 +997,7 @@ pub(super) fn confined_accesses(
                 let (start, end, write) = classify_pointer_use(
                     &instruction,
                     selected_instruction,
-                    selected,
+                    facts,
                     block,
                     position,
                     TrackedPointer {
@@ -923,7 +1010,7 @@ pub(super) fn confined_accesses(
                         indexed,
                     },
                 )?;
-                accesses.push(super::Access {
+                record(super::Access {
                     block: block as u32,
                     point: position as u32,
                     start,
@@ -970,7 +1057,7 @@ pub(super) fn confined_accesses(
             function.blocks.len(),
         )?;
     }
-    Some(accesses)
+    Some(())
 }
 
 #[cfg(test)]
@@ -986,6 +1073,23 @@ mod tests {
     };
     use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId, PlaceId};
     use std::sync::Arc;
+
+    #[test]
+    fn frame_reset_counts_the_instruction_index_in_its_retained_budget() {
+        let mut scratch = super::super::LocalOverlayScratch::default();
+        let index = &mut scratch.instruction_index;
+        index.calls.insert(3, 0);
+        index.first_access.insert(1, 0);
+        index.next_access.insert(u32::MAX, 1);
+        let small = index.retained_bytes();
+        assert!(small > 0);
+        scratch.reset();
+        assert_eq!(scratch.instruction_index.retained_bytes(), small);
+        scratch.instruction_index.first_access.insert(65_535, 1);
+        assert!(scratch.instruction_index.retained_bytes() > 256 * 1024);
+        scratch.reset();
+        assert_eq!(scratch.instruction_index.retained_bytes(), 0);
+    }
 
     fn dummy_footprint(virtual_register: u32, view: u16, unit: u16) -> PhysicalOperandFootprint {
         let units = RegisterUnitList::from_slice(&[RegisterUnitId(unit)]);
@@ -1159,14 +1263,32 @@ mod tests {
                 outgoing_arguments: Vec::new(),
                 calls: Vec::new(),
                 normalized_foreign_calls: Vec::new(),
-                memory_accesses: vec![SelectedMemoryAccess {
-                    instruction: SelectedInstructionId(99),
-                    origin: SelectedMemoryAccessOrigin::Operation(op1),
-                    place: place_x,
-                    byte_offset: 0,
-                    byte_count: 32,
-                    role: SelectedMemoryAccessRole::WritePlace,
-                }],
+                memory_accesses: vec![
+                    SelectedMemoryAccess {
+                        instruction: SelectedInstructionId(99),
+                        origin: SelectedMemoryAccessOrigin::Operation(op1),
+                        place: place_y,
+                        byte_offset: 0,
+                        byte_count: 32,
+                        role: SelectedMemoryAccessRole::ReadPlace,
+                    },
+                    SelectedMemoryAccess {
+                        instruction: SelectedInstructionId(98),
+                        origin: SelectedMemoryAccessOrigin::Operation(op1),
+                        place: place_y,
+                        byte_offset: 0,
+                        byte_count: 32,
+                        role: SelectedMemoryAccessRole::WritePlace,
+                    },
+                    SelectedMemoryAccess {
+                        instruction: SelectedInstructionId(99),
+                        origin: SelectedMemoryAccessOrigin::Operation(op1),
+                        place: place_x,
+                        byte_offset: 0,
+                        byte_count: 32,
+                        role: SelectedMemoryAccessRole::WritePlace,
+                    },
+                ],
                 boundary_settlements: Vec::new(),
                 virtual_registers: Vec::new(),
             }),
@@ -1238,15 +1360,27 @@ mod tests {
             ]),
         };
 
-        // 1. `has_full_slot_write_access` matches `slot_x` but must NOT match `slot_y`!
+        // Both rows for instruction 99 matter. The intervening write is unrelated.
+        let mut index = InstructionIndex::default();
+        let mut facts = index.bind(&selected).unwrap();
+        assert!(has_slot_read_access(
+            &mut facts,
+            SelectedInstructionId(99),
+            slot_y
+        ));
+        assert!(!has_slot_read_access(
+            &mut facts,
+            SelectedInstructionId(99),
+            slot_x
+        ));
         assert!(has_full_slot_write_access(
-            &selected,
+            &mut facts,
             SelectedInstructionId(99),
             slot_x,
             32
         ));
         assert!(!has_full_slot_write_access(
-            &selected,
+            &mut facts,
             SelectedInstructionId(99),
             slot_y,
             32
@@ -1365,7 +1499,19 @@ mod tests {
         ]);
         let post = post_rows.functions().at(0);
         assert!(
-            confined_accesses(&post, &selected, 0, 0, slot_x, 0, 32).is_none(),
+            confined_accesses(
+                &post,
+                &mut facts,
+                0,
+                0,
+                LocalAddress {
+                    slot: slot_x,
+                    byte_offset: 0,
+                    size: 32
+                },
+                |_| {}
+            )
+            .is_none(),
             "escaping edge transport in sibling branch B1 must not be masked by B2's in-place copy"
         );
     }
@@ -1737,8 +1883,22 @@ mod tests {
             },
         ]);
         let post_ipra = post_rows_ipra.functions().at(0);
-        let alpha_accesses = confined_accesses(&post_ipra, &selected_ipra, 0, 0, slot_alpha, 0, 16)
-            .expect("post-call accesses through IPRA-preserved pointer remain confined");
+        let mut alpha_accesses = Vec::new();
+        let mut index = InstructionIndex::default();
+        let mut facts = index.bind(&selected_ipra).unwrap();
+        confined_accesses(
+            &post_ipra,
+            &mut facts,
+            0,
+            0,
+            LocalAddress {
+                slot: slot_alpha,
+                byte_offset: 0,
+                size: 16,
+            },
+            |access| alpha_accesses.push(access),
+        )
+        .expect("post-call accesses through IPRA-preserved pointer remain confined");
         assert!(
             alpha_accesses
                 .iter()

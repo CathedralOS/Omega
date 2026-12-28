@@ -2543,4 +2543,51 @@ fn red_team_x86_intra_span_temp_callee_save_cpu_probe_verified_and_fail_closed()
             "expected InvalidBranchTarget for external jump bypassing entry save, got {err:?}"
         );
     }
+
+    // Split immediately after saving RBX. Even though the first span exits
+    // clean, the next span cannot rely on its backup for the first CPUID.
+    {
+        let separated = [
+            valid_spans[0],
+            OpSpan {
+                code_len: 3,
+                ..valid_spans[1]
+            },
+            OpSpan {
+                psi_op_id: 0,
+                code_offset: 7,
+                code_len: 48,
+                flags: OP_SPAN_FLAG_CONTROL,
+            },
+            valid_spans[2],
+            valid_spans[3],
+        ];
+        let witness = build_probe_witness(&separated, &text);
+        assert!(matches!(
+            verify_native_body(&artifact, &text, &witness),
+            Err(NativePccError::CalleeSavedRegisterClobbered {
+                machine_id: 2,
+                offset: 17,
+                register: 3,
+                is_vector: false,
+            })
+        ));
+    }
+
+    // Overwrite the holding register before RBX is dirty. The backup must
+    // already be invalid when the first CPUID tries to clobber RBX.
+    {
+        let mut overwritten = text.clone();
+        overwritten[7..12].copy_from_slice(&[0x45, 0x31, 0xdb, 0x90, 0x90]); // xor r11d, r11d; nop; nop
+        let witness = build_probe_witness(&valid_spans, &overwritten);
+        assert!(matches!(
+            verify_native_body(&artifact, &overwritten, &witness),
+            Err(NativePccError::CalleeSavedRegisterClobbered {
+                machine_id: 2,
+                offset: 17,
+                register: 3,
+                is_vector: false,
+            })
+        ));
+    }
 }

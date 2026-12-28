@@ -48,6 +48,7 @@ use target_vocabulary::{
 
 pub(crate) fn settle_provider_executions<'request>(
     input: &AdmissionSource,
+    calls: &crate::bindings::boundary_calls::BoundaryCalls<'_>,
     request: &ProviderAdmissionRequest<'_, 'request>,
     receiver: terminal_psi::TerminalPsiIdentity,
 ) -> Result<
@@ -61,6 +62,7 @@ pub(crate) fn settle_provider_executions<'request>(
 > {
     let (mechanisms, cohort_rows) = derive_source_evaluated_mechanisms(
         input,
+        calls,
         request.selected_provider_plans,
         request.native_bindings,
         request.installed_calling,

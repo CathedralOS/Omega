@@ -185,10 +185,13 @@ fn descriptor_projection(
         let Some(carrier) = field_type.byte_sequence_carrier() else {
             return field_type.canonical_leaf_type();
         };
-        let field = terminal_semantics::runtime_structural_field(declarations.iter(), root, path)?;
+        let field =
+            terminal_semantics::runtime_structural_field(declarations.indexed(), root, path)?;
         if field.inline_carrier.is_some() {
-            let carrier =
-                terminal_semantics::inline_carrier_declaration(declarations.iter(), field)?;
+            let carrier = terminal_semantics::StructuralDeclarations::inline_carrier(
+                &declarations.indexed(),
+                field,
+            )?;
             return Some(StructuralFieldType::Structural(carrier.id));
         }
         // Only an inline field without a declared carrier uses the older

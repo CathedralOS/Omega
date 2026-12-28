@@ -212,7 +212,88 @@ impl CalleeInlineFacts {
     }
 }
 
-pub(crate) fn inline_acyclic_calls(
+/// Fold target-impossible probes before counting calls. Each range owns
+/// consecutive callers, so the merge preserves caller and callee order.
+fn prepare_inlining_graph<Workers: optimization_core::function_ranges::FunctionRanges>(
+    functions: &mut [AbstractFunction],
+    machine_index: &DenseIdMap<MachineId, usize>,
+    target: target::NativeTarget,
+    structural_types: &[StructuralTypeDeclaration],
+    can_fold: impl Fn(MachineId) -> bool + Sync,
+) -> (Vec<MachineId>, Vec<usize>, arena::CsrTable<usize>) {
+    let machine_count = functions.len();
+    let ranges = optimization_core::function_ranges::instruction_ranges(
+        functions
+            .iter()
+            .map(|function| function_op_count(function).max(1)),
+        Workers::workers(),
+    );
+    let mut jobs = Vec::with_capacity(ranges.len());
+    let mut remaining = functions;
+    for (range, _) in ranges {
+        let (chunk, tail) = remaining.split_at_mut(range.len());
+        jobs.push((range, chunk));
+        remaining = tail;
+    }
+    let mut parts = Workers::map(jobs, |(range, chunk)| {
+        let mut modified = Vec::new();
+        let mut sites = Vec::new();
+        for (caller, function) in range.zip(chunk) {
+            if can_fold(function.machine)
+                && fold_impossible_cpu_feature_probes(function, target, structural_types)
+            {
+                modified.push(function.machine);
+            }
+            let start = sites.len();
+            for operation in function.operations() {
+                if let Some(machine) = direct_callee_machine(operation)
+                    && let Some(&callee) = machine_index.get(&machine)
+                {
+                    sites.push((caller as u32, callee));
+                }
+            }
+            let row = &mut sites[start..];
+            if !row.is_sorted() {
+                row.sort_unstable();
+            }
+        }
+        (modified, sites)
+    });
+
+    // The inlining budget counts every site. Tarjan needs only one edge
+    // per caller and callee, including calls from functions excluded above.
+    let mut modified_machines = Vec::new();
+    let mut call_site_counts = vec![0; machine_count];
+    let mut edge_builder = arena::CsrBuilder::new(machine_count as u32);
+    for (modified, sites) in &mut parts {
+        modified_machines.append(modified);
+        for &(_, callee) in sites.iter() {
+            call_site_counts[callee] += 1;
+        }
+        sites.dedup();
+        for &(caller, _) in sites.iter() {
+            edge_builder
+                .count(caller)
+                .expect("call graph caller row within machine count");
+        }
+    }
+    let mut edge_fill = edge_builder
+        .start_fill::<usize>()
+        .expect("call graph edge count fits in u32");
+    for (_, edges) in parts {
+        for (caller, callee) in edges {
+            edge_fill
+                .push(caller, callee)
+                .expect("call graph edge scatter matches count pass");
+        }
+    }
+    let edges = edge_fill
+        .finish()
+        .expect("call graph CSR scatter fills every counted edge");
+    (modified_machines, call_site_counts, edges)
+}
+
+pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::FunctionRanges>(
     plan: &mut AbstractOperationPlan,
     unit: &mut PsiOptimizationUnit,
     lowering_facts: &AdmittedLoweringFacts,
@@ -237,7 +318,11 @@ pub(crate) fn inline_acyclic_calls(
     });
     let Some(Ok(layouts)) = layouts else {
         if take_blocks {
-            optimization_unit::refresh_functions_after_abstract_inlining_taking(unit, plan, &[])?;
+            optimization_unit::refresh_functions_after_abstract_inlining_taking::<Workers>(
+                unit,
+                plan,
+                &[],
+            )?;
         }
         return Ok(Vec::new());
     };
@@ -277,67 +362,16 @@ pub(crate) fn inline_acyclic_calls(
         excluded_machines.insert(entry.machine, ());
     }
 
-    // Fold target-impossible CPU feature probes (e.g. x86-64 AVX2 probes when
-    // targeting AArch64) and prune the resulting dead branches before computing
-    // call graphs, callee op counts, and inlining budgets.
-    let mut modified_machines: Vec<MachineId> = Vec::new();
-    {
-        let structural_types = plan.structural_types.as_slice();
-        for function in &mut plan.functions {
-            if lowering_facts
-                .assembly_call_plan(function.machine)
-                .is_some()
-                || excluded_machines.contains_key(&function.machine)
-            {
-                continue;
-            }
-            if fold_impossible_cpu_feature_probes(function, target, structural_types) {
-                modified_machines.push(function.machine);
-            }
-        }
-    }
-    // Build direct call graph in a flat CSR table and record per-callee call-site counts.
-    let mut call_site_counts: Vec<usize> = vec![0; machine_count];
-    let mut edge_builder = arena::CsrBuilder::new(machine_count as u32);
-    let mut edge_pairs: Vec<(u32, usize)> = Vec::new();
-    let mut caller_edges: Vec<usize> = Vec::new();
-    for (caller_idx, function) in plan.functions.iter().enumerate() {
-        caller_edges.clear();
-        for block in &function.blocks {
-            for operation in &block.operations {
-                if let Some(callee_machine) = direct_callee_machine(operation)
-                    && let Some(&callee_idx) = machine_index.get(&callee_machine)
-                {
-                    caller_edges.push(callee_idx);
-                    call_site_counts[callee_idx] += 1;
-                }
-            }
-        }
-        if caller_edges.len() > 1 {
-            if !caller_edges.is_sorted() {
-                caller_edges.sort_unstable();
-            }
-            caller_edges.dedup();
-        }
-        let caller_row = caller_idx as u32;
-        for &callee_idx in &caller_edges {
-            edge_builder
-                .count(caller_row)
-                .expect("call graph caller row within machine count");
-            edge_pairs.push((caller_row, callee_idx));
-        }
-    }
-    let mut edge_fill = edge_builder
-        .start_fill::<usize>()
-        .expect("call graph edge count fits in u32");
-    for (caller_row, callee_idx) in edge_pairs {
-        edge_fill
-            .push(caller_row, callee_idx)
-            .expect("call graph edge scatter matches count pass");
-    }
-    let edges = edge_fill
-        .finish()
-        .expect("call graph CSR scatter fills every counted edge");
+    let (mut modified_machines, call_site_counts, edges) = prepare_inlining_graph::<Workers>(
+        &mut plan.functions,
+        &machine_index,
+        target,
+        plan.structural_types.as_slice(),
+        |machine| {
+            lowering_facts.assembly_call_plan(machine).is_none()
+                && !excluded_machines.contains_key(&machine)
+        },
+    );
     // Tarjan SCC: emits components in reverse topological order (callees before callers!).
     let (sccs, is_cyclic) = tarjan_sccs(machine_count, &edges);
     let mut scc_of = vec![0usize; machine_count];
@@ -378,7 +412,8 @@ pub(crate) fn inline_acyclic_calls(
     let inline_one_caller = |caller_idx: usize,
                              caller: &mut AbstractFunction,
                              read_slots: &[Option<AbstractFunction>],
-                             read_facts: &[CalleeInlineFacts]|
+                             read_facts: &[CalleeInlineFacts],
+                             layouts: &StructuralLayoutResolver<'_>|
      -> Option<CalleeInlineFacts> {
         let caller_machine = caller.machine;
         if lowering_facts.assembly_call_plan(caller_machine).is_some() {
@@ -410,7 +445,7 @@ pub(crate) fn inline_acyclic_calls(
         if caller_ops > SMALL_LEAF_CALLER_MAX_OPS {
             return None;
         }
-        let mut caller_local_bytes = callee_non_vector_local_bytes(caller, &layouts);
+        let mut caller_local_bytes = callee_non_vector_local_bytes(caller, layouts);
         let mut changed = false;
         let mut guard_rounds = 0usize;
         let mut cursor_block = 0usize;
@@ -435,7 +470,7 @@ pub(crate) fn inline_acyclic_calls(
                     lowering_facts,
                     slice_borrows: &slice_borrows,
                     structural_types,
-                    layouts: &layouts,
+                    layouts,
                     mode,
                 },
                 CallerScanState {
@@ -488,7 +523,7 @@ pub(crate) fn inline_acyclic_calls(
         let has_loop = function_has_cfg_loop(caller);
         // Reclassification can make an existing vector place memory-backed.
         // Also retain the aligned costs of copies introduced at inline sites.
-        let local_bytes = caller_local_bytes.max(callee_non_vector_local_bytes(caller, &layouts));
+        let local_bytes = caller_local_bytes.max(callee_non_vector_local_bytes(caller, layouts));
         let sound = !excluded_machines.contains_key(&caller.machine)
             && callee_is_sound_to_inline(
                 caller,
@@ -496,7 +531,7 @@ pub(crate) fn inline_acyclic_calls(
                 &slice_borrows,
                 structural_types,
             );
-        let frame_bytes = callee_local_frame_bytes(caller, &layouts);
+        let frame_bytes = callee_local_frame_bytes(caller, layouts);
         Some(CalleeInlineFacts {
             op_count: Some(ops),
             local_frame_bytes: Some(frame_bytes),
@@ -507,43 +542,75 @@ pub(crate) fn inline_acyclic_calls(
         })
     };
 
+    struct WaveCaller {
+        index: usize,
+        function: AbstractFunction,
+        facts: CalleeInlineFacts,
+        changed: bool,
+    }
+
+    // Layout queries memoize storage shapes. Give each worker its own resolver
+    // over the same immutable declarations and reuse it at every SCC height.
+    let worker_count = Workers::workers().min(waves.iter().map(Vec::len).max().unwrap_or(0));
+    let mut worker_layouts = Vec::with_capacity(worker_count);
+    worker_layouts.push(layouts);
+    for _ in 1..worker_count {
+        worker_layouts.push(
+            StructuralLayoutResolver::with_storage_inputs(
+                structural_types.iter(),
+                plan.structural_types.storage_inputs(),
+            )
+            .expect("the same structural declarations were validated before inlining"),
+        );
+    }
+    let mut wave_items = Vec::new();
     for wave_indices in waves {
-        if wave_indices.is_empty() {
-            continue;
+        wave_items.extend(wave_indices.into_iter().map(|index| {
+            WaveCaller {
+                index,
+                function: slots[index]
+                    .take()
+                    .expect("each function exists in exactly one SCC wave"),
+                facts: CalleeInlineFacts::default(),
+                changed: false,
+            }
+        }));
+        let ranges = optimization_core::function_ranges::instruction_ranges(
+            wave_items
+                .iter()
+                .map(|item| function_op_count(&item.function).max(1)),
+            worker_count,
+        );
+        let mut remaining = wave_items.as_mut_slice();
+        let mut jobs = Vec::with_capacity(ranges.len());
+        for (resolver, (range, _)) in worker_layouts.iter_mut().zip(ranges) {
+            let (chunk, tail) = remaining.split_at_mut(range.len());
+            jobs.push((resolver, chunk));
+            remaining = tail;
         }
-        // Precompute callee facts for all non-cyclic wave-0..h-1 targets?
-        // Actually compute facts for every callee referenced by this wave
-        // once before borrowing `read_slots` immutably.
-        for &caller_idx in &wave_indices {
-            for &callee_idx in edges.row(caller_idx as u32) {
-                if callee_idx == caller_idx || is_cyclic[callee_idx] {
-                    continue;
-                }
-                if callee_facts[callee_idx].op_count.is_some()
-                    && callee_facts[callee_idx].local_frame_bytes.is_some()
-                    && callee_facts[callee_idx].is_simd_or_bitop.is_some()
-                    && callee_facts[callee_idx].has_cfg_loop.is_some()
-                    && callee_facts[callee_idx].local_bytes.is_some()
-                    && callee_facts[callee_idx].sound.is_some()
+        Workers::map(jobs, |(resolver, chunk)| {
+            for item in chunk {
+                let index = item.index;
+                let function = &mut item.function;
+                if let Some(updated) =
+                    inline_one_caller(index, function, &slots, &callee_facts, resolver)
                 {
-                    continue;
-                }
-                let Some(callee) = slots[callee_idx].as_ref() else {
-                    continue;
-                };
-                let facts = &mut callee_facts[callee_idx];
-                let ops = facts.op_count(callee);
-                let blocks = callee.blocks.len();
-                let eligible_size =
-                    ops <= SINGLE_SITE_CALLEE_MAX_OPS && blocks <= SINGLE_SITE_CALLEE_MAX_BLOCKS;
-                if eligible_size {
-                    let frame_bytes = facts.local_frame_bytes(callee, &layouts);
-                    if frame_bytes <= MAX_INLINED_CALLEE_FRAME_BYTES {
-                        facts.is_simd_or_bitop(callee);
-                        facts.has_cfg_loop(callee);
-                        facts.local_bytes(callee, &layouts);
+                    item.changed = true;
+                    item.facts = updated;
+                } else if call_site_counts[index] != 0 && !is_cyclic[index] {
+                    // Compute this callee's facts once while it is local. All
+                    // eligible callers are in later waves.
+                    let facts = &mut item.facts;
+                    if facts.op_count(function) <= SINGLE_SITE_CALLEE_MAX_OPS
+                        && function.blocks.len() <= SINGLE_SITE_CALLEE_MAX_BLOCKS
+                        && facts.local_frame_bytes(function, resolver)
+                            <= MAX_INLINED_CALLEE_FRAME_BYTES
+                    {
+                        facts.is_simd_or_bitop(function);
+                        facts.has_cfg_loop(function);
+                        facts.local_bytes(function, resolver);
                         facts.is_sound(
-                            callee,
+                            function,
                             lowering_facts,
                             &excluded_machines,
                             &slice_borrows,
@@ -552,34 +619,18 @@ pub(crate) fn inline_acyclic_calls(
                     }
                 }
             }
-        }
-        let mut wave_items: Vec<(usize, AbstractFunction)> = Vec::with_capacity(wave_indices.len());
-        for caller_idx in wave_indices {
-            let caller = slots[caller_idx]
-                .take()
-                .expect("each function exists in exactly one SCC wave");
-            wave_items.push((caller_idx, caller));
-        }
-        let read_slots = &slots[..];
-        let read_facts = &callee_facts[..];
-        let wave_results: Vec<(usize, Option<CalleeInlineFacts>)> = wave_items
-            .iter_mut()
-            .map(|(caller_idx, caller)| {
-                let updated = inline_one_caller(*caller_idx, caller, read_slots, read_facts);
-                (*caller_idx, updated)
-            })
-            .collect();
-        let mut wave_modified: Vec<MachineId> = Vec::new();
-        for ((caller_idx, caller), (_, updated)) in wave_items.into_iter().zip(wave_results) {
-            if let Some(facts) = updated {
-                callee_facts[caller_idx] = facts;
-                wave_modified.push(caller.machine);
+        });
+
+        // A caller can only read completed, immutable earlier waves.
+        for item in wave_items.drain(..) {
+            if item.changed {
+                modified_machines.push(item.function.machine);
             }
-            slots[caller_idx] = Some(caller);
+            callee_facts[item.index] = item.facts;
+            slots[item.index] = Some(item.function);
         }
-        wave_modified.sort_unstable();
-        modified_machines.extend(wave_modified);
     }
+    drop(worker_layouts);
 
     plan.functions = slots
         .into_iter()
@@ -588,7 +639,11 @@ pub(crate) fn inline_acyclic_calls(
 
     if modified_machines.is_empty() {
         if take_blocks {
-            optimization_unit::refresh_functions_after_abstract_inlining_taking(unit, plan, &[])?;
+            optimization_unit::refresh_functions_after_abstract_inlining_taking::<Workers>(
+                unit,
+                plan,
+                &[],
+            )?;
         }
         return Ok(Vec::new());
     }
@@ -599,7 +654,7 @@ pub(crate) fn inline_acyclic_calls(
     modified_machines.dedup();
     let keep = compute_reachable_machines(plan, lowering_facts, &excluded_machines);
     if take_blocks {
-        optimization_unit::refresh_functions_after_abstract_inlining_taking(
+        optimization_unit::refresh_functions_after_abstract_inlining_taking::<Workers>(
             unit,
             plan,
             &modified_machines,

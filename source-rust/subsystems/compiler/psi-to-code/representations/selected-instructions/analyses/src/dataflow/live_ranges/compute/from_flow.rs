@@ -118,6 +118,7 @@ fn scatter_csr<T: Copy>(
     out.into_boxed_slice()
 }
 
+#[cfg(test)]
 pub(crate) fn compute_function_from_flow(
     function_index: usize,
     selected: &SelectedFunction,

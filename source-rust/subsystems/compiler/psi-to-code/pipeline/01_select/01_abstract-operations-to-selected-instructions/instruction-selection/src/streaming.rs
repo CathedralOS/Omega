@@ -35,7 +35,7 @@ use crate::instruction_selection::selection::scalar_graph::{
 };
 use crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch;
 use crate::selected::{OptimizedSelectionPipelineError, selection_custody_core};
-use legalized_operations::function_ranges::FunctionRanges;
+use legalized_operations::function_ranges::{FunctionRanges, instruction_ranges};
 use legalized_operations::{
     LegalizedOperationPlan, LegalizedScalarFunction, PreparationReceipt, PreparedExecutionPlan,
 };
@@ -70,12 +70,31 @@ struct BoundSelectionFlags {
 enum SelectionPlanStorage {
     Owned {
         plan: LegalizedOperationPlan,
-        functions: Vec<Option<LegalizedScalarFunction>>, // Sorted by `MachineId`; moved out per wave and dropped after Stage 04.
+        functions: Box<[Option<LegalizedScalarFunction>]>, // In canonical MachineId order until the prepass ends.
     },
     Retained {
         plan: Arc<PreparedExecutionPlan>,
         sorted_indices: Vec<usize>, // Maps canonical `MachineId` order `0..count` -> `plan.scalar_functions` index.
     },
+}
+
+/// Detach the owned slots once. Selection workers can then borrow the session's
+/// immutable type catalogs across every wave. Audits keep the original plan.
+pub struct WaveSources {
+    owned: Option<Box<[Option<LegalizedScalarFunction>]>>,
+}
+
+impl WaveSources {
+    pub fn take(&mut self, index: usize) -> WaveFunctionSource {
+        match &mut self.owned {
+            Some(slots) => WaveFunctionSource::Owned(
+                slots[index]
+                    .take()
+                    .expect("each function is selected in exactly one wave"),
+            ),
+            None => WaveFunctionSource::Retained(index),
+        }
+    }
 }
 
 /// Owned or retained function source handed to one wave worker.
@@ -93,7 +112,7 @@ pub struct SelectedFunctionOutput {
     pub selected_instruction_count: u64,
 }
 
-/// Recycled thread-local scratch owned by one streaming worker across functions in a wave.
+/// Recycled scratch owned by one streaming worker across all waves.
 pub struct SelectionWorkerScratch<'session> {
     geometries: NativeGeometries<'session>,
     cleanup: CleanupScratch,
@@ -121,6 +140,7 @@ pub struct PreparedSelectionSession {
     proofs: Vec<Vec<BackingProof>>,
     base_contracts: Arc<SelectedProgramContracts>,
     ordered_machines: Vec<MachineId>,
+    operation_counts: Box<[usize]>, // Per machine in canonical order, excluding terminators.
     dispatch: bool,
     has_any_x86_probe: bool,
     has_fixed_activations: bool,
@@ -204,7 +224,7 @@ impl PreparedSelectionSession {
             ));
         }
         let catalog = register_environment.constraints();
-        let constraints = &register_environment.selected_keys();
+        let constraints = register_environment.selected_keys_ref();
         require_key_rows(constraints, catalog)
             .map_err(OptimizedSelectionPipelineError::Selection)?;
 
@@ -308,6 +328,16 @@ impl PreparedSelectionSession {
             .map(|function| function.machine)
             .collect();
 
+        let operation_counts: Box<[usize]> = function_refs
+            .iter()
+            .map(|function| {
+                function
+                    .blocks
+                    .iter()
+                    .map(|block| block.instructions.len())
+                    .sum()
+            })
+            .collect();
         let mut unique_catalog_pairs = Vec::new();
         for source in &function_refs {
             let entry = source.native_layout_inputs();
@@ -356,8 +386,8 @@ impl PreparedSelectionSession {
 
         let function_count = ordered_machines.len();
         let proofs = {
-            let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
-                function_count,
+            let parts = map_selection_ranges::<Workers, _>(
+                operation_counts.iter().map(|&count| count.max(1)),
                 |range| {
                     let layouts = build_geometries(&unique_catalogs, target.target)?;
                     let analysis =
@@ -450,6 +480,7 @@ impl PreparedSelectionSession {
             proofs,
             base_contracts: Arc::new(base_contracts),
             ordered_machines,
+            operation_counts,
             dispatch: streaming_facts.dispatch,
             has_any_x86_probe: streaming_facts.has_any_x86_probe,
             has_fixed_activations: streaming_facts.has_fixed_activations,
@@ -557,15 +588,15 @@ impl PreparedSelectionSession {
     }
 
     pub fn target_operation_count(&self) -> u64 {
-        match &self.storage {
-            SelectionPlanStorage::Owned { functions, .. } => functions
-                .iter()
-                .flatten()
-                .flat_map(|function| function.blocks.iter())
-                .map(|block| block.instructions.len() as u64)
-                .sum(),
-            SelectionPlanStorage::Retained { plan, .. } => plan.target_operation_count(),
-        }
+        self.operation_counts
+            .iter()
+            .map(|&count| count as u64)
+            .sum()
+    }
+
+    /// Even an empty body requires selecting its terminator.
+    pub fn selection_work(&self, index: usize) -> usize {
+        self.operation_counts[index].max(1)
     }
 
     fn plan(&self) -> &LegalizedOperationPlan {
@@ -627,8 +658,8 @@ impl PreparedSelectionSession {
         observe_function: impl Fn(
             &mut WorkerState,
             usize,
-            &SelectedFunction,
-            Option<&Arc<SelectedValueRanges>>,
+            SelectedFunction,
+            Option<Arc<SelectedValueRanges>>,
         ) -> Result<Summary, E>
         + Sync,
     ) -> Result<(Vec<SelectedCallSummary>, Vec<Summary>), Result<OptimizedSelectionPipelineError, E>>
@@ -650,7 +681,7 @@ impl PreparedSelectionSession {
             provenance: !materialize_contracts_for_observer,
             structural: !materialize_contracts_for_observer && !self.defer_loops,
         };
-        let constraints = &self.register_environment.selected_keys();
+        let constraints = self.register_environment.selected_keys_ref();
         let environment = &self.register_environment;
         let base_contracts = &self.base_contracts;
         let call_key_index = &self.call_key_index;
@@ -663,8 +694,8 @@ impl PreparedSelectionSession {
         let dispatch_analysis =
             dispatch.then(|| X86DispatchAnalysis::new(Some(base_contracts), None));
 
-        let step0_parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
-            function_count,
+        let step0_parts = map_selection_ranges::<Workers, _>(
+            (0..function_count).map(|index| self.selection_work(index)),
             |range| {
                 let geometries = build_geometries(unique_catalogs, target)
                     .map_err(|error| Ok(OptimizedSelectionPipelineError::Selection(error)))?;
@@ -730,8 +761,8 @@ impl PreparedSelectionSession {
                                 let summary = observe_function(
                                     state,
                                     sorted_index,
-                                    &bundle.function,
-                                    bundle.transport.selected_value_ranges.as_ref(),
+                                    bundle.function,
+                                    bundle.transport.selected_value_ranges,
                                 )
                                 .map_err(Err)?;
                                 observed.push((sorted_index, summary));
@@ -749,8 +780,8 @@ impl PreparedSelectionSession {
                             let summary = observe_function(
                                 state,
                                 sorted_index,
-                                &bundle.function,
-                                bundle.transport.selected_value_ranges.as_ref(),
+                                bundle.function,
+                                bundle.transport.selected_value_ranges,
                             )
                             .map_err(Err)?;
                             observed.push((sorted_index, summary));
@@ -812,8 +843,10 @@ impl PreparedSelectionSession {
             if !reselect_candidates.is_empty()
                 && (need_callers || collect_call_summaries || run_observer)
             {
-                let step1_parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
-                    reselect_candidates.len(),
+                let step1_parts = map_selection_ranges::<Workers, _>(
+                    reselect_candidates
+                        .iter()
+                        .map(|(index, _)| self.selection_work(*index)),
                     |range| {
                         let geometries =
                             build_geometries(unique_catalogs, target).map_err(|error| {
@@ -881,8 +914,8 @@ impl PreparedSelectionSession {
                                 let summary = observe_function(
                                     state,
                                     sorted_index,
-                                    &bundle.function,
-                                    bundle.transport.selected_value_ranges.as_ref(),
+                                    bundle.function,
+                                    bundle.transport.selected_value_ranges,
                                 )
                                 .map_err(Err)?;
                                 obs.push((sorted_index, summary));
@@ -934,25 +967,13 @@ impl PreparedSelectionSession {
         Ok((final_call_summaries, final_observed))
     }
 
-    /// Takes ownership of the legalized sources for one wave so each worker can
-    /// drop its `LegalizedScalarFunction` immediately after Stage 04.
-    pub fn take_wave_sources(&mut self, wave_indices: &[usize]) -> Vec<WaveFunctionSource> {
-        match &mut self.storage {
-            SelectionPlanStorage::Owned { functions, .. } => wave_indices
-                .iter()
-                .map(|&sorted_index| {
-                    WaveFunctionSource::Owned(
-                        functions[sorted_index]
-                            .take()
-                            .expect("each function is selected in exactly one wave"),
-                    )
-                })
-                .collect(),
-            SelectionPlanStorage::Retained { .. } => wave_indices
-                .iter()
-                .map(|&sorted_index| WaveFunctionSource::Retained(sorted_index))
-                .collect(),
-        }
+    /// Move out the owned function slots after the interprocedural prepass.
+    pub fn take_wave_sources(&mut self) -> WaveSources {
+        let owned = match &mut self.storage {
+            SelectionPlanStorage::Owned { functions, .. } => Some(std::mem::take(functions)),
+            SelectionPlanStorage::Retained { .. } => None,
+        };
+        WaveSources { owned }
     }
 
     /// Runs Stage 04 for one function in a wave, applies resolved interprocedural
@@ -975,11 +996,7 @@ impl PreparedSelectionSession {
             WaveFunctionSource::Owned(function) => function,
             WaveFunctionSource::Retained(index) => self.source_ref(*index),
         };
-        let target_op_count: u64 = source_ref
-            .blocks
-            .iter()
-            .map(|block| block.instructions.len() as u64)
-            .sum();
+        let target_op_count = self.operation_counts[sorted_index] as u64;
         let wide_features = if self.dispatch {
             let local_blocks = &self.local_wide_features[sorted_index];
             let proof = WideFeatures {
@@ -991,7 +1008,7 @@ impl PreparedSelectionSession {
         } else {
             None
         };
-        let constraints = &self.register_environment.selected_keys();
+        let constraints = self.register_environment.selected_keys_ref();
         let backings = ForeignScalarBackings(&self.proofs[sorted_index]);
         let (declarations, inputs) = source_ref.native_layout_inputs();
         let geometry = scratch
@@ -1096,6 +1113,21 @@ fn build_bound_plan<'input>(
         bound.x86_sha_ni = flags.x86_sha_ni;
     }
     Ok(bound)
+}
+
+/// Split adjacent functions by estimated selection work. Keep the scheduler's
+/// ordinal checks and first-error ordering for every group of adjacent ranges.
+fn map_selection_ranges<Workers: FunctionRanges, Output: Send>(
+    work: impl ExactSizeIterator<Item = usize>,
+    select: impl Fn(std::ops::Range<usize>) -> Output + Send + Sync,
+) -> Vec<Output> {
+    let ranges = instruction_ranges(work, Workers::workers());
+    if ranges.is_empty() {
+        return Vec::new();
+    }
+    legalized_operations::function_ranges::map_ranges::<Workers, _>(ranges.len(), |lanes| {
+        select(ranges[lanes.start].0.start..ranges[lanes.end - 1].0.end)
+    })
 }
 
 fn build_geometries<'catalog>(

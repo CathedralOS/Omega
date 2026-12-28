@@ -217,14 +217,18 @@ struct FunctionPolicyShape {
     entry_is_less_than_branch: bool,
 }
 
+struct ReadbackEffect {
+    instruction: SelectedInstructionId,
+    footprint: Option<Arc<machine_code::SelectedFormDecodedFootprint>>,
+}
+
 /// Optional per-function readback retained ONLY when `retain_readback == true`
 /// (audits, installed interrupt handlers, private callbacks, component exports,
 /// or CPU-state observation tests).
 struct RetainedFunctionReadback {
     fragment: FunctionFragment,
     resolved_layout: ResolvedSelectedFunctionLayout,
-    footprints: Arc<[Arc<machine_code::SelectedFormDecodedFootprint>]>,
-    effect_indices: Vec<(SelectedInstructionId, Option<usize>)>,
+    effects: Box<[ReadbackEffect]>,
 }
 
 /// Optional per-function audit payload retained ONLY when `retain_stage_inputs == true`.
@@ -415,22 +419,6 @@ impl PreparedEmissionSession {
         let audit_encoding = self
             .retain_stage_inputs
             .then(|| scratch.batch_encoder.snapshot_function_encoding());
-
-        let (readback_footprints, readback_effect_indices) = if self.retain_readback {
-            let footprints = encoded.snapshot_footprints();
-            let indices = enc_rows
-                .iter()
-                .map(|row| {
-                    (
-                        row.instruction,
-                        SelectedFormEncodedRowStore::footprint_index(row.footprint),
-                    )
-                })
-                .collect();
-            (footprints, indices)
-        } else {
-            (Arc::from([]), Vec::new())
-        };
 
         // --- Stage 08a: Baseline function-relative layout ---
         if selected.blocks.is_empty()
@@ -811,8 +799,15 @@ impl PreparedEmissionSession {
             Some(Box::new(RetainedFunctionReadback {
                 fragment,
                 resolved_layout: resolved,
-                footprints: readback_footprints,
-                effect_indices: readback_effect_indices,
+                // Keep only referenced footprints, independent of which other
+                // functions have passed through this worker in earlier waves.
+                effects: enc_rows
+                    .iter()
+                    .map(|row| ReadbackEffect {
+                        instruction: row.instruction,
+                        footprint: encoded.share_footprint(row.footprint),
+                    })
+                    .collect(),
             }))
         } else {
             // Drop `fragment`, `resolved`, and `controls` right here!
@@ -1192,20 +1187,14 @@ impl PreparedEmissionSession {
             pcc_witnesses.push(emission.pcc_witness);
             if let Some(rb) = emission.readback {
                 readback_fragments.push(rb.fragment);
-                let remapped: Vec<_> = rb
-                    .footprints
-                    .iter()
-                    .map(|footprint| {
-                        readback_effect_store.intern_footprint_parts(
-                            &footprint.register_reads,
-                            &footprint.register_writes,
-                            &footprint.encoded,
-                        )
-                    })
-                    .collect();
-                for (instruction, footprint_idx) in rb.effect_indices {
-                    let footprint_handle = footprint_idx
-                        .and_then(|idx| remapped.get(idx).copied())
+                for ReadbackEffect {
+                    instruction,
+                    footprint,
+                } in rb.effects
+                {
+                    let footprint_handle = footprint
+                        .as_ref()
+                        .map(|shared| readback_effect_store.intern_shared_footprint(shared))
                         .unwrap_or_default();
                     readback_effect_entries.push(PlacedInstructionEffectEntry {
                         machine,

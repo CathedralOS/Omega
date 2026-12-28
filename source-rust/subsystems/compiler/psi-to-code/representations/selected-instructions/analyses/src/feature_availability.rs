@@ -271,15 +271,16 @@ pub fn refresh_feature_availability_into(
         target.block_entry.push(Some(initial_features));
         return;
     }
-    let mut block_index_by_id = if ids_are_positions {
-        Vec::new()
-    } else {
-        let mut table = vec![usize::MAX; block_table_len];
+    // Sparse block IDs need a position table. Keep it in the prefix of the
+    // same worker allocation as the traversal stack. Dense IDs need no table.
+    worklist.clear();
+    if !ids_are_positions {
+        worklist.resize(block_table_len, usize::MAX);
         for (block_position, block) in function.blocks.iter().enumerate() {
-            table[block.id.0 as usize] = block_position;
+            worklist[block.id.0 as usize] = block_position;
         }
-        table
-    };
+    }
+    let stack_start = worklist.len();
     let resolve_block = |slot: usize, table: &[usize]| -> Option<usize> {
         if slot >= block_table_len {
             return None;
@@ -291,7 +292,7 @@ pub fn refresh_feature_availability_into(
             (pos != usize::MAX).then_some(pos)
         }
     };
-    if resolve_block(entry_block_slot, &block_index_by_id).is_none() {
+    if resolve_block(entry_block_slot, worklist).is_none() {
         target.block_entry.clear();
         target.block_entry.resize(block_table_len, None);
         return;
@@ -301,17 +302,17 @@ pub fn refresh_feature_availability_into(
         // exact entry feature set; skip vreg scans and `probe_facts` cloning.
         target.block_entry.clear();
         target.block_entry.resize(block_table_len, None);
-        worklist.clear();
         target.block_entry[entry_block_slot] = Some(initial_features);
         worklist.push(entry_block_slot);
-        while let Some(block_slot) = worklist.pop() {
-            let Some(block_position) = resolve_block(block_slot, &block_index_by_id) else {
+        while worklist.len() > stack_start {
+            let block_slot = worklist.pop().expect("queued block above the lookup table");
+            let Some(block_position) = resolve_block(block_slot, worklist) else {
                 continue;
             };
             let block = &function.blocks[block_position];
             for successor in terminator_successors(&block.terminator) {
                 let target_slot = successor.block.0 as usize;
-                if resolve_block(target_slot, &block_index_by_id).is_some()
+                if resolve_block(target_slot, worklist).is_some()
                     && target.block_entry[target_slot].is_none()
                 {
                     target.block_entry[target_slot] = Some(initial_features);
@@ -320,9 +321,6 @@ pub fn refresh_feature_availability_into(
             }
         }
         return;
-    }
-    if ids_are_positions {
-        block_index_by_id = (0..block_count).collect();
     }
     let vreg_table_len = function
         .virtual_registers
@@ -337,18 +335,15 @@ pub fn refresh_feature_availability_into(
         probe_facts: vec![ProbeFact::Unknown; vreg_table_len],
     });
 
-    let mut probe_worklist = Vec::with_capacity(function.blocks.len());
     let mut queued = vec![false; block_table_len];
-    probe_worklist.push(function.entry_block);
+    worklist.push(entry_block_slot);
     queued[entry_block_slot] = true;
 
-    while let Some(block_id) = probe_worklist.pop() {
-        let block_slot = block_id.0 as usize;
+    while worklist.len() > stack_start {
+        let block_slot = worklist.pop().expect("queued block above the lookup table");
         queued[block_slot] = false;
-        let block_position = block_index_by_id[block_slot];
-        if block_position == usize::MAX {
-            continue;
-        }
+        let block_position =
+            resolve_block(block_slot, worklist).expect("only reachable blocks are queued");
         let Some(state) = entry_states[block_slot].clone() else {
             continue;
         };
@@ -363,7 +358,7 @@ pub fn refresh_feature_availability_into(
         let outgoing = terminator_outgoing_refinements(block, &probe_facts, flags);
         for (successor, edge_feature) in outgoing {
             let target_slot = successor.block.0 as usize;
-            if target_slot >= block_table_len || block_index_by_id[target_slot] == usize::MAX {
+            if resolve_block(target_slot, worklist).is_none() {
                 continue;
             }
             let edge_features = match edge_feature {
@@ -398,7 +393,7 @@ pub fn refresh_feature_availability_into(
             };
 
             if changed && !queued[target_slot] {
-                probe_worklist.push(successor.block);
+                worklist.push(target_slot);
                 queued[target_slot] = true;
             }
         }

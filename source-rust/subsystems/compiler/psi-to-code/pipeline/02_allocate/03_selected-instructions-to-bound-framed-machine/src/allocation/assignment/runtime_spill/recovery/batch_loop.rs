@@ -166,6 +166,7 @@ fn recover_from_partial_legality(
             site.function,
             program,
             site,
+            &mut selected_instruction_analyses::ReanalysisScratch::default(),
             environment,
             availability,
             budget,
@@ -178,17 +179,18 @@ fn recover_from_partial_legality(
     let mut fact_updates = Vec::with_capacity(recovered_sites.len());
     for item in recovered_sites {
         let item = item?;
+        let function = item
+            .program
+            .plan
+            .functions
+            .shared_at(0)
+            .expect("one recovered function");
         merged_plan
             .functions
-            .replace_shared(item.func_idx, item.function);
+            .replace_shared(item.func_idx, function);
         recorded.extend(item.recorded);
-        fact_updates.push((
-            item.func_idx,
-            item.liveness,
-            item.materialized,
-            item.ranges,
-            item.legality,
-        ));
+        let (liveness, materialized, ranges, legality) = item.facts.into_single_function();
+        fact_updates.push((item.func_idx, liveness, materialized, ranges, legality));
     }
     let merged_plan_arc = std::sync::Arc::new(merged_plan);
     let merged_facts = partial

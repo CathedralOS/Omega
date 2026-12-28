@@ -533,20 +533,68 @@ pub fn terminator_instruction_mut(terminator: &mut SelectedTerminator) -> &mut S
     terminator_instruction_match!(terminator)
 }
 
+/// Direct CFG edges in binding order. No terminator has more than two, so
+/// shared and mutable walks can both borrow the edges without a heap buffer.
+#[derive(Clone, Copy)]
+pub enum Successors<Edge> {
+    None,
+    One([Edge; 1]),
+    Two([Edge; 2]),
+}
+
+impl<Edge> std::ops::Deref for Successors<Edge> {
+    type Target = [Edge];
+    fn deref(&self) -> &[Edge] {
+        match self {
+            Self::None => &[],
+            Self::One(edges) => edges,
+            Self::Two(edges) => edges,
+        }
+    }
+}
+
+impl<Edge> std::ops::DerefMut for Successors<Edge> {
+    fn deref_mut(&mut self) -> &mut [Edge] {
+        match self {
+            Self::None => &mut [],
+            Self::One(edges) => edges,
+            Self::Two(edges) => edges,
+        }
+    }
+}
+
+impl<Edge> IntoIterator for Successors<Edge> {
+    type Item = Edge;
+    type IntoIter = std::iter::Flatten<std::array::IntoIter<Option<Edge>, 2>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.into_options().into_iter().flatten()
+    }
+}
+
+impl<Edge> Successors<Edge> {
+    fn into_options(self) -> [Option<Edge>; 2] {
+        match self {
+            Self::None => [None, None],
+            Self::One([edge]) => [Some(edge), None],
+            Self::Two(edges) => edges.map(Some),
+        }
+    }
+}
+
 macro_rules! terminator_successors_match {
     ($terminator:expr) => {
         match $terminator {
-            SelectedTerminator::Jump { successor, .. } => vec![successor],
+            SelectedTerminator::Jump { successor, .. } => Successors::One([successor]),
             SelectedTerminator::ConditionalBranch {
                 when_nonzero,
                 when_zero,
                 ..
-            } => vec![when_nonzero, when_zero],
+            } => Successors::Two([when_nonzero, when_zero]),
             SelectedTerminator::ConditionalBranchZero {
                 when_zero,
                 when_nonzero,
                 ..
-            } => vec![when_zero, when_nonzero],
+            } => Successors::Two([when_zero, when_nonzero]),
             SelectedTerminator::ConditionalBranchU64LessThan {
                 when_less,
                 when_not_less,
@@ -556,7 +604,7 @@ macro_rules! terminator_successors_match {
                 when_less,
                 when_not_less,
                 ..
-            } => vec![when_less, when_not_less],
+            } => Successors::Two([when_less, when_not_less]),
             SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
                 when_not_less,
                 when_less,
@@ -566,17 +614,17 @@ macro_rules! terminator_successors_match {
                 when_not_less,
                 when_less,
                 ..
-            } => vec![when_not_less, when_less],
+            } => Successors::Two([when_not_less, when_less]),
             SelectedTerminator::ConditionalBranchU64LessOrEqual {
                 when_less_or_equal,
                 when_greater,
                 ..
-            } => vec![when_less_or_equal, when_greater],
+            } => Successors::Two([when_less_or_equal, when_greater]),
             SelectedTerminator::ConditionalBranchU64GreaterThan {
                 when_greater,
                 when_less_or_equal,
                 ..
-            } => vec![when_greater, when_less_or_equal],
+            } => Successors::Two([when_greater, when_less_or_equal]),
             SelectedTerminator::EliminateEmpty { .. }
             | SelectedTerminator::InvokeNoNormal { .. }
             | SelectedTerminator::OperationInvokeNoNormal { .. }
@@ -585,19 +633,30 @@ macro_rules! terminator_successors_match {
             | SelectedTerminator::Crash { .. }
             | SelectedTerminator::PrivilegeExit { .. }
             | SelectedTerminator::OperationTrap { .. }
-            | SelectedTerminator::HostedExitProcess { .. } => Vec::new(),
+            | SelectedTerminator::HostedExitProcess { .. } => Successors::None,
         }
     };
 }
 
-pub fn terminator_successors(terminator: &SelectedTerminator) -> Vec<&SelectedSuccessor> {
+#[inline]
+pub fn terminator_successors(terminator: &SelectedTerminator) -> Successors<&SelectedSuccessor> {
     terminator_successors_match!(terminator)
 }
 
+#[inline]
 pub fn terminator_successors_mut(
     terminator: &mut SelectedTerminator,
-) -> Vec<&mut SelectedSuccessor> {
+) -> Successors<&mut SelectedSuccessor> {
     terminator_successors_match!(terminator)
+}
+
+#[inline]
+pub fn terminator_successor_blocks(
+    terminator: &SelectedTerminator,
+) -> [Option<SelectedBlockId>; 2] {
+    terminator_successors(terminator)
+        .into_options()
+        .map(|edge| edge.map(|successor| successor.block))
 }
 
 #[macro_export]
@@ -634,6 +693,62 @@ macro_rules! conditional_branch_greater_or_equal_pair_pattern {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn successor_walks_preserve_branch_order_and_update_the_original_edges() {
+        let instruction = |kind| SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind,
+            constraint: register_model::RegisterConstraintKey::instruction(1),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
+            provenance: Default::default(),
+        };
+        let edge = |block| SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: EdgeId::new(u64::from(block)),
+            block: SelectedBlockId(block),
+            source_target: BlockId::new(u64::from(block)).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+        let mut branch = SelectedTerminator::ConditionalBranchZero {
+            instruction: instruction(crate::SelectedInstructionKind::ConditionalBranchZero),
+            when_zero: edge(7),
+            when_nonzero: edge(3),
+        };
+        assert_eq!(
+            terminator_successor_blocks(&branch),
+            [Some(SelectedBlockId(7)), Some(SelectedBlockId(3))]
+        );
+        for (successor, redirected) in terminator_successors_mut(&mut branch)
+            .into_iter()
+            .zip([2, 5])
+        {
+            successor.block = SelectedBlockId(redirected);
+        }
+        let shared = terminator_successors(&branch);
+        assert_eq!(shared[0].block, SelectedBlockId(2));
+        assert_eq!(shared[1].block, SelectedBlockId(5));
+
+        let jump = SelectedTerminator::Jump {
+            instruction: instruction(crate::SelectedInstructionKind::Jump),
+            successor: edge(4),
+        };
+        assert_eq!(
+            terminator_successor_blocks(&jump),
+            [Some(SelectedBlockId(4)), None]
+        );
+        let exit = SelectedTerminator::Return {
+            instruction: instruction(crate::SelectedInstructionKind::ReturnUnit),
+            psi_return_edge: EdgeId::new(1).unwrap(),
+        };
+        assert!(terminator_successors(&exit).is_empty());
+    }
 
     #[test]
     fn selected_function_contracts_exposes_block_entry_claims_and_identity_distinguishes_them() {

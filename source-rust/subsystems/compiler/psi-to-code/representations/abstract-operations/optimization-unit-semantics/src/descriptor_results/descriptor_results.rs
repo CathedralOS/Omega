@@ -68,26 +68,20 @@ mod indexed_queries;
 mod operations;
 pub(crate) mod scalar_expressions;
 
-struct CohortAdaptation<'a> {
+struct CohortAdaptation {
     slot_kind: kernel::DescriptorSlotKind,
     retain_scalar_reachability: bool,
     compact_flow: bool,
     known_native_address_effects: Option<bool>,
-    reusable: Option<ReusableReferenceGraph>,
-    invalidated_machines: &'a [MachineId],
-    minimal_for_callable_free: bool,
 }
 
-impl CohortAdaptation<'_> {
+impl CohortAdaptation {
     fn references() -> Self {
         Self {
             slot_kind: kernel::DescriptorSlotKind::References,
             retain_scalar_reachability: true,
             compact_flow: false,
             known_native_address_effects: None,
-            reusable: None,
-            invalidated_machines: &[],
-            minimal_for_callable_free: false,
         }
     }
 
@@ -100,9 +94,6 @@ impl CohortAdaptation<'_> {
             retain_scalar_reachability: false,
             compact_flow: true,
             known_native_address_effects,
-            reusable: None,
-            invalidated_machines: &[],
-            minimal_for_callable_free: false,
         }
     }
 }
@@ -306,6 +297,22 @@ impl<'function, 'boundary, 'types> PreparedCohortIndex<'function, 'boundary, 'ty
     }
 }
 
+fn function_ranges<Workers: optimization_unit::function_ranges::FunctionRanges>(
+    functions: &[&PsiOptimizationFunction],
+) -> Vec<(std::ops::Range<usize>, usize)> {
+    optimization_unit::function_ranges::instruction_ranges(
+        functions.iter().map(|function| {
+            function
+                .blocks
+                .iter()
+                .map(|block| block.nodes.len())
+                .sum::<usize>()
+                .max(1)
+        }),
+        Workers::workers(),
+    )
+}
+
 fn adapt_catalog_cohort<
     'function,
     'boundary,
@@ -321,60 +328,17 @@ fn adapt_catalog_cohort<
     ) -> Option<Cow<'node, O>>
     + Sync,
     preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
-    adaptation: CohortAdaptation<'_>,
+    adaptation: CohortAdaptation,
 ) -> Option<(Vec<DescriptorMachine>, Vec<bool>, bool)> {
     let CohortAdaptation {
         slot_kind,
         retain_scalar_reachability,
         compact_flow,
         known_native_address_effects,
-        reusable,
-        invalidated_machines,
-        minimal_for_callable_free,
     } = adaptation;
     let prepared =
         PreparedCohortIndex::build(functions, boundaries, types, known_native_address_effects)?;
-    if Workers::workers() <= 1
-        || prepared.functions.len() <= 1
-        || reusable.is_some()
-        || minimal_for_callable_free
-    {
-        let (flows, tracked) = catalog_flows_prepared(
-            prepared,
-            types,
-            callables,
-            operation,
-            preserves_boundary,
-            CohortAdaptation {
-                slot_kind,
-                retain_scalar_reachability,
-                compact_flow,
-                known_native_address_effects,
-                reusable,
-                invalidated_machines,
-                minimal_for_callable_free,
-            },
-        )?;
-        let mut machines = Vec::with_capacity(flows.len());
-        let mut adjusted = Vec::with_capacity(flows.len());
-        for row in flows {
-            let (machine, boundary_adjusted) = row?;
-            machines.push(machine);
-            adjusted.push(boundary_adjusted);
-        }
-        return Some((machines, adjusted, tracked));
-    }
-    let ranges = optimization_unit::function_ranges::instruction_ranges(
-        prepared.functions.iter().map(|function| {
-            function
-                .blocks
-                .iter()
-                .map(|block| block.nodes.len())
-                .sum::<usize>()
-                .max(1)
-        }),
-        Workers::workers(),
-    );
+    let ranges = function_ranges::<Workers>(&prepared.functions);
     let parts = Workers::map(ranges, |(range, _)| {
         let mut local_machines = Vec::with_capacity(range.len());
         let mut local_adjusted = Vec::with_capacity(range.len());
@@ -411,170 +375,138 @@ fn adapt_catalog_cohort<
     Some((machines, adjusted, prepared.track_native_address_effects))
 }
 
-// Keep the indexes shared, but let the consumer finish each machine before
-// constructing the next. Reference analysis retains the cohort. Callable
-// projection can release the local storage used to type its actuals.
-fn catalog_flows<'function, 'boundary>(
-    functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
-    boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
-    types: &[StructuralTypeDeclaration],
-    callables: &terminal_psi::TerminalCallableCatalog,
-    operation: impl for<'node> Fn(
-        &PsiOptimizationFunction,
-        &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>
-    + Sync,
-    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
-    adaptation: CohortAdaptation<'_>,
-) -> Option<(
-    impl ExactSizeIterator<Item = Option<(DescriptorMachine, bool)>>,
-    bool,
-)> {
-    let prepared = PreparedCohortIndex::build(
-        functions,
-        boundaries,
-        types,
-        adaptation.known_native_address_effects,
-    )?;
-    catalog_flows_prepared(
-        prepared,
-        types,
-        callables,
-        operation,
-        preserves_boundary,
-        adaptation,
-    )
+// Share the cohort indexes, but only materialize one storage flow at a time
+// in each projection worker. Compact flows can release their storage as soon
+// as the caller has checked the corresponding invocation operands.
+pub(super) struct CallableReferenceFlows<'a> {
+    prepared: PreparedCohortIndex<'a, 'a, 'a>,
+    types: &'a [StructuralTypeDeclaration],
+    callables: &'a terminal_psi::TerminalCallableCatalog,
+    full_required: Box<[bool]>,
+    ranges: Box<[(std::ops::Range<usize>, usize)]>,
 }
 
-fn catalog_flows_prepared<'function, 'boundary, 'types>(
-    prepared: PreparedCohortIndex<'function, 'boundary, 'types>,
-    types: &'types [StructuralTypeDeclaration],
-    callables: &terminal_psi::TerminalCallableCatalog,
-    operation: impl for<'node> Fn(
-        &PsiOptimizationFunction,
-        &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>
-    + Sync,
-    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
-    adaptation: CohortAdaptation<'_>,
-) -> Option<(
-    impl ExactSizeIterator<Item = Option<(DescriptorMachine, bool)>>,
-    bool,
-)> {
-    let CohortAdaptation {
-        slot_kind,
-        retain_scalar_reachability,
-        compact_flow,
-        reusable,
-        invalidated_machines,
-        minimal_for_callable_free,
-        ..
-    } = adaptation;
-    let PreparedCohortIndex {
-        functions,
-        boundaries,
-        boundaries_strictly_sorted,
-        sorted_boundaries,
-        sorted_functions,
-        track_native_address_effects,
-        type_index,
-    } = prepared;
-    let mut reusable = reusable.filter(|graph| {
-        graph.has_native_address_effects == track_native_address_effects
-            && graph.machines.len() == graph.boundary_adjusted.len()
-            && invalidated_machines
-                .windows(2)
-                .all(|pair| pair[0] < pair[1])
-    });
-    let mut reusable_index = Vec::new();
-    if let Some(graph) = &reusable {
-        reusable_index.extend(
-            graph
-                .machines
-                .iter()
-                .enumerate()
-                .map(|(index, row)| (row.id, index)),
+pub(super) struct CallableRange<'a> {
+    pub(super) indices: std::ops::Range<usize>,
+    reused: Box<[Option<&'a mut DescriptorMachine>]>,
+}
+
+impl<'a> CallableReferenceFlows<'a> {
+    pub(super) fn prepare<Workers: optimization_unit::function_ranges::FunctionRanges>(
+        functions: &'a [PsiOptimizationFunction],
+        boundaries: &'a [BoundaryMachineDeclaration],
+        types: &'a [StructuralTypeDeclaration],
+        callables: &'a terminal_psi::TerminalCallableCatalog,
+    ) -> Option<Self> {
+        let prepared = PreparedCohortIndex::build(functions, boundaries, types, None)?;
+        let ranges = function_ranges::<Workers>(&prepared.functions);
+        let full_required = compute_callable_full_flow_requirements::<Workers>(
+            &prepared, types, callables, &ranges,
         );
-        if !reusable_index.is_sorted_by_key(|row| row.0) {
-            reusable_index.sort_unstable_by_key(|row| row.0);
-        }
+        Some(Self {
+            prepared,
+            types,
+            callables,
+            full_required: full_required.into_boxed_slice(),
+            ranges: ranges.into_boxed_slice(),
+        })
     }
-    let full_required = minimal_for_callable_free.then(|| {
-        compute_callable_full_flow_requirements(
-            &functions,
-            sorted_functions.is_empty(),
-            &sorted_functions,
-            types,
-            callables,
-            track_native_address_effects,
-        )
-    });
-    let flows = (0..functions.len()).map(move |index| {
-        let function = functions[index];
-        if let Some(graph) = &mut reusable
-            && invalidated_machines
-                .binary_search(&function.machine)
-                .is_err()
-            && let Ok(position) =
-                reusable_index.binary_search_by_key(&function.machine, |row| row.0)
-            && let slot = reusable_index[position].1
-            && !graph.boundary_adjusted[slot]
-        {
-            // The cohort has unique machine IDs. Move the one matching row
-            // directly out of the producer's allocation.
-            let row = &mut graph.machines[slot];
-            let vacant = empty_descriptor_machine(row.id, row.entry, 0);
-            return Some((std::mem::replace(row, vacant), false));
-        }
-        if let Some(full_required) = &full_required
-            && !full_required[index]
-        {
-            return Some((callable_actual_places(function), true));
-        }
-        adapt(
-            types,
-            &type_index,
-            &boundaries,
-            boundaries_strictly_sorted,
-            &sorted_boundaries,
-            callables,
-            &functions,
-            &sorted_functions,
-            function,
-            &operation,
-            slot_kind,
-            retain_scalar_reachability,
-            compact_flow,
-            &preserves_boundary,
-            track_native_address_effects,
-        )
-    });
-    Some((flows, track_native_address_effects))
-}
 
-pub(super) fn callable_reference_flows(
-    functions: &[PsiOptimizationFunction],
-    boundaries: &[BoundaryMachineDeclaration],
-    types: &[StructuralTypeDeclaration],
-    callables: &terminal_psi::TerminalCallableCatalog,
-    reusable: Option<ReusableReferenceGraph>,
-    invalidated_machines: &[MachineId],
-) -> Option<impl ExactSizeIterator<Item = Option<(DescriptorMachine, bool)>>> {
-    let (flows, _) = catalog_flows(
-        functions,
-        boundaries,
-        types,
-        callables,
-        |_, node| Some(Cow::Borrowed(&node.operation)),
-        |_, _| false,
-        CohortAdaptation {
-            reusable,
-            invalidated_machines,
-            minimal_for_callable_free: true,
-            ..CohortAdaptation::references()
-        },
-    )?;
-    Some(flows)
+    pub(super) fn type_index(&self) -> &StructuralTypeIndex<'a> {
+        &self.prepared.type_index
+    }
+
+    pub(super) fn ranges<'graph>(
+        &self,
+        reusable: Option<&'graph mut ReusableReferenceGraph>,
+        invalidated_machines: &[MachineId],
+    ) -> Vec<CallableRange<'graph>> {
+        let prepared = &self.prepared;
+        let reusable = reusable.filter(|graph| {
+            graph.has_native_address_effects == prepared.track_native_address_effects
+                && graph.machines.len() == graph.boundary_adjusted.len()
+                && invalidated_machines
+                    .windows(2)
+                    .all(|pair| pair[0] < pair[1])
+        });
+        // Each function has a unique identity. Transfer one exclusive borrow
+        // per eligible producer row before workers run, even when the producer
+        // and consumer enumerate machines in different orders.
+        let mut by_machine = Vec::new();
+        if let Some(graph) = reusable {
+            by_machine.extend(
+                graph
+                    .machines
+                    .iter_mut()
+                    .zip(&graph.boundary_adjusted)
+                    .map(|(row, &adjusted)| (row.id, (!adjusted).then_some(row))),
+            );
+            if !by_machine.is_sorted_by_key(|row| row.0) {
+                by_machine.sort_unstable_by_key(|row| row.0);
+            }
+        }
+        self.ranges
+            .iter()
+            .cloned()
+            .map(|(indices, _)| {
+                let reused = if by_machine.is_empty() {
+                    Box::default()
+                } else {
+                    prepared.functions[indices.clone()]
+                        .iter()
+                        .map(|function| {
+                            if invalidated_machines
+                                .binary_search(&function.machine)
+                                .is_ok()
+                            {
+                                return None;
+                            }
+                            let position = by_machine
+                                .binary_search_by_key(&function.machine, |row| row.0)
+                                .ok()?;
+                            by_machine[position].1.take()
+                        })
+                        .collect()
+                };
+                CallableRange { indices, reused }
+            })
+            .collect()
+    }
+
+    pub(super) fn rows(
+        &self,
+        range: CallableRange<'_>,
+    ) -> impl ExactSizeIterator<Item = Option<(DescriptorMachine, bool)>> {
+        let prepared = &self.prepared;
+        let mut reused = range.reused.into_vec().into_iter();
+        range.indices.map(move |index| {
+            if let Some(row) = reused.next().flatten() {
+                let vacant = empty_descriptor_machine(row.id, row.entry, 0);
+                return Some((std::mem::replace(row, vacant), false));
+            }
+            let function = prepared.functions[index];
+            if !self.full_required[index] {
+                return Some((callable_actual_places(function), true));
+            }
+            adapt(
+                self.types,
+                &prepared.type_index,
+                &prepared.boundaries,
+                prepared.boundaries_strictly_sorted,
+                &prepared.sorted_boundaries,
+                self.callables,
+                &prepared.functions,
+                &prepared.sorted_functions,
+                function,
+                &|_, node| Some(Cow::Borrowed(&node.operation)),
+                kernel::DescriptorSlotKind::References,
+                true,
+                false,
+                &|_, _| false,
+                prepared.track_native_address_effects,
+            )
+        })
+    }
 }
 
 struct CallableBearingTypes<'a> {
@@ -739,14 +671,18 @@ fn find_function_index(
 /// queries, which summarizes every transitive `Machine` callee recorded in
 /// `graph.calls`. Those transitive callees must therefore also retain full
 /// descriptor flows instead of being collapsed to empty/control-only skeletons.
-fn compute_callable_full_flow_requirements(
-    functions: &[&PsiOptimizationFunction],
-    functions_sorted: bool,
-    sorted_functions: &[(MachineId, usize)],
+fn compute_callable_full_flow_requirements<
+    Workers: optimization_unit::function_ranges::FunctionRanges,
+>(
+    prepared: &PreparedCohortIndex<'_, '_, '_>,
     types: &[StructuralTypeDeclaration],
     callables: &terminal_psi::TerminalCallableCatalog,
-    track_native_address_effects: bool,
+    ranges: &[(std::ops::Range<usize>, usize)],
 ) -> Vec<bool> {
+    let functions = prepared.functions.as_slice();
+    let sorted_functions = prepared.sorted_functions.as_slice();
+    let functions_sorted = sorted_functions.is_empty();
+    let track_native_address_effects = prepared.track_native_address_effects;
     let (dense, sorted_slots, marked) = compute_callable_bearing_types(types);
     let callable_bearing = CallableBearingTypes {
         dense,
@@ -761,8 +697,28 @@ fn compute_callable_full_flow_requirements(
         Vec::new()
     };
     let mut worklist = Vec::new();
-    for (index, &function) in functions.iter().enumerate() {
-        match classify_callable_flow_requirement(function, &callable_bearing) {
+    // Only classification is independent. Preserve the original root order
+    // and walk transitive callees once after all classifications complete.
+    let mut requirements = vec![CallableFlowRequirement::Minimal; functions.len()];
+    let mut remaining = requirements.as_mut_slice();
+    let mut chunks = Vec::with_capacity(ranges.len());
+    for (indices, _) in ranges {
+        let (chunk, tail) = remaining.split_at_mut(indices.len());
+        remaining = tail;
+        chunks.push((&functions[indices.clone()], chunk));
+    }
+    let completed = Workers::map(chunks, |(local_functions, chunk)| {
+        for (function, requirement) in local_functions.iter().zip(chunk) {
+            *requirement = classify_callable_flow_requirement(function, &callable_bearing);
+        }
+    });
+    assert_eq!(
+        completed.len(),
+        ranges.len(),
+        "callable classification omitted a range"
+    );
+    for (index, requirement) in requirements.into_iter().enumerate() {
+        match requirement {
             CallableFlowRequirement::Minimal => {}
             CallableFlowRequirement::LocalFull => {
                 full_required[index] = true;

@@ -88,6 +88,120 @@ fn result_vreg(
 }
 
 #[test]
+fn dce_retires_repeated_reads_by_round_and_keeps_the_usedef_anchor() {
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use semantic_vocabulary::{BoundaryMachineId, OperationId};
+
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let materialize = environment.constraint(keys.materialize_i64).unwrap();
+    let add = environment.constraint(keys.add_i64).unwrap();
+    let system_call = environment
+        .constraints()
+        .catalog()
+        .constraints
+        .iter()
+        .find(|row| row.key.family == register_model::RegisterConstraintFamily::SystemCall)
+        .unwrap();
+    assert_eq!(
+        system_call.operands[0].access,
+        RegisterOperandAccess::UseDef
+    );
+    let class = materialize.operands[0].class;
+    let mut registers = vec![
+        result_vreg(0, class, SelectedInstructionId(0)),
+        entry_abi_transport_vreg(
+            1,
+            class,
+            SelectedInstructionId(0),
+            system_call.operands[0].fixed_view.unwrap(),
+        ),
+        result_vreg(2, class, SelectedInstructionId(1)),
+        result_vreg(3, class, SelectedInstructionId(2)),
+        result_vreg(4, class, SelectedInstructionId(3)),
+    ];
+    registers.extend((5..=10).map(|id| entry_param_vreg(id, class, (id - 5) as usize)));
+    let constant = SelectedInstructionKind::MaterializeI64 {
+        value: IntegerValue::Signed(1),
+    };
+    let mut instructions = vec![
+        // The otherwise dead instruction anchors the entry ABI register.
+        mk_inst(0, constant, keys.materialize_i64, materialize, &[0]),
+        mk_inst(1, constant, keys.materialize_i64, materialize, &[2]),
+        mk_inst(
+            2,
+            SelectedInstructionKind::WrappingAddI64,
+            keys.add_i64,
+            add,
+            &[2, 2, 3],
+        ),
+        mk_inst(
+            3,
+            SelectedInstructionKind::WrappingAddI64,
+            keys.add_i64,
+            add,
+            &[3, 1, 4],
+        ),
+        mk_inst(
+            4,
+            SelectedInstructionKind::NormalizedForeignCall {
+                boundary: BoundaryMachineId::new(1).unwrap(),
+                ordinal: 0,
+            },
+            system_call.key,
+            system_call,
+            &[1, 5, 6, 7, 8, 9, 10],
+        ),
+    ];
+    // Each producer becomes dead one round later. Transfers prepend to
+    // the terminator, yielding source order only if the rounds stay distinct.
+    let operations = [1, 2, 3].map(|id| OperationId::new(id).unwrap());
+    for (instruction, operation) in instructions[1..=3].iter_mut().zip(operations) {
+        instruction.provenance.operations.push(operation);
+        instruction.provenance.work.push(WorkSettlement {
+            site: PsiProvenance::Operation(operation),
+            units: 1,
+        });
+    }
+    let mut function = base_function(
+        Vec::new(),
+        registers,
+        instructions,
+        SelectedInstructionId(5),
+        keys.return_unit,
+    );
+    verify_selected_function_invariants(&function).unwrap();
+    assert!(cleanup::dce_and_copy_prop(
+        &mut function,
+        &SlotMap::new(),
+        &FlatSet::new(),
+        &FlatMap::new(),
+        |_| false,
+        |_| false,
+    ));
+    let block = &function.blocks[0];
+    assert_eq!(
+        block
+            .instructions
+            .iter()
+            .map(|instruction| instruction.id.0)
+            .collect::<Vec<_>>(),
+        [0, 4]
+    );
+    let evidence = &terminator_instruction(&block.terminator).provenance;
+    assert_eq!(evidence.operations, operations);
+    assert_eq!(evidence.work.len(), operations.len());
+    for (item, operation) in evidence.work.iter().zip(operations) {
+        assert_eq!(item.site, PsiProvenance::Operation(operation));
+        assert_eq!(item.units, 1);
+    }
+    selected_instructions::compaction::compact_with_ranges(&mut function, None);
+    verify_selected_function_invariants(&function).unwrap();
+}
+
+#[test]
 fn pair_aarch64_packed_128_frame_transfers_rebinds_unrelated_entry_abi_transport_origin() {
     let env =
         register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())

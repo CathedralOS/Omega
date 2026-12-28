@@ -193,7 +193,7 @@ pub(crate) fn lower_field_store(
                 ));
             }
             let declared = terminal_semantics::projected_field_declaration(
-                structural_types.catalog().as_slice().iter(),
+                structural_types.declarations(),
                 carrier_type,
                 namespace,
                 *field,

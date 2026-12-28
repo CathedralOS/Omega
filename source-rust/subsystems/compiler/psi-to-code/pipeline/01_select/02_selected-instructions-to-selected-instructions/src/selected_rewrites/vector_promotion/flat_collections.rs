@@ -23,6 +23,11 @@ impl VregSet {
         }
     }
 
+    // Share one monomorphization of cleanup across promotion rounds.
+    pub(super) fn membership(&self) -> impl Fn(VirtualRegisterId) -> bool + Copy + '_ {
+        move |register| self.contains(&register)
+    }
+
     pub(super) fn contains(&self, key: &VirtualRegisterId) -> bool {
         let vreg_index = key.0 as usize;
         let word_index = vreg_index >> 6;
@@ -125,6 +130,10 @@ impl InstSet {
 
     pub(super) fn is_empty(&self) -> bool {
         self.words.iter().all(|&word| word == 0)
+    }
+
+    pub(super) fn membership(&self) -> impl Fn(SelectedInstructionId) -> bool + Copy + '_ {
+        move |instruction| self.contains(&instruction)
     }
 
     pub(super) fn contains(&self, key: &SelectedInstructionId) -> bool {
@@ -486,7 +495,7 @@ impl<K: Ord, V> std::ops::Index<&K> for FlatMap<K, V> {
 /// Worker-owned contiguous storage. Reset the append offset before each
 /// use, retaining capacity and dropping any unconsumed records.
 #[derive(Clone)]
-pub(in crate::selected_rewrites) struct ScratchArena<T> {
+pub(crate) struct ScratchArena<T> {
     entries: Vec<T>,
 }
 
@@ -507,12 +516,12 @@ impl<T> ScratchArena<T> {
         self.entries
     }
 
-    pub(in crate::selected_rewrites) fn reset(&mut self) -> &mut Vec<T> {
+    pub(crate) fn reset(&mut self) -> &mut Vec<T> {
         self.entries.clear();
         &mut self.entries
     }
 
-    pub(super) fn filled(&mut self, len: usize, value: T) -> &mut [T]
+    pub(crate) fn filled(&mut self, len: usize, value: T) -> &mut [T]
     where
         T: Copy,
     {

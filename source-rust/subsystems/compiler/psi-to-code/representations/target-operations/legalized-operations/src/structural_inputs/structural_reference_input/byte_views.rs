@@ -39,14 +39,17 @@ pub fn fixed_byte_array_view(
     destination.access = argument.access;
     destination.multiplicity = terminal_psi::StructuralMultiplicity::Unrestricted;
     let window = terminal_semantics::fixed_byte_array_window(
-        declarations.iter(),
+        declarations.indexed(),
         source,
         argument,
         &destination,
     )?;
     let (backing, offset) = project(source.structural_type, window.backing_path, declarations)?;
-    if terminal_semantics::borrowed_referent_presentation(declarations.iter(), backing, view_type)
-        == Some(terminal_semantics::BorrowedReferentPresentation::Unchanged)
+    if terminal_semantics::borrowed_referent_presentation(
+        declarations.indexed(),
+        backing,
+        view_type,
+    ) == Some(terminal_semantics::BorrowedReferentPresentation::Unchanged)
     {
         return None;
     }
@@ -125,7 +128,7 @@ pub fn bounded_byte_view(
         additional_input_qualifications: Vec::new(),
     };
     let capacity = terminal_semantics::shared_boundary_buffer_capacity(
-        declarations.iter(),
+        declarations.indexed(),
         source.structural_type,
         argument,
         &expected,
@@ -252,7 +255,7 @@ pub fn projected_byte_field(
     declarations: &NativeGeometry<'_>,
 ) -> Option<ProjectedByteField> {
     let selected =
-        terminal_semantics::projected_field_declaration(declarations.iter(), root, path, field)?;
+        terminal_semantics::projected_field_declaration(declarations.indexed(), root, path, field)?;
     let (capacity, length_word, descriptor) = match selected.field_type.byte_sequence_carrier() {
         Some(terminal_psi::ByteSequenceCarrier::BoundedOwned { capacity }) => {
             (Some(capacity), 0, false)
@@ -392,7 +395,7 @@ pub fn typed_collection_layout_matches(
         return true;
     }
     let Some(relation) = terminal_semantics::element_representation_relation(
-        declarations.iter(),
+        declarations.indexed(),
         *source,
         target,
         access,

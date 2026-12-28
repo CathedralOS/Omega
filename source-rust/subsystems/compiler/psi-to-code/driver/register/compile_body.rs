@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use crate::driver::observations::{NativePipelineObservation, NativePipelineStage};
+use crate::driver::observations::{NativePipelineObservation, NativePipelineStage, NativeTimings};
 use artifacts::compile_timings::{BoundaryCounts, StageMeta};
 use instruction_selection::OptimizedSelectionPipelineError;
 use optimization_core::{OptimizationWorkBudget, PostTerminalOptimizationSelections};
@@ -463,6 +463,60 @@ fn map_streamed_emission_error(
     }
 }
 
+/// Split the most expensive functions between workers. Reverse each successive
+/// group so the worker taking the largest row gets the smallest in the next
+/// group. Ties use wave order. Execution within each queue stays in wave order.
+fn distribute_wave(
+    weights: impl ExactSizeIterator<Item = usize>,
+    workers: usize,
+    ranked: &mut Vec<(std::cmp::Reverse<usize>, usize)>,
+    assignments: &mut Vec<usize>,
+) {
+    ranked.clear();
+    assignments.resize(weights.len(), 0);
+    ranked.extend(
+        weights
+            .enumerate()
+            .map(|(index, weight)| (std::cmp::Reverse(weight), index)),
+    );
+    ranked.sort_unstable();
+    for (group_index, group) in ranked.chunks(workers.max(1)).enumerate() {
+        for (position, &(_, index)) in group.iter().enumerate() {
+            assignments[index] = if group_index.is_multiple_of(2) {
+                position
+            } else {
+                workers - 1 - position
+            };
+        }
+    }
+}
+
+#[test]
+fn distribute_wave_spreads_large_neighbors_and_reuses_shorter_rosters() {
+    let mut ranked = Vec::new();
+    let mut assignments = Vec::new();
+    distribute_wave(
+        [90, 80, 70, 50, 40, 30, 10].into_iter(),
+        3,
+        &mut ranked,
+        &mut assignments,
+    );
+    assert_eq!(assignments, [0, 1, 2, 2, 1, 0, 0]);
+    distribute_wave([2, 4, 4, 1].into_iter(), 2, &mut ranked, &mut assignments);
+    assert_eq!(assignments, [1, 0, 1, 0]);
+    distribute_wave([1].into_iter(), 1, &mut ranked, &mut assignments);
+    assert_eq!(assignments, [0]);
+}
+
+/// One exclusive set of stage buffers per worker for the entire body.
+struct WaveScratch<'session> {
+    selection: instruction_selection::streaming::SelectionWorkerScratch<'session>,
+    optimization: selected_rewrites::streaming::SelectedOptWorkerScratch<'session>,
+    allocation: allocation::streaming::AllocationWorkerScratch,
+    emission: placement::streaming::EmissionWorkerScratch,
+    timings: NativeTimings,
+}
+
 /// Stream hosted `x86_64` / `aarch64` stages 04 -> 05 -> 06 -> 07 -> 08 per
 /// function (in bottom-up IPRA waves when IPRA is enabled), dropping all
 /// heavy per-function IR immediately after projecting `StreamedFunctionEmission`
@@ -584,6 +638,7 @@ pub(crate) fn stream_physical_body(
         opt_session.finalize_pass0(stage05_summaries);
     }
 
+    let waves = alloc_session.compute_waves(&call_summaries);
     let emit_session = placement::streaming::PreparedEmissionSession::prepare(
         placement::streaming::StreamingEmissionConfig {
             target: native_target,
@@ -593,7 +648,7 @@ pub(crate) fn stream_physical_body(
             budget: selection_session.budget_per_pass(),
             ordered_machines: ordered_machines.clone(),
             code_layout_machines: selection_session.code_layout_machines().to_vec(),
-            call_summaries: call_summaries.clone(),
+            call_summaries,
             has_fixed_activations: selection_session.has_fixed_activations(),
             retain_stage_inputs,
             retain_readback,
@@ -601,9 +656,6 @@ pub(crate) fn stream_physical_body(
         },
     )
     .map_err(map_streamed_emission_error)?;
-
-    let waves = alloc_session.compute_waves(&call_summaries);
-    drop(call_summaries);
 
     let semantic_strictly_sorted = selection_session
         .semantic()
@@ -635,45 +687,65 @@ pub(crate) fn stream_physical_body(
     observation.enter(NativePipelineStage::RegisterAllocation);
     observation.enter(NativePipelineStage::SelectedFormEncoding);
 
+    use worker_budget::prelude::*;
+    let mut sources = selection_session.take_wave_sources();
+    let worker_count =
+        worker_budget::current_workers().min(waves.iter().map(Vec::len).max().unwrap_or(0));
+    let mut workers = (0..worker_count)
+        .into_par_iter()
+        .map(|_| {
+            let scratch = WaveScratch {
+                selection: selection_session
+                    .new_worker_scratch()
+                    .map_err(map_selection_error)?,
+                optimization: opt_session.new_worker_scratch(),
+                allocation: alloc_session.new_worker_scratch(),
+                emission: emit_session.new_worker_scratch(),
+                timings: observation.timings.child(),
+            };
+            Ok((
+                scratch,
+                Vec::new(),
+                std::collections::VecDeque::new(),
+                Ok(()),
+            ))
+        })
+        .collect::<Result<Vec<_>, BodyEmissionError>>()?;
+    let semantic_program = &selection_session.semantic().program;
+    let publication_facts = selection_session.base_contracts().publication();
+    let mut ranked = Vec::new();
+    let mut assignments = Vec::new();
     for wave in waves {
-        let wave_indices: Vec<usize> = wave.iter().map(|entry| entry.index).collect();
-        let wave_sources = selection_session.take_wave_sources(&wave_indices);
-        let wave_items: Vec<(
-            allocation::streaming::WaveFunctionSchedule,
-            instruction_selection::streaming::WaveFunctionSource,
-        )> = wave.into_iter().zip(wave_sources).collect();
-
-        let sel_ref = &selection_session;
-        let opt_ref = &opt_session;
-        let alloc_ref = &alloc_session;
-        let emit_ref = &emit_session;
-        let ipra_ref = &ipra_table;
-        let semantic_program = &sel_ref.semantic().program;
-        let publication_facts = sel_ref.base_contracts().publication();
-
-        let wave_chunks = legalized_operations::function_ranges::map_chunks_mut::<
-            super::RegisterWorkers,
-            _,
-            _,
-        >(
-            &mut wave_items.into_iter().map(Some).collect::<Vec<_>>(),
-            |chunk| {
-                let mut sel_scratch = sel_ref.new_worker_scratch().map_err(map_selection_error)?;
-                let mut opt_scratch = opt_ref.new_worker_scratch();
-                let mut alloc_scratch = alloc_ref.new_worker_scratch();
-                let mut emit_scratch = emit_ref.new_worker_scratch();
-                let timings = observation.timings.child();
-                let mut results = Vec::with_capacity(chunk.len());
-
-                for slot in chunk.iter_mut() {
-                    let (sched, source) = slot.take().expect("wave item populated");
+        let active = &mut workers[..worker_count.min(wave.len())];
+        distribute_wave(
+            wave.iter()
+                .map(|entry| selection_session.selection_work(entry.index)),
+            active.len(),
+            &mut ranked,
+            &mut assignments,
+        );
+        for (&entry, &worker) in wave.iter().zip(&assignments) {
+            active[worker].1.push((entry, sources.take(entry.index)));
+        }
+        active
+            .par_iter_mut()
+            .for_each(|(scratch, jobs, results, status)| {
+                let timings = &scratch.timings;
+                results.reserve(jobs.len());
+                *status = jobs.drain(..).try_for_each(|(sched, source)| {
                     let sorted_index = sched.index;
 
                     // Stage 04: TargetOperations -> SelectedInstructions (drops LegalizedScalarFunction)
                     let sel_out = timings
                         .measure_counted(
                             StageMeta::new("Native 04", "TargetOperations", "SelectedInstructions"),
-                            || sel_ref.select_wave_function(sorted_index, source, &mut sel_scratch),
+                            || {
+                                selection_session.select_wave_function(
+                                    sorted_index,
+                                    source,
+                                    &mut scratch.selection,
+                                )
+                            },
                             |result| match result {
                                 Ok(output) => BoundaryCounts::new(
                                     output.target_op_count,
@@ -696,12 +768,12 @@ pub(crate) fn stream_physical_body(
                                 "OptimizedInstructions",
                             ),
                             || {
-                                opt_ref.optimize_function(
+                                opt_session.optimize_function(
                                     sorted_index,
                                     sel_out.function,
                                     sel_out.selected_value_ranges,
                                     retain_stage_inputs,
-                                    &mut opt_scratch,
+                                    &mut scratch.optimization,
                                 )
                             },
                             |result| match result {
@@ -724,17 +796,17 @@ pub(crate) fn stream_physical_body(
                         .measure_counted(
                             StageMeta::new("Native 06", "OptimizedInstructions", "FramedBody"),
                             || {
-                                alloc_ref.allocate_and_frame_function(
+                                alloc_session.allocate_and_frame_function(
                                     sorted_index,
                                     Arc::new(opt_out.function),
                                     opt_out.final_value_ranges,
-                                    opt_ref.use_vex_xmm_saves(sorted_index),
-                                    ipra_ref,
+                                    opt_session.use_vex_xmm_saves(sorted_index),
+                                    &ipra_table,
                                     sched.ipra_eligible,
                                     sched.has_direct_internal_nontail_caller,
                                     semantic_program,
                                     semantic_strictly_sorted,
-                                    &mut alloc_scratch,
+                                    &mut scratch.allocation,
                                 )
                             },
                             |result| match result {
@@ -761,7 +833,7 @@ pub(crate) fn stream_physical_body(
                         .measure_counted(
                             StageMeta::new("Native 07", "FramedBody", "EmittedFunction"),
                             || {
-                                emit_ref.encode_and_emit_function(
+                                emit_session.encode_and_emit_function(
                                     sorted_index,
                                     &handoff.function,
                                     handoff.value_ranges.as_deref(),
@@ -769,7 +841,7 @@ pub(crate) fn stream_physical_body(
                                     &handoff.facts.layout,
                                     handoff.protocol.recipe(),
                                     handoff.facts.is_private_windows_x64(),
-                                    &mut emit_scratch,
+                                    &mut scratch.emission,
                                     |fragment, _applied| {
                                         image_emission::project_streamed_function(
                                             native_target,
@@ -821,7 +893,7 @@ pub(crate) fn stream_physical_body(
                     drop(machine_rows);
                     drop(protocol);
 
-                    results.push((
+                    results.push_back((
                         sorted_index,
                         ipra_clobbers,
                         facts,
@@ -832,16 +904,16 @@ pub(crate) fn stream_physical_body(
                         opt_out.pair_rule_transformations,
                         opt_out.snapshots,
                     ));
-                }
+                    Ok::<_, BodyEmissionError>(())
+                });
+            });
 
-                Ok::<_, BodyEmissionError>((results, timings))
-            },
-        );
-
-        for chunk_outcome in wave_chunks {
-            let (results, timings) = chunk_outcome?;
-            observation.timings.include(timings);
-            for (
+        // Every caller in the next wave sees the same complete clobber table.
+        // Each worker stops at its first error. The first missing result in
+        // wave order is therefore exactly the error to report.
+        for &worker in &assignments {
+            let (_, _, results, status) = &mut active[worker];
+            let (
                 sorted_index,
                 ipra_clobbers,
                 facts,
@@ -851,25 +923,34 @@ pub(crate) fn stream_physical_body(
                 phase,
                 transformations,
                 snapshots,
-            ) in results
-            {
-                if let Some((callee_machine, clobbered_units)) = ipra_clobbers {
-                    ipra_table.insert(callee_machine, clobbered_units);
+            ) = match results.pop_front() {
+                Some(output) => output,
+                None => {
+                    return Err(std::mem::replace(status, Ok(())).expect_err("missing wave result"));
                 }
-                any_structural_changes |= structural_changed;
-                if pair_rule_phase.is_none() {
-                    pair_rule_phase = phase;
-                }
-                pair_rule_transformations.extend(transformations);
-                alloc_facts_slots[sorted_index] = Some(facts);
-                emission_slots[sorted_index] = Some(emission);
-                projection_slots[sorted_index] = Some(projection);
-                if let Some(snap) = snapshots {
-                    snapshot_slots[sorted_index] = Some(snap);
-                }
+            };
+            if let Some((callee_machine, clobbered_units)) = ipra_clobbers {
+                ipra_table.insert(callee_machine, clobbered_units);
+            }
+            any_structural_changes |= structural_changed;
+            if pair_rule_phase.is_none() {
+                pair_rule_phase = phase;
+            }
+            pair_rule_transformations.extend(transformations);
+            alloc_facts_slots[sorted_index] = Some(facts);
+            emission_slots[sorted_index] = Some(emission);
+            projection_slots[sorted_index] = Some(projection);
+            if let Some(snap) = snapshots {
+                snapshot_slots[sorted_index] = Some(snap);
             }
         }
     }
+
+    for (scratch, _, _, _) in workers {
+        observation.timings.include(scratch.timings);
+    }
+    drop(sources);
+    drop(ipra_table);
 
     let collected_facts: Vec<_> = alloc_facts_slots
         .into_iter()
@@ -949,6 +1030,9 @@ pub(crate) fn stream_physical_body(
     // `alloc_session` was consumed by `finalize`, so `selection_session.installations`
     // now has strong_count == 1 and unwraps with zero cloning.
     let body_facts = selection_session.into_body_facts();
+    // All waves have joined. Return freed worker pages before allocating
+    // the contiguous object, witness and image buffers.
+    worker_budget::purge_phase_memory();
 
     let stage =
         entry_planning::streaming::prepare_streamed_function_body(finalized_alloc, body_facts)

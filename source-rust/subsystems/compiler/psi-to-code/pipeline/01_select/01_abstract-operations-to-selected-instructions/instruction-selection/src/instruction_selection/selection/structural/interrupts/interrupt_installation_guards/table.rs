@@ -210,10 +210,10 @@ mod tests {
             };
             validate_gate_attributes(builder, &checks, attributes).unwrap();
             let sealed = builder
-                .implementation_blocks
+                .pending_blocks
                 .first()
                 .expect("validate_gate_attributes must seal the checking block");
-            match &sealed.terminator {
+            match &sealed.block.terminator {
                 SelectedTerminator::ConditionalBranch {
                     when_nonzero,
                     when_zero,
@@ -241,8 +241,7 @@ mod tests {
                     panic!("expected ConditionalBranch terminator, got {other:?}")
                 }
             }
-            let (last, body) = sealed
-                .instructions
+            let (last, body) = builder.instructions[sealed.body.clone()]
                 .split_last()
                 .expect("checking block must end with CompareI64Zero");
             assert_eq!(last.kind, SelectedInstructionKind::CompareI64Zero);

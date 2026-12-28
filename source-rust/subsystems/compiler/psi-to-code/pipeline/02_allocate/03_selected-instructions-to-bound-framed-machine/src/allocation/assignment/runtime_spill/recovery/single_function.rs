@@ -12,11 +12,8 @@ mod shortage;
 
 pub(crate) struct SingleFunctionNoCandidateRecovered {
     pub(crate) func_idx: usize,
-    pub(crate) function: std::sync::Arc<selected_instructions::SelectedFunction>,
-    pub(crate) liveness: std::sync::Arc<selected_instructions::FunctionLiveness>,
-    pub(crate) materialized: bool,
-    pub(crate) ranges: std::sync::Arc<selected_instructions::FunctionLiveRanges>,
-    pub(crate) legality: std::sync::Arc<register_homes::FunctionAllocationLegality>,
+    pub(crate) program: selected_instructions::SelectedProgram,
+    pub(crate) facts: UnsealedRecoveryFacts,
     pub(crate) recorded: Vec<PostAllocationSelectedTransformation>,
 }
 
@@ -24,6 +21,7 @@ pub(crate) fn recover_single_function_no_candidate_views(
     func_idx: usize,
     initial_program: selected_instructions::SelectedProgram,
     initial_site: NoCandidateViewsSite,
+    scratch: &mut selected_instruction_analyses::ReanalysisScratch,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     availability: &ValidatedAllocatorAvailability,
     budget: OptimizationWorkBudget,
@@ -42,26 +40,22 @@ pub(crate) fn recover_single_function_no_candidate_views(
     loop {
         if !first_iteration {
             match reanalyze_single_function_legality(
+                scratch,
                 &current.selected(),
                 availability,
                 environment.physical(),
                 environment.reservations(),
             ) {
                 Ok(Ok(unsealed)) => {
-                    let function = current
-                        .transformed()
-                        .functions
-                        .shared_at(0)
-                        .expect("single-function recovery plan holds one function");
-                    let (liveness, materialized, ranges, legality) =
-                        unsealed.into_single_function();
+                    let selected = current.selected();
                     return Ok(SingleFunctionNoCandidateRecovered {
                         func_idx,
-                        function,
-                        liveness,
-                        materialized,
-                        ranges,
-                        legality,
+                        program: selected_instructions::SelectedProgram {
+                            plan: selected.shared_selected_plan(),
+                            optimization_unit: selected.optimization_unit_identity(),
+                            work_schedule: selected.work_schedule_identity(),
+                        },
+                        facts: unsealed,
                         recorded,
                     });
                 }
@@ -227,7 +221,7 @@ type Callees<'batch> = Option<(
 pub(crate) struct SingleFunctionRecoveryScratch {
     home_reuse: FunctionHomeReuse,
     batch_index_scratch: super::candidates::BatchFunctionIndexScratch,
-    reanalysis_scratch: selected_instruction_analyses::ReanalysisScratch,
+    pub(crate) reanalysis_scratch: selected_instruction_analyses::ReanalysisScratch,
     cold_split_state:
         crate::allocation::runtime_spill_and_split::cold_call_split::ColdCallSplitState,
     slot_reuse_scratch: crate::allocation::rewrites::runtime_spill::slot::BatchSlotReuseScratch,

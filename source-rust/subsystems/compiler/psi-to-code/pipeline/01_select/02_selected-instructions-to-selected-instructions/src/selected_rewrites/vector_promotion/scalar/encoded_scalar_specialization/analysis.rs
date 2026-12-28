@@ -157,12 +157,16 @@ pub(super) fn analyze_function(
     machine_to_index: &FlatMap<MachineId, usize>,
 ) -> FuncAnalysis {
     let mut scratch = AnalyzeScratch::default();
-    analyze_function_with_scratch(function, machine_to_index, &mut scratch)
+    analyze_function_with_scratch(
+        function,
+        |machine| machine_to_index.get(&machine).copied(),
+        &mut scratch,
+    )
 }
 
 pub(super) fn analyze_function_with_scratch(
     function: &SelectedFunction,
-    machine_to_index: &FlatMap<MachineId, usize>,
+    machine_index: impl Fn(MachineId) -> Option<usize>,
     scratch: &mut AnalyzeScratch,
 ) -> FuncAnalysis {
     scratch.def_count.clear();
@@ -816,7 +820,7 @@ pub(super) fn analyze_function_with_scratch(
                             .map(semantic_vocabulary::InvocationSite::InvokeNoNormal),
                     )
                     .collect();
-                let Some(&callee_idx) = machine_to_index.get(&callee_machine) else {
+                let Some(callee_idx) = machine_index(callee_machine) else {
                     // Unknown callee: conservatively mark all operand pointer origins escaped.
                     for &site in &invocation_sites {
                         unknown_call_sites_buf.push(site);
@@ -1271,7 +1275,7 @@ pub(super) fn analyze_function_with_scratch(
                         if let Some(selected_instructions::SelectedCallTarget::Machine(
                             callee_machine,
                         )) = inst.kind.call_target()
-                            && let Some(&callee_idx) = machine_to_index.get(&callee_machine)
+                            && let Some(callee_idx) = machine_index(callee_machine)
                             && !untracked_direct_callees.contains(&callee_idx)
                         {
                             untracked_direct_callees.push(callee_idx);
@@ -1326,7 +1330,7 @@ pub(super) fn analyze_function_with_scratch(
         let term = selected_instructions::terminator_instruction(&block.terminator);
         if let Some(selected_instructions::SelectedCallTarget::Machine(callee_machine)) =
             term.kind.call_target()
-            && let Some(&callee_idx) = machine_to_index.get(&callee_machine)
+            && let Some(callee_idx) = machine_index(callee_machine)
             && !untracked_direct_callees.contains(&callee_idx)
         {
             untracked_direct_callees.push(callee_idx);

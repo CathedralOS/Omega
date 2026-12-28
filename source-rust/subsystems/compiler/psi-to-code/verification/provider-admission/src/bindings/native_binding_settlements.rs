@@ -6,17 +6,16 @@ use native_binding_admission::CheckedNativeBinding;
 
 const LINEAR_LOOKUP_THRESHOLD: usize = 8;
 
-// Avoid sorting or allocating an index when there is only one binding row or at
-// most `LINEAR_LOOKUP_THRESHOLD` calling applications; `find_unique` always
-// fails closed (`None`) if two rows share the same key.
-enum UniqueKeyLookup<'a, T, K> {
+// Avoid sorting or allocating an index for a single query or a small table.
+// Settlement and syscall contract checks must both reject duplicate keys.
+pub(super) enum UniqueKeyLookup<'a, T, K> {
     Linear(&'a [T], fn(&T) -> &K),
     SortedSlice(&'a [T], fn(&T) -> &K),
     SortedRefs(Vec<&'a T>, fn(&T) -> &K),
 }
 
 impl<'a, T, K: Ord> UniqueKeyLookup<'a, T, K> {
-    fn new(items: &'a [T], multiple_lookups: bool, key: fn(&T) -> &K) -> Self {
+    pub(super) fn new(items: &'a [T], multiple_lookups: bool, key: fn(&T) -> &K) -> Self {
         if !multiple_lookups || items.len() <= LINEAR_LOOKUP_THRESHOLD {
             Self::Linear(items, key)
         } else if items.is_sorted_by_key(&key) {
@@ -29,39 +28,44 @@ impl<'a, T, K: Ord> UniqueKeyLookup<'a, T, K> {
     }
 
     fn find_unique(&self, target: &K) -> Option<&'a T> {
+        self.find_counted(target).ok()
+    }
+
+    // Preserve the exact number of matching rows in refusal diagnostics.
+    pub(super) fn find_counted(&self, target: &K) -> Result<&'a T, usize> {
+        fn sorted<Row>(
+            rows: &[Row],
+            compare: impl Fn(&Row) -> std::cmp::Ordering,
+        ) -> Result<&Row, usize> {
+            let start = rows.partition_point(|row| compare(row).is_lt());
+            let tail = &rows[start..];
+            let Some(first) = tail.first().filter(|row| compare(row).is_eq()) else {
+                return Err(0);
+            };
+            if tail.get(1).is_some_and(|row| compare(row).is_eq()) {
+                return Err(tail.partition_point(|row| compare(row).is_eq()));
+            }
+            Ok(first)
+        }
+
         match self {
             Self::Linear(items, key) => {
                 let mut matches = items.iter().filter(|item| key(item) == target);
-                matches.next().filter(|_| matches.next().is_none())
-            }
-            Self::SortedSlice(items, key) => {
-                let start = items.partition_point(|item| key(item) < target);
-                if start < items.len()
-                    && key(&items[start]) == target
-                    && (start + 1 == items.len() || key(&items[start + 1]) != target)
-                {
-                    Some(&items[start])
-                } else {
-                    None
+                let first = matches.next().ok_or(0usize)?;
+                match matches.count() {
+                    0 => Ok(first),
+                    additional => Err(1 + additional),
                 }
             }
-            Self::SortedRefs(refs, key) => {
-                let start = refs.partition_point(|item| key(item) < target);
-                if start < refs.len()
-                    && key(refs[start]) == target
-                    && (start + 1 == refs.len() || key(refs[start + 1]) != target)
-                {
-                    Some(refs[start])
-                } else {
-                    None
-                }
-            }
+            Self::SortedSlice(items, key) => sorted(items, |item| key(item).cmp(target)),
+            Self::SortedRefs(refs, key) => sorted(refs, |item| key(item).cmp(target)).copied(),
         }
     }
 }
 
 pub(crate) fn settle<'execution>(
     input: &crate::AdmissionSource<'_>,
+    calls: &crate::bindings::boundary_calls::BoundaryCalls<'_>,
     request: &crate::ProviderAdmissionRequest<'_, 'execution>,
     compiler_builtins: &[&target_bound_program::builtins::SelectedCompilerBuiltin],
 ) -> Result<
@@ -222,7 +226,7 @@ pub(crate) fn settle<'execution>(
                 let physical = crate::conservative_syscall_terminal_mechanism(
                     request.profile,
                     syscall.number(),
-                    input.plan(),
+                    calls,
                     row.boundary,
                     input.closed_module(),
                 )
@@ -321,5 +325,13 @@ mod tests {
         // Duplicate key 6 must fail closed (None).
         assert_eq!(unsorted_mode.find_unique(&6), None);
         assert_eq!(unsorted_mode.find_unique(&99), None);
+        assert_eq!(unsorted_mode.find_counted(&6), Err(2));
+        assert_eq!(unsorted_mode.find_counted(&99), Err(0));
+
+        unsorted.sort_unstable_by_key(|entry| entry.key);
+        let sorted_duplicates = UniqueKeyLookup::new(&unsorted, true, |entry| &entry.key);
+        assert_eq!(sorted_duplicates.find_counted(&6), Err(2));
+        let linear_duplicates = UniqueKeyLookup::new(&unsorted, false, |entry| &entry.key);
+        assert_eq!(linear_duplicates.find_counted(&6), Err(2));
     }
 }

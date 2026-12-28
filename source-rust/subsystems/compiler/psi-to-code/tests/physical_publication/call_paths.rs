@@ -333,9 +333,13 @@ impl Expected {
 #[test]
 fn hosted_ranges_preserve_checked_calls_and_object_layout_across_worker_counts() {
     let bytes = include_bytes!("../fixtures/physical_publication/positive/call_paths/checked.psi");
+    let ipra = PostTerminalOptimizationSelections::new(
+        OptimizationSelections::new([Optimization::InterproceduralRegisterAllocation]).unwrap(),
+    )
+    .unwrap();
     for target in super::scalar::TARGETS {
         let profile = target.profile;
-        let emit = |workers, retain| {
+        let emit = |workers, retain, selections: &PostTerminalOptimizationSelections| {
             worker_budget::ExecutionBudget::with_workers(workers)
                 .unwrap()
                 .run(|| {
@@ -349,7 +353,7 @@ fn hosted_ranges_preserve_checked_calls_and_object_layout_across_worker_counts()
                         admitted,
                         profile,
                         retain,
-                        &PostTerminalOptimizationSelections::default(),
+                        selections,
                         50000,
                         |_| {},
                         |physical| {
@@ -372,10 +376,18 @@ fn hosted_ranges_preserve_checked_calls_and_object_layout_across_worker_counts()
                     )
                 })
         };
-        let serial = emit(1, false);
-        assert_eq!(serial, emit(2, false), "{profile:?}");
-        assert_eq!(serial, emit(4, true), "{profile:?} with audit");
-        assert_eq!(serial, emit(16, false), "{profile:?} with 16 workers");
+        // The chain of checked calls spans multiple waves with IPRA. Each
+        // wave must see only completed callee facts, including during audits.
+        for selections in [&PostTerminalOptimizationSelections::default(), &ipra] {
+            let serial = emit(1, false, selections);
+            assert_eq!(serial, emit(2, false, selections), "{profile:?}");
+            assert_eq!(serial, emit(4, true, selections), "{profile:?} with audit");
+            assert_eq!(
+                serial,
+                emit(16, false, selections),
+                "{profile:?} with 16 workers"
+            );
+        }
     }
 }
 

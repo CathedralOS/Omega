@@ -391,6 +391,41 @@ impl SelectedFormEncodedRowStore {
         handle_map
     }
 
+    /// Start another streamed function while retaining the worker's footprint
+    /// handles and the capacities of both function-local buffers.
+    pub fn clear_bytes_and_addresses(&mut self) {
+        self.bytes.clear();
+        self.addresses.clear();
+    }
+
+    /// Share an immutable footprint with a compact function or body store.
+    pub fn intern_shared_footprint(
+        &mut self,
+        footprint: &Arc<SelectedFormDecodedFootprint>,
+    ) -> SelectedFormDecodedFootprintHandle {
+        let index = self.footprints.intern_shared_ref(footprint);
+        SelectedFormDecodedFootprintHandle(
+            u32::try_from(index + 1).expect("footprint handle exceeds u32"),
+        )
+    }
+
+    /// Copy one function's encoding for an audit. Its byte spans and address
+    /// handles are already local. Only the footprints span worker history.
+    pub fn snapshot_function(&self, rows: &mut [SelectedFormEncodingRow]) -> Self {
+        let mut snapshot = Self {
+            bytes: self.bytes.clone(),
+            addresses: self.addresses.clone(),
+            footprints: SharedFootprints::default(),
+        };
+        for row in rows {
+            if let Some(index) = Self::index(row.footprint) {
+                row.footprint = snapshot.intern_shared_footprint(&self.footprints.rows[index]);
+            }
+        }
+        snapshot.seal();
+        snapshot
+    }
+
     /// Replace the contiguous byte and address backing buffers with merged
     /// buffers assembled in parallel across workers.
     pub fn replace_bytes_and_addresses(

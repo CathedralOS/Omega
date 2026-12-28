@@ -188,8 +188,10 @@ pub(crate) fn field_shape(
         RecordFieldValue::Structural(argument) => {
             if let Some(cell) = operand_type.atomic_cell_type() {
                 let declarations = source.geometry();
-                let carrier =
-                    terminal_semantics::inline_carrier_declaration(declarations.iter(), expected)?;
+                let carrier = terminal_semantics::StructuralDeclarations::inline_carrier(
+                    &source.declarations(),
+                    expected,
+                )?;
                 if carrier.shape != StructuralTypeShape::AtomicCell(cell)
                     || matches!(
                         expected.storage,

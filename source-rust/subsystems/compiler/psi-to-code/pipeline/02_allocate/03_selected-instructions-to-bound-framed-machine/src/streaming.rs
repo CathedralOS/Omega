@@ -23,9 +23,10 @@
 use std::sync::Arc;
 
 use frame_admission::frame_layout::{
-    NonAuthoritativeCalleeSaveStoragePlan, NonAuthoritativeCalleeSaveStoragePolicy,
-    TargetFrameLayoutPlan, TargetFrameLayoutPolicy, ValidatedTargetFrameLayout, admit_storage_plan,
-    prepare_frame_demands, seal_admitted_callee_save_storage, seal_derived_target_frame_layout,
+    LocalOverlayScratch, NonAuthoritativeCalleeSaveStoragePlan,
+    NonAuthoritativeCalleeSaveStoragePolicy, TargetFrameLayoutPlan, TargetFrameLayoutPolicy,
+    ValidatedTargetFrameLayout, admit_storage_plan, prepare_frame_demands_with_scratch,
+    seal_admitted_callee_save_storage, seal_derived_target_frame_layout,
     validate_non_authoritative_callee_save_storage, validate_target_frame_demands,
 };
 use machine_code::FunctionTargetFrameLayout;
@@ -176,6 +177,7 @@ pub struct AllocationWorkerScratch {
     recovery: SingleFunctionRecoveryScratch,
     invariants: StreamedInvariantScratch,
     lowering: LoweringScratch,
+    overlays: LocalOverlayScratch,
     candidates: Vec<FormCandidate>,
     bare_leaf: Option<(u64, PlannedFrameFunction)>,
 }
@@ -692,23 +694,8 @@ impl PreparedAllocationSession {
         .map_err(|error| {
             RegisterAllocationError::Admission(AllocationAdmissionError::Preservation(error))
         })?;
-        let local_requirements = {
-            let mut local_traversal = DirectTraversal::new(physical, &self.callee_saved_units);
-            if hardware_entry {
-                local_traversal.walk_hardware_entry_function(&final_fn, &homes)
-            } else {
-                local_traversal.walk_function(&final_fn, &homes, private_windows_x64)
-            }
-            .map_err(|error| {
-                RegisterAllocationError::Admission(AllocationAdmissionError::Preservation(error))
-            })?;
-            local_traversal
-                .into_functions()
-                .pop()
-                .expect("single-function traversal yields one requirement row")
-        };
         let callee_save_storage = crate::frame_layout::derive_storage_function(
-            &local_requirements,
+            write_walk.requirements(),
             &self.storage_catalog,
         )
         .map_err(|error| {
@@ -788,10 +775,12 @@ impl PreparedAllocationSession {
             choice_rule: MachineAlternativeChoiceRule::UniqueApplicableInCatalogOrderV1,
             rows: machine_rows,
         });
-        let mut one_fn_demands = prepare_frame_demands(&one_fn_machine_plan, &self.environment)
-            .map_err(|error| {
-                RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error))
-            })?;
+        let mut one_fn_demands = prepare_frame_demands_with_scratch(
+            &one_fn_machine_plan,
+            &self.environment,
+            &mut scratch.overlays,
+        )
+        .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
         let demands = one_fn_demands
             .functions
             .pop()
@@ -1963,6 +1952,7 @@ impl PreparedAllocationSession {
         }
 
         let unsealed = match reanalyze_single_function_legality(
+            &mut scratch.recovery.reanalysis_scratch,
             &current_program,
             &self.availability,
             physical,
@@ -1974,6 +1964,7 @@ impl PreparedAllocationSession {
                     function_index,
                     current_program,
                     site,
+                    &mut scratch.recovery.reanalysis_scratch,
                     &self.environment,
                     &self.availability,
                     self.budget_per_pass,
@@ -1981,32 +1972,8 @@ impl PreparedAllocationSession {
                 .map_err(RegisterAllocationError::RuntimeSpill)?;
                 had_runtime_spill = true;
                 recorded_transformations.extend(recovered.recorded);
-                current_program = self.single_function_program(recovered.function);
-                match reanalyze_single_function_legality(
-                    &current_program,
-                    &self.availability,
-                    physical,
-                    reservations,
-                ) {
-                    Ok(Ok(reanalyzed)) => reanalyzed,
-                    Ok(Err(site)) => {
-                        return Err(RegisterAllocationError::RuntimeSpill(
-                            RuntimeSpillAllocationError::Legality(
-                                selected_instruction_analyses::AllocationLegalityError::NoCandidateViews {
-                                    function: function_index,
-                                    register: site.register,
-                                    block: site.block,
-                                    point: site.point,
-                                },
-                            ),
-                        ));
-                    }
-                    Err(error) => {
-                        return Err(RegisterAllocationError::RuntimeSpill(
-                            crate::allocation::assignment::runtime_spill::recovery::map_reanalysis_error(error),
-                        ));
-                    }
-                }
+                current_program = recovered.program;
+                recovered.facts
             }
             Err(error) => {
                 return Err(RegisterAllocationError::RuntimeSpill(

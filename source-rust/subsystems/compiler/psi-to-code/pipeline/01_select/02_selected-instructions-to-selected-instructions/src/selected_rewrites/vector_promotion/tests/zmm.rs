@@ -420,6 +420,24 @@ fn runtime_bw_probe_only_widens_the_true_edge() {
     };
     function.blocks.push(guarded);
     function.blocks.push(fallback);
+
+    // A cold worker with no deployment or caller guarantees must still
+    // discover the probe and limit its implied foundation to the true edge.
+    let contracts = native_contracts(environment.target(), function.machine);
+    let mut contexts = MachineContexts::new(&contracts, &environment);
+    let machine = contexts
+        .for_feature(&function, X86FeatureSet::EMPTY, Feature::Avx512f)
+        .unwrap();
+    assert!(
+        machine
+            .x86_features_at_block(SelectedBlockId(1))
+            .contains(Feature::Avx512f)
+    );
+    assert!(
+        !machine
+            .x86_features_at_block(SelectedBlockId(2))
+            .contains(Feature::Avx512f)
+    );
     promote(&mut function, Feature::Avx512f);
     let has_min = |index: usize, kind| {
         function.blocks[index]
@@ -512,8 +530,28 @@ fn late_feature_checks_respect_entry_proofs_after_an_unproved_body() {
     let function = binary_pair(Kind::PackedMinU8x32Reg, false);
     let contracts = native_contracts(environment.target(), function.machine);
     let mut contexts = MachineContexts::new(&contracts, &environment);
+    assert!(
+        contexts
+            .for_feature(&function, X86FeatureSet::EMPTY, Feature::Avx512f)
+            .is_none()
+    );
+    assert!(
+        contexts
+            .for_feature(&function, X86FeatureSet::EMPTY, Feature::Sse2)
+            .is_some_and(|machine| {
+                machine
+                    .x86_features_at_block(function.entry_block)
+                    .contains(Feature::Sse2)
+            })
+    );
     let entry = X86FeatureSet::from_feature(Feature::Avx512f);
-    for (features, expected) in [(entry, true), (X86FeatureSet::EMPTY, false), (entry, true)] {
+    let implied = X86FeatureSet::from_feature(Feature::Avx512bw);
+    for (features, expected) in [
+        (entry, true),
+        (X86FeatureSet::EMPTY, false),
+        (entry, true),
+        (implied, true),
+    ] {
         let enabled = contexts
             .for_feature(&function, features, Feature::Avx512f)
             .is_some_and(|machine| {

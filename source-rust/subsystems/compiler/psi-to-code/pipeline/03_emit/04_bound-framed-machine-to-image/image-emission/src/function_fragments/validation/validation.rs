@@ -309,7 +309,7 @@ fn validate(
             let calls = source::stack_calls_indexed(
                 source,
                 &rosters,
-                placed.machine,
+                placed,
                 source::callable_invocations(source)?,
                 &internal_calls,
             )?;

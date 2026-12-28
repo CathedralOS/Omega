@@ -1,9 +1,10 @@
 // Instruction selection for `StructuralCase` terminators: tag reads, dispatch chains, and case payload transport.
 
 use super::super::{
-    Builder, IntegerSign, ScalarType, SelectedBlock, SelectedBlockId, SelectedInstructionId,
+    Builder, IntegerSign, ScalarType, SelectedBlockId, SelectedInstructionId,
     SelectedInstructionKind, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
 };
+use super::operation_control::{OpenBlock, record_block};
 use crate::instruction_selection::SelectedInstructionError;
 use legalized_operations::{
     LegalizedScalarBlock, LegalizedScalarTerminator, LegalizedStructuralCaseSuccessor,
@@ -319,23 +320,32 @@ pub(crate) fn build(
             when_zero,
             when_nonzero,
         };
+        let body_end = builder
+            .instructions
+            .len()
+            .checked_sub(1)
+            .ok_or_else(invalid)?;
         if ordinal == 0 {
-            builder.block_body_end = Some(builder.instructions.len() - 1);
+            builder.block_body_end = Some(body_end);
             first = Some(terminator);
         } else {
-            builder.implementation_blocks.push(SelectedBlock {
-                id: SelectedBlockId(
-                    (extra_base + ordinal - 1)
-                        .try_into()
-                        .map_err(|_| invalid())?,
-                ),
-                origin: selected_instructions::SelectedBlockOrigin::CaseDispatch {
-                    source: block.id,
-                    case_ordinal: ordinal.try_into().map_err(|_| invalid())?,
+            record_block(
+                builder,
+                OpenBlock {
+                    id: SelectedBlockId(
+                        (extra_base + ordinal - 1)
+                            .try_into()
+                            .map_err(|_| invalid())?,
+                    ),
+                    origin: selected_instructions::SelectedBlockOrigin::CaseDispatch {
+                        source: block.id,
+                        case_ordinal: ordinal.try_into().map_err(|_| invalid())?,
+                    },
+                    start,
                 },
-                instructions: builder.instructions[start..builder.instructions.len() - 1].to_vec(),
+                body_end,
                 terminator,
-            });
+            )?;
         }
     }
     first.ok_or_else(|| invalid())

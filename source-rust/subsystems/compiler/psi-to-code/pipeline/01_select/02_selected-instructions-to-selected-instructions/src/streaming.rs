@@ -83,6 +83,7 @@ pub struct Stage05Pass0Worker<'a> {
 
 /// Per-worker scratch for Pass 1 streaming Stage 05 optimization.
 pub struct SelectedOptWorkerScratch<'a> {
+    invariants: selected_instructions::SelectedInvariantScratch,
     baseline: BaselineAddressingScratch,
     machines: MachineContexts<'a>,
     promote: PackedPromotionWorkerScratch,
@@ -371,6 +372,7 @@ impl PreparedSelectedOptimization {
             })
             .flatten();
         SelectedOptWorkerScratch {
+            invariants: selected_instructions::SelectedInvariantScratch::new(),
             baseline: BaselineAddressingScratch::default(),
             machines: MachineContexts::new(&self.base_contracts, &self.register_environment),
             promote: PackedPromotionWorkerScratch::default(),
@@ -385,12 +387,12 @@ impl PreparedSelectedOptimization {
         &self,
         worker: &mut Stage05Pass0Worker<'_>,
         _sorted_index: usize,
-        function: &SelectedFunction,
-        selected_value_ranges: Option<&Arc<SelectedValueRanges>>,
+        mut function: SelectedFunction,
+        mut selected_value_ranges: Option<Arc<SelectedValueRanges>>,
     ) -> Result<Stage05Pass0Summary, SelectedInstructionOptimizationError> {
         let encoded_scalar = self.has_packed_vector.then(|| {
             observe_encoded_scalar_function(
-                function,
+                &function,
                 &self.ordered_machines,
                 &mut worker.encoded_scratch,
             )
@@ -398,7 +400,7 @@ impl PreparedSelectedOptimization {
 
         let x86_pre_dispatch =
             if self.target.architecture == Architecture::X86_64 && self.has_any_x86_probe {
-                Some(summarize_x86_dispatch(function, self.x86_policies, None))
+                Some(summarize_x86_dispatch(&function, self.x86_policies, None))
             } else {
                 None
             };
@@ -409,17 +411,16 @@ impl PreparedSelectedOptimization {
         if self.needs_pass0_x86_promotion
             && let Some(config) = &self.packed_config
         {
-            let mut scratch_fn = function.clone();
             let deployment = self.base_contracts.x86_deployment_features().with_implied();
             let outcome = promote_and_simplify_one_function(
-                &mut scratch_fn,
+                &mut function,
                 X86FeatureSet::EMPTY,
                 X86FeatureSet::EMPTY,
                 deployment.contains(X86TargetFeature::Avx512f)
                     || deployment.contains(X86TargetFeature::Avx2)
                     || deployment.contains(X86TargetFeature::Bmi2),
                 &self.base_contracts,
-                &mut selected_value_ranges.cloned(),
+                &mut selected_value_ranges,
                 config,
                 &self.register_environment,
                 self.merged_search_policy,
@@ -430,18 +431,17 @@ impl PreparedSelectedOptimization {
             .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
             needs_late_x86 = outcome.late_x86_rewrites;
             x86_post_avx_dispatch = Some(summarize_x86_dispatch(
-                &scratch_fn,
+                &function,
                 self.x86_policies,
                 self.vec256_class,
             ));
             vzeroupper = summarize_vzeroupper_function(
-                &scratch_fn,
+                &function,
                 &self.ordered_machines,
                 outcome.external_win64,
                 &self.register_environment,
                 &self.keys,
             );
-            // `scratch_fn` drops here — zero whole-program retention!
         }
 
         Ok(Stage05Pass0Summary {
@@ -503,78 +503,45 @@ impl PreparedSelectedOptimization {
                 || deployment.contains(X86TargetFeature::Avx2)
                 || deployment.contains(X86TargetFeature::Bmi2);
 
-            let solve_requested = |summaries: &[X86FunctionDispatchSummary],
-                                   requested: &[X86TargetFeature]|
-             -> Vec<X86FeatureSet> {
-                if summaries.is_empty() {
-                    return vec![X86FeatureSet::EMPTY; function_count];
-                }
-                solve_x86_entry_features(summaries, &self.base_contracts, requested)
-            };
-
-            let promotion_entries = solve_requested(
-                &pre_dispatch,
+            // Only promotion can change the graph between these consumers.
+            // A stage without new summaries reuses the previous graph's proofs.
+            let vector_features = &[
+                X86TargetFeature::Avx512vl,
+                X86TargetFeature::Avx512f,
+                X86TargetFeature::Avx512bw,
+                X86TargetFeature::Avx512dq,
+                X86TargetFeature::Avx2,
+            ];
+            let late_features: &[X86TargetFeature] = if run_late_x86 {
                 &[
-                    X86TargetFeature::Avx512vl,
                     X86TargetFeature::Avx512f,
                     X86TargetFeature::Avx512bw,
-                    X86TargetFeature::Avx512dq,
                     X86TargetFeature::Avx2,
-                ],
-            );
-            let late_x86_entries = if run_late_x86 {
-                let source = if !post_avx_dispatch.is_empty() {
-                    &post_avx_dispatch
-                } else {
-                    &pre_dispatch
-                };
-                solve_requested(
-                    source,
-                    &[
-                        X86TargetFeature::Avx512f,
-                        X86TargetFeature::Avx512bw,
-                        X86TargetFeature::Avx2,
-                        X86TargetFeature::Bmi2,
-                    ],
-                )
+                    X86TargetFeature::Bmi2,
+                ]
             } else {
-                vec![X86FeatureSet::EMPTY; function_count]
+                &[]
             };
-            let x86_forms_entries = solve_requested(
-                if !post_avx_dispatch.is_empty() {
-                    &post_avx_dispatch
-                } else {
-                    &pre_dispatch
-                },
-                X86_FORM_FEATURES,
-            );
+            let mut before = DispatchProofs::new(&pre_dispatch, &self.base_contracts);
+            let promotion_entries = before.entries(vector_features, function_count);
             let graph_search_entries =
-                solve_requested(&pre_dispatch, &[X86TargetFeature::Avx512vl]);
-            let loop_opt_entries = solve_requested(
-                if !post_avx_dispatch.is_empty() {
-                    &post_avx_dispatch
-                } else {
-                    &pre_dispatch
-                },
-                &[
-                    X86TargetFeature::Avx2,
-                    X86TargetFeature::Avx512f,
-                    X86TargetFeature::Avx512vl,
-                    X86TargetFeature::Avx512bw,
-                    X86TargetFeature::Avx512dq,
-                ],
-            );
-
+                before.entries(&[X86TargetFeature::Avx512vl], function_count);
+            let mut after = if post_avx_dispatch.is_empty() {
+                before
+            } else {
+                DispatchProofs::new(&post_avx_dispatch, &self.base_contracts)
+            };
+            let late_x86_entries = after.entries(late_features, function_count);
+            let x86_forms_entries = after.entries(X86_FORM_FEATURES, function_count);
+            let loop_opt_entries = after.entries(vector_features, function_count);
+            // The frame also accepts unconditionally executed AVX instructions,
+            // even when no explicit run-time feature probe is present.
             let use_vex_xmm_saves = if deployment.contains(X86TargetFeature::Avx) {
                 vec![true; function_count]
-            } else if !post_avx_dispatch.is_empty() {
-                let graph = DispatchGraph::new(&post_avx_dispatch, Some(&self.base_contracts));
-                graph.prove(X86TargetFeature::Avx)
-            } else if !pre_dispatch.is_empty() {
-                let graph = DispatchGraph::new(&pre_dispatch, Some(&self.base_contracts));
-                graph.prove(X86TargetFeature::Avx)
-            } else {
+            } else if after.graph.entry_vector.is_empty() {
                 vec![false; function_count]
+            } else {
+                after.into_frame_avx()
             };
 
             if !vzu_summaries.is_empty() {
@@ -836,8 +803,11 @@ impl PreparedSelectedOptimization {
         .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
         structural_changed |= specialized_x86;
 
-        selected_instructions::verify_selected_function_invariants(&function)
-            .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
+        selected_instructions::verify_selected_function_invariants_with_scratch(
+            &function,
+            &mut scratch.invariants,
+        )
+        .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
         let after_structural_snapshot =
             capture_snapshots.then(|| (function.clone(), selected_value_ranges.clone()));
 
@@ -928,8 +898,11 @@ impl PreparedSelectedOptimization {
                 .into_iter()
                 .next()
                 .expect("single-function rewrite preserves one function");
-            selected_instructions::verify_selected_function_invariants(&function)
-                .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
+            selected_instructions::verify_selected_function_invariants_with_scratch(
+                &function,
+                &mut scratch.invariants,
+            )
+            .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
             pair_rule_phase = Some(phase);
         }
 
@@ -1291,42 +1264,60 @@ impl DispatchGraph {
     }
 }
 
-fn solve_x86_entry_features(
-    summaries: &[X86FunctionDispatchSummary],
-    contracts: &SelectedProgramContracts,
-    requested: &[X86TargetFeature],
-) -> Vec<X86FeatureSet> {
-    let function_count = summaries.len();
-    let mut entries = vec![X86FeatureSet::EMPTY; function_count];
-    if function_count == 0 || requested.is_empty() {
-        return entries;
-    }
-    let deployment_features = contracts.x86_deployment_features().with_implied();
-    let needed: Vec<X86TargetFeature> = requested
-        .iter()
-        .copied()
-        .filter(|&feature| !deployment_features.contains(feature))
-        .collect();
-    if needed.is_empty() {
-        return entries;
-    }
-    let probes = summaries
-        .iter()
-        .fold(X86FeatureSet::EMPTY, |set, summary| {
-            set.union(summary.probes)
-        })
-        .with_implied();
-    let graph = DispatchGraph::new(summaries, Some(contracts));
-    for feature in needed
-        .into_iter()
-        .filter(|&feature| probes.contains(feature))
-    {
-        let feature_set = X86FeatureSet::from_feature(feature).with_implied();
-        for (entry, proven) in entries.iter_mut().zip(graph.prove(feature)) {
-            if proven {
-                *entry = entry.union(feature_set);
-            }
+/// Each graph owns its proof results. Only queried features need worklists,
+/// and consumers still receive exactly their requested ISA closure.
+struct DispatchProofs {
+    graph: DispatchGraph,
+    probes: X86FeatureSet,
+    deployment: X86FeatureSet,
+    results: [Option<Box<[bool]>>; X86TargetFeature::ALL.len()],
+}
+
+impl DispatchProofs {
+    fn new(summaries: &[X86FunctionDispatchSummary], contracts: &SelectedProgramContracts) -> Self {
+        let probes = summaries
+            .iter()
+            .fold(X86FeatureSet::EMPTY, |set, summary| {
+                set.union(summary.probes)
+            })
+            .with_implied();
+        Self {
+            graph: DispatchGraph::new(summaries, Some(contracts)),
+            probes,
+            deployment: contracts.x86_deployment_features().with_implied(),
+            results: std::array::from_fn(|_| None),
         }
     }
-    entries
+
+    fn into_frame_avx(mut self) -> Vec<bool> {
+        let feature = X86TargetFeature::Avx;
+        self.results[usize::from(feature.tag() - 1)]
+            .take()
+            .map_or_else(|| self.graph.prove(feature), |proven| proven.into_vec())
+    }
+
+    fn proof(&mut self, feature: X86TargetFeature) -> &[bool] {
+        self.results[usize::from(feature.tag() - 1)]
+            .get_or_insert_with(|| self.graph.prove(feature).into_boxed_slice())
+    }
+
+    fn entries(
+        &mut self,
+        requested: &[X86TargetFeature],
+        function_count: usize,
+    ) -> Vec<X86FeatureSet> {
+        let mut entries = vec![X86FeatureSet::EMPTY; function_count];
+        for &feature in requested {
+            if self.deployment.contains(feature) || !self.probes.contains(feature) {
+                continue;
+            }
+            let feature_set = X86FeatureSet::from_feature(feature).with_implied();
+            for (entry, &proven) in entries.iter_mut().zip(self.proof(feature)) {
+                if proven {
+                    *entry = entry.union(feature_set);
+                }
+            }
+        }
+        entries
+    }
 }
