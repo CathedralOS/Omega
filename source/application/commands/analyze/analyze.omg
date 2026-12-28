@@ -1,5 +1,4 @@
 use {source_admission}/custody.omg;
-use project_build/inputs/hosted_sources.omg;
 // Hosted console adapter for `omega source analyze` (both `<root.omg>` and `--artifact <file>`).
 // Mirrors `source-rust/application/src/commands/analyze/analyze.rs`:
 // compiles an Omega source root to checked Psi in memory or reads a saved `.psi` artifact
@@ -2077,7 +2076,7 @@ machine write_stdout_chunked(
         false -> {
             let remaining: u64 = data.length - position;
             let step: u64 = chunk_len(remaining, WRITE_CHUNK_BYTES);
-            |console|::Console::write(@data [position..position + step]);
+            |console|::Console::write(@data[position..position + step]);
             write_stdout_chunked(data, position + step)
         }
     };
@@ -6926,46 +6925,34 @@ machine compile_and_analyze_source(
                         |page_slabs|::Allocation::Failed -> 1i32,
                         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
-                            let check: |project_plan|::SourceCheck = blocks? |project|::check_product(
-                                |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },
-                                source,
-                                logical_path,
-                                prefix,
-                                inventory,
-                                @mutable workspace.build_inputs,
-                                @mutable owned_pages,
-                                frontend_workspace
-                            );
-                            let exit_code: i32 = match |project|::accepted(check) {
-                                false -> {
-                                    |project|::report_check_refusal(check, display_path, frontend_workspace, request.verbose);
-                                    1i32
-                                },
-                                true -> {
-                                    match blocks? |source_owner|::direct(
-                                            executable,
-                                            |build_sources|::product_view(@workspace.build_inputs, @owned_pages.scratch.sources),
-                                            |page_slabs|::slice_bytes(@owned_pages.product_pool),
-                                            @mutable workspace.children,
-                                            @mutable workspace.owner,
-                                            request.verbose
-                                        ) {
-                                        |source_owner|::Capture::Refused -> 1i32,
-                                        |source_owner|::Capture::Captured { key } ->
-                                            blocks? publish_and_analyze_checked(
-                                                trace,
-                                                frontend_workspace,
-                                                |publication_api|::InspectionRequest { target: target_profile, package_key: key },
-                                                @workspace.build_inputs,
-                                                |build_sources|::source_files(@workspace.build_inputs, @owned_pages.scratch.sources),
-                                                |page_slabs|::slice_bytes(@owned_pages.product_pool),
-                                                request,
-                                                @mutable workspace.publication_workspace,
-                                                @mutable workspace.analysis,
-                                                artifact_bytes
-                                            )
-                                    }
-                                }
+                            let exit_code: i32 = match blocks? |project|::check_direct_product(
+                                    source,
+                                    logical_path,
+                                    display_path,
+                                    prefix,
+                                    inventory,
+                                    executable,
+                                    request.verbose,
+                                    @mutable workspace.build_inputs,
+                                    @mutable owned_pages,
+                                    @mutable workspace.children,
+                                    @mutable workspace.owner,
+                                    frontend_workspace
+                                ) {
+                                |source_owner|::Capture::Refused -> 1i32,
+                                |source_owner|::Capture::Captured { key } ->
+                                    blocks? publish_and_analyze_checked(
+                                        trace,
+                                        frontend_workspace,
+                                        |publication_api|::InspectionRequest { target: target_profile, package_key: key },
+                                        @workspace.build_inputs,
+                                        |build_sources|::source_files(@workspace.build_inputs, @owned_pages.scratch.sources),
+                                        |page_slabs|::slice_bytes(@owned_pages.product_pool),
+                                        request,
+                                        @mutable workspace.publication_workspace,
+                                        @mutable workspace.analysis,
+                                        artifact_bytes
+                                    )
                             };
                             |page_slabs|::release(move owned_pages);
                             exit_code

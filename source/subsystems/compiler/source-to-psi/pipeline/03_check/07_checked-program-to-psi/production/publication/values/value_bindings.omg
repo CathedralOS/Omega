@@ -1,4 +1,3 @@
-use production/values/field_projection.omg as projection;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
@@ -133,27 +132,6 @@ machine lookup_remapped_code(
         }
     };
     outcome
-}
-
-machine reset_bindings(
-    places: @mutable [|projection|::Place],
-    remap: @mutable [u64],
-    value_types: @mutable [u16],
-    index: u64
-)
-    requires places.length == remap.length && places.length == value_types.length && index <= places.length
-    terminates by places.length - index
-{
-    match index < places.length {
-        true -> {
-            let empty: |projection|::Place = |projection|::Place { .. };
-            places[index] = empty;
-            remap[index] = 0u64;
-            value_types[index] = 0u16;
-            reset_bindings(places, remap, value_types, index + 1u64)
-        },
-        false -> {}
-    };
 }
 
 machine lookup_remapped_value(

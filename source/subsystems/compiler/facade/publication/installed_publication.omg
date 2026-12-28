@@ -3,28 +3,6 @@ use {backend_target}/target_profile.omg as targets;
 use {compiler_source_to_psi}/driver/source_batch/entry/installed_publication.omg as driver;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
 
-public data AppendResult [copy] {
-    case Refused;
-    case Appended(machine_id: u64);
-}
-
-public machine append_policy(
-    target: u8,
-    candidates: @|driver|::Candidates,
-    surface: @|driver|::Surface,
-    helpers: @|driver|::Shapes,
-    symbol: u32,
-    workspace: @mutable |driver|::Workspace
-) -> AppendResult
-    crashes? Trap
-{
-    let outcome: AppendResult = match |driver|::append_policy(target, candidates, surface, helpers, symbol, workspace) {
-        |driver|::AppendResult::Refused -> AppendResult::Refused,
-        |driver|::AppendResult::Appended { machine_id } -> AppendResult::Appended { machine_id: machine_id }
-    };
-    outcome
-}
-
 public machine seal_staged(
     address_bits: u16,
     base: u64,

@@ -1,3 +1,4 @@
+use {lowered_program_names}/call_facts.omg;
 use proofs/bounds/arithmetic/difference_bounds.omg as difference;
 // A window is a view into the original elements. Its start and exclusive
 // stop are counts. Prove both inequalities before deriving a new extent.
@@ -915,7 +916,10 @@ machine record_ordered_field_stop_bounded(
     collection_val: u32
 ) -> bool8 {
     let stop_initializer: u32 = |bounds|::unique_immutable_init(program, stop_val);
-    let second_initializer_id: u32 = |bounds|::unique_immutable_init(program, peel_ref(program, |bounds|::unique_immutable_init(program, collection_val), 4u64));
+    let second_initializer_id: u32 = |bounds|::unique_immutable_init(
+        program,
+        |call_facts|::peel_ref(program, |bounds|::unique_immutable_init(program, collection_val), 4u64)
+    );
     let stop_slot: u64 = (stop_initializer as u64) -| 1u64;
     let col_slot: u64 = (second_initializer_id as u64) -| 1u64;
     let outcome: bool8 = match stop_initializer == 0u32 || second_initializer_id == 0u32 || stop_slot >= (program.inst_count as u64) || stop_slot >= program.insts.length
@@ -958,28 +962,6 @@ machine record_ordered_field_stop_bounded(
     };
     outcome
 
-    machine peel_ref(
-        program: @|lowered_program|::LoweredProgram,
-        value: u32,
-        depth: u64
-    ) -> u32
-        terminates by depth
-    {
-        let unit_value: u32 = |bounds|::unique_immutable_init(program, value);
-        let slot: u64 = (unit_value as u64) -| 1u64;
-        let outcome: u32 = match depth == 0u64 || unit_value == 0u32 || slot >= (program.inst_count as u64) || slot >= program.insts.length {
-            true -> unit_value,
-            false -> {
-                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
-                match row.op == |lowered_program|::OP_BORROW {
-                    true -> peel_ref(program, row.arg_a, depth - 1u64),
-                    false -> unit_value
-                }
-            }
-        };
-        outcome
-    }
-
     machine is_mut_ref_local(
         program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
@@ -1005,47 +987,20 @@ machine record_ordered_field_stop_bounded(
         right: u32,
         stop_u: u32,
         col_u: u32,
-        callee_slot: u64,
-        formal_local: u32,
-        leaf_off: u64
+        entry: |lowered_program|::ResultFieldIdentity
     ) -> bool8 {
         let left_local: u32 = |bounds|::stable_local(program, left);
         let right_local: u32 = |bounds|::stable_local(program, right);
-        let raw_ll: u32 = place_local(program, left);
-        let raw_rl: u32 = place_local(program, right);
+        let raw_ll: u32 = |call_facts|::place_local(program, left);
+        let raw_rl: u32 = |call_facts|::place_local(program, right);
         let imm_base: bool8 = raw_ll == 0u32 || !is_mut_ref_local(program, facts, raw_ll);
         let outcome: bool8 = match {
             left == 0u32 || right == 0u32 -> false,
             imm_base && (left == right || (left_local != 0u32 && left_local == right_local)) -> true,
             imm_base && |projection|::same_path_with_types(program, facts, history, left, right, 0u64, program.insts.length) -> true,
             raw_ll != 0u32 && raw_ll == raw_rl && stop_u > 0u32 && col_u > stop_u && (col_u as u64) <= program.insts.length ->
-                no_mutation_between(program, raw_ll, stop_u as u64, (col_u as u64) - 1u64) && callee_preserves_direct_field(
-                    program,
-                    facts,
-                    callee_slot,
-                    formal_local,
-                    leaf_off
-                ),
+                no_mutation_between(program, raw_ll, stop_u as u64, (col_u as u64) - 1u64) && |call_facts|::preserves_source(program, facts, entry),
             _ -> false
-        };
-        outcome
-    }
-
-    machine place_local(
-        program: @|lowered_program|::LoweredProgram,
-        value: u32
-    ) -> u32 {
-        let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
-        let slot: u64 = (unwrapped as u64) -| 1u64;
-        let outcome: u32 = match unwrapped == 0u32 || slot >= (program.inst_count as u64) || slot >= program.insts.length {
-            true -> 0u32,
-            false -> {
-                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
-                match row.op == |lowered_program|::OP_LOAD_LOCAL || row.op == |lowered_program|::OP_PARAM {
-                    true -> row.arg_a,
-                    false -> 0u32
-                }
-            }
         };
         outcome
     }
@@ -1073,163 +1028,6 @@ machine record_ordered_field_stop_bounded(
             }
         };
         outcome
-    }
-
-    machine callee_preserves_direct_field(
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        callee_slot: u64,
-        formal_local: u32,
-        leaf_off: u64
-    ) -> bool8 {
-        let outcome: bool8 = match callee_slot >= program.machines.length || formal_local == 0u32 {
-            true -> false,
-            false -> {
-                let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
-                let block_start: u64 = callee.block_start as u64;
-                let block_end: u64 = block_start +| (callee.block_count as u64);
-                match block_end > program.blocks.length || block_end < block_start {
-                    true -> false,
-                    false -> scan_cblocks(program, facts, formal_local, leaf_off, block_start, block_end)
-                }
-            }
-        };
-        outcome
-
-        machine arg_may_mutate_field(
-            program: @|lowered_program|::LoweredProgram,
-            facts: @|types|::LoweredTypes,
-            formal_local: u32,
-            leaf_off: u64,
-            arg_val: u32
-        ) -> bool8 {
-            let argument_slot: u64 = (arg_val as u64) -| 1u64;
-            let outcome: bool8 = match arg_val == 0u32 || argument_slot >= (program.inst_count as u64) || argument_slot >= program.insts.length {
-                true -> true,
-                false -> {
-                    let arow: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, argument_slot);
-                    let type_id: u32 = arow.type_id as u32;
-                    let is_mutable_reference: bool8 = |types|::type_kind(@facts.pool, type_id) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
-                        @facts.pool,
-                        type_id
-                    ) != |types|::REF_ACCESS_SHARED;
-                    match !is_mutable_reference {
-                        true -> false,
-                        false -> {
-                            let peeled: u32 = peel_ref(program, arg_val, 4u64);
-                            let pslot: u64 = (peeled as u64) -| 1u64;
-                            match peeled == 0u32 || pslot >= (program.inst_count as u64) || pslot >= program.insts.length {
-                                true -> true,
-                                false -> {
-                                    let prow: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, pslot);
-                                    let safe_sibling: bool8 = prow.op == |lowered_program|::OP_FIELD_READ && prow.imm_u64 == 0u64 && (prow.arg_b as u64) != leaf_off
-                                        && place_local(program, prow.arg_a) == formal_local;
-                                    !safe_sibling
-                                }
-                            }
-                        }
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine call_may_mutate_field(
-            program: @|lowered_program|::LoweredProgram,
-            facts: @|types|::LoweredTypes,
-            formal_local: u32,
-            leaf_off: u64,
-            arg_base: u64,
-            offset: u64,
-            count: u64
-        ) -> bool8
-            requires offset <= count
-            terminates by count - offset
-        {
-            let outcome: bool8 = match offset >= count {
-                true -> false,
-                false -> {
-                    let position: u64 = arg_base +| offset;
-                    match position >= (program.arg_count as u64) || position >= program.args.length {
-                        true -> true,
-                        false -> {
-                            match arg_may_mutate_field(program, facts, formal_local, leaf_off, |lowered_program|::args_at(program, position)) {
-                                true -> true,
-                                false -> call_may_mutate_field(program, facts, formal_local, leaf_off, arg_base, offset + 1u64, count)
-                            }
-                        }
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine scan_cblocks(
-            program: @|lowered_program|::LoweredProgram,
-            facts: @|types|::LoweredTypes,
-            formal_local: u32,
-            leaf_off: u64,
-            b_idx: u64,
-            b_end: u64
-        ) -> bool8
-            requires b_idx <= b_end && b_end <= program.
-            blocks.length
-            terminates by b_end - b_idx
-        {
-            let outcome: bool8 = match b_idx >= b_end {
-                true -> true,
-                false -> {
-                    let block_row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, b_idx);
-                    let instruction_start: u64 = block_row.inst_start as u64;
-                    let instruction_end: u64 = instruction_start +| (block_row.inst_count as u64);
-                    match instruction_end > program.insts.length || instruction_end < instruction_start {
-                        true -> false,
-                        false ->
-                            match scan_cinsts(program, facts, formal_local, leaf_off, instruction_start, instruction_end) {
-                                false -> false,
-                                true -> scan_cblocks(program, facts, formal_local, leaf_off, b_idx + 1u64, b_end)
-                            }
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine scan_cinsts(
-            program: @|lowered_program|::LoweredProgram,
-            facts: @|types|::LoweredTypes,
-            formal_local: u32,
-            leaf_off: u64,
-            cursor: u64,
-            end: u64
-        ) -> bool8
-            requires cursor <= end && end <= program.insts.length
-            terminates by end - cursor
-        {
-            let outcome: bool8 = match cursor >= end {
-                true -> true,
-                false -> {
-                    let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
-                    let call_bad: bool8 = (row.op == |lowered_program|::OP_CALL || row.op == |lowered_program|::OP_BOUNDARY_CALL) && call_may_mutate_field(
-                        program,
-                        facts,
-                        formal_local,
-                        leaf_off,
-                        row.arg_b as u64,
-                        0u64,
-                        row.imm_u64
-                    );
-                    let bad: bool8 = (row.op == |lowered_program|::OP_STORE_LOCAL && row.arg_a == formal_local) || (row.op == |lowered_program|::OP_FIELD_WRITE
-                        && row.imm_u64 == leaf_off) || row.op == |lowered_program|::OP_INDIRECT_CALL || row.op == |lowered_program|::OP_ATOMIC_OP
-                        || call_bad;
-                    match bad {
-                        true -> false,
-                        false -> scan_cinsts(program, facts, formal_local, leaf_off, cursor + 1u64, end)
-                    }
-                }
-            };
-            outcome
-        }
     }
 
     machine ordered_bound_matches(
@@ -1406,7 +1204,6 @@ machine record_ordered_field_stop_bounded(
         stop_inst: |lowered_program|::LoweredInst,
         call_inst: |lowered_program|::LoweredInst,
         callee: |lowered_program|::LoweredMachine,
-        callee_slot: u64,
         entry: |lowered_program|::ResultFieldIdentity
     ) -> bool8 {
         let parameter_id: u64 = entry.parameter as u64;
@@ -1420,7 +1217,7 @@ machine record_ordered_field_stop_bounded(
                 let raw_argument: u32 = |lowered_program|::args_at(program, argument_position);
                 let fifth_initializer_id: u32 = |bounds|::unique_immutable_init(
                     program,
-                    peel_ref(program, |bounds|::unique_immutable_init(program, raw_argument), 4u64)
+                    |call_facts|::peel_ref(program, |bounds|::unique_immutable_init(program, raw_argument), 4u64)
                 );
                 let argument_slot: u64 = (fifth_initializer_id as u64) -| 1u64;
                 match fifth_initializer_id == 0u32 || argument_slot >= (program.inst_count as u64) || argument_slot >= program.insts.length {
@@ -1447,27 +1244,14 @@ machine record_ordered_field_stop_bounded(
                                     mid_instruction.arg_a,
                                     stop_u,
                                     col_u,
-                                    callee_slot,
-                                    entry.parameter,
-                                    leaf_offset
+                                    entry
                                 );
                                 match direct_d2 {
                                     true -> true,
                                     false -> {
                                         let base_slot: u64 = (stop_inst.arg_a as u64) -| 1u64;
                                         match stop_inst.arg_a == 0u32 || base_slot >= (program.inst_count as u64) || base_slot >= program.insts.length
-                                                || !same_record_base(
-                                                program,
-                                                facts,
-                                                history,
-                                                stop_inst.arg_a,
-                                                mid_instruction.arg_a,
-                                                stop_u,
-                                                col_u,
-                                                callee_slot,
-                                                entry.parameter,
-                                                leaf_offset
-                                            ) {
+                                                || !same_record_base(program, facts, history, stop_inst.arg_a, mid_instruction.arg_a, stop_u, col_u, entry) {
                                             true -> false,
                                             false -> {
                                                 let carrier: u32 = |types|::reference_carrier(
@@ -1554,7 +1338,7 @@ machine record_ordered_field_stop_bounded(
             false -> {
                 let entry: |lowered_program|::ResultFieldIdentity = |lowered_program|::result_field_identities_at(program, index);
                 let match_found: bool8 = entry.owner == callee_slot && entry.result_is_length && entry.source_has_field && entry.position == 0u32
-                    && match_identity(program, facts, history, stop_u, col_u, stop_inst, call_inst, callee, callee_slot, entry);
+                    && match_identity(program, facts, history, stop_u, col_u, stop_inst, call_inst, callee, entry);
                 match match_found {
                     true -> true,
                     false -> scan_identities(program, facts, history, stop_u, col_u, stop_inst, call_inst, callee, callee_slot, index + 1u64, limit)

@@ -33,29 +33,78 @@ machine boundary_declaration(
     outcome
 }
 
+machine collect_calls(
+    input: @|canon|::CanonicalPublishInput,
+    graph: @mutable |canon|::PublishedCalls,
+    offset: u64,
+    first: u64,
+    count: u64,
+    index: u64
+) -> |codec_bytes|::WriteResult
+    requires index <= count, first <= |canon|::CANONICAL_MAX_OPS, count <= |canon|::CANONICAL_MAX_OPS - first
+    terminates by count - index
+{
+    let outcome: |codec_bytes|::WriteResult = match index == count {
+        true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        false -> {
+            let operation: |scalar|::ScalarOperation = input.ops[first + index];
+            let direct: u64 = |canon|::direct_call_callee(input, operation);
+            let target: u64 = match direct == 0 {
+                true -> |machine_graph|::boundary_call_target(input, operation),
+                false -> direct
+            };
+            let slot: u64 = graph.site_count;
+            match {
+                target == 0 -> collect_calls(input, graph, offset, first, count, index + 1),
+                direct > input.machine_count || slot >= graph.sites.length -> |codec_bytes|::WriteResult { .. },
+                _ -> {
+                    graph.sites[slot] = |canon|::SummarySite {
+                        target: target,
+                        boundary: direct == 0,
+                        scalar: operation.kind == |scalar|::SCALAR_CALL,
+                        ..
+                    };
+                    graph.site_count = slot + 1;
+                    match direct != 0 {
+                        true -> {
+                            graph.direct_count = graph.direct_count +| 1;
+                        },
+                        false -> {}
+                    };
+                    collect_calls(input, graph, offset, first, count, index + 1)
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine write_summary_calls(
     input: @|canon|::CanonicalPublishInput,
     graph: @mutable |canon|::PublishedCalls,
     output_bytes: @mutable [u8],
     offset: u64,
-    first_op: u64,
-    count: u64,
-    op_offset: u64
+    index: u64,
+    count: u64
 ) -> |codec_bytes|::WriteResult
-    requires op_offset <= count, first_op <= |canon|::CANONICAL_MAX_OPS, count <= |canon|::CANONICAL_MAX_OPS - first_op
-    terminates by count - op_offset
+    terminates by count -| index
 {
-    let outcome: |codec_bytes|::WriteResult = match op_offset == count {
-        true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+    let outcome: |codec_bytes|::WriteResult = match {
+        count > graph.site_count || count > graph.sites.length -> |codec_bytes|::WriteResult { .. },
+        index == count -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        index > count -> |codec_bytes|::WriteResult { .. },
         _ -> {
-            let operation: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
-            let direct: u64 = |canon|::direct_call_callee(input, operation);
-            let ordinal: u64 = match direct != 0 {
-                true -> direct,
-                false -> boundary_declaration(input, graph, |machine_graph|::boundary_call_target(input, operation))
+            let site: |canon|::SummarySite = graph.sites[index];
+            let direct: u64 = match site.boundary {
+                true -> 0,
+                false -> site.target
+            };
+            let ordinal: u64 = match site.boundary {
+                true -> boundary_declaration(input, graph, site.target),
+                false -> direct
             };
             match {
-                ordinal == 0 -> write_summary_calls(input, graph, output_bytes, offset, first_op, count, op_offset + 1),
+                ordinal == 0 -> write_summary_calls(input, graph, output_bytes, offset, index + 1, count),
                 direct > input.machine_count || ordinal > 4294967295 || graph.summary_count >= |canon|::CANONICAL_MAX_OPS ->
                     |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 direct != 0 && !|recursive_calls|::observe_direct(@input.recursion, @mutable graph.progress, graph.direct_count, graph.summary_count, direct) ->
@@ -78,7 +127,7 @@ machine write_summary_calls(
                         false -> {}
                     };
                     match tail.ok {
-                        true -> write_summary_calls(input, graph, output_bytes, tail.next_pos, first_op, count, op_offset + 1),
+                        true -> write_summary_calls(input, graph, output_bytes, tail.next_pos, index + 1, count),
                         false -> tail
                     }
                 }
@@ -809,7 +858,7 @@ machine write_blocks(
                     let next: |codec_bytes|::WriteResult = match {
                         section == |canon|::BLOCK_SECTION_BODY && missing_route && (guard.value == 0 || bext_index < input.block_ext_count || |canon|::floating_parameters(input, row.first_param, row.param_count) || |machine_graph|::block_requirements(input, first, count, 0, false).extended) ->
                             fail,
-                        section == |canon|::BLOCK_SECTION_SUMMARY -> write_summary_calls(input, graph, output_bytes, offset, first, count, 0),
+                        section == |canon|::BLOCK_SECTION_SUMMARY -> collect_calls(input, graph, offset, first, count, 0),
                         section == |canon|::BLOCK_SECTION_BEHAVIOR -> {
                             let after_calls: |codec_bytes|::WriteResult = write_behavior_rows(input, graph, output_bytes, offset, row.id, first, count, 0);
                             let after_term: |codec_bytes|::WriteResult = match !after_calls.ok {

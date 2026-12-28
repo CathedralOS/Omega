@@ -1,0 +1,840 @@
+// A return may originate outside the caller's arguments even when it
+// contains references. Resolve the SSA graph while this body is live.
+// Only direct callees whose return values need the same proof survive.
+use lowered_program_ir.omg as lowered_program;
+use lowered_types.omg;
+use reference_storage.omg as value_storage;
+use value_sources.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public machine summarize(
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot: u64,
+    first: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let limit: u64 = program.borrow_effects.length;
+    let outcome: bool8 = match slot >= program.machines.length || first > limit {
+        true -> false,
+        false -> {
+            let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
+            mutable dependencies: [u32; 64];
+            dependencies[0] = owner.spec_id;
+            let count: u64 = check_machine_returns(program, @program.types, owner.block_start as u64, 0, owner.block_count as u64, @mutable dependencies, 1);
+            // A zero result means the proof failed. Never keep dependencies
+            // accumulated before an unproved return or an exhausted worklist.
+            let forwarded: u64 = count -| 1;
+            match forwarded < 64 && retain(program, @dependencies, 0, forwarded) {
+                false -> false,
+                true -> {
+                    let entries: @mutable [|lowered_program|::MachineContractRow] = |lowered_program|::machine_meta_mut_slice(program);
+                    match slot < entries.length {
+                        false -> false,
+                        true -> {
+                            entries[slot].borrows = |lowered_program|::BorrowEffects {
+                                first: first,
+                                limit: limit,
+                                complete: true,
+                                returns_checked: count != 0,
+                                return_count: forwarded as u32
+                            };
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine retain(
+        program: @mutable |lowered_program|::LoweredProgram,
+        dependencies: @[u32; 64],
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count && count < 64
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false -> {
+                let spec_id: u32 = dependencies[offset + 1];
+                match spec_id != 0 && |dynamic_buffer|::push_in_place::<|lowered_program|::BorrowEffect>(
+                        @mutable program.borrow_effects,
+                        |lowered_program|::BorrowEffect::ReturnCall { spec_id: spec_id }
+                    ) {
+                    false -> false,
+                    true -> retain(program, dependencies, offset + 1, count)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// The same body projection serves complete, hand-built checker fixtures.
+// A streamed program can only read the proof and IDs frozen before emission.
+public machine extend(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    slot: u64,
+    queue: @mutable [u32; 64],
+    count: u64
+) -> u64
+    requires count <= 64
+    ensures result <= 64
+{
+    let outcome: u64 = match {
+        slot >= program.machines.length || slot >= program.machine_count as u64 -> 0,
+        program.wave_end == 0 -> {
+            let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
+            check_machine_returns(program, facts, owner.block_start as u64, 0, owner.block_count as u64, queue, count)
+        },
+        slot >= program.machine_meta.length -> 0,
+        _ -> {
+            let span: |lowered_program|::BorrowEffects = |lowered_program|::machine_meta_at(program, slot).borrows;
+            let rows: @[|lowered_program|::BorrowEffect] = |dynamic_buffer|::as_slice::<|lowered_program|::BorrowEffect>(@program.borrow_effects);
+            let length: u64 = span.return_count as u64;
+            match !span.complete || !span.returns_checked || span.first > span.limit || span.limit > rows.length || length > rows.length - span.limit {
+                true -> 0,
+                false -> extend_from(rows, span.limit, length, queue, count)
+            }
+        }
+    };
+    outcome
+
+    machine extend_from(
+        rows: @[|lowered_program|::BorrowEffect],
+        cursor: u64,
+        remaining: u64,
+        queue: @mutable [u32; 64],
+        count: u64
+    ) -> u64
+        requires count <= 64
+        ensures result <= 64
+        terminates by remaining
+    {
+        let outcome: u64 = match {
+            remaining == 0 -> count,
+            cursor >= rows.length -> 0,
+            _ ->
+                match rows[cursor] {
+                    |lowered_program|::BorrowEffect::ReturnCall { spec_id } ->
+                        match {
+                            spec_id == 0 -> 0,
+                            in_u32_list(queue, count, 0, spec_id) -> extend_from(rows, cursor + 1, remaining - 1, queue, count),
+                            count >= 64 -> 0,
+                            _ -> {
+                                queue[count] = spec_id;
+                                extend_from(rows, cursor + 1, remaining - 1, queue, count + 1)
+                            }
+                        },
+                    _ -> 0
+                }
+        };
+        outcome
+    }
+}
+
+machine in_u32_list(
+    items: @[u32; 64],
+    count: u64,
+    index: u64,
+    target: u32
+) -> bool8
+    requires index <= count && count <= 64u64
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
+        true -> false,
+        false ->
+            match items[index] == target {
+                true -> true,
+                false -> in_u32_list(items, count, index + 1u64, target)
+            }
+    };
+    outcome
+}
+
+machine push_ssa_unique(
+    ssa_work: @mutable [u32; 64],
+    ssa_seen: @mutable [u32; 64],
+    work_count: u64,
+    seen_count: u64,
+    value_id: u32
+) -> u64
+    requires work_count <= 64u64 && seen_count <= 64u64
+{
+    // Packs `(ok: 1 | work_count << 1 | seen_count << 8)` or `0` on overflow.
+    let outcome: u64 = match value_id == 0u32 {
+        true -> 0u64,
+        false ->
+            match in_u32_list(ssa_seen, seen_count, 0u64, value_id) {
+                true -> 1u64 | (work_count << 1u64) | (seen_count << 8u64),
+                false ->
+                    match work_count < 64u64 && seen_count < 64u64 {
+                        false -> 0u64,
+                        true -> {
+                            ssa_work[work_count] = value_id;
+                            ssa_seen[seen_count] = value_id;
+                            1u64 | ((work_count + 1u64) << 1u64) | ((seen_count + 1u64) << 8u64)
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine push_args(
+    program: @|lowered_program|::LoweredProgram,
+    argument_start: u64,
+    offset: u64,
+    argument_count: u64,
+    ssa_work: @mutable [u32; 64],
+    ssa_seen: @mutable [u32; 64],
+    work_count: u64,
+    seen_count: u64
+) -> u64
+    requires offset <= argument_count && work_count <= 64u64 && seen_count <= 64u64
+    terminates by argument_count - offset
+{
+    let outcome: u64 = match offset == argument_count {
+        true -> 1u64 | (work_count << 1u64) | (seen_count << 8u64),
+        false -> {
+            let position: u64 = argument_start +| offset;
+            match position >= (program.arg_count as u64) || position >= program.args.length {
+                true -> 0u64,
+                false -> {
+                    let packed: u64 = push_ssa_unique(ssa_work, ssa_seen, work_count, seen_count, |lowered_program|::args_at(program, position));
+                    let next_pending: u64 = (packed >> 1u64) & 127u64;
+                    let next_seen: u64 = (packed >> 8u64) & 127u64;
+                    match (packed & 1u64) == 1u64 && next_pending <= 64u64 && next_seen <= 64u64 {
+                        false -> 0u64,
+                        true -> push_args(program, argument_start, offset + 1u64, argument_count, ssa_work, ssa_seen, next_pending, next_seen)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine push_local_stores_in_block(
+    program: @|lowered_program|::LoweredProgram,
+    local_id: u32,
+    cursor: u64,
+    end: u64,
+    ssa_work: @mutable [u32; 64],
+    ssa_seen: @mutable [u32; 64],
+    work_count: u64,
+    seen_count: u64,
+    found_any: bool8
+) -> u64
+    requires cursor <= end && end <= program.insts.length && work_count <= 64u64 && seen_count <= 64u64
+    terminates by end - cursor
+{
+    // Bit 0: ok, bit 1..7: work_count, bit 8..14: seen_count, bit 15: found_any
+    let outcome: u64 = match cursor == end {
+        true ->
+            1u64 | (work_count << 1u64) | (seen_count << 8u64) | (
+                match found_any {
+                    true -> 32768u64,
+                    false -> 0u64
+                }
+            ),
+        false -> {
+            let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+            match inst.op == |lowered_program|::OP_STORE_LOCAL && inst.arg_a == local_id {
+                false -> push_local_stores_in_block(program, local_id, cursor + 1u64, end, ssa_work, ssa_seen, work_count, seen_count, found_any),
+                true -> {
+                    let packed: u64 = push_ssa_unique(ssa_work, ssa_seen, work_count, seen_count, inst.arg_b);
+                    let next_pending: u64 = (packed >> 1u64) & 127u64;
+                    let next_seen: u64 = (packed >> 8u64) & 127u64;
+                    match (packed & 1u64) == 1u64 && next_pending <= 64u64 && next_seen <= 64u64 {
+                        false -> 0u64,
+                        true -> push_local_stores_in_block(program, local_id, cursor + 1u64, end, ssa_work, ssa_seen, next_pending, next_seen, true)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine push_local_stores(
+    program: @|lowered_program|::LoweredProgram,
+    block_start: u64,
+    block_offset: u64,
+    block_count: u64,
+    local_id: u32,
+    ssa_work: @mutable [u32; 64],
+    ssa_seen: @mutable [u32; 64],
+    work_count: u64,
+    seen_count: u64,
+    found_any: bool8
+) -> u64
+    requires block_offset <= block_count && work_count <= 64u64 && seen_count <= 64u64
+    terminates by block_count - block_offset
+{
+    let outcome: u64 = match block_offset == block_count {
+        true ->
+            match found_any {
+                true -> 1u64 | (work_count << 1u64) | (seen_count << 8u64),
+                false -> 0u64
+            },
+        false -> {
+            let block_slot: u64 = block_start +| block_offset;
+            match block_slot >= program.blocks.length || block_slot >= program.block_count as u64 {
+                true -> 0u64,
+                false -> {
+                    let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
+                    let first_instruction: u64 = block.inst_start as u64;
+                    let instruction_limit: u64 = first_instruction +| (block.inst_count as u64);
+                    match first_instruction > instruction_limit || instruction_limit > program.insts.length || instruction_limit > program.inst_count as u64 {
+                        true -> 0u64,
+                        false -> {
+                            let packed: u64 = push_local_stores_in_block(
+                                program,
+                                local_id,
+                                first_instruction,
+                                instruction_limit,
+                                ssa_work,
+                                ssa_seen,
+                                work_count,
+                                seen_count,
+                                found_any
+                            );
+                            let next_pending: u64 = (packed >> 1u64) & 127u64;
+                            let next_seen: u64 = (packed >> 8u64) & 127u64;
+                            let next_found: bool8 = (packed & 32768u64) != 0u64;
+                            match (packed & 1u64) == 1u64 && next_pending <= 64u64 && next_seen <= 64u64 {
+                                false -> 0u64,
+                                true ->
+                                    push_local_stores(
+                                        program,
+                                        block_start,
+                                        block_offset + 1u64,
+                                        block_count,
+                                        local_id,
+                                        ssa_work,
+                                        ssa_seen,
+                                        next_pending,
+                                        next_seen,
+                                        next_found
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine find_inst_block(
+    program: @|lowered_program|::LoweredProgram,
+    block_start: u64,
+    block_offset: u64,
+    block_count: u64,
+    inst_slot: u64
+) -> u64
+    requires block_offset <= block_count
+    terminates by block_count - block_offset
+{
+    let outcome: u64 = match block_offset == block_count {
+        true -> 18446744073709551615u64,
+        false -> {
+            let block_slot: u64 = block_start +| block_offset;
+            match block_slot >= program.blocks.length || block_slot >= program.block_count as u64 {
+                true -> 18446744073709551615u64,
+                false -> {
+                    let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
+                    let first_instruction: u64 = block.inst_start as u64;
+                    let instruction_limit: u64 = first_instruction +| (block.inst_count as u64);
+                    match inst_slot >= first_instruction && inst_slot < instruction_limit {
+                        true -> block_slot,
+                        false -> find_inst_block(program, block_start, block_offset + 1u64, block_count, inst_slot)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine push_phi_incoming(
+    program: @|lowered_program|::LoweredProgram,
+    block_start: u64,
+    block_offset: u64,
+    block_count: u64,
+    target_block_slot: u64,
+    ssa_work: @mutable [u32; 64],
+    ssa_seen: @mutable [u32; 64],
+    work_count: u64,
+    seen_count: u64,
+    found_any: bool8
+) -> u64
+    requires block_offset <= block_count && work_count <= 64u64 && seen_count <= 64u64
+    terminates by block_count - block_offset
+{
+    let outcome: u64 = match block_offset == block_count {
+        true ->
+            match found_any {
+                true -> 1u64 | (work_count << 1u64) | (seen_count << 8u64),
+                false -> 0u64
+            },
+        false -> {
+            let block_slot: u64 = block_start +| block_offset;
+            match block_slot >= program.blocks.length || block_slot >= program.block_count as u64 {
+                true -> 0u64,
+                false -> {
+                    let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
+                    let matches_target: bool8 = block.terminator_kind == |lowered_program|::TERM_JUMP && (block.term_target_true as u64) == target_block_slot +| 1u64;
+                    match matches_target {
+                        false ->
+                            push_phi_incoming(
+                                program,
+                                block_start,
+                                block_offset + 1u64,
+                                block_count,
+                                target_block_slot,
+                                ssa_work,
+                                ssa_seen,
+                                work_count,
+                                seen_count,
+                                found_any
+                            ),
+                        true -> {
+                            let packed: u64 = push_ssa_unique(ssa_work, ssa_seen, work_count, seen_count, block.term_val_a);
+                            let next_pending: u64 = (packed >> 1u64) & 127u64;
+                            let next_seen: u64 = (packed >> 8u64) & 127u64;
+                            match (packed & 1u64) == 1u64 && next_pending <= 64u64 && next_seen <= 64u64 {
+                                false -> 0u64,
+                                true ->
+                                    push_phi_incoming(
+                                        program,
+                                        block_start,
+                                        block_offset + 1u64,
+                                        block_count,
+                                        target_block_slot,
+                                        ssa_work,
+                                        ssa_seen,
+                                        next_pending,
+                                        next_seen,
+                                        true
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine drain_ssa(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    block_start: u64,
+    block_count: u64,
+    ssa_work: @mutable [u32; 64],
+    ssa_seen: @mutable [u32; 64],
+    work_count: u64,
+    seen_count: u64,
+    dependencies: @mutable [u32; 64],
+    dependency_count: u64,
+    fuel: u64
+) -> u64
+    requires work_count <= 64u64 && seen_count <= 64u64 && dependency_count <= 64u64
+    ensures result <= 64u64
+    terminates by fuel
+{
+    // Returns `dependency_count` (>0) on success, `0u64` on failure/unsafe.
+    let outcome: u64 = match {
+        work_count == 0u64 -> dependency_count,
+        fuel == 0u64 -> 0u64,
+        _ -> {
+            let top: u64 = work_count - 1u64;
+            let value_id: u32 = ssa_work[top];
+            let value_slot: u64 = (value_id as u64) -| 1u64;
+            match value_id == 0u32 || value_slot >= program.insts.length || value_slot >= program.inst_count as u64 {
+                true -> 0u64,
+                false -> {
+                    let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_slot);
+                    match {
+                        |value_storage|::reference_free(program, facts, row.type_id as u32) ->
+                            drain_ssa(
+                                program,
+                                facts,
+                                block_start,
+                                block_count,
+                                ssa_work,
+                                ssa_seen,
+                                top,
+                                seen_count,
+                                dependencies,
+                                dependency_count,
+                                fuel - 1u64
+                            ),
+                        row.op == |lowered_program|::OP_CONST_BYTES || row.op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL || row.op == |lowered_program|::OP_MACHINE_VALUE ->
+                            drain_ssa(
+                                program,
+                                facts,
+                                block_start,
+                                block_count,
+                                ssa_work,
+                                ssa_seen,
+                                top,
+                                seen_count,
+                                dependencies,
+                                dependency_count,
+                                fuel - 1u64
+                            ),
+                        row.op == |lowered_program|::OP_STRUCT_INIT || row.op == |lowered_program|::OP_CASE_INIT || row.op == |lowered_program|::OP_ARRAY_INIT -> {
+                            let packed: u64 = push_args(program, row.arg_a as u64, 0u64, row.arg_b as u64, ssa_work, ssa_seen, top, seen_count);
+                            let next_pending: u64 = (packed >> 1u64) & 127u64;
+                            let next_seen: u64 = (packed >> 8u64) & 127u64;
+                            match (packed & 1u64) == 1u64 && next_pending <= 64u64 && next_seen <= 64u64 {
+                                false -> 0u64,
+                                true ->
+                                    drain_ssa(
+                                        program,
+                                        facts,
+                                        block_start,
+                                        block_count,
+                                        ssa_work,
+                                        ssa_seen,
+                                        next_pending,
+                                        next_seen,
+                                        dependencies,
+                                        dependency_count,
+                                        fuel - 1u64
+                                    )
+                            }
+                        },
+                        row.op == |lowered_program|::OP_BORROW -> {
+                            let base_slot: u64 = (row.arg_a as u64) -| 1u64;
+                            match row.arg_a != 0u32 && base_slot < program.insts.length && base_slot < program.inst_count as u64 && |lowered_program|::insts_at(
+                                    program,
+                                    base_slot
+                                ).op == |lowered_program|::OP_CONST_BYTES {
+                                true ->
+                                    drain_ssa(
+                                        program,
+                                        facts,
+                                        block_start,
+                                        block_count,
+                                        ssa_work,
+                                        ssa_seen,
+                                        top,
+                                        seen_count,
+                                        dependencies,
+                                        dependency_count,
+                                        fuel - 1u64
+                                    ),
+                                false -> 0u64
+                            }
+                        },
+                        row.op == |lowered_program|::OP_COLLECTION_WINDOW -> {
+                            let window_slot: u64 = (row.arg_a as u64) -| 1u64;
+                            match row.arg_a == 0u32 || window_slot >= program.insts.length || window_slot >= program.inst_count as u64 || |value_storage|::reference_free(
+                                    program,
+                                    facts,
+                                    |lowered_program|::insts_at(program, window_slot).type_id as u32
+                                ) {
+                                true -> 0u64,
+                                false -> {
+                                    let packed: u64 = push_ssa_unique(ssa_work, ssa_seen, top, seen_count, row.arg_a);
+                                    let next_pending: u64 = (packed >> 1u64) & 127u64;
+                                    let next_seen: u64 = (packed >> 8u64) & 127u64;
+                                    match (packed & 1u64) == 1u64 && next_pending <= 64u64 && next_seen <= 64u64 {
+                                        false -> 0u64,
+                                        true ->
+                                            drain_ssa(
+                                                program,
+                                                facts,
+                                                block_start,
+                                                block_count,
+                                                ssa_work,
+                                                ssa_seen,
+                                                next_pending,
+                                                next_seen,
+                                                dependencies,
+                                                dependency_count,
+                                                fuel - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        row.op == |lowered_program|::OP_CAST || row.op == |lowered_program|::OP_FIELD_READ || row.op == |lowered_program|::OP_INDEX_READ || row.op == |lowered_program|::OP_UPGRADE_MUTABILITY -> {
+                            let packed: u64 = push_ssa_unique(ssa_work, ssa_seen, top, seen_count, row.arg_a);
+                            let next_pending: u64 = (packed >> 1u64) & 127u64;
+                            let next_seen: u64 = (packed >> 8u64) & 127u64;
+                            match (packed & 1u64) == 1u64 && next_pending <= 64u64 && next_seen <= 64u64 {
+                                false -> 0u64,
+                                true ->
+                                    drain_ssa(
+                                        program,
+                                        facts,
+                                        block_start,
+                                        block_count,
+                                        ssa_work,
+                                        ssa_seen,
+                                        next_pending,
+                                        next_seen,
+                                        dependencies,
+                                        dependency_count,
+                                        fuel - 1u64
+                                    )
+                            }
+                        },
+                        row.op == |lowered_program|::OP_LOAD_LOCAL -> {
+                            let local_slot: u64 = (row.arg_a as u64) -| 1u64;
+                            match row.arg_a == 0u32 || local_slot >= program.locals.length || local_slot >= program.local_count as u64 || |lowered_program|::locals_at(
+                                    program,
+                                    local_slot
+                                ).is_param || |lowered_program|::locals_at(program, local_slot).is_mutable {
+                                true -> 0u64,
+                                false -> {
+                                    let packed: u64 = push_local_stores(
+                                        program,
+                                        block_start,
+                                        0u64,
+                                        block_count,
+                                        row.arg_a,
+                                        ssa_work,
+                                        ssa_seen,
+                                        top,
+                                        seen_count,
+                                        false
+                                    );
+                                    let next_pending: u64 = (packed >> 1u64) & 127u64;
+                                    let next_seen: u64 = (packed >> 8u64) & 127u64;
+                                    match (packed & 1u64) == 1u64 && next_pending <= 64u64 && next_seen <= 64u64 {
+                                        false -> 0u64,
+                                        true ->
+                                            drain_ssa(
+                                                program,
+                                                facts,
+                                                block_start,
+                                                block_count,
+                                                ssa_work,
+                                                ssa_seen,
+                                                next_pending,
+                                                next_seen,
+                                                dependencies,
+                                                dependency_count,
+                                                fuel - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        row.op == |lowered_program|::OP_BLOCK_PARAM -> {
+                            let source_block: u64 = find_inst_block(program, block_start, 0u64, block_count, value_slot);
+                            match source_block >= program.blocks.length {
+                                true -> 0u64,
+                                false -> {
+                                    let packed: u64 = push_phi_incoming(
+                                        program,
+                                        block_start,
+                                        0u64,
+                                        block_count,
+                                        source_block,
+                                        ssa_work,
+                                        ssa_seen,
+                                        top,
+                                        seen_count,
+                                        false
+                                    );
+                                    let next_pending: u64 = (packed >> 1u64) & 127u64;
+                                    let next_seen: u64 = (packed >> 8u64) & 127u64;
+                                    match (packed & 1u64) == 1u64 && next_pending <= 64u64 && next_seen <= 64u64 {
+                                        false -> 0u64,
+                                        true ->
+                                            drain_ssa(
+                                                program,
+                                                facts,
+                                                block_start,
+                                                block_count,
+                                                ssa_work,
+                                                ssa_seen,
+                                                next_pending,
+                                                next_seen,
+                                                dependencies,
+                                                dependency_count,
+                                                fuel - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        row.op == |lowered_program|::OP_CALL -> {
+                            match all_call_args_param_free(program, facts, row.arg_b as u64, 0u64, row.imm_u64) {
+                                true ->
+                                    drain_ssa(
+                                        program,
+                                        facts,
+                                        block_start,
+                                        block_count,
+                                        ssa_work,
+                                        ssa_seen,
+                                        top,
+                                        seen_count,
+                                        dependencies,
+                                        dependency_count,
+                                        fuel - 1u64
+                                    ),
+                                false -> {
+                                    let target_spec: u32 = row.arg_a;
+                                    match target_spec == 0 {
+                                        true -> 0u64,
+                                        false ->
+                                            match in_u32_list(dependencies, dependency_count, 0u64, target_spec) {
+                                                true ->
+                                                    drain_ssa(
+                                                        program,
+                                                        facts,
+                                                        block_start,
+                                                        block_count,
+                                                        ssa_work,
+                                                        ssa_seen,
+                                                        top,
+                                                        seen_count,
+                                                        dependencies,
+                                                        dependency_count,
+                                                        fuel - 1u64
+                                                    ),
+                                                false ->
+                                                    match dependency_count < 64u64 {
+                                                        false -> 0u64,
+                                                        true -> {
+                                                            dependencies[dependency_count] = target_spec;
+                                                            drain_ssa(
+                                                                program,
+                                                                facts,
+                                                                block_start,
+                                                                block_count,
+                                                                ssa_work,
+                                                                ssa_seen,
+                                                                top,
+                                                                seen_count,
+                                                                dependencies,
+                                                                dependency_count + 1u64,
+                                                                fuel - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> 0u64
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine all_call_args_param_free(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    argument_start: u64,
+    offset: u64,
+    argument_count: u64
+) -> bool8
+    requires offset <= argument_count
+    terminates by argument_count - offset
+{
+    let outcome: bool8 = match offset == argument_count {
+        true -> true,
+        false -> {
+            let position: u64 = argument_start +| offset;
+            match position >= (program.arg_count as u64) || position >= program.args.length {
+                true -> false,
+                false -> {
+                    let raw: u32 = |lowered_program|::args_at(program, position);
+                    let peeled: u32 = |value_sources|::unique_immutable_init(program, raw);
+                    let peeled_slot: u64 = (peeled as u64) -| 1u64;
+                    let independent: bool8 = peeled != 0u32 && peeled_slot < program.insts.length && peeled_slot < program.inst_count as u64 && (|value_storage|::reference_free(
+                        program,
+                        facts,
+                        |lowered_program|::insts_at(program, peeled_slot).type_id as u32
+                    ) || |lowered_program|::insts_at(program, peeled_slot).op == |lowered_program|::OP_CONST_BYTES || |lowered_program|::insts_at(
+                        program,
+                        peeled_slot
+                    ).op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL || |lowered_program|::insts_at(program, peeled_slot).op == |lowered_program|::OP_MACHINE_VALUE);
+                    match independent {
+                        false -> false,
+                        true -> all_call_args_param_free(program, facts, argument_start, offset + 1u64, argument_count)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_machine_returns(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    block_start: u64,
+    block_offset: u64,
+    block_count: u64,
+    dependencies: @mutable [u32; 64],
+    dependency_count: u64
+) -> u64
+    requires block_offset <= block_count && dependency_count <= 64u64
+    ensures result <= 64u64
+    terminates by block_count - block_offset
+{
+    let outcome: u64 = match block_offset == block_count {
+        true -> dependency_count,
+        false -> {
+            let block_slot: u64 = block_start +| block_offset;
+            match block_slot >= program.blocks.length || block_slot >= program.block_count as u64 {
+                true -> 0u64,
+                false -> {
+                    let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
+                    match block.terminator_kind == |lowered_program|::TERM_RETURN && block.term_val_a != 0u32 {
+                        false -> check_machine_returns(program, facts, block_start, block_offset + 1u64, block_count, dependencies, dependency_count),
+                        true -> {
+                            mutable ssa_work: [u32; 64];
+                            mutable ssa_seen: [u32; 64];
+                            ssa_work[0] = block.term_val_a;
+                            ssa_seen[0] = block.term_val_a;
+                            let next_tail: u64 = drain_ssa(
+                                program,
+                                facts,
+                                block_start,
+                                block_count,
+                                @mutable ssa_work,
+                                @mutable ssa_seen,
+                                1u64,
+                                1u64,
+                                dependencies,
+                                dependency_count,
+                                128u64
+                            );
+                            match next_tail == 0u64 {
+                                true -> 0u64,
+                                false -> check_machine_returns(program, facts, block_start, block_offset + 1u64, block_count, dependencies, next_tail)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

@@ -1,3 +1,5 @@
+use {checked_program}/checked_program_verdict.omg as checked_wave;
+use {wire}/record_views.omg as views_for_wave;
 use production/stored_views.omg as views;
 use production/values/index_evidence.omg;
 use {psi_artifact_codec}/integer_evidence.omg;
@@ -2181,4 +2183,198 @@ public machine test_index_obligations_belong_to_accesses()
     require_ok(input.evidence_seals[1].machine_id == 1 && input.evidence_seals[1].obligation_id == 6);
     // A handle from the previous machine cannot seed another site's proof.
     require_ok(!|index_evidence|::append(@mutable input, |codec|::PublishedPathSeg { checked_index: key, tag: |decl_tags|::SEG_RUNTIME_INDEX, u64_a: 3,.. }));
+}
+
+// Machine 1 calls machine 2 before its body exists. Retire the first
+// wave's operand and verdict rows before supplying the callee.
+public machine test_checked_waves_match_single_publication()
+    satisfies CheckedProgramToPsiTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered|::lowered_program_create() {
+        |lowered|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered|::LoweredProgramCreateOutcome::Ok { program as owned } -> {
+            mutable program: |lowered|::LoweredProgram = move owned;
+            |lowered|::init_lowered_program(@mutable program);
+            match |checked_wave|::verdict_create() {
+                |checked_wave|::VerdictCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |checked_wave|::VerdictCreateOutcome::Ok { verdict as verdict_owned } -> {
+                    mutable verdict: |checked_wave|::CheckedProgramVerdict = move verdict_owned;
+                    match |requests|::companion_name_pools_create() {
+                        |requests|::CompanionNamePoolsOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |requests|::CompanionNamePoolsOutcome::Ok { pools as names_owned } -> {
+                            mutable names: |requests|::CompanionNamePools = move names_owned;
+                            compare_checked_waves(@mutable program, @mutable verdict, @mutable names);
+                            |requests|::companion_name_pools_release(move names);
+                        }
+                    };
+                    |checked_wave|::verdict_release(move verdict);
+                }
+            };
+            |lowered|::lowered_program_release(move program);
+        }
+    };
+}
+
+machine compare_checked_waves(
+    program: @mutable |lowered|::LoweredProgram,
+    verdict: @mutable |checked_wave|::CheckedProgramVerdict,
+    names: @mutable |requests|::CompanionNamePools
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    program.types.publication.symbol_count = 3;
+    program.types.symbol_count = 3;
+    require_ok(|declarations|::ensure_publication_symbol_capacity(@mutable program.types.publication, 3));
+    require_ok(|facts|::ensure_sym_types_capacity(@mutable program.types, 3));
+    require_ok(|facts|::ensure_type_pool_capacity(@mutable program.types.pool, 17));
+    program.types.pool.count = 17;
+    s07_set_pool_kind(@mutable program.types.pool, 0, |facts|::TY_KIND_UNIT);
+    define_provider_symbol(@mutable program.types.publication, 2, |declarations|::KIND_MACHINE, "caller", 1);
+    define_provider_symbol(@mutable program.types.publication, 3, |declarations|::KIND_MACHINE, "callee", 1);
+    require_ok(|lowered|::append_machine(
+        program,
+        |lowered|::LoweredMachine {
+            sym_id: 2,
+            spec_id: 17,
+            return_type: |facts|::TYPE_UNIT,
+            block_start: 0,
+            entry_block: 1,
+            block_count: 1,
+            ..
+        }
+    ) == 1);
+    require_ok(|lowered|::append_machine(
+        program,
+        |lowered|::LoweredMachine {
+            sym_id: 3,
+            spec_id: 29,
+            return_type: |facts|::TYPE_UNIT,
+            block_start: 1,
+            entry_block: 2,
+            block_count: 1,
+            ..
+        }
+    ) == 2);
+    require_ok(|lowered|::append_block(program) == 1);
+    require_ok(|lowered|::append_inst(program, 1, |lowered|::OP_CALL, |facts|::TYPE_UNIT, 29, 0, 0) == 1);
+    |lowered|::set_block_terminator(program, 1, |lowered|::TERM_RETURN, 0, 0, 0, 0);
+    require_ok(|lowered|::append_block(program) == 2);
+    |lowered|::set_block_terminator(program, 2, |lowered|::TERM_RETURN, 0, 0, 0, 0);
+    program.total_instructions = 1;
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable reference: [u8; 65536];
+    mutable actual: [u8; 65536];
+    let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+    |checked_wave|::init_checked_verdict_for_values(verdict, 1);
+    verdict.checked_machine_count = 2;
+    verdict.admitted = true;
+    let initial: |publisher|::WaveStream = test_wave_stream(program, @custody, @mutable workspace);
+    mutable assembled: |publisher|::WaveStream = move initial;
+    require_ok(|publisher|::append_wave(program, verdict, @custody, @mutable workspace, @mutable assembled, names) == |publisher|::CANONICAL_PUB_OK);
+    require_ok(|publisher|::finish_waves(program, verdict, @custody, @mutable workspace, move assembled).ok);
+    require_ok(workspace.input.op_count == 1 && workspace.input.ops[0].callee == 2);
+    let expected: |codec|::CanonicalPublishResult = |codec|::publish_canonical_psiart_v4(@workspace.input, @mutable workspace.scratch, @mutable reference[..]);
+    require_ok(expected.ok && expected.written > 0);
+    |checked_wave|::init_checked_verdict_for_values(verdict, 1);
+    verdict.checked_machine_count = 1;
+    program.wave_end = 1;
+    mutable split: |publisher|::WaveStream = match |publisher|::begin_waves(
+            program,
+            @custody,
+            0,
+            |facts|::TYPE_NONE,
+            |publisher|::CallablePurpose::Product,
+            @mutable workspace
+        ) {
+        |publisher|::WaveStart::Refused { status as _ } -> {
+            crash Trap;
+        },
+        |publisher|::WaveStart::Ready { stream } -> move stream
+    };
+    require_ok(|publisher|::append_wave(program, verdict, @custody, @mutable workspace, @mutable split, names) == |publisher|::CANONICAL_PUB_OK);
+    require_ok(workspace.input.retired_machines == 1 && workspace.input.blocks.count == 0 && workspace.input.op_count == 0);
+    |lowered|::clear_wave(program);
+    |lowered|::begin_block_insts(program, 2);
+    program.wave_start = 1;
+    program.wave_end = 2;
+    |checked_wave|::advance_value_wave(verdict, 1, 0);
+    verdict.checked_machine_count = 2;
+    require_ok(|publisher|::append_wave(program, verdict, @custody, @mutable workspace, @mutable split, names) == |publisher|::CANONICAL_PUB_OK);
+    require_ok(workspace.input.retired_machines == 2 && workspace.input.blocks.count == 0 && workspace.input.op_count == 0);
+    verdict.admitted = true;
+    require_ok(|publisher|::finish_waves(program, verdict, @custody, @mutable workspace, move split).ok);
+    require_ok(workspace.product_ready);
+    let published: |codec|::CanonicalPublishResult = seal_retained_product(program, @workspace, @mutable actual[..]);
+    require_ok(published.ok && published.written == expected.written);
+    match expected.written <= reference.length {
+        true ->
+            require_ok(|views_for_wave|::view_bytes_equal(
+                @actual[..],
+                |views_for_wave|::FieldSpan { offset: 0, length: published.written },
+                @reference[..expected.written]
+            )),
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine seal_retained_product(
+    program: @|lowered|::LoweredProgram,
+    product: @|publisher|::CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> |codec|::CanonicalPublishResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable target: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+    let purpose: |publisher|::CallablePurpose = |publisher|::CallablePurpose::Application;
+    let owner: u8 = custody.package_key[0];
+    custody.package_key[0] = owner +| 1;
+    require_ok(!|publisher|::bind_product(program, @custody, 1, purpose, product, @mutable target).ok);
+    custody.package_key[0] = owner;
+    custody.requested_target_id = 2;
+    custody.selection_target_id = 2;
+    let second: |publisher|::CanonicalPsiPublishResult = |publisher|::bind_product(program, @custody, 2, purpose, product, @mutable target);
+    require_ok(second.ok && second.entry_machine_id == 2 && target.application_target == 2);
+    require_ok(|codec|::publish_canonical_psiart_v4(@target.input, @mutable target.scratch, output).ok);
+    custody.requested_target_id = 1;
+    custody.selection_target_id = 1;
+    let first: |publisher|::CanonicalPsiPublishResult = |publisher|::bind_product(program, @custody, 1, purpose, product, @mutable target);
+    require_ok(first.ok && first.entry_machine_id == 1 && target.application_target == 1 && product.input.retired_machines == 2);
+    |codec|::publish_canonical_psiart_v4(@target.input, @mutable target.scratch, output)
+}
+
+machine test_wave_stream(
+    program: @|lowered|::LoweredProgram,
+    custody: @|publisher|::CanonicalPublicationCustody,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |publisher|::WaveStream
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |publisher|::WaveStream = match |publisher|::begin_waves(
+            program,
+            custody,
+            1,
+            |facts|::TYPE_NONE,
+            |publisher|::CallablePurpose::Module,
+            workspace
+        ) {
+        |publisher|::WaveStart::Refused { status as _ } -> {
+            crash Trap;
+        },
+        |publisher|::WaveStart::Ready { stream } -> move stream
+    };
+    outcome
 }

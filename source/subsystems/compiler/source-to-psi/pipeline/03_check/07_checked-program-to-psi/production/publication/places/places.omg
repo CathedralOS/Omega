@@ -895,7 +895,7 @@ machine emit_place(
         instruction.op == |lowered_ir|::OP_INDEX_WRITE && left != 0 && left <= slot && |collection_views|::declared_element(@typed.pool, |lowered_ir|::insts_at(program, left - 1).type_id as u32, |arenas_mod|::value_places_at(arenas, left - 1), @arenas.storage_types, @workspace.input) != 0 ->
             |view_writes|::emit_record_view_write(typed, verdict, program, slot, state, workspace, arenas),
         instruction.op == |lowered_ir|::OP_INDEX_WRITE -> |indexed_access|::emit_array_access(typed, verdict, program, slot, state, workspace, arenas),
-        left == 0 || left > program.locals.length || left > arenas.local_places.length || left >(program.local_count as u64) || left - 1 < local_start || left - 1 - local_start >= local_count ->
+        left == 0 || left > program.locals.length || !|arenas_mod|::contains_local(arenas, left - 1) || left >(program.local_count as u64) || left - 1 < local_start || left - 1 - local_start >= local_count ->
             invalid,
         _ -> {
             let local: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, left - 1);

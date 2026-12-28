@@ -89,7 +89,6 @@ machine write_summaries(
     let outcome: |codec_bytes|::WriteResult = match machine_index == input.machine_count {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
-            let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
             match machine_index == 0 {
                 true -> {
                     scratch.calls.progress.matched = 0;
@@ -106,14 +105,15 @@ machine write_summaries(
                 false -> {
                     // Fill the count from the emitted calls, in the same pass
                     // that counts direct sites for the other two sections.
-                    let rows: |codec_bytes|::WriteResult = |block_encoding|::write_blocks(
+                    let first: u64 = scratch.calls.starts[machine_index];
+                    let limit: u64 = scratch.calls.starts[machine_index + 1];
+                    let rows: |codec_bytes|::WriteResult = |block_encoding|::write_summary_calls(
                         input,
                         @mutable scratch.calls,
                         output_bytes,
                         owner.next_pos +| 4,
-                        spec,
-                        |canon|::BLOCK_SECTION_SUMMARY,
-                        0
+                        first,
+                        limit
                     );
                     let count: u64 = scratch.calls.summary_count;
                     let tail: |codec_bytes|::WriteResult = match rows.ok && scratch.calls.progress.next_site == scratch.calls.progress.end_site
@@ -121,10 +121,10 @@ machine write_summaries(
                         true -> |codec_bytes|::write_u32(output_bytes, rows.next_pos, 0),
                         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                     };
-                    scratch.direct_call_count[machine_index] = scratch.calls.direct_count;
-                    match tail.ok {
-                        true -> write_summaries(input, scratch, semantic_out, tail.next_pos, machine_index + 1),
-                        false -> tail
+                    match {
+                        !tail.ok -> tail,
+                        scratch.direct_call_count[machine_index] != scratch.calls.direct_count -> |codec_bytes|::WriteResult { .. },
+                        _ -> write_summaries(input, scratch, semantic_out, tail.next_pos, machine_index + 1)
                     }
                 }
             }
@@ -133,7 +133,7 @@ machine write_summaries(
     outcome
 }
 
-machine write_behaviors(
+machine write_behavior(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     semantic_out: @mutable [u8],
@@ -175,7 +175,7 @@ machine write_behaviors(
                         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                     };
                     match blocks_write_result.ok {
-                        true -> write_behaviors(input, scratch, semantic_out, blocks_write_result.next_pos, machine_index + 1u64),
+                        true -> blocks_write_result,
                         _ -> blocks_write_result
                     }
                 }

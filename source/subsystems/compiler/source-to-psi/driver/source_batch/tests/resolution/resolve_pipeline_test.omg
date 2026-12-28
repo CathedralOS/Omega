@@ -1741,7 +1741,7 @@ public machine test_guarded_record_slice_index_keeps_both_operands()
     mutable publication: |envelope|::CanonicalPsiartWorkspace;
     mutable bytes: [u8; 32768];
     let source: @[u8] = "data Row [copy] { key: u64; } machine pick(rows: @[Row], i: u64) -> u64 { transition i < rows.length { true -> rows[i].key, false -> 0 } } machine main() { let rows: [Row; 2] = [Row { key: 7 }, Row { key: 9 }]; let key: u64 = pick(@rows[..], 1); }";
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+    let result: |envelope|::CanonicalPsiartResult = |envelope_test_helpers|::compile_and_inspect_wave(
         source,
         @mutable workspace,
         @mutable publication,
@@ -2818,7 +2818,7 @@ public machine test_source_publishes_division_obligations()
     mutable publication: |envelope|::CanonicalPsiartWorkspace;
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine calc(x: u64) -> u64 { let q: u64 = x / 7u64; let r: u64 = x % 7u64; let w: u64 = x /% 7u64; let v: u64 = x %% 7u64; let s: u64 = x /| 7u64; x %| 7u64 } machine main() { let value: u64 = calc(23u64); }";
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+    let result: |envelope|::CanonicalPsiartResult = |envelope_test_helpers|::compile_and_inspect_wave(
         source,
         @mutable workspace,
         @mutable publication,

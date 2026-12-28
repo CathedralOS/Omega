@@ -500,7 +500,29 @@ machine propagate_fixed_point(
     };
 }
 
-public machine export_machine_unsafe_atoms(
+// Decode direct atoms while the wave still owns its instructions. The
+// transitive closure needs only these bytes and the checked call graph.
+machine collect_wave_atoms(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    start: u64,
+    limit: u64,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires start <= limit && limit <= |lowered_program|::MAX_LOWERED_MACHINES
+{
+    match {
+        !|cverdict|::is_ok(verdict) -> {},
+        limit > |cverdict|::MAX_CHECKED_MACHINES || program.reach.overflowed || program.requirement_reach.overflowed || facts.publication.core_vocabulary.overflowed ->
+            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
+        _ -> {
+            _ = collect_all_direct_atoms(program, facts, start, limit, false, verdict);
+            verdict.machine_unsafe_atoms_count = limit as u32;
+        }
+    };
+}
+
+machine export_machine_unsafe_atoms(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     machine_count: u64,
@@ -509,26 +531,11 @@ public machine export_machine_unsafe_atoms(
 )
     requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES
 {
-    match !|cverdict|::is_ok(verdict) {
-        true -> {},
-        false -> {
-            match machine_count > |cverdict|::MAX_CHECKED_MACHINES || program.reach.overflowed || program.requirement_reach.overflowed || facts.publication.core_vocabulary.overflowed {
-                true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
-                false -> {
-                    verdict.machine_unsafe_atoms_count = machine_count as u32;
-                    let any_nonzero: bool8 = collect_all_direct_atoms(program, facts, 0u64, machine_count, false, verdict);
-                    match !|cverdict|::is_ok(verdict) {
-                        true -> {
-                            verdict.machine_unsafe_atoms_count = 0u32;
-                        },
-                        false ->
-                            match any_nonzero && machine_count > 1u64 {
-                                true -> propagate_fixed_point(program, facts, machine_count, include_program_calls, machine_count, verdict),
-                                false -> {}
-                            }
-                    }
-                }
-            }
-        }
+    match {
+        !|cverdict|::is_ok(verdict) -> {},
+        machine_count > |cverdict|::MAX_CHECKED_MACHINES || machine_count != verdict.machine_unsafe_atoms_count as u64 ->
+            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
+        machine_count <= 1u64 -> {},
+        _ -> propagate_fixed_point(program, facts, machine_count, include_program_calls, machine_count, verdict)
     };
 }

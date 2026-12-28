@@ -56,19 +56,20 @@ public machine test_only_consuming_arguments_change_the_parameter_set_at_a_join(
 
     // Model a short circuit. One path skips the call, another passes
     // the copyable argument, and both arrive at the same continuation.
-    let skipped: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable ownership, 0, 0, 0);
-    |fixtures|::require_ok(|cleanup|::carry(input, @skipped, @mutable ownership, 4));
-    let copied: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable ownership, 1, 0, 0);
+    let skipped: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable ownership, 0, 0, input.structural_param_count, 0);
+    |fixtures|::require_ok(|cleanup|::carry(input, @skipped, @mutable ownership, 0, 4));
+    let copied: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable ownership, 1, 0, input.structural_param_count, 0);
     input.struct_args[0] = |codec|::PublishedStructArg { place_id: 1, access: |tags|::ACCESS_OWNED, .. };
     input.struct_arg_count = 1;
-    |fixtures|::require_ok(|cleanup|::carry(input, @copied, @mutable ownership, 4));
+    |fixtures|::require_ok(|cleanup|::carry(input, @copied, @mutable ownership, 1, 4));
 
-    // A third path that actually transfers the affine parameter cannot
-    // join those paths with the same live set.
-    let moved: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable ownership, 2, 0, 1);
+    // Once the continuation has entered, a late move cannot change its live set.
+    let joined: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable ownership, 3, 0, input.structural_param_count, 1);
+    |fixtures|::require_ok(joined.parameters.consumed == 0);
+    let moved: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable ownership, 2, 0, input.structural_param_count, 1);
     input.struct_args[1] = |codec|::PublishedStructArg { place_id: 2, access: |tags|::ACCESS_OWNED, .. };
     input.struct_arg_count = 2;
-    |fixtures|::require_ok(!|cleanup|::carry(input, @moved, @mutable ownership, 4));
+    |fixtures|::require_ok(!|cleanup|::carry(input, @moved, @mutable ownership, 2, 4));
     |handoff|::release_parameter_flow(move ownership);
 }
 
@@ -79,7 +80,6 @@ public machine test_return_transfers_one_root_and_settles_remaining_call_results
 {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     mutable flow: |cleanup|::ParameterFlow = |handoff|::make_parameter_flow(8u64);
-    let empty_roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
     let input: @mutable |codec|::CanonicalPublishInput = @mutable bufs.workspace.input;
     input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
         id: 1,
@@ -99,7 +99,8 @@ public machine test_return_transfers_one_root_and_settles_remaining_call_results
     input.arg_count = 1;
     |fixtures|::require_ok(|codec|::push_structural_call(input, 3, 1, 4, 0, 1, false) == 4);
     |fixtures|::require_ok(|codec|::push_structural_return(input, 0, 1, 4));
-    |fixtures|::require_ok(|cleanup|::return_discards(input, @empty_roots, @mutable flow, 0, 0, 0, true));
+    let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: input.structural_param_count, .. };
+    |fixtures|::require_ok(|cleanup|::return_discards(input, @roots, @mutable flow, 0, 0, 0, true));
     |fixtures|::require_ok(input.block_ext_count == 1);
     |fixtures|::require_ok(input.block_exts[0].cleanup_count == 2);
     |fixtures|::require_ok(input.cleanup_action_count == 2);
@@ -109,7 +110,7 @@ public machine test_return_transfers_one_root_and_settles_remaining_call_results
     // Returning the parameter leaves both unconsumed results behind.
     input.block_exts[0].term_source_place = 1;
     input.cleanup_action_count = 0;
-    |fixtures|::require_ok(|cleanup|::return_discards(input, @empty_roots, @mutable flow, 0, 0, 0, true));
+    |fixtures|::require_ok(|cleanup|::return_discards(input, @roots, @mutable flow, 0, 0, 0, true));
     |fixtures|::require_ok(input.cleanup_action_count == 2);
     |fixtures|::require_ok(input.cleanup_actions[0].place_id == 4);
     |fixtures|::require_ok(input.cleanup_actions[1].place_id == 3);
@@ -155,7 +156,7 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges()
     };
     input.structural_type_count = 1;
     mutable flow: |cleanup|::ParameterFlow = |handoff|::make_parameter_flow(8u64);
-    let entry: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable flow, 0, 0, 0);
+    let entry: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable flow, 0, 0, input.structural_param_count, 0);
     |fixtures|::require_ok(|codec|::push_structural_call(input, 1, 1, 1, 0, 0, false) == 1);
     |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, 0, 0, 0, 0, 5, 3, @entry, @mutable flow));
     |fixtures|::require_ok(input.block_exts[0].cleanup_count == 0);
@@ -163,7 +164,7 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges()
     |fixtures|::require_ok(input.cleanup_action_count == 1);
     |fixtures|::require_ok(input.cleanup_actions[0].place_id == 1);
 
-    let middle: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable flow, 4, 0, 0);
+    let middle: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable flow, 4, 0, input.structural_param_count, 0);
     let next: u64 = input.op_count;
     let next_struct: u64 = input.struct_op_count;
     |fixtures|::require_ok(|codec|::push_structural_call(input, 2, 1, 2, 0, 0, false) == 2);
@@ -173,7 +174,7 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges()
     |fixtures|::require_ok(input.cleanup_actions[1].place_id == 2);
     |fixtures|::require_ok(input.cleanup_actions[2].place_id == 1);
 
-    let last: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable flow, 3, 0, 0);
+    let last: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable flow, 3, 0, input.structural_param_count, 0);
     let end: u64 = input.op_count;
     let end_struct: u64 = input.struct_op_count;
     |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, end, end_struct, 2, 0, 2, 3, @last, @mutable flow));
@@ -182,7 +183,7 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges()
     |fixtures|::require_ok(input.cleanup_action_count == 5);
     |fixtures|::require_ok(input.cleanup_actions[3].place_id == 2);
     |fixtures|::require_ok(input.cleanup_actions[4].place_id == 1);
-    |fixtures|::require_ok(!|cleanup|::carry(input, @last, @mutable flow, 4));
+    |fixtures|::require_ok(!|cleanup|::carry(input, @last, @mutable flow, 2, 4));
 
     // A boolean value branches to two jumps that supply a common
     // block parameter. Neither jump can settle the roots prematurely.
@@ -196,11 +197,13 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges()
     |ir|::set_block_terminator(@mutable program, 2, |ir|::TERM_JUMP, 2, 0, 4, 0);
     |ir|::set_block_terminator(@mutable program, 3, |ir|::TERM_JUMP, 3, 0, 4, 0);
     |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, end, end_struct, 3, 0, 2, 3, @diamond_last, @mutable diamond));
-    let yes: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable diamond, 1, 0, 0);
-    let no: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable diamond, 2, 0, 0);
-    |fixtures|::require_ok(|cleanup|::carry(input, @yes, @mutable diamond, 4));
-    |fixtures|::require_ok(|cleanup|::carry(input, @no, @mutable diamond, 4));
-    |fixtures|::require_ok(!|cleanup|::carry(input, @entry, @mutable diamond, 4));
+    let yes: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable diamond, 1, 0, input.structural_param_count, 0);
+    let no: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable diamond, 2, 0, input.structural_param_count, 0);
+    |fixtures|::require_ok(|cleanup|::carry(input, @yes, @mutable diamond, 1, 4));
+    |fixtures|::require_ok(|cleanup|::carry(input, @no, @mutable diamond, 2, 4));
+    // Late predecessors cannot change the inherited roots or their order.
+    let merged: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable diamond, 3, 0, input.structural_param_count, 0);
+    |fixtures|::require_ok(!|cleanup|::carry(input, @entry, @mutable diamond, 0, 4));
     mutable reversed: |cleanup|::BlockRoots = no;
     let rev_start: u64 = diamond.entry_used;
     |fixtures|::require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable diamond.entries, rev_start +| 2));
@@ -209,8 +212,7 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges()
     diamond.entry_used = rev_start +| 2;
     reversed.inherited.start = rev_start;
     reversed.inherited.count = 2;
-    |fixtures|::require_ok(!|cleanup|::carry(input, @reversed, @mutable diamond, 4));
-    let merged: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable diamond, 3, 0, 0);
+    |fixtures|::require_ok(!|cleanup|::carry(input, @reversed, @mutable diamond, 2, 4));
     |fixtures|::require_ok(merged.inherited.count == 2);
     |fixtures|::require_ok(flow_entry_at(@diamond, merged.inherited.start) == 2);
     |fixtures|::require_ok(flow_entry_at(@diamond, merged.inherited.start +| 1) == 1);
@@ -240,7 +242,6 @@ public machine test_retained_sum_parameters_discard_only_live_owned_roots()
 {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     mutable flow: |cleanup|::ParameterFlow = |handoff|::make_parameter_flow(8u64);
-    let empty_roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
     let input: @mutable |codec|::CanonicalPublishInput = @mutable bufs.workspace.input;
     input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
         id: 1,
@@ -254,7 +255,8 @@ public machine test_retained_sum_parameters_discard_only_live_owned_roots()
     |fixtures|::require_ok(|codec|::push_parameter_place(input, 0, 1, |tags|::ACCESS_OWNED, false) == 1);
     |fixtures|::require_ok(|codec|::push_parameter_place(input, 0, 1, |tags|::ACCESS_SHARED_BORROW, false) == 2);
     |fixtures|::require_ok(|codec|::push_parameter_place(input, 0, 1, |tags|::ACCESS_OWNED, false) == 3);
-    |fixtures|::require_ok(|cleanup|::return_discards(input, @empty_roots, @mutable flow, 0, 0, 0, false));
+    let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: input.structural_param_count, .. };
+    |fixtures|::require_ok(|cleanup|::return_discards(input, @roots, @mutable flow, 0, 0, 0, false));
     |fixtures|::require_ok(input.cleanup_action_count == 2);
     |fixtures|::require_ok(input.cleanup_actions[0].place_id == 3);
     |fixtures|::require_ok(input.cleanup_actions[1].place_id == 1);
@@ -262,10 +264,10 @@ public machine test_retained_sum_parameters_discard_only_live_owned_roots()
     // On the other arm, the call already took the first parameter.
     input.struct_args[0] = |codec|::PublishedStructArg { place_id: 1, access: |tags|::ACCESS_OWNED, .. };
     input.struct_arg_count = 1;
-    |fixtures|::require_ok(|cleanup|::return_discards(input, @empty_roots, @mutable flow, 0, 0, 1, false));
+    |fixtures|::require_ok(|cleanup|::return_discards(input, @roots, @mutable flow, 0, 0, 1, false));
     |fixtures|::require_ok(input.cleanup_action_count == 3);
     |fixtures|::require_ok(input.cleanup_actions[2].place_id == 3);
     input.structural_types[0].no_code_affine_cleanup = false;
-    |fixtures|::require_ok(!|cleanup|::return_discards(input, @empty_roots, @mutable flow, 0, 0, 2, false));
+    |fixtures|::require_ok(!|cleanup|::return_discards(input, @roots, @mutable flow, 0, 0, 2, false));
     |handoff|::release_parameter_flow(move flow);
 }

@@ -1,4 +1,7 @@
 use private_progress.omg;
+use {lowered_program_names}/call_facts.omg;
+use {lowered_program_names}/field_effects.omg;
+use {lowered_program_names}/borrow_facts.omg;
 use service_parents.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 // publication/reach.rs publishes authored rows per specialization.
@@ -234,12 +237,6 @@ data SmallCalls {
     targets: [u32; SMALL_INSTS];
     requirements: [|reach|::BoundaryReachInput; SMALL_MACHINES];
     boundary_calls: [u64; SMALL_INSTS];
-}
-
-data CallCounts [copy] {
-    ok: bool8;
-    direct: u64;
-    boundary: u64;
 }
 
 data DynamicCallsPartA [linear] {
@@ -513,8 +510,7 @@ machine seed_native_borrow_reach(
             slot >= program.machines.length -> false,
             |lowered_program|::service_row_authored(@program.reach, slot) -> seed_machines(resolved, typed, program, atoms, slot + 1u64, n),
             _ -> {
-                let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
-                let mask: u8 = scan_blocks(typed, program, row.block_start as u64, row.block_count as u64, 0u8);
+                let mask: u8 = |lowered_program|::machine_meta_at(program, slot).body.native_borrows;
                 match mask == 0u8 {
                     true -> seed_machines(resolved, typed, program, atoms, slot + 1u64, n),
                     false -> {
@@ -531,62 +527,6 @@ machine seed_native_borrow_reach(
                         }
                     }
                 }
-            }
-        };
-        outcome
-    }
-
-    machine scan_blocks(
-        typed: @|types|::TypedSyntaxSideTable,
-        program: @|lowered_program|::LoweredProgram,
-        at: u64,
-        remaining: u64,
-        mask: u8
-    ) -> u8
-        terminates by remaining
-    {
-        let outcome: u8 = match {
-            remaining == 0u64 -> mask,
-            at >= program.blocks.length || at >= program.block_count as u64 -> mask,
-            _ -> {
-                let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, at);
-                let next_mask: u8 = scan_insts(typed, program, block.inst_start as u64, block.inst_count as u64, mask);
-                scan_blocks(typed, program, at + 1u64, remaining - 1u64, next_mask)
-            }
-        };
-        outcome
-    }
-
-    machine scan_insts(
-        typed: @|types|::TypedSyntaxSideTable,
-        program: @|lowered_program|::LoweredProgram,
-        at: u64,
-        remaining: u64,
-        mask: u8
-    ) -> u8
-        terminates by remaining
-    {
-        let outcome: u8 = match {
-            remaining == 0u64 -> mask,
-            at >= program.insts.length || at >= program.inst_count as u64 -> mask,
-            _ -> {
-                let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, at);
-                let added: u8 = match inst.op == |lowered_program|::OP_BORROW_AT {
-                    true ->
-                        match |types|::type_kind(@typed.pool, inst.type_id as u32) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
-                                @typed.pool,
-                                inst.type_id as u32
-                            ) == |types|::REF_ACCESS_MUTABLE {
-                            true -> NEED_RAW_READ | NEED_RAW_WRITE,
-                            false -> NEED_RAW_READ
-                        },
-                    false ->
-                        match inst.op == |lowered_program|::OP_UPGRADE_MUTABILITY {
-                            true -> NEED_UPGRADE,
-                            false -> 0u8
-                        }
-                };
-                scan_insts(typed, program, at + 1u64, remaining - 1u64, mask | added)
             }
         };
         outcome
@@ -675,13 +615,13 @@ public machine finish(
     let derive: bool8 = |private_progress|::needed(|lowered_program|::machine_meta_slice(program), machine_count);
     match {
         !|lowered_program|::is_ok(program) -> {},
+        !program.summarizing && !collect_services(typed, program, 0, machine_count, 0) ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !seed_native_borrow_reach(resolved, typed, program, machine_count) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !|service_parents|::close(roots, resolved, typed, program) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !derive && program.requirement_count == 0 && !has_services(@program.reach, machine_count) && !has_services(@program.entries, machine_count) -> {},
-        program.service_closure_count <= |lowered_program|::MAX_SERVICE_REACH && machine_count <= SMALL_MACHINES && program.requirement_count <= SMALL_MACHINES && (program.inst_count as u64) <= SMALL_INSTS ->
-            finish_small(typed, program, machine_count, derive),
         machine_count <= 4294967294u64 -> finish_sized(typed, program, machine_count, derive),
         _ -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
     };
@@ -729,14 +669,15 @@ machine finish_sized(
     reaches |virtual_memory|::OsPageMemory
     requires n <= 4294967294u64
 {
-    let counts: CallCounts = count_call_edges(program, n);
+    let boundary: u64 = program.service_boundary_count;
+    let direct: u64 = program.service_edges.length -| boundary;
     let requirement: u64 = program.requirement_count;
     transition {
-        !counts.ok || requirement > 4294967294u64 || counts.direct > 4294967294u64 || counts.boundary > 4294967294u64 ->
+        boundary > program.service_edges.length || requirement > 4294967294u64 || direct > 4294967294u64 || boundary > 4294967294u64 ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-        program.service_closure_count <= |lowered_program|::MAX_SERVICE_REACH && n <= SMALL_MACHINES && requirement <= SMALL_MACHINES && counts.direct <= SMALL_INSTS && counts.boundary <= SMALL_INSTS ->
+        program.service_closure_count <= |lowered_program|::MAX_SERVICE_REACH && n <= SMALL_MACHINES && requirement <= SMALL_MACHINES && direct <= SMALL_INSTS && boundary <= SMALL_INSTS ->
             finish_small(typed, program, n, derive),
-        _ -> finish_dynamic(typed, program, n, requirement, counts.direct, counts.boundary, derive)
+        _ -> finish_dynamic(typed, program, n, requirement, direct, boundary, derive)
     }
 }
 
@@ -830,88 +771,195 @@ machine finish_allocated(
     };
 }
 
-machine count_call_edges(
-    program: @|lowered_program|::LoweredProgram,
-    n: u64
-) -> CallCounts {
-    mutable counts: CallCounts = CallCounts { ok: true, direct: 0u64, boundary: 0u64 };
-    counts.ok = scan_machines(program, @mutable counts, n, 0u64);
-    counts
+// Capture all body-dependent facts before the next specialization reuses
+// the instruction buffers. No service or callback target needs to be known yet.
+public machine summarize_body(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot: u64,
+    first_literal: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let end: u64 = program.machine_count as u64;
+    match {
+        !|lowered_program|::is_ok(program) -> {},
+        slot >= end || slot + 1 != end || program.total_instructions > 18446744073709551615u64 - (program.inst_count as u64) ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        !collect_services(typed, program, slot, end, first_literal) || !|lowered_program|::summarize_returns(program, slot, end) ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+        _ -> {
+            |lowered_program|::index_local_stores_for(program, slot, end);
+            let kinds: @[u8] = |types|::pool_kind_slice(@typed.pool);
+            let access: @[u32] = |types|::pool_data_b_slice(@typed.pool);
+            match program.local_stores_indexed && |field_effects|::summarize(program, slot, kinds, access) && |call_facts|::summarize(
+                    program,
+                    slot,
+                    kinds,
+                    access
+                ) && |borrow_facts|::summarize(
+                    program,
+                    slot,
+                    kinds,
+                    |types|::pool_data_a_slice(@typed.pool),
+                    access,
+                    |types|::erased_data_slice(typed),
+                    typed.erased_data_count
+                ) {
+                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                true -> {
+                    program.total_instructions = program.total_instructions +| (program.inst_count as u64);
+                    |lowered_program|::clear_wave(program);
+                }
+            };
+        }
+    };
+}
 
-    machine scan_machines(
-        program: @|lowered_program|::LoweredProgram,
-        counts: @mutable CallCounts,
-        n: u64,
-        slot: u64
-    ) -> bool8
-        requires slot <= n
-        terminates by n - slot
-    {
-        let outcome: bool8 = match {
-            slot == n -> true,
-            slot >= program.machines.length -> false,
-            _ -> {
-                let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
-                match scan_blocks(program, counts, row.block_start as u64, row.block_count as u64) {
-                    false -> false,
-                    true -> scan_machines(program, counts, n, slot + 1u64)
+// Consume live block operands once. The service closure needs only the
+// callee specialization or boundary application and a native borrow mask.
+public machine collect_services(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot: u64,
+    end: u64,
+    first_literal: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires slot <= end
+    terminates by end - slot
+{
+    let outcome: bool8 = match {
+        slot == end -> true,
+        slot >= program.machines.length || slot >= program.machine_meta.length -> false,
+        _ -> {
+            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
+            let first: u64 = program.service_edges.length;
+            mutable summary: |lowered_program|::BodySummary = |lowered_program|::BodySummary {
+                location: program.location,
+                first_edge: first,
+                first_literal: first_literal,
+                literal_limit: program.literal_count,
+                instructions: program.inst_count,
+                arguments: program.arg_count,
+                ..
+            };
+            match collect_blocks(typed, program, @mutable summary, row.block_start as u64, row.block_count as u64) {
+                false -> false,
+                true -> {
+                    summary.edge_count = program.service_edges.length -| first;
+                    let contracts: @mutable [|lowered_program|::MachineContractRow] = |lowered_program|::machine_meta_mut_slice(program);
+                    match slot < contracts.length {
+                        false -> false,
+                        true -> {
+                            contracts[slot].body = summary;
+                            collect_services(typed, program, slot + 1, end, first_literal)
+                        }
+                    }
                 }
             }
-        };
-        outcome
-    }
+        }
+    };
+    outcome
 
-    machine scan_blocks(
-        program: @|lowered_program|::LoweredProgram,
-        counts: @mutable CallCounts,
+    machine collect_blocks(
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @mutable |lowered_program|::LoweredProgram,
+        summary: @mutable |lowered_program|::BodySummary,
         at: u64,
         remaining: u64
     ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
         terminates by remaining
     {
         let outcome: bool8 = match {
-            remaining == 0u64 -> true,
+            remaining == 0 -> true,
             at >= program.blocks.length || at >= program.block_count as u64 -> false,
             _ -> {
                 let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, at);
-                match scan_insts(program, counts, block.inst_start as u64, block.inst_start as u64, block.inst_count as u64) {
+                let start: u64 = block.inst_start as u64;
+                let first: u64 = program.service_edges.length;
+                mutable opaque: [bool8; 1] = [false];
+                match collect_instructions(typed, program, summary, @mutable opaque, start, start, block.inst_count as u64) {
                     false -> false,
-                    true -> scan_blocks(program, counts, at + 1u64, remaining - 1u64)
+                    true -> {
+                        let count: u64 = program.service_edges.length -| first;
+                        let rows: @mutable [|lowered_program|::LoweredBlock] = |lowered_program|::blocks_mut_slice(program);
+                        match at < rows.length && count <= 4294967295u64 {
+                            false -> false,
+                            true -> {
+                                rows[at].first_edge = first;
+                                rows[at].edge_count = count as u32;
+                                rows[at].opaque_call = opaque[0];
+                                collect_blocks(typed, program, summary, at + 1, remaining - 1)
+                            }
+                        }
+                    }
                 }
             }
         };
         outcome
     }
 
-    machine scan_insts(
-        program: @|lowered_program|::LoweredProgram,
-        counts: @mutable CallCounts,
+    machine collect_instructions(
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @mutable |lowered_program|::LoweredProgram,
+        summary: @mutable |lowered_program|::BodySummary,
+        opaque: @mutable [bool8; 1],
         start: u64,
         at: u64,
         remaining: u64
     ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
         terminates by remaining
     {
         let outcome: bool8 = match {
-            remaining == 0u64 -> true,
+            remaining == 0 -> true,
             at >= program.insts.length || at >= program.inst_count as u64 -> false,
             _ -> {
-                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, at);
-                match instruction.op == |lowered_program|::OP_BOUNDARY_CALL {
-                    true -> {
-                        counts.boundary = counts.boundary +| 1u64;
+                let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, at);
+                opaque[0] = opaque[0] || inst.op == |lowered_program|::OP_INDIRECT_CALL || inst.op == |lowered_program|::OP_BOUNDARY_CALL || inst.op == |lowered_program|::OP_AUTHORED_ASSEMBLY
+                    || (inst.op == |lowered_program|::OP_CALL && inst.selection != 0);
+                let recorded: bool8 = match {
+                    inst.op == |lowered_program|::OP_BORROW_AT -> {
+                        let added: u8 = match |types|::type_kind(@typed.pool, inst.type_id) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
+                                @typed.pool,
+                                inst.type_id
+                            ) == |types|::REF_ACCESS_MUTABLE {
+                            true -> NEED_RAW_READ | NEED_RAW_WRITE,
+                            false -> NEED_RAW_READ
+                        };
+                        summary.native_borrows = summary.native_borrows | added;
+                        true
                     },
-                    false -> {}
-                };
-                let is_direct: bool8 = instruction.op == |lowered_program|::OP_CALL || (instruction.op == |lowered_program|::OP_INDIRECT_CALL
-                    && |lowered_program|::stored_callee(program, start, at) != |lowered_program|::MACHINE_NONE);
-                match is_direct {
-                    true -> {
-                        counts.direct = counts.direct +| 1u64;
+                    inst.op == |lowered_program|::OP_UPGRADE_MUTABILITY -> {
+                        summary.native_borrows = summary.native_borrows | NEED_UPGRADE;
+                        true
                     },
-                    false -> {}
+                    inst.op == |lowered_program|::OP_BOUNDARY_CALL -> {
+                        let application: u32 = inst.arg_a;
+                        program.service_boundary_count = program.service_boundary_count +| 1;
+                        application != 0 && |dynamic_buffer|::push_in_place::<|lowered_program|::ServiceEdge>(
+                            @mutable program.service_edges,
+                            |lowered_program|::ServiceEdge { application: application, selection: inst.selection, .. }
+                        )
+                    },
+                    inst.op == |lowered_program|::OP_CALL || inst.op == |lowered_program|::OP_INDIRECT_CALL -> {
+                        let spec: u32 = match inst.op == |lowered_program|::OP_CALL {
+                            true -> inst.arg_a,
+                            false -> |lowered_program|::stored_callee(program, start, at)
+                        };
+                        (inst.op == |lowered_program|::OP_INDIRECT_CALL && spec == |lowered_program|::MACHINE_NONE) || |dynamic_buffer|::push_in_place::<|lowered_program|::ServiceEdge>(
+                            @mutable program.service_edges,
+                            |lowered_program|::ServiceEdge { spec_id: spec, .. }
+                        )
+                    },
+                    _ -> inst.op >= |lowered_program|::OP_CONST_UINT && inst.op <= |lowered_program|::OP_UPGRADE_MUTABILITY
                 };
-                scan_insts(program, counts, start, at + 1u64, remaining - 1u64)
+                match recorded {
+                    false -> false,
+                    true -> collect_instructions(typed, program, summary, opaque, start, at + 1, remaining - 1)
+                }
             }
         };
         outcome
@@ -1249,7 +1297,8 @@ machine index_calls(
         _ -> {
             let machine_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
             let boundary: u64 = meta.boundary_used;
-            match !blocks (program, typed, targets, boundary_calls, meta, machine_row.block_start as u64, machine_row.block_count as u64) || meta.used > targets.length
+            let summary: |lowered_program|::BodySummary = |lowered_program|::machine_meta_at(program, slot).body;
+            match !index_edges(program, typed, targets, boundary_calls, meta, summary.first_edge, summary.edge_count) || meta.used > targets.length
                     || slot + 1 >= offsets.length {
                 true -> {
                     match meta.failed_symbol == 0u32 {
@@ -1275,7 +1324,7 @@ machine index_calls(
     outcome
 }
 
-machine blocks(
+machine index_edges(
     program: @|lowered_program|::LoweredProgram,
     typed: @|types|::TypedSyntaxSideTable,
     targets: @mutable [u32],
@@ -1286,69 +1335,33 @@ machine blocks(
 ) -> bool8
     terminates by remaining
 {
+    let edges: @[|lowered_program|::ServiceEdge] = |dynamic_buffer|::as_slice::<|lowered_program|::ServiceEdge>(@program.service_edges);
     let outcome: bool8 = match {
         remaining == 0 -> true,
-        at >= program.blocks.length || at >= program.block_count as u64 -> false,
-        _ -> {
-            let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, at);
-            match instructions(program, typed, targets, boundary_calls, meta, block.inst_start as u64, block.inst_start as u64, block.inst_count as u64) {
+        at >= edges.length -> false,
+        edges[at].application != 0 ->
+            match record_boundary(program, typed, edges[at].application as u64, boundary_calls, meta) {
                 false -> false,
-                true -> blocks (program, typed, targets, boundary_calls, meta, at + 1, remaining - 1)
-            }
-        }
-    };
-    outcome
-}
-
-machine instructions(
-    program: @|lowered_program|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
-    targets: @mutable [u32],
-    boundary_calls: @mutable [u64],
-    meta: @mutable CallsMeta,
-    start: u64,
-    at: u64,
-    remaining: u64
-) -> bool8
-    terminates by remaining
-{
-    let outcome: bool8 = match {
-        remaining == 0 -> true,
-        at >= program.insts.length || at >= program.inst_count as u64 -> false,
+                true -> index_edges(program, typed, targets, boundary_calls, meta, at + 1, remaining - 1)
+            },
         _ -> {
-            let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, at);
-            let stored: u32 = match instruction.op == |lowered_program|::OP_INDIRECT_CALL {
-                true -> |lowered_program|::stored_callee(program, start, at),
-                false -> |lowered_program|::MACHINE_NONE
-            };
+            let spec: u32 = edges[at].spec_id;
+            let machine_id: u32 = |lowered_program|::find_machine_by_spec(program, spec);
+            let slot: u64 = meta.used;
             match {
-                instruction.op == |lowered_program|::OP_BOUNDARY_CALL && !record_boundary(program, typed, instruction.arg_a as u64, boundary_calls, meta) ->
-                    false,
-                instruction.op != |lowered_program|::OP_CALL && stored == |lowered_program|::MACHINE_NONE ->
-                    instructions(program, typed, targets, boundary_calls, meta, start, at + 1, remaining - 1),
+                machine_id == 0 -> {
+                    meta.failed_kind = |lowered_program|::LOWER_REFUSAL_UNRESOLVED_CALL;
+                    meta.failed_spec = spec as u64;
+                    false
+                },
+                slot >= targets.length -> {
+                    meta.failed_kind = |lowered_program|::LOWER_REFUSAL_CAPACITY;
+                    false
+                },
                 _ -> {
-                    let spec: u32 = match instruction.op == |lowered_program|::OP_CALL {
-                        true -> instruction.arg_a,
-                        false -> stored
-                    };
-                    let machine_id: u32 = |lowered_program|::find_machine_by_spec(program, spec);
-                    let slot: u64 = meta.used;
-                    match {
-                        machine_id == 0 -> {
-                            meta.failed_kind = |lowered_program|::LOWER_REFUSAL_UNRESOLVED_CALL;
-                            meta.failed_spec = spec as u64;
-                            false
-                        },
-                        slot >= targets.length -> {
-                            meta.failed_kind = |lowered_program|::LOWER_REFUSAL_CAPACITY;
-                            false
-                        },
-                        _ -> {
-                            targets[slot] = machine_id - 1;
-                            meta.used = slot + 1;
-                            instructions(program, typed, targets, boundary_calls, meta, start, at + 1, remaining - 1)
-                        }
-                    }
+                    targets[slot] = machine_id - 1;
+                    meta.used = slot + 1;
+                    index_edges(program, typed, targets, boundary_calls, meta, at + 1, remaining - 1)
                 }
             }
         }

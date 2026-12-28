@@ -53,6 +53,7 @@ public machine test_machine_paths_visibility_and_body_presence()
                     let entry: |identifiers|::Identifier = |declarations|::entry_name(declaration.path, |parser|::root_members_slice(@text.roots));
                     check(entry.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED);
                     check(entry.source_span.span.start == 33 && entry.source_span.span.end == 36);
+                    check(|parser|::root_members_slice(@text.roots).length >= 2);
                     check(|declarations|::entry_name(declaration.path, @|parser|::root_members_slice(@text.roots)[0..2]).kind == |identifiers|::IDENT_KIND_MISSING);
                     check(declaration.span.span.start == 28 && declaration.span.span.end == 54);
                 },

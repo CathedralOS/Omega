@@ -3,7 +3,7 @@ use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expande
 use {psi_artifact_wire}/codecs/sections/structure/machine_columns.omg as rows;
 use {wire}/record_views.omg as views;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
-use compact_module.omg as compact;
+use compact_module_test.omg as compact;
 use codec_test.omg as fixture;
 
 public trait MachineColumnsTests {

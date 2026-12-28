@@ -22,6 +22,10 @@ use engine/machine_checks.omg;
 // the same scratch is refused rather than reading stale tables.
 public data MachineCheckScratch [linear] {
     used: bool8;
+    active: bool8;
+    wave_count: u64;
+    next_machine: u64;
+    next_instruction: u64;
     states: |check_workspace|::LocalStateTable;
     workspace: |check_workspace|::MachineCheckWorkspace;
     waits: |waiting_guarantees|::Waiting;
@@ -55,6 +59,10 @@ public machine machine_check_scratch_create(
                             MachineCheckScratchCreateOutcome::Ok {
                                 scratch: MachineCheckScratch {
                                     used: false,
+                                    active: false,
+                                    wave_count: 0u64,
+                                    next_machine: 0u64,
+                                    next_instruction: 0u64,
                                     states: move states,
                                     workspace: move workspace,
                                     waits: move waits
@@ -73,7 +81,16 @@ public machine machine_check_scratch_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { used as _, states, workspace, waits } = move scratch;
+    let {
+        used as _,
+        active as _,
+        wave_count as _,
+        next_machine as _,
+        next_instruction as _,
+        states,
+        workspace,
+        waits
+    } = move scratch;
     |waiting_guarantees|::waiting_release(move waits);
     |check_workspace|::workspace_release(move workspace);
     |check_workspace|::local_state_table_release(move states);
@@ -114,6 +131,95 @@ public machine check_lowered_program_dynamic_waves(
 }
 
 public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = |check_workspace|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
+
+// A wave exposes body facts for staging only. No prefix is admitted.
+// Only finish_waves can seal the program, after every body and global check.
+public machine check_wave(
+    program: @|lowered_program|::LoweredProgram,
+    scratch: @mutable MachineCheckScratch,
+    index_expansion_terms: u64,
+    start: u64,
+    limit: u64,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = program.machine_count as u64;
+    match scratch.used {
+        false -> {
+            scratch.used = true;
+            scratch.wave_count = count;
+            scratch.workspace.proof_index_expansion_terms = index_expansion_terms;
+            |cverdict|::init_checked_verdict(verdict);
+            scratch.active = true;
+        },
+        true -> {}
+    };
+    match {
+        index_expansion_terms == 0u64 || scratch.workspace.proof_index_expansion_terms != index_expansion_terms ->
+            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, 0u32, 0u32, 0u32, 0u32),
+        !scratch.active || count != scratch.wave_count || start != scratch.next_machine || start != verdict.checked_machine_count as u64 || start > limit || limit > count || (start == limit && count != 0u64) || start != program.wave_start as u64 || limit != program.wave_end as u64 || count > |lowered_program|::MAX_LOWERED_MACHINES || program.crash_route_count > |lowered_program|::MAX_CRASH_ROUTES || !valid_tables(program) ->
+            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
+        !|cverdict|::is_ok(verdict) -> {},
+        _ -> {
+            |cverdict|::advance_value_wave(verdict, scratch.next_instruction, program.inst_count as u64);
+            match start == 0u64 && |cverdict|::is_ok(verdict) {
+                true -> |machine_checks|::begin_checks(program, @program.types, count, false, @mutable scratch.workspace, @mutable scratch.waits, verdict),
+                false -> {}
+            };
+            match |cverdict|::is_ok(verdict) && start <= limit && limit <= |lowered_program|::MAX_LOWERED_MACHINES {
+                true -> {
+                    let empty: [u8; 1] = [0u8];
+                    |machine_checks|::check_machine_wave(
+                        program,
+                        @program.types,
+                        start,
+                        limit,
+                        false,
+                        @empty[..0u64],
+                        @mutable scratch.states,
+                        @mutable scratch.workspace,
+                        verdict
+                    );
+                    // A refusal must keep its source wave alive for diagnosis.
+                    match scratch.workspace.unproved_count > 0u64 && |cverdict|::is_ok(verdict) {
+                        true -> {
+                            verdict.refusal = scratch.workspace.first_unproved;
+                        },
+                        false -> {}
+                    };
+                    scratch.next_machine = limit;
+                    scratch.next_instruction = scratch.next_instruction +| (program.inst_count as u64);
+                },
+                false -> {}
+            };
+        }
+    };
+}
+
+public machine finish_waves(
+    program: @|lowered_program|::LoweredProgram,
+    scratch: @mutable MachineCheckScratch,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = program.machine_count as u64;
+    match scratch.active && scratch.wave_count == count && scratch.next_machine == count && count == verdict.checked_machine_count as u64 && count <= |lowered_program|::MAX_LOWERED_MACHINES
+            && (!program.summarized || scratch.next_instruction == program.total_instructions) && valid_tables(program) && |cverdict|::is_ok(verdict) {
+        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
+        true -> |machine_checks|::finish_checks(program, @program.types, count, false, false, @mutable scratch.workspace, @mutable scratch.waits, verdict)
+    };
+    scratch.active = false;
+}
+
+public machine valid_tables(
+    program: @|lowered_program|::LoweredProgram
+) -> bool8 {
+    |lowered_program|::is_ok(program) && program.types.symbol_count == (program.types.publication.symbol_count as u64) && program.types.symbol_count <= program.types.sym_types.length
+        && program.types.selection_count <= program.types.selections.length && program.types.boundary_count <= program.types.boundary_applications.length
+        && (program.machine_count as u64) <= |lowered_program|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES
+}
 
 public machine check_lowered_program_in_with_policy(
     program: @|lowered_program|::LoweredProgram,
@@ -452,14 +558,15 @@ machine admit_tables(
     reaches |virtual_memory|::OsPageMemory
 {
     |cverdict|::init_checked_verdict_for_values(verdict, program.inst_count as u64);
-    let machine_count: u64 = program.machine_count as u64;
     let outcome: bool8 = match !|lowered_program|::is_ok(program) {
         true -> false,
         false -> {
             // Publication and type rows share the same declaration ID domain.
-            match program.types.symbol_count == (program.types.publication.symbol_count as u64) && program.types.symbol_count <= program.types.sym_types.length
-                    && program.types.selection_count <= program.types.selections.length && program.types.boundary_count <= program.types.boundary_applications.length
-                    && machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES {
+            // Inspection and proof-dependency clients can submit a complete
+            // range. A catalog, prefix, or recycled tail has no such view.
+            let complete: bool8 = program.wave_start == 0 && (program.wave_end == 0 || program.wave_end == program.machine_count) && !program.summarizing
+                && (!program.summarized || (program.wave_end == program.machine_count && program.total_instructions == program.inst_count as u64));
+            match complete && valid_tables(program) {
                 true -> true,
                 false -> {
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
@@ -471,8 +578,8 @@ machine admit_tables(
     outcome
 }
 
-// Collect the first refusal of each machine in a completed lowering. Only
-// diagnostic rows escape this invocation. A false result means incomplete.
+// Only the currently materialized bodies can be inspected. Clear the whole
+// output so unavailable machines never inherit an earlier diagnostic.
 public machine diagnose_bodies(
     program: @|lowered_program|::LoweredProgram,
     index_expansion_terms: u64,
@@ -480,11 +587,19 @@ public machine diagnose_bodies(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    clear_rows(rows, 0);
     let complete: bool8 = match |cverdict|::verdict_create() {
         |cverdict|::VerdictCreateOutcome::Failed -> false,
         |cverdict|::VerdictCreateOutcome::Ok { verdict as created } -> {
             mutable verdict: |cverdict|::CheckedProgramVerdict = move created;
-            let admitted_tables: bool8 = admit_tables(program, @mutable verdict);
+            let admitted_tables: bool8 = match program.wave_start == 0 && (program.wave_end == 0 || program.wave_end == program.machine_count) {
+                true -> admit_tables(program, @mutable verdict),
+                false -> {
+                    |cverdict|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                    valid_tables(program) && !program.summarizing && program.wave_start < program.wave_end && program.wave_end <= program.machine_count
+                        && (!program.summarized || (program.wave_cursor == program.wave_end && program.local_stores_indexed && program.inst_count as u64 <= program.total_instructions))
+                }
+            };
             let scanned: bool8 = match {
                 index_expansion_terms == 0 || !admitted_tables || !|cverdict|::is_ok(@verdict) || program.crash_route_count > |lowered_program|::MAX_CRASH_ROUTES ->
                     false,
@@ -511,4 +626,20 @@ public machine diagnose_bodies(
         }
     };
     complete
+
+    machine clear_rows(
+        rows: @mutable [|cverdict|::CheckRefusal],
+        slot: u64
+    )
+        requires slot <= rows.length
+        terminates by rows.length - slot
+    {
+        match slot < rows.length {
+            true -> {
+                rows[slot] = |cverdict|::CheckRefusal { .. };
+                clear_rows(rows, slot + 1)
+            },
+            false -> {}
+        };
+    }
 }

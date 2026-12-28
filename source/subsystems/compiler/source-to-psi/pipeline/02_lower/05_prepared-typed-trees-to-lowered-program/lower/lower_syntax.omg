@@ -384,6 +384,9 @@ public data ExprValueMap [linear] {
     substitutions: |instance_types|::Substitution;
     fact_result: u32;
     epoch: u32;
+    page_count: u32;
+    last_group: u64;
+    last_page: u32;
     values: |dynamic_buffer|::DynamicBuffer<ExpressionValue>;
     // Every binding has its own pending return in the work stack.
     binding_count: u64;
@@ -478,6 +481,9 @@ public machine expr_value_map_create(
                                 substitutions: move substitutions,
                                 fact_result: |lowered_program|::VALUE_NONE,
                                 epoch: 0u32,
+                                page_count: 1u32,
+                                last_group: 0u64,
+                                last_page: 0u32,
                                 values: move values,
                                 binding_count: 0u64,
                                 bindings: move bindings,
@@ -504,6 +510,9 @@ public machine expr_value_map_release(
         substitutions,
         fact_result as _,
         epoch as _,
+        page_count as _,
+        last_group as _,
+        last_page as _,
         values as value_buf,
         binding_count as _,
         bindings as binding_buf,
@@ -535,6 +544,8 @@ public machine begin_instance(
     values.owner_spec = spec_id;
     values.fact_result = |lowered_program|::VALUE_NONE;
     values.binding_count = 0;
+    values.page_count = 1u32;
+    values.last_page = 0u32;
     match values.epoch < 4294967295 {
         true -> {
             values.epoch = values.epoch + 1;
@@ -546,20 +557,107 @@ public machine begin_instance(
     };
 }
 
+// A page ID is one-based, with zero marking a missing path. Three directory
+// levels select a group of 256 expression handles. Directory links and leaf
+// values use the same epoch, so a new instance reuses the arena from page one.
+machine expression_cell(
+    page: u32,
+    key: u64
+) -> u64 {
+    (((page -| 1u32) as u64) <<% 8u64) | (key & 255u64)
+}
+
+machine read_expression_cell(
+    entries: @[ExpressionValue],
+    epoch: u32,
+    page: u32,
+    key: u64
+) -> u32 {
+    let index: u64 = expression_cell(page, key);
+    transition page != 0 && index < entries.length && entries[index].epoch == epoch {
+        true -> entries[index].value,
+        false -> 0u32
+    }
+}
+
+machine ensure_expression_page(
+    values: @mutable ExprValueMap,
+    parent: u32,
+    key: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let present: u32 = read_expression_cell(|dynamic_buffer|::as_slice::<ExpressionValue>(@values.values), values.epoch, parent, key);
+    let count: u32 = values.page_count;
+    let outcome: u32 = match {
+        parent == 0 || count >= 4294967295u32 -> 0u32,
+        present != 0 -> present,
+        _ -> {
+            let page: u32 = count + 1u32;
+            let needed: u64 = (page as u64) <<% 8u64;
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<ExpressionValue>(@mutable values.values, needed) {
+                false -> 0u32,
+                true -> {
+                    let index: u64 = expression_cell(parent, key);
+                    let entries: @mutable [ExpressionValue] = |dynamic_buffer|::as_mut_slice::<ExpressionValue>(@mutable values.values);
+                    match index < entries.length {
+                        false -> 0u32,
+                        true -> {
+                            entries[index] = ExpressionValue { epoch: values.epoch, value: page };
+                            values.page_count = page;
+                            page
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine set_expression_value(
     values: @mutable ExprValueMap,
     slot: u64,
     value: u32
-)
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
     requires slot < 4294967294u64
 {
-    match |dynamic_buffer|::ensure_len_zeroed_in_place::<ExpressionValue>(@mutable values.values, slot + 1u64) {
-        false -> {},
-        true -> {
-            let entries: @mutable [ExpressionValue] = |dynamic_buffer|::as_mut_slice::<ExpressionValue>(@mutable values.values);
-            entries[slot] = ExpressionValue { epoch: values.epoch, value: value };
+    let group: u64 = slot >> 8u64;
+    let page: u32 = match values.last_page != 0 && values.last_group == group {
+        true -> values.last_page,
+        false -> {
+            let high: u32 = ensure_expression_page(values, 1, slot >> 24u64);
+            let middle: u32 = ensure_expression_page(values, high, slot >> 16u64);
+            ensure_expression_page(values, middle, group)
         }
+    };
+    let index: u64 = expression_cell(page, slot);
+    let entries: @mutable [ExpressionValue] = |dynamic_buffer|::as_mut_slice::<ExpressionValue>(@mutable values.values);
+    let outcome: bool8 = match page != 0 && index < entries.length {
+        false -> false,
+        true -> {
+            entries[index] = ExpressionValue { epoch: values.epoch, value: value };
+            values.last_group = group;
+            values.last_page = page;
+            true
+        }
+    };
+    outcome
+}
+
+machine record_expression_value(
+    program: @mutable |lowered_program|::LoweredProgram,
+    values: @mutable ExprValueMap,
+    slot: u64,
+    value: u32
+)
+    requires slot < 4294967294u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    match set_expression_value(values, slot, value) {
+        true -> {},
+        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
     };
 }
 
@@ -661,6 +759,10 @@ public machine begin_prepared_program(
     program: @mutable |lowered_program|::LoweredProgram
 ) {
     begin_lowered_program(resolved, typed, program);
+    match |lowered_program|::is_ok(program) && !|boundary_calls|::freeze_catalog(resolved, typed, program) {
+        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+        false -> {}
+    };
     match !|lowered_program|::is_ok(program) {
         true -> {},
         false ->
@@ -743,11 +845,11 @@ machine finish(
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     program: @mutable |lowered_program|::LoweredProgram
 ) {
-    match |lowered_program|::is_ok(program) && !|boundary_calls|::finish(resolved, typed, program) {
+    match |lowered_program|::is_ok(program) && !|boundary_calls|::freeze_catalog(resolved, typed, program) {
         true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
         false -> {
             |service_ceilings|::finish(roots, resolved, typed, program);
-            match |lowered_program|::is_ok(program) {
+            match |lowered_program|::is_ok(program) && !program.summarizing {
                 true -> |lowered_program|::index_local_stores(program),
                 false -> {}
             };
@@ -764,14 +866,16 @@ public machine get_expr_val(
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
             let entries: @[ExpressionValue] = |dynamic_buffer|::as_slice::<ExpressionValue>(@map.values);
-            match slot < entries.length {
-                true ->
-                    match entries[slot].epoch == map.epoch {
-                        true -> entries[slot].value,
-                        false -> |lowered_program|::VALUE_NONE
-                    },
-                false -> |lowered_program|::VALUE_NONE
-            }
+            let group: u64 = slot >> 8u64;
+            let page: u32 = match map.last_page != 0 && map.last_group == group {
+                true -> map.last_page,
+                false -> {
+                    let high: u32 = read_expression_cell(entries, map.epoch, 1, slot >> 24u64);
+                    let middle: u32 = read_expression_cell(entries, map.epoch, high, slot >> 16u64);
+                    read_expression_cell(entries, map.epoch, middle, group)
+                }
+            };
+            read_expression_cell(entries, map.epoch, page, slot)
         }
     };
     outcome
@@ -3633,7 +3737,7 @@ machine lower_aggregate(
             };
             match {
                 destination == 0 && root > 0 && root <= 4294967294u64 -> {
-                    set_expression_value(values, root - 1, result);
+                    record_expression_value(program, values, root - 1, result);
                 },
                 destination > 0 && destination <= program.args.length -> {
                     let mutable_slice_4: @mutable [u32] = |lowered_program|::args_mut_slice(program);
@@ -5466,7 +5570,7 @@ machine finish_lower_expr(
                         }
                     };
                     retain_origin(program, before, emitted, |exprs|::expr_spans_get(@tables.expressions, slot), initializer, suspension_position);
-                    set_expression_value(val_map, slot, emitted);
+                    record_expression_value(program, val_map, slot, emitted);
                 }
             }
         }
@@ -6511,7 +6615,7 @@ machine publish_membership(
         index == 0 -> {
             values.fact_result = result;
         },
-        index <= |resolved_syntax_side_table|::EXPRESSION_SLOT_LIMIT -> set_expression_value(values, index - 1, result),
+        index <= |resolved_syntax_side_table|::EXPRESSION_SLOT_LIMIT -> record_expression_value(program, values, index - 1, result),
         _ -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
     };
 }
@@ -7436,7 +7540,7 @@ machine drain_lower_worklist(
                         false -> |lowered_program|::VALUE_NONE
                     };
                     match work.handle.arena_index > 0u32 && ((work.handle.arena_index - 1u32) as u64) < |resolved_syntax_side_table|::EXPRESSION_SLOT_LIMIT {
-                        true -> set_expression_value(val_map, (work.handle.arena_index - 1u32) as u64, join_value),
+                        true -> record_expression_value(program, val_map, (work.handle.arena_index - 1u32) as u64, join_value),
                         false -> {}
                     };
                     join_block
@@ -7990,24 +8094,42 @@ machine lower_single_machine(
                                 |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
                             arity != 0 && !closed_instance(resolved, typed, prepared, owner, slot) ->
                                 |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, machine_sym),
-                            _ ->
-                                lower_instance(
-                                    core,
-                                    source,
-                                    decoded,
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    parameters,
-                                    clauses,
-                                    declaration,
-                                    machine_sym,
-                                    (slot + 1) as u32,
-                                    val_map,
-                                    work_stack,
-                                    program
-                                )
+                            _ -> {
+                                // Validate the declaration in its actual import scope before
+                                // retaining an instance. Emitting its body needs no new lookup.
+                                let refusal: u8 = match declaration.ranking_subjects.count == 0 {
+                                    true -> |lowered_program|::LOWER_REFUSAL_NONE,
+                                    false ->
+                                        |ranking_inputs|::refusal(source, core.implicit, core.qualified, tables, resolved, typed, prepared, @declaration, owner)
+                                };
+                                match refusal == |lowered_program|::LOWER_REFUSAL_NONE {
+                                    false ->
+                                        |lowered_program|::record_refusal(
+                                            program,
+                                            refusal,
+                                            declaration.span.span.start as u64,
+                                            declaration.span.span.end as u64,
+                                            machine_sym
+                                        ),
+                                    true ->
+                                        lower_instance(
+                                            source,
+                                            decoded,
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            parameters,
+                                            clauses,
+                                            declaration,
+                                            machine_sym,
+                                            (slot + 1) as u32,
+                                            val_map,
+                                            work_stack,
+                                            program
+                                        )
+                                };
+                            }
                         };
                     },
                     false -> {}
@@ -8053,6 +8175,7 @@ public machine closed_instance(
     let outer: |instance_types|::EnclosingArguments = |instance_types|::enclosing_arguments(resolved, @prepared.specs, slot);
     let outcome: bool8 = match {
         owner == 0 || owner > |resolved_syntax_side_table|::MAX_SYMBOLS || owner >(resolved.symbol_count as u64) -> false,
+        !|prepared_syntax_side_table|::valid_operand_extents(resolved.symbol_count as u64, prepared.specs.count as u64) -> false,
         used > prepared.specs.type_args.length || start > used || count > used - start || outer.count > count -> false,
         _ -> {
             let own: u64 = count - outer.count;
@@ -8191,8 +8314,8 @@ public machine closed_instance(
                     },
                     structure != |typed_syntax_side_table|::TYPE_NONE ->
                         symbol == |resolved_syntax_side_table|::SYMBOL_NONE && |typed_syntax_side_table|::structured_argument(resolved, @typed.pool, structure) == structure,
-                    symbol_id > |prepared_syntax_side_table|::MAX_PREPARED_SYMS -> !plain_types && closed_callback(resolved, typed, prepared, symbol, start),
-                    symbol_id == 0 || symbol_id > |resolved_syntax_side_table|::MAX_SYMBOLS || symbol_id > resolved.symbol_count as u64 || |resolved_syntax_side_table|::type_parameters_get(resolved, symbol_id - 1).count != 0 ->
+                    symbol_id > resolved.symbol_count as u64 -> !plain_types && closed_callback(resolved, typed, prepared, symbol, start),
+                    symbol_id == 0 || symbol_id > |resolved_syntax_side_table|::MAX_SYMBOLS || |resolved_syntax_side_table|::type_parameters_get(resolved, symbol_id - 1).count != 0 ->
                         false,
                     |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) == |resolved_syntax_side_table|::KIND_CONSTANT -> {
                         let carrier: u32 = get_sym_type(typed, symbol);
@@ -8351,7 +8474,6 @@ public machine preserves_argument_regions(
 }
 
 machine lower_instance(
-    core: CoreRankings,
     source: @|spelling_pool|::StringPool,
     decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -8371,26 +8493,6 @@ machine lower_instance(
     |instance_types|::bind(resolved, typed, prepared, spec_id, @mutable val_map.substitutions);
     let result: u32 = |typed_syntax_side_table|::type_data_c(@typed.pool, get_sym_type(typed, machine_sym));
     let return_type: u32 = |typed_syntax_side_table|::runtime_carrier(typed, instance_type(@val_map.substitutions, result, program));
-    match |lowered_program|::is_ok(program) && spec_id != |prepared_syntax_side_table|::SPEC_NONE && declaration.ranking_subjects.count != 0 {
-        true -> {
-            let refusal: u8 = |ranking_inputs|::refusal(
-                source,
-                core.implicit,
-                core.qualified,
-                tables,
-                resolved,
-                typed,
-                prepared,
-                @declaration,
-                machine_sym as u64
-            );
-            match refusal != |lowered_program|::LOWER_REFUSAL_NONE {
-                true -> |lowered_program|::record_refusal(program, refusal, declaration.span.span.start as u64, declaration.span.span.end as u64, machine_sym),
-                false -> {}
-            };
-        },
-        false -> {}
-    };
     // read/typing/types.rs::atom_type rejects Int and UInt in scalar positions.
     // A proof declaration without a runtime specialization stays untouched.
     match {
@@ -8404,7 +8506,11 @@ machine lower_instance(
                 machine_sym
             ),
         _ -> {
-            let mslot: u64 = program.machine_count as u64;
+            let mslot: u64 = match program.wave_end != 0 {
+                true -> program.wave_cursor as u64,
+                false -> program.machine_count as u64
+            };
+            let first_literal: u64 = program.literal_count;
             match mslot < |lowered_program|::MAX_ROW_COUNT {
                 false ->
                     |lowered_program|::record_refusal(
@@ -8525,101 +8631,123 @@ machine lower_instance(
                         false -> {}
                     };
 
-                    let current_local_count: u32 = program.local_count;
-                    let local_count: u32 = match current_local_count >= local_start {
-                        true -> current_local_count - local_start,
-                        false -> 0u32
-                    };
-                    let block_count: u32 = match program.block_count >= block_start {
-                        true -> program.block_count - block_start,
-                        false -> 0u32
-                    };
-                    |service_ceilings|::retain(@tables.type_references, resolved, typed, machine_sym, @declaration, mslot, program);
-                    let instance: u64 = (spec_id as u64) -| 1;
-                    match spec_id != 0 && instance < prepared.specs.arg_count.length && instance < prepared.specs.arg_start.length && |prepared_syntax_side_table|::spec_arg_count_get(
-                            @prepared.specs,
-                            instance
-                        ) == 1 {
+                    match program.wave_end == 0 {
+                        false -> {},
                         true -> {
-                            let first: u64 = |prepared_syntax_side_table|::spec_arg_start_get(@prepared.specs, instance) as u64;
-                            match first < prepared.specs.type_args.length && first < (prepared.specs.type_args_count as u64) {
+                            let current_local_count: u32 = program.local_count;
+                            let local_count: u32 = match current_local_count >= local_start {
+                                true -> current_local_count - local_start,
+                                false -> 0u32
+                            };
+                            let block_count: u32 = match program.block_count >= block_start {
+                                true -> program.block_count - block_start,
+                                false -> 0u32
+                            };
+                            |service_ceilings|::retain(@tables.type_references, resolved, typed, machine_sym, @declaration, mslot, program);
+                            let instance: u64 = (spec_id as u64) -| 1;
+                            match spec_id != 0 && instance < prepared.specs.arg_count.length && instance < prepared.specs.arg_start.length && |prepared_syntax_side_table|::spec_arg_count_get(
+                                    @prepared.specs,
+                                    instance
+                                ) == 1 {
                                 true -> {
-                                    let symbol: u32 = |prepared_syntax_side_table|::spec_type_args_get(@prepared.specs, first);
-                                    let symbol_slot: u64 = (symbol as u64) -| 1;
-                                    match symbol > 0 && symbol_slot < resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
-                                            resolved,
-                                            symbol_slot
-                                        ) == |resolved_syntax_side_table|::KIND_MACHINE {
+                                    let first: u64 = |prepared_syntax_side_table|::spec_arg_start_get(@prepared.specs, instance) as u64;
+                                    match first < prepared.specs.type_args.length && first < (prepared.specs.type_args_count as u64) {
                                         true -> {
-                                            _ = |lowered_program|::set_callback_symbol(program, mslot, symbol);
+                                            let symbol: u32 = |prepared_syntax_side_table|::spec_type_args_get(@prepared.specs, first);
+                                            let symbol_slot: u64 = (symbol as u64) -| 1;
+                                            match symbol > 0 && symbol <= resolved.symbol_count && symbol_slot < resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
+                                                    resolved,
+                                                    symbol_slot
+                                                ) == |resolved_syntax_side_table|::KIND_MACHINE {
+                                                true -> {
+                                                    _ = |lowered_program|::set_callback_symbol(program, mslot, symbol);
+                                                },
+                                                false -> {}
+                                            };
                                         },
                                         false -> {}
                                     };
                                 },
                                 false -> {}
                             };
-                        },
-                        false -> {}
-                    };
-                    _ = |lowered_program|::set_impossible_return(program, mslot, |record_storage|::uninhabited(@typed.pool, program, return_type));
-                    |ranking_inputs|::progress(tables, resolved, typed, prepared, @declaration, program, local_start, mslot);
-                    match val_map.calls_open_callable {
-                        true -> {
-                            let mutable_slice_14: @mutable [|lowered_program|::MachineContractRow] = |lowered_program|::machine_meta_mut_slice(program);
-                            match mslot < mutable_slice_14.length {
+                            _ = |lowered_program|::set_impossible_return(program, mslot, |record_storage|::uninhabited(@typed.pool, program, return_type));
+                            |ranking_inputs|::progress(tables, resolved, typed, prepared, @declaration, program, local_start, mslot);
+                            match val_map.calls_open_callable {
                                 true -> {
-                                    mutable_slice_14[mslot].progress.derive_termination = false;
+                                    let mutable_slice_14: @mutable [|lowered_program|::MachineContractRow] = |lowered_program|::machine_meta_mut_slice(program);
+                                    match mslot < mutable_slice_14.length {
+                                        true -> {
+                                            mutable_slice_14[mslot].progress.derive_termination = false;
+                                        },
+                                        false -> {}
+                                    };
                                 },
                                 false -> {}
                             };
-                        },
-                        false -> {}
-                    };
-                    _ = |lowered_program|::append_machine(
-                        program,
-                        |lowered_program|::LoweredMachine {
-                            sym_id: machine_sym,
-                            spec_id: spec_id,
-                            param_start: local_start,
-                            param_count: arity,
-                            return_type: return_type,
-                            entry_block: entry_block,
-                            block_start: block_start,
-                            block_count: block_count,
-                            local_start: local_start,
-                            local_count: local_count
-                        }
-                    );
-                    let first_comparison: u64 = program.comparison_count;
-                    // A nested machine has its own clauses on the same syntax
-                    // page. Assign routes before advancing to another machine.
-                    match declaration.clauses.count > 0 && |lowered_program|::is_ok(program) {
-                        true -> {
-                            let start: u64 = declaration.clauses.start.arena_index as u64;
-                            let count: u64 = declaration.clauses.count as u64;
-                            let used: u64 = clauses.used as u64;
-                            let owner: u32 = program.machine_count;
-                            match start > 0 && used <= clauses.items.length {
-                                true ->
-                                    lower_contracts(source, tables, resolved, typed, prepared, clauses, start - 1, count, owner, machine_sym, pspan, program),
-                                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
+                            _ = |lowered_program|::append_machine(
+                                program,
+                                |lowered_program|::LoweredMachine {
+                                    sym_id: machine_sym,
+                                    spec_id: spec_id,
+                                    param_start: local_start,
+                                    param_count: arity,
+                                    return_type: return_type,
+                                    entry_block: entry_block,
+                                    block_start: block_start,
+                                    block_count: block_count,
+                                    local_start: local_start,
+                                    local_count: local_count
+                                }
+                            );
+                            let first_comparison: u64 = program.comparison_count;
+                            // A nested machine has its own clauses on the same syntax
+                            // page. Assign routes before advancing to another machine.
+                            match declaration.clauses.count > 0 && |lowered_program|::is_ok(program) {
+                                true -> {
+                                    let start: u64 = declaration.clauses.start.arena_index as u64;
+                                    let count: u64 = declaration.clauses.count as u64;
+                                    let used: u64 = clauses.used as u64;
+                                    let owner: u32 = program.machine_count;
+                                    match start > 0 && used <= clauses.items.length {
+                                        true ->
+                                            lower_contracts(
+                                                source,
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                clauses,
+                                                start - 1,
+                                                count,
+                                                owner,
+                                                machine_sym,
+                                                pspan,
+                                                program
+                                            ),
+                                        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
+                                    };
+                                },
+                                false -> {}
                             };
-                        },
-                        false -> {}
+                            |order|::discharge(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                clauses,
+                                declaration.clauses,
+                                |dynamic_buffer|::as_slice::<|order|::Obligation>(@work_stack.final_guards),
+                                0,
+                                mslot,
+                                first_comparison,
+                                program
+                            );
+                            match program.summarizing {
+                                true -> |service_ceilings|::summarize_body(typed, program, mslot, first_literal),
+                                false -> {}
+                            };
+                        }
                     };
-                    |order|::discharge(
-                        tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        clauses,
-                        declaration.clauses,
-                        |dynamic_buffer|::as_slice::<|order|::Obligation>(@work_stack.final_guards),
-                        0,
-                        mslot,
-                        first_comparison,
-                        program
-                    );
                     match !|lowered_program|::is_ok(program) && program.refusal.span_start == 0u64 && program.refusal.span_end == 0u64 {
                         true -> {
                             program.refusal.span_start = declaration.span.span.start as u64;
@@ -8894,7 +9022,7 @@ machine lower_instance(
                             true -> |typed_syntax_side_table|::binding_domains_get(typed, binding),
                             false -> domain_symbol_from_type_ref(source, tables, resolved, reference)
                         };
-                        match domain_symbol > 0u32 && local_id > 0u32 && (local_id as u64) <= program.locals.length {
+                        match program.wave_end == 0 && domain_symbol > 0u32 && local_id > 0u32 && (local_id as u64) <= program.locals.length {
                             true -> {
                                 let dbounds: |lowered_program|::DomainBounds = |lowered_program|::domain_bounds(program, domain_symbol as u64);
                                 let restore: bool8 = |typed_syntax_side_table|::type_kind(@typed.pool, param_ty) == |typed_syntax_side_table|::TY_KIND_REFERENCE
@@ -8951,6 +9079,81 @@ machine lower_instance(
             false -> {}
         };
     }
+}
+
+// Emit exactly the catalogued specialization using the same expression and
+// control-flow lowerer that supplied its summary. Keep the declaration-time
+// contracts, callback bindings, and global local/block identities immutable.
+public machine lower_planned_instance(
+    decoded: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    declaration: |machines|::Machine,
+    values: @mutable ExprValueMap,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = program.wave_cursor as u64;
+    match program.summarizing || program.wave_cursor >= program.wave_end || program.wave_end > program.machine_count || slot >= program.machines.length
+            || slot >= program.machine_meta.length {
+        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        false -> {
+            let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
+            let body: |lowered_program|::BodySummary = |lowered_program|::machine_meta_at(program, slot).body;
+            let locals: u32 = program.local_count;
+            let blocks: u32 = program.block_count;
+            let literals: u64 = program.literal_count;
+            let first: u64 = program.inst_count as u64;
+            let arguments: u64 = program.arg_count as u64;
+            program.local_count = owner.local_start;
+            program.block_count = owner.block_start;
+            program.literal_count = body.first_literal;
+            match body.location.owner in |lowered_program|::BodyOwner::Prelude {
+                true -> |prelude_lower|::ensure_prelude_stub(resolved, typed, prepared, owner.spec_id, program),
+                false ->
+                    match |dynamic_buffer|::allocate::<|order|::Obligation>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed ->
+                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, owner.sym_id),
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                            mutable stack: LowerWorkStack = lower_work_stack_create(move buffer);
+                            lower_instance(
+                                @tables.spellings,
+                                decoded,
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                parameters,
+                                clauses,
+                                declaration,
+                                owner.sym_id,
+                                owner.spec_id,
+                                values,
+                                @mutable stack,
+                                program
+                            );
+                            lower_work_stack_release(move stack);
+                        }
+                    }
+            };
+            match (program.local_count as u64) == (owner.local_start as u64) + (owner.local_count as u64) && (program.block_count as u64) == (owner.block_start as u64) + (owner.block_count as u64)
+                    && program.literal_count == body.literal_limit && (program.inst_count as u64) == first + (body.instructions as u64) && (program.arg_count as u64) == arguments + (body.arguments as u64)
+                    && program.wave_cursor < program.wave_end {
+                true -> {
+                    program.wave_cursor = program.wave_cursor + 1;
+                },
+                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner.sym_id)
+            };
+            program.local_count = locals;
+            program.block_count = blocks;
+            program.literal_count = literals;
+        }
+    };
 }
 
 // Lowers a root machine and all its nested machines into `program`. A batch
@@ -9012,7 +9215,13 @@ public machine lower_machine_with_core(
     program: @mutable |lowered_program|::LoweredProgram
 ) {
     let source: @|spelling_pool|::StringPool = @tables.spellings;
-    let first_instruction: u32 = program.inst_count;
+    // A call-free root still establishes the prelude schemas. The edge
+    // cursor alone cannot distinguish that root from the next one.
+    let first_root: bool8 = program.machine_count == 0;
+    let first_site: u64 = match program.summarizing {
+        true -> program.service_edges.length,
+        false -> program.inst_count as u64
+    };
     match |dynamic_buffer|::allocate::<|order|::Obligation>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_sym),
         |dynamic_buffer|::CreateOutcome::Ok { buffer } if is_proof_only_inductive_machine(resolved, typed, machine_sym) ->
@@ -9056,7 +9265,7 @@ public machine lower_machine_with_core(
             lower_work_stack_release(move work_stack);
         }
     };
-    |prelude_lower|::ensure_called_prelude_machines(resolved, typed, prepared, first_instruction, program);
+    |prelude_lower|::ensure_called_prelude_machines(resolved, typed, prepared, first_root, first_site, program);
 
     machine drain_nested(
         core: CoreRankings,
@@ -9093,6 +9302,8 @@ public machine lower_machine_with_core(
                         match mslot < tables.nested_machines.items.length {
                             true -> {
                                 let nested_declaration: |machines|::Machine = |machines|::mach_items_get(@tables.nested_machines, mslot);
+                                program.location.owner = |lowered_program|::BodyOwner::Nested;
+                                program.location.declaration = mslot;
                                 lower_single_machine(
                                     core,
                                     source,

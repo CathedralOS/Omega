@@ -200,7 +200,7 @@ public machine physical_slot_and_storage_parent(
     x64_policy(@storage.names.calling);
     verify_x64(storage);
     check_plan(seeds, storage, @surface.types, "linux_x86_64_entry_plan");
-    checked_helper(storage, @surface.types);
+    checked_helper(storage, @mutable surface.types);
     // The shapes page has its own call numbers. It cannot supply the
     // provider declaration or lend its generation to a stale call.
     mutable wrong: |plans|::Plan = storage.names.plan;
@@ -1219,7 +1219,7 @@ machine retained_call(
                 |exprs|::ExpressionNode::Call { slot } -> |exprs|::call_at(@page.parsed.roots.tables.expressions, slot).callee.arena_index as u64,
                 _ -> 0u64
             };
-            let expr_syms: |resolved_pages|::SymbolSpan = binding_slice[0u64].expression_symbols;
+            let expr_syms: |symbols|::SymbolSpan = binding_slice[0u64].expression_symbols;
             let matches: bool8 = match head > 0 && head <= expr_syms.length {
                 true ->
                     |resolved_pages|::symbol_at(table, expr_syms, head - 1) == target && |typed|::is_boolean_type(
@@ -1704,7 +1704,7 @@ machine has_register_limit(
 
 machine checked_helper(
     storage: @mutable Storage,
-    types: @|typed|::TypedSyntaxSideTable
+    types: @mutable |typed|::TypedSyntaxSideTable
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -1712,7 +1712,7 @@ machine checked_helper(
     let owner: |realized|::Realization = storage.names.realization;
     let helper: u32 = storage.names.plan.helper;
     let source: u64 = storage.names.source_id;
-    require_true(|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types) == true);
+    require_true(|plans|::check_policy(@mutable storage.workspace, @mutable storage.shapes, owner, helper, source, types) == true);
     require_true(storage.shapes.policy.lowered.program.service_closure_count == 0);
     let entry: u64 = storage.shapes.policy.entry_id as u64;
     let machines: @[|lowered|::LoweredMachine] = |lowered|::machines_slice(@storage.shapes.policy.lowered.program);
@@ -1745,15 +1745,15 @@ machine checked_helper(
     blk.terminator_kind = |lowered|::TERM_NONE;
     require_true(|lowered|::set_blocks_at(@mutable storage.shapes.policy.lowered.program, block - 1, blk));
     require_true(|plans|::forwards_to(@storage.shapes.policy, owner, helper, source) == true);
-    require_true(!|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types));
+    require_true(!|plans|::check_policy(@mutable storage.workspace, @mutable storage.shapes, owner, helper, source, types));
     require_true(storage.shapes.policy.entry_id == 0 && storage.shapes.policy.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MISSING_TERMINATOR);
     blk.terminator_kind = terminator;
     require_true(|lowered|::set_blocks_at(@mutable storage.shapes.policy.lowered.program, block - 1, blk));
-    require_true(|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types) == true);
+    require_true(|plans|::check_policy(@mutable storage.workspace, @mutable storage.shapes, owner, helper, source, types) == true);
     let shape_binding_slice: @[|resolved_pages|::ResolvedPage] = |vm_pages|::as_slice::<|resolved_pages|::ResolvedPage>(@storage.shapes.binding);
     require_true(shape_binding_slice.length > 0u64);
     let shape_source_id: u64 = shape_binding_slice[0u64].source_id;
-    require_true(!|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, shape_source_id, types));
+    require_true(!|plans|::check_policy(@mutable storage.workspace, @mutable storage.shapes, owner, helper, shape_source_id, types));
     require_true(storage.shapes.policy.entry_id == 0 && !storage.shapes.policy.verdict.admitted);
 }
 

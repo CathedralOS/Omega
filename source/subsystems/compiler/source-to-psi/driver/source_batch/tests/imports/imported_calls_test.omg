@@ -697,11 +697,13 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
         let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
         mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
         mutable artifact: [u8; 32768];
+        mutable materialized: [|stage07|::CanonicalPsiPublishWorkspace; 0];
         let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
             @program,
             @verdict,
             @custody,
             "main",
+            @materialized[..],
             @mutable publication,
             @mutable artifact[..]
         );
@@ -726,6 +728,7 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
             @verdict,
             @custody,
             "main",
+            @materialized[..],
             @mutable publication,
             @mutable artifact[..]
         );

@@ -1,0 +1,408 @@
+// Shared write-root analysis. Lowering projects cross-machine effects while
+// the defining stores and projected values are live. Local proofs use the
+// same access path rules against the active wave.
+use lowered_program_ir.omg as lowered_program;
+use lowered_types.omg as types;
+use value_sources.omg;
+
+machine kind_of(
+    kinds: @[u8],
+    type_id: u32
+) -> u8 {
+    let index: u64 = type_id as u64;
+    transition index > 0 && index <= kinds.length {
+        true -> kinds[index - 1],
+        false -> 0
+    }
+}
+
+const DISJOINT_ITEM_LOCAL: u8 = 0u8;
+const DISJOINT_ITEM_VALUE: u8 = 1u8;
+
+data PushArgsResult [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+machine is_disjoint_write_root_direct(
+    program: @|lowered_program|::LoweredProgram,
+    kinds: @[u8],
+    target_local: u32,
+    subject_local: u32
+) -> bool8 {
+    let t_id: u64 = target_local as u64;
+    let s_id: u64 = subject_local as u64;
+    let outcome: bool8 = match t_id == 0u64 || s_id == 0u64 || target_local == subject_local || t_id >(program.local_count as u64) || t_id > program.locals.length
+            || s_id >(program.local_count as u64) || s_id > program.locals.length {
+        true -> false,
+        false -> {
+            let t_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, t_id - 1u64);
+            let s_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, s_id - 1u64);
+            // A non-reference stack local cannot alias another local or parameter.
+            // Two distinct parameters cannot alias under Omega's exclusive @mutable borrow rules.
+            let t_non_ref: bool8 = !t_row.is_param && kind_of(kinds, t_row.type_id as u32) != |types|::TY_KIND_REFERENCE;
+            let s_non_ref: bool8 = !s_row.is_param && kind_of(kinds, s_row.type_id as u32) != |types|::TY_KIND_REFERENCE;
+            let s_immutable_value: bool8 = !s_row.is_mutable && kind_of(kinds, s_row.type_id as u32) != |types|::TY_KIND_REFERENCE;
+            t_non_ref || s_immutable_value || (t_row.is_param && (s_row.is_param || s_non_ref))
+        }
+    };
+    outcome
+}
+
+machine is_pure_scalar_kind(
+    kind: u8
+) -> bool8 {
+    kind == |types|::TY_KIND_UNIT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_NEVER || kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_FLOAT
+        || kind == |types|::TY_KIND_POLICY_INTEGER || kind == |types|::TY_KIND_CONST_INTEGER
+}
+
+machine unwrap_write_projection(
+    program: @|lowered_program|::LoweredProgram,
+    target_val: u32
+) -> u32 {
+    unwrap(program, target_val, program.inst_count as u64)
+
+    machine unwrap(
+        program: @|lowered_program|::LoweredProgram,
+        val_id: u32,
+        depth: u64
+    ) -> u32
+        terminates by depth
+    {
+        let id: u64 = val_id as u64;
+        let outcome: u32 = match depth == 0u64 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+            true -> val_id,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, id - 1u64);
+                match (row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0u64) || row.op == |lowered_program|::OP_INDEX_READ || row.op == |lowered_program|::OP_BORROW
+                        || row.op == |lowered_program|::OP_DEREF || row.op == |lowered_program|::OP_COLLECTION_WINDOW {
+                    true -> unwrap(program, row.arg_a, depth - 1u64),
+                    false -> val_id
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine push_call_non_scalar_args(
+    program: @|lowered_program|::LoweredProgram,
+    kinds: @[u8],
+    arg_start: u64,
+    offset: u64,
+    arg_count: u64,
+    pending_ids: @mutable [u32; 16],
+    pending_kinds: @mutable [u8; 16],
+    count: u64
+) -> PushArgsResult
+    requires offset <= arg_count && count <= 16u64
+    terminates by arg_count - offset
+{
+    let outcome: PushArgsResult = match offset == arg_count {
+        true -> PushArgsResult { ok: true, count: count },
+        false -> {
+            let arg_pos: u64 = arg_start +| offset;
+            match arg_pos >= (program.arg_count as u64) || arg_pos >= program.args.length {
+                true -> PushArgsResult { ok: false, count: count },
+                false -> {
+                    let arg_val: u32 = |lowered_program|::args_at(program, arg_pos);
+                    let arg_id: u64 = arg_val as u64;
+                    match arg_id == 0u64 || arg_id >(program.inst_count as u64) || arg_id > program.insts.length {
+                        true -> PushArgsResult { ok: false, count: count },
+                        false -> {
+                            let arg_ty: u32 = |lowered_program|::insts_at(program, arg_id - 1u64).type_id as u32;
+                            let kind: u8 = kind_of(kinds, arg_ty);
+                            match {
+                                is_pure_scalar_kind(kind) ->
+                                    push_call_non_scalar_args(program, kinds, arg_start, offset + 1u64, arg_count, pending_ids, pending_kinds, count),
+                                count < 16u64 -> {
+                                    pending_ids[count] = arg_val;
+                                    pending_kinds[count] = DISJOINT_ITEM_VALUE;
+                                    push_call_non_scalar_args(program, kinds, arg_start, offset + 1u64, arg_count, pending_ids, pending_kinds, count + 1u64)
+                                },
+                                _ -> PushArgsResult { ok: false, count: count }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine disjoint_write_worklist(
+    program: @|lowered_program|::LoweredProgram,
+    kinds: @[u8],
+    subject_local: u32,
+    pending_ids: @mutable [u32; 16],
+    pending_kinds: @mutable [u8; 16],
+    count: u64,
+    fuel: u64
+) -> bool8
+    requires count <= 16u64
+    terminates by fuel
+{
+    let outcome: bool8 = match {
+        count == 0u64 -> true,
+        fuel == 0u64 -> false,
+        _ -> {
+            let tail: u64 = count - 1u64;
+            let item_kind: u8 = pending_kinds[tail];
+            let item_id: u32 = pending_ids[tail];
+            match {
+                item_kind == DISJOINT_ITEM_LOCAL -> {
+                    match is_disjoint_write_root_direct(program, kinds, item_id, subject_local) {
+                        true -> disjoint_write_worklist(program, kinds, subject_local, pending_ids, pending_kinds, tail, fuel - 1u64),
+                        false -> {
+                            let loc_id: u64 = item_id as u64;
+                            match loc_id > 0u64 && item_id != subject_local && loc_id <= (program.local_count as u64) && loc_id <= program.locals.length {
+                                false -> false,
+                                true -> {
+                                    let row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, loc_id - 1u64);
+                                    let kind: u8 = kind_of(kinds, row.type_id as u32);
+                                    match !row.is_param && !row.is_mutable && kind == |types|::TY_KIND_REFERENCE {
+                                        false -> false,
+                                        true -> {
+                                            let stored: u32 = |value_sources|::unique_store(program, item_id);
+                                            match stored != 0u32 {
+                                                false -> false,
+                                                true -> {
+                                                    pending_ids[tail] = stored;
+                                                    pending_kinds[tail] = DISJOINT_ITEM_VALUE;
+                                                    disjoint_write_worklist(program, kinds, subject_local, pending_ids, pending_kinds, tail + 1u64, fuel - 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                item_kind == DISJOINT_ITEM_VALUE -> {
+                    let root_local: u32 = write_target_local(program, item_id);
+                    match root_local != 0u32 {
+                        true -> {
+                            pending_ids[tail] = root_local;
+                            pending_kinds[tail] = DISJOINT_ITEM_LOCAL;
+                            disjoint_write_worklist(program, kinds, subject_local, pending_ids, pending_kinds, tail + 1u64, fuel - 1u64)
+                        },
+                        false -> {
+                            let base_val: u32 = unwrap_write_projection(program, item_id);
+                            let base_id: u64 = base_val as u64;
+                            match base_id > 0u64 && base_id <= (program.inst_count as u64) && base_id <= program.insts.length {
+                                false -> false,
+                                true -> {
+                                    let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, base_id - 1u64);
+                                    // Service indexing requires every call to resolve before
+                                    // any wave may be checked, including forward declarations.
+                                    let callee: u64 = |lowered_program|::find_machine_by_spec(program, row.arg_a) as u64;
+                                    let resolved: bool8 = (program.summarizing && row.arg_a != 0) || (callee > 0u64 && callee <= (program.machine_count as u64)
+                                        && callee <= program.machines.length);
+                                    let arg_start: u64 = row.arg_b as u64;
+                                    let arg_count: u64 = row.imm_u64;
+                                    let live_args: u64 = program.arg_count as u64;
+                                    match row.op == |lowered_program|::OP_CALL && resolved && arg_count > 0u64 && live_args <= program.args.length
+                                            && arg_start <= live_args && arg_count <= live_args - arg_start {
+                                        false -> false,
+                                        true -> {
+                                            let pushed: PushArgsResult = push_call_non_scalar_args(
+                                                program,
+                                                kinds,
+                                                arg_start,
+                                                0u64,
+                                                arg_count,
+                                                pending_ids,
+                                                pending_kinds,
+                                                tail
+                                            );
+                                            match pushed.ok && pushed.count <= 16u64 {
+                                                false -> false,
+                                                true ->
+                                                    disjoint_write_worklist(
+                                                        program,
+                                                        kinds,
+                                                        subject_local,
+                                                        pending_ids,
+                                                        pending_kinds,
+                                                        pushed.count,
+                                                        fuel - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+public machine is_disjoint_write_root(
+    program: @|lowered_program|::LoweredProgram,
+    kinds: @[u8],
+    target_local: u32,
+    subject_local: u32
+) -> bool8 {
+    let outcome: bool8 = match is_disjoint_write_root_direct(program, kinds, target_local, subject_local) {
+        true -> true,
+        false -> {
+            let t_id: u64 = target_local as u64;
+            let s_id: u64 = subject_local as u64;
+            match t_id > 0u64 && s_id > 0u64 && target_local != subject_local && t_id <= (program.local_count as u64) && t_id <= program.locals.length
+                    && s_id <= (program.local_count as u64) && s_id <= program.locals.length {
+                false -> false,
+                true -> {
+                    let t_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, t_id - 1u64);
+                    match !t_row.is_param && !t_row.is_mutable && kind_of(kinds, t_row.type_id as u32) == |types|::TY_KIND_REFERENCE {
+                        false -> false,
+                        true -> {
+                            mutable pending_ids: [u32; 16] = [
+                                0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
+                            ];
+                            mutable pending_kinds: [u8; 16] = [
+                                0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+                            ];
+                            pending_ids[0] = target_local;
+                            pending_kinds[0] = DISJOINT_ITEM_LOCAL;
+                            disjoint_write_worklist(program, kinds, subject_local, @mutable pending_ids, @mutable pending_kinds, 1u64, 16u64)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine is_disjoint_write_value(
+    program: @|lowered_program|::LoweredProgram,
+    kinds: @[u8],
+    target_val: u32,
+    subject_local: u32
+) -> bool8 {
+    let root_local: u32 = write_target_local(program, target_val);
+    let outcome: bool8 = match root_local != 0u32 {
+        true -> is_disjoint_write_root(program, kinds, root_local, subject_local),
+        false ->
+            match target_val == 0u32 || subject_local == 0u32 {
+                true -> false,
+                false -> {
+                    mutable pending_ids: [u32; 16] = [
+                        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
+                    ];
+                    mutable pending_kinds: [u8; 16] = [
+                        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+                    ];
+                    pending_ids[0] = target_val;
+                    pending_kinds[0] = DISJOINT_ITEM_VALUE;
+                    disjoint_write_worklist(program, kinds, subject_local, @mutable pending_ids, @mutable pending_kinds, 1u64, 16u64)
+                }
+            }
+    };
+    outcome
+}
+
+public machine write_target_local(
+    program: @|lowered_program|::LoweredProgram,
+    target_val: u32
+) -> u32 {
+    unwrap(program, target_val, program.inst_count as u64)
+
+    machine unwrap(
+        program: @|lowered_program|::LoweredProgram,
+        val_id: u32,
+        depth: u64
+    ) -> u32
+        terminates by depth
+    {
+        let direct: u32 = |value_sources|::loaded_local(program, val_id);
+        let outcome: u32 = match {
+            direct != 0u32 -> direct,
+            depth == 0u64 -> 0u32,
+            _ -> {
+                let value_id: u64 = val_id as u64;
+                match value_id > 0u64 && value_id <= (program.inst_count as u64) && value_id <= program.insts.length {
+                    false -> 0u32,
+                    true -> {
+                        let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
+                        match (row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0u64) || row.op == |lowered_program|::OP_INDEX_READ
+                                || row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_DEREF || row.op == |lowered_program|::OP_COLLECTION_WINDOW {
+                            true -> unwrap(program, row.arg_a, depth - 1u64),
+                            false -> 0u32
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine local_subject(
+    program: @|lowered_program|::LoweredProgram,
+    id: u32
+) -> u32 {
+    let index: u64 = id as u64;
+    let outcome: u32 = match index > 0u64 && index <= (program.inst_count as u64) && index <= program.insts.length {
+        false -> 0u32,
+        true -> {
+            let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index - 1u64);
+            let local: u64 = instruction.arg_a as u64;
+            match {
+                (instruction.op == |lowered_program|::OP_LOAD_LOCAL || instruction.op == |lowered_program|::OP_PARAM) && local > 0u64 && local <= (program.local_count as u64) && local <= program.locals.length && |lowered_program|::locals_at(program, local - 1u64).type_id == instruction.type_id ->
+                    instruction.arg_a,
+                (instruction.op == |lowered_program|::OP_BORROW || instruction.op == |lowered_program|::OP_DEREF) && instruction.arg_a > 0u32 && (instruction.arg_a as u64) <= program.insts.length ->
+                    |value_sources|::loaded_local(program, instruction.arg_a),
+                _ -> 0u32
+            }
+        }
+    };
+    outcome
+}
+
+// A non-reference projection exposes its first field, in one-based units.
+public machine projected_field(
+    program: @|lowered_program|::LoweredProgram,
+    kinds: @[u8],
+    target_val: u32,
+    protected_local: u32
+) -> u64 {
+    transition protected_local == 0u32 {
+        true -> 0,
+        false -> unwrap_sibling(program, kinds, target_val, protected_local, program.inst_count as u64)
+    }
+
+    machine unwrap_sibling(
+        program: @|lowered_program|::LoweredProgram,
+        kinds: @[u8],
+        val_id: u32,
+        protected_local: u32,
+        depth: u64
+    ) -> u64
+        terminates by depth
+    {
+        let value_id: u64 = val_id as u64;
+        let outcome: u64 = match depth == 0u64 || value_id == 0u64 || value_id >(program.inst_count as u64) || value_id > program.insts.length {
+            true -> 0,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_id - 1u64);
+                let non_ref_field: bool8 = row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0u64 && kind_of(kinds, row.type_id as u32) != |types|::TY_KIND_REFERENCE;
+                match {
+                    non_ref_field && local_subject(program, row.arg_a) == protected_local -> (row.arg_b as u64) + 1,
+                    non_ref_field -> unwrap_sibling(program, kinds, row.arg_a, protected_local, depth - 1u64),
+                    row.op == |lowered_program|::OP_COLLECTION_WINDOW || row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_DEREF || row.op == |lowered_program|::OP_INDEX_READ ->
+                        unwrap_sibling(program, kinds, row.arg_a, protected_local, depth - 1u64),
+                    _ -> 0
+                }
+            }
+        };
+        outcome
+    }
+}

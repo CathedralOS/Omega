@@ -27,6 +27,7 @@ use driver/source_batch/stages/resolve_source_batch.omg as resolve;
 use driver/source_batch/stages/type_source_batch.omg as typing;
 use driver/source_batch/stages/prepare_source_batch.omg as prepare;
 use driver/source_batch/support/adapter_requests.omg;
+use driver/source_batch/wave_publication.omg;
 
 // A proved default only needs the active case. Explicit construction
 // requires a supported representation for every field and case.
@@ -413,6 +414,8 @@ machine emit(
                                     |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
                                 _ -> {
                                     let before: u32 = program.machine_count;
+                                    program.location.owner = |lowered_program|::BodyOwner::Root;
+                                    program.location.declaration = index;
                                     |stage05|::lower_machine_with_core(
                                         |stage05|::CoreRankings {
                                             implicit: true,
@@ -798,7 +801,9 @@ machine emit(
                     declaration.bodyless || |resolved_syntax_side_table|::body_deferred(resolved, member) || !|prepared_syntax_side_table|::body_prepared(resolved, prepared, member) -> {},
                     member == |resolved_syntax_side_table|::SYMBOL_NONE ->
                         |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
-                    _ ->
+                    _ -> {
+                        program.location.owner = |lowered_program|::BodyOwner::Signature;
+                        program.location.declaration = slot;
                         |stage05|::lower_machine_with_core(
                             |stage05|::CoreRankings { implicit: true, qualified: false },
                             decoded,
@@ -812,7 +817,8 @@ machine emit(
                             member,
                             values,
                             program
-                        )
+                        );
+                    }
                 };
                 lower_defaults(source, decoded, roots, resolved, typed, prepared, signatures, owner, values, program, offset + 1)
             }
@@ -867,6 +873,8 @@ machine emit(
                                         |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member_symbol),
                                     _ -> {
                                         let before: u32 = program.machine_count;
+                                        program.location.owner = |lowered_program|::BodyOwner::Conformance;
+                                        program.location.declaration = slot;
                                         |stage05|::lower_machine_with_core(
                                             |stage05|::CoreRankings { implicit: true, qualified: false },
                                             decoded,
@@ -918,6 +926,9 @@ machine emit(
 }
 
 public data PolicyProgram [linear] {
+    entry: |resolve|::ResolvedPage;
+    provider_length: u64;
+    helper_length: u64;
     facts: |prepared_syntax_side_table|::PreparedSyntaxSideTable;
     program: |lowered_program|::LoweredProgram;
 }
@@ -941,7 +952,16 @@ public machine policy_program_create(
                 },
                 |lowered_program|::LoweredProgramCreateOutcome::Ok { program } ->
                     PolicyProgramCreateOutcome::Ok {
-                        body: PolicyProgram { facts: move facts, program: move program }
+                        body: PolicyProgram {
+                            entry: |resolve|::ResolvedPage {
+                                syntax_extent: |resolved_syntax_side_table|::SyntaxExtent::Rows { rows: |resolved_syntax_side_table|::SyntaxRows { .. } },
+                                ..
+                            },
+                            provider_length: 0,
+                            helper_length: 0,
+                            facts: move facts,
+                            program: move program
+                        }
                     }
             }
         }
@@ -954,7 +974,7 @@ public machine policy_program_release(
 )
     reaches |vmem|::OsPageMemory
 {
-    let { facts, program } = move body;
+    let { facts, program, .. } = move body;
     |lowered_program|::lowered_program_release(move program);
     |prepared_syntax_side_table|::prepared_syntax_side_table_release(move facts);
 }
@@ -984,21 +1004,36 @@ public machine lower_policy(
     resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     body: @mutable PolicyProgram
-) -> bool8 {
+) -> bool8
+    reaches |vmem|::OsPageMemory
+{
     |stage05|::begin_prepared_program(resolved, typed, @body.facts, @mutable body.program);
-    let outcome: bool8 = match |stage05|::expr_value_map_create() {
+    body.entry = $entry;
+    body.provider_length = source.length;
+    body.helper_length = helper_source.length;
+    body.program.summarizing = true;
+    let complete: bool8 = match |stage05|::expr_value_map_create() {
         |stage05|::ExprValueMapCreateOutcome::Failed -> false,
         |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
             mutable values: |stage05|::ExprValueMap = move created_values;
-            let lower_policy_in_succeeded: bool8 = lower_policy_in(
+            let record_page: |prepare|::PreparedPage = |prepare|::page_at(facts, 2);
+            let layouts: ModuleResult = lower_records(
                 vocabulary,
                 records,
                 record_types,
+                @record_page,
+                resolved,
+                typed,
+                @mutable body.facts,
+                @mutable values,
+                @mutable body.program
+            );
+            let ready: bool8 = visit_policy_pages(
+                layouts,
                 source,
-                parsed,
-                entry,
-                provider,
                 helper_source,
+                parsed,
+                provider,
                 helpers,
                 imported,
                 types,
@@ -1009,21 +1044,81 @@ public machine lower_policy(
                 body
             );
             |stage05|::expr_value_map_release(move values);
-            lower_policy_in_succeeded
+            match ready {
+                false -> false,
+                true -> {
+                    |stage05|::finish_callable_projection(resolved, typed, @mutable body.program);
+                    |lowered_program|::is_ok(@body.program)
+                }
+            }
         }
+    };
+    body.program.summarizing = false;
+    body.program.summarized = complete;
+    let end: u32 = |wave_publication|::next_limit(0, body.program.machine_count);
+    transition complete {
+        false -> false,
+        true -> lower_policy_wave(parsed, provider, helpers, imported, types, facts, resolved, typed, body, end)
+    }
+}
+
+// Body emission uses the frozen locations and decoded syntax. Only the
+// declaration pass needs the source text to bind machine requirements.
+public machine lower_policy_wave(
+    parsed: @|syntax|::ParsedText,
+    provider: @|typing|::TypedPage,
+    helpers: @|syntax|::ParsedText,
+    imported: @|resolve|::ResolvedPage,
+    types: @|typing|::TypedPage,
+    facts: @|prepare|::PreparedBatch,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    body: @mutable PolicyProgram,
+    end: u32
+) -> bool8
+    reaches |vmem|::OsPageMemory
+{
+    let limit: u32 = |wave_publication|::next_limit(body.program.wave_end, body.program.machine_count);
+    let outcome: bool8 = match {
+        !body.program.summarized || end > limit || !begin_wave(@mutable body.program, end) -> false,
+        _ ->
+            match |stage05|::expr_value_map_create() {
+                |stage05|::ExprValueMapCreateOutcome::Failed -> {
+                    |lowered_program|::record_refusal(@mutable body.program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0);
+                    false
+                },
+                |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
+                    mutable values: |stage05|::ExprValueMap = move created_values;
+                    let ready: bool8 = visit_policy_pages(
+                        ModuleResult::Complete,
+                        "",
+                        "",
+                        parsed,
+                        provider,
+                        helpers,
+                        imported,
+                        types,
+                        facts,
+                        resolved,
+                        typed,
+                        @mutable values,
+                        body
+                    );
+                    |stage05|::expr_value_map_release(move values);
+                    finish_wave(@mutable body.program);
+                    ready && |lowered_program|::is_ok(@body.program)
+                }
+            }
     };
     outcome
 }
 
-machine lower_policy_in(
-    vocabulary: @|parser|::ParsedRootItems,
-    records: @|resolve|::ResolvedPage,
-    record_types: @|typing|::TypedPage,
+machine visit_policy_pages(
+    layouts: ModuleResult,
     source: @[u8],
-    parsed: @|syntax|::ParsedText,
-    entry: @|resolve|::ResolvedPage,
-    provider: @|typing|::TypedPage,
     helper_source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    provider: @|typing|::TypedPage,
     helpers: @|syntax|::ParsedText,
     imported: @|resolve|::ResolvedPage,
     types: @|typing|::TypedPage,
@@ -1032,41 +1127,54 @@ machine lower_policy_in(
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     values: @mutable |stage05|::ExprValueMap,
     body: @mutable PolicyProgram
-) -> bool8 {
-    let record_page: |prepare|::PreparedPage = |prepare|::page_at(facts, 2);
+) -> bool8
+    reaches |vmem|::OsPageMemory
+{
     let entry_page: |prepare|::PreparedPage = |prepare|::page_at(facts, 0);
     let helper_page: |prepare|::PreparedPage = |prepare|::page_at(facts, 1);
-    let layouts: ModuleResult = lower_records(
-        vocabulary,
-        records,
-        record_types,
-        @record_page,
-        resolved,
-        typed,
-        @mutable body.facts,
-        values,
-        @mutable body.program
-    );
+    body.program.location = |lowered_program|::BodyLocation { .. };
     let first: ModuleResult = match layouts in ModuleResult::Complete {
-        true -> visit(Pass::Machines, source, parsed, entry, provider, @entry_page, resolved, typed, @mutable body.facts, values, @mutable body.program),
+        true ->
+            visit(
+                Pass::Machines,
+                source,
+                body.provider_length,
+                parsed,
+                @body.entry,
+                provider,
+                @entry_page,
+                resolved,
+                typed,
+                @mutable body.facts,
+                values,
+                @mutable body.program
+            ),
         false -> layouts
     };
+    body.program.location.page = 1;
     let result: ModuleResult = match first in ModuleResult::Complete {
         false -> first,
         true ->
-            visit(Pass::Machines, helper_source, helpers, imported, types, @helper_page, resolved, typed, @mutable body.facts, values, @mutable body.program)
+            visit(
+                Pass::Machines,
+                helper_source,
+                body.helper_length,
+                helpers,
+                imported,
+                types,
+                @helper_page,
+                resolved,
+                typed,
+                @mutable body.facts,
+                values,
+                @mutable body.program
+            )
     };
-    |typing|::load_binding(entry, resolved);
+    body.program.location.page = 0;
+    |typing|::load_binding(@body.entry, resolved);
     |typing|::load_page(provider, typed);
     |prepare|::load_page(@entry_page, @mutable body.facts);
-    let outcome: bool8 = match result in ModuleResult::Complete {
-        false -> false,
-        true -> {
-            |stage05|::finish_callable_projection(resolved, typed, @mutable body.program);
-            |lowered_program|::is_ok(@body.program)
-        }
-    };
-    outcome
+    (result in ModuleResult::Complete) && |resolved_syntax_side_table|::is_ok(resolved) && |typed_syntax_side_table|::is_ok(typed) && |prepared_syntax_side_table|::is_ok(@body.facts)
 }
 
 // Specialization IDs refer to the shared prepared table. Machine IDs
@@ -1091,7 +1199,8 @@ public machine forwarding_machine(
     let caller_id: u64 = |lowered_program|::find_machine_by_spec(program, provider) as u64;
     let helper_id: u64 = |lowered_program|::find_machine_by_spec(program, callee) as u64;
     let outcome: u32 = match {
-        !|lowered_program|::is_ok(program) || caller_id == 0 || caller_id == helper_id || caller_id > program.machines.length -> 0,
+        !program.summarized || !|lowered_program|::is_ok(program) || provider == 0 || callee == 0 || caller_id == 0 || caller_id == helper_id || caller_id > program.machines.length || caller_id > program.machine_meta.length ->
+            0,
         helper_id == 0 || helper_id > program.machines.length || |lowered_program|::machines_at(program, helper_id - 1).sym_id != helper -> 0,
         _ -> {
             let forwarder: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, caller_id - 1);
@@ -1101,54 +1210,13 @@ public machine forwarding_machine(
                 forwarder.sym_id != owner || forwarder.param_count != 1 || target.param_count != 1 || forwarder.return_type != target.return_type -> 0,
                 forwarder.block_count != 1 || block >= program.block_count as u64 || block >= program.blocks.length || (forwarder.entry_block as u64) != block + 1 ->
                     0,
-                _ ->
-                    match forwards_parameter(program, forwarder, |lowered_program|::blocks_at(program, block), callee) {
-                        true -> caller_id as u32,
-                        false -> 0
-                    }
+                |lowered_program|::machine_meta_at(program, caller_id - 1).returned.selected.forwarding_spec != callee -> 0,
+                // The active wave is inspectable before checking. A changed
+                // call must still agree with the frozen forwarding evidence.
+                caller_id > program.wave_start as u64 && caller_id <= program.wave_end as u64 && |lowered_program|::return_choice(program, forwarder).selected.forwarding_spec != callee ->
+                    0,
+                _ -> caller_id as u32
             }
-        }
-    };
-    outcome
-}
-
-machine forwards_parameter(
-    program: @|lowered_program|::LoweredProgram,
-    forwarder: |lowered_program|::LoweredMachine,
-    block: |lowered_program|::LoweredBlock,
-    callee: u32
-) -> bool8 {
-    let result: u64 = block.term_val_a as u64;
-    let first: u64 = block.inst_start as u64;
-    let outcome: bool8 = match {
-        block.terminator_kind != |lowered_program|::TERM_RETURN || result <= first || result - first > block.inst_count as u64 -> false,
-        result > program.inst_count as u64 || result > program.insts.length -> false,
-        _ -> {
-            let call: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, result - 1);
-            let start: u64 = call.arg_b as u64;
-            match {
-                call.op != |lowered_program|::OP_CALL || call.arg_a != callee || call.imm_u64 != 1 || call.type_id != forwarder.return_type -> false,
-                start >= program.args.length || start >= program.arg_count as u64 -> false,
-                _ -> forwarded_argument(program, |lowered_program|::args_at(program, start), first, result, forwarder.param_start)
-            }
-        }
-    };
-    outcome
-}
-
-machine forwarded_argument(
-    program: @|lowered_program|::LoweredProgram,
-    value_id: u32,
-    first: u64,
-    result_id: u64,
-    parameter_start: u32
-) -> bool8 {
-    let value: u64 = value_id as u64;
-    let outcome: bool8 = match {
-        value == 0 || value > program.insts.length || value <= first || value >= result_id -> false,
-        _ -> {
-            let argument: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value - 1);
-            (argument.op == |lowered_program|::OP_LOAD_LOCAL || argument.op == |lowered_program|::OP_PARAM) && (argument.arg_a as u64) == (parameter_start as u64) + 1
         }
     };
     outcome
@@ -1162,7 +1230,24 @@ public machine lower_prepared_file(
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     program: @mutable |lowered_program|::LoweredProgram
 ) {
+    summarize_prepared_file(source, parsed, resolved, typed, prepared, program);
+    let count: u32 = program.machine_count;
+    match |lowered_program|::is_ok(program) && count != 0 {
+        true -> lower_file_wave(parsed, resolved, typed, prepared, program, count),
+        false -> {}
+    };
+}
+
+public machine summarize_prepared_file(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
     |stage05|::begin_prepared_program(resolved, typed, prepared, program);
+    program.summarizing = true;
     let direct: [u32; 0] = [];
     let used: u64 = parsed.tokens.decoded_byte_len;
     let decoded: @[u8] = |tokens|::stream_decoded_bytes(@parsed.tokens);
@@ -1179,6 +1264,69 @@ public machine lower_prepared_file(
                     |stage05|::finish_lowered_program(resolved, typed, program)
                 }
             }
+    };
+    program.summarizing = false;
+    program.summarized = |lowered_program|::is_ok(program);
+}
+
+public machine lower_file_wave(
+    parsed: @|syntax|::ParsedText,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram,
+    end: u32
+) {
+    let used: u64 = parsed.tokens.decoded_byte_len;
+    let decoded: @[u8] = |tokens|::stream_decoded_bytes(@parsed.tokens);
+    match used <= decoded.length && begin_wave(program, end) {
+        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        true ->
+            match |stage05|::expr_value_map_create() {
+                |stage05|::ExprValueMapCreateOutcome::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
+                    mutable values: |stage05|::ExprValueMap = move created_values;
+                    let remaining: u32 = end -| program.wave_start;
+                    emit_wave(@decoded[..used], @parsed.roots, resolved, typed, prepared, @mutable values, program, remaining);
+                    |stage05|::expr_value_map_release(move values);
+                    finish_wave(program);
+                }
+            }
+    };
+}
+
+machine begin_wave(
+    program: @mutable |lowered_program|::LoweredProgram,
+    end: u32
+) -> bool8 {
+    let first: u32 = program.wave_end;
+    let outcome: bool8 = match {
+        !|lowered_program|::is_ok(program) || program.summarizing || program.wave_cursor != first || first >= end || end > program.machine_count || (end as u64) > program.machine_meta.length ->
+            false,
+        _ -> {
+            |lowered_program|::clear_wave(program);
+            program.wave_start = first;
+            program.wave_end = end;
+            true
+        }
+    };
+    outcome
+}
+
+machine finish_wave(
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    let first: u64 = program.wave_start as u64;
+    let end: u64 = program.wave_end as u64;
+    match |lowered_program|::is_ok(program) {
+        false -> {},
+        true -> {
+            |lowered_program|::index_local_stores_for(program, first, end);
+            match program.local_stores_indexed && program.wave_cursor == program.wave_end {
+                true -> {},
+                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+            };
+        }
     };
 }
 
@@ -1273,9 +1421,105 @@ public machine finalization_result(
     }
 }
 
+// A frozen location selects a single declaration without scanning unrelated
+// roots, nested declarations, or every specialization of a generic again.
+data PlannedBody [copy] {
+    case Missing;
+    case Ready(declaration: |machine_decl|::Machine);
+}
+
+machine planned_body(
+    roots: @|parser|::ParsedRootItems,
+    location: |lowered_program|::BodyLocation
+) -> PlannedBody {
+    let slot: u64 = location.declaration;
+    let outcome: PlannedBody = match location.owner {
+        |lowered_program|::BodyOwner::Root ->
+            match slot < roots.count && slot < roots.items.length {
+                false -> PlannedBody::Missing,
+                true ->
+                    match |parser|::root_items_get(roots, slot) {
+                        |parser|::Root::Machine { declaration } -> PlannedBody::Ready { declaration: declaration },
+                        _ -> PlannedBody::Missing
+                    }
+            },
+        |lowered_program|::BodyOwner::Signature ->
+            match slot < roots.signatures.items.length && slot < (roots.signatures.used as u64) {
+                true -> PlannedBody::Ready {
+                        declaration: |machine_decl|::mach_items_get(@roots.signatures, slot)
+                    },
+                false -> PlannedBody::Missing
+            },
+        |lowered_program|::BodyOwner::Nested ->
+            match slot < roots.tables.nested_machines.items.length && slot < (roots.tables.nested_machines.used as u64) {
+                true -> PlannedBody::Ready {
+                        declaration: |machine_decl|::mach_items_get(@roots.tables.nested_machines, slot)
+                    },
+                false -> PlannedBody::Missing
+            },
+        |lowered_program|::BodyOwner::Conformance ->
+            match slot < roots.conformances.items.length && slot < (roots.conformances.used as u64) {
+                false -> PlannedBody::Missing,
+                true ->
+                    match |machine_decl|::conf_items_get(@roots.conformances, slot) {
+                        |machine_decl|::ConformanceMember::Machine { declaration,.. } -> PlannedBody::Ready { declaration: declaration },
+                        |machine_decl|::ConformanceMember::Selection { .. } -> PlannedBody::Missing
+                    }
+            },
+        |lowered_program|::BodyOwner::Prelude -> PlannedBody::Ready { declaration: |machine_decl|::Machine { .. } }
+    };
+    outcome
+}
+
+machine emit_wave(
+    decoded: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    values: @mutable |stage05|::ExprValueMap,
+    program: @mutable |lowered_program|::LoweredProgram,
+    remaining: u32
+)
+    reaches |vmem|::OsPageMemory
+    terminates by remaining
+{
+    let slot: u64 = program.wave_cursor as u64;
+    match {
+        remaining == 0 || program.wave_cursor == program.wave_end || !|lowered_program|::is_ok(program) -> {},
+        slot >= program.machine_meta.length -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        _ -> {
+            let location: |lowered_program|::BodyLocation = |lowered_program|::machine_meta_at(program, slot).body.location;
+            match location.page == program.location.page {
+                false -> {},
+                true ->
+                    match planned_body(roots, location) {
+                        PlannedBody::Missing -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                        PlannedBody::Ready { declaration } -> {
+                            |stage05|::lower_planned_instance(
+                                decoded,
+                                @roots.tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                @roots.parameters,
+                                @roots.clauses,
+                                declaration,
+                                values,
+                                program
+                            );
+                            emit_wave(decoded, roots, resolved, typed, prepared, values, program, remaining - 1)
+                        }
+                    }
+            }
+        }
+    };
+}
+
 machine visit(
     pass: Pass,
     source: @[u8],
+    source_length: u64,
     parsed: @|syntax|::ParsedText,
     binding: @|resolve|::ResolvedPage,
     types: @|typing|::TypedPage,
@@ -1294,7 +1538,7 @@ machine visit(
     let count: u64 = parsed.roots.tables.expressions.count;
     let outcome: ModuleResult = match {
         !facts.valid || facts.expr_count != count -> ModuleResult::InvalidPage { source_id: source_id },
-        used > decoded.length || parsed.roots.count > parsed.roots.items.length || parsed.roots.tables.text.count != 1 || generation == 0 || parsed.roots.tables.text.sources[0].generation != generation || (parsed.roots.tables.text.sources[0].text_len as u64) != source.length ->
+        used > decoded.length || parsed.roots.count > parsed.roots.items.length || parsed.roots.tables.text.count != 1 || generation == 0 || parsed.roots.tables.text.sources[0].generation != generation || (parsed.roots.tables.text.sources[0].text_len as u64) != source_length || (program.wave_end == 0 && source.length != source_length) ->
             ModuleResult::InvalidPage { source_id: source_id },
         binding.headers_only || !types.valid || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != source_id || types.generation != generation || types.module_scope != scope || facts.source_id != source_id || facts.generation != generation || facts.module_scope != scope ->
             ModuleResult::InvalidPage { source_id: source_id },
@@ -1307,19 +1551,26 @@ machine visit(
             |prepare|::load_expressions(facts, prepared, count);
             match |prepared_syntax_side_table|::is_ok(prepared) && |typed_syntax_side_table|::is_ok(typed) && |resolved_syntax_side_table|::is_ok(resolved) {
                 true ->
-                    emit(
-                        pass,
-                        source,
-                        @decoded[..used],
-                        @parsed.roots,
-                        |resolve|::symbols(resolved, binding.root_syms),
-                        resolved,
-                        typed,
-                        prepared,
-                        values,
-                        program,
-                        0
-                    ),
+                    match program.wave_end != 0 {
+                        true -> {
+                            let remaining: u32 = program.wave_end -| program.wave_cursor;
+                            emit_wave(@decoded[..used], @parsed.roots, resolved, typed, prepared, values, program, remaining);
+                        },
+                        false ->
+                            emit(
+                                pass,
+                                source,
+                                @decoded[..used],
+                                @parsed.roots,
+                                |resolve|::symbols(resolved, binding.root_syms),
+                                resolved,
+                                typed,
+                                prepared,
+                                values,
+                                program,
+                                0
+                            )
+                    },
                 false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
             };
             |prepared_syntax_side_table|::clear_expression_prefix(prepared, count);
@@ -1428,7 +1679,7 @@ public machine lower_with_entry(
     outcome
 }
 
-// Save the active columns before lowering and reuse the same buffers across batches.
+// Inspection clients request one complete range from the same wave emitter.
 public machine lower_with_scratch(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
@@ -1446,7 +1697,162 @@ public machine lower_with_scratch(
     prior_facts: @mutable |prepare|::PreparedBatch,
     scratch: @mutable |syntax|::ParsedText
 ) -> ModuleResult {
+    let summary: ModuleResult = summarize_with_scratch(
+        source,
+        parsed,
+        entry,
+        bytes,
+        additional,
+        bindings,
+        pages,
+        facts,
+        resolved,
+        typed,
+        prepared,
+        program,
+        prior,
+        prior_facts,
+        scratch
+    );
+    let count: u32 = program.machine_count;
+    let outcome: ModuleResult = match summary in ModuleResult::Complete && count != 0 {
+        false -> summary,
+        true ->
+            lower_wave_with_scratch(
+                source,
+                parsed,
+                entry,
+                bytes,
+                additional,
+                bindings,
+                pages,
+                facts,
+                resolved,
+                typed,
+                prepared,
+                program,
+                prior,
+                prior_facts,
+                scratch,
+                count
+            )
+    };
+    outcome
+}
+
+// The catalog owns declarations and call edges. Live operands are retired at
+// each specialization, before the next machine touches the instruction arena.
+public machine summarize_with_scratch(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    entry: @|resolve|::ResolvedPage,
+    bytes: @[u8],
+    additional: |packed|::View,
+    bindings: @[|resolve|::ResolvedPage],
+    pages: @|typing|::TypedBatch,
+    facts: @|prepare|::PreparedBatch,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram,
+    prior: @mutable |typing|::TypedBatch,
+    prior_facts: @mutable |prepare|::PreparedBatch,
+    scratch: @mutable |syntax|::ParsedText
+) -> ModuleResult {
     |stage05|::begin_prepared_program(resolved, typed, prepared, program);
+    program.summarizing = true;
+    let outcome: ModuleResult = lower_active_pages(
+        source,
+        parsed,
+        entry,
+        bytes,
+        additional,
+        bindings,
+        pages,
+        facts,
+        resolved,
+        typed,
+        prepared,
+        program,
+        prior,
+        prior_facts,
+        scratch
+    );
+    program.summarizing = false;
+    program.summarized = |lowered_program|::is_ok(program);
+    outcome
+}
+
+// Consume the next contiguous range with wave-local instruction and argument
+// handles. Previous bodies cannot be observed through stale arena slices.
+public machine lower_wave_with_scratch(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    entry: @|resolve|::ResolvedPage,
+    bytes: @[u8],
+    additional: |packed|::View,
+    bindings: @[|resolve|::ResolvedPage],
+    pages: @|typing|::TypedBatch,
+    facts: @|prepare|::PreparedBatch,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram,
+    prior: @mutable |typing|::TypedBatch,
+    prior_facts: @mutable |prepare|::PreparedBatch,
+    scratch: @mutable |syntax|::ParsedText,
+    wave_end: u32
+) -> ModuleResult {
+    let outcome: ModuleResult = match begin_wave(program, wave_end) {
+        false -> ModuleResult::PreparationFailed,
+        true -> {
+            let lowered: ModuleResult = lower_active_pages(
+                source,
+                parsed,
+                entry,
+                bytes,
+                additional,
+                bindings,
+                pages,
+                facts,
+                resolved,
+                typed,
+                prepared,
+                program,
+                prior,
+                prior_facts,
+                scratch
+            );
+            match lowered in ModuleResult::Complete {
+                false -> lowered,
+                true -> {
+                    finish_wave(program);
+                    finalization_result(program.refusal)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Save the active columns before lowering and reuse the same buffers across batches.
+machine lower_active_pages(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    entry: @|resolve|::ResolvedPage,
+    bytes: @[u8],
+    additional: |packed|::View,
+    bindings: @[|resolve|::ResolvedPage],
+    pages: @|typing|::TypedBatch,
+    facts: @|prepare|::PreparedBatch,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram,
+    prior: @mutable |typing|::TypedBatch,
+    prior_facts: @mutable |prepare|::PreparedBatch,
+    scratch: @mutable |syntax|::ParsedText
+) -> ModuleResult {
     let outcome: ModuleResult = match {
         !|resolved_syntax_side_table|::is_ok(resolved) || !|typed_syntax_side_table|::is_ok(typed) || !|prepared_syntax_side_table|::is_ok(prepared) ->
             ModuleResult::PreparationFailed,
@@ -1588,23 +1994,10 @@ machine run_lower_passes(
 ) -> ModuleResult
     requires |packed|::length(additional) == bindings.length && pages.ranges.length > 0
 {
-    let records: ModuleResult = run_pass(
-        Pass::Records,
-        source,
-        parsed,
-        entry,
-        bytes,
-        additional,
-        bindings,
-        pages,
-        facts,
-        resolved,
-        typed,
-        prepared,
-        values,
-        program,
-        scratch
-    );
+    let records: ModuleResult = match program.summarizing {
+        false -> ModuleResult::Complete,
+        true -> run_pass(Pass::Records, source, parsed, entry, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, scratch)
+    };
     let lowered: ModuleResult = match records in ModuleResult::Complete {
         false -> records,
         true -> run_pass(Pass::Machines, source, parsed, entry, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, scratch)
@@ -1612,7 +2005,10 @@ machine run_lower_passes(
     let outcome: ModuleResult = match lowered in ModuleResult::Complete {
         false -> lowered,
         true -> {
-            |stage05|::finish_lowered_program(resolved, typed, program);
+            match program.summarizing {
+                true -> |stage05|::finish_lowered_program(resolved, typed, program),
+                false -> {}
+            };
             finalization_result(program.refusal)
         }
     };
@@ -1640,10 +2036,28 @@ machine run_pass(
 {
     let entry_page: |prepare|::PreparedPage = |prepare|::page_at(facts, 0);
     let entry_types: |typing|::TypedPage = |typing|::page_at(pages, 0);
-    let first: ModuleResult = visit(pass, source, parsed, entry, @entry_types, @entry_page, resolved, typed, prepared, values, program);
-    transition first in ModuleResult::Complete {
-        false -> first,
-        true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, restored, 0, 0)
+    program.location = |lowered_program|::BodyLocation { .. };
+    let initial: |lowered_program|::BodyLocation = active_location(program);
+    let first: ModuleResult = match initial.page == 0 {
+        true -> visit(pass, source, source.length, parsed, entry, @entry_types, @entry_page, resolved, typed, prepared, values, program),
+        false -> ModuleResult::Complete
+    };
+    let start: |lowered_program|::BodyLocation = active_location(program);
+    let index: u64 = start.page -| 1;
+    transition {
+        !(first in ModuleResult::Complete) -> first,
+        index > bindings.length -> ModuleResult::PreparationFailed,
+        _ -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, restored, index, start.offset)
+    }
+
+    machine active_location(
+        program: @|lowered_program|::LoweredProgram
+    ) -> |lowered_program|::BodyLocation {
+        let location: |lowered_program|::BodyLocation = match program.wave_cursor < program.wave_end && (program.wave_cursor as u64) < program.machine_meta.length {
+            true -> |lowered_program|::machine_meta_at(program, program.wave_cursor as u64).body.location,
+            false -> |lowered_program|::BodyLocation { .. }
+        };
+        location
     }
 
     // The record pass has checked every page. The machine pass then needs only
@@ -1686,7 +2100,7 @@ machine run_pass(
         terminates by bindings.length - index
     {
         let outcome: ModuleResult = match {
-            index == bindings.length -> ModuleResult::Complete,
+            index == bindings.length || (program.wave_end != 0 && program.wave_cursor == program.wave_end) -> ModuleResult::Complete,
             idle(pass, |packed|::file_summary(additional, index), @bindings[index], resolved.has_file_selection, program.record_candidate_count, offset) -> {
                 let next: u64 = offset +| |packed|::file_summary(additional, index).expressions;
                 walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, restored, index + 1, next)
@@ -1705,6 +2119,8 @@ machine run_pass(
                         let count: u64 = restored.roots.tables.expressions.count;
                         let page: |prepare|::PreparedPage = |prepare|::page_at(facts, next);
                         let types: |typing|::TypedPage = |typing|::page_at(pages, next);
+                        program.location.page = next;
+                        program.location.offset = offset;
                         let result: ModuleResult = match |typing|::matches_additional(pages, index, offset, count) && |prepare|::matches_additional(
                                 facts,
                                 index,
@@ -1712,7 +2128,21 @@ machine run_pass(
                                 count
                             ) {
                             false -> ModuleResult::InvalidPage { source_id: source_id },
-                            true -> visit(pass, @bytes[start..end], restored, @bindings[index], @types, @page, resolved, typed, prepared, values, program)
+                            true ->
+                                visit(
+                                    pass,
+                                    @bytes[start..end],
+                                    byte_length,
+                                    restored,
+                                    @bindings[index],
+                                    @types,
+                                    @page,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    values,
+                                    program
+                                )
                         };
                         match {
                             offset > 18446744073709551615u64 - count -> ModuleResult::Capacity,

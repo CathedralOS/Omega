@@ -3,6 +3,8 @@ use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use service_ceilings.omg;
 
 public machine is_synthetic_build_prelude_constant(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -82,31 +84,30 @@ machine is_synthetic_build_prelude_machine(
     outcome
 }
 
-// Call once per lowered root. `first_inst` is the instruction count before that
-// root, because earlier roots have already supplied the stubs they call. The
-// prelude's declarations are fixed before lowering starts, so its record
-// schemas are installed with the first root alone.
+// Earlier roots have already supplied the stubs they call. Summary
+// lowering retains the root's call edges across its nested instances.
 public machine ensure_called_prelude_machines(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    first_inst: u32,
+    first_root: bool8,
+    first_site: u64,
     program: @mutable |lowered_program|::LoweredProgram
 ) {
     match |resolved_syntax_side_table|::module_in_build_scope_get(resolved, 0) && resolved.build_plan != |resolved_syntax_side_table|::SYMBOL_NONE
             && |lowered_program|::is_ok(program) {
         false -> {},
         true -> {
-            match first_inst == 0u32 {
+            match first_root {
                 true -> ensure_prelude_record_schemas(resolved, typed, program),
                 false -> {}
             };
-            let instruction_limit: u64 = match (program.inst_count as u64) <= program.insts.length {
-                true -> program.inst_count as u64,
-                false -> program.insts.length
+            let site_limit: u64 = match program.summarizing {
+                true -> program.service_edges.length,
+                false -> program.inst_count as u64
             };
-            match (first_inst as u64) <= instruction_limit && instruction_limit <= program.insts.length {
-                true -> scan_insts(resolved, typed, prepared, first_inst as u64, instruction_limit, program),
+            match first_site <= site_limit && (program.summarizing || site_limit <= program.insts.length) {
+                true -> scan_sites(resolved, typed, prepared, first_site, site_limit, program),
                 false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
             }
         }
@@ -278,7 +279,7 @@ public machine ensure_called_prelude_machines(
         };
     }
 
-    machine scan_insts(
+    machine scan_sites(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
@@ -292,95 +293,124 @@ public machine ensure_called_prelude_machines(
         match index == limit || !|lowered_program|::is_ok(program) {
             true -> {},
             false -> {
-                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);
-                match instruction.op == |lowered_program|::OP_CALL && instruction.arg_a != |prepared_syntax_side_table|::SPEC_NONE {
-                    true -> ensure_prelude_stub(resolved, typed, prepared, instruction.arg_a, program),
+                let spec: u32 = match program.summarizing {
+                    true -> {
+                        let edges: @[|lowered_program|::ServiceEdge] = |dynamic_buffer|::as_slice::<|lowered_program|::ServiceEdge>(@program.service_edges);
+                        match index < edges.length {
+                            true -> edges[index].spec_id,
+                            false -> |prepared_syntax_side_table|::SPEC_NONE
+                        }
+                    },
+                    false -> {
+                        let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);
+                        match instruction.op == |lowered_program|::OP_CALL {
+                            true -> instruction.arg_a,
+                            false -> |prepared_syntax_side_table|::SPEC_NONE
+                        }
+                    }
+                };
+                match spec != |prepared_syntax_side_table|::SPEC_NONE {
+                    true -> ensure_prelude_stub(resolved, typed, prepared, spec, program),
                     false -> {}
                 };
-                scan_insts(resolved, typed, prepared, index + 1u64, limit, program)
+                scan_sites(resolved, typed, prepared, index + 1u64, limit, program)
             }
         };
     }
+}
 
-    machine ensure_prelude_stub(
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-        spec_id: u32,
-        program: @mutable |lowered_program|::LoweredProgram
-    ) {
-        let spec_slot: u64 = (spec_id -| 1u32) as u64;
-        match {
-            spec_id == |prepared_syntax_side_table|::SPEC_NONE || spec_slot >= (prepared.specs.count as u64) || spec_slot >= |prepared_syntax_side_table|::MAX_SPECS -> {},
-            |lowered_program|::find_machine_by_spec(program, spec_id) != |lowered_program|::MACHINE_NONE -> {},
-            |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, spec_slot) != 0u32 -> {},
-            _ -> {
-                let symbol_id: u32 = |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, spec_slot);
-                let symbol_slot: u64 = (symbol_id -| 1u32) as u64;
-                match !is_synthetic_build_prelude_machine(resolved, prepared, symbol_id) || symbol_slot >= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
-                    true -> {},
-                    false -> {
-                        let signature_type: u32 = |typed_syntax_side_table|::sym_types_get(typed, symbol_slot);
-                        match |typed_syntax_side_table|::type_kind(@typed.pool, signature_type) != |typed_syntax_side_table|::TY_KIND_MACHINE {
-                            true -> {},
-                            false -> {
-                                let parameter_base: u64 = |typed_syntax_side_table|::type_data_a(@typed.pool, signature_type) as u64;
-                                let parameter_count: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, signature_type);
-                                let return_type: u32 = |typed_syntax_side_table|::type_data_c(@typed.pool, signature_type);
-                                let local_start: u32 = program.local_count;
-                                let block_start: u32 = program.block_count;
-                                let entry_block: u32 = |lowered_program|::append_block(program);
-                                let first_parameter_value: u32 = emit_stub_params(
-                                    typed,
-                                    entry_block,
-                                    symbol_id,
-                                    parameter_base,
-                                    0u32,
-                                    parameter_count,
-                                    |lowered_program|::VALUE_NONE,
-                                    program
-                                );
-                                let return_value: u32 = emit_stub_return_value(
-                                    typed,
-                                    entry_block,
-                                    symbol_id,
-                                    parameter_base,
-                                    parameter_count,
-                                    first_parameter_value,
-                                    return_type,
-                                    program
-                                );
-                                |lowered_program|::set_block_terminator(program, entry_block, |lowered_program|::TERM_RETURN, return_value, 0u32, 0u32, 0u32);
-                                let local_count: u32 = match program.local_count >= local_start {
-                                    true -> program.local_count - local_start,
-                                    false -> 0u32
-                                };
-                                let block_count: u32 = match program.block_count >= block_start {
-                                    true -> program.block_count - block_start,
-                                    false -> 0u32
-                                };
-                                _ = |lowered_program|::append_machine(
-                                    program,
-                                    |lowered_program|::LoweredMachine {
-                                        sym_id: symbol_id,
-                                        spec_id: spec_id,
-                                        param_start: local_start,
-                                        param_count: parameter_count,
-                                        return_type: return_type,
-                                        entry_block: entry_block,
-                                        block_start: block_start,
-                                        block_count: block_count,
-                                        local_start: local_start,
-                                        local_count: local_count
-                                    }
-                                );
-                            }
+public machine ensure_prelude_stub(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    spec_id: u32,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    let spec_slot: u64 = (spec_id -| 1u32) as u64;
+    match {
+        spec_id == |prepared_syntax_side_table|::SPEC_NONE || spec_slot >= (prepared.specs.count as u64) || spec_slot >= |prepared_syntax_side_table|::MAX_SPECS -> {},
+        program.wave_end == 0 && |lowered_program|::find_machine_by_spec(program, spec_id) != |lowered_program|::MACHINE_NONE -> {},
+        |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, spec_slot) != 0u32 -> {},
+        _ -> {
+            let symbol_id: u32 = |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, spec_slot);
+            let symbol_slot: u64 = (symbol_id -| 1u32) as u64;
+            match !is_synthetic_build_prelude_machine(resolved, prepared, symbol_id) || symbol_slot >= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
+                true -> {},
+                false -> {
+                    let signature_type: u32 = |typed_syntax_side_table|::sym_types_get(typed, symbol_slot);
+                    match |typed_syntax_side_table|::type_kind(@typed.pool, signature_type) != |typed_syntax_side_table|::TY_KIND_MACHINE {
+                        true -> {},
+                        false -> {
+                            let parameter_base: u64 = |typed_syntax_side_table|::type_data_a(@typed.pool, signature_type) as u64;
+                            let parameter_count: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, signature_type);
+                            let return_type: u32 = |typed_syntax_side_table|::type_data_c(@typed.pool, signature_type);
+                            let local_start: u32 = program.local_count;
+                            let block_start: u32 = program.block_count;
+                            let entry_block: u32 = |lowered_program|::append_block(program);
+                            let first_parameter_value: u32 = emit_stub_params(
+                                typed,
+                                entry_block,
+                                symbol_id,
+                                parameter_base,
+                                0u32,
+                                parameter_count,
+                                |lowered_program|::VALUE_NONE,
+                                program
+                            );
+                            let return_value: u32 = emit_stub_return_value(
+                                typed,
+                                entry_block,
+                                symbol_id,
+                                parameter_base,
+                                parameter_count,
+                                first_parameter_value,
+                                return_type,
+                                program
+                            );
+                            |lowered_program|::set_block_terminator(program, entry_block, |lowered_program|::TERM_RETURN, return_value, 0u32, 0u32, 0u32);
+                            let local_count: u32 = match program.local_count >= local_start {
+                                true -> program.local_count - local_start,
+                                false -> 0u32
+                            };
+                            let block_count: u32 = match program.block_count >= block_start {
+                                true -> program.block_count - block_start,
+                                false -> 0u32
+                            };
+                            match program.wave_end == 0 {
+                                true -> {
+                                    let slot: u64 = program.machine_count as u64;
+                                    _ = |lowered_program|::append_machine(
+                                        program,
+                                        |lowered_program|::LoweredMachine {
+                                            sym_id: symbol_id,
+                                            spec_id: spec_id,
+                                            param_start: local_start,
+                                            param_count: parameter_count,
+                                            return_type: return_type,
+                                            entry_block: entry_block,
+                                            block_start: block_start,
+                                            block_count: block_count,
+                                            local_start: local_start,
+                                            local_count: local_count
+                                        }
+                                    );
+                                    match program.summarizing {
+                                        true -> {
+                                            program.location.owner = |lowered_program|::BodyOwner::Prelude;
+                                            let first_literal: u64 = program.literal_count;
+                                            |service_ceilings|::summarize_body(typed, program, slot, first_literal);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
                         }
                     }
                 }
             }
-        };
-    }
+        }
+    };
 
     machine emit_stub_params(
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,

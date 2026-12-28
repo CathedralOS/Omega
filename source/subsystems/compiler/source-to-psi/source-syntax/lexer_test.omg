@@ -231,7 +231,7 @@ public machine test_every_keyword_and_punctuation_spelling()
             stream: @mutable |tokens_ir|::CompactTokenStream,
             code: u8
         )
-            requires code >= |tokens_ir|::KEYWORD_BASE, code <= |tokens_ir|::INT_BASE
+            requires code >= |tokens_ir|::KEYWORD_BASE, code < |tokens_ir|::INT_BASE
             terminates by |tokens_ir|::INT_BASE - code
             crashes? Trap
         {

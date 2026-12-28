@@ -1,0 +1,394 @@
+// Effects visible to an interprocedural field proof. A checked caller can
+// consult a later body through these global local IDs and spec IDs. Neither
+// values nor instruction numbers survive in the effect arena.
+use lowered_program_ir.omg as ir;
+use lowered_types.omg as types;
+use value_sources.omg;
+use write_targets.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data Cursor [copy] {
+    block: u64;
+    instruction: u64;
+    argument: u64;
+    parameter: u64;
+}
+
+public data Step [copy] {
+    case Done;
+    case Invalid;
+    case Advance(fact: |ir|::FieldEffect, cursor: Cursor);
+}
+
+machine source(
+    program: @|ir|::LoweredProgram,
+    owner: |ir|::LoweredMachine,
+    value: u32,
+    remaining: u8
+) -> u32
+    terminates by remaining
+{
+    let index: u64 = value as u64;
+    let outcome: u32 = match {
+        remaining == 0 || index == 0 || index > program.insts.length || value > program.inst_count -> 0,
+        _ -> {
+            let row: |ir|::LoweredInst = |ir|::insts_at(program, index - 1);
+            match {
+                row.op == |ir|::OP_BORROW || row.op == |ir|::OP_DEREF || row.op == |ir|::OP_UPGRADE_MUTABILITY ->
+                    source(program, owner, row.arg_a, remaining - 1),
+                (row.op == |ir|::OP_LOAD_LOCAL || row.op == |ir|::OP_PARAM) && row.arg_a > owner.param_start && row.arg_a - owner.param_start <= owner.param_count ->
+                    row.arg_a,
+                _ -> 0
+            }
+        }
+    };
+    outcome
+}
+
+machine header(
+    program: @|ir|::LoweredProgram,
+    owner: |ir|::LoweredMachine,
+    value: u32,
+    field: u64,
+    escaped: u32,
+    remaining: u8
+) -> |ir|::FieldEffect
+    terminates by remaining
+{
+    let index: u64 = value as u64;
+    let absent: |ir|::FieldEffect = match escaped == 0 {
+        true -> |ir|::FieldEffect::None,
+        false -> |ir|::FieldEffect::Escape { first: escaped, second: 0, third: 0 }
+    };
+    let effect: |ir|::FieldEffect = match {
+        remaining == 0 || value == 0 || value > program.inst_count || index > program.insts.length -> absent,
+        _ -> {
+            let row: |ir|::LoweredInst = |ir|::insts_at(program, index - 1);
+            match {
+                row.op == |ir|::OP_BORROW || row.op == |ir|::OP_DEREF || row.op == |ir|::OP_UPGRADE_MUTABILITY ->
+                    header(program, owner, row.arg_a, field, escaped, remaining - 1),
+                row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0 -> {
+                    let root: u32 = source(program, owner, row.arg_a, 4);
+                    match root == 0 {
+                        true -> absent,
+                        false -> |ir|::FieldEffect::Header {
+                                root: root,
+                                outer: (row.arg_b as u64) + 1,
+                                field: field,
+                                escaped: escaped
+                            }
+                    }
+                },
+                (row.op == |ir|::OP_PARAM || row.op == |ir|::OP_LOAD_LOCAL) && row.arg_a > owner.param_start && row.arg_a - owner.param_start <= owner.param_count ->
+                    |ir|::FieldEffect::Header { root: row.arg_a, outer: 0, field: field, escaped: escaped },
+                _ -> absent
+            }
+        }
+    };
+    effect
+}
+
+machine operand_effect(
+    program: @|ir|::LoweredProgram,
+    owner: |ir|::LoweredMachine,
+    row: |ir|::LoweredInst
+) -> |ir|::FieldEffect {
+    let operation: u8 = row.op;
+    let effect: |ir|::FieldEffect = match {
+        operation == |ir|::OP_NONE || operation > |ir|::OP_UPGRADE_MUTABILITY -> |ir|::FieldEffect::Invalid,
+        operation == |ir|::OP_CALL && row.imm_u64 <= 4294967295u64 -> |ir|::FieldEffect::Signature { spec: row.arg_a, arity: row.imm_u64 as u32 },
+        operation == |ir|::OP_BOUNDARY_CALL || operation == |ir|::OP_INDIRECT_CALL -> |ir|::FieldEffect::Direct { root: 0, field: 0 },
+        operation == |ir|::OP_STRUCT_INIT || operation == |ir|::OP_ARRAY_INIT || operation == |ir|::OP_CASE_INIT -> |ir|::FieldEffect::None,
+        operation == |ir|::OP_FIELD_WRITE -> header(program, owner, row.arg_a, row.imm_u64 +| 1, source(program, owner, row.arg_b, 4), 4),
+        operation == |ir|::OP_ATOMIC_OP -> {
+            let receiver: u64 = |value_sources|::atomic_receiver(program, row) as u64;
+            match {
+                receiver == 0 || receiver > program.insts.length -> |ir|::FieldEffect::Invalid,
+                row.arg_a == |ir|::ATOMIC_OP_LOAD -> |ir|::FieldEffect::None,
+                _ -> {
+                    let target: |ir|::LoweredInst = |ir|::insts_at(program, receiver - 1);
+                    match target.op == |ir|::OP_FIELD_READ && target.imm_u64 == 0 {
+                        true -> header(program, owner, target.arg_a, (target.arg_b as u64) + 1, 0, 4),
+                        false -> header(program, owner, receiver as u32, 0, 0, 4)
+                    }
+                }
+            }
+        },
+        operation == |ir|::OP_STORE_LOCAL -> {
+            let escaped: u32 = source(program, owner, row.arg_b, 4);
+            let formal: bool8 = row.arg_a > owner.param_start && row.arg_a - owner.param_start <= owner.param_count;
+            match {
+                formal -> |ir|::FieldEffect::Header { root: row.arg_a, outer: 0, field: 0, escaped: escaped },
+                escaped != 0 -> |ir|::FieldEffect::Escape { first: escaped, second: 0, third: 0 },
+                _ -> |ir|::FieldEffect::None
+            }
+        },
+        operation == |ir|::OP_BORROW -> {
+            let index: u64 = row.arg_a as u64;
+            match index != 0 && index <= program.insts.length && row.arg_b != |types|::REF_ACCESS_SHARED {
+                false -> |ir|::FieldEffect::None,
+                true -> {
+                    let base: |ir|::LoweredInst = |ir|::insts_at(program, index - 1);
+                    match base.op == |ir|::OP_FIELD_READ && base.imm_u64 == 0 {
+                        true -> header(program, owner, base.arg_a, (base.arg_b as u64) + 1, 0, 4),
+                        false -> |ir|::FieldEffect::None
+                    }
+                }
+            }
+        },
+        operation == |ir|::OP_PARAM || operation == |ir|::OP_LOAD_LOCAL || operation == |ir|::OP_CONST_UINT || operation == |ir|::OP_CONST_INT || operation == |ir|::OP_CONST_BOOL || operation == |ir|::OP_CONST_FLOAT || operation == |ir|::OP_FIELD_READ || operation == |ir|::OP_DEREF || operation == |ir|::OP_COLLECTION_LENGTH || operation == |ir|::OP_INDEX_READ ->
+            |ir|::FieldEffect::None,
+        _ -> {
+            let first: u32 = source(program, owner, row.arg_a, 4);
+            let second: u32 = source(program, owner, row.arg_b, 4);
+            let third: u32 = match operation == |ir|::OP_INDEX_WRITE && row.imm_u64 <= 4294967295u64 {
+                true -> source(program, owner, row.imm_u64 as u32, 4),
+                false -> 0
+            };
+            match first != 0 || second != 0 || third != 0 {
+                true -> |ir|::FieldEffect::Escape { first: first, second: second, third: third },
+                false -> |ir|::FieldEffect::None
+            }
+        }
+    };
+    effect
+}
+
+machine direct_effect(
+    program: @|ir|::LoweredProgram,
+    kinds: @[u8],
+    access: @[u32],
+    row: |ir|::LoweredInst,
+    value: u32,
+    position: u64,
+    subject: u64
+) -> |ir|::FieldEffect {
+    let effect: |ir|::FieldEffect = match {
+        subject == 0 || subject > program.locals.length || subject > 4294967295u64 -> |ir|::FieldEffect::Invalid,
+        _ -> {
+            let local: u32 = subject as u32;
+            let type_id: u64 = |ir|::locals_at(program, subject - 1).type_id as u64;
+            match {
+                type_id == 0 || type_id > kinds.length || type_id > access.length -> |ir|::FieldEffect::Invalid,
+                kinds[type_id - 1] != |types|::TY_KIND_REFERENCE || access[type_id - 1] == |types|::REF_ACCESS_SHARED -> |ir|::FieldEffect::None,
+                |write_targets|::is_disjoint_write_value(program, kinds, value, local) -> |ir|::FieldEffect::None,
+                _ -> {
+                    let same: bool8 = |value_sources|::loaded_local(program, value) == local;
+                    let field: u64 = match same && row.op == |ir|::OP_FIELD_WRITE {
+                        true -> row.imm_u64 +| 1,
+                        false -> |write_targets|::projected_field(program, kinds, value, local)
+                    };
+                    match {
+                        row.op != |ir|::OP_CALL -> |ir|::FieldEffect::Direct { root: local, field: field },
+                        position == 0 || position > 4294967295u64 -> |ir|::FieldEffect::Invalid,
+                        _ -> |ir|::FieldEffect::Pass {
+                                root: local,
+                                field: field,
+                                spec: row.arg_a,
+                                position: position as u32,
+                                same: same
+                            }
+                    }
+                }
+            }
+        }
+    };
+    effect
+}
+
+// One visit per instruction and per supplied argument, plus the alias
+// probes against the owner's formal parameters for potentially mutable uses.
+public machine budget(
+    program: @|ir|::LoweredProgram,
+    owner: |ir|::LoweredMachine
+) -> u64 {
+    let uses: u64 = (program.inst_count as u64) + (program.arg_count as u64);
+    uses *| (1u64 + (owner.param_count as u64)) +| (owner.block_count as u64) +| program.field_effects.length +| 1
+}
+
+machine inspect(
+    program: @|ir|::LoweredProgram,
+    owner: |ir|::LoweredMachine,
+    kinds: @[u8],
+    access: @[u32],
+    at: Cursor
+) -> Step {
+    let block_slot: u64 = (owner.block_start as u64) +| at.block;
+    let step: Step = match {
+        at.block == owner.block_count as u64 -> Step::Done,
+        block_slot >= program.blocks.length || at.block > owner.block_count as u64 -> Step::Invalid,
+        _ -> {
+            let block: |ir|::LoweredBlock = |ir|::blocks_at(program, block_slot);
+            let index: u64 = (block.inst_start as u64) +| at.instruction;
+            match {
+                at.instruction == block.inst_count as u64 -> {
+                    let limit: |ir|::FieldEffect = match block.inst_count > 256 {
+                        true -> |ir|::FieldEffect::Direct { root: 0, field: 0 },
+                        false -> |ir|::FieldEffect::None
+                    };
+                    Step::Advance { fact: limit, cursor: Cursor { block: at.block +| 1,.. } }
+                },
+                index >= program.insts.length || index >= program.inst_count as u64 -> Step::Invalid,
+                _ -> {
+                    let row: |ir|::LoweredInst = |ir|::insts_at(program, index);
+                    let aggregate: bool8 = row.op == |ir|::OP_STRUCT_INIT || row.op == |ir|::OP_ARRAY_INIT || row.op == |ir|::OP_CASE_INIT;
+                    let arity: u64 = match {
+                        row.op == |ir|::OP_CALL || row.op == |ir|::OP_BOUNDARY_CALL || row.op == |ir|::OP_INDIRECT_CALL -> row.imm_u64,
+                        aggregate -> row.arg_b as u64,
+                        _ -> 0
+                    };
+                    let base: u64 = match aggregate {
+                        true -> row.arg_a as u64,
+                        false -> row.arg_b as u64
+                    };
+                    let argument_slot: u64 = base +| (at.argument -| 1);
+                    match {
+                        arity > 4294967295u64 || at.argument > arity -> Step::Invalid,
+                        at.argument > 0 && (argument_slot >= program.args.length || argument_slot >= program.arg_count as u64) -> Step::Invalid,
+                        _ -> {
+                            let value: u32 = match at.argument > 0 && argument_slot < program.args.length {
+                                true -> |ir|::args_at(program, argument_slot),
+                                false -> row.arg_a
+                            };
+                            let barrier: bool8 = row.op == |ir|::OP_AUTHORED_ASSEMBLY || row.op == |ir|::OP_BYTE_WORD_WRITE || (row.op == |ir|::OP_ATOMIC_OP
+                                && row.arg_a != |ir|::ATOMIC_OP_LOAD);
+                            let probes: u64 = match {
+                                barrier -> 1,
+                                row.op == |ir|::OP_FIELD_WRITE || row.op == |ir|::OP_INDEX_WRITE || (row.op == |ir|::OP_BORROW && row.arg_b != |types|::REF_ACCESS_SHARED) || (row.op == |ir|::OP_CALL && at.argument > 0) ->
+                                    owner.param_count as u64,
+                                _ -> 0
+                            };
+                            let successor: Cursor = match {
+                                at.parameter < probes ->
+                                    Cursor {
+                                        block: at.block,
+                                        instruction: at.instruction,
+                                        argument: at.argument,
+                                        parameter: at.parameter +| 1
+                                    },
+                                at.argument < arity -> Cursor {
+                                        block: at.block,
+                                        instruction: at.instruction,
+                                        argument: at.argument +| 1,
+                                        ..
+                                    },
+                                _ -> Cursor { block: at.block, instruction: at.instruction +| 1, .. }
+                            };
+                            let fact: |ir|::FieldEffect = match {
+                                at.parameter > 0 && barrier -> |ir|::FieldEffect::Direct { root: 0, field: 0 },
+                                at.parameter > 0 -> direct_effect(program, kinds, access, row, value, at.argument, (owner.param_start as u64) +| at.parameter),
+                                at.argument == 0 -> operand_effect(program, owner, row),
+                                _ -> {
+                                    let local: u32 = source(program, owner, value, 4);
+                                    match {
+                                        local == 0 -> |ir|::FieldEffect::None,
+                                        row.op == |ir|::OP_CALL && at.argument <= 4294967295u64 ->
+                                            |ir|::FieldEffect::Forward { local: local, spec: row.arg_a, position: at.argument as u32 },
+                                        _ -> |ir|::FieldEffect::Escape { first: local, second: 0, third: 0 }
+                                    }
+                                }
+                            };
+                            Step::Advance { fact: fact, cursor: successor }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    step
+}
+
+public machine summarize(
+    program: @mutable |ir|::LoweredProgram,
+    slot: u64,
+    kinds: @[u8],
+    access: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let first: u64 = program.field_effects.length;
+    let outcome: bool8 = match slot >= program.machines.length || slot >= program.machine_meta.length {
+        true -> false,
+        false -> {
+            let owner: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
+            let remaining: u64 = budget(program, owner);
+            match owner.param_count == 0 || collect(program, owner, kinds, access, Cursor { .. }, remaining) {
+                false -> false,
+                true -> {
+                    let limit: u64 = program.field_effects.length;
+                    let entries: @mutable [|ir|::MachineContractRow] = |ir|::machine_meta_mut_slice(program);
+                    match slot < entries.length {
+                        true -> {
+                            entries[slot].fields = |ir|::FieldEffects { first: first, limit: limit, complete: true };
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine collect(
+        program: @mutable |ir|::LoweredProgram,
+        owner: |ir|::LoweredMachine,
+        kinds: @[u8],
+        access: @[u32],
+        at: Cursor,
+        remaining: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 {
+            true -> false,
+            false ->
+                match inspect(program, owner, kinds, access, at) {
+                    Step::Invalid -> false,
+                    Step::Done -> true,
+                    Step::Advance { fact, cursor } -> {
+                        let retained: bool8 = match fact in |ir|::FieldEffect::None {
+                            true -> true,
+                            false -> |dynamic_buffer|::push_in_place::<|ir|::FieldEffect>(@mutable program.field_effects, fact)
+                        };
+                        match retained {
+                            false -> false,
+                            true -> collect(program, owner, kinds, access, cursor, remaining - 1)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+public machine next(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    slot: u64,
+    at: Cursor
+) -> Step {
+    let outcome: Step = match {
+        slot >= program.machines.length -> Step::Invalid,
+        !program.summarized ->
+            inspect(program, |ir|::machines_at(program, slot), |types|::pool_kind_slice(@facts.pool), |types|::pool_data_b_slice(@facts.pool), at),
+        slot >= program.machine_meta.length -> Step::Invalid,
+        _ -> {
+            let span: |ir|::FieldEffects = |ir|::machine_meta_at(program, slot).fields;
+            let rows: @[|ir|::FieldEffect] = |dynamic_buffer|::as_slice::<|ir|::FieldEffect>(@program.field_effects);
+            let index: u64 = span.first +| at.instruction;
+            match {
+                !span.complete || span.limit > rows.length || index > span.limit -> Step::Invalid,
+                index == span.limit -> Step::Done,
+                index >= rows.length -> Step::Invalid,
+                _ -> Step::Advance {
+                        fact: rows[index],
+                        cursor: Cursor { instruction: at.instruction +| 1, .. }
+                    }
+            }
+        }
+    };
+    outcome
+}

@@ -13,7 +13,6 @@ use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_wire_terminator_wire}/terminator_wire.omg as twire;
 use publication/canonical_publish.omg as canon;
-use publication/sections/contracts/contract_digest.omg;
 use publication/machines/graph/machine_graph.omg;
 use publication/sections/tables/publication_lists.omg;
 use publication/machines/checks/structural_arguments.omg;
@@ -110,11 +109,19 @@ machine write_machine_signature(
                 false -> parameter_count_write_result_2
             };
             let reference_origin_cache_write_result: |codec_bytes|::WriteResult = match structural_parameter_count_write_result.ok {
-                true -> write_sig_result(input, semantic_out, structural_parameter_count_write_result.next_pos, spec, @mutable scratch.ref_origin_cache),
+                true ->
+                    write_sig_result(
+                        input,
+                        semantic_out,
+                        structural_parameter_count_write_result.next_pos,
+                        spec,
+                        @scratch.origins,
+                        @mutable scratch.ref_origin_cache
+                    ),
                 false -> structural_parameter_count_write_result
             };
             match reference_origin_cache_write_result.ok {
-                true -> write_contract_tail(input, semantic_out, reference_origin_cache_write_result.next_pos, spec),
+                true -> write_contract_tail(input, semantic_out, reference_origin_cache_write_result.next_pos, spec, scratch.empty_frame[machine_index]),
                 false -> reference_origin_cache_write_result
             }
         }
@@ -296,29 +303,183 @@ machine origin_present(
     }
 }
 
-machine add_reference_arg(
+// Keep parameter identities for reference returns only. Other machine data
+// can leave the active wave immediately. A forwarded origin is not a proof
+// until the traversal has substituted the callee's returned alternatives.
+data OriginEdge [copy] {
+    target: u64;
+    first: u64;
+    count: u64;
+}
+
+public data Origins {
+    start: [u64; |canon|::CANONICAL_MAX_MACHINES];
+    length: [u64; |canon|::CANONICAL_MAX_MACHINES];
+    edges: [OriginEdge; |canon|::CANONICAL_MAX_BLOCKS];
+    edge_count: u64;
+    arguments: [u64; |canon|::CANONICAL_MAX_ARGS];
+    argument_count: u64;
+    machines: u64;
+}
+
+machine capture_origins(
     input: @|canon|::CanonicalPublishInput,
-    spec: |canon|::PublishedMachineSpec,
-    published_structural_type_spec: |canon|::PublishedStructuralTypeSpec,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    first: u64,
+    end: u64
+) -> bool8 {
+    match first == 0 {
+        true -> {
+            scratch.origins.edge_count = 0;
+            scratch.origins.argument_count = 0;
+            scratch.origins.machines = 0;
+        },
+        false -> {}
+    };
+    first == scratch.origins.machines && first <= end && end <= input.machine_count && end <= input.machines.length && capture_results(
+        input,
+        @mutable scratch.origins,
+        first,
+        end
+    )
+
+    machine capture_results(
+        input: @|canon|::CanonicalPublishInput,
+        graph: @mutable Origins,
+        index: u64,
+        end: u64
+    ) -> bool8
+        requires index <= end, end <= input.machines.length
+        terminates by end - index
+    {
+        let outcome: bool8 = match index == end {
+            true -> true,
+            false -> {
+                let spec: |canon|::PublishedMachineSpec = input.machines[index];
+                let slot: u64 = match spec.result_structural_type != 0 && input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+                    true -> |machine_graph|::find_structural_type_slot_top(input, spec.result_structural_type, 0),
+                    false -> input.structural_types.length
+                };
+                let start: u64 = graph.edge_count;
+                let captured: bool8 = match {
+                    slot >= input.structural_type_count || slot >= input.structural_types.length -> true,
+                    input.structural_types[slot].shape_tag != |stype|::TAG_REFERENCE -> true,
+                    _ -> capture_returns(input, spec, input.structural_types[slot], graph, spec.first_block_ext as u64, spec.block_ext_count as u64)
+                };
+                match !captured || index >= graph.start.length || index >= graph.length.length {
+                    true -> false,
+                    false -> {
+                        graph.start[index] = start;
+                        graph.length[index] = graph.edge_count -| start;
+                        graph.machines = index + 1;
+                        capture_results(input, graph, index + 1, end)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine capture_returns(
+        input: @|canon|::CanonicalPublishInput,
+        spec: |canon|::PublishedMachineSpec,
+        storage: |canon|::PublishedStructuralTypeSpec,
+        graph: @mutable Origins,
+        index: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let edge: u64 = graph.edge_count;
+        let outcome: bool8 = match {
+            remaining == 0 -> true,
+            index >= input.block_ext_count || index >= input.block_exts.length -> false,
+            input.block_exts[index].term_kind != |twire|::TAG_RETURN_STRUCTURAL -> capture_returns(input, spec, storage, graph, index + 1, remaining - 1),
+            edge >= graph.edges.length -> false,
+            _ -> {
+                let block: u64 = input.block_exts[index].block_slot as u64;
+                let source: u64 = input.block_exts[index].term_source_place;
+                match {
+                    block < spec.first_block || block >= spec.first_block +| spec.block_count || block >= input.blocks.count || block >= input.blocks.rows.length ->
+                        false,
+                    _ -> {
+                        let row: |scalar|::ScalarBlock = input.blocks.rows[block];
+                        let producer: |canon|::PublishedStructOp = reference_producer(input, spec, source, row.first_op, row.op_count);
+                        let direct: bool8 = producer.op_tag == |structural_operation_encode|::OP_CALL_STRUCTURAL || producer.op_tag == |structural_operation_encode|::OP_CALL_STRUCTURAL_WITH_SCALARS;
+                        let first: u64 = graph.argument_count;
+                        let count: u64 = producer.count_a as u64;
+                        match {
+                            direct && (producer.id_a == 0 || producer.id_a > input.machine_count || count > |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS) -> false,
+                            !direct && (producer.op_tag != |storage_ops|::OP_ESTABLISH_REFERENCE || count != 1) -> false,
+                            !capture_arguments(input, spec, storage, graph, producer.first_a as u64, count) -> false,
+                            _ -> {
+                                graph.edges[edge] = OriginEdge {
+                                    target: match direct {
+                                        true -> producer.id_a,
+                                        false -> 0
+                                    },
+                                    first: first,
+                                    count: count
+                                };
+                                graph.edge_count = edge + 1;
+                                capture_returns(input, spec, storage, graph, index + 1, remaining - 1)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine capture_arguments(
+        input: @|canon|::CanonicalPublishInput,
+        spec: |canon|::PublishedMachineSpec,
+        storage: |canon|::PublishedStructuralTypeSpec,
+        graph: @mutable Origins,
+        index: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let next: u64 = graph.argument_count;
+        let outcome: bool8 = match {
+            remaining == 0 -> true,
+            next >= graph.arguments.length || index >= input.struct_arg_count || index >= input.struct_args.length -> false,
+            _ -> {
+                let argument: |canon|::PublishedStructArg = input.struct_args[index];
+                graph.arguments[next] = match matches_borrowed_param(
+                        input,
+                        storage,
+                        argument,
+                        spec.first_structural_param as u64,
+                        spec.structural_param_count as u64
+                    ) {
+                    true -> argument.place_id,
+                    false -> 0
+                };
+                graph.argument_count = next + 1;
+                capture_arguments(input, spec, storage, graph, index + 1, remaining - 1)
+            }
+        };
+        outcome
+    }
+}
+
+machine add_reference_arg(
+    graph: @Origins,
     slot: u64,
     origins: @mutable |canon|::ReferenceOriginList
 ) -> bool8 {
     let count: u64 = origins.count;
     let outcome: bool8 = match {
-        slot >= input.struct_arg_count || slot >= input.struct_args.length -> false,
+        slot >= graph.argument_count || slot >= graph.arguments.length || graph.arguments[slot] == 0 -> false,
+        origin_present(origins, graph.arguments[slot], 0) -> true,
+        count >= origins.place_ids.length -> false,
         _ -> {
-            let published_struct_argument: |canon|::PublishedStructArg = input.struct_args[slot];
-            match {
-                !matches_borrowed_param(input, published_structural_type_spec, published_struct_argument, spec.first_structural_param as u64, spec.structural_param_count as u64) ->
-                    false,
-                origin_present(origins, published_struct_argument.place_id, 0) -> true,
-                count >= origins.place_ids.length -> false,
-                _ -> {
-                    origins.place_ids[count] = published_struct_argument.place_id;
-                    origins.count = count + 1;
-                    true
-                }
-            }
+            origins.place_ids[count] = graph.arguments[slot];
+            origins.count = count + 1;
+            true
         }
     };
     outcome
@@ -328,9 +489,8 @@ machine add_reference_arg(
 // only the actual arguments corresponding to proved return alternatives.
 machine map_reference_args(
     input: @|canon|::CanonicalPublishInput,
-    spec: |canon|::PublishedMachineSpec,
-    published_structural_type_spec: |canon|::PublishedStructuralTypeSpec,
-    call: |canon|::PublishedStructOp,
+    graph: @Origins,
+    call: OriginEdge,
     callee: |canon|::PublishedMachineSpec,
     sources: @|canon|::ReferenceOriginList,
     origins: @mutable |canon|::ReferenceOriginList,
@@ -341,15 +501,15 @@ machine map_reference_args(
     terminates by |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS - index
 {
     let parameter: u64 = (callee.first_structural_param as u64) +| index;
-    let actual: u64 = (call.first_a as u64) +| index;
+    let actual: u64 = (call.first) +| index;
     let outcome: bool8 = match {
-        (call.count_a as u64) > |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS || index > call.count_a as u64 -> false,
-        index == call.count_a as u64 -> matched != 0 && matched == sources.count,
+        (call.count) > |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS || index > call.count -> false,
+        index == call.count -> matched != 0 && matched == sources.count,
         index >= |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS || parameter >= input.structural_param_count || parameter >= input.structural_params.length -> false,
         !origin_present(sources, input.structural_params[parameter].place_id, 0) ->
-            map_reference_args(input, spec, published_structural_type_spec, call, callee, sources, origins, index + 1, matched),
-        !add_reference_arg(input, spec, published_structural_type_spec, actual, origins) -> false,
-        _ -> map_reference_args(input, spec, published_structural_type_spec, call, callee, sources, origins, index + 1, matched +| 1)
+            map_reference_args(input, graph, call, callee, sources, origins, index + 1, matched),
+        !add_reference_arg(graph, actual, origins) -> false,
+        _ -> map_reference_args(input, graph, call, callee, sources, origins, index + 1, matched +| 1)
     };
     outcome
 }
@@ -359,6 +519,7 @@ machine map_reference_args(
 // origin list. Re-entering an active machine cannot establish a source.
 machine collect_reference_origins(
     input: @|canon|::CanonicalPublishInput,
+    graph: @Origins,
     published_structural_type_spec: |canon|::PublishedStructuralTypeSpec,
     id: u64,
     cache: @mutable [|canon|::ReferenceOriginList],
@@ -369,11 +530,11 @@ machine collect_reference_origins(
     let outcome: bool8 = match {
         fuel == 0 || id == 0 || id > input.machine_count || id > input.machines.length || id > cache.length -> false,
         _ -> {
-            let step: OriginStep = visit_reference_machine(input, published_structural_type_spec, id, cache);
+            let step: OriginStep = visit_reference_machine(input, graph, published_structural_type_spec, id, cache);
             match {
                 !step.valid -> false,
                 step.next_machine == 0 -> true,
-                _ -> collect_reference_origins(input, published_structural_type_spec, step.next_machine, cache, fuel - 1)
+                _ -> collect_reference_origins(input, graph, published_structural_type_spec, step.next_machine, cache, fuel - 1)
             }
         }
     };
@@ -388,6 +549,7 @@ data OriginStep [copy] {
 
 machine visit_reference_machine(
     input: @|canon|::CanonicalPublishInput,
+    graph: @Origins,
     published_structural_type_spec: |canon|::PublishedStructuralTypeSpec,
     id: u64,
     cache: @mutable [|canon|::ReferenceOriginList]
@@ -396,70 +558,50 @@ machine visit_reference_machine(
 {
     let spec: |canon|::PublishedMachineSpec = input.machines[id - 1];
     mutable origins: |canon|::ReferenceOriginList = cache[id - 1];
-    let ext_slot: u64 = (spec.first_block_ext as u64) +| origins.cursor;
+    let ext_slot: u64 = graph.start[id - 1] +| origins.cursor;
     origins.active = true;
     let outcome: OriginStep = match {
-        spec.id != id || spec.result_structural_type != published_structural_type_spec.id -> OriginStep { .. },
-        origins.cursor == spec.block_ext_count as u64 -> {
+        id > graph.machines || spec.id != id || spec.result_structural_type != published_structural_type_spec.id -> OriginStep { .. },
+        origins.cursor == graph.length[id - 1] -> {
             origins.active = false;
             cache[id - 1] = origins;
             OriginStep { valid: origins.count != 0, next_machine: origins.parent }
         },
-        ext_slot >= input.block_ext_count || ext_slot >= input.block_exts.length -> OriginStep { .. },
-        input.block_exts[ext_slot].term_kind != |twire|::TAG_RETURN_STRUCTURAL -> {
-            origins.cursor = origins.cursor +| 1;
-            cache[id - 1] = origins;
-            OriginStep { valid: true, next_machine: id }
-        },
-        _ -> {
-            let block: u64 = input.block_exts[ext_slot].block_slot as u64;
-            let source: u64 = input.block_exts[ext_slot].term_source_place;
-            match {
-                block < spec.first_block || block >= spec.first_block +| spec.block_count || block >= input.blocks.count || block >= input.blocks.rows.length ->
-                    OriginStep { .. },
-                _ -> {
-                    let row: |scalar|::ScalarBlock = input.blocks.rows[block];
-                    let producer: |canon|::PublishedStructOp = reference_producer(input, spec, source, row.first_op, row.op_count);
-                    follow_reference_producer(input, spec, published_structural_type_spec, producer, origins, cache)
-                }
-            }
-        }
+        ext_slot >= graph.edge_count || ext_slot >= graph.edges.length -> OriginStep { .. },
+        _ -> follow_reference_producer(input, graph, id, graph.edges[ext_slot], origins, cache)
     };
     outcome
 }
 
 machine follow_reference_producer(
     input: @|canon|::CanonicalPublishInput,
-    spec: |canon|::PublishedMachineSpec,
-    published_structural_type_spec: |canon|::PublishedStructuralTypeSpec,
-    producer: |canon|::PublishedStructOp,
+    graph: @Origins,
+    id: u64,
+    producer: OriginEdge,
     current: |canon|::ReferenceOriginList,
     cache: @mutable [|canon|::ReferenceOriginList]
 ) -> OriginStep
-    requires spec.id > 0, spec.id <= cache.length
+    requires id > 0, id <= cache.length
 {
     mutable origins: |canon|::ReferenceOriginList = current;
-    let target: u64 = producer.id_a;
-    let direct: bool8 = producer.op_tag == |structural_operation_encode|::OP_CALL_STRUCTURAL || producer.op_tag == |structural_operation_encode|::OP_CALL_STRUCTURAL_WITH_SCALARS;
+    let target: u64 = producer.target;
+    let direct: bool8 = target != 0;
     let outcome: OriginStep = match {
-        direct && (target == spec.id || target == 0 || target > input.machine_count || target > input.machines.length || target > cache.length) ->
-            OriginStep { .. },
+        direct && (target == id || target == 0 || target > input.machine_count || target > input.machines.length || target > cache.length) -> OriginStep { .. },
         direct && target > 0 && target <= cache.length && cache[target -1].active -> OriginStep { .. },
         direct && target > 0 && target <= cache.length && cache[target -1].count == 0 -> {
-            cache[spec.id - 1] = origins;
-            cache[target -1].parent = spec.id;
+            cache[id - 1] = origins;
+            cache[target -1].parent = id;
             OriginStep { valid: true, next_machine: target }
         },
         _ -> {
             let valid: bool8 = match {
-                producer.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE && producer.count_a == 1 ->
-                    add_reference_arg(input, spec, published_structural_type_spec, producer.first_a as u64, @mutable origins),
+                !direct && producer.count == 1 -> add_reference_arg(graph, producer.first, @mutable origins),
                 direct && target > 0 && target <= input.machines.length && target <= cache.length -> {
                     let callee: |canon|::PublishedMachineSpec = input.machines[target -1];
-                    producer.count_a == callee.structural_param_count && map_reference_args(
+                    producer.count == callee.structural_param_count as u64 && map_reference_args(
                         input,
-                        spec,
-                        published_structural_type_spec,
+                        graph,
                         producer,
                         callee,
                         @cache[target -1],
@@ -471,8 +613,8 @@ machine follow_reference_producer(
                 _ -> false
             };
             origins.cursor = origins.cursor +| 1;
-            cache[spec.id - 1] = origins;
-            OriginStep { valid: valid, next_machine: spec.id }
+            cache[id - 1] = origins;
+            OriginStep { valid: valid, next_machine: id }
         }
     };
     outcome
@@ -542,6 +684,7 @@ machine write_reference_source(
     output_bytes: @mutable [u8],
     offset: u64,
     spec: |canon|::PublishedMachineSpec,
+    graph: @Origins,
     cache: @mutable [|canon|::ReferenceOriginList; |canon|::CANONICAL_MAX_MACHINES]
 ) -> |codec_bytes|::WriteResult {
     let slot: u64 = match input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
@@ -562,10 +705,11 @@ machine write_reference_source(
             reset_reference_origin_cache_prefix(@mutable cache[..], 0u64, cache_limit);
             let valid: bool8 = collect_reference_origins(
                 input,
+                graph,
                 published_structural_type_spec,
                 spec.id,
                 @mutable cache[..],
-                |canon|::CANONICAL_MAX_BLOCK_EXTS + 2 * |canon|::CANONICAL_MAX_MACHINES
+                |canon|::CANONICAL_MAX_BLOCKS + 2 * |canon|::CANONICAL_MAX_MACHINES
             );
             let origins: |canon|::ReferenceOriginList = match spec.id > 0 && spec.id <= cache.length {
                 true -> cache[spec.id - 1],
@@ -599,6 +743,7 @@ machine write_sig_result(
     output_bytes: @mutable [u8],
     offset: u64,
     spec: |canon|::PublishedMachineSpec,
+    graph: @Origins,
     cache: @mutable [|canon|::ReferenceOriginList; |canon|::CANONICAL_MAX_MACHINES]
 ) -> |codec_bytes|::WriteResult {
     let outcome: |codec_bytes|::WriteResult = match {
@@ -617,7 +762,7 @@ machine write_sig_result(
                 false -> result_structural_type_write_result
             };
             match result_multiplicity_write_result.ok {
-                true -> write_reference_source(input, output_bytes, result_multiplicity_write_result.next_pos, spec, cache),
+                true -> write_reference_source(input, output_bytes, result_multiplicity_write_result.next_pos, spec, graph, cache),
                 false -> result_multiplicity_write_result
             }
         },
@@ -637,7 +782,8 @@ machine write_contract_tail(
     input: @|canon|::CanonicalPublishInput,
     output_bytes: @mutable [u8],
     offset: u64,
-    spec: |canon|::PublishedMachineSpec
+    spec: |canon|::PublishedMachineSpec,
+    empty_frame: bool8
 ) -> |codec_bytes|::WriteResult {
     let promises: |canon|::ScalarPromises = spec.promises;
     let fsr: u64 = spec.first_service_reach;
@@ -701,7 +847,7 @@ machine write_contract_tail(
                 false -> pub_reach
             };
             let empty: [u64; 0] = [];
-            let writes: |codec_bytes|::WriteResult = optional_id_list(output_bytes, published, |contract_digest|::publish_empty_frame(input, spec), @empty[..]);
+            let writes: |codec_bytes|::WriteResult = optional_id_list(output_bytes, published, empty_frame, @empty[..]);
             let term: u8 = match promises.termination {
                 true -> |contract|::TERMINATION_TERMINATES,
                 false -> |contract|::TERMINATION_NO_GUARANTEE

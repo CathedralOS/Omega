@@ -484,7 +484,7 @@ public machine test_returned_mutable_receiver_is_borrowed_then_released()
     mutable workspace: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
     mutable publication: |frontend|::CanonicalPsiartWorkspace;
     mutable bytes: [u8; 16384];
-    let result: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+    let result: |frontend|::CanonicalPsiartResult = |envelope_test_helpers|::compile_and_inspect_wave(
         source,
         @mutable workspace,
         @mutable publication,

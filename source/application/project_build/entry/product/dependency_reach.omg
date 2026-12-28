@@ -553,12 +553,12 @@ machine bindings(
             true -> Result::Admitted,
             false -> {
                 let block: |ir|::LoweredBlock = |ir|::blocks_at(program, index);
-                let first: u64 = block.inst_start as u64;
-                let limit: u64 = first + (block.inst_count as u64);
+                let first: u64 = block.first_edge;
+                let count: u64 = block.edge_count as u64;
                 match {
-                    first > limit || limit > program.insts.length || limit >(program.inst_count as u64) -> Result::Unresolved,
+                    first > program.service_edges.length || count > program.service_edges.length - first -> Result::Unresolved,
                     _ -> {
-                        let result: Result = sites(closure, closure_buffers, product, resolved, typed, program, scratch, caller, owner, first, limit);
+                        let result: Result = sites(closure, closure_buffers, product, resolved, typed, program, scratch, caller, owner, first, first + count);
                         match result in Result::Admitted {
                             true -> blocks_in_body(closure, closure_buffers, product, resolved, typed, program, scratch, caller, owner, index + 1, end),
                             false -> result
@@ -583,17 +583,17 @@ machine bindings(
         index: u64,
         end: u64
     ) -> Result
-        requires index <= end && end <= program.insts.length
+        requires index <= end && end <= program.service_edges.length
         terminates by end - index
     {
         let outcome: Result = match index == end {
             true -> Result::Admitted,
             false -> {
-                let instruction: |ir|::LoweredInst = |ir|::insts_at(program, index);
-                let app: u64 = instruction.arg_a as u64;
+                let edges: @[|ir|::ServiceEdge] = |dynamic_buffer|::as_slice::<|ir|::ServiceEdge>(@program.service_edges);
+                let app: u64 = edges[index].application as u64;
                 let slot: u64 = app -| 1;
                 let result: Result = match {
-                    instruction.op != |ir|::OP_BOUNDARY_CALL -> Result::Admitted,
+                    app == 0 && edges[index].spec_id != 0 -> Result::Admitted,
                     app == 0 || app > typed.boundary_count || slot >= typed.boundary_applications.length -> Result::Unresolved,
                     _ -> {
                         let member: u32 = |types|::boundary_application_at(typed, slot).symbol;

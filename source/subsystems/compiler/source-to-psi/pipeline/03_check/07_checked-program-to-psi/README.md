@@ -1,7 +1,7 @@
 # Publishing checked programs
 
 [Canonical publication](publish_canonical_psiart.omg) maps the admitted lowered program and its [verdict](../../../representations/checked-program/checked_program_verdict.omg) to Psi machine bodies and proof evidence.
-[Entry selection](publish_canonical_psiart.omg) resolves the requested entry once against the frozen names. Build operations, installed records and fields use declaration roles assigned during lowering. The publisher borrows both parts of the checked representation, the immutable program and its [verdict](../../../representations/checked-program/checked_program_verdict.omg). Provider spelling, method signatures, origins and storage contracts come from the same immutable program.
+[Entry selection](publish_canonical_psiart.omg) resolves the requested entry once against the frozen names. Build operations, installed records and fields use declaration roles assigned during lowering. The publisher borrows one active instruction range and its [verdict rows](../../../representations/checked-program/checked_program_verdict.omg) at a time. Provider spelling, method signatures, origins and storage contracts come from the same immutable program.
 
 The [publication integration tests](../../../../../../../tests/compiler/publication/build.omg) construct source fixtures and run the Stage 05 handoff before exercising checked publication. Run them with `omega run --tests tests/compiler/publication/build.omg`.
 
@@ -20,7 +20,15 @@ Follow [machine numbering and signatures](production/publication/structure/machi
 
 ## Program size
 
-[Publication tables](../../../../psi/artifact/codec/publication/canonical_publish.omg) hold one whole program, writing semantic bytes directly into the caller's output buffer at the fixed 35-byte envelope header offset without a duplicate 128 MiB buffer, and clearing Stage 07 scratch arrays O(dirty) so untouched demand-zero pages stay unfaulted. A program with no machines returns `CANONICAL_PUB_EMPTY`. A valid program that outgrows a table returns `CANONICAL_PUB_CAPACITY`. An emitter that finds its table full sets `exhausted` on the input, so the final status does not blame the operand it could not store. `CANONICAL_PUB_INVALID_OPERAND` means the operand itself was refused.
+[Publication](publish_canonical_psiart.omg) declares callable identities, parameters, crash routes, and scalar requirements before translating the first body. Forward calls bind against these signatures. Each wave carries the original machine IDs while its instruction and value IDs start over. [Translation](production/publication/translation_arenas.omg) reuses one wave's values and one machine's local bindings. Cleanup visits only that machine's own formal parameters.
+
+The [Format 330 writer](../../../../psi/artifact/codec/publication/sections/tables/semantic_sections.omg) compresses each wave's block and operation columns before its body tables can be reused. It keeps open pages across wave boundaries. The [reference origin graph](../../../../psi/artifact/codec/publication/machines/encoding/machine_signatures.omg) keeps only returned parameter identities and forwarding edges, so a later callee can supply its actual return alternatives. The full verdict must admit the program before the publisher can seal the bytes. The [two-wave regression](checked_program_to_psi_test.omg) calls a later machine, retires both waves and checks the sealed bytes against a single submission.
+
+An installed Product keeps the [unsealed columns and live declaration ranges](../../../../psi/artifact/codec/publication/retained_product.omg) in memory. Each entry selection takes its own copy of those ranges, binds the root service reach and target providers, and can append an installed policy before sealing. The original columns stay available for the next target. [Test adapter admission](test_invocation.omg) follows the block successors and direct specialization edges captured during lowering, even after the caller's instruction slots have been reused.
+
+The [installed policy driver](../../../driver/source_batch/entry/installed_publication.omg) extends the open columns with the policy declarations. It offsets each policy wave by the application's machine count. The application regains permission to seal only after the policy's complete verdict succeeds. A refusal discards the partial append.
+
+A program with no machines returns `CANONICAL_PUB_EMPTY`. A valid program that outgrows a table returns `CANONICAL_PUB_CAPACITY`. An emitter that finds its table full sets `exhausted` on the input, so the final status does not blame the operand it could not store. `CANONICAL_PUB_INVALID_OPERAND` means the operand itself was refused.
 
 [Scalar inspection](../../../../psi/artifact/codec/inspection/scalar_inspection.omg) reads the program back. It finds recursive calls with [one pass over the call graph](../../../../psi/artifact/codec/inspection/call_components.omg). The [program size tests](../../../../../../../tests/compiler/program_size/build.omg) publish and read back programs up to the machine limit.
 
@@ -57,9 +65,9 @@ A mutable integer borrowed in either arm needs a single home before the branch. 
 
 [Cleanup](cleanup.omg) keeps intact affine locals live through a terminal arm that still borrows them. On return it settles arm-local results first, then inherited locals, then parameters. Incoming paths must agree on the ordered roots and consumed parameters.
 
-The publisher appends structural arguments and operations across machines. Cleanup indexes only the newly appended rows. Each place records its two latest owned argument positions, the latest consuming array operation, and the latest dispatched move. Positions are one-based so zero means unseen. A result home consults the entire prefix. A parameter or inherited root compares the position with the block's starting offset. A jump can exclude its final argument without hiding an earlier transfer of the same place.
+The publisher appends structural arguments and operations across the machines in a wave. Cleanup indexes only the newly appended rows. Each place records its two latest owned argument positions, the latest consuming array operation, and the latest dispatched move. Positions are one-based so zero means unseen. A result home consults the entire prefix. A parameter or inherited root compares the position with the block's starting offset. A jump can exclude its final argument without hiding an earlier transfer of the same place.
 
-Machine entry resets block state and the inherited-root arena. Join edges link to their destination in reverse publication order, and the destination block marks the places consumed on its incoming edges. [Cleanup tests](cleanup_test.omg) check action order, edge spans and the argument and operation cursors across 128 machines. Run `omega run --tests --group CleanupTests::run source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build.omg`.
+A wave resets the transfer cursors and place uses. Machine entry resets block state and the inherited-root arena. Join edges link to their destination in reverse publication order, and the destination block marks the places consumed on its incoming edges. [Cleanup tests](cleanup_test.omg) check action order, edge spans and the argument and operation cursors across 128 machines. Run `omega run --tests --group CleanupTests::run source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build.omg`.
 
 ## Exact shifts
 

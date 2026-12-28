@@ -204,6 +204,7 @@ machine check_selection_in_tables(
         |stage|::CallablePurpose::Application,
         1,
         |ir|::machines_at(program, 0).sym_id,
+        @bufs.materialized[..],
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
@@ -402,6 +403,7 @@ public machine test_application_publication_discharges_provider_and_native_bindi
         @verdict,
         @custody,
         "main",
+        @bufs.materialized[..],
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
@@ -441,6 +443,7 @@ public machine test_application_publication_discharges_provider_and_native_bindi
         @verdict,
         @custody,
         "main",
+        @bufs.materialized[..],
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );

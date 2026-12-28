@@ -45,13 +45,10 @@ machine next_table(
     outcome
 }
 
-public machine write(
+public machine write_prefix(
     identities: @[u8],
     declarations: @[u8],
     proofs: @[u8],
-    machines: @[u8],
-    blocks: @[u8],
-    operations: @[u8],
     output: @mutable [u8],
     dictionary: @mutable [u32],
     model: @mutable [u32],
@@ -74,13 +71,28 @@ public machine write(
             output[11] = (VOCABULARY >> 8u16) as u8;
             let names: u64 = next_table(identities, output, HEADER, dictionary, model, stream);
             let declared: u64 = next_table(declarations, output, names, dictionary, model, stream);
-            let proved: u64 = next_table(proofs, output, declared, dictionary, model, stream);
-            let bodies: u64 = next_table(machines, output, proved, dictionary, model, stream);
-            let control: u64 = next_table(blocks, output, bodies, dictionary, model, stream);
-            next_table(operations, output, control, dictionary, model, stream)
+            next_table(proofs, output, declared, dictionary, model, stream)
         }
     };
     outcome
+}
+
+public machine write(
+    identities: @[u8],
+    declarations: @[u8],
+    proofs: @[u8],
+    machines: @[u8],
+    blocks: @[u8],
+    operations: @[u8],
+    output: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8]
+) -> u64 {
+    let proved: u64 = write_prefix(identities, declarations, proofs, output, dictionary, model, stream);
+    let bodies: u64 = next_table(machines, output, proved, dictionary, model, stream);
+    let control: u64 = next_table(blocks, output, bodies, dictionary, model, stream);
+    next_table(operations, output, control, dictionary, model, stream)
 }
 
 data Cursor [copy] {

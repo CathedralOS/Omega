@@ -183,7 +183,7 @@ public machine return_transfer_twins()
     input.struct_arg_count = 1;
     input.block_ext_count = 1;
     input.block_exts[0] = |codec|::PublishedBlockExt { block_slot: 0, term_source_place: 1, .. };
-    let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_arg: 1, .. };
+    let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_arg: 1, end_param: input.structural_param_count, .. };
     mutable flow: |cleanup|::ParameterFlow = make_flow();
     let accepted: bool8 = |cleanup|::return_discards(@mutable input, @roots, @mutable flow, 0, 0, 0, true);
     input.struct_args[1] = input.struct_args[0];
@@ -428,7 +428,7 @@ public machine projected_move_settles_residuals()
 {
     mutable input: |codec|::CanonicalPublishInput;
     projected_input(@mutable input);
-    let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
+    let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: input.structural_param_count, .. };
     mutable flow: |cleanup|::ParameterFlow = make_flow();
     let return_discards_succeeded: bool8 = |cleanup|::return_discards(@mutable input, @roots, @mutable flow, 0, 0, 0, false);
     |cleanup|::release(move flow);
@@ -447,8 +447,8 @@ public machine projected_move_through_join()
     mutable input: |codec|::CanonicalPublishInput;
     projected_input(@mutable input);
     mutable flow: |cleanup|::ParameterFlow = make_flow();
-    let left: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
-    let right: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_arg: 1, .. };
+    let left: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: input.structural_param_count, .. };
+    let right: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: input.structural_param_count, first_arg: 1, .. };
     check(|cleanup|::carry(@mutable input, @left, @mutable flow, 0u64, 1));
     input.path_segs[1] = input.path_segs[0];
     input.path_seg_count = 2;
@@ -463,7 +463,7 @@ public machine projected_move_through_join()
     input.path_segs[1].u64_a = 2;
     check(|cleanup|::carry(@mutable input, @right, @mutable flow, 1u64, 1));
     let successor: |cleanup|::BlockRoots = match flow.blocks.length > 0 {
-        true -> |cleanup|::enter(@mutable flow, 0, 0, 2),
+        true -> |cleanup|::enter(@mutable flow, 0, 0, input.structural_param_count, 2),
         false -> {
             crash Trap;
         }
@@ -500,7 +500,7 @@ machine retire(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
+    let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: input.structural_param_count, .. };
     mutable flow: |cleanup|::ParameterFlow = make_flow();
     let retired: bool8 = |cleanup|::return_discards(input, @roots, @mutable flow, 0, 0, 0, false);
     |cleanup|::release(move flow);
@@ -627,7 +627,7 @@ public machine unit_match_bare_jump_inherits_live_roots_and_settles_arm_locals_t
             mutable flow: |cleanup|::ParameterFlow = make_flow();
             check(|cleanup|::reset(@mutable flow, 4u64, 0u64));
             let entry_roots: |cleanup|::BlockRoots = match 0u64 < flow.blocks.length {
-                true -> |cleanup|::enter(@mutable flow, 0u64, 0u64, 0u64),
+                true -> |cleanup|::enter(@mutable flow, 0u64, 0u64, input.structural_param_count, 0u64),
                 false -> |cleanup|::BlockRoots { .. }
             };
             check(|cleanup|::index_transfers(@input, @mutable flow));
@@ -637,7 +637,7 @@ public machine unit_match_bare_jump_inherits_live_roots_and_settles_arm_locals_t
 
             // Arm 1 (block index 1) creates arm-local place 2 and exits via bare jump.
             let arm1_roots: |cleanup|::BlockRoots = match 1u64 < flow.blocks.length {
-                true -> |cleanup|::enter(@mutable flow, 1u64, 0u64, 0u64),
+                true -> |cleanup|::enter(@mutable flow, 1u64, 0u64, input.structural_param_count, 0u64),
                 false -> |cleanup|::BlockRoots { .. }
             };
             check(arm1_roots.inherited.count == 1u64);
@@ -651,7 +651,7 @@ public machine unit_match_bare_jump_inherits_live_roots_and_settles_arm_locals_t
 
             // Arm 2 (block index 2) jumps bare with the same inherited place 1.
             let arm2_roots: |cleanup|::BlockRoots = match 2u64 < flow.blocks.length {
-                true -> |cleanup|::enter(@mutable flow, 2u64, 0u64, 0u64),
+                true -> |cleanup|::enter(@mutable flow, 2u64, 0u64, input.structural_param_count, 0u64),
                 false -> |cleanup|::BlockRoots { .. }
             };
             check(arm2_roots.inherited.count == 1u64);
@@ -659,7 +659,7 @@ public machine unit_match_bare_jump_inherits_live_roots_and_settles_arm_locals_t
 
             // Continuation (block index 3) settles inherited place 1 once on return.
             let join_roots: |cleanup|::BlockRoots = match 3u64 < flow.blocks.length {
-                true -> |cleanup|::enter(@mutable flow, 3u64, 0u64, 0u64),
+                true -> |cleanup|::enter(@mutable flow, 3u64, 0u64, input.structural_param_count, 0u64),
                 false -> |cleanup|::BlockRoots { .. }
             };
             check(join_roots.inherited.count == 1u64);
@@ -1033,7 +1033,7 @@ public machine asymmetric_affine_join_settlement_twins()
             mutable flow: |cleanup|::ParameterFlow = make_flow();
             check(|cleanup|::reset(@mutable flow, 4u64, 0u64));
             let entry_roots: |cleanup|::BlockRoots = match 0u64 < flow.blocks.length {
-                true -> |cleanup|::enter(@mutable flow, 0u64, 0u64, 0u64),
+                true -> |cleanup|::enter(@mutable flow, 0u64, 0u64, input1.structural_param_count, 0u64),
                 false -> |cleanup|::BlockRoots { .. }
             };
             check(|cleanup|::branch_discards(@mutable input1, @program, 0u64, 0u64, 0u64, 0u64, 2u64, 3u64, @entry_roots, @mutable flow));
@@ -1041,7 +1041,7 @@ public machine asymmetric_affine_join_settlement_twins()
 
             // Arm 1 (block_slot=1) consumes place 1 via whole owned call arg.
             let arm1_roots: |cleanup|::BlockRoots = match 1u64 < flow.blocks.length {
-                true -> |cleanup|::enter(@mutable flow, 1u64, 0u64, 0u64),
+                true -> |cleanup|::enter(@mutable flow, 1u64, 0u64, input1.structural_param_count, 0u64),
                 false -> |cleanup|::BlockRoots { .. }
             };
             check(arm1_roots.inherited.count == 1u64);
@@ -1052,7 +1052,7 @@ public machine asymmetric_affine_join_settlement_twins()
 
             // Arm 2 (block_slot=2) establishes arm-local place 2 and does NOT consume place 1.
             let arm2_roots: |cleanup|::BlockRoots = match 2u64 < flow.blocks.length {
-                true -> |cleanup|::enter(@mutable flow, 2u64, 0u64, 1u64),
+                true -> |cleanup|::enter(@mutable flow, 2u64, 0u64, input1.structural_param_count, 1u64),
                 false -> |cleanup|::BlockRoots { .. }
             };
             check(arm2_roots.inherited.count == 1u64);
@@ -1066,7 +1066,7 @@ public machine asymmetric_affine_join_settlement_twins()
 
             // Join block 4 enters with zero inherited locals left to settle.
             let join_roots: |cleanup|::BlockRoots = match 3u64 < flow.blocks.length {
-                true -> |cleanup|::enter(@mutable flow, 3u64, 0u64, 1u64),
+                true -> |cleanup|::enter(@mutable flow, 3u64, 0u64, input1.structural_param_count, 1u64),
                 false -> |cleanup|::BlockRoots { .. }
             };
             check(join_roots.inherited.count == 0u64);
@@ -1099,20 +1099,20 @@ public machine asymmetric_affine_join_settlement_twins()
             mutable flow2: |cleanup|::ParameterFlow = make_flow();
             check(|cleanup|::reset(@mutable flow2, 4u64, 0u64));
             let entry2: |cleanup|::BlockRoots = match 0u64 < flow2.blocks.length {
-                true -> |cleanup|::enter(@mutable flow2, 0u64, 0u64, 0u64),
+                true -> |cleanup|::enter(@mutable flow2, 0u64, 0u64, input2.structural_param_count, 0u64),
                 false -> |cleanup|::BlockRoots { .. }
             };
             check(|cleanup|::branch_discards(@mutable input2, @program, 0u64, 0u64, 0u64, 0u64, 2u64, 3u64, @entry2, @mutable flow2));
             // Arm 1 does NOT consume place 1.
             let rev_arm1: |cleanup|::BlockRoots = match 1u64 < flow2.blocks.length {
-                true -> |cleanup|::enter(@mutable flow2, 1u64, 0u64, 0u64),
+                true -> |cleanup|::enter(@mutable flow2, 1u64, 0u64, input2.structural_param_count, 0u64),
                 false -> |cleanup|::BlockRoots { .. }
             };
             check(|cleanup|::carry(@mutable input2, @rev_arm1, @mutable flow2, 1u64, 4u64));
             check(input2.cleanup_action_count == 0u64);
             // Arm 2 consumes place 1 -> retroactively settles place 1 on Arm 1 (block_slot=1)!
             let rev_arm2: |cleanup|::BlockRoots = match 2u64 < flow2.blocks.length {
-                true -> |cleanup|::enter(@mutable flow2, 2u64, 0u64, 0u64),
+                true -> |cleanup|::enter(@mutable flow2, 2u64, 0u64, input2.structural_param_count, 0u64),
                 false -> |cleanup|::BlockRoots { .. }
             };
             input2.struct_args[0] = |codec|::PublishedStructArg { place_id: 1u64, access: |tags|::ACCESS_OWNED, .. };
@@ -1121,7 +1121,7 @@ public machine asymmetric_affine_join_settlement_twins()
             check(input2.cleanup_action_count == 1u64 && discard(input2.cleanup_actions[0], 1u64));
             check(input2.block_ext_count == 1u64 && input2.block_exts[0].block_slot == 1u32 && input2.block_exts[0].cleanup_count == 1u32);
             let rev_join: |cleanup|::BlockRoots = match 3u64 < flow2.blocks.length {
-                true -> |cleanup|::enter(@mutable flow2, 3u64, 0u64, 1u64),
+                true -> |cleanup|::enter(@mutable flow2, 3u64, 0u64, input2.structural_param_count, 1u64),
                 false -> |cleanup|::BlockRoots { .. }
             };
             check(rev_join.inherited.count == 0u64);
@@ -1141,11 +1141,21 @@ public machine asymmetric_affine_join_settlement_twins()
             |cleanup|::release(move flow2);
             mutable flow3: |cleanup|::ParameterFlow = make_flow();
             check(|cleanup|::reset(@mutable flow3, 4u64, 0u64));
-            let p_arm1: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_param: 0u64, first_arg: 0u64, .. };
+            let p_arm1: |cleanup|::BlockRoots = |cleanup|::BlockRoots {
+                first_param: 0u64,
+                end_param: input3.structural_param_count,
+                first_arg: 0u64,
+                ..
+            };
             input3.struct_args[0] = |codec|::PublishedStructArg { place_id: 1u64, access: |tags|::ACCESS_OWNED, .. };
             input3.struct_arg_count = 1u64;
             check(|cleanup|::carry(@mutable input3, @p_arm1, @mutable flow3, 1u64, 4u64));
-            let p_arm2: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_param: 0u64, first_arg: 1u64, .. };
+            let p_arm2: |cleanup|::BlockRoots = |cleanup|::BlockRoots {
+                first_param: 0u64,
+                end_param: input3.structural_param_count,
+                first_arg: 1u64,
+                ..
+            };
             check(|cleanup|::carry(@mutable input3, @p_arm2, @mutable flow3, 2u64, 4u64));
             check(input3.cleanup_action_count == 1u64 && discard(input3.cleanup_actions[0], 1u64));
             check(input3.block_ext_count == 1u64 && input3.block_exts[0].block_slot == 2u32 && input3.block_exts[0].cleanup_count == 1u32);

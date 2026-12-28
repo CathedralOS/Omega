@@ -158,6 +158,8 @@ public machine return_place(
     block_slot_index: u64,
     edge: u64,
     producer: u64,
+    first_parameter: u64,
+    end_parameter: u64,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8 {
     let value_id: u64 = value as u64;
@@ -174,7 +176,18 @@ public machine return_place(
             )
         },
         shape.referent != 0 -> {
-            let place: u64 = |returned_borrow|::establish(program, value, places[value_id - 1], shape.storage, shape.referent, shape.access, producer, input);
+            let place: u64 = |returned_borrow|::establish(
+                program,
+                value,
+                places[value_id - 1],
+                shape.storage,
+                shape.referent,
+                shape.access,
+                producer,
+                first_parameter,
+                end_parameter,
+                input
+            );
             |codec|::push_structural_return(input, block_slot_index, edge, place)
         },
         _ -> |codec|::push_structural_return(input, block_slot_index, edge, |projection|::whole(places[value_id - 1]))

@@ -228,13 +228,11 @@ machine run_reach_test_body(
     expect(|ir|::set_machines_at(program, 0, entry_with_body));
     program.block_count = 1;
     mutable entry_block: |ir|::LoweredBlock = |ir|::blocks_at(program, 0);
-    entry_block.inst_count = 1;
+    entry_block.edge_count = 1;
+    entry_block.opaque_call = true;
     expect(|ir|::set_blocks_at(program, 0, entry_block));
-    program.inst_count = 1;
-    mutable boundary_call: |ir|::LoweredInst = |ir|::insts_at(program, 0);
-    boundary_call.op = |ir|::OP_BOUNDARY_CALL;
-    boundary_call.arg_a = 1;
-    expect(|ir|::set_insts_at(program, 0, boundary_call));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
+    expect(|dynamic_buffer|::push_in_place::<|ir|::ServiceEdge>(@mutable program.service_edges, |ir|::ServiceEdge { application: 1,.. }));
     expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 3, @mutable scratch) in |reach|::Result::Admitted);
     match |reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) {
         |reach|::Result::Unbacked { member as missing } -> expect(missing == member),

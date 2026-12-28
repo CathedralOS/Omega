@@ -399,6 +399,7 @@ machine retain_machine_length_field(
                             };
                             copy_extra_prefix(@reverse, @mutable extra, walk.depth, 0u64, extra_depth);
                             let entry: |lowered_program|::ResultFieldIdentity = |lowered_program|::ResultFieldIdentity {
+                                preserves_source: false,
                                 owner: machine_index,
                                 parameter: parameter,
                                 position: match walk.depth >= 2u64 {

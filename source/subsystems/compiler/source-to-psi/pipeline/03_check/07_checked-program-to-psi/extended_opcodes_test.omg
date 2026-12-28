@@ -10,6 +10,7 @@ use publish_canonical_psiart.omg as publisher;
 use production/build_requests.omg;
 use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
+use production/publication/structure/machines.omg;
 use production/publication/structure/instructions.omg;
 use production/publication/values/value_bindings.omg;
 use production/publication/values/scalar_operations.omg;
@@ -923,4 +924,32 @@ public machine test_float_operators_keep_checked_overloads()
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
     |typed_table|::lowered_types_release(move types);
+}
+
+public machine local_bindings_use_one_machine_at_a_time()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    reset_workspace(@mutable workspace);
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    |machines|::begin_local_bindings(@mutable workspace, @mutable arenas, 5, 3);
+    check(!workspace.input.exhausted);
+    check(arenas.local_places.length == 3 && arenas.local_val.length == 3 && arenas.local_types.length == 3);
+    |arenas_mod|::set_local_places(@mutable arenas, 7, |projection|::Place { id: 17,.. });
+    |arenas_mod|::set_local_val(@mutable arenas, 7, 19);
+    |arenas_mod|::set_local_types(@mutable arenas, 7, 23u16);
+    check(|arenas_mod|::local_places_at(@arenas, 7).id == 17);
+    check(|arenas_mod|::local_val_at(@arenas, 7) == 19 && |arenas_mod|::local_types_at(@arenas, 7) == 23u16);
+
+    // Shrink, then reopen a different interval covering the same scratch slots.
+    |machines|::begin_local_bindings(@mutable workspace, @mutable arenas, 4, 1);
+    check(!workspace.input.exhausted && !|arenas_mod|::contains_local(@arenas, 7));
+    |machines|::begin_local_bindings(@mutable workspace, @mutable arenas, 1, 3);
+    check(!workspace.input.exhausted && !|arenas_mod|::contains_local(@arenas, 0));
+    check(|arenas_mod|::contains_local(@arenas, 3) && !|arenas_mod|::contains_local(@arenas, 4));
+    check(|arenas_mod|::local_places_at(@arenas, 3).id == 0);
+    check(|arenas_mod|::local_val_at(@arenas, 3) == 0 && |arenas_mod|::local_types_at(@arenas, 3) == 0u16);
+    |arenas_mod|::release(move arenas);
 }

@@ -57,13 +57,13 @@ public machine required(
 ) -> bool8 {
     let machine_count: u64 = program.machine_count as u64;
     let block_count: u64 = program.block_count as u64;
-    let instruction_count: u64 = program.inst_count as u64;
+    let edge_count: u64 = program.service_edges.length;
     let outcome: bool8 = match {
         !|lowered_program|::is_ok(program) || machine_count == 0u64 || block_count == 0u64 -> false,
-        machine_count > program.machines.length || block_count > program.blocks.length || instruction_count > program.insts.length -> false,
-        machine_count > 2147483647u64 || block_count > 1073741823u64 || instruction_count > 2147483647u64 -> false,
+        machine_count > program.machines.length || block_count > program.blocks.length -> false,
+        machine_count > 2147483647u64 || block_count > 1073741823u64 || edge_count > 2147483647u64 -> false,
         adapter_id == test_id -> false,
-        _ -> required_dynamic(program, adapter_id, test_id, machine_count, block_count, instruction_count)
+        _ -> required_dynamic(program, adapter_id, test_id, machine_count, block_count, edge_count)
     };
     outcome
 }
@@ -418,14 +418,14 @@ machine required_dynamic(
     test_id: u32,
     machine_count: u64,
     block_count: u64,
-    inst_count: u64
+    call_limit: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
     requires machine_count >= 1u64 && block_count >= 1u64 && block_count <= 1073741823u64
 {
-    let call_alloc: u64 = match inst_count == 0u64 {
+    let call_alloc: u64 = match call_limit == 0u64 {
         true -> 1u64,
-        false -> inst_count
+        false -> call_limit
     };
     let succ_count: u64 = block_count * 2u64;
     let outcome: bool8 = match create_dynamic_graph_a(machine_count, block_count, call_alloc, succ_count) {
@@ -694,12 +694,12 @@ machine project_blocks(
         slot >= blocks.length || slot >= program.blocks.length || slot >= occupied.length || occupied[slot] -> false,
         _ -> {
             let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
-            let first: u64 = block.inst_start as u64;
-            let end: u64 = first +| (block.inst_count as u64);
+            let first: u64 = block.first_edge;
+            let end: u64 = first +| (block.edge_count as u64);
             let call_start: u32 = counts.call_count;
             let succ_start: u32 = counts.successor_count;
             match {
-                first > end || end >(program.inst_count as u64) || end > program.insts.length -> false,
+                first > end || end > program.service_edges.length || (!selected && block.opaque_call) -> false,
                 !selected && !record_calls(program, counts, bodies, blocks, calls, pending, transparent_calls, first, end) -> false,
                 !record_exit(counts, successors, body, block) -> false,
                 _ -> {
@@ -768,30 +768,24 @@ machine record_calls(
     slot: u64,
     end: u64
 ) -> bool8
-    requires slot <= end && end <= program.insts.length
+    requires slot <= end
     terminates by end - slot
 {
     let outcome: bool8 = match slot < end {
         false -> true,
         true -> {
-            let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+            // Specializations are global. No wave-local instruction handle
+            // survives in the invocation graph.
+            let edges: @[|lowered_program|::ServiceEdge] = |dynamic_buffer|::as_slice::<|lowered_program|::ServiceEdge>(@program.service_edges);
+            let next: u64 = counts.call_count as u64;
             match {
-                // Boundary exits and callback resolution need facts outside
-                // LoweredProgram. They cannot establish a direct path here.
-                instruction.op == |lowered_program|::OP_INDIRECT_CALL || instruction.op == |lowered_program|::OP_BOUNDARY_CALL || instruction.op == |lowered_program|::OP_AUTHORED_ASSEMBLY ->
-                    false,
-                instruction.op == |lowered_program|::OP_NONE || instruction.op > |lowered_program|::OP_UPGRADE_MUTABILITY -> false,
-                instruction.op != |lowered_program|::OP_CALL ->
-                    record_calls(program, counts, bodies, blocks, calls, pending, transparent_calls, slot + 1u64, end),
+                slot >= edges.length || edges[slot].application != 0 || edges[slot].selection != 0 -> false,
+                next >= calls.length || next >= 4294967295u64 -> false,
                 _ -> {
-                    // Match publication's call_arguments::direct: arg_a is
-                    // a specialization ID, never a symbol or machine ID.
-                    let machine_id: u32 = |lowered_program|::find_machine_by_spec(program, instruction.arg_a);
-                    let next: u64 = counts.call_count as u64;
-                    match {
-                        instruction.selection != 0u32 || machine_id == 0u32 || next >= calls.length || next >= 4294967295u64 || !discover(program, counts, bodies, blocks, pending, transparent_calls, machine_id) ->
-                            false,
-                        _ -> {
+                    let machine_id: u32 = |lowered_program|::find_machine_by_spec(program, edges[slot].spec_id);
+                    match machine_id != 0 && discover(program, counts, bodies, blocks, pending, transparent_calls, machine_id) {
+                        false -> false,
+                        true -> {
                             calls[next] = machine_id - 1u32;
                             counts.call_count = (next + 1u64) as u32;
                             record_calls(program, counts, bodies, blocks, calls, pending, transparent_calls, slot + 1u64, end)

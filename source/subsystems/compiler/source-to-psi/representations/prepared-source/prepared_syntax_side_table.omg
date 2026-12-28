@@ -169,6 +169,7 @@ public data MachineTemplate [copy] {
 
 public data SpecializationTable [linear] {
     count: u32;
+    symbol_extent: u64;
     template_sym: |dynamic_buffer|::DynamicBuffer<u32>;
     provider: |dynamic_buffer|::DynamicBuffer<u32>;
     decl_index: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -192,15 +193,22 @@ public data SpecializationTable [linear] {
     indexed_count: u32;
 }
 
-// An applied callback owns a specialization, not just a declaration.
-// Include that identity in ordinary key comparison and forwarding. Never
-// use it as a symbol or expose an unspecialized type to a type-only reader.
+// Named symbols grow up from one. Applied callbacks grow down from
+// u32::MAX, so specialization identity stays stable as either table grows.
+// Reject overlap before admitting another symbol or specialization.
+public machine valid_operand_extents(
+    symbol_count: u64,
+    specializations: u64
+) -> bool8 {
+    symbol_count <= MAX_PREPARED_SYMS && specializations <= MAX_SPECS - symbol_count
+}
+
 public machine callback_argument(
     spec: u32
 ) -> u32 {
-    transition spec > 0 && (spec as u64) <= MAX_SPECS {
-        true -> (MAX_PREPARED_SYMS as u32) +| spec,
-        false -> 0
+    transition spec == SPEC_NONE {
+        true -> 0u32,
+        false -> 4294967295u32 - (spec - 1u32)
     }
 }
 
@@ -208,13 +216,19 @@ public machine callback_spec(
     specs: @SpecializationTable,
     operand: u32
 ) -> u32 {
-    let spec: u32 = operand -| (MAX_PREPARED_SYMS as u32);
-    let slot: u64 = (spec as u64) -| 1;
     let counts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.arg_count);
-    transition slot < counts.length && spec > 0 && spec <= specs.count && counts[slot] > 0 {
-        true -> spec,
-        false -> SPEC_NONE
-    }
+    let outcome: u32 = match {
+        operand == 0 || operand as u64 <= specs.symbol_extent -> SPEC_NONE,
+        !valid_operand_extents(specs.symbol_extent, specs.count as u64) -> SPEC_NONE,
+        _ -> {
+            let slot: u64 = 4294967295u64 - (operand as u64);
+            match slot < specs.count as u64 && slot < counts.length && counts[slot] > 0 {
+                true -> (slot + 1) as u32,
+                false -> SPEC_NONE
+            }
+        }
+    };
+    outcome
 }
 
 // Both preparation and lowering read the same concrete argument. A named
@@ -233,7 +247,7 @@ public machine argument_type(
             let structure: u32 = structured[index];
             match {
                 symbol == 0 -> structure,
-                structure != 0 || symbol > MAX_PREPARED_SYMS || symbol > symbol_types.length -> 0,
+                structure != 0 || symbol > symbol_types.length || !valid_operand_extents(symbol, specs.count as u64) -> 0,
                 _ -> symbol_types[symbol - 1]
             }
         }
@@ -1308,6 +1322,20 @@ public machine ensure_sym_len(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    let ready: bool8 = valid_operand_extents(min_len, prepared.specs.count as u64) && ensure_symbol_columns(prepared, min_len);
+    match ready {
+        true -> expose_prepared_symbol_count(prepared, min_len),
+        false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0, 0, 0)
+    };
+    ready
+}
+
+machine ensure_symbol_columns(
+    prepared: @mutable PreparedSyntaxSideTable,
+    min_len: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let bodies_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<BodyDemand>(@mutable prepared.bodies, min_len);
     let consts_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<ConstValue>(@mutable prepared.sym_const, min_len);
     let field_offsets_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable prepared.sym_field_offset, min_len);
@@ -1326,6 +1354,15 @@ public machine ensure_sym_len(
 }
 
 public machine ensure_spec_len(
+    prepared: @mutable PreparedSyntaxSideTable,
+    min_len: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    valid_operand_extents(prepared.specs.symbol_extent, min_len) && ensure_spec_columns(prepared, min_len)
+}
+
+machine ensure_spec_columns(
     prepared: @mutable PreparedSyntaxSideTable,
     min_len: u64
 ) -> bool8
@@ -1396,16 +1433,17 @@ public machine expose_prepared_symbol_count(
     prepared: @mutable PreparedSyntaxSideTable,
     symbol_count: u64
 ) {
-    let clamped_count: u64 = clamp_prepared_u64(symbol_count, MAX_PREPARED_SYMS);
-    match prepared.exposed_symbols {
-        PreparedExtent::Unknown -> {},
-        PreparedExtent::Rows { count } -> {
-            match clamped_count > count {
+    match {
+        !valid_operand_extents(symbol_count, prepared.specs.count as u64) -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0, 0, 0),
+        symbol_count <= prepared.specs.symbol_extent -> {},
+        _ -> {
+            prepared.specs.symbol_extent = symbol_count;
+            match prepared.exposed_symbols in PreparedExtent::Rows {
                 true -> {
-                    prepared.exposed_symbols = PreparedExtent::Rows { count: clamped_count };
+                    prepared.exposed_symbols = PreparedExtent::Rows { count: symbol_count };
                 },
                 false -> {}
-            }
+            };
         }
     };
 }
@@ -1533,12 +1571,14 @@ machine init_prepared_side_table_with_extent(
     prepared.initialized = true;
     prepared.expressions_empty = false;
     prepared.expression_extent = PreparedExtent::Unknown;
-    prepared.exposed_symbols = match next_extent {
-        PreparedExtent::Unknown -> PreparedExtent::Unknown,
+    prepared.specs.count = 0;
+    prepared.specs.symbol_extent = 0;
+    prepared.refusal = PrepareRefusal { .. };
+    prepared.exposed_symbols = next_extent;
+    match next_extent {
+        PreparedExtent::Unknown -> {},
         PreparedExtent::Rows { count } -> {
-            let clamped: u64 = clamp_prepared_u64(count, MAX_PREPARED_SYMS);
-            _ = ensure_sym_len(prepared, clamped);
-            PreparedExtent::Rows { count: clamped }
+            _ = ensure_sym_len(prepared, count);
         }
     };
     match reused {
@@ -1581,11 +1621,9 @@ machine init_prepared_side_table_with_extent(
     prepared.closed_count = 0;
     bump_closed_call_epoch(prepared);
     prepared.closed_call_indexed_count = 0u32;
-    prepared.specs.count = 0;
     prepared.specs.type_args_count = 0;
     bump_spec_epoch(@mutable prepared.specs);
     prepared.specs.indexed_count = 0u32;
-    prepared.refusal = PrepareRefusal { .. };
     prepared.metrics = PreparedMetrics { .. };
     prepared.prep_work_length = 0u64;
     prepared.machine_work_length = 0u64;
@@ -2456,6 +2494,7 @@ machine apply_symbol_write_status(
     match status {
         ColumnWriteStatus::Ignored -> {},
         ColumnWriteStatus::Written -> {
+            expose_prepared_symbol_count(prepared, symbol_id as u64);
             prepared.sym_dirty = prepared.sym_dirty | dirty_bit;
         },
         ColumnWriteStatus::OutOfCapacity -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, symbol_id)
@@ -2541,6 +2580,7 @@ public machine set_sym_flag_bits(
                 true -> {
                     let rows: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable prepared.sym_flags);
                     rows[slot] = rows[slot] | flag_bits;
+                    expose_prepared_symbol_count(prepared, sym_id as u64);
                     prepared.sym_dirty = prepared.sym_dirty | SYM_DIRTY_FLAGS;
                 },
                 false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
@@ -2583,6 +2623,7 @@ public machine set_sym_param_count(
                     let flags: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable prepared.sym_flags);
                     parameters[slot] = param_count;
                     flags[slot] = flags[slot] | SYM_FLAG_PARAM_COUNT_KNOWN;
+                    expose_prepared_symbol_count(prepared, sym_id as u64);
                     prepared.sym_dirty = prepared.sym_dirty | SYM_DIRTY_PARAM_COUNT | SYM_DIRTY_FLAGS;
                 },
                 false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)

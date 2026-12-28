@@ -1,5 +1,6 @@
 // The application owns the target slot and installed package inventory.
 // Keep target-specific tables out of the source-to-Psi frontend.
+use {compiler_source_to_psi}/driver/source_batch/entry/installed_publication.omg;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_sources.omg as provenance;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_policy.omg as policy_text;
 use entry_identity.omg as identity;
@@ -78,42 +79,13 @@ public machine append_dynamic_installed_target(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let outcome: bool8 = match |publisher|::program_target_available(input, |targets|::profile_target_name(slot.owner)) {
-        false -> false,
-        true -> {
-            let source_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@sources.bytes);
-            let skip_clear: bool8 = !workspace.initialized && !sources.calling_page_dirty;
-            workspace.initialized = true;
-            sources.calling_page_dirty = true;
-            let binding: |vocabulary|::Binding = project_installed_entry_paged(
-                slot,
-                @sources.contracts,
-                source_bytes,
-                generation,
-                skip_clear,
-                @mutable workspace.candidates,
-                @mutable workspace.surface,
-                @mutable workspace.calling_page,
-                @mutable workspace.helpers,
-                @mutable workspace.storage,
-                @mutable workspace.names
-            );
-            match binding in |vocabulary|::Binding::Bound {
-                false -> false,
-                true ->
-                    append_projection(
-                        slot,
-                        generation,
-                        workspace.surface.selection,
-                        @workspace.names,
-                        @workspace.surface,
-                        @mutable workspace.helpers.policy,
-                        input
-                    )
-            }
-        }
-    };
-    outcome
+    let source_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@sources.bytes);
+    project_target(slot, @sources.contracts, source_bytes, @mutable sources.calling_page_dirty, generation, workspace, input) && append_signature(
+        slot,
+        generation,
+        workspace,
+        input
+    )
 }
 
 public data InstalledProjection [linear] {
@@ -267,16 +239,98 @@ public machine append_installed_target(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
+    project_target(slot, @sources.contracts, @sources.bytes[..], @mutable sources.calling_page_dirty, generation, workspace, input) && append_signature(
+        slot,
+        generation,
+        workspace,
+        input
+    )
+}
+
+// A signature request stops after checking. An executable additionally
+// consumes every checked range while its operands still exist.
+machine append_signature(
+    slot: |targets|::EntrySlotInfo,
+    generation: u32,
+    workspace: @mutable InstalledProjection,
+    input: @mutable |publisher|::CanonicalPublishInput
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let ready: bool8 = slot.owner == |targets|::PROFILE_UEFI_X64 || |plans|::check_policy(
+        @mutable workspace.candidates,
+        @mutable workspace.helpers,
+        workspace.names.realization,
+        workspace.names.plan.helper,
+        workspace.names.source_id,
+        @mutable workspace.surface.types
+    );
+    ready && append_projection(slot, generation, workspace.surface.selection, @workspace.names, input)
+}
+
+public machine stage_installed_target(
+    slot: |targets|::EntrySlotInfo,
+    sources: @mutable InstalledSources,
+    generation: u32,
+    workspace: @mutable InstalledProjection,
+    publication: @mutable |installed_publication|::Workspace
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let ready: bool8 = project_target(
+        slot,
+        @sources.contracts,
+        @sources.bytes[..],
+        @mutable sources.calling_page_dirty,
+        generation,
+        workspace,
+        |installed_publication|::target_input(publication)
+    );
+    let outcome: u64 = match {
+        !ready || !append_projection(slot, generation, workspace.surface.selection, @workspace.names, |installed_publication|::target_input_mut(publication)) ->
+            0,
+        _ ->
+            match |installed_publication|::append_policy(
+                    slot.owner,
+                    @mutable workspace.candidates,
+                    @mutable workspace.surface,
+                    @mutable workspace.helpers,
+                    workspace.names.realization,
+                    workspace.names.plan.helper,
+                    workspace.names.source_id,
+                    publication
+                ) {
+                |installed_publication|::AppendResult::Refused -> 0,
+                |installed_publication|::AppendResult::Appended { machine_id } -> machine_id
+            }
+    };
+    outcome
+}
+
+machine project_target(
+    slot: |targets|::EntrySlotInfo,
+    contracts: @|seed|::EntryContractSeeds,
+    source_bytes: @[u8],
+    dirty: @mutable bool8,
+    generation: u32,
+    workspace: @mutable InstalledProjection,
+    input: @|publisher|::CanonicalPublishInput
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let outcome: bool8 = match |publisher|::program_target_available(input, |targets|::profile_target_name(slot.owner)) {
         false -> false,
         true -> {
-            let skip_clear: bool8 = !workspace.initialized && !sources.calling_page_dirty;
+            let skip_clear: bool8 = !workspace.initialized && !$dirty;
             workspace.initialized = true;
-            sources.calling_page_dirty = true;
+            $dirty = true;
             let binding: |vocabulary|::Binding = project_installed_entry_paged(
                 slot,
-                @sources.contracts,
-                @sources.bytes[..],
+                contracts,
+                source_bytes,
                 generation,
                 skip_clear,
                 @mutable workspace.candidates,
@@ -286,33 +340,10 @@ public machine append_installed_target(
                 @mutable workspace.storage,
                 @mutable workspace.names
             );
-            match binding in |vocabulary|::Binding::Bound {
-                false -> false,
-                true ->
-                    append_projection(
-                        slot,
-                        generation,
-                        workspace.surface.selection,
-                        @workspace.names,
-                        @workspace.surface,
-                        @mutable workspace.helpers.policy,
-                        input
-                    )
-            }
+            binding in |vocabulary|::Binding::Bound
         }
     };
     outcome
-}
-
-machine check_policy_paged(
-    policy: @mutable |plans|::PolicyBody,
-    names: @|identity|::Names,
-    selected_surface: @|projection|::LocalSurface
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    |plans|::check_policy(policy, names.realization, names.plan.helper, names.source_id, @selected_surface.types)
 }
 
 machine append_projection(
@@ -320,8 +351,6 @@ machine append_projection(
     generation: u32,
     selected: |frontend|::Selection,
     names: @|identity|::Names,
-    selected_surface: @|projection|::LocalSurface,
-    policy: @mutable |plans|::PolicyBody,
     input: @mutable |publisher|::CanonicalPublishInput
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
@@ -337,7 +366,6 @@ machine append_projection(
         |frontend|::Selection::Selected { source_id, physical_source_digest,.. } ->
             match {
                 generation == 0 || names.generation != generation || names.source_id != source_id as u64 -> false,
-                slot.owner != |targets|::PROFILE_UEFI_X64 && !check_policy_paged(policy, names, selected_surface) -> false,
                 declaration > names.declaration.bytes.length || application > names.application.bytes.length || surface > surface_bytes.length -> false,
                 machine_name > names.policy_machine.bytes.length || entry_name > names.policy_entry.bytes.length -> false,
                 _ ->

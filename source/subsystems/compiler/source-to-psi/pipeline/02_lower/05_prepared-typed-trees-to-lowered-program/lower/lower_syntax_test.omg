@@ -548,6 +548,49 @@ public machine test_proof_integer_is_not_a_runtime_scalar()
     };
 }
 
+machine check_retired_call(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    declaration: |machines|::Machine,
+    symbol: u32,
+    spec_id: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = test_make_program();
+    |lowerer|::init_lowered_program(@mutable program);
+    program.summarizing = true;
+    |lowerer|::lower_machine("", tables, resolved, typed, prepared, parameters, clauses, declaration, symbol, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.machine_count == 1 && program.total_instructions == 5);
+    require_ok(program.inst_count == 0 && program.insts.length == 0 && program.args.length == 0 && program.origins.length == 0);
+    require_ok(program.service_edges.length == 1 && program.local_count == 2 && program.block_count == 1);
+    program.summarizing = false;
+    program.wave_end = 1;
+    match |lowerer|::expr_value_map_create() {
+        |lowerer|::ExprValueMapCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowerer|::ExprValueMapCreateOutcome::Ok { values as fresh } -> {
+            mutable values: |lowerer|::ExprValueMap = move fresh;
+            |lowerer|::lower_planned_instance("", tables, resolved, typed, prepared, parameters, clauses, declaration, @mutable values, @mutable program);
+            require_ok(|lowerer|::is_ok(@program) && program.wave_cursor == 1 && program.inst_count == 5 && program.arg_count == 2);
+            require_ok(|lowered_program|::insts_at(@program, 4).op == |lowered_program|::OP_CALL && |lowered_program|::insts_at(@program, 4).arg_a == spec_id);
+            require_ok(|lowered_program|::args_at(@program, 0) == 3 && |lowered_program|::args_at(@program, 1) == 4);
+            require_ok(program.service_edges.length == 1 && program.total_instructions == 5);
+            |lowered_program|::clear_wave(@mutable program);
+            |lowerer|::lower_planned_instance("", tables, resolved, typed, prepared, parameters, clauses, declaration, @mutable values, @mutable program);
+            require_ok(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE && program.inst_count == 0);
+            |lowerer|::expr_value_map_release(move values);
+        }
+    };
+    |lowered_program|::lowered_program_release(move program);
+}
+
 public machine test_lower_add_machine_to_ssa()
     satisfies LowerSyntaxTests::run
     crashes? Trap
@@ -878,6 +921,17 @@ public machine test_lower_add_machine_to_ssa()
                                                         @program,
                                                         1
                                                     ) == 4);
+                                                    check_retired_call(
+                                                        @tables,
+                                                        @resolved,
+                                                        @typed,
+                                                        @prepared,
+                                                        @parameters,
+                                                        @clauses,
+                                                        add_declaration,
+                                                        add_symbol,
+                                                        spec_id
+                                                    );
                                                     |typed_syntax_side_table|::call_targets_set(@mutable typed, last, 0);
                                                     |typed_syntax_side_table|::expr_types_set(@mutable typed, last, |typed_syntax_side_table|::TYPE_U64);
                                                     mutable row_w_312: |prepared_syntax_side_table|::PreparedCall = |prepared_syntax_side_table|::calls_get(
@@ -944,7 +998,12 @@ public machine test_lower_add_machine_to_ssa()
                                                         |prepared_syntax_side_table|::const_int(-1)
                                                     );
                                                     |lowerer|::init_lowered_program(@mutable program);
-                                                    |fixtures|::prepare(@mutable tables.spellings, source);
+                                                    |exprs|::expr_spans_set(
+                                                        @mutable tables.expressions,
+                                                        1,
+                                                        |relocation|::SyntaxSourceSpan { span: |relocation|::SyntaxSpan { start: 12, end: 14 }, .. }
+                                                    );
+                                                    |fixtures|::prepare(@mutable tables.spellings, "add a b a + -1");
                                                     |lowerer|::lower_machine(
                                                         "",
                                                         @tables,
@@ -959,6 +1018,7 @@ public machine test_lower_add_machine_to_ssa()
                                                     );
                                                     require_ok(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INTEGER_LANDING);
                                                     require_ok(program.refusal.related_symbol == 0);
+                                                    require_ok(program.refusal.span_start == 12 && program.refusal.span_end == 14);
                                                     |trees|::syntax_tree_tables_release(move tables);
                                                     |machines|::clause_page_release(move clauses);
                                                     |lowered_program|::lowered_program_release(move program);
@@ -3624,6 +3684,11 @@ public machine test_prepared_integer_lands_only_at_its_destination()
                                                         |prepared_syntax_side_table|::const_uint(127)
                                                     );
                                                     |lowerer|::init_lowered_program(@mutable program);
+                                                    |exprs|::expr_spans_set(
+                                                        @mutable tables.expressions,
+                                                        0,
+                                                        |relocation|::SyntaxSourceSpan { span: |relocation|::SyntaxSpan { start: 7, end: 10 }, .. }
+                                                    );
                                                     |fixtures|::prepare(@mutable tables.spellings, "amount 127");
                                                     |lowerer|::lower_machine(
                                                         "",
@@ -3671,6 +3736,7 @@ public machine test_prepared_integer_lands_only_at_its_destination()
                                                     );
                                                     require_ok(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INTEGER_LANDING);
                                                     require_ok(program.refusal.related_symbol == 0);
+                                                    require_ok(program.refusal.span_start == 7 && program.refusal.span_end == 10);
                                                     |trees|::syntax_tree_tables_release(move tables);
                                                     |machines|::clause_page_release(move clauses);
                                                     |lowered_program|::lowered_program_release(move program);
@@ -4214,7 +4280,10 @@ public machine test_nested_array_default_preserves_the_element_declaration()
                                                         record_id -| 1u64,
                                                         |lowered_program|::SourceRecord::Fields { first: 0, count: 1 }
                                                     );
-                                                    program.field_count = 1;
+                                                    require_ok(|lowered_program|::append_field(
+                                                        @mutable program,
+                                                        |lowered_program|::SourceField { symbol: field, type_id: grid, .. }
+                                                    ));
                                                     |lowered_program|::set_zeroable_record(@mutable program, record_id -| 1u64, true);
                                                     |lowerer|::lower_machine(
                                                         "",
@@ -11725,6 +11794,65 @@ public machine test_const_generic_param_value_lowering_twins()
     };
 }
 
+// Aggregates carry (first, count) in their two operands. The immediate
+// can be a case or prelude symbol, even for a constructor without fields.
+public machine test_aggregate_argument_escapes_survive_body_retirement()
+    satisfies LowerSyntaxTests::build_prelude
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = test_typed();
+    init_test_typed(@mutable typed);
+    mutable program: |lowered_program|::LoweredProgram = test_make_program();
+    |lowerer|::init_lowered_program(@mutable program);
+    program.summarizing = true;
+    let block: u32 = |lowered_program|::append_block(@mutable program);
+    let scalar: u32 = |typed_syntax_side_table|::TYPE_U64;
+    let left: u32 = |lowered_program|::append_local(@mutable program, 1, scalar, true, false);
+    let right: u32 = |lowered_program|::append_local(@mutable program, 2, scalar, true, false);
+    let first: u32 = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_PARAM, scalar, left, 0, 0);
+    let second: u32 = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_PARAM, scalar, right, 0, 0);
+    require_ok(|lowered_program|::append_arg(@mutable program, first));
+    require_ok(|lowered_program|::append_arg(@mutable program, second));
+    _ = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_ARRAY_INIT, scalar, 0, 2, 2);
+    require_ok(|lowered_program|::append_arg(@mutable program, second));
+    _ = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_STRUCT_INIT, scalar, 2, 1, 0);
+    require_ok(|lowered_program|::append_arg(@mutable program, first));
+    _ = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_CASE_INIT, scalar, 3, 1, 17);
+    _ = |lowered_program|::append_inst(@mutable program, block, |lowered_program|::OP_STRUCT_INIT, scalar, 4, 0, 23);
+    |lowered_program|::set_block_terminator(@mutable program, block, |lowered_program|::TERM_RETURN, 0, 0, 0, 0);
+    require_ok(|lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 3,
+            spec_id: 1,
+            param_count: 2,
+            local_count: 2,
+            entry_block: block,
+            block_count: 1,
+            ..
+        }
+    ) == 1);
+    |service_ceilings|::summarize_body(@typed, @mutable program, 0, 0);
+    require_ok(|lowered_program|::is_ok(@program) && program.inst_count == 0 && program.arg_count == 0);
+    let effects: @[|lowered_program|::FieldEffect] = |dynamic_buffer|::as_slice::<|lowered_program|::FieldEffect>(@program.field_effects);
+    require_ok(effects.length == 4);
+    require_ok(escaped(effects[0]) == left && escaped(effects[1]) == right);
+    require_ok(escaped(effects[2]) == right && escaped(effects[3]) == left);
+    |lowered_program|::lowered_program_release(move program);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+
+    machine escaped(
+        fact: |lowered_program|::FieldEffect
+    ) -> u32 {
+        let local: u32 = match fact {
+            |lowered_program|::FieldEffect::Escape { first,.. } -> first,
+            _ -> 0
+        };
+        local
+    }
+}
+
 public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
     satisfies LowerSyntaxTests::build_prelude
     crashes? Trap
@@ -14723,6 +14851,9 @@ machine lower_registrar(
         tables.statements.count = 2;
         tables.statements.handle_count = 3;
         let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 3), .. };
+        // All typed applications precede the closed generic contracts.
+        |typed_syntax_side_table|::boundary_owner_set(typed, (entry -| 1) as u64, requirement);
+        require_ok(|typed_syntax_side_table|::retain_boundary_application(typed, entry, 0, 0, unit, 0, 0) == 1);
         |lowerer|::init_lowered_program(program);
         |lowerer|::lower_machine("", tables, resolved, typed, prepared, params, clauses, declaration, caller, program);
         match missing_callback {
@@ -14742,14 +14873,13 @@ machine lower_registrar(
                 require_ok(program.refusal.span_end == source.length && program.arg_count == 0);
             },
             false -> {
-                require_ok(|lowerer|::is_ok(program) && typed.boundary_count == 0);
+                require_ok(|lowerer|::is_ok(program) && typed.boundary_count == 1 && program.types.boundary_count == 3);
                 // Only the selected registrar contributes this service to the caller.
                 require_ok(|lowered_program|::append_requirement_member(program, member));
                 require_ok(|lowered_program|::set_service_row_symbol(@mutable program.requirement_reach, 0, 0, requirement as u64));
                 require_ok(|lowered_program|::set_service_row_count(@mutable program.requirement_reach, 0, 1));
-                // Later pages may add ordinary applications and reuse this page's operands.
-                |typed_syntax_side_table|::boundary_owner_set(typed, (entry -| 1) as u64, requirement);
-                require_ok(|typed_syntax_side_table|::retain_boundary_application(typed, entry, 0, 0, unit, 0, 0) == 1);
+                // Reusing the prepared operands cannot change either selected callback.
+                require_ok(|lowered_program|::insts_at(program, 1).arg_a == 2 && |lowered_program|::insts_at(program, 3).arg_a == 3);
                 prepared.open_argument_count = 0;
                 |prepared_syntax_side_table|::open_arguments_set(prepared, 1, |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0 });
                 |lowerer|::finish_callable_projection(resolved, typed, program);
@@ -15803,9 +15933,18 @@ public machine test_value_map_hides_rows_from_earlier_machines()
     let first: |relocation|::PageHandle = make_handle(0);
     let second: |relocation|::PageHandle = make_handle(1);
     |lowerer|::begin_instance(@mutable values, 4);
-    |lowerer|::set_expression_value(@mutable values, 0, 11);
-    |lowerer|::set_expression_value(@mutable values, 1, 12);
+    require_ok(|lowerer|::set_expression_value(@mutable values, 0, 11));
+    require_ok(|lowerer|::set_expression_value(@mutable values, 1, 12));
     require_ok(|lowerer|::get_expr_val(@values, first) == 11 && |lowerer|::get_expr_val(@values, second) == 12);
+    // A late machine touches two distant handle groups without retaining
+    // the file's whole expression prefix. Both directions cross the page cache.
+    let distant: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 4294967294u32, generation: 1u32 };
+    require_ok(|lowerer|::set_expression_value(@mutable values, 4294967293u64, 15));
+    require_ok(|lowerer|::get_expr_val(@values, first) == 11 && |lowerer|::get_expr_val(@values, distant) == 15);
+    require_ok(|lowerer|::set_expression_value(@mutable values, 1, 16));
+    require_ok(|lowerer|::get_expr_val(@values, second) == 16 && |lowerer|::get_expr_val(@values, distant) == 15);
+    let peak: u64 = values.values.length;
+    require_ok(peak <= 2048u64);
     values.calls_open_callable = true;
     values.fact_result = 13;
     require_ok(|lowerer|::push_predicate_binding(@mutable values, 7, 14));
@@ -15815,12 +15954,17 @@ public machine test_value_map_hides_rows_from_earlier_machines()
     require_ok(|lowerer|::get_expr_val(@values, first) == |lowered_program|::VALUE_NONE && |lowerer|::get_expr_val(@values, second) == |lowered_program|::VALUE_NONE);
     require_ok(|lowerer|::predicate_value(@values, 7) == |lowered_program|::VALUE_NONE);
     require_ok(!|lowerer|::pop_predicate_binding(@mutable values, 7));
-    |lowerer|::set_expression_value(@mutable values, 1, 21);
+    require_ok(|lowerer|::set_expression_value(@mutable values, 1, 21));
     require_ok(|lowerer|::get_expr_val(@values, first) == |lowered_program|::VALUE_NONE && |lowerer|::get_expr_val(@values, second) == 21);
+
+    require_ok(|lowerer|::get_expr_val(@values, distant) == |lowered_program|::VALUE_NONE);
+    require_ok(|lowerer|::set_expression_value(@mutable values, 4294967293u64, 22));
+    require_ok(|lowerer|::get_expr_val(@values, distant) == 22 && |lowerer|::get_expr_val(@values, second) == 21);
+    require_ok(values.values.length == peak);
 
     // A wrapped epoch must not revive rows stamped by its first use.
     values.epoch = 1;
-    |lowerer|::set_expression_value(@mutable values, 0, 31);
+    require_ok(|lowerer|::set_expression_value(@mutable values, 0, 31));
     values.epoch = 4294967295;
     |lowerer|::begin_instance(@mutable values, 6);
     require_ok(values.epoch == 1);
@@ -20064,7 +20208,10 @@ public machine test_core_primitives_erased_linear_omission_and_aliased_construct
                                                         (box_symbol -| 1u32) as u64,
                                                         |lowered_program|::SourceRecord::Fields { first: 0u32, count: 1u32 }
                                                     );
-                                                    program.field_count = 1u64;
+                                                    require_ok(|lowered_program|::append_field(
+                                                        @mutable program,
+                                                        |lowered_program|::SourceField { symbol: field_symbol, type_id: region_type, erased: true, .. }
+                                                    ));
                                                     |lowered_program|::set_zeroable_record(@mutable program, (box_symbol -| 1u32) as u64, true);
                                                     |fixtures|::prepare(@mutable tables.spellings, "build_box");
                                                     |lowerer|::lower_machine(
@@ -22903,7 +23050,7 @@ public machine test_build_prelude_return_zero_opcodes()
     let spec_u128: u32 = add_prelude_call(@mutable resolved, @mutable typed, @mutable prepared, caller_block, @mutable program, "prelude_u128", unsigned_128);
     let spec_i128: u32 = add_prelude_call(@mutable resolved, @mutable typed, @mutable prepared, caller_block, @mutable program, "prelude_i128", signed_128);
 
-    |prelude_lower|::ensure_called_prelude_machines(@resolved, @typed, @prepared, 0u32, @mutable program);
+    |prelude_lower|::ensure_called_prelude_machines(@resolved, @typed, @prepared, true, 0u64, @mutable program);
     require_ok(|lowered_program|::is_ok(@program));
 
     check_prelude_zero(@program, spec_u64, |typed_syntax_side_table|::TYPE_U64, |lowered_program|::OP_CONST_UINT);

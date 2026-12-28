@@ -4504,29 +4504,27 @@ public machine workspace_release(
     |call_progress|::call_graph_release(move calls);
 }
 
-// Sizes ONLY program-scoped tables to the active program's counts —
-// eliminates the 16.56 MiB full-capacity zero-template copy on every check!
+// Reserve global machine identities once. The driver passes zero site hints
+// and grows the edge pools as each body supplies actual calls.
 public machine workspace_prepare_program(
     workspace: @mutable MachineCheckWorkspace,
     machine_count: u64,
-    block_count: u64,
-    inst_count: u64,
+    call_block_reserve: u64,
+    call_site_reserve: u64,
     local_count: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let pr_edge_cap: u64 = match inst_count > 64u64 {
-        true -> inst_count,
-        false -> 64u64
-    };
-    let call_graph_prepare_result: bool8 = |call_progress|::call_graph_prepare(@mutable workspace.calls, machine_count, block_count, inst_count, local_count);
+    let call_graph_ready: bool8 = |call_progress|::call_graph_prepare(
+        @mutable workspace.calls,
+        machine_count,
+        call_block_reserve,
+        call_site_reserve,
+        local_count
+    );
     let contracts_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<CrashContract>(@mutable workspace.contracts, machine_count);
     let proof_read_seen_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.proof_read_seen, machine_count);
-    let proof_read_edges_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|proof_read_deps|::ProofReadEdge>(
-        @mutable workspace.proof_read_edges,
-        pr_edge_cap
-    );
-    call_graph_prepare_result && contracts_ready && proof_read_seen_ready && proof_read_edges_ready
+    call_graph_ready && contracts_ready && proof_read_seen_ready
 }
 
 // Sizes per-machine scratch tables ONLY to the active machine's counts.
@@ -4541,6 +4539,15 @@ public machine workspace_prepare_machine(
     let edges: u64 = block_count *| 2u64;
     let offsets: u64 = block_count +| 1u64;
     let exit_slots: u64 = block_count *| local_count;
+    // The recorder deduplicates callees per proving machine. Unused slots
+    // in this body's allowance are available to the next body.
+    let machine_count: u64 = workspace.proof_read_recorder.machine_count as u64;
+    let possible_reads: u64 = match inst_count < machine_count {
+        true -> inst_count,
+        false -> machine_count
+    };
+    let read_limit: u64 = (workspace.proof_read_recorder.edge_count as u64) +| possible_reads;
+    let reads_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|proof_read_deps|::ProofReadEdge>(@mutable workspace.proof_read_edges, read_limit);
     workspace.inst_count = inst_count;
     workspace.local_count = local_count;
     workspace.exit_slots = exit_slots;
@@ -4594,7 +4601,7 @@ public machine workspace_prepare_machine(
     let first_use_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.first_use, inst_count);
     let touched_values_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.touched_values, inst_count);
     let value_dirty_ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable workspace.value_dirty, inst_count);
-    pending_prepare_result && history_prepare_result && cfg_edges_ready && successor_offsets_ready && successor_targets_ready && predecessor_offsets_ready
+    reads_ready && pending_prepare_result && history_prepare_result && cfg_edges_ready && successor_offsets_ready && successor_targets_ready && predecessor_offsets_ready
         && predecessor_sources_ready && incoming_edges_ready && successor_cursor_ready && predecessor_cursor_ready && visited_ready && dfs_stack_ready
         && ordered_ready && assigned_ready && component_buffer_ready && pending_ready && output_cyclic_ready && prepare_result && block_checked_ready
         && normal_entry_ready && normal_exit_ready && known_taken_ready && branches_ready && exit_initializer_ready && exit_ranges_ready && exit_known_bits_mask_ready

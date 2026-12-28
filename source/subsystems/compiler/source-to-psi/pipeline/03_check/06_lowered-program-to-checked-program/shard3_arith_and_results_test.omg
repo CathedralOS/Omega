@@ -1,4 +1,5 @@
 use fixture_types.omg;
+use {lowered_program_names}/borrow_facts.omg;
 use machine_fixture.omg as fixture;
 use check_lowered.omg as checker;
 use {lowered_program_names}/lowered_types.omg;
@@ -45,6 +46,12 @@ machine require_ok(
             crash Trap;
         }
     }
+}
+
+public trait MachineWaveTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
 }
 
 public trait Shard3ArithAndResultsTests {
@@ -13287,11 +13294,15 @@ public machine test_transitive_field_guard_window_twins()
 // Twin 3: `borrow_preserves_opaque_owner` (`as_page_mut_slice`/`as_chunk_mut_slice`).
 // mode 0 = callee only reads `inner.count` (no runtime writes) -> OK
 // mode 1 = callee writes `inner.count = 0` -> REFUSED DOMAIN_RESTORATION
+// Modes 2 and 3 repeat the same distinction with an atomic load and fetch-add.
 machine run_opaque_borrow_preserve_case_build(
     program: @mutable |lowered_program|::LoweredProgram,
-    mode: u32
+    mode: u32,
+    streaming: bool8,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
 {
     |fixture_types|::seed(@mutable program.types);
     _ = |lowered_program|::set_progress(program, 0u64, |lowered_program|::MachineProgress { may_diverge: true,.. });
@@ -13335,8 +13346,8 @@ machine run_opaque_borrow_preserve_case_build(
         0u32,
         0u64
     );
-    match mode == 1u32 {
-        true -> {
+    match {
+        mode == 1u32 -> {
             let zero_constant: u32 = |lowered_program|::append_inst(
                 program,
                 first_block,
@@ -13348,7 +13359,47 @@ machine run_opaque_borrow_preserve_case_build(
             );
             _ = |lowered_program|::append_inst(program, first_block, |lowered_program|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, vin, zero_constant, 0u64);
         },
-        false -> {}
+        mode == 2u32 || mode == 3u32 -> {
+            // Neither operation kind identifies the field. LOAD happens to
+            // equal the parameter ID, and FETCH_ADD is outside this body.
+            let start: u32 = program.arg_count;
+            require_ok(|lowered_program|::append_arg(program, first_field_value));
+            match mode == 2u32 {
+                true -> {
+                    _ = |lowered_program|::append_inst(
+                        program,
+                        first_block,
+                        |lowered_program|::OP_ATOMIC_OP,
+                        |lowered_types|::TYPE_U64,
+                        |lowered_program|::ATOMIC_OP_LOAD,
+                        start,
+                        1u64
+                    );
+                },
+                false -> {
+                    let one: u32 = |lowered_program|::append_inst(
+                        program,
+                        first_block,
+                        |lowered_program|::OP_CONST_UINT,
+                        |lowered_types|::TYPE_U64,
+                        0u32,
+                        0u32,
+                        1u64
+                    );
+                    require_ok(|lowered_program|::append_arg(program, one));
+                    _ = |lowered_program|::append_inst(
+                        program,
+                        first_block,
+                        |lowered_program|::OP_ATOMIC_OP,
+                        |lowered_types|::TYPE_U64,
+                        |lowered_program|::ATOMIC_OP_FETCH_ADD,
+                        start,
+                        2u64
+                    );
+                }
+            };
+        },
+        _ -> require_ok(mode == 0u32)
     };
     |lowered_program|::set_block_terminator(program, first_block, |lowered_program|::TERM_RETURN, first_field_value, 0u32, 0u32, 0u32);
     _ = |lowered_program|::append_machine(
@@ -13359,44 +13410,106 @@ machine run_opaque_borrow_preserve_case_build(
     // Machine 2: caller(outer: @mutable Outer) -> u64 { callee(@mutable outer.inner) }
     let output_local: u32 = |lowered_program|::append_local(program, 2u32, reference_mutable_outer, true, false);
     let second_block: u32 = |lowered_program|::append_block(program);
-    let vout: u32 = |lowered_program|::append_inst(program, second_block, |lowered_program|::OP_PARAM, reference_mutable_outer, output_local, 0u32, 0u64);
-    let difference: u32 = |lowered_program|::append_inst(program, second_block, |lowered_program|::OP_FIELD_READ, inner_type, vout, 0u32, 0u64);
-    let bor: u32 = |lowered_program|::append_inst(
-        program,
-        second_block,
-        |lowered_program|::OP_BORROW,
-        reference_mutable_inner,
-        difference,
-        |lowered_types|::REF_ACCESS_MUTABLE,
-        0u64
-    );
-    let argument_start: u32 = 0u32;
-    _ = |lowered_program|::set_args_at(program, 0u64, bor);
-    program.arg_count = 1u32;
-    let call_result: u32 = |lowered_program|::append_inst(
-        program,
-        second_block,
-        |lowered_program|::OP_CALL,
-        |lowered_types|::TYPE_U64,
-        1203u32,
-        argument_start,
-        1u64
-    );
-    |lowered_program|::set_block_terminator(program, second_block, |lowered_program|::TERM_RETURN, call_result, 0u32, 0u32, 0u32);
     _ = |lowered_program|::append_machine(
         program,
         |fixture|::row(1204u32, |lowered_types|::TYPE_U64, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, second_block, 1u32))
     );
+    match streaming {
+        false -> {
+            emit_caller(program, second_block, output_local, inner_type, reference_mutable_outer, reference_mutable_inner);
+            |checker|::check_lowered_program(program, verdict);
+        },
+        true -> {
+            // Project the callee before the caller replaces all its instructions.
+            // In the writing twin, the caller's call now occupies the slot that
+            // contained the callee's field write.
+            mutable catalog: |lowered_types|::LoweredTypes = match |lowered_types|::lowered_types_create() {
+                |lowered_types|::LoweredTypesCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |lowered_types|::LoweredTypesCreateOutcome::Ok { types } -> move types
+            };
+            |fixture_types|::seed(@mutable catalog);
+            _ = |fixture_types|::intern_type(@mutable catalog.pool, |lowered_types|::TY_KIND_DATA, inner_symbol, 0u32, 0u32);
+            _ = |fixture_types|::intern_type(@mutable catalog.pool, |lowered_types|::TY_KIND_DATA, outer_symbol, 0u32, 0u32);
+            require_ok(|fixture_types|::intern_mutable_reference(@mutable catalog.pool, inner_type) == reference_mutable_inner);
+            require_ok(|fixture_types|::intern_mutable_reference(@mutable catalog.pool, outer_type) == reference_mutable_outer);
+            require_ok(|borrow_facts|::summarize(
+                program,
+                0u64,
+                |lowered_types|::pool_kind_slice(@catalog.pool),
+                |lowered_types|::pool_data_a_slice(@catalog.pool),
+                |lowered_types|::pool_data_b_slice(@catalog.pool),
+                |lowered_types|::erased_data_slice(@catalog),
+                catalog.erased_data_count
+            ));
+            |lowered_types|::lowered_types_release(move catalog);
+            mutable scratch: |checker|::MachineCheckScratch = match |checker|::machine_check_scratch_create() {
+                |checker|::MachineCheckScratchCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |checker|::MachineCheckScratchCreateOutcome::Ok { scratch as created } -> move created
+            };
+            program.wave_end = 1u32;
+            |checker|::check_wave(program, @mutable scratch, |checker|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, 0u64, 1u64, verdict);
+            require_ok(|cverdict|::is_ok(verdict) && !|cverdict|::is_admitted(verdict));
+            |lowered_program|::clear_wave(program);
+            program.wave_start = 1u32;
+            program.wave_end = 2u32;
+            _ = |lowered_program|::set_blocks_at(program, 1u64, |lowered_program|::LoweredBlock { .. });
+            emit_caller(program, second_block, output_local, inner_type, reference_mutable_outer, reference_mutable_inner);
+            |checker|::check_wave(program, @mutable scratch, |checker|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, 1u64, 2u64, verdict);
+            |checker|::finish_waves(program, @mutable scratch, verdict);
+            require_ok(|cverdict|::is_admitted(verdict) == (mode == 0u32 || mode == 2u32));
+            |checker|::machine_check_scratch_release(move scratch);
+        }
+    };
+
+    machine emit_caller(
+        program: @mutable |lowered_program|::LoweredProgram,
+        second_block: u32,
+        output_local: u32,
+        inner_type: u32,
+        reference_mutable_outer: u32,
+        reference_mutable_inner: u32
+    )
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let vout: u32 = |lowered_program|::append_inst(program, second_block, |lowered_program|::OP_PARAM, reference_mutable_outer, output_local, 0u32, 0u64);
+        let difference: u32 = |lowered_program|::append_inst(program, second_block, |lowered_program|::OP_FIELD_READ, inner_type, vout, 0u32, 0u64);
+        let bor: u32 = |lowered_program|::append_inst(
+            program,
+            second_block,
+            |lowered_program|::OP_BORROW,
+            reference_mutable_inner,
+            difference,
+            |lowered_types|::REF_ACCESS_MUTABLE,
+            0u64
+        );
+        let argument_start: u32 = 0u32;
+        _ = |lowered_program|::set_args_at(program, 0u64, bor);
+        program.arg_count = 1u32;
+        let call_result: u32 = |lowered_program|::append_inst(
+            program,
+            second_block,
+            |lowered_program|::OP_CALL,
+            |lowered_types|::TYPE_U64,
+            1203u32,
+            argument_start,
+            1u64
+        );
+        |lowered_program|::set_block_terminator(program, second_block, |lowered_program|::TERM_RETURN, call_result, 0u32, 0u32, 0u32);
+    }
 }
 
 machine run_opaque_borrow_preserve_case(
-    mode: u32
+    mode: u32,
+    streaming: bool8
 ) -> u8
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
-    run_opaque_borrow_preserve_case_build(@mutable program, mode);
 
     mutable verdict: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
         |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
@@ -13405,7 +13518,7 @@ machine run_opaque_borrow_preserve_case(
             crash Trap;
         }
     };
-    |checker|::check_lowered_program(@program, @mutable verdict);
+    run_opaque_borrow_preserve_case_build(@mutable program, mode, streaming, @mutable verdict);
     let kind: u8 = verdict.refusal.kind;
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
@@ -13417,8 +13530,19 @@ public machine test_opaque_borrow_preserve_twins()
     crashes? Trap
     reaches |virtual_memory|::OsPageMemory
 {
-    require_ok(run_opaque_borrow_preserve_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
-    require_ok(run_opaque_borrow_preserve_case(1u32) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    require_ok(run_opaque_borrow_preserve_case(0u32, false) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_opaque_borrow_preserve_case(1u32, false) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+}
+
+public machine test_retired_callee_borrow_twins()
+    satisfies MachineWaveTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    require_ok(run_opaque_borrow_preserve_case(0u32, true) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_opaque_borrow_preserve_case(1u32, true) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    require_ok(run_opaque_borrow_preserve_case(2u32, true) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_opaque_borrow_preserve_case(3u32, true) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
 }
 
 // Twin 4: `field_restoration::write` dominating-branch + depth-2 + partner-repair
@@ -16557,4 +16681,121 @@ public machine test_boundary_req_scalar_vs_param_len_twins()
     require_ok(run_boundary_req_scalar_vs_param_len_case(2u32) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
     // mode 3: negative -1 <= 10 with require_nonneg on SCALAR_BOUND (refused fail-closed)
     require_ok(run_boundary_req_scalar_vs_param_len_case(3u32) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+// The caller and helper occupy the same SSA slots in different waves.
+// Both call sites must survive replacement of every value.
+machine check_inherited_progress_waves(
+    decreasing: bool8,
+    finish_early: bool8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    s06_re_s3_run_increasing_to_scc_inherit_case(@mutable program, decreasing);
+    mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+    mutable scratch: |checker|::MachineCheckScratch = match |checker|::machine_check_scratch_create() {
+        |checker|::MachineCheckScratchCreateOutcome::Failed -> {
+            |cverdict|::verdict_release(move verdict);
+            |lowered_program|::lowered_program_release(move program);
+            crash Trap;
+        },
+        |checker|::MachineCheckScratchCreateOutcome::Ok { scratch as created } -> move created
+    };
+    program.wave_start = 0u32;
+    program.wave_end = 1u32;
+    program.inst_count = 4u32;
+    program.arg_count = 1u32;
+    |checker|::check_wave(@program, @mutable scratch, |checker|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, 0u64, 1u64, @mutable verdict);
+    require_ok(|cverdict|::is_ok(@verdict) && !|cverdict|::is_admitted(@verdict));
+    require_ok(verdict.checked_machine_count == 1u32 && verdict.value_rows.length == 4u64);
+    match finish_early {
+        true -> {},
+        false -> {
+            program.wave_start = 1u32;
+            program.wave_end = 2u32;
+            |lowered_program|::clear_wave(@mutable program);
+            _ = |lowered_program|::set_blocks_at(@mutable program, 3u64, |lowered_program|::LoweredBlock { .. });
+            let cursor: u32 = |lowered_program|::append_inst(@mutable program, 4u32, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, 2u32, 0u32, 0u64);
+            let next: u32 = match decreasing {
+                false -> cursor,
+                true -> {
+                    let one: u32 = |lowered_program|::append_inst(
+                        @mutable program,
+                        4u32,
+                        |lowered_program|::OP_CONST_UINT,
+                        |lowered_types|::TYPE_U64,
+                        0u32,
+                        0u32,
+                        1u64
+                    );
+                    |lowered_program|::append_inst(@mutable program, 4u32, |lowered_program|::OP_ADD, |lowered_types|::TYPE_U64, cursor, one, 0u64)
+                }
+            };
+            _ = |lowered_program|::append_arg(@mutable program, next);
+            let call: u32 = |lowered_program|::append_inst(@mutable program, 4u32, |lowered_program|::OP_CALL, |lowered_types|::TYPE_U64, 986u32, 0u32, 1u64);
+            |lowered_program|::set_block_terminator(@mutable program, 4u32, |lowered_program|::TERM_RETURN, call, 0u32, 0u32, 0u32);
+            |checker|::check_wave(@program, @mutable scratch, |checker|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, 1u64, 2u64, @mutable verdict);
+            require_ok(|cverdict|::is_ok(@verdict) && !|cverdict|::is_admitted(@verdict));
+            require_ok(verdict.wave_instruction_base == 4u64 && verdict.value_rows.length == (program.inst_count as u64));
+        }
+    };
+    |checker|::finish_waves(@program, @mutable scratch, @mutable verdict);
+    let refusal: u8 = verdict.refusal.kind;
+    match decreasing && !finish_early {
+        false -> require_ok(!|cverdict|::is_admitted(@verdict)),
+        true -> {
+            require_ok(|cverdict|::is_admitted(@verdict));
+            let outward: |cverdict|::ProgressCall = |cverdict|::progress_at_global_slot(@verdict, 3u64);
+            let returning: |cverdict|::ProgressCall = |cverdict|::progress_at_global_slot(@verdict, 7u64);
+            require_ok(outward.caller == 1u32 && returning.caller == 2u32 && outward.component != 0u32 && outward.component == returning.component);
+            // The final machine still owns the live slots, but those slots
+            // cannot be submitted as a fresh complete program.
+            |checker|::check_lowered_program(@program, @mutable verdict);
+            require_ok(!|cverdict|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_CAPACITY);
+        }
+    };
+    |checker|::machine_check_scratch_release(move scratch);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    refusal
+}
+
+public machine test_inherited_progress_across_value_waves()
+    satisfies MachineWaveTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(check_inherited_progress_waves(true, false) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(check_inherited_progress_waves(false, false) == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+    require_ok(check_inherited_progress_waves(true, true) == |cverdict|::CHECK_REFUSAL_CAPACITY);
+}
+
+public machine test_diagnostics_ignore_retired_and_unlowered_bodies()
+    satisfies MachineWaveTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    |lowered_program|::init_lowered_program(@mutable program);
+    let first: u32 = |lowered_program|::append_block(@mutable program);
+    let second: u32 = |lowered_program|::append_block(@mutable program);
+    let frame: |fixture|::Frame = |fixture|::parameters(0, 0);
+    _ = |lowered_program|::set_machines_at(@mutable program, 0, |fixture|::row(1, |lowered_types|::TYPE_UNIT, frame, |fixture|::block_range(0, first, 1)));
+    _ = |lowered_program|::set_machines_at(@mutable program, 1, |fixture|::row(2, |lowered_types|::TYPE_UNIT, frame, |fixture|::block_range(1, second, 1)));
+    program.machine_count = 2;
+    mutable rows: [|cverdict|::CheckRefusal; 2];
+    let terms: u64 = |checker|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
+    require_ok(|checker|::diagnose_bodies(@program, terms, @mutable rows[..]));
+    require_ok(rows[0].machine_index == 1 && rows[1].machine_index == 2);
+    program.wave_end = 1;
+    require_ok(!|checker|::diagnose_bodies(@program, terms, @mutable rows[..]));
+    require_ok(rows[0].kind == |cverdict|::CHECK_REFUSAL_MISSING_TERMINATOR && rows[1].kind == |cverdict|::CHECK_REFUSAL_NONE);
+    program.wave_start = 1;
+    program.wave_end = 2;
+    require_ok(!|checker|::diagnose_bodies(@program, terms, @mutable rows[..]));
+    require_ok(rows[0].kind == |cverdict|::CHECK_REFUSAL_NONE && rows[1].kind == |cverdict|::CHECK_REFUSAL_MISSING_TERMINATOR && rows[1].machine_index == 2);
+    |lowered_program|::lowered_program_release(move program);
 }

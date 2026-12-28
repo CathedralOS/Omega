@@ -1,8 +1,8 @@
 // A call may retire a temporary loan only when the relevant value storage
 // cannot carry a reference out of the call. Walk the actual lowered carriers,
 // including every payload of a sum and the applied fields of an instance.
-use {lowered_program_names}/lowered_types.omg as types;
-use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use lowered_types.omg as types;
+use lowered_program_ir.omg as lowered_program;
 use {system}/virtual_memory/dynamic_buffer.omg;
 
 // The active path is threaded through the type IDs themselves. An unseen
@@ -31,7 +31,7 @@ machine scalar(
         || kind == |types|::TY_KIND_MATHEMATICAL_INTEGER
 }
 
-machine reference_free(
+public machine reference_free(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     root: u32
@@ -48,7 +48,7 @@ machine reference_free(
 // True when `root` cannot carry any writable (`@mutable`) reference at any
 // nesting depth. Shared (`@`) references are read-only and cannot receive a
 // stored temporary loan during a call.
-machine mutable_reference_free(
+public machine mutable_reference_free(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     root: u32

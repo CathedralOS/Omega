@@ -1,6 +1,7 @@
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {system}/virtual_memory/virtual_memory.omg;
 use test_invocation.omg as invocation;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 public trait InvocationTests {
     machine run()
@@ -57,7 +58,7 @@ machine set_block_target_false(
     _ = |lowered_program|::set_blocks_at(program, slot, lowered_block);
 }
 
-machine set_block_inst_count(
+machine set_edge_count(
     program: @mutable |lowered_program|::LoweredProgram,
     slot: u64,
     count: u32
@@ -65,11 +66,11 @@ machine set_block_inst_count(
     reaches |virtual_memory|::OsPageMemory
 {
     mutable lowered_block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
-    lowered_block.inst_count = count;
+    lowered_block.edge_count = count;
     _ = |lowered_program|::set_blocks_at(program, slot, lowered_block);
 }
 
-machine set_block_inst_start(
+machine set_first_edge(
     program: @mutable |lowered_program|::LoweredProgram,
     slot: u64,
     start: u32
@@ -77,32 +78,38 @@ machine set_block_inst_start(
     reaches |virtual_memory|::OsPageMemory
 {
     mutable lowered_block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
-    lowered_block.inst_start = start;
+    lowered_block.first_edge = start as u64;
     _ = |lowered_program|::set_blocks_at(program, slot, lowered_block);
 }
 
-machine set_inst_arg_a(
+machine set_target(
     program: @mutable |lowered_program|::LoweredProgram,
     slot: u64,
-    arg_a: u32
+    spec: u32
 )
-    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
 {
-    mutable row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
-    row.arg_a = arg_a;
-    _ = |lowered_program|::set_insts_at(program, slot, row);
+    let edges: @mutable [|lowered_program|::ServiceEdge] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::ServiceEdge>(@mutable program.service_edges);
+    match slot < edges.length {
+        true -> {
+            edges[slot].spec_id = spec;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
 }
 
-machine set_inst_op(
+machine set_opaque_call(
     program: @mutable |lowered_program|::LoweredProgram,
     slot: u64,
-    op: u8
+    opaque: bool8
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    mutable row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
-    row.op = op;
-    _ = |lowered_program|::set_insts_at(program, slot, row);
+    mutable row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
+    row.opaque_call = opaque;
+    _ = |lowered_program|::set_blocks_at(program, slot, row);
 }
 
 public machine run()
@@ -174,8 +181,8 @@ public machine run()
                 @mutable program,
                 1,
                 |lowered_program|::LoweredBlock {
-                    inst_start: 0,
-                    inst_count: 1,
+                    first_edge: 0,
+                    edge_count: 1,
                     terminator_kind: |lowered_program|::TERM_RETURN,
                     ..
                 }
@@ -195,16 +202,21 @@ public machine run()
                 @mutable program,
                 4,
                 |lowered_program|::LoweredBlock {
-                    inst_start: 1,
-                    inst_count: 1,
+                    first_edge: 1,
+                    edge_count: 1,
                     terminator_kind: |lowered_program|::TERM_RETURN,
                     ..
                 }
             );
             _ = |lowered_program|::set_blocks_at(@mutable program, 5, |lowered_program|::LoweredBlock { terminator_kind: |lowered_program|::TERM_RETURN,.. });
-            program.inst_count = 2;
-            _ = |lowered_program|::set_insts_at(@mutable program, 0, |lowered_program|::LoweredInst { op: |lowered_program|::OP_CALL, arg_a: 53,.. });
-            _ = |lowered_program|::set_insts_at(@mutable program, 1, |lowered_program|::LoweredInst { op: |lowered_program|::OP_CALL, arg_a: 51,.. });
+            check(|dynamic_buffer|::push_in_place::<|lowered_program|::ServiceEdge>(
+                @mutable program.service_edges,
+                |lowered_program|::ServiceEdge { spec_id: 53, .. }
+            ));
+            check(|dynamic_buffer|::push_in_place::<|lowered_program|::ServiceEdge>(
+                @mutable program.service_edges,
+                |lowered_program|::ServiceEdge { spec_id: 51, .. }
+            ));
 
             // A helper invokes the test, but the other branch returns without it.
             check(!|invocation|::required(@program, 2, 1));
@@ -213,31 +225,33 @@ public machine run()
             set_block_term_kind(@mutable program, 3, |lowered_program|::TERM_JUMP);
             set_block_target_true(@mutable program, 3, 2);
             check(|invocation|::required(@program, 2, 1));
-            set_inst_arg_a(@mutable program, 1, 54);
+            set_target(@mutable program, 1, 54);
             check(!|invocation|::required(@program, 2, 1));
             check(|invocation|::required(@program, 2, 4));
 
             // A recursive helper has no finite return to the following test call.
-            set_block_inst_count(@mutable program, 1, 2);
-            program.inst_count = 3;
-            _ = |lowered_program|::set_insts_at(@mutable program, 2, |lowered_program|::LoweredInst { op: |lowered_program|::OP_CALL, arg_a: 53,.. });
-            set_block_inst_start(@mutable program, 4, 2);
-            set_inst_arg_a(@mutable program, 1, 51);
+            set_edge_count(@mutable program, 1, 2);
+            check(|dynamic_buffer|::push_in_place::<|lowered_program|::ServiceEdge>(
+                @mutable program.service_edges,
+                |lowered_program|::ServiceEdge { spec_id: 53, .. }
+            ));
+            set_first_edge(@mutable program, 4, 2);
+            set_target(@mutable program, 1, 51);
             check(!|invocation|::required(@program, 2, 1));
-            set_inst_arg_a(@mutable program, 0, 51);
+            set_target(@mutable program, 0, 51);
             check(|invocation|::required(@program, 2, 1));
 
             // No inference from an unknown specialization, malformed span, or
             // successor outside the adapter. An indirect operand earns no credit.
-            set_inst_arg_a(@mutable program, 0, 1);
+            set_target(@mutable program, 0, 1);
             check(!|invocation|::required(@program, 2, 1));
-            set_inst_arg_a(@mutable program, 0, 51);
-            set_inst_op(@mutable program, 0, |lowered_program|::OP_INDIRECT_CALL);
+            set_target(@mutable program, 0, 51);
+            set_opaque_call(@mutable program, 1, true);
             check(!|invocation|::required(@program, 2, 1));
-            set_inst_op(@mutable program, 0, |lowered_program|::OP_CALL);
-            set_block_inst_count(@mutable program, 1, 4);
+            set_opaque_call(@mutable program, 1, false);
+            set_edge_count(@mutable program, 1, 4);
             check(!|invocation|::required(@program, 2, 1));
-            set_block_inst_count(@mutable program, 1, 1);
+            set_edge_count(@mutable program, 1, 1);
             set_block_target_false(@mutable program, 2, 2);
             check(!|invocation|::required(@program, 2, 1)); // Block 4 is unreachable.
             set_block_target_false(@mutable program, 2, 5);

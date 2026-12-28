@@ -1,3 +1,5 @@
+use {lowered_program_names}/field_effects.omg;
+use {lowered_program_names}/call_facts.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use proofs/bounds/arithmetic/integer_bounds.omg;
 use proofs/bounds/structural/projection_bounds.omg as projections;
@@ -161,7 +163,7 @@ machine call_param_field_bound_extra(
                 caller_machine_idx,
                 arg_val,
                 bound
-            ) || pfb_mut_param_slice_len_preserved(program, caller_machine_idx, arg_val, bound) || pfb_linear_relation_upper_holds(
+            ) || pfb_mut_param_slice_len_preserved(program, facts, caller_machine_idx, arg_val, bound) || pfb_linear_relation_upper_holds(
                 program,
                 facts,
                 caller_machine_idx,
@@ -1783,93 +1785,29 @@ machine pfb_field_projection_call_holds(
     let outcome: bool8 = match basic_ok {
         false -> false,
         true -> {
-            let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_id - 1u64);
-            let entry_slot: u64 = (callee.entry_block as u64) -| 1u64;
-            let callee_shape_ok: bool8 = callee.param_count == 1u32 && callee.block_count == 1u32 && callee.entry_block != 0u32 && entry_slot < program.blocks.length;
-            match callee_shape_ok {
+            let outer_offset_one: u64 = |call_facts|::at(program, callee_id - 1u64).projected_field;
+            match outer_offset_one != 0 {
                 false -> false,
                 true -> {
-                    let cblk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, entry_slot);
-                    let cstart: u64 = cblk.inst_start as u64;
-                    let cend: u64 = cstart +| (cblk.inst_count as u64);
-                    let pure_callee: bool8 = cblk.terminator_kind == |lowered_program|::TERM_RETURN && cblk.term_val_a != 0u32 && cstart <= cend
-                        && cend <= program.insts.length && block_is_pure_projection(program, cstart, cend);
-                    match pure_callee {
-                        false -> false,
-                        true -> {
-                            let param0_local: u32 = callee.param_start +| 1u32;
-                            let outer_offset_one: u64 = extract_outer_field_offset_one(program, cblk.term_val_a, param0_local);
-                            let parent_argument: u32 = |lowered_program|::args_at(program, argument_base);
-                            let parent_local: u32 = direct_param_root(program, parent_argument, 6u8);
-                            let caller: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
-                            let untouched: bool8 = parent_local != 0u32 && (entry_prefix_untouched(
-                                program,
-                                caller,
-                                block_idx,
-                                call_inst_id,
-                                call_id,
-                                parent_local
-                            ) || caller_has_no_other_mut(program, caller, call_inst_id, call_id, parent_local));
-                            outer_offset_one > 0u64 && outer_offset_one <= 4294967296u64 && untouched && caller_pfb_proves_projected(
-                                program,
-                                machine_index,
-                                parent_local,
-                                (outer_offset_one - 1u64) as u32,
-                                bound,
-                                req_min,
-                                req_max
-                            )
-                        }
-                    }
+                    let parent_argument: u32 = |lowered_program|::args_at(program, argument_base);
+                    let parent_local: u32 = direct_param_root(program, parent_argument, 6u8);
+                    let caller: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
+                    let untouched: bool8 = parent_local != 0u32 && (entry_prefix_untouched(program, caller, block_idx, call_inst_id, call_id, parent_local)
+                        || caller_has_no_other_mut(program, caller, call_inst_id, call_id, parent_local));
+                    outer_offset_one > 0u64 && outer_offset_one <= 4294967296u64 && untouched && caller_pfb_proves_projected(
+                        program,
+                        machine_index,
+                        parent_local,
+                        (outer_offset_one - 1u64) as u32,
+                        bound,
+                        req_min,
+                        req_max
+                    )
                 }
             }
         }
     };
     outcome
-
-    machine block_is_pure_projection(
-        program: @|lowered_program|::LoweredProgram,
-        pos: u64,
-        limit: u64
-    ) -> bool8
-        requires pos <= limit && limit <= program.insts.length
-        terminates by limit - pos
-    {
-        let outcome: bool8 = match pos == limit {
-            true -> true,
-            false -> {
-                let operation_code: u8 = |lowered_program|::insts_at(program, pos).op;
-                let check_passed: bool8 = operation_code == |lowered_program|::OP_PARAM || operation_code == |lowered_program|::OP_LOAD_LOCAL
-                    || operation_code == |lowered_program|::OP_FIELD_READ || operation_code == |lowered_program|::OP_BORROW || operation_code == |lowered_program|::OP_DEREF;
-                match check_passed {
-                    false -> false,
-                    true -> block_is_pure_projection(program, pos + 1u64, limit)
-                }
-            }
-        };
-        outcome
-    }
-
-    machine peel_proj_wrappers(
-        program: @|lowered_program|::LoweredProgram,
-        val: u32,
-        fuel: u8
-    ) -> u32
-        terminates by fuel
-    {
-        let outcome: u32 = match fuel == 0u8 || val == 0u32 {
-            true -> val,
-            false -> {
-                let immutable_initializer: u32 = |branch_bounds|::unique_immutable_init(program, val);
-                let instruction: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, immutable_initializer);
-                match instruction.op == |lowered_program|::OP_BORROW || instruction.op == |lowered_program|::OP_DEREF {
-                    true -> peel_proj_wrappers(program, instruction.arg_a, fuel - 1u8),
-                    false -> immutable_initializer
-                }
-            }
-        };
-        outcome
-    }
 
     machine direct_param_root(
         program: @|lowered_program|::LoweredProgram,
@@ -1892,21 +1830,6 @@ machine pfb_field_projection_call_holds(
             }
         };
         outcome
-    }
-
-    // Returns 1-based outer field offset (`offset + 1`) when `ret_val` projects `param0.offset`, else 0.
-    machine extract_outer_field_offset_one(
-        program: @|lowered_program|::LoweredProgram,
-        ret_val: u32,
-        param0_loc: u32
-    ) -> u64 {
-        let peeled: u32 = peel_proj_wrappers(program, ret_val, 6u8);
-        let instruction: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, peeled);
-        let receiver_local: u32 = direct_param_root(program, instruction.arg_a, 6u8);
-        transition instruction.op == |lowered_program|::OP_FIELD_READ && instruction.imm_u64 == 0u64 && receiver_local == param0_loc {
-            true -> (instruction.arg_b as u64) + 1u64,
-            false -> 0u64
-        }
     }
 
     machine inst_is_mutating(
@@ -2505,6 +2428,7 @@ data ScanOutcome [copy] {
 
 machine pfb_mut_param_slice_len_preserved(
     program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
     caller_machine_idx: u32,
     arg_val: u32,
     bound: |lowered_program|::ParameterFieldBound
@@ -2517,6 +2441,7 @@ machine pfb_mut_param_slice_len_preserved(
         false ->
             caller_has_slice_len_pfb(program, machine_index, parameter_local, bound) && verify_worklist(
                 program,
+                facts,
                 caller_machine_idx,
                 parameter_local,
                 bound.depth,
@@ -2610,6 +2535,7 @@ machine pfb_mut_param_slice_len_preserved(
 
     machine verify_worklist(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         root_machine: u32,
         root_loc: u32,
         field_depth: u64,
@@ -2628,6 +2554,7 @@ machine pfb_mut_param_slice_len_preserved(
         seen_local[0] = root_loc;
         drain_worklist(
             program,
+            facts,
             field_depth,
             field_off,
             field_off2,
@@ -2666,6 +2593,7 @@ machine pfb_mut_param_slice_len_preserved(
 
     machine drain_worklist(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         field_depth: u64,
         field_off: u32,
         field_off2: u32,
@@ -2699,15 +2627,17 @@ machine pfb_mut_param_slice_len_preserved(
                         match bstart <= bend && bend <= program.blocks.length {
                             false -> false,
                             true -> {
-                                let first_scan_outcome: ScanOutcome = scan_blocks(
+                                let first_scan_outcome: ScanOutcome = scan_effects(
                                     program,
+                                    facts,
+                                    machine_index,
                                     current_local,
                                     field_depth,
                                     field_off,
                                     field_off2,
                                     cur_d,
-                                    bstart,
-                                    bend,
+                                    |field_effects|::Cursor { .. },
+                                    |field_effects|::budget(program, first_lowered_machine),
                                     work_m,
                                     work_loc,
                                     work_depth,
@@ -2721,6 +2651,7 @@ machine pfb_mut_param_slice_len_preserved(
                                     true ->
                                         drain_worklist(
                                             program,
+                                            facts,
                                             field_depth,
                                             field_off,
                                             field_off2,
@@ -2737,130 +2668,6 @@ machine pfb_mut_param_slice_len_preserved(
                             }
                         }
                     }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine scan_blocks(
-        program: @|lowered_program|::LoweredProgram,
-        param_loc: u32,
-        field_depth: u64,
-        field_off: u32,
-        field_off2: u32,
-        depth: u8,
-        bidx: u64,
-        bend: u64,
-        work_m: @mutable [u32],
-        work_loc: @mutable [u32],
-        work_depth: @mutable [u8],
-        wlen: u64,
-        seen_m: @mutable [u32],
-        seen_loc: @mutable [u32],
-        slen: u64
-    ) -> ScanOutcome
-        requires bidx <= bend && bend <= program.
-        blocks.length
-        terminates by bend - bidx
-    {
-        let outcome: ScanOutcome = match bidx == bend {
-            true -> ScanOutcome { ok: true, work_len: wlen, seen_len: slen },
-            false -> {
-                let block_row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, bidx);
-                let istart: u64 = block_row.inst_start as u64;
-                let instruction_end: u64 = istart +| (block_row.inst_count as u64);
-                match istart <= instruction_end && instruction_end <= program.insts.length {
-                    false -> ScanOutcome { .. },
-                    true -> {
-                        let second_scan_outcome: ScanOutcome = scan_insts(
-                            program,
-                            param_loc,
-                            field_depth,
-                            field_off,
-                            field_off2,
-                            depth,
-                            istart,
-                            instruction_end,
-                            work_m,
-                            work_loc,
-                            work_depth,
-                            wlen,
-                            seen_m,
-                            seen_loc,
-                            slen
-                        );
-                        match second_scan_outcome.ok {
-                            false -> ScanOutcome { .. },
-                            true ->
-                                scan_blocks(
-                                    program,
-                                    param_loc,
-                                    field_depth,
-                                    field_off,
-                                    field_off2,
-                                    depth,
-                                    bidx + 1u64,
-                                    bend,
-                                    work_m,
-                                    work_loc,
-                                    work_depth,
-                                    second_scan_outcome.work_len,
-                                    seen_m,
-                                    seen_loc,
-                                    second_scan_outcome.seen_len
-                                )
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine derives_from_param(
-        program: @|lowered_program|::LoweredProgram,
-        val: u32,
-        param_loc: u32,
-        fuel: u8
-    ) -> bool8
-        terminates by fuel
-    {
-        let outcome: bool8 = match fuel == 0u8 || val == 0u32 {
-            true -> false,
-            false -> {
-                let value_instruction: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, val);
-                match {
-                    value_instruction.op == |lowered_program|::OP_PARAM || value_instruction.op == |lowered_program|::OP_LOAD_LOCAL ->
-                        value_instruction.arg_a == param_loc,
-                    value_instruction.op == |lowered_program|::OP_BORROW || value_instruction.op == |lowered_program|::OP_DEREF ->
-                        derives_from_param(program, value_instruction.arg_a, param_loc, fuel - 1u8),
-                    _ -> false
-                }
-            }
-        };
-        outcome
-    }
-
-    machine derives_from_outer_field(
-        program: @|lowered_program|::LoweredProgram,
-        val: u32,
-        param_loc: u32,
-        field_off: u32,
-        fuel: u8
-    ) -> bool8
-        terminates by fuel
-    {
-        let outcome: bool8 = match fuel == 0u8 || val == 0u32 {
-            true -> false,
-            false -> {
-                let value_instruction: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, val);
-                match {
-                    value_instruction.op == |lowered_program|::OP_FIELD_READ && value_instruction.imm_u64 == 0u64 && value_instruction.arg_b == field_off ->
-                        derives_from_param(program, value_instruction.arg_a, param_loc, 4u8),
-                    value_instruction.op == |lowered_program|::OP_BORROW || value_instruction.op == |lowered_program|::OP_DEREF ->
-                        derives_from_outer_field(program, value_instruction.arg_a, param_loc, field_off, fuel - 1u8),
-                    _ -> false
                 }
             }
         };
@@ -2913,87 +2720,17 @@ machine pfb_mut_param_slice_len_preserved(
         outcome
     }
 
-    machine check_call_args(
+    machine scan_effects(
         program: @|lowered_program|::LoweredProgram,
-        callee_id: u32,
-        param_loc: u32,
-        depth: u8,
-        astart: u64,
-        pos: u64,
-        acount: u64,
-        work_m: @mutable [u32],
-        work_loc: @mutable [u32],
-        work_depth: @mutable [u8],
-        wlen: u64,
-        seen_m: @mutable [u32],
-        seen_loc: @mutable [u32],
-        slen: u64
-    ) -> ScanOutcome
-        requires pos <= acount && astart <= program.args.length && acount <= program.args.length - astart
-        terminates by acount - pos
-    {
-        let outcome: ScanOutcome = match pos == acount {
-            true -> ScanOutcome { ok: true, work_len: wlen, seen_len: slen },
-            false -> {
-                let arg_v: u32 = |lowered_program|::args_at(program, astart + pos);
-                let third_scan_outcome: ScanOutcome = match derives_from_param(program, arg_v, param_loc, 4u8) {
-                    false -> ScanOutcome { ok: true, work_len: wlen, seen_len: slen },
-                    true -> enqueue_callee_param(program, callee_id, pos, depth, work_m, work_loc, work_depth, wlen, seen_m, seen_loc, slen)
-                };
-                match third_scan_outcome.ok {
-                    false -> ScanOutcome { .. },
-                    true ->
-                        check_call_args(
-                            program,
-                            callee_id,
-                            param_loc,
-                            depth,
-                            astart,
-                            pos + 1u64,
-                            acount,
-                            work_m,
-                            work_loc,
-                            work_depth,
-                            third_scan_outcome.work_len,
-                            seen_m,
-                            seen_loc,
-                            third_scan_outcome.seen_len
-                        )
-                }
-            }
-        };
-        outcome
-    }
-
-    machine any_arg_derives(
-        program: @|lowered_program|::LoweredProgram,
-        param_loc: u32,
-        idx: u64,
-        end: u64
-    ) -> bool8
-        requires idx <= end && end <= program.args.length
-        terminates by end - idx
-    {
-        let outcome: bool8 = match idx == end {
-            true -> false,
-            false ->
-                match derives_from_param(program, |lowered_program|::args_at(program, idx), param_loc, 4u8) {
-                    true -> true,
-                    false -> any_arg_derives(program, param_loc, idx + 1u64, end)
-                }
-        };
-        outcome
-    }
-
-    machine scan_insts(
-        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        slot: u64,
         param_loc: u32,
         field_depth: u64,
         field_off: u32,
         field_off2: u32,
         depth: u8,
-        idx: u64,
-        iend: u64,
+        at: |field_effects|::Cursor,
+        remaining: u64,
         work_m: @mutable [u32],
         work_loc: @mutable [u32],
         work_depth: @mutable [u8],
@@ -3002,136 +2739,81 @@ machine pfb_mut_param_slice_len_preserved(
         seen_loc: @mutable [u32],
         slen: u64
     ) -> ScanOutcome
-        requires idx <= iend && iend <= program.insts.length
-        terminates by iend - idx
+        terminates by remaining
     {
-        let outcome: ScanOutcome = match idx == iend {
-            true -> ScanOutcome { ok: true, work_len: wlen, seen_len: slen },
-            false -> {
-                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, idx);
-                match instruction.op == |lowered_program|::OP_CALL {
-                    true -> {
-                        let astart: u64 = instruction.arg_b as u64;
-                        let acnt: u64 = instruction.imm_u64;
-                        match astart <= program.args.length && acnt <= program.args.length - astart {
-                            false -> ScanOutcome { .. },
-                            true -> {
-                                let fourth_scan_outcome: ScanOutcome = check_call_args(
-                                    program,
-                                    instruction.arg_a,
-                                    param_loc,
-                                    depth,
-                                    astart,
-                                    0u64,
-                                    acnt,
-                                    work_m,
-                                    work_loc,
-                                    work_depth,
-                                    wlen,
-                                    seen_m,
-                                    seen_loc,
-                                    slen
-                                );
-                                match fourth_scan_outcome.ok {
-                                    false -> ScanOutcome { .. },
-                                    true ->
-                                        scan_insts(
+        let safe: ScanOutcome = ScanOutcome { ok: true, work_len: wlen, seen_len: slen };
+        let refused: ScanOutcome = ScanOutcome { .. };
+        let outcome: ScanOutcome = match remaining == 0 {
+            true -> refused,
+            false ->
+                match |field_effects|::next(program, facts, slot, at) {
+                    |field_effects|::Step::Done -> safe,
+                    |field_effects|::Step::Invalid -> refused,
+                    |field_effects|::Step::Advance { fact, cursor } -> {
+                        let step: ScanOutcome = match fact {
+                            |lowered_program|::FieldEffect::None -> safe,
+                            |lowered_program|::FieldEffect::Invalid -> refused,
+                            |lowered_program|::FieldEffect::Direct { root, field } -> safe,
+                            |lowered_program|::FieldEffect::Pass { root, field, spec, position, same } -> safe,
+                            |lowered_program|::FieldEffect::Signature { spec, arity } -> safe,
+                            |lowered_program|::FieldEffect::Escape { first, second, third } ->
+                                match first == param_loc || second == param_loc || third == param_loc {
+                                    true -> refused,
+                                    false -> safe
+                                },
+                            |lowered_program|::FieldEffect::Header { root, outer, field, escaped } -> {
+                                let target: u64 = (field_off as u64) + 1;
+                                let hit: bool8 = field == 0 || (outer == 0 && field == target) || (field_depth == 2 && outer == target && field == (field_off2 as u64) + 1);
+                                match escaped == param_loc || (root == param_loc && hit) {
+                                    true -> refused,
+                                    false -> safe
+                                }
+                            },
+                            |lowered_program|::FieldEffect::Forward { local, spec, position } ->
+                                match {
+                                    local != param_loc -> safe,
+                                    position == 0 -> refused,
+                                    _ ->
+                                        enqueue_callee_param(
                                             program,
-                                            param_loc,
-                                            field_depth,
-                                            field_off,
-                                            field_off2,
+                                            spec,
+                                            (position as u64) - 1,
                                             depth,
-                                            idx + 1u64,
-                                            iend,
                                             work_m,
                                             work_loc,
                                             work_depth,
-                                            fourth_scan_outcome.work_len,
+                                            wlen,
                                             seen_m,
                                             seen_loc,
-                                            fourth_scan_outcome.seen_len
+                                            slen
                                         )
                                 }
-                            }
-                        }
-                    },
-                    false -> {
-                        let check_passed: bool8 = match {
-                            instruction.op == |lowered_program|::OP_STORE_LOCAL && instruction.arg_a == param_loc -> false,
-                            instruction.op == |lowered_program|::OP_STORE_LOCAL && derives_from_param(program, instruction.arg_b, param_loc, 4u8) -> false,
-                            instruction.op == |lowered_program|::OP_FIELD_WRITE && derives_from_param(program, instruction.arg_a, param_loc, 4u8) ->
-                                instruction.imm_u64 != (field_off as u64) && !derives_from_param(program, instruction.arg_b, param_loc, 4u8),
-                            instruction.op == |lowered_program|::OP_FIELD_WRITE && field_depth == 2u64 && derives_from_outer_field(program, instruction.arg_a, param_loc, field_off, 4u8) ->
-                                instruction.imm_u64 != (field_off2 as u64) && !derives_from_param(program, instruction.arg_b, param_loc, 4u8),
-                            instruction.op == |lowered_program|::OP_FIELD_WRITE && derives_from_param(program, instruction.arg_b, param_loc, 4u8) -> false,
-                            instruction.op == |lowered_program|::OP_BOUNDARY_CALL || instruction.op == |lowered_program|::OP_INDIRECT_CALL || instruction.op == |lowered_program|::OP_STRUCT_INIT || instruction.op == |lowered_program|::OP_ARRAY_INIT -> {
-                                let astart: u64 = instruction.arg_b as u64;
-                                let acnt: u64 = match instruction.op == |lowered_program|::OP_BOUNDARY_CALL || instruction.op == |lowered_program|::OP_INDIRECT_CALL {
-                                    true -> instruction.imm_u64,
-                                    false -> instruction.imm_u64 & 4294967295u64
-                                };
-                                let aend: u64 = astart +| acnt;
-                                match astart <= aend && aend <= program.args.length {
-                                    false -> false,
-                                    true -> !any_arg_derives(program, param_loc, astart, aend)
-                                }
-                            },
-                            instruction.op == |lowered_program|::OP_PARAM || instruction.op == |lowered_program|::OP_LOAD_LOCAL || instruction.op == |lowered_program|::OP_CONST_UINT || instruction.op == |lowered_program|::OP_CONST_INT || instruction.op == |lowered_program|::OP_CONST_BOOL || instruction.op == |lowered_program|::OP_CONST_FLOAT || instruction.op == |lowered_program|::OP_FIELD_READ || instruction.op == |lowered_program|::OP_DEREF || instruction.op == |lowered_program|::OP_COLLECTION_LENGTH || instruction.op == |lowered_program|::OP_INDEX_READ ->
-                                true,
-                            instruction.op == |lowered_program|::OP_BORROW -> {
-                                let fourth_instruction: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, instruction.arg_a);
-                                let hits_f0: bool8 = fourth_instruction.op == |lowered_program|::OP_FIELD_READ && fourth_instruction.imm_u64 == 0u64
-                                    && fourth_instruction.arg_b == field_off && derives_from_param(program, fourth_instruction.arg_a, param_loc, 4u8);
-                                let hits_f1: bool8 = field_depth == 2u64 && fourth_instruction.op == |lowered_program|::OP_FIELD_READ && fourth_instruction.imm_u64 == 0u64
-                                    && fourth_instruction.arg_b == field_off2 && derives_from_outer_field(
-                                    program,
-                                    fourth_instruction.arg_a,
-                                    param_loc,
-                                    field_off,
-                                    4u8
-                                );
-                                instruction.arg_b == |lowered_types|::REF_ACCESS_SHARED || (!hits_f0 && !hits_f1)
-                            },
-                            instruction.op == |lowered_program|::OP_INDEX_WRITE ->
-                                !derives_from_param(program, instruction.arg_a, param_loc, 4u8) && !derives_from_param(
-                                    program,
-                                    instruction.arg_b,
-                                    param_loc,
-                                    4u8
-                                ) && !(instruction.imm_u64 <= 4294967295u64 && derives_from_param(program, instruction.imm_u64 as u32, param_loc, 4u8)),
-                            _ ->
-                                !derives_from_param(program, instruction.arg_a, param_loc, 4u8) && !derives_from_param(
-                                    program,
-                                    instruction.arg_b,
-                                    param_loc,
-                                    4u8
-                                )
                         };
-                        match check_passed {
-                            false -> ScanOutcome { .. },
+                        match step.ok {
+                            false -> refused,
                             true ->
-                                scan_insts(
+                                scan_effects(
                                     program,
+                                    facts,
+                                    slot,
                                     param_loc,
                                     field_depth,
                                     field_off,
                                     field_off2,
                                     depth,
-                                    idx + 1u64,
-                                    iend,
+                                    cursor,
+                                    remaining - 1,
                                     work_m,
                                     work_loc,
                                     work_depth,
-                                    wlen,
+                                    step.work_len,
                                     seen_m,
                                     seen_loc,
-                                    slen
+                                    step.seen_len
                                 )
                         }
                     }
                 }
-            }
         };
         outcome
     }
