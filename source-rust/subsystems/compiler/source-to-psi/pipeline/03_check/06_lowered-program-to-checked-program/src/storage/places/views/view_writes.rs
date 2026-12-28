@@ -4,6 +4,7 @@ use super::super::{Backing, Lineage, Logged, Shape, Storage, Stored};
 use super::view_payloads::PayloadBacking;
 use terminal_check_tables::{Checked, Construct, MachineTables};
 use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
+use terminal_semantics::descriptor_lifetimes::DescriptorSteps;
 use terminal_semantics::descriptor_lifetimes::{
     DescriptorLocation, DescriptorPathSegment, DescriptorPosition,
 };
@@ -402,7 +403,7 @@ impl<'a> Storage<'a> {
         let flow_count = flow.len();
         let mut positions: Vec<DescriptorPosition> = Vec::with_capacity(flow_count);
         let mut steps = Vec::with_capacity(flow_count);
-        for (&position, step) in flow.as_ref() {
+        for (&position, step) in flow.iter() {
             positions.push(position);
             steps.push(step);
         }

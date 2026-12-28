@@ -1,6 +1,6 @@
 // Support for descriptor_lifetimes: tracks live positions for descriptor residences and captured scalar addresses across control flow.
 
-use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition};
+use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition, DescriptorSteps};
 use crate::descriptor_results::FlatIdMap;
 
 #[derive(Default)]
@@ -227,7 +227,7 @@ pub(crate) fn purge_thread_local_scratch() {
 }
 
 pub(crate) fn descriptor_residence_live_positions(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     rules: &DescriptorResidenceRules,
     birth: DescriptorPosition,
     residence: &DescriptorLocation,

@@ -11,7 +11,9 @@ use super::transport::{
     CompactLocations, transported_locations, transported_locations_compact_with_predecessors,
     transported_locations_with_predecessors,
 };
-use super::{DescriptorFlowEdge, DescriptorFlowStep, DescriptorLocation, DescriptorPosition};
+use super::{
+    DescriptorFlowEdge, DescriptorFlowStep, DescriptorLocation, DescriptorPosition, DescriptorSteps,
+};
 use crate::descriptor_results::{FlatIdMap, FlatIdSet};
 
 /// One possible input selected by a checked call's returned reference.
@@ -74,7 +76,7 @@ impl DescriptorLifetime {
 }
 
 pub(crate) fn descriptor_entry_lifetime(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     entry: DescriptorPosition,
     descriptor: &DescriptorLocation,
 ) -> DescriptorLifetime {
@@ -82,7 +84,7 @@ pub(crate) fn descriptor_entry_lifetime(
 }
 
 pub(crate) fn descriptor_entry_lifetime_with_contents(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     entry: DescriptorPosition,
     descriptor: &DescriptorLocation,
     needs_contents: impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
@@ -97,7 +99,7 @@ pub(crate) fn descriptor_entry_lifetime_with_contents(
 }
 
 pub fn descriptor_location_lifetime(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     birth: DescriptorPosition,
     descriptor: &DescriptorLocation,
 ) -> DescriptorLifetime {
@@ -105,7 +107,7 @@ pub fn descriptor_location_lifetime(
 }
 
 pub(crate) fn descriptor_location_lifetime_with_contents(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     birth: DescriptorPosition,
     descriptor: &DescriptorLocation,
     needs_contents: impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
@@ -123,7 +125,7 @@ pub(crate) fn descriptor_location_lifetime_with_contents(
 /// lifetime follows the same copies and captures as an explicit reference.
 #[cfg(test)]
 pub(crate) fn descriptor_successor_lifetime(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     birth: DescriptorPosition,
     target: DescriptorPosition,
     descriptor: &DescriptorLocation,
@@ -141,7 +143,7 @@ pub(crate) fn descriptor_successor_lifetime(
 /// The one edge from `birth` to `target` must bind `descriptor` as a borrow;
 /// an owned binding or a second edge gives the new borrow no single start.
 fn borrowed_successor(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     birth: DescriptorPosition,
     target: DescriptorPosition,
     descriptor: &DescriptorLocation,
@@ -380,7 +382,7 @@ pub struct FlowPredecessors<'a> {
 }
 
 impl<'a> FlowPredecessors<'a> {
-    pub fn new(steps_map: &'a FlatIdMap<DescriptorPosition, DescriptorFlowStep>) -> Self {
+    pub fn new(steps_map: &'a impl DescriptorSteps) -> Self {
         let count = steps_map.len();
         let mut positions = Vec::with_capacity(count);
         let mut steps = Vec::with_capacity(count);
@@ -388,7 +390,7 @@ impl<'a> FlowPredecessors<'a> {
         let mut step_index_slots = Vec::with_capacity(count);
         let mut step_indices = Vec::new();
         let mut total_edges = 0usize;
-        for (&position, step) in steps_map {
+        for (&position, step) in steps_map.iter() {
             positions.push(position);
             steps.push(step);
             root_masks.push(StepRootMasks::for_step(step));
@@ -588,7 +590,7 @@ impl<'a> FlowPredecessors<'a> {
 /// optional acyclic `cutoff` across every query on one machine.
 /// `authorized` and `surviving` omit positions with no active locations.
 pub fn descriptor_location_lifetime_indexed(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     predecessors: &FlowPredecessors<'_>,
     cutoff: Option<&DeadTailCutoff>,
     birth: DescriptorPosition,
@@ -613,7 +615,7 @@ pub fn descriptor_location_lifetime_indexed(
 /// optional acyclic `cutoff` across every query on one machine.
 /// `authorized` and `surviving` omit positions with no active locations.
 pub fn descriptor_successor_lifetime_indexed(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     predecessors: &FlowPredecessors<'_>,
     cutoff: Option<&DeadTailCutoff>,
     birth: DescriptorPosition,
@@ -636,7 +638,7 @@ pub fn descriptor_successor_lifetime_indexed(
 }
 
 pub(crate) fn descriptor_entry_lifetime_indexed(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     predecessors: &FlowPredecessors<'_>,
     cutoff: Option<&DeadTailCutoff>,
     entry: DescriptorPosition,
@@ -669,7 +671,7 @@ pub(crate) struct CompactLifetime {
 }
 
 pub(crate) fn descriptor_entry_lifetime_compact_indexed(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     predecessors: &FlowPredecessors<'_>,
     cutoff: Option<&DeadTailCutoff>,
     entry: DescriptorPosition,
@@ -690,7 +692,7 @@ pub(crate) fn descriptor_entry_lifetime_compact_indexed(
 }
 
 pub(crate) fn descriptor_location_lifetime_compact_indexed(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     predecessors: &FlowPredecessors<'_>,
     cutoff: Option<&DeadTailCutoff>,
     birth: DescriptorPosition,
@@ -711,7 +713,7 @@ pub(crate) fn descriptor_location_lifetime_compact_indexed(
 }
 
 fn descriptor_lifetime_compact_with_predecessors(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     predecessors: &FlowPredecessors<'_>,
     cutoff: Option<&DeadTailCutoff>,
     birth: DescriptorPosition,
@@ -783,7 +785,7 @@ fn descriptor_lifetime_compact_with_predecessors(
 }
 
 pub(crate) fn descriptor_location_lifetime_with_contents_indexed(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     predecessors: &FlowPredecessors<'_>,
     cutoff: Option<&DeadTailCutoff>,
     birth: DescriptorPosition,
@@ -806,7 +808,7 @@ pub(crate) fn descriptor_location_lifetime_with_contents_indexed(
 }
 
 pub(crate) fn descriptor_continuation_locations_indexed(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     predecessors: &FlowPredecessors<'_>,
     same_block_max: Option<DescriptorPosition>,
     at: DescriptorPosition,
@@ -827,7 +829,7 @@ pub(crate) fn descriptor_continuation_locations_indexed(
 }
 
 fn descriptor_lifetime(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     birth: DescriptorPosition,
     descriptor: &DescriptorLocation,
     start: DescriptorStart,
@@ -848,7 +850,7 @@ fn descriptor_lifetime(
 }
 
 fn descriptor_lifetime_with_predecessors(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     predecessors: Option<&FlowPredecessors<'_>>,
     cutoff: Option<&DeadTailCutoff>,
     birth: DescriptorPosition,
@@ -921,7 +923,7 @@ fn descriptor_lifetime_with_predecessors(
 /// the view being narrowed is its only demanded carrier at the formation.
 /// Check its continuation separately, without seeding the new result.
 fn final_view_reborrow(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     predecessors: Option<&FlowPredecessors<'_>>,
     birth: DescriptorPosition,
     result: &DescriptorLocation,
@@ -981,7 +983,7 @@ fn final_view_reborrow(
 /// immediate loan. Follow permission transfers from this result on every
 /// path back to its formation. Initial arrivals have no preceding result.
 fn returns_with_previous_authority(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     predecessors: Option<&FlowPredecessors<'_>>,
     birth: DescriptorPosition,
     source: &DescriptorLocation,
@@ -1097,14 +1099,11 @@ fn returns_with_previous_authority(
 /// bitmap, sorts once to preserve ascending `DescriptorPosition` order, and
 /// remaps saved edge targets in O(1) without O(P^2) sorted-vector shifts.
 fn build_unindexed_reachable_predecessors<'a>(
-    steps: &'a FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &'a impl DescriptorSteps,
     birth: DescriptorPosition,
 ) -> Option<FlowPredecessors<'a>> {
-    let step_entries = steps.as_slice();
-    let birth_global = step_entries
-        .binary_search_by_key(&birth, |(position, _)| *position)
-        .ok()?;
-    let total = step_entries.len();
+    let birth_global = steps.index_of(&birth)?;
+    let total = steps.len();
     let mut seen = vec![false; total];
     let mut pending = vec![birth_global];
     let mut reachable: Vec<(usize, u32, u32)> = Vec::new();
@@ -1114,12 +1113,10 @@ fn build_unindexed_reachable_predecessors<'a>(
             continue;
         }
         seen[global_idx] = true;
-        let step = &step_entries[global_idx].1;
+        let step = steps.row(global_idx).1;
         let edge_start = dfs_targets.len() as u32;
         for edge in &step.successors {
-            let target_global = step_entries
-                .binary_search_by_key(&edge.target, |(position, _)| *position)
-                .ok()?;
+            let target_global = steps.index_of(&edge.target)?;
             dfs_targets.push(target_global as u32);
             if !seen[target_global] {
                 pending.push(target_global);
@@ -1144,7 +1141,7 @@ fn build_unindexed_reachable_predecessors<'a>(
     edge_target_offsets.push(0u32);
     let mut edge_targets = Vec::with_capacity(dfs_targets.len());
     for &(global_idx, edge_start, edge_end) in &reachable {
-        let (position, step) = &step_entries[global_idx];
+        let (position, step) = steps.row(global_idx);
         positions.push(*position);
         step_refs.push(step);
         root_masks.push(StepRootMasks::for_step(step));
@@ -1175,7 +1172,7 @@ fn build_unindexed_reachable_predecessors<'a>(
 }
 
 fn is_fresh_definition_indexed(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     predecessors: Option<&FlowPredecessors<'_>>,
     birth: DescriptorPosition,
     descriptor: &DescriptorLocation,
@@ -1197,7 +1194,7 @@ fn is_fresh_definition_indexed(
 }
 
 pub(super) fn is_fresh_definition(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     birth: DescriptorPosition,
     descriptor: &DescriptorLocation,
     live: &FlatIdSet<DescriptorPosition>,
@@ -1211,7 +1208,7 @@ pub(super) fn is_fresh_definition(
 }
 
 pub(crate) fn value_locations(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     establishment: DescriptorPosition,
     value: &DescriptorLocation,
     at_entry: bool,

@@ -125,10 +125,7 @@ pub struct CallLifetimeIndex<'a> {
 }
 
 fn indexed_descriptor_lifetime(
-    flow: &crate::descriptor_results::FlatIdMap<
-        crate::descriptor_lifetimes::DescriptorPosition,
-        crate::descriptor_lifetimes::DescriptorFlowStep,
-    >,
+    flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
     at: crate::descriptor_lifetimes::DescriptorPosition,
     descriptor: &crate::descriptor_lifetimes::DescriptorLocation,
     index: Option<CallLifetimeIndex<'_>>,
@@ -165,10 +162,7 @@ fn retain_provider_inputs(
     arguments: &[terminal_psi::StructuralArgument],
     slots: &[crate::descriptor_results::DescriptorResultSlot],
     at: crate::descriptor_lifetimes::DescriptorPosition,
-    flow: &crate::descriptor_results::FlatIdMap<
-        crate::descriptor_lifetimes::DescriptorPosition,
-        crate::descriptor_lifetimes::DescriptorFlowStep,
-    >,
+    flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
     index: Option<CallLifetimeIndex<'_>>,
     retained: &mut Vec<RetainedCallLoan>,
 ) -> Result<(), &'static str> {

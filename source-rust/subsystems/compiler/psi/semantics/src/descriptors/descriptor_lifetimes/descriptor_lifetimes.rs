@@ -24,6 +24,8 @@ pub(crate) mod arrivals;
 pub use arrivals::{
     DescriptorContentsQuery, DescriptorContentsStep, DescriptorFlowBinding, DescriptorFlowSource,
 };
+mod flow;
+pub use flow::{DescriptorSteps, PreparedFlow, RawFlow};
 mod lifetimes;
 mod live_positions;
 mod loan_choices;

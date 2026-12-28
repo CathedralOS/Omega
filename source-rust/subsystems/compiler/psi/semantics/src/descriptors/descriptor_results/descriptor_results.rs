@@ -1321,7 +1321,7 @@ pub struct DescriptorMachine {
     pub places: Vec<DescriptorPlace>,
     pub place_types: FlatIdMap<PlaceId, StructuralTypeId>,
     pub entry: DescriptorPosition,
-    pub flow: FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    pub flow: crate::descriptor_lifetimes::RawFlow,
     pub case_constructors: FlatIdSlices<DescriptorPosition, DescriptorCasePredicate>,
     /// `EstablishZeroedStructural` operations whose result type contains at
     /// least one zero-initialized sum. Kept symbolically as `(place, type)`

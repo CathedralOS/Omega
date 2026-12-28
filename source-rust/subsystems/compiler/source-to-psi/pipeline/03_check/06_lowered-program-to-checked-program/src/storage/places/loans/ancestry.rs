@@ -969,10 +969,7 @@ impl<'a> super::super::Storage<'a> {
         root: PlaceId,
         path: &[terminal_psi::StructuralPathSegment],
         point: ProgramPoint,
-        _flow: &terminal_semantics::descriptor_results::FlatIdMap<
-            DescriptorPosition,
-            DescriptorFlowStep,
-        >,
+        _flow: &terminal_semantics::descriptor_lifetimes::PreparedFlow,
         prove_index: &mut (impl IndexOracle + ?Sized),
         concerns: Construct,
     ) -> Checked<Option<Vec<terminal_psi::StructuralPathSegment>>> {
@@ -1639,12 +1636,7 @@ impl<'a> super::super::Storage<'a> {
         module: &terminal_psi::TerminalModule,
         formed: &[Formed],
         by_obligation: &[Option<usize>],
-        flow: Option<
-            &terminal_semantics::descriptor_results::FlatIdMap<
-                DescriptorPosition,
-                DescriptorFlowStep,
-            >,
-        >,
+        flow: Option<&terminal_semantics::descriptor_lifetimes::PreparedFlow>,
     ) -> Checked<()> {
         use terminal_semantics::ReferenceCompletionOccurrence;
         let result = self

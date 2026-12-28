@@ -82,7 +82,8 @@ fn returning(identity: u64, callee: Option<u64>) -> DescriptorMachine {
                 },
             ),
             (point(1), DescriptorFlowStep::default()),
-        ]),
+        ])
+        .into(),
         normal_exits: vec![point(1)],
         ..DescriptorMachine::empty(id(identity), point(0))
     };

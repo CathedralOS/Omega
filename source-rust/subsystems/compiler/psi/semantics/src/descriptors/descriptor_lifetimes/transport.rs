@@ -2,7 +2,7 @@
 
 use super::lifetimes::{FlowPredecessors, root_bit};
 use super::live_positions::{DeadTailCutoff, DescriptorStart, LocationsByPosition};
-use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition};
+use super::{DescriptorLocation, DescriptorPosition, DescriptorSteps};
 use crate::descriptor_results::{FlatIdMap, FlatIdSet};
 use arena::BuildIndexHasher;
 use std::cell::RefCell;
@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::hash::BuildHasher;
 
 pub(super) fn transported_locations(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     birth: DescriptorPosition,
     descriptor: &DescriptorLocation,
     start: DescriptorStart,
@@ -829,7 +829,7 @@ fn materialize_loc_sets(
     index: &FlowPredecessors<'_>,
     scratch: &TransportScratch,
     overflow: &OverflowLocations,
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     pad_empty_positions: bool,
 ) -> LocationsByPosition {
     let mut out = FlatIdMap::new();
@@ -848,7 +848,7 @@ fn materialize_loc_sets(
         }
     }
     if pad_empty_positions {
-        for &position in steps.keys() {
+        for (&position, _) in steps.iter() {
             out.entry_or_default(position);
         }
     }
@@ -856,7 +856,7 @@ fn materialize_loc_sets(
 }
 
 pub(super) fn transported_locations_with_predecessors(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     predecessors: Option<&FlowPredecessors<'_>>,
     cutoff: Option<&DeadTailCutoff>,
     same_block_max: Option<DescriptorPosition>,
@@ -1311,7 +1311,7 @@ fn transported_locations_compact_with_scratch(
 
 fn transported_locations_with_scratch(
     scratch: &mut TransportScratch,
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     index: &FlowPredecessors<'_>,
     cutoff: Option<&DeadTailCutoff>,
     same_block_max: Option<DescriptorPosition>,

@@ -34,10 +34,10 @@ pub use loan_sources::{
     borrowed_loan_sources, incoming_view_occurrence, incoming_view_query, provider_write_footprint,
 };
 
-use crate::descriptor_lifetimes::{
-    DescriptorFlowStep, DescriptorLifetime, DescriptorPosition, StructuralTypeIndex,
-};
-use crate::descriptor_results::{FlatIdMap, FlatIdSet};
+use crate::descriptor_lifetimes::{DescriptorLifetime, DescriptorPosition, StructuralTypeIndex};
+use crate::descriptor_results::FlatIdSet;
+#[cfg(test)]
+use crate::{descriptor_lifetimes::DescriptorFlowStep, descriptor_results::FlatIdMap};
 #[cfg(test)]
 use semantic_vocabulary::StructuralTypeId;
 use semantic_vocabulary::{BlockId, PlaceId};
@@ -68,7 +68,7 @@ pub fn disposed_reference_on_return(
     formed_in: BlockId,
     at: DescriptorPosition,
     cleanup: &[TerminalAffineCleanupAction],
-    flow: Option<&FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
+    flow: Option<&impl crate::descriptor_lifetimes::DescriptorSteps>,
 ) -> bool {
     // An empty intersection at a join proves no release: a different arrival
     // can still owe the loan. A closing cut must name actual authority there

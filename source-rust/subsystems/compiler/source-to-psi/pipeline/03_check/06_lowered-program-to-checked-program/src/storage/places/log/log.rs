@@ -40,6 +40,7 @@ use terminal_check_tables::{Checked, Construct, MachineTables};
 use terminal_psi::{
     Operation, OperationKind, RecordFieldValue, StructuralAccess, StructuralTypeShape,
 };
+use terminal_semantics::descriptor_lifetimes::DescriptorSteps;
 
 mod package_fields;
 

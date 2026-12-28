@@ -346,7 +346,7 @@ fn adapt_flow(
         places: Vec::new(),
         place_types: FlatIdMap::new(),
         entry: (machine.entry, 0),
-        flow: FlatIdMap(Vec::with_capacity(flow_positions)),
+        flow: FlatIdMap(Vec::with_capacity(flow_positions)).into(),
         case_constructors: super::FlatIdSlices::new(),
         zeroed_case_roots: FlatIdMap::new(),
         case_successors: super::FlatIdSlices::new(),

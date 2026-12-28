@@ -3,6 +3,7 @@
 
 use super::state::RootStorage;
 use super::*;
+use crate::descriptor_lifetimes::DescriptorSteps;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn location(number: u64) -> DescriptorLocation {
@@ -171,7 +172,7 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
             (replacement_parameter.root, carrier),
             (holder.root, rows),
         ]),
-        flow: flow.clone(),
+        flow: flow.clone().into(),
         normal_exits: vec![positions[2]],
         ..DescriptorMachine::empty(id, positions[0])
     };
@@ -413,8 +414,15 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
     let shared = complete.flow_arc(caller).unwrap();
     assert!(std::sync::Arc::ptr_eq(&local, &shared));
     assert!(!shared.is_empty());
-    std::sync::Arc::make_mut(&mut local).clear();
-    assert!(!complete.flow_arc(caller).unwrap().is_empty());
+    let original = shared[&positions[0]].may_escape;
+    std::sync::Arc::make_mut(&mut local)
+        .get_mut(&positions[0])
+        .unwrap()
+        .may_escape = !original;
+    assert_eq!(
+        complete.flow_arc(caller).unwrap()[&positions[0]].may_escape,
+        original
+    );
     drop(complete);
 
     graph[0]
@@ -1341,7 +1349,8 @@ fn an_unresolved_write_only_invalidates_returns_it_can_reach() {
         (write, step(&[exits_process])),
         (normal, step(&[])),
         (exits_process, step(&[])),
-    ]);
+    ])
+    .into();
     // An unknown write at a normal exit counts, including its cleanup.
     for (site, invalidates_return) in [(write, false), (normal, true), (entry, true)] {
         machine.unresolved_contents_writes = FlatIdSet::from_iter([site]);
@@ -1819,7 +1828,8 @@ fn absent_normal_body_observations_preserve_continuations_and_forget_results() {
                 },
             ),
             (at(2), DescriptorFlowStep::default()),
-        ]);
+        ])
+        .into();
         let exit = if mutable_slot {
             outer.flow.get_mut(&at(2)).unwrap().successors = vec![edge(at(1)), edge(at(3))];
             outer.flow.insert(at(3), DescriptorFlowStep::default());
@@ -2303,7 +2313,8 @@ fn late_return_summary_cannot_freeze_an_earlier_storage_query() {
             },
         ),
         (point(2), DescriptorFlowStep::default()),
-    ]);
+    ])
+    .into();
     caller.normal_exits = vec![point(2)];
     caller
         .insert_call(
@@ -2350,7 +2361,8 @@ fn late_return_summary_cannot_freeze_an_earlier_storage_query() {
             },
         ),
         (point(1), DescriptorFlowStep::default()),
-    ]);
+    ])
+    .into();
     callee
         .originations
         .insert(point(0), vec![(empty.clone(), DescriptorCallOrigin::Empty)]);
@@ -2446,7 +2458,8 @@ fn a_transferred_reference_keeps_its_write_crossing_until_caller_substitution() 
             },
         ),
         (call_at, DescriptorFlowStep::default()),
-    ]);
+    ])
+    .into();
     caller.normal_exits = vec![call_at];
     caller
         .insert_call(
@@ -2480,7 +2493,8 @@ fn a_transferred_reference_keeps_its_write_crossing_until_caller_substitution() 
             definitions: vec![written.clone()],
             ..Default::default()
         },
-    )]);
+    )])
+    .into();
     let graph = [caller, callee];
     let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(&types, &graph);
     assert_eq!(
@@ -2545,7 +2559,8 @@ fn cleanup_actions_apply_in_order_at_their_real_edge_and_normal_exit() {
         ),
         (left, DescriptorFlowStep::default()),
         (right, DescriptorFlowStep::default()),
-    ]);
+    ])
+    .into();
     machine.normal_exits = vec![left, right];
     let copy = |owner, destination, source| DescriptorInvocation {
         native_address_arguments: Vec::new(),
@@ -2763,7 +2778,8 @@ fn a_backedge_cannot_make_a_replaced_descriptor_preserve_its_input() {
             },
         ),
         (exit, DescriptorFlowStep::default()),
-    ]);
+    ])
+    .into();
     caller.normal_exits = vec![exit];
     caller
         .insert_call(
@@ -2801,7 +2817,8 @@ fn a_backedge_cannot_make_a_replaced_descriptor_preserve_its_input() {
                 ..Default::default()
             },
         ),
-    ]);
+    ])
+    .into();
     callee.normal_exits = vec![exit];
     let graph = vec![caller, callee];
     let mut dataflow =
@@ -3599,6 +3616,51 @@ fn indexed_opaque_array_write_exports_incoming_contents_and_refuses_mismatched_t
 }
 
 #[test]
+fn preparation_only_detaches_rows_with_changed_observations() {
+    let types = [scalar_type(1)];
+    let id = MachineId::new(1).unwrap();
+    let ty = StructuralTypeId::new(1).unwrap();
+    let input = location(1);
+    let mut machine = bare_machine(
+        id,
+        vec![DescriptorPlace::local(input.root)],
+        BTreeMap::from([(input.root, ty)]),
+        BTreeSet::new(),
+    );
+    let entry = machine.entry;
+    let exit = (entry.0, 1);
+    let mut start = flow_step([exit]);
+    start.replace_value_inputs([input.clone(), input.clone()]);
+    machine.flow.insert(entry, start);
+    machine.flow.insert(exit, flow_step([]));
+    machine.normal_exits = vec![exit];
+    let graph = [machine];
+    let mut analysis = DescriptorAnalysis::with_reference_slots(&types, &graph);
+    let prepared = analysis.flow_arc(id).unwrap();
+    let raw = &graph[0].flow;
+    assert_eq!(raw[&entry].inputs.len(), 2);
+    assert_eq!(
+        prepared[&entry].observed_inputs().collect::<Vec<_>>(),
+        [&input]
+    );
+    assert!(!std::ptr::eq(&raw[&entry], &prepared[&entry]));
+    assert!(std::ptr::eq(&raw[&exit], &prepared[&exit]));
+    assert_eq!(
+        prepared.iter().map(|(&at, _)| at).collect::<Vec<_>>(),
+        [entry, exit]
+    );
+    let mut loan = std::sync::Arc::clone(&prepared);
+    std::sync::Arc::make_mut(&mut loan)
+        .get_mut(&exit)
+        .unwrap()
+        .may_escape = true;
+    assert!(!raw[&exit].may_escape);
+    assert!(!prepared[&exit].may_escape);
+    assert!(loan[&exit].may_escape);
+    assert_eq!(loan[&entry].inputs.len(), 1);
+}
+
+#[test]
 fn residence_captures_share_the_prepared_flow() {
     use crate::descriptor_lifetimes::DescriptorResidenceRules;
 
@@ -3628,6 +3690,7 @@ fn residence_captures_share_the_prepared_flow() {
     assert!(std::sync::Arc::ptr_eq(&base, &flow));
     assert!(rules.contains_capture(entry, &location(1), &location(2)));
     assert!(base[&entry].derivations.is_empty());
+    assert!(std::ptr::eq(&base[&entry], &graph[0].flow[&entry]));
 }
 
 fn arrival_graph(access: StructuralAccess) -> (DescriptorMachine, DescriptorPosition) {
@@ -3845,7 +3908,8 @@ fn check_indexed_arrival_capture(contents_available: bool) {
             },
         ),
         (forwarded_target, DescriptorFlowStep::default()),
-    ]);
+    ])
+    .into();
     let mut graph = vec![machine];
     if !contents_available {
         graph[0].flow.get_mut(&entry).unwrap().successors[0].bindings[0].source =
@@ -4114,7 +4178,8 @@ fn mixed_storage_arrival() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine
             },
         ),
         (exit, DescriptorFlowStep::default()),
-    ]);
+    ])
+    .into();
     machine.normal_exits = vec![exit];
     (types, machine)
 }
@@ -5000,7 +5065,8 @@ fn reference_slot_dataflow_treats_untracked_view_scalar_writes_as_untracked_and_
                     ..DescriptorFlowStep::default()
                 },
             ),
-        ]);
+        ])
+        .into();
         machine
     };
 

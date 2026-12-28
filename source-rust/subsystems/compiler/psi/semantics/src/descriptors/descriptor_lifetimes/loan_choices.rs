@@ -2,9 +2,8 @@
 
 use super::{
     DescriptorFlowEdge, DescriptorFlowStep, DescriptorLifetime, DescriptorLocation,
-    DescriptorPosition,
+    DescriptorPosition, DescriptorSteps,
 };
-use crate::descriptor_results::FlatIdMap;
 use semantic_vocabulary::{EdgeId, ObligationId};
 
 pub(crate) type LoanChoiceLocation = (DescriptorPosition, DescriptorLocation);
@@ -175,7 +174,7 @@ fn materialize_loan_choice(
 }
 
 pub(crate) fn joined_loan_authority(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     location: LoanChoiceLocation,
     candidates: &[(ObligationId, &DescriptorLifetime)],
     incoming: Option<(&DescriptorLocation, &DescriptorLifetime)>,
@@ -194,7 +193,7 @@ impl DescriptorLoanChoice {
     /// Replay its actual definition through the same predecessor graph as
     /// every loan. Do not infer coverage from an unordered list of origins.
     pub(crate) fn joined_with_literal(
-        steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+        steps: &impl DescriptorSteps,
         location: LoanChoiceLocation,
         candidates: &[(ObligationId, &DescriptorLifetime)],
         literal: DescriptorLocation,
@@ -209,7 +208,7 @@ impl DescriptorLoanChoice {
 }
 
 fn joined_with_base(
-    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &impl DescriptorSteps,
     location: LoanChoiceLocation,
     candidates: &[(ObligationId, &DescriptorLifetime)],
     base: Option<(&LoanChoice, &DescriptorLifetime)>,
@@ -240,14 +239,14 @@ fn joined_with_base(
         }
     }
 
-    let total_predecessor_edges: usize = steps.values().map(|step| step.successors.len()).sum();
+    let total_predecessor_edges: usize = steps.iter().map(|(_, step)| step.successors.len()).sum();
     let mut predecessor_edges: Vec<(
         DescriptorPosition,
         DescriptorPosition,
         &DescriptorFlowStep,
         &DescriptorFlowEdge,
     )> = Vec::with_capacity(total_predecessor_edges);
-    for (&position, step) in steps {
+    for (&position, step) in steps.iter() {
         for edge in &step.successors {
             predecessor_edges.push((edge.target, position, step, edge));
         }

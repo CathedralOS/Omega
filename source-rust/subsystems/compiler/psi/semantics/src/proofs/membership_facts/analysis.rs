@@ -1,5 +1,6 @@
 // Runs per-machine forward membership dataflow over borrowed-storage descriptor graphs to check call preconditions, termination premises, normal-return promises, and `MembershipTest` queries.
 
+use crate::descriptor_lifetimes::DescriptorSteps;
 use std::borrow::Cow;
 use std::hash::BuildHasher;
 

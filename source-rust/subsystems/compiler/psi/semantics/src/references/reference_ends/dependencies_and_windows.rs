@@ -23,7 +23,7 @@ pub(super) fn retained_loan_source(
 pub(super) fn add_dependencies(
     type_index: &StructuralTypeIndex<'_>,
     prepared: &crate::descriptor_results::DescriptorMachine,
-    flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+    flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
     predecessors: &FlowPredecessors<'_>,
     acyclic: bool,
     birth: DescriptorPosition,

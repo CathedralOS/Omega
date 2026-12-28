@@ -14,9 +14,9 @@ use terminal_psi::{
 };
 
 use crate::descriptor_lifetimes::{
-    DescriptorLifetime, DescriptorLocation, DescriptorPosition, FlowPredecessors,
-    StructuralTypeIndex, descriptor_entry_lifetime_indexed, descriptor_location_lifetime_indexed,
-    descriptor_successor_lifetime_indexed,
+    DescriptorLifetime, DescriptorLocation, DescriptorPosition, DescriptorSteps, FlowPredecessors,
+    PreparedFlow, StructuralTypeIndex, descriptor_entry_lifetime_indexed,
+    descriptor_location_lifetime_indexed, descriptor_successor_lifetime_indexed,
 };
 use crate::descriptor_results::DescriptorSlotKind;
 use crate::descriptors::row_source::DescriptorRowSource;
@@ -322,12 +322,16 @@ impl LoanGraph {
         let prepared = analysis
             .as_mut()
             .and_then(|analysis| analysis.flow_arc(machine.id).ok());
-        let flow = prepared.as_deref().or_else(|| {
-            graphs
-                .as_ref()?
-                .machine(machine.id)
-                .map(|graph| &graph.flow)
-        });
+        let fallback;
+        let flow = if let Some(flow) = prepared.as_deref() {
+            Some(flow)
+        } else {
+            fallback = graphs
+                .as_ref()
+                .and_then(|graphs| graphs.machine(machine.id))
+                .map(|graph| PreparedFlow::new(&graph.flow));
+            fallback.as_ref()
+        };
         let preds = flow.map(FlowPredecessors::new);
         let entry_at = (machine.entry, 0u32);
         let types = rows.type_index();
