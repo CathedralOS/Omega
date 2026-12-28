@@ -1,0 +1,28 @@
+data Buf [copy] {
+    length: u64;
+}
+
+machine shrink_len(
+    slot: @mutable Buf,
+    target_length: u64
+) -> bool8
+    ensures slot.length == target_length
+{
+    slot.length = target_length;
+    true
+}
+
+machine resize_wrong(
+    slot: @mutable Buf,
+    new_length: u64,
+    other_length: u64
+) -> bool8
+    ensures !result || slot.length == new_length
+{
+    shrink_len(slot, other_length)
+}
+
+machine main() {
+    mutable b: Buf = Buf { length: 4u64 };
+    _ = resize_wrong(@mutable b, 2u64, 1u64);
+}

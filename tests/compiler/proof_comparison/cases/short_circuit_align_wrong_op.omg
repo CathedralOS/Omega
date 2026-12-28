@@ -1,0 +1,35 @@
+data Reg [copy] {
+    base: address;
+    length: u64;
+}
+
+data Res [copy] {
+    case Failed(code: u32);
+    case Ok(mapping: Reg);
+}
+
+machine require_aligned<Item>(
+    base: address
+)
+    requires embed(base) % embed(align_of::<Item>()) == 0
+{
+}
+
+machine wrong_polarity<Item>(
+    res: Res
+) -> u64 {
+    let align: u64 = align_of::<Item>();
+    let outcome: u64 = match res {
+        Res::Failed { code as _ } -> 0u64,
+        Res::Ok { mapping } if align == 0u64 || (mapping.base as u64) % align == 0u64 -> 1u64,
+        Res::Ok { mapping } -> {
+            require_aligned::<Item>(mapping.base);
+            2u64
+        }
+    };
+    outcome
+}
+
+machine main() {
+    _ = wrong_polarity::<u64>(Res::Failed { code: 0u32 });
+}

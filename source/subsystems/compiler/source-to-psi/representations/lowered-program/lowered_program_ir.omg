@@ -204,8 +204,8 @@ public data ParameterRelation [copy] {
 // The owner is the zero-based machine slot. Both subjects are
 // one-based parameter local IDs in that machine.
 public const MAX_PARAMETER_COMPARISONS: u64 = 32768u64;
-public const MAX_ENSURES_COMPARISONS: u64 = 4096u64;
-public const MAX_ENSURES_GUARDS: u64 = 1024u64;
+public const MAX_ENSURES_COMPARISONS: u64 = MAX_ROW_COUNT;
+public const MAX_ENSURES_GUARDS: u64 = MAX_ROW_COUNT;
 
 public const EMBED_ATOM_NONE: u8 = 0u8;
 public const EMBED_ATOM_PARAM: u8 = 1u8;
@@ -665,7 +665,7 @@ public data LoweredCrashRoute [copy] {
     guaranteed: bool8;
 }
 
-public const MAX_FIELD_BOUNDS: u64 = 4096u64;
+public const MAX_FIELD_BOUNDS: u64 = MAX_ROW_COUNT;
 const FIELD_BOUND_BUCKETS: u64 = 8192u64;
 const FIELD_BOUND_BUCKET_MASK: u64 = FIELD_BOUND_BUCKETS - 1u64;
 const BOUNDARY_MEMBER_BUCKETS: u64 = 4096u64;
@@ -688,7 +688,7 @@ public data FieldBound [copy] {
     endpoint: u64;
 }
 
-public const MAX_RESULT_UPPER_BOUNDS: u64 = 4096u64;
+public const MAX_RESULT_UPPER_BOUNDS: u64 = MAX_ROW_COUNT;
 
 public data ResultUpperBound [copy] {
     owner: u64;
@@ -706,7 +706,7 @@ public data ResultUpperBound [copy] {
     sentinel_is_length: bool8;
 }
 
-public const MAX_RESULT_SUM_BOUNDS: u64 = 1024u64;
+public const MAX_RESULT_SUM_BOUNDS: u64 = MAX_ROW_COUNT;
 
 public data ResultSumBound [copy] {
     owner: u64;
@@ -990,7 +990,7 @@ public data DomainElementBound [copy] {
     endpoint: i128;
 }
 
-public const MAX_ENSURES_FIELD_BOUNDS: u64 = 4096u64;
+public const MAX_ENSURES_FIELD_BOUNDS: u64 = MAX_ROW_COUNT;
 
 public data EnsuresFieldBound [copy] {
     owner: u64;
@@ -1018,7 +1018,7 @@ public data EnsuresFieldBound [copy] {
 }
 
 public const GUARD_RESULT_BOOL: u32 = 4294967295u32;
-public const MAX_RESULT_EXCLUDED_VARIANTS: u64 = 1024u64;
+public const MAX_RESULT_EXCLUDED_VARIANTS: u64 = MAX_ROW_COUNT;
 
 public data ResultExcludedVariant [copy] {
     owner: u64;

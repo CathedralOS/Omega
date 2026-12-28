@@ -1,0 +1,34 @@
+data Reg [copy] {
+    base: address;
+}
+
+machine require_aligned<Item>(
+    base: address
+)
+    requires embed(base) % embed(align_of::<Item>()) == 0
+{
+}
+
+machine ambiguous_phi<Item>(
+    mapping: Reg,
+    choose: bool8,
+    other: bool8
+) -> u64 {
+    let align: u64 = align_of::<Item>();
+    let flag: bool8 = match choose {
+        true -> align == 0u64 || (mapping.base as u64) % align != 0u64,
+        false -> other
+    };
+    let outcome: u64 = match flag {
+        true -> 1u64,
+        false -> {
+            require_aligned::<Item>(mapping.base);
+            2u64
+        }
+    };
+    outcome
+}
+
+machine main() {
+    _ = ambiguous_phi::<u64>(Reg { base: 0 as address }, true, false);
+}

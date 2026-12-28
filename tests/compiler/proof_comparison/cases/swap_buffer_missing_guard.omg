@@ -1,0 +1,38 @@
+data Run [copy] {
+    count: u64;
+}
+
+data Buf [copy] {
+    run: Run;
+    length: u64;
+}
+
+machine swap_buf(
+    slot: @mutable Buf,
+    replacement: Buf
+) -> Buf
+    ensures slot.run.count == replacement.run.count
+{
+    let old_buf: Buf = $slot;
+    $slot = replacement;
+    old_buf
+}
+
+machine replace_buf_unproved(
+    slot: @mutable Buf,
+    next_buf: Buf,
+    live_count: u64,
+    required_capacity: u64
+) -> bool8
+    ensures slot.run.count >= required_capacity
+{
+    let { run as next_run, length as _ } = next_buf;
+    let replacement: Buf = Buf { run: next_run, length: live_count };
+    _ = swap_buf(slot, replacement);
+    true
+}
+
+machine main() {
+    mutable b: Buf = Buf { run: Run { count: 8u64 }, length: 4u64 };
+    _ = replace_buf_unproved(@mutable b, Buf { run: Run { count: 16u64 }, length: 0u64 }, 4u64, 12u64);
+}

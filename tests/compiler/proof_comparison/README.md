@@ -76,6 +76,13 @@ The 59 controls should exit 0 with 26 acceptances and 33 matching refusals. Chec
 | `different_step_guard.omg` | Postcondition when the callee uses a different success condition |
 | `forwarded_variant_constant.omg` | Accept a forwarded result whose length matches the guarded parameter |
 | `wrong_variant_constant.omg` | Postcondition when the parameter differs from the returned length |
+| `short_circuit_align_or.omg` | Accept alignment proved on the false edge of a short-circuit disjunction |
+| `short_circuit_align_wrong_op.omg` | Precondition when a short-circuit disjunction guards the wrong polarity |
+| `short_circuit_align_ambiguous.omg` | Precondition when a short-circuit boolean join leaves alignment ambiguous |
+| `swap_buffer_lower_bound.omg` | Accept mutable-parameter nested lower bound through `swap_buf` and bool-guarded callers |
+| `swap_buffer_missing_guard.omg` | Postcondition when the entry lower-bound guard on the replacement record is missing |
+| `swap_buffer_clobbered.omg` | Postcondition when a later call clobbers the mutable parameter after `swap_buf` |
+| `bool_guarded_wrong_uncond.omg` | Postcondition when an unconditional callee ensures a different parameter than required |
 
 To check the [allocator regression cases](../../fixtures/contracts/pass/slab_merge), run
 
