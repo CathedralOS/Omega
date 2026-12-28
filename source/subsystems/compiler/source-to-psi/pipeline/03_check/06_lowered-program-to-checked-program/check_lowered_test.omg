@@ -342,7 +342,8 @@ public machine test_admits_valid_div_and_discharges_bounds()
             block_start: 0u32,
             block_count: 1u32,
             local_start: 0u32,
-            local_count: 0u32
+            local_count: 0u32,
+            assembly_verbatim: false
         }
     );
     program.machine_count = 1u32;
@@ -505,7 +506,8 @@ public machine test_full_width_product_as_divisor()
             block_start: 0u32,
             block_count: 1u32,
             local_start: 0u32,
-            local_count: 0u32
+            local_count: 0u32,
+            assembly_verbatim: false
         }
     );
     program.machine_count = 1u32;
@@ -1053,7 +1055,8 @@ public machine test_admits_diamond_join_known_bits_disjoint_borrows_and_bounds()
             block_start: 0u32,
             block_count: 4u32,
             local_start: 0u32,
-            local_count: 2u32
+            local_count: 2u32,
+            assembly_verbatim: false
         }
     );
     program_diamond.machine_count = 1u32;
@@ -1207,7 +1210,8 @@ public machine test_admits_diamond_join_known_bits_disjoint_borrows_and_bounds()
             block_start: 0u32,
             block_count: 1u32,
             local_start: 0u32,
-            local_count: 2u32
+            local_count: 2u32,
+            assembly_verbatim: false
         }
     );
     known_bits_program.machine_count = 1u32;
@@ -1316,7 +1320,8 @@ public machine test_admits_diamond_join_known_bits_disjoint_borrows_and_bounds()
             block_start: 0u32,
             block_count: 1u32,
             local_start: 0u32,
-            local_count: 1u32
+            local_count: 1u32,
+            assembly_verbatim: false
         }
     );
     program_loans.machine_count = 1u32;
@@ -1586,7 +1591,8 @@ public machine test_refuses_out_of_bounds_array_index()
             block_start: 0u32,
             block_count: 1u32,
             local_start: 0u32,
-            local_count: 1u32
+            local_count: 1u32,
+            assembly_verbatim: false
         }
     );
     program_index.machine_count = 1u32;
@@ -1669,7 +1675,8 @@ public machine test_refuses_overlapping_exclusive_field_borrows()
             block_start: 0u32,
             block_count: 1u32,
             local_start: 0u32,
-            local_count: 1u32
+            local_count: 1u32,
+            assembly_verbatim: false
         }
     );
     program_conflict.machine_count = 1u32;
@@ -1739,7 +1746,8 @@ public machine test_refuses_immutable_field_write()
             block_start: 0u32,
             block_count: 1u32,
             local_start: 0u32,
-            local_count: 1u32
+            local_count: 1u32,
+            assembly_verbatim: false
         }
     );
     immutable_field_program.machine_count = 1u32;
@@ -1842,7 +1850,8 @@ public machine test_refuses_nondominating_value_at_join()
             block_start: 0u32,
             block_count: 4u32,
             local_start: 0u32,
-            local_count: 1u32
+            local_count: 1u32,
+            assembly_verbatim: false
         }
     );
     nondominating_value_program.machine_count = 1u32;
@@ -3047,7 +3056,8 @@ public machine test_fail_closed_opcodes_terminators_cross_machine_locals_and_cal
             block_start: 0u32,
             block_count: 1u32,
             local_start: 0u32,
-            local_count: 1u32
+            local_count: 1u32,
+            assembly_verbatim: false
         }
     );
     _ = |lowered_program|::set_machines_at(
@@ -3063,7 +3073,8 @@ public machine test_fail_closed_opcodes_terminators_cross_machine_locals_and_cal
             block_start: 1u32,
             block_count: 1u32,
             local_start: 1u32,
-            local_count: 1u32
+            local_count: 1u32,
+            assembly_verbatim: false
         }
     );
     program_cross.machine_count = 2u32;
@@ -3340,7 +3351,8 @@ public machine test_signed_exact_arithmetic_boundaries()
             block_start: 0u32,
             block_count: 1u32,
             local_start: 0u32,
-            local_count: 0u32
+            local_count: 0u32,
+            assembly_verbatim: false
         }
     );
     program.machine_count = 1u32;
@@ -9794,7 +9806,8 @@ public machine test_build_prelude_checked_program_admits_valid_and_refuses_misma
             block_start: 1u32,
             block_count: 1u32,
             local_start: stub_local_start,
-            local_count: 2u32
+            local_count: 2u32,
+            assembly_verbatim: false
         }
     );
     require_ok(builder_parameter != 0u32 && call_result == 11u32 && application_argument_start == 0u32);

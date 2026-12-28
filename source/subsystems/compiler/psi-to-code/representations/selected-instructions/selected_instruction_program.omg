@@ -15,6 +15,7 @@ public const SEL_REG_CLASS_FLAGS: u8 = |machine_forms|::REG_CLASS_FLAGS;
 public const SEL_REG_CLASS_VEC128: u8 = |machine_forms|::REG_CLASS_VEC128;
 public const SEL_OP_NOP: u8 = |machine_forms|::OP_NOP;
 public const SEL_OP_CPU_PAUSE: u8 = |machine_forms|::OP_CPU_PAUSE;
+public const SEL_OP_CPU_NOP: u8 = |machine_forms|::OP_CPU_NOP;
 public const SEL_OP_MOV_IMM64: u8 = |machine_forms|::OP_MOV_IMM64;
 public const SEL_OP_COPY_I64: u8 = |machine_forms|::OP_COPY_I64;
 public const SEL_OP_ADD_RR: u8 = |machine_forms|::OP_ADD_RR;
@@ -172,6 +173,7 @@ public data ParameterCarrier = |arithmetic|::ClosedIntegerDesc;
 
 public data SelectedFunctionEntry [copy] {
     indirect_result: bool8;
+    assembly_verbatim: bool8;
     machine_id: u64;
     entry_block_id: u64;
     parameter_count: u64;

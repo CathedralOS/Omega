@@ -2,7 +2,7 @@
 // the expanded storage. All returned offsets are relative to that arena.
 use packed.omg;
 
-public const MARKER: u16 = 330u16;
+public const MARKER: u16 = 331u16;
 public const VOCABULARY: u16 = 143u16;
 public const HEADER: u64 = 12u64;
 

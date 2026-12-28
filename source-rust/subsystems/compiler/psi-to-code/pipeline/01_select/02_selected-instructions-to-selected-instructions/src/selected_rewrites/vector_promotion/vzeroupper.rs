@@ -184,7 +184,9 @@ impl VZeroUpperPlan {
                     || summary.machine == execution.roots().entry
                     || !has_internal_caller[func_index];
                 let is_asm_entry = contracts.function_abi(summary.machine).is_some_and(|abi| {
-                    abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
+                    abi.assembly_verbatim
+                        || abi.assembly_hardware_entry.is_some()
+                        || abi.assembly_return.is_some()
                 });
                 if is_root || is_asm_entry || summary.external_win64 {
                     returns_to_foreign[func_index] = true;
@@ -527,7 +529,9 @@ pub(super) fn insert_module_late_vzeroupper(
                 || func.machine == execution.roots().entry
                 || !has_internal_caller[func_index];
             let is_asm_entry = contracts.function_abi(func.machine).is_some_and(|abi| {
-                abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
+                abi.assembly_verbatim
+                    || abi.assembly_hardware_entry.is_some()
+                    || abi.assembly_return.is_some()
             });
             let win64_entry = facts[func_index].external_win64;
             if is_root || is_asm_entry || win64_entry {

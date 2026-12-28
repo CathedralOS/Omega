@@ -40,6 +40,7 @@ pub struct Machine {
     pub suspend_modality: language_core::OperationalModality,
     pub block_modality: language_core::OperationalModality,
     pub admitted_same_stack_bytes: u64,
+    pub assembly_verbatim: bool,
     /// The header wrote `crashes none`, which publishes no row in
     /// `contracts`. `wiki/spec/language/effects.md`: an explicit
     /// empty value "promises the empty value and rejects any body or
@@ -61,6 +62,7 @@ pub struct Machine {
 )]
 pub struct State {
     pub assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
+    pub assembly_verbatim: bool,
     pub name: Identifier,
     pub parameters: HandleSpan<StateParameterHandle>,
     pub return_type: crate::types::TypeReferenceHandle,
@@ -115,6 +117,7 @@ pub struct TraitRefinementClause {
 )]
 pub struct MachineBody {
     pub assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
+    pub assembly_verbatim: bool,
     pub statements: HandleSpan<crate::statement::StatementHandle>,
     pub nested_machines: HandleSpan<Item>,
 }

@@ -53,6 +53,7 @@ impl AsmRegisterCarrier {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum AsmRegisterOperation {
     CpuPause,
+    CpuNop,
     PrefetchRead {
         streaming: bool,
     },
@@ -102,6 +103,7 @@ impl AsmRegisterOperation {
             Self::GlobalDescriptorTable(AsmGlobalDescriptorTableOperation::Load) => 0x601,
             Self::CpuPause => 0x506,
             Self::PrefetchRead { streaming } => 0x507 + streaming as u16,
+            Self::CpuNop => 0x509,
             Self::ProcessorHalt => 0x400,
             Self::InterruptControl(AsmInterruptControlKind::Disable) => 0x401,
             Self::InterruptControl(AsmInterruptControlKind::Enable) => 0x402,
@@ -183,6 +185,7 @@ impl AsmRegisterOperation {
                     streaming: tag == 0x508,
                 });
             }
+            0x509 => return Some(Self::CpuNop),
             0x400 => return Some(Self::ProcessorHalt),
             0x401 => return Some(Self::InterruptControl(AsmInterruptControlKind::Disable)),
             0x402 => return Some(Self::InterruptControl(AsmInterruptControlKind::Enable)),
@@ -228,6 +231,7 @@ impl AsmRegisterOperation {
             "asm#rdmsr" => return Some(Self::ModelSpecificRead),
             "asm#wrmsr" => return Some(Self::ModelSpecificWrite),
             "asm#rdtsc" => return Some(Self::TimeStampCounterRead),
+            "asm#nop" => return Some(Self::CpuNop),
             _ => {}
         }
         if let Some(kind) = AsmInterruptControlKind::from_intrinsic_name(name) {
@@ -248,6 +252,7 @@ impl AsmRegisterOperation {
                 | Self::CpuFeatureProbe(_)
                 | Self::TimeStampCounterRead
                 | Self::CpuPause
+                | Self::CpuNop
                 | Self::PrefetchRead { .. }
                 | Self::MemoryFence(_)
                 | Self::FxState(_)
@@ -279,6 +284,7 @@ impl AsmRegisterOperation {
             | Self::TimeStampCounterRead
             | Self::ProcessorHalt
             | Self::CpuPause
+            | Self::CpuNop
             | Self::SwapGsBase
             | Self::SoftwareInterrupt(_)
             | Self::InterruptControl(_)
@@ -310,6 +316,7 @@ impl AsmRegisterOperation {
             }
             Self::PortRead32 => Some(AsmRegisterCarrier::U32),
             Self::CpuPause
+            | Self::CpuNop
             | Self::PrefetchRead { .. }
             | Self::ProcessorHalt
             | Self::SwapGsBase
@@ -337,7 +344,9 @@ impl AsmRegisterOperation {
             Self::CpuFeatureProbe(crate::cpu_features::CpuFeature::Aarch64(_)) => {
                 AsmTargetApplicability::Aarch64
             }
-            Self::CpuPause | Self::PrefetchRead { .. } => AsmTargetApplicability::Any,
+            Self::CpuPause | Self::CpuNop | Self::PrefetchRead { .. } => {
+                AsmTargetApplicability::Any
+            }
             Self::ProcessorHalt
             | Self::SwapGsBase
             | Self::InterruptControl(_)
@@ -378,6 +387,7 @@ impl AsmRegisterOperation {
             | Self::TimeStampCounterRead
             | Self::ProcessorHalt
             | Self::CpuPause
+            | Self::CpuNop
             | Self::SwapGsBase
             | Self::SoftwareInterrupt(_)
             | Self::InterruptControl(_)

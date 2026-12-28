@@ -467,6 +467,7 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
 
     let mut machine = TerminalMachine {
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: m_id,
         attachment: None,
         ranked_scc: None,
@@ -860,6 +861,7 @@ fn fixed_array_symmetry_collapsing_preserves_explicit_and_symmetric_candidates()
 
     let machine = TerminalMachine {
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: m_id,
         attachment: None,
         ranked_scc: None,

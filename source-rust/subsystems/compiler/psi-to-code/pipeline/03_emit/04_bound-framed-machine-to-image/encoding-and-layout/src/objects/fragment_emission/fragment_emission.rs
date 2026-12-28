@@ -286,7 +286,19 @@ pub(super) fn emit_functions(
         } else {
             None
         };
-        let mut resolved_controls = if run_pgo_layout {
+        // Checked-assembly functions (`assembly_verbatim`, `assembly_return`, or
+        // `assembly_hardware_entry`) carry exact hand-verified machine sequences
+        // that PGO layout and post-alloc rewrites must not alter.
+        let is_checked_assembly = program
+            .context
+            .contracts
+            .function_abi(function.machine)
+            .is_some_and(|abi| {
+                abi.assembly_verbatim
+                    || abi.assembly_return.is_some()
+                    || abi.assembly_hardware_entry.is_some()
+            });
+        let mut resolved_controls = if run_pgo_layout && !is_checked_assembly {
             pgo_scratch.reorder_function_fragment(
                 &mut fragment,
                 &mut frame.epilogues,
@@ -313,15 +325,6 @@ pub(super) fn emit_functions(
                 .ok()
                 .map(|position| frame_by_machine[position].1)
         };
-        // Checked-assembly functions (`assembly_return` or `assembly_hardware_entry`)
-        // carry exact hand-verified machine sequences that post-alloc rewrites must not alter.
-        let is_checked_assembly = program
-            .context
-            .contracts
-            .function_abi(function.machine)
-            .is_some_and(|abi| {
-                abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
-            });
         let mut peephole_rewritten: Vec<bool> = Vec::new();
         if run_post_alloc_peephole && !is_checked_assembly {
             let max_insn_slot = fragment

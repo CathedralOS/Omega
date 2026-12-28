@@ -237,6 +237,7 @@ fn build_recursive_factorial_module() -> TerminalModule {
             ..MachineContract::empty(ContractId::new(1).unwrap())
         },
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
     };
 
     let decl_id = ProofDeclarationId(0);

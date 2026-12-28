@@ -697,6 +697,7 @@ mod tests {
                 ..MachineContract::empty(ContractId::new(1).unwrap())
             },
             assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             attachment: None,
             ranked_scc: None,
             call_formations: vec![].into(),

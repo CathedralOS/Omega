@@ -1533,6 +1533,7 @@ mod boundary_reach_tests {
         let machine = |id, terminator| TerminalMachine {
             call_formations: Default::default(),
             assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id,
             attachment: None,
             ranked_scc: None,
@@ -1864,6 +1865,7 @@ mod boundary_reach_tests {
         let plain = |id| TerminalMachine {
             call_formations: Default::default(),
             assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id,
             attachment: None,
             ranked_scc: None,
@@ -2054,6 +2056,7 @@ mod boundary_reach_tests {
             TerminalMachine {
                 call_formations: Default::default(),
                 assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+                assembly_verbatim: false,
                 id,
                 attachment: None,
                 ranked_scc: None,

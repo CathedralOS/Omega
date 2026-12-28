@@ -368,6 +368,7 @@ pub(super) fn lower_open_callback_template_forms(
             for (_, _, req_sig) in &requirement_sigs {
                 check_bodies.push(Body {
                     assembly_target_requirement: Default::default(),
+                    assembly_verbatim: false,
                     slots: req_sig.parameters.clone(),
                     statements: std::sync::Arc::from([]),
                     has_selected_call: false,

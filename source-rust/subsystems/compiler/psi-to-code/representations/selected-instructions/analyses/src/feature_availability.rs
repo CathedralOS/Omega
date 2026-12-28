@@ -1082,7 +1082,9 @@ impl DispatchGraph {
                     || program_contracts
                         .function_abi(function.machine)
                         .is_some_and(|abi| {
-                            abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
+                            abi.assembly_verbatim
+                                || abi.assembly_hardware_entry.is_some()
+                                || abi.assembly_return.is_some()
                         });
                 externally_entered[function_index] = is_external;
             }

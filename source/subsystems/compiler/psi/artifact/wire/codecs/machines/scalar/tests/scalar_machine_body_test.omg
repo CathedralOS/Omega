@@ -84,6 +84,28 @@ public machine tick_bytes(
     ).ok);
 }
 
+public machine insert_verbatim_flag(
+    raw: @[u8],
+    body_start: u64,
+    verbatim_byte: u8,
+    output: @mutable [u8]
+) -> u64 {
+    let split: u64 = body_start +| 9u64;
+    let outcome: u64 = match split <= raw.length && raw.length < output.length {
+        false -> 0u64,
+        true -> {
+            let prefix_ok: bool8 = |bytes|::write_bytes(output, 0u64, @raw[0u64..split]).ok;
+            output[split] = verbatim_byte;
+            let suffix_ok: bool8 = |bytes|::write_bytes(output, split + 1u64, @raw[split..raw.length]).ok;
+            match prefix_ok && suffix_ok {
+                true -> raw.length + 1u64,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
 machine read_tick(
     encoded: @[u8],
     id: u64,
@@ -101,8 +123,10 @@ machine read_tick(
     mutable sites: [|body|::CallSite; 1];
     mutable arguments: [u64; 1];
     |body|::reset_blocks(table);
-    |body|::read(
-        encoded,
+    mutable upgraded: [u8; 1024];
+    let upgraded_len: u64 = insert_verbatim_flag(encoded, 63u64, 0u8, @mutable upgraded[..]);
+    mutable result: |body|::ScalarBodyResult = |body|::read(
+        @upgraded[0u64..upgraded_len],
         63,
         id,
         0,
@@ -120,7 +144,14 @@ machine read_tick(
         @mutable table_records_rows[..],
         @mutable table_rt_rows[..],
         @mutable table_rr_rows[..]
-    )
+    );
+    match result.ok {
+        true -> {
+            result.next_offset = result.next_offset -| 1u64;
+        },
+        false -> {}
+    };
+    result
 }
 
 public machine decode(
@@ -250,8 +281,10 @@ public machine test_rust_machine_selection_and_runtime_calls()
         mutable table_rt_rows: [|body|::RuntimeIndex; 128];
         mutable table_rr_rows: [|inputs|::RecordResult; 128];
         |body|::reset_blocks(@mutable table);
+        mutable upgraded: [u8; 1024];
+        let upgraded_len: u64 = insert_verbatim_flag(data, 63u64, 0u8, @mutable upgraded[..]);
         let row: |body|::ScalarBodyResult = |body|::read_for_target(
-            data,
+            @upgraded[0u64..upgraded_len],
             63,
             1,
             0,
@@ -272,8 +305,8 @@ public machine test_rust_machine_selection_and_runtime_calls()
             @mutable heads[..],
             true
         );
-        row.ok && row.next_offset == data.length && row.site_count == 0 && row.operation_count == 2 && ops[0].kind == |body|::SELECT_MACHINE && ops[1].kind == |body|::CALL_MACHINE
-            && ops[1].left == 3 && arguments[0] == 1
+        row.ok && row.next_offset == upgraded_len && row.site_count == 0 && row.operation_count == 2 && ops[0].kind == |body|::SELECT_MACHINE
+            && ops[1].kind == |body|::CALL_MACHINE && ops[1].left == 3 && arguments[0] == 1
     }
 
     machine expect(
@@ -674,8 +707,10 @@ public machine test_invoke_no_normal_keeps_its_edge_and_checks_the_callee()
         mutable arguments: [u64; 0];
         mutable heads: [u64; 0];
         |body|::reset_blocks(table);
-        |body|::read_for_target(
-            raw,
+        mutable upgraded: [u8; 1024];
+        let upgraded_len: u64 = insert_verbatim_flag(raw, 59u64, 0u8, @mutable upgraded[..]);
+        mutable result: |body|::ScalarBodyResult = |body|::read_for_target(
+            @upgraded[0u64..upgraded_len],
             59,
             1,
             0,
@@ -695,7 +730,14 @@ public machine test_invoke_no_normal_keeps_its_edge_and_checks_the_callee()
             table_rr_rows,
             @mutable heads[..],
             native
-        )
+        );
+        match result.ok {
+            true -> {
+                result.next_offset = result.next_offset -| 1u64;
+            },
+            false -> {}
+        };
+        result
     }
 }
 
@@ -847,8 +889,10 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
         mutable sites: [|body|::CallSite; 0];
         mutable arguments: [u64; 0];
         |body|::reset_blocks(table);
-        |body|::read(
-            raw,
+        mutable upgraded: [u8; 1024];
+        let upgraded_len: u64 = insert_verbatim_flag(raw, 59u64, 0u8, @mutable upgraded[..]);
+        mutable result: |body|::ScalarBodyResult = |body|::read(
+            @upgraded[0u64..upgraded_len],
             59,
             1,
             0,
@@ -866,7 +910,14 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
             @mutable table_records_rows[..],
             @mutable table_rt_rows[..],
             @mutable table_rr_rows[..]
-        )
+        );
+        match result.ok {
+            true -> {
+                result.next_offset = result.next_offset -| 1u64;
+            },
+            false -> {}
+        };
+        result
     }
 }
 
@@ -1069,8 +1120,10 @@ public machine test_integer_operations_keep_their_safety_obligations()
         mutable table_rt_rows: [|body|::RuntimeIndex; 128];
         mutable table_rr_rows: [|inputs|::RecordResult; 128];
         |body|::reset_blocks(@mutable table);
-        |body|::read(
-            raw,
+        mutable upgraded: [u8; 1024];
+        let upgraded_len: u64 = insert_verbatim_flag(raw, 59u64, 0u8, @mutable upgraded[..]);
+        mutable result: |body|::ScalarBodyResult = |body|::read(
+            @upgraded[0u64..upgraded_len],
             59,
             1,
             0,
@@ -1088,7 +1141,14 @@ public machine test_integer_operations_keep_their_safety_obligations()
             @mutable table_records_rows[..],
             @mutable table_rt_rows[..],
             @mutable table_rr_rows[..]
-        )
+        );
+        match result.ok {
+            true -> {
+                result.next_offset = result.next_offset -| 1u64;
+            },
+            false -> {}
+        };
+        result
     }
 
     machine check_operations(
@@ -1420,4 +1480,76 @@ public machine test_checked_rust_machine()
     // Valid embedded declaration with a different commitment.
     encoded[296] = 104;
     require_true(!decode(@encoded[..]).ok);
+}
+
+public machine test_assembly_target_and_verbatim_header_round_trip()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable legacy: [u8; 466];
+    tick_bytes(@mutable legacy[..]);
+    mutable format331: [u8; 467];
+    let length: u64 = insert_verbatim_flag(@legacy[..], 63u64, 1u8, @mutable format331[..]);
+    require_true(length == 467u64);
+    format331[71u64] = 1u8; // assembly_target = X86_64
+    mutable table: |body|::ScalarBlocks;
+    mutable table_rows: [|body|::ScalarBlock; 128];
+    mutable table_params: [|body|::ScalarValue; 32];
+    mutable table_literals: [u8; 64];
+    mutable table_records_rows: [|inputs|::Input; 32];
+    mutable table_rt_rows: [|body|::RuntimeIndex; 32];
+    mutable table_rr_rows: [|inputs|::RecordResult; 32];
+    mutable types: [u32; 1];
+    mutable parameters: [|body|::ScalarValue; 1];
+    mutable operations: [|body|::ScalarOperation; 2];
+    mutable sites: [|body|::CallSite; 1];
+    mutable arguments: [u64; 1];
+
+    |body|::reset_blocks(@mutable table);
+    let verbatim_row: |body|::ScalarBodyResult = |body|::read(
+        @format331[..],
+        63u64,
+        1u64,
+        0u64,
+        63u64,
+        @mutable types[..],
+        @mutable parameters[..],
+        @mutable operations[..],
+        @sites[0..0],
+        @mutable arguments[..],
+        0u64,
+        @mutable table,
+        @mutable table_rows[..],
+        @mutable table_params[..],
+        @mutable table_literals[..],
+        @mutable table_records_rows[..],
+        @mutable table_rt_rows[..],
+        @mutable table_rr_rows[..]
+    );
+    require_true(verbatim_row.ok && verbatim_row.assembly_target == 1u8 && verbatim_row.assembly_verbatim && verbatim_row.next_offset == 467u64);
+
+    // Invalid assembly_verbatim byte (2) must fail closed.
+    format331[72u64] = 2u8;
+    |body|::reset_blocks(@mutable table);
+    let invalid_verbatim: |body|::ScalarBodyResult = |body|::read(
+        @format331[..],
+        63u64,
+        1u64,
+        0u64,
+        63u64,
+        @mutable types[..],
+        @mutable parameters[..],
+        @mutable operations[..],
+        @sites[0..0],
+        @mutable arguments[..],
+        0u64,
+        @mutable table,
+        @mutable table_rows[..],
+        @mutable table_params[..],
+        @mutable table_literals[..],
+        @mutable table_records_rows[..],
+        @mutable table_rt_rows[..],
+        @mutable table_rr_rows[..]
+    );
+    require_true(!invalid_verbatim.ok);
 }

@@ -85,7 +85,7 @@ machine encode_x86_64_instruction(
             let pause: [u8; 2] = [0xf3u8, 0x90u8];
             |text|::finish_instruction(|text|::append_text_slice(@pause[..], 2, cursor.text_len, text_store), cursor, site)
         },
-        operation == |machine_forms|::OP_NOP -> {
+        operation == |machine_forms|::OP_NOP || operation == |machine_forms|::OP_CPU_NOP -> {
             let next_length: u64 = match cursor.text_len < text_store.length && cursor.text_len < |text|::REL32_SPAN {
                 true -> {
                     text_store[cursor.text_len] = 144u8; // 0x90 nop

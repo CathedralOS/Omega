@@ -681,6 +681,7 @@ mod tests {
         TerminalMachine {
             call_formations: Default::default(),
             assembly_target_requirement: Default::default(),
+            assembly_verbatim: false,
             id: id::<MachineId>(machine_id),
             attachment: None,
             ranked_scc: None,

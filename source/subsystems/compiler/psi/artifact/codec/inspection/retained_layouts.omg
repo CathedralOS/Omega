@@ -26,6 +26,8 @@ public data Body [copy] {
     record_result: |inputs|::RecordResult;
     layout: Span;
     ok: bool8;
+    assembly_target: u8;
+    assembly_verbatim: bool8;
     tail_count: u64;
     crash_exit_count: u64;
     call_obligation_count: u64;
@@ -101,6 +103,8 @@ public machine compact_body(
         record_result: body.record_result,
         layout: layout,
         ok: body.ok,
+        assembly_target: body.assembly_target,
+        assembly_verbatim: body.assembly_verbatim,
         tail_count: body.tail_count,
         crash_exit_count: body.crash_exit_count,
         call_obligation_count: body.call_obligation_count,
@@ -169,6 +173,8 @@ public machine expand_body_meta_into(
     output.origins = body.origins;
     output.record_result = body.record_result;
     output.ok = body.ok;
+    output.assembly_target = body.assembly_target;
+    output.assembly_verbatim = body.assembly_verbatim;
     output.tail_count = body.tail_count;
     output.crash_exit_count = body.crash_exit_count;
     output.call_obligation_count = body.call_obligation_count;
@@ -246,6 +252,8 @@ public machine expand_body(
         record_result: body.record_result,
         layout: layout,
         ok: body.ok,
+        assembly_target: body.assembly_target,
+        assembly_verbatim: body.assembly_verbatim,
         tail_count: body.tail_count,
         crash_exit_count: body.crash_exit_count,
         call_obligation_count: body.call_obligation_count,

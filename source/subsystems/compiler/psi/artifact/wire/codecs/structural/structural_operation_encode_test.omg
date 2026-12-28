@@ -139,9 +139,10 @@ machine write_machine_and_entry_block_header(
 )
     crashes? Trap
 {
-    // TerminalMachine fields 1..11
+    // TerminalMachine fields 1..12
     require_ok(|wire|::write_id(writer, buffer, machine_id));
     require_ok(|wire|::write_u8(writer, buffer, |catalog|::ASSEMBLY_TARGET_ANY));
+    require_ok(|wire|::write_bool(writer, buffer, false)); // assembly_verbatim
     require_ok(|wire|::write_optional_id(writer, buffer, false, 0u64)); // attachment
     require_ok(|wire|::write_u8(writer, buffer, 0u8)); // RankedScc::None
     require_ok(|wire|::write_u32(writer, buffer, 0u32)); // structural_places

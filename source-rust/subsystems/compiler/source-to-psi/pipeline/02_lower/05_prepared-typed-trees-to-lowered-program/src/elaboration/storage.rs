@@ -2041,6 +2041,7 @@ mod cleanup_tests {
         let mut machine = TerminalMachine {
             call_formations: Default::default(),
             assembly_target_requirement: Default::default(),
+            assembly_verbatim: false,
             id: MachineId::new(1).unwrap(),
             attachment: None,
             ranked_scc: None,

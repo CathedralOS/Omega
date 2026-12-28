@@ -8,6 +8,7 @@ use semantic_vocabulary::{MachineId, PlaceId, ValueId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegisterAccessEvent<Operand = ValueId> {
     CpuPause,
+    CpuNop,
     PrefetchRead {
         source: PlaceId,
         streaming: bool,
@@ -72,6 +73,7 @@ impl<Operand> RegisterAccessEvent<Operand> {
         match self {
             Self::ProcessorHalt => AsmRegisterOperation::ProcessorHalt,
             Self::CpuPause => AsmRegisterOperation::CpuPause,
+            Self::CpuNop => AsmRegisterOperation::CpuNop,
             Self::PrefetchRead { streaming, .. } => AsmRegisterOperation::PrefetchRead {
                 streaming: *streaming,
             },
@@ -104,6 +106,7 @@ impl<Operand> RegisterAccessEvent<Operand> {
             | Self::TimeStampCounterRead
             | Self::ProcessorHalt
             | Self::CpuPause
+            | Self::CpuNop
             | Self::PrefetchRead { .. }
             | Self::SwapGsBase
             | Self::SoftwareInterrupt { .. }
@@ -131,6 +134,7 @@ impl<Operand> RegisterAccessEvent<Operand> {
         Ok(match self {
             Self::ProcessorHalt => RegisterAccessEvent::ProcessorHalt,
             Self::CpuPause => RegisterAccessEvent::CpuPause,
+            Self::CpuNop => RegisterAccessEvent::CpuNop,
             Self::PrefetchRead { source, streaming } => RegisterAccessEvent::PrefetchRead {
                 source: *source,
                 streaming: *streaming,
@@ -188,6 +192,7 @@ impl<Operand: Copy> RegisterAccessEvent<Operand> {
     pub fn map_operands(&mut self, mut map: impl FnMut(Operand) -> Operand) {
         match self {
             Self::CpuPause
+            | Self::CpuNop
             | Self::PrefetchRead { .. }
             | Self::ProcessorHalt
             | Self::SwapGsBase

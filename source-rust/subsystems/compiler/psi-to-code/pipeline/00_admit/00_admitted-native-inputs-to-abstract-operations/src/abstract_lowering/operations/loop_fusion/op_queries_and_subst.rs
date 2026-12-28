@@ -575,6 +575,7 @@ pub(super) fn visit_used_scalar_values(
                 visit(*value);
             }
             RegisterAccessEvent::CpuPause
+            | RegisterAccessEvent::CpuNop
             | RegisterAccessEvent::PrefetchRead { .. }
             | RegisterAccessEvent::ProcessorHalt
             | RegisterAccessEvent::SwapGsBase
@@ -1233,6 +1234,7 @@ pub(super) fn substitute_op(
                 sub_val(value, val_map);
             }
             RegisterAccessEvent::CpuPause
+            | RegisterAccessEvent::CpuNop
             | RegisterAccessEvent::ProcessorHalt
             | RegisterAccessEvent::SwapGsBase
             | RegisterAccessEvent::SoftwareInterrupt { .. }

@@ -21,6 +21,7 @@ public const REG_TSC_READ: u8 = 16u8;
 public const REG_CPU_PAUSE: u8 = 17u8;
 public const REG_PREFETCH_READ: u8 = 18u8;
 public const REG_CPU_FEATURE_PROBE: u8 = 19u8;
+public const REG_CPU_NOP: u8 = 20u8;
 
 public data RegisterAccessEvent [copy] {
     kind: u8;
@@ -66,6 +67,7 @@ public machine register_kind_is_valid(
         kind == REG_CPU_PAUSE -> true,
         kind == REG_PREFETCH_READ -> true,
         kind == REG_CPU_FEATURE_PROBE -> true,
+        kind == REG_CPU_NOP -> true,
         _ -> false
     }
 }
@@ -86,6 +88,7 @@ public machine register_input_count(
         kind == REG_CPU_PAUSE -> 0u64,
         kind == REG_PREFETCH_READ -> 0u64,
         kind == REG_CPU_FEATURE_PROBE -> 0u64,
+        kind == REG_CPU_NOP -> 0u64,
         kind == REG_SYSTEM_WRITE -> 1u64,
         kind == REG_PORT_READ -> 1u64,
         kind == REG_PORT_READ16 -> 1u64,

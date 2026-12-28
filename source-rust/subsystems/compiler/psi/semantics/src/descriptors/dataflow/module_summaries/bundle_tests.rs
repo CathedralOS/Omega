@@ -34,6 +34,7 @@ fn machine(identity: u64, operations: Vec<Operation>) -> TerminalMachine {
     block.operations = operations.into();
     TerminalMachine {
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: id(identity),
         attachment: None,
         ranked_scc: None,
@@ -292,6 +293,7 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
 
         let callee = TerminalMachine {
             assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id: m_callee,
             attachment: None,
             ranked_scc: None,
@@ -369,6 +371,7 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
         .into();
         let caller = TerminalMachine {
             assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id: m_caller,
             attachment: None,
             ranked_scc: None,

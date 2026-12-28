@@ -690,6 +690,7 @@ fn catalog_declares_alias_safe_subtraction_and_control_barriers() {
             | Semantic::SoftwareInterrupt
             | Semantic::InterruptControl
             | Semantic::CpuPause
+            | Semantic::CpuNop
             | Semantic::PrefetchRead
             | Semantic::MemoryFence
             | Semantic::AtomicFence

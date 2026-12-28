@@ -1911,6 +1911,18 @@ fn decode_0f(
             None,
             false,
         ),
+        0x07 => finish_insn(
+            *cursor,
+            X86InsnKind::Return,
+            gpr_bit(X86_REG_RCX) | gpr_bit(X86_REG_R11),
+            0,
+            0,
+            0,
+            None,
+            0,
+            None,
+            false,
+        ),
         0x0B => finish_insn(*cursor, X86InsnKind::Trap, 0, 0, 0, 0, None, 0, None, false),
         0x18..=0x1F => {
             let modrm = decode_modrm(

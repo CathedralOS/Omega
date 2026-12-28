@@ -224,11 +224,109 @@ impl ProgramImageInput {
     pub fn emit(self) -> Result<EmittedProgramImage, Vec<Diagnostic>> {
         let image = image_emission::emit_executable_image(self.published.object(), self.image)
             .map_err(|error| vec![error.diagnostic().clone()])?;
+        verify_post_link_verbatim_functions(
+            self.published.object(),
+            &image.output().final_text_bytes,
+        )?;
         Ok(EmittedProgramImage {
             published: self.published,
             image,
         })
     }
+}
+
+fn verify_post_link_verbatim_functions(
+    object: &image_emission::ObjectArtifact,
+    final_text_bytes: &[u8],
+) -> Result<(), Vec<Diagnostic>> {
+    if !object
+        .functions()
+        .iter()
+        .any(|function| function.assembly_verbatim)
+    {
+        return Ok(());
+    }
+    let pre_link_text = object.text_bytes();
+    let mut text_relocations: Vec<(usize, usize)> = object
+        .relocations()
+        .records()
+        .filter(|(_, relocation)| relocation.section == native_object::SectionKind::Text)
+        .filter_map(|(_, relocation)| {
+            let end = relocation.offset.checked_add(relocation.byte_width)?;
+            Some((relocation.offset, end))
+        })
+        .collect();
+    if text_relocations.len() > 1 && !text_relocations.is_sorted() {
+        text_relocations.sort_unstable();
+    }
+    for function in object.functions() {
+        if !function.assembly_verbatim {
+            continue;
+        }
+        let start = function.text_offset;
+        let Some(end) = start.checked_add(function.byte_count) else {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "post-link verbatim verification overflowed bounds for machine {:?}",
+                    function.machine
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
+            ]);
+        };
+        if end > pre_link_text.len() || end > final_text_bytes.len() {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "post-link verbatim verification: machine {:?} span [{start}..{end}) exceeds .text length (pre-link {}, post-link {})",
+                    function.machine,
+                    pre_link_text.len(),
+                    final_text_bytes.len()
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
+            ]);
+        }
+        let mut cursor = start;
+        for &(rel_start, rel_end) in &text_relocations {
+            if rel_end <= cursor {
+                continue;
+            }
+            if rel_start >= end {
+                break;
+            }
+            let check_end = rel_start.min(end);
+            if pre_link_text[cursor..check_end] != final_text_bytes[cursor..check_end] {
+                let offset = cursor
+                    + pre_link_text[cursor..check_end]
+                        .iter()
+                        .zip(&final_text_bytes[cursor..check_end])
+                        .position(|(before, after)| before != after)
+                        .unwrap_or(0);
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "post-link verbatim verification failed for machine {:?}: non-relocated byte at .text offset {offset:#x} drifted from {:#04x} to {:#04x}",
+                        function.machine, pre_link_text[offset], final_text_bytes[offset]
+                    ))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
+                ]);
+            }
+            cursor = rel_end.min(end);
+        }
+        if cursor < end && pre_link_text[cursor..end] != final_text_bytes[cursor..end] {
+            let offset = cursor
+                + pre_link_text[cursor..end]
+                    .iter()
+                    .zip(&final_text_bytes[cursor..end])
+                    .position(|(before, after)| before != after)
+                    .unwrap_or(0);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "post-link verbatim verification failed for machine {:?}: non-relocated byte at .text offset {offset:#x} drifted from {:#04x} to {:#04x}",
+                    function.machine, pre_link_text[offset], final_text_bytes[offset]
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
+            ]);
+        }
+    }
+    Ok(())
 }
 
 /// Publication retains the original artifact for independent receiver checks.
@@ -426,6 +524,7 @@ impl NativeImageArchive {
             .map_err(|error| vec![error.diagnostic().clone()])?;
         let emitted = image_emission::emit_executable_image(&parts.object, request)
             .map_err(|error| vec![error.diagnostic().clone()])?;
+        verify_post_link_verbatim_functions(&parts.object, &emitted.output().final_text_bytes)?;
         let artifact = RequestedNativeArtifact::publish(parts, emitted)?;
         match &artifact {
             RequestedNativeArtifact::Direct(direct) => {

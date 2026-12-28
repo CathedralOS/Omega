@@ -110,7 +110,8 @@ pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 // and `forwarded_boundary_calls` on `ClosedReachApplication` for explicit
 // boundary static-callback delegation.
 // Marker 330 separates flat machine, block and operation tables.
-pub(crate) const FORMAT_MARKER: u16 = 330;
+// Marker 331 adds `assembly_verbatim: Flag` on `TerminalMachine` and register event 0x509 (`CpuNop`).
+pub(crate) const FORMAT_MARKER: u16 = 331;
 
 pub(crate) const FINGERPRINT_DOMAIN: &[u8] = b"psi-terminal-semantic-fingerprint\0";
 

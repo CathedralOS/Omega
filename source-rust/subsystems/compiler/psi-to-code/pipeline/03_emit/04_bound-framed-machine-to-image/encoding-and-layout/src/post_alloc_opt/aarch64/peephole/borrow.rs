@@ -65,6 +65,7 @@ pub(in crate::post_alloc_opt) fn promote(
         || param.shape.alignment < 8
         || !abi.call_plan.policy.is_aapcs64()
         || abi.call_plan.result.is_some()
+        || abi.assembly_verbatim
         || abi.assembly_return.is_some()
         || abi.assembly_hardware_entry.is_some()
         || !abi.assembly_register_versions.is_empty()

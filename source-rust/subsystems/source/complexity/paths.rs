@@ -713,6 +713,7 @@ mod tests {
         let machine = TerminalMachine {
             call_formations: Default::default(),
             assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id: machine_id,
             attachment: None,
             ranked_scc: None,

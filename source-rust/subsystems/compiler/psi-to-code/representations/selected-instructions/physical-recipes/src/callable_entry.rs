@@ -179,6 +179,7 @@ mod tests {
             assembly_return: None,
             assembly_register_versions: std::sync::Arc::from([]),
             assembly_hardware_entry: None,
+            assembly_verbatim: false,
             machine: semantic_vocabulary::MachineId::new(1).unwrap(),
             entry_scalar_codecs: vec![Some(0); internal.parameters.len()].into(),
             call_plan: internal,

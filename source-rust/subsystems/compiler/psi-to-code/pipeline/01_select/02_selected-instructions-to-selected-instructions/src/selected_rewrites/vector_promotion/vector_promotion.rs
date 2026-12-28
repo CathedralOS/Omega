@@ -80,7 +80,11 @@ fn is_checked_assembly_function(
 ) -> bool {
     contracts
         .and_then(|contracts| contracts.function_abi(machine))
-        .is_some_and(|abi| abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some())
+        .is_some_and(|abi| {
+            abi.assembly_verbatim
+                || abi.assembly_return.is_some()
+                || abi.assembly_hardware_entry.is_some()
+        })
 }
 
 // The calling convention and deployment are invariant under body rewrites.

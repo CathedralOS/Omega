@@ -25,6 +25,7 @@ public const CLAUSE_WORD_RETIRED_DECREASES: u32 = 11u32;
 public const CLAUSE_WORD_RETIRED_INCREASES: u32 = 12u32;
 public const CLAUSE_WORD_RETIRED_EFFECTS: u32 = 13u32;
 public const CLAUSE_WORD_RETIRED_BOUNDARY: u32 = 14u32;
+public const CLAUSE_WORD_VERBATIM: u32 = 15u32;
 
 public const REACHES_CHECK_OK: u32 = 0u32;
 public const REACHES_CHECK_DUPLICATE_INSTALLATION_BOUND: u32 = 1u32;
@@ -256,6 +257,14 @@ public machine classify_machine_clause_word(
                     && word_bytes[5u64] == 97u8 && word_bytes[6u64] == 114u8 && word_bytes[7u64] == 121u8;
                 match is_boundary {
                     true -> CLAUSE_WORD_RETIRED_BOUNDARY,
+                    false -> CLAUSE_WORD_OTHER
+                }
+            },
+            118u8 -> {
+                let is_verbatim: bool8 = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 114u8 && word_bytes[3u64] == 98u8 && word_bytes[4u64] == 97u8
+                    && word_bytes[5u64] == 116u8 && word_bytes[6u64] == 105u8 && word_bytes[7u64] == 109u8;
+                match is_verbatim {
+                    true -> CLAUSE_WORD_VERBATIM,
                     false -> CLAUSE_WORD_OTHER
                 }
             },

@@ -44,10 +44,17 @@ pub(super) fn physical_blocks(
         let mut terminal = operations
             .pop()
             .ok_or_else(|| refuse(source.id, "missing local terminator"))?;
-        if operations
-            .iter()
-            .any(|instruction| !matches!(instruction, AbstractOperation::IntegerConstant { .. }))
-        {
+        if operations.iter().any(|instruction| {
+            !matches!(
+                instruction,
+                AbstractOperation::IntegerConstant { .. }
+                    | AbstractOperation::RegisterAccess {
+                        event: terminal_psi::RegisterAccessEvent::CpuNop
+                            | terminal_psi::RegisterAccessEvent::CpuPause,
+                        ..
+                    }
+            )
+        }) {
             return Err(refuse(
                 source.id,
                 "an assembly instruction needs a checked physical placement in this range",

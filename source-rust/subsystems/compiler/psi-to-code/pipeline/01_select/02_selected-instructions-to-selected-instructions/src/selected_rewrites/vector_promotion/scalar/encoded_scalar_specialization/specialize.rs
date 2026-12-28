@@ -166,7 +166,9 @@ pub(crate) fn solve_encoded_scalar_plan(
         }
         for (function_index, &machine) in ordered_machines.iter().enumerate() {
             let is_hw_entry = contract_table.function_abi(machine).is_some_and(|abi| {
-                abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
+                abi.assembly_verbatim
+                    || abi.assembly_hardware_entry.is_some()
+                    || abi.assembly_return.is_some()
             });
             if !has_internal_caller[function_index] || address_taken[function_index] || is_hw_entry
             {
@@ -536,7 +538,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
             let is_hw_entry = contract_table
                 .function_abi(function.machine)
                 .is_some_and(|abi| {
-                    abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
+                    abi.assembly_verbatim
+                        || abi.assembly_hardware_entry.is_some()
+                        || abi.assembly_return.is_some()
                 });
             if !has_internal_caller[function_index] || address_taken[function_index] || is_hw_entry
             {

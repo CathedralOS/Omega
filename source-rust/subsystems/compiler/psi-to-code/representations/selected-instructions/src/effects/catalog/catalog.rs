@@ -603,6 +603,19 @@ impl MachineEffectDeclaration {
         )
     }
 
+    pub fn cpu_nop(constraint: register_model::RegisterConstraintKey, byte_count: u8) -> Self {
+        Self::single(
+            MachineSemanticKind::CpuNop,
+            constraint,
+            MachineMemoryEffect::NoneV1,
+            MachineTrapBehavior::NeverV1,
+            MachineBarrier::ExternalEffect,
+            MachineAlternativeFamily::CpuNop,
+            MachineSizeKnowledge::ExactBytes(byte_count.into()),
+            MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new()),
+        )
+    }
+
     pub fn map_alternatives<E>(
         &mut self,
         mut transform: impl FnMut(&mut MachineAlternative) -> Result<(), E>,

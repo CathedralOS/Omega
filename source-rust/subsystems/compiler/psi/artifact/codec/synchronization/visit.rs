@@ -229,6 +229,7 @@ pub(super) fn emit_machine_rows<'a>(
                             OperationKind::RegisterAccess {
                                 service: None,
                                 event: terminal_psi::RegisterAccessEvent::CpuPause
+                                    | terminal_psi::RegisterAccessEvent::CpuNop
                                     | terminal_psi::RegisterAccessEvent::PrefetchRead { .. },
                             }
                         )
@@ -320,6 +321,16 @@ fn modeled_processor_effect(
     {
         return machine.assembly_target_requirement == kind.target()
             && operation.result == terminal_psi::OperationResult::Unit
+            && operation.static_reach_binding.is_none()
+            && operation.required_contract.is_none()
+            && operation.suspension_crossing.is_none();
+    }
+    if let OperationKind::RegisterAccess {
+        service: None,
+        event: RegisterAccessEvent::CpuNop,
+    } = &operation.kind
+    {
+        return operation.result == terminal_psi::OperationResult::Unit
             && operation.static_reach_binding.is_none()
             && operation.required_contract.is_none()
             && operation.suspension_crossing.is_none();

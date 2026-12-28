@@ -586,6 +586,7 @@ mod tests {
         let machine = |id, traps| TerminalMachine {
             call_formations: Default::default(),
             assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id,
             attachment: None,
             ranked_scc: None,

@@ -3027,6 +3027,7 @@ machine emit_op(
         kind == |ir|::ADMIT_OP_CALL_MACHINE -> emit_call_machine_op(state, input_arg_count, ad_types, ad_args, ad_fns, fn_count, op, site),
         kind == |ir|::ADMIT_OP_CALL_EXTERNAL -> fail_external_call(state, site),
         kind == |ir|::ADMIT_OP_CPU_PAUSE -> emit_nop(state, site),
+        kind == |ir|::ADMIT_OP_CPU_NOP -> emit_nop(state, site),
         _ -> fail_unsupported_op(state, site)
     }
 
@@ -4121,7 +4122,7 @@ machine validate_all_functions(
         let param_count: u64 = fn_in.parameter_types.count as u64;
         transition {
             fn_in.machine_id == 0u64 || dup -> status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_INVALID_SPAN, index),
-            fn_in.assembly_target_req != |ir|::TARGET_REQ_ANY || fn_in.result_fields.count != 0u32 || !result_ok ->
+            fn_in.assembly_target_req != |ir|::TARGET_REQ_ANY || fn_in.assembly_verbatim || fn_in.result_fields.count != 0u32 || !result_ok ->
                 status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_CALLING_POLICY, index),
             blocks_len == 0u64 || blocks_len > MAX_RV_BLOCKS || blocks_start > ad_blks.length || blocks_len > ad_blks.length - blocks_start ->
                 status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_INVALID_SPAN, index),

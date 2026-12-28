@@ -65,6 +65,7 @@ public machine row(
         return_type: return_type,
         block_start: body.start,
         entry_block: body.entry,
-        block_count: body.count
+        block_count: body.count,
+        assembly_verbatim: false
     }
 }

@@ -45,6 +45,7 @@ pub(super) fn empty_machine(id: MachineId) -> terminal_psi::TerminalMachine {
     terminal_psi::TerminalMachine {
         call_formations: Default::default(),
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::default(),
+        assembly_verbatim: false,
         id,
         attachment: None,
         ranked_scc: None,

@@ -587,6 +587,7 @@ pub(super) fn lower_width_and_layout_forms(
             let mut bodies = IdTable::default();
             bodies.push(Body {
                 assembly_target_requirement: Default::default(),
+                assembly_verbatim: false,
                 slots: std::sync::Arc::from(parameters),
                 statements: std::sync::Arc::from([Statement::Arm {
                     guard: ArmGuard::Always,
@@ -1249,6 +1250,7 @@ pub(super) fn lower_width_and_layout_forms(
                         let mut bodies = IdTable::default();
                         bodies.push(Body {
                             assembly_target_requirement: Default::default(),
+                            assembly_verbatim: false,
                             slots: std::sync::Arc::from(parameters),
                             statements: std::sync::Arc::from([Statement::Arm {
                                 guard: ArmGuard::Always,
@@ -1401,6 +1403,7 @@ pub(super) fn lower_width_and_layout_forms(
                         let mut bodies = IdTable::default();
                         bodies.push(Body {
                         assembly_target_requirement: Default::default(),
+                        assembly_verbatim: false,
                         slots: std::sync::Arc::from(parameters),
                         statements: std::sync::Arc::from([Statement::Arm {
                             guard: ArmGuard::Always,

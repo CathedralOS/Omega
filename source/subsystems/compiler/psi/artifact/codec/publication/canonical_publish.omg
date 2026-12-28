@@ -606,6 +606,8 @@ public data PublishedMachineSpec [copy] {
     contract_require_count: u32;
     first_contract_ensure: u32;
     contract_ensure_count: u32;
+    assembly_target: u8;
+    assembly_verbatim: bool8;
 }
 
 const BLOCK_SECTION_SUMMARY: u8 = 0u8;
@@ -4450,6 +4452,13 @@ public machine push_cpu_pause(
     producer: u64
 ) -> bool8 {
     push_structural_unit(input, producer, |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED, 0, |call_ops|::TAG_CPU_PAUSE as u32, 0)
+}
+
+public machine push_cpu_nop(
+    input: @mutable CanonicalPublishInput,
+    producer: u64
+) -> bool8 {
+    push_structural_unit(input, producer, |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED, 0, |call_ops|::TAG_CPU_NOP as u32, 0)
 }
 
 machine push_structural_unit(

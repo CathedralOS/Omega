@@ -402,6 +402,7 @@ fn inline_alignment_follows_all_forwarding_places_and_stops_on_cycles() {
     }
     let mut machine = TerminalMachine {
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: id(1),
         attachment: None,
         ranked_scc: None,

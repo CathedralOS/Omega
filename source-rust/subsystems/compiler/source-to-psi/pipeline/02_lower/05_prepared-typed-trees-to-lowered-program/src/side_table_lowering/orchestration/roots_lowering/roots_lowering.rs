@@ -609,6 +609,7 @@ pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
             let check_id = signatures.push(signature);
             bodies.push(crate::body::Body {
                 assembly_target_requirement: Default::default(),
+                assembly_verbatim: false,
                 slots: std::sync::Arc::from([]),
                 statements: std::sync::Arc::from([]),
                 has_selected_call: false,

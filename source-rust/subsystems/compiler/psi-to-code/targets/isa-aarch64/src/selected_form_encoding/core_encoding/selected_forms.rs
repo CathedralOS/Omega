@@ -279,6 +279,9 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::RegisterAccess { operation: RegisterOperation::CpuPause } => {
             (Fam::CpuPause, S::Fixed(0xd503_203f))
         }
+        Kind::RegisterAccess { operation: RegisterOperation::CpuNop } => {
+            (Fam::CpuNop, S::Fixed(0xd503_201f))
+        }
         Kind::Crash => (Fam::Crash, S::Fixed(enc::BRK_0)),
         Kind::MaterializeBooleanEqual => (Fam::MaterializeBooleanEqual, S::Cset(enc::EQ)),
         Kind::MaterializeBooleanNotEqual => (Fam::MaterializeBooleanNotEqual, S::Cset(enc::NE)),
@@ -997,7 +1000,7 @@ fn try_footprint(kind: Kind, operands: &[RegisterViewId]) -> Option<Footprint> {
                 operation: RegisterOperation::PrefetchRead { .. },
             } => MachineEncodedEffects::fallthrough_v1(vec![0], Vec::new()),
             Kind::RegisterAccess {
-                operation: RegisterOperation::CpuPause,
+                operation: RegisterOperation::CpuPause | RegisterOperation::CpuNop,
             } => MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new()),
             Kind::RegisterAccess {
                 operation: RegisterOperation::MemoryFence(_),

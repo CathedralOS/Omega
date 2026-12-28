@@ -91,6 +91,7 @@ fn single_block_module(
             ..MachineContract::empty(ContractId::new(1).unwrap())
         },
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         attachment: None,
         ranked_scc: None,
         call_formations: vec![].into(),
@@ -250,6 +251,7 @@ fn rich_module() -> TerminalModule {
             ..MachineContract::empty(ContractId::new(1).unwrap())
         },
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         attachment: None,
         ranked_scc: None,
         call_formations: vec![].into(),
@@ -269,6 +271,7 @@ fn rich_module() -> TerminalModule {
             ..MachineContract::empty(ContractId::new(2).unwrap())
         },
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         attachment: None,
         ranked_scc: None,
         call_formations: vec![].into(),

@@ -75,6 +75,9 @@ pub(crate) fn select_x86_forms(
         |machines: &mut super::MachineContexts<'_>,
          (index, &entry): (usize, &target::X86FeatureSet)| {
             let function = function_refs[index];
+            if super::is_checked_assembly_function(Some(&contracts), function.machine) {
+                return None;
+            }
             let needs_streaming = has_x86_streaming_store(function);
             let needs_forms = if has_x86_form_candidate(function)
                 && let Some(machine) = machines.for_function(function, entry)
@@ -146,6 +149,9 @@ pub(crate) fn select_x86_forms_in_place(
     let run = |machines: &mut super::MachineContexts<'_>,
                (function, &entry): (&mut SelectedFunction, &target::X86FeatureSet)|
      -> Result<Option<Option<RangeUpdate>>, StructuralRewriteError> {
+        if super::is_checked_assembly_function(Some(&contracts_ref), function.machine) {
+            return Ok(None);
+        }
         let needs_forms = has_x86_form_candidate(function);
         let needs_streaming = has_x86_streaming_store(function);
         if !needs_forms && !needs_streaming {
@@ -222,6 +228,7 @@ fn classify_streaming_fence_instruction(kind: &Kind) -> StreamingFenceAction {
             ) => StreamingFenceAction::FenceBefore,
             RegisterOperation::PrefetchRead { .. }
             | RegisterOperation::CpuPause
+            | RegisterOperation::CpuNop
             | RegisterOperation::CpuFeatureProbe(_)
             | RegisterOperation::TimeStampCounterRead
             | RegisterOperation::SystemRead(_)

@@ -2523,7 +2523,7 @@ machine rewrite_block_instructions_loop(
                                 false -> {}
                             };
                             match (final_instruction.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || final_instruction.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL
-                                    || final_instruction.opcode == |selected_ir|::SEL_OP_CPU_PAUSE) {
+                                    || final_instruction.opcode == |selected_ir|::SEL_OP_CPU_PAUSE || final_instruction.opcode == |selected_ir|::SEL_OP_CPU_NOP) {
                                 true -> {
                                     constants.block_values.barrier = (cursor + 1) as u16;
                                 },
@@ -5162,35 +5162,39 @@ machine rewrite_functions_local(
                 false -> false,
                 true -> {
                     let end: u64 = start + byte_length;
-                    let ok: bool8 = rewrite_function_local(
-                        program,
-                        selected_functions,
-                        selected_blocks,
-                        selected_instructions,
-                        selected_terminators,
-                        si_trapping,
-                        selected_argument_virtual_registers,
-                        selected_argument_parameter_bits,
-                        start,
-                        end,
-                        entry,
-                        parameters,
-                        constants,
-                        work,
-                        tracks,
-                        dirty_virtual_registers,
-                        incoming,
-                        bv_expressions,
-                        bv_accesses,
-                        bv_defined,
-                        bv_previous,
-                        succ_spans,
-                        succ_targets,
-                        a_defs,
-                        a_reached,
-                        a_input,
-                        a_queue
-                    );
+                    let ok: bool8 = match selected_functions[index].assembly_verbatim {
+                        true -> true,
+                        false ->
+                            rewrite_function_local(
+                                program,
+                                selected_functions,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
+                                start,
+                                end,
+                                entry,
+                                parameters,
+                                constants,
+                                work,
+                                tracks,
+                                dirty_virtual_registers,
+                                incoming,
+                                bv_expressions,
+                                bv_accesses,
+                                bv_defined,
+                                bv_previous,
+                                succ_spans,
+                                succ_targets,
+                                a_defs,
+                                a_reached,
+                                a_input,
+                                a_queue
+                            )
+                    };
                     match ok {
                         false -> false,
                         true ->
@@ -5315,48 +5319,52 @@ machine rewrite_functions_cleanup(
                 false -> false,
                 true -> {
                     let end: u64 = start + byte_length;
-                    let ok: bool8 = rewrite_function_cleanup(
-                        program,
-                        selected_functions,
-                        selected_blocks,
-                        selected_instructions,
-                        selected_terminators,
-                        si_trapping,
-                        selected_argument_virtual_registers,
-                        selected_argument_parameter_bits,
-                        index,
-                        start,
-                        end,
-                        entry,
-                        parameters,
-                        rules,
-                        work,
-                        incoming,
-                        u_used,
-                        u_head,
-                        u_defs,
-                        u_pend,
-                        f_blocks,
-                        f_prev,
-                        f_queue,
-                        a_defs,
-                        a_reached,
-                        a_input,
-                        a_queue,
-                        dso_last,
-                        dso_dirty,
-                        dso_is_dirty,
-                        succ_spans,
-                        succ_targets,
-                        uc_instruction,
-                        uc_term,
-                        uc_dirty,
-                        uc_mark,
-                        fw_reach,
-                        fw_work,
-                        fw_routes,
-                        fw_threaded
-                    );
+                    let ok: bool8 = match selected_functions[index].assembly_verbatim {
+                        true -> true,
+                        false ->
+                            rewrite_function_cleanup(
+                                program,
+                                selected_functions,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
+                                index,
+                                start,
+                                end,
+                                entry,
+                                parameters,
+                                rules,
+                                work,
+                                incoming,
+                                u_used,
+                                u_head,
+                                u_defs,
+                                u_pend,
+                                f_blocks,
+                                f_prev,
+                                f_queue,
+                                a_defs,
+                                a_reached,
+                                a_input,
+                                a_queue,
+                                dso_last,
+                                dso_dirty,
+                                dso_is_dirty,
+                                succ_spans,
+                                succ_targets,
+                                uc_instruction,
+                                uc_term,
+                                uc_dirty,
+                                uc_mark,
+                                fw_reach,
+                                fw_work,
+                                fw_routes,
+                                fw_threaded
+                            )
+                    };
                     match ok {
                         false -> false,
                         true ->
@@ -5452,7 +5460,7 @@ machine rewrite_functions_return_branches(
                 true -> {
                     let end: u64 = start + byte_length;
                     let before_ifconv: u64 = program.redundant_copies_removed;
-                    match byte_length >= 3u64 && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA {
+                    match !selected_functions[index].assembly_verbatim && byte_length >= 3u64 && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA {
                         true ->
                             if_convert_return_branches_in_range(
                                 program,
@@ -5470,7 +5478,7 @@ machine rewrite_functions_return_branches(
                         false -> {}
                     };
                     let ifconv_changed: bool8 = program.redundant_copies_removed != before_ifconv || before_ifconv == 18446744073709551615u64;
-                    let needs_rb_sweep: bool8 = ifconv_changed || fw_threaded[index];
+                    let needs_rb_sweep: bool8 = !selected_functions[index].assembly_verbatim && (ifconv_changed || fw_threaded[index]);
                     let ok: bool8 = match !needs_rb_sweep {
                         true -> true,
                         false -> {

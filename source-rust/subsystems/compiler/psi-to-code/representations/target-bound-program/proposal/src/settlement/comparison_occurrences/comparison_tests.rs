@@ -22,6 +22,7 @@ fn comparison_module(operand_type: ScalarType, kind: OperationKind) -> TerminalM
     TerminalModule {
         machines: vec![TerminalMachine {
             assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id: machine,
             attachment: None,
             ranked_scc: None,

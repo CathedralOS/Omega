@@ -376,6 +376,7 @@ mod tests {
                 ..MachineContract::empty(ContractId::new(1).unwrap())
             },
             assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
         };
 
         // Positive: a module without ProgramEntry contracts (such as a shared

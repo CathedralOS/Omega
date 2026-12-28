@@ -83,6 +83,7 @@ pub(in crate::post_alloc_opt) fn fold(
         return false;
     };
     if !abi.call_plan.policy.is_aapcs64()
+        || abi.assembly_verbatim
         || abi.assembly_return.is_some()
         || abi.assembly_hardware_entry.is_some()
         || !abi.assembly_register_versions.is_empty()
@@ -334,6 +335,7 @@ mod tests {
             assembly_return: None,
             assembly_register_versions: std::sync::Arc::from([]),
             assembly_hardware_entry: None,
+            assembly_verbatim: false,
         }];
         let publication = [NativeFunctionPublication {
             machine,

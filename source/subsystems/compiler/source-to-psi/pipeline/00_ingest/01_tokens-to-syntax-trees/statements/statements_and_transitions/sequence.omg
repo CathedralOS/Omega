@@ -97,12 +97,26 @@ public machine parse_assembly_body_with_stack(
 ) -> Result
     crashes? Trap
 {
+    parse_assembly_body_with_verbatim_and_stack(source, stream, cursor, generation, false, table, ref_stack)
+}
+
+public machine parse_assembly_body_with_verbatim_and_stack(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    header_verbatim: bool8,
+    table: @mutable |trees|::SyntaxTreeTables,
+    ref_stack: @mutable |references|::Stack
+) -> Result
+    crashes? Trap
+{
     let first: u32 = table.statements.handle_count;
     let row: u32 = table.statements.count;
     let outcome: Result = match |flow|::ensure_handle_slot(@mutable table.statements, first) {
         false -> Result::Incomplete,
         true -> {
-            match |assembly|::parse_machine_body(source, stream, cursor, generation, table, ref_stack) {
+            match |assembly|::parse_machine_body_with_verbatim(source, stream, cursor, generation, header_verbatim, table, ref_stack) {
                 |assembly|::Result::Parsed { rest } -> {
                     match append_handle(@mutable table.statements, row, generation) {
                         false -> Result::Incomplete,

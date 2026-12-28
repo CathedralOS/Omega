@@ -79,7 +79,7 @@ public machine plain_cpu_pause(
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: kind + 1 };
             let event: |wire|::ReadU16Result = |wire|::read_u16(@mutable reader, bytes);
-            event.status == |codec|::CODEC_OK && event.value == |register_ops|::TAG_CPU_PAUSE
+            event.status == |codec|::CODEC_OK && (event.value == |register_ops|::TAG_CPU_PAUSE || event.value == |register_ops|::TAG_CPU_NOP)
         }
     };
     outcome
@@ -163,6 +163,7 @@ public data MachineBodyRow [copy] {
     blocks_end: u64;
     machine_id: u64;
     assembly_target: u8;
+    assembly_verbatim: bool8;
     entry_block: u64;
     structural_places_start: u64;
     structural_places_end: u64;
@@ -189,6 +190,7 @@ public machine zero_machine_body_row(
         blocks_end: 0u64,
         machine_id: 0u64,
         assembly_target: 0u8,
+        assembly_verbatim: false,
         entry_block: 0u64,
         structural_places_start: 0,
         structural_places_end: 0,
@@ -305,6 +307,7 @@ public machine decode_body_with_sites(
             out_row.blocks_end = summary.blocks_end;
             out_row.machine_id = summary.machine_id;
             out_row.assembly_target = summary.assembly_target;
+            out_row.assembly_verbatim = summary.assembly_verbatim;
             out_row.entry_block = summary.entry_block;
             out_row.structural_places_start = summary.structural_places_start;
             out_row.structural_places_end = summary.structural_places_end;
@@ -324,6 +327,7 @@ public machine decode_body_with_sites(
             out_row.blocks_end = 0u64;
             out_row.machine_id = 0u64;
             out_row.assembly_target = 0u8;
+            out_row.assembly_verbatim = false;
             out_row.entry_block = 0u64;
             out_row.structural_place_count = 0u64;
             out_row.call_formation_count = 0u64;
@@ -1404,9 +1408,9 @@ machine sync_scan_case_successors(
 ) -> u8
     terminates by remaining_cases
 {
-    let outcome: u8 = match remaining_cases == 0u64 || !
-    state.out_ok {
-        true -> |codec|::CODEC_OK, false -> {
+    let outcome: u8 = match remaining_cases == 0u64 || !state.out_ok {
+        true -> |codec|::CODEC_OK,
+        false -> {
             let pair: u8 = sync_successor_ids(reader, bytes, state, output_bytes);
             let ids_s: u8 = match pair == |codec|::CODEC_OK {
                 true -> |wire|::read_id(reader, bytes).status,
@@ -1429,8 +1433,7 @@ machine sync_scan_case_successors(
                 false -> sync_scan_case_successors(reader, bytes, keys, sites, remaining_cases - 1u64, state, output_bytes, callees)
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1716,9 +1719,13 @@ public machine scan_machine_body_sync(
                 true -> |wire|::read_u8(@mutable reader, body_bytes).status,
                 false -> read_id_status
             };
-            let read_optional_id_status: u8 = match read_u8_status == |codec|::CODEC_OK {
-                true -> |wire|::read_optional_id(@mutable reader, body_bytes).status,
+            let read_verbatim_status: u8 = match read_u8_status == |codec|::CODEC_OK {
+                true -> |wire|::read_bool(@mutable reader, body_bytes).status,
                 false -> read_u8_status
+            };
+            let read_optional_id_status: u8 = match read_verbatim_status == |codec|::CODEC_OK {
+                true -> |wire|::read_optional_id(@mutable reader, body_bytes).status,
+                false -> read_verbatim_status
             };
             let decode_ranked_scc_status: u8 = match read_optional_id_status == |codec|::CODEC_OK {
                 true -> |mb_fields|::decode_ranked_scc(@mutable reader, body_bytes),

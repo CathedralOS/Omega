@@ -618,6 +618,7 @@ machine_semantic_kinds! {
     { fixed InterruptControl },
     { fixed MemoryFence },
     { fixed CpuPause },
+    { fixed CpuNop },
     { fixed PrefetchRead },
     { fixed ControlRegisterRead },
     { fixed ControlRegisterWrite },

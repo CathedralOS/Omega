@@ -857,6 +857,7 @@ mod width_inventory_tests {
         }
         TerminalMachine {
             assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id: MachineId::new(raw).unwrap(),
             attachment: None,
             ranked_scc: None,

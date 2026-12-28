@@ -146,7 +146,7 @@ pub fn x86_64_register_constraint_catalog(
         [X86_64_RESTORE_FLOATING_CONTROL] => [], uses ["rsp"], defs ["mxcsr"];
         [X86_64_FLOAT_RESULT_TRAPPING] => [UseGpr, DefGpr], clobbers ["xmm3", "condition_flags"];
         [X86_64_FLOAT_RESULT_SATURATING] => [UseGpr, UseGpr, DefGpr], clobbers ["xmm3", "xmm4", "condition_flags"];
-        [X86_64_MEMORY_FENCE, X86_64_CPU_PAUSE, X86_64_PROCESSOR_HALT, X86_64_SWAP_GS_BASE,
+        [X86_64_MEMORY_FENCE, X86_64_CPU_PAUSE, X86_64_CPU_NOP, X86_64_PROCESSOR_HALT, X86_64_SWAP_GS_BASE,
             X86_64_SOFTWARE_INTERRUPT, X86_64_ATOMIC_FENCE] => [];
         [X86_64_PREFETCH_READ] => [UseGpr];
         [X86_64_COMPARE_I64_ZERO, X86_64_COMPARE_I64_IMMEDIATE, X86_64_COMPARE_MEM_I64_IMMEDIATE]

@@ -590,6 +590,20 @@ machine lower_one_scalar_op(
                 },
                 false -> failed_scalar_op(destination_cursor)
             },
+        |scalar_body|::cpu_nop(@operation) ->
+            match destination_cursor < admitted_operations.length && (output_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || output_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64
+                    || output_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA) {
+                true -> {
+                    admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_CPU_NOP,
+                        psi_operation: operation.id,
+                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+                        ..
+                    };
+                    ScalarOpEmitOutcome { ok: true, next_dest: destination_cursor + 1 }
+                },
+                false -> failed_scalar_op(destination_cursor)
+            },
         operation_kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL -> {
             let step: |record_fields|::FieldStep = |record_fields|::lower_byte_literal(
                 literals,
@@ -2540,7 +2554,8 @@ machine translate_machines(
                                             ad_fns[machine_index] = |abstract_ir|::AdmittedFunctionInput {
                                                 machine_id: machine_summary.id,
                                                 entry_block_id: machine_summary.body.entry_block,
-                                                assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+                                                assembly_target_req: machine_summary.body.assembly_target,
+                                                assembly_verbatim: machine_summary.body.assembly_verbatim,
                                                 parameter_types: param_span.span,
                                                 result_kind: result_kind,
                                                 result_structural_type: record.storage,

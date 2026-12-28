@@ -853,6 +853,7 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
         ),
         (RegisterOperation::ProcessorHalt, &[]),
         (RegisterOperation::CpuPause, &[]),
+        (RegisterOperation::CpuNop, &[]),
         (RegisterOperation::SwapGsBase, &[]),
         (RegisterOperation::SoftwareInterrupt(0x30), &[]),
         (
@@ -896,6 +897,9 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
             Form(Kind::RegisterAccess { operation }, family).check_roundtrip(register_names);
         if operation == RegisterOperation::CpuPause {
             assert_eq!(encoded.bytes(), &[0xf3, 0x90]);
+        }
+        if operation == RegisterOperation::CpuNop {
+            assert_eq!(encoded.bytes(), &[0x90]);
         }
     }
 

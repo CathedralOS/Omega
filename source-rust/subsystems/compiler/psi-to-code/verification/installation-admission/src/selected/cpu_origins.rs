@@ -78,6 +78,7 @@ fn capture_function(
                 | terminal_psi::SystemRegister::FarEl1,
             )
             | RegisterOperation::CpuPause
+            | RegisterOperation::CpuNop
             | RegisterOperation::PrefetchRead { .. }
             | RegisterOperation::ProcessorHalt
             | RegisterOperation::SwapGsBase

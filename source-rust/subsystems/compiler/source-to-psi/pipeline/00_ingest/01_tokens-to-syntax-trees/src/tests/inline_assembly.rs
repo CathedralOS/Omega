@@ -19,7 +19,7 @@ fn rejected_assembly_bodies_leave_previous_operands_intact() {
         let mut structure = tokens::TokenStructure::default();
         structure.index_lossless(&tokens);
         let input = Input::new(source_id, &tokens, &structure, trees);
-        parse_machine_body(trees, input).is_ok()
+        parse_machine_body(trees, input, false).is_ok()
     };
     let complete = "registers eax = count { mov eax, count; ret }";
     assert!(parse(&mut trees, complete));
@@ -268,5 +268,66 @@ fn rejects_clobber_lists_on_entries_and_continuations() {
     ] {
         let error = parse_error(source);
         assert!(error.message.contains("clobbers are inferred"), "{error:?}");
+    }
+}
+
+#[test]
+fn verbatim_clause_parses_on_asm_machines_in_any_clause_order_and_stays_contextual() {
+    for source in [
+        "asm machine f(value: u32) -> u32 verbatim registers eax = value { nop; add eax, 1; }",
+        "asm machine f(value: u32) -> u32 registers eax = value verbatim { nop; add eax, 1; }",
+        "asm machine f(value: u32) -> u32 requires value < 10 verbatim registers eax = value { nop; add eax, 1; }",
+        "asm machine f(value: u32) -> u32 verbatim requires value < 10 { mov eax, value; }",
+    ] {
+        let tree = parse_source(source);
+        let machine = root_machine_unwrap(&tree);
+        assert!(machine.assembly_verbatim, "{source}");
+        let state = entry_state(&tree, machine);
+        assert!(state.assembly_verbatim, "{source}");
+        let [statement] = tree.items.statements(state.statements) else {
+            panic!("one assembly body");
+        };
+        let StatementNode::AuthoredAssembly(body) = tree.statements.statement(*statement) else {
+            panic!("assembly body");
+        };
+        assert!(
+            tree.statements.authored_assembly(*body).verbatim,
+            "{source}"
+        );
+    }
+
+    // `verbatim` remains a contextual clause word, not a reserved keyword.
+    let ordinary =
+        parse_source("machine keep(verbatim: u32) -> u32 requires verbatim > 0 { verbatim }");
+    let machine = root_machine_unwrap(&ordinary);
+    assert!(!machine.assembly_verbatim);
+}
+
+#[test]
+fn rejects_invalid_and_duplicate_verbatim_clauses() {
+    for (source, expected) in [
+        (
+            "machine f() verbatim { }",
+            "`verbatim` is valid only on `asm machine` declarations",
+        ),
+        (
+            "asm machine f() verbatim verbatim { nop; }",
+            "duplicate `verbatim` assembly clause",
+        ),
+        (
+            "asm machine f() verbatim registers eax = 0 verbatim { nop; }",
+            "duplicate `verbatim` assembly clause",
+        ),
+        (
+            "asm machine f() registers eax = 0 verbatim verbatim { nop; }",
+            "duplicate `verbatim` assembly clause",
+        ),
+        (
+            "asm machine f() { transition -> inner; asm machine inner verbatim { nop; } }",
+            "`verbatim` is valid only on an independently entered `asm machine` declaration",
+        ),
+    ] {
+        let error = parse_error(source);
+        assert!(error.message.contains(expected), "{source}: {error:?}");
     }
 }

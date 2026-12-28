@@ -39,6 +39,7 @@ pub(crate) fn encode(operation: RegisterOperation, registers: &[u8]) -> Result<V
         RegisterOperation::SystemRead(system_register) => (0xd520_0000_u32, system_register),
         RegisterOperation::SystemWrite(system_register) => (0xd500_0000_u32, system_register),
         RegisterOperation::CpuPause
+        | RegisterOperation::CpuNop
         | RegisterOperation::PrefetchRead { .. }
         | RegisterOperation::ProcessorHalt
         | RegisterOperation::SwapGsBase

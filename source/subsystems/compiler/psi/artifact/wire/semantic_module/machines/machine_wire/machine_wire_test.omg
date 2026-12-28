@@ -33,6 +33,18 @@ public machine test_call_formation_and_assembly_target_round_trip()
     assert_true(dt.code == |machine_wire|::OK && dt.value == |machine_wire|::TAG_ASSEMBLY_TARGET_AARCH64);
     assert_true(|machine_wire|::encode_assembly_target(@mutable buffer[..], 1u64, 3u8).code == |machine_wire|::ERR_UNKNOWN_ASSEMBLY_TARGET);
 
+    // AssemblyVerbatim: 0/1 valid, 2 rejected.
+    let wv_true: |machine_wire|::WireCursor = |machine_wire|::encode_assembly_verbatim(@mutable buffer[..], 1u64, true);
+    assert_true(wv_true.code == |machine_wire|::OK && wv_true.offset == 2u64 && buffer[1] == 1u8);
+    let dv_true: |machine_wire|::ReadU8 = |machine_wire|::decode_assembly_verbatim(@buffer[..], 1u64);
+    assert_true(dv_true.code == |machine_wire|::OK && dv_true.value == 1u8);
+    let wv_false: |machine_wire|::WireCursor = |machine_wire|::encode_assembly_verbatim(@mutable buffer[..], 1u64, false);
+    assert_true(wv_false.code == |machine_wire|::OK && wv_false.offset == 2u64 && buffer[1] == 0u8);
+    let dv_false: |machine_wire|::ReadU8 = |machine_wire|::decode_assembly_verbatim(@buffer[..], 1u64);
+    assert_true(dv_false.code == |machine_wire|::OK && dv_false.value == 0u8);
+    buffer[1] = 2u8;
+    assert_true(|machine_wire|::decode_assembly_verbatim(@buffer[..], 1u64).code == |machine_wire|::ERR_INVALID_BOOLEAN);
+
     // CallFormation with Edge site, acknowledgement, and Some(tail_callee).
     let form: |machine_wire|::CallFormationRecord = |machine_wire|::CallFormationRecord {
         site: |machine_wire|::CallSiteRecord { tag: |machine_wire|::TAG_CALL_SITE_EDGE, id: 19u64 },

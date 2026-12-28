@@ -823,6 +823,7 @@ mod tests {
                 .into(),
                 contract,
                 assembly_target_requirement: RegisterTargetApplicability::Any,
+                assembly_verbatim: false,
                 attachment: None,
                 ranked_scc: None,
                 call_formations: Default::default(),

@@ -120,6 +120,7 @@ impl CompilerIntrinsicExecutionIdentity {
             O::SegmentReload(kind) => return Some(Self::SegmentReload(kind)),
             O::SegmentRead(register) => return Some(Self::SegmentRead(register)),
             O::CpuPause => B::CpuPause,
+            O::CpuNop => B::AsmNop,
             O::PrefetchRead { streaming: false } => B::PrefetchReadT0,
             O::PrefetchRead { streaming: true } => B::PrefetchReadNta,
             O::ProcessorHalt => B::AsmHlt,

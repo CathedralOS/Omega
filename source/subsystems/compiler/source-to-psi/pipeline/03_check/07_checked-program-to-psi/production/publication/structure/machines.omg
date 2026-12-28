@@ -394,6 +394,8 @@ machine declare_machines(
                                                 contract_require_count: emitted_contract.require_count,
                                                 first_contract_ensure: emitted_contract.first_ensure,
                                                 contract_ensure_count: emitted_contract.ensure_count,
+                                                assembly_target: 0u8,
+                                                assembly_verbatim: lowered_machine.assembly_verbatim,
                                                 ..
                                             };
 

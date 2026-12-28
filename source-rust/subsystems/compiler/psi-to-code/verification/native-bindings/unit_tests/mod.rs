@@ -753,6 +753,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
             TerminalMachine {
                 call_formations: Default::default(),
                 assembly_target_requirement: Default::default(),
+                assembly_verbatim: false,
                 id,
                 attachment: None,
                 ranked_scc: None,

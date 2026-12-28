@@ -671,6 +671,7 @@ fn unit_machine(
     block.operations = operations;
     terminal_psi::TerminalMachine {
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: semantic_vocabulary::MachineId::new(id).unwrap(),
         attachment: None,
         ranked_scc: None,

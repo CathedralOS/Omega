@@ -751,3 +751,44 @@ fn formats_sources_under_build_and_target_without_mutating_the_original_inode() 
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn formats_verbatim_and_implicit_return_assembly_machines() {
+    let input = "\
+public asm machine padded_increment(value: u32) -> u32 verbatim registers eax = value {
+    nop;
+    add eax, 1;
+}
+
+asm machine drain(count: u32) registers ecx = count {
+    transition -> done;
+    asm machine done requires ecx == 0 {
+    }
+}
+";
+    let expected = "\
+public asm machine padded_increment(
+    value: u32
+) -> u32
+    verbatim
+    registers eax = value
+{
+    nop;
+    add eax, 1;
+}
+
+asm machine drain(
+    count: u32
+)
+    registers ecx = count
+{
+    transition -> done;
+
+    asm machine done
+        requires ecx == 0
+    {
+    }
+}
+";
+    assert_formats_to(input, expected);
+}

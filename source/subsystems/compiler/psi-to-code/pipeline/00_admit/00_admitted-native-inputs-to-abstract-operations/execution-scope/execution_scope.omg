@@ -40,6 +40,7 @@ public data ScopeRange [copy] {
 public data ScopeMachineDesc [copy] {
     id: u64;
     assembly_target_req: u8;
+    assembly_verbatim: bool8;
     has_assembly_exit: bool8;
     ops_range: ScopeRange;
     cleanup_machines_range: ScopeRange;
@@ -898,7 +899,8 @@ machine visit_single_machine(
     let outcome: RetainBoundaryResult = match true {
         _ if !scope_target_accepts(machine_descriptor.assembly_target_req, arch) ->
             retain_result(SCOPE_ERR_TARGET_APPLICABILITY, pending_length, sel_count, worker_count),
-        _ if is_wasm && machine_descriptor.has_assembly_exit -> retain_result(SCOPE_ERR_WASM_ASM_EXIT, pending_length, sel_count, worker_count),
+        _ if is_wasm && (machine_descriptor.has_assembly_exit || machine_descriptor.assembly_verbatim) ->
+            retain_result(SCOPE_ERR_WASM_ASM_EXIT, pending_length, sel_count, worker_count),
         _ if machine_descriptor.ops_range.start > machine_descriptor.ops_range.end -> retain_result(SCOPE_ERR_CAPACITY, pending_length, sel_count, worker_count),
         _ if machine_descriptor.ops_range.end > operations.length -> retain_result(SCOPE_ERR_CAPACITY, pending_length, sel_count, worker_count),
         _ if machine_descriptor.cleanup_machines_range.start > machine_descriptor.cleanup_machines_range.end ->

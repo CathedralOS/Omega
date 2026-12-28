@@ -92,6 +92,7 @@ fn single_state_machine(state: arena::Handle<StateHandle>) -> Machine {
         suspend_modality: language_core::OperationalModality::Never,
         block_modality: language_core::OperationalModality::Never,
         admitted_same_stack_bytes: 0,
+        assembly_verbatim: false,
         declares_no_crash_route: false,
         contracts: HandleSpan::empty(),
         states: HandleSpan::from_parts(state, 1),
@@ -594,6 +595,7 @@ fn syntax_trees_adopt_page_preserves_root_payload_handles() {
         .insert(TypeReferenceNode::Named(Identifier::generated("i32")));
     let state = file.items.insert_state(&State {
         assembly_target_requirement: Default::default(),
+        assembly_verbatim: false,
         name: Identifier::generated("entry"),
         parameters: HandleSpan::empty(),
         return_type,
@@ -631,6 +633,7 @@ fn syntax_trees_adopt_page_preserves_root_payload_handles() {
         suspend_modality: language_core::OperationalModality::May,
         block_modality: language_core::OperationalModality::May,
         admitted_same_stack_bytes: 0,
+        assembly_verbatim: false,
         declares_no_crash_route: false,
         contracts: HandleSpan::empty(),
         states: HandleSpan::from_parts(state, 1),
@@ -762,6 +765,7 @@ fn syntax_trees_adopt_page_preserves_statement_call_arguments() {
     let call = file.items.append_statement_handle(call);
     let state = file.items.insert_state(&State {
         assembly_target_requirement: Default::default(),
+        assembly_verbatim: false,
         name: Identifier::generated("entry"),
         parameters: HandleSpan::empty(),
         return_type: TypeReferenceHandle::invalid(),
@@ -894,6 +898,7 @@ fn syntax_trees_adopt_page_preserves_nested_expression_argument_spans() {
     let statement = file.items.append_statement_handle(statement);
     let state = file.items.insert_state(&State {
         assembly_target_requirement: Default::default(),
+        assembly_verbatim: false,
         name: Identifier::generated("entry"),
         parameters: HandleSpan::empty(),
         return_type: TypeReferenceHandle::invalid(),

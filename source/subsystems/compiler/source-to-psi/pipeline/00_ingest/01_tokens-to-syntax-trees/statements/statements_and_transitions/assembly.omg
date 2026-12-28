@@ -29,6 +29,8 @@ public data Issue [copy] {
     case RetiredClobbers;
     case Registers;
     case DuplicateRegisters;
+    case DuplicateVerbatim;
+    case VerbatimOnNestedBlock;
     case Clause;
     case MachineClause;
 }
@@ -66,6 +68,20 @@ public machine parse_machine_body(
 ) -> Result
     crashes? Trap
 {
+    parse_machine_body_with_verbatim(source, stream, cursor, generation, false, table, stack)
+}
+
+public machine parse_machine_body_with_verbatim(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    header_verbatim: bool8,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |references|::Stack
+) -> Result
+    crashes? Trap
+{
     let first: |assembly|::Checkpoint = table.statements.assembly.used;
     let index: u64 = first.graphs as u64;
     let slot_u32: u32 = table.statements.count;
@@ -78,8 +94,20 @@ public machine parse_machine_body(
             let targets: u32 = table.statements.target_count;
             let operands: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
             mutable contract: |assembly|::Contract;
+            mutable verbatim: bool8 = header_verbatim;
             let owner: ContractOwner = ContractOwner::Entry { first_register: first.registers };
-            let header: Result = read_contract(source, stream, cursor, generation, table, stack, @mutable contract, owner, |tokens|::COMPACT_MAX_TOKENS);
+            let header: Result = read_contract(
+                source,
+                stream,
+                cursor,
+                generation,
+                table,
+                stack,
+                @mutable contract,
+                @mutable verbatim,
+                owner,
+                |tokens|::COMPACT_MAX_TOKENS
+            );
             let result: Result = match header {
                 Result::Parsed { rest } ->
                     match contract.ranking.arena_index == 0 {
@@ -98,7 +126,8 @@ public machine parse_machine_body(
                             source_span: location(stream, cursor, rest),
                             contract: contract,
                             registers: |spans|::page_handle_span(first.registers, table.statements.assembly.used.registers, generation),
-                            blocks: blocks
+                            blocks: blocks,
+                            verbatim: verbatim
                         }
                     );
                     table.statements.assembly.used.graphs = (index + 1) as u32;
@@ -148,6 +177,7 @@ machine read_contract(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |references|::Stack,
     contract: @mutable |assembly|::Contract,
+    verbatim: @mutable bool8,
     owner: ContractOwner,
     remaining: u64
 ) -> Result
@@ -182,7 +212,7 @@ machine read_contract(
                             table.statements.assembly.used.facts = (slot + 1) as u32;
                             contract.facts = |spans|::page_handle_span(first, (slot + 1) as u32, generation);
                             let next: |input|::ParserCursor = skip_semicolon(stream, rest);
-                            read_contract(source, stream, next, generation, table, stack, contract, owner, remaining - 1)
+                            read_contract(source, stream, next, generation, table, stack, contract, verbatim, owner, remaining - 1)
                         }
                     }
                 }
@@ -195,17 +225,31 @@ machine read_contract(
                         true -> register_bindings(source, stream, after, generation, table, stack, |tokens|::COMPACT_MAX_TOKENS),
                         false -> Result::Invalid { issue: Issue::DuplicateRegisters, site: cursor }
                     },
-                _ -> Result::Invalid { issue: Issue::Registers, site: cursor }
+                ContractOwner::Block -> Result::Invalid { issue: Issue::Registers, site: cursor }
             };
             match bindings {
-                Result::Parsed { rest } -> read_contract(source, stream, skip_semicolon(stream, rest), generation, table, stack, contract, owner, remaining - 1),
+                Result::Parsed { rest } ->
+                    read_contract(source, stream, skip_semicolon(stream, rest), generation, table, stack, contract, verbatim, owner, remaining - 1),
                 _ -> bindings
+            }
+        },
+        clause == |rules|::ASSEMBLY_CLAUSE_VERBATIM -> {
+            match owner {
+                ContractOwner::Entry { .. } ->
+                    match $verbatim {
+                        true -> Result::Invalid { issue: Issue::DuplicateVerbatim, site: cursor },
+                        false -> {
+                            $verbatim = true;
+                            read_contract(source, stream, skip_semicolon(stream, after), generation, table, stack, contract, verbatim, owner, remaining - 1)
+                        }
+                    },
+                ContractOwner::Block -> Result::Invalid { issue: Issue::VerbatimOnNestedBlock, site: cursor }
             }
         },
         clause == |rules|::ASSEMBLY_CLAUSE_TERMINATES -> {
             let parsed: Result = rank(source, stream, cursor, generation, table, stack, contract);
             match parsed {
-                Result::Parsed { rest } -> read_contract(source, stream, rest, generation, table, stack, contract, owner, remaining - 1),
+                Result::Parsed { rest } -> read_contract(source, stream, rest, generation, table, stack, contract, verbatim, owner, remaining - 1),
                 _ -> parsed
             }
         },
@@ -356,7 +400,19 @@ machine block_header(
                 |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     block.label = member;
-                    read_contract(source, stream, rest, generation, table, stack, @mutable block.contract, ContractOwner::Block, |tokens|::COMPACT_MAX_TOKENS)
+                    mutable block_verbatim: bool8 = false;
+                    read_contract(
+                        source,
+                        stream,
+                        rest,
+                        generation,
+                        table,
+                        stack,
+                        @mutable block.contract,
+                        @mutable block_verbatim,
+                        ContractOwner::Block,
+                        |tokens|::COMPACT_MAX_TOKENS
+                    )
                 }
             }
         }

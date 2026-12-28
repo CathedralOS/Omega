@@ -103,6 +103,7 @@ fn a_public_input_can_use_only_its_own_entry_content_and_descendants() {
         },
         call_formations: Default::default(),
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         attachment: None,
         ranked_scc: None,
         structural_places: Default::default(),

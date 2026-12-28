@@ -23,11 +23,11 @@ use crate::x86_64_decode::{
 };
 use native_pcc_witness::{
     FUNCTION_FLAG_ADJACENT_TAIL_FALLTHROUGH, FUNCTION_FLAG_CHECKED_ASSEMBLY,
-    FUNCTION_FLAG_CONTAINS_CALL, FunctionWitnessHeader, HOME_FLAG_OP_RESULT, HomeEntry, HomeKind,
-    OBLIGATION_FLAG_DOMINATING_BRANCH, OBLIGATION_FLAG_INLINED, OP_SPAN_FLAG_EPILOGUE,
-    OP_SPAN_FLAG_PROLOGUE, OP_SPAN_FLAG_RETURN, OP_SPAN_FLAG_TAIL_CALL, ObligationEntry,
-    ObligationKind, WitnessAbi, WitnessArchitecture, WitnessCodecError, WitnessView,
-    compute_text_digest,
+    FUNCTION_FLAG_CONTAINS_CALL, FUNCTION_FLAG_VERBATIM_ASSEMBLY, FunctionWitnessHeader,
+    HOME_FLAG_OP_RESULT, HomeEntry, HomeKind, OBLIGATION_FLAG_DOMINATING_BRANCH,
+    OBLIGATION_FLAG_INLINED, OP_SPAN_FLAG_EPILOGUE, OP_SPAN_FLAG_PROLOGUE, OP_SPAN_FLAG_RETURN,
+    OP_SPAN_FLAG_TAIL_CALL, ObligationEntry, ObligationKind, WitnessAbi, WitnessArchitecture,
+    WitnessCodecError, WitnessView, compute_text_digest,
 };
 use semantic_vocabulary::{MachineId, ObligationId};
 use terminal_codec::CanonicalTerminalArtifact;
@@ -191,6 +191,12 @@ pub enum NativePccError {
     FallThroughFunctionEnd {
         machine_id: u64,
         offset: u32,
+    },
+    VerbatimAssemblyViolation {
+        machine_id: u64,
+        expected_nops: u32,
+        observed_nops: u32,
+        detail: &'static str,
     },
 }
 
@@ -541,7 +547,16 @@ fn verify_x86_64_function(
     let machine_id = function.machine_id;
     let code_len = function.code_byte_count;
     let is_checked_assembly = (function.function_flags & FUNCTION_FLAG_CHECKED_ASSEMBLY) != 0;
+    let is_verbatim_assembly = (function.function_flags & FUNCTION_FLAG_VERBATIM_ASSEMBLY) != 0;
     let contains_call = (function.function_flags & FUNCTION_FLAG_CONTAINS_CALL) != 0;
+    if psi_summary.assembly_verbatim && !is_verbatim_assembly {
+        return Err(NativePccError::VerbatimAssemblyViolation {
+            machine_id,
+            expected_nops: psi_summary.cpu_nop_count,
+            observed_nops: 0,
+            detail: "verbatim assembly machine is missing FUNCTION_FLAG_VERBATIM_ASSEMBLY",
+        });
+    }
 
     // Red-zone discipline: only System V AMD64 leaf functions may use <= 128 bytes of red zone.
     if function.red_zone_bytes > 0 {
@@ -581,6 +596,7 @@ fn verify_x86_64_function(
     let mut decoded_insns = Vec::with_capacity((code_len as usize / 3).max(8));
     let mut cursor = 0u32;
     let mut observed_epilogues = 0u16;
+    let mut observed_verbatim_nops = 0u32;
 
     for span_index in 0..(function.op_span_count as usize) {
         let span = view.function_op_span(function, span_index)?;
@@ -610,10 +626,25 @@ fn verify_x86_64_function(
         }
 
         // Validate every non-zero psi_op_id belongs to THIS function's TerminalMachine!
-        if span.psi_op_id != 0 && psi_summary.operation(span.psi_op_id).is_none() {
-            return Err(NativePccError::UnknownPsiOperation {
+        let span_psi_op = if span.psi_op_id != 0 {
+            Some(psi_summary.operation(span.psi_op_id).ok_or(
+                NativePccError::UnknownPsiOperation {
+                    machine_id,
+                    psi_op_id: span.psi_op_id,
+                },
+            )?)
+        } else {
+            None
+        };
+        if is_verbatim_assembly
+            && span_psi_op.is_some_and(|op| op.is_cpu_nop)
+            && &code_bytes[span.code_offset as usize..span_end as usize] != [0x90]
+        {
+            return Err(NativePccError::VerbatimAssemblyViolation {
                 machine_id,
-                psi_op_id: span.psi_op_id,
+                expected_nops: psi_summary.cpu_nop_count,
+                observed_nops: observed_verbatim_nops,
+                detail: "verbatim CpuNop span did not emit canonical 0x90 byte",
             });
         }
 
@@ -626,6 +657,7 @@ fn verify_x86_64_function(
         if (span.flags & OP_SPAN_FLAG_EPILOGUE) != 0 {
             observed_epilogues = observed_epilogues.saturating_add(1);
         }
+        let is_body_span = (span.flags & (OP_SPAN_FLAG_PROLOGUE | OP_SPAN_FLAG_EPILOGUE)) == 0;
 
         let mut insn_cursor = span.code_offset;
         while insn_cursor < span_end {
@@ -644,6 +676,13 @@ fn verify_x86_64_function(
                     span_len: span.code_len,
                     decoded_end: next_offset,
                 });
+            }
+            if is_body_span
+                && decoded.kind == X86InsnKind::Nop
+                && decoded.len == 1
+                && code_bytes[insn_cursor as usize] == 0x90
+            {
+                observed_verbatim_nops = observed_verbatim_nops.saturating_add(1);
             }
             decoded_insns.push(DecodedX86Record {
                 offset: insn_cursor,
@@ -690,6 +729,14 @@ fn verify_x86_64_function(
             expected_offset: cursor,
             span_offset: code_len,
             span_len: 0,
+        });
+    }
+    if psi_summary.assembly_verbatim && observed_verbatim_nops < psi_summary.cpu_nop_count {
+        return Err(NativePccError::VerbatimAssemblyViolation {
+            machine_id,
+            expected_nops: psi_summary.cpu_nop_count,
+            observed_nops: observed_verbatim_nops,
+            detail: "verbatim assembly function lost authored CpuNop instructions",
         });
     }
     if observed_epilogues != function.epilogue_count {
@@ -1876,8 +1923,17 @@ fn verify_aarch64_function(
     let machine_id = function.machine_id;
     let code_len = function.code_byte_count;
     let is_checked_assembly = (function.function_flags & FUNCTION_FLAG_CHECKED_ASSEMBLY) != 0;
+    let is_verbatim_assembly = (function.function_flags & FUNCTION_FLAG_VERBATIM_ASSEMBLY) != 0;
     let has_adjacent_tail =
         (function.function_flags & FUNCTION_FLAG_ADJACENT_TAIL_FALLTHROUGH) != 0;
+    if psi_summary.assembly_verbatim && !is_verbatim_assembly {
+        return Err(NativePccError::VerbatimAssemblyViolation {
+            machine_id,
+            expected_nops: psi_summary.cpu_nop_count,
+            observed_nops: 0,
+            detail: "verbatim assembly machine is missing FUNCTION_FLAG_VERBATIM_ASSEMBLY",
+        });
+    }
 
     if !code_len.is_multiple_of(4) {
         return Err(NativePccError::Aarch64DecodeFailed {
@@ -1914,6 +1970,7 @@ fn verify_aarch64_function(
     let mut unreachable_data_ranges: Vec<(u32, u32)> = Vec::new();
     let mut cursor = 0u32;
     let mut observed_epilogues = 0u16;
+    let mut observed_verbatim_nops = 0u32;
 
     for span_index in 0..(function.op_span_count as usize) {
         let span = view.function_op_span(function, span_index)?;
@@ -1947,15 +2004,32 @@ fn verify_aarch64_function(
                 span_len: span.code_len,
             });
         }
-        if span.psi_op_id != 0 && psi_summary.operation(span.psi_op_id).is_none() {
-            return Err(NativePccError::UnknownPsiOperation {
+        let span_psi_op = if span.psi_op_id != 0 {
+            Some(psi_summary.operation(span.psi_op_id).ok_or(
+                NativePccError::UnknownPsiOperation {
+                    machine_id,
+                    psi_op_id: span.psi_op_id,
+                },
+            )?)
+        } else {
+            None
+        };
+        if is_verbatim_assembly
+            && span_psi_op.is_some_and(|op| op.is_cpu_nop)
+            && &code_bytes[span.code_offset as usize..span_end as usize]
+                != &0xd503_201f_u32.to_le_bytes()
+        {
+            return Err(NativePccError::VerbatimAssemblyViolation {
                 machine_id,
-                psi_op_id: span.psi_op_id,
+                expected_nops: psi_summary.cpu_nop_count,
+                observed_nops: observed_verbatim_nops,
+                detail: "verbatim CpuNop span did not emit canonical 0xd503_201f word",
             });
         }
         if (span.flags & OP_SPAN_FLAG_EPILOGUE) != 0 {
             observed_epilogues = observed_epilogues.saturating_add(1);
         }
+        let is_body_span = (span.flags & (OP_SPAN_FLAG_PROLOGUE | OP_SPAN_FLAG_EPILOGUE)) == 0;
         if let Some(data_start) = try_decode_aarch64_cpu_probe_span(
             span,
             &code_bytes[span.code_offset as usize..span_end as usize],
@@ -1975,6 +2049,13 @@ fn verify_aarch64_function(
                             error,
                         }
                     })?;
+                if is_body_span
+                    && decoded.kind == Aarch64InsnKind::Nop
+                    && &code_bytes[word_offset as usize..word_offset as usize + 4]
+                        == &0xd503_201f_u32.to_le_bytes()
+                {
+                    observed_verbatim_nops = observed_verbatim_nops.saturating_add(1);
+                }
                 decoded_insns.push(DecodedAarch64Record {
                     offset: word_offset,
                     insn: decoded,
@@ -2021,6 +2102,14 @@ fn verify_aarch64_function(
             expected_offset: cursor,
             span_offset: code_len,
             span_len: 0,
+        });
+    }
+    if psi_summary.assembly_verbatim && observed_verbatim_nops < psi_summary.cpu_nop_count {
+        return Err(NativePccError::VerbatimAssemblyViolation {
+            machine_id,
+            expected_nops: psi_summary.cpu_nop_count,
+            observed_nops: observed_verbatim_nops,
+            detail: "verbatim assembly function lost authored CpuNop instructions",
         });
     }
     if observed_epilogues != function.epilogue_count {

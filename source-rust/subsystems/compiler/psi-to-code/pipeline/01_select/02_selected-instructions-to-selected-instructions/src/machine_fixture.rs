@@ -47,6 +47,7 @@ pub(crate) fn program_contracts(
             assembly_return: None,
             assembly_register_versions: std::sync::Arc::from([]),
             assembly_hardware_entry: None,
+            assembly_verbatim: false,
         })
         .collect();
     let publication = machines

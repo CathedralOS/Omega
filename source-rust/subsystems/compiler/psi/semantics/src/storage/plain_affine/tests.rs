@@ -88,6 +88,7 @@ fn transferring(
             .collect();
     TerminalMachine {
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: id(1),
         attachment: None,
         ranked_scc: None,
@@ -3490,6 +3491,7 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
         module.types.structural_types = vec![sum_type.clone(), value_type.clone()];
         module.machines = vec![TerminalMachine {
             assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id: id(1),
             attachment: None,
             ranked_scc: None,
@@ -3659,6 +3661,7 @@ fn structural_case_arm_keeps_forwarded_borrowed_address_live() {
         vec![param(id(4), 0, id(2), StructuralAccess::MutableBorrow)].into();
     let machine = TerminalMachine {
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: id(1),
         attachment: None,
         ranked_scc: None,
@@ -3794,6 +3797,7 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
     );
     let machine = TerminalMachine {
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: id(1),
         attachment: None,
         ranked_scc: None,

@@ -162,6 +162,7 @@ public data ParameterMove [copy] {
 
 public data BoundFunctionEntry [copy] {
     indirect_result: bool8;
+    assembly_verbatim: bool8;
     machine_id: u64;
     entry_block_id: u64;
     parameter_count: u64;

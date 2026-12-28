@@ -230,10 +230,11 @@ impl CallGraphOrder {
                         on_stack[first_member] = false;
                         if first_member == node {
                             let summary = &summaries[node];
-                            let hardware_entry = contracts
-                                .function_abi(summary.machine)
-                                .is_some_and(|abi| abi.assembly_hardware_entry.is_some());
-                            let eligible = !self_loop[node] && !hardware_entry;
+                            let protected_assembly =
+                                contracts.function_abi(summary.machine).is_some_and(|abi| {
+                                    abi.assembly_verbatim || abi.assembly_hardware_entry.is_some()
+                                });
+                            let eligible = !self_loop[node] && !protected_assembly;
                             entries.push(CallGraphOrderEntry {
                                 index: node,
                                 ipra_eligible: eligible,

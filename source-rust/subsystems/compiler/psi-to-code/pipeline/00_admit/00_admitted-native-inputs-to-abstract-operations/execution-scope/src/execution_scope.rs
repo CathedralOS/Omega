@@ -67,6 +67,7 @@ pub fn derive_native_scope(
             reach.selected_candidate_positions,
             reach.assembly_returns,
             reach.assembly_hardware_entries,
+            reach.verbatim_machines,
             reach.prepared_workers,
         )
         .map_err(|reason| {
@@ -93,6 +94,7 @@ struct TargetReach {
     prepared_workers: Vec<target_bound_program::PreparedWorker>,
     assembly_returns: Vec<target_bound_program::AssemblyCallingPlan>,
     assembly_hardware_entries: Vec<target_bound_program::AssemblyHardwareEntryPlan>,
+    verbatim_machines: Vec<MachineId>,
     emitted: ExecutionReach,
     selected_candidate_positions: Vec<usize>, // Indices into `module.interfaces.provider_candidates`.
 }
@@ -276,6 +278,7 @@ impl TargetReach {
         let mut machines = Vec::new();
         let mut assembly_returns = Vec::new();
         let mut assembly_hardware_entries = Vec::new();
+        let mut verbatim_machines = Vec::new();
         while let Some((machine, is_direct)) = pending.pop() {
             let position = if let Ok(dense_pos) = usize::try_from(machine.get() - 1)
                 && function_positions
@@ -298,6 +301,9 @@ impl TargetReach {
             machine_flags[function_position] |= FLAG_VISITED;
             machines.push(machine);
             let body = &module.machines[function_position];
+            if body.assembly_verbatim {
+                verbatim_machines.push(machine);
+            }
             let requirement = body.assembly_target_requirement;
             if !requirement.accepts_target_name(target) {
                 let declared = body
@@ -631,6 +637,7 @@ impl TargetReach {
             direct_only,
             assembly_returns,
             assembly_hardware_entries,
+            verbatim_machines,
             prepared_workers: index.prepared_workers,
             emitted,
             selected_candidate_positions: index.selected_candidate_positions,

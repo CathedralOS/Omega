@@ -2646,6 +2646,7 @@ machine supported_clauses(
                 |machine_decl|::ClauseKind::TerminatesBy -> true,
                 |machine_decl|::ClauseKind::Blocks -> true,
                 |machine_decl|::ClauseKind::Suspends -> true,
+                |machine_decl|::ClauseKind::Verbatim -> true,
                 _ -> false
             };
             match supported {

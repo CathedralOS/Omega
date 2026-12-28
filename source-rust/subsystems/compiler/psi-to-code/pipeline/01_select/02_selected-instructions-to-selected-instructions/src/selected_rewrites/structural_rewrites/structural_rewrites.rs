@@ -97,7 +97,9 @@ impl StructuralRewrite {
     > {
         let requires_assembly_sequence = |machine| {
             contracts.function_abi(machine).is_some_and(|abi| {
-                abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
+                abi.assembly_verbatim
+                    || abi.assembly_return.is_some()
+                    || abi.assembly_hardware_entry.is_some()
             })
         };
         match self {
@@ -559,7 +561,9 @@ fn internal_body(
         // function and site provenance when projecting native boundary evidence.
         && !contracts.publication().owns_boundary(machine)
         && contracts.function_abi(machine).is_some_and(|abi| {
-            abi.assembly_return.is_none() && abi.assembly_hardware_entry.is_none()
+            !abi.assembly_verbatim
+                && abi.assembly_return.is_none()
+                && abi.assembly_hardware_entry.is_none()
         })
         && !contracts
             .publication()

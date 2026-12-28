@@ -82,6 +82,7 @@ pub(super) fn sample_terminal_module_with_contract()
 
     let machine = TerminalMachine {
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: machine_id,
         attachment: None,
         ranked_scc: None,

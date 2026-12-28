@@ -47,6 +47,7 @@ macro_rules! with_machine_alternative_families {
             InterruptControl => 256, None;
             MemoryFence => 257, None;
             CpuPause => 1902, None;
+            CpuNop => 2044, None;
             PrefetchRead => 1903, None;
             AtomicFence => 238, None;
             AtomicAccess(form: AtomicForm) => form.machine_tag() as u16, None;
@@ -655,6 +656,7 @@ impl MachineAlternativeFamily {
                 | Self::InterruptControl
                 | Self::MemoryFence
                 | Self::CpuPause
+                | Self::CpuNop
                 | Self::PrefetchRead
                 | Self::AtomicFence
                 | Self::AtomicAccess(_)

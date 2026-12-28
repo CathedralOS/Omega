@@ -73,12 +73,13 @@ public machine is_machine_clause_keyword(
             let kw_opt1: [u8; 8] = "suspends";
             let kw_opt2: [u8; 8] = "clobbers";
             let kw_opt3: [u8; 8] = "outcomes";
+            let kw_opt4: [u8; 8] = "verbatim";
             |stream|::span_eq_bytes(source, start, length, @kw_opt0[..]) || |stream|::span_eq_bytes(source, start, length, @kw_opt1[..]) || |stream|::span_eq_bytes(
                 source,
                 start,
                 length,
                 @kw_opt2[..]
-            ) || |stream|::span_eq_bytes(source, start, length, @kw_opt3[..])
+            ) || |stream|::span_eq_bytes(source, start, length, @kw_opt3[..]) || |stream|::span_eq_bytes(source, start, length, @kw_opt4[..])
         },
         9 -> {
             let kw_opt0: [u8; 9] = "registers";

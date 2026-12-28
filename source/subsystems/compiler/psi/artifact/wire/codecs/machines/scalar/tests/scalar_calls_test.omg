@@ -414,8 +414,10 @@ public machine test_rust_folded_self_call()
         mutable table_rt_rows: [|body|::RuntimeIndex; 128];
         mutable table_rr_rows: [|inputs|::RecordResult; 128];
         |body|::reset_blocks(@mutable table);
-        |body|::read(
-            data,
+        mutable upgraded: [u8; 1024];
+        let upgraded_len: u64 = |fixtures|::insert_verbatim_flag(data, 63u64, 0u8, @mutable upgraded[..]);
+        mutable result: |body|::ScalarBodyResult = |body|::read(
+            @upgraded[0u64..upgraded_len],
             63,
             2,
             0,
@@ -433,7 +435,14 @@ public machine test_rust_folded_self_call()
             @mutable table_records_rows[..],
             @mutable table_rt_rows[..],
             @mutable table_rr_rows[..]
-        )
+        );
+        match result.ok {
+            true -> {
+                result.next_offset = result.next_offset -| 1u64;
+            },
+            false -> {}
+        };
+        result
     }
 }
 
@@ -537,8 +546,10 @@ public machine test_rust_folded_mutual_call()
         mutable table_rt_rows: [|body|::RuntimeIndex; 128];
         mutable table_rr_rows: [|inputs|::RecordResult; 128];
         |body|::reset_blocks(@mutable table);
-        |body|::read_for_linking(
-            data,
+        mutable upgraded: [u8; 1024];
+        let upgraded_len: u64 = |fixtures|::insert_verbatim_flag(data, 63u64, 0u8, @mutable upgraded[..]);
+        mutable result: |body|::ScalarBodyResult = |body|::read_for_linking(
+            @upgraded[0u64..upgraded_len],
             63,
             1,
             0,
@@ -557,7 +568,14 @@ public machine test_rust_folded_mutual_call()
             @mutable table_rt_rows[..],
             @mutable table_rr_rows[..],
             heads
-        )
+        );
+        match result.ok {
+            true -> {
+                result.next_offset = result.next_offset -| 1u64;
+            },
+            false -> {}
+        };
+        result
     }
 }
 
@@ -1310,8 +1328,18 @@ public machine test_native_service_reach_matches_both_contract_lists()
         mutable args: [u64; 1];
         mutable heads: [u64; 1];
         |body|::reset_blocks(@mutable table);
+        mutable upgraded: [u8; 1024];
+        let upgraded_len: u64 = |fixtures|::insert_verbatim_flag(encoded, 63u64, 0u8, @mutable upgraded[..]);
+        let shifted_services: u64 = match services > 72u64 {
+            true -> services + 1u64,
+            false -> services
+        };
+        let shifted_synchronous: u64 = match synchronous > 72u64 {
+            true -> synchronous + 1u64,
+            false -> synchronous
+        };
         let result: |body|::ScalarBodyResult = |body|::read_with_records(
-            encoded,
+            @upgraded[0u64..upgraded_len],
             @|prelude|::QualificationRows { .. },
             @ids[..0],
             63,
@@ -1334,9 +1362,13 @@ public machine test_native_service_reach_matches_both_contract_lists()
             @mutable heads[..],
             true,
             @rows[..0],
-            |body|::ContractSpans { services: services, synchronous: synchronous, .. }
+            |body|::ContractSpans {
+                services: shifted_services,
+                synchronous: shifted_synchronous,
+                ..
+            }
         );
-        result.ok && result.next_offset +| 12 == encoded.length
+        result.ok && result.next_offset +| 12 == upgraded_len
     }
 }
 

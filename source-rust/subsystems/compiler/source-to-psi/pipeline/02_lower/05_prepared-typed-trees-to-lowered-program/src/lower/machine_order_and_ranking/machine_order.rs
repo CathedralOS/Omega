@@ -783,6 +783,7 @@ mod outcome_tests {
         TerminalMachine {
             call_formations: Default::default(),
             assembly_target_requirement: Default::default(),
+            assembly_verbatim: false,
             id,
             attachment: None,
             ranked_scc: None,

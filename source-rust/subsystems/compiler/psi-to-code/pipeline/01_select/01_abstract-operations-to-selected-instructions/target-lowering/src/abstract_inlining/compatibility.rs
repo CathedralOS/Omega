@@ -85,7 +85,7 @@ pub(super) fn callee_is_sound_to_inline(
     {
         return false;
     }
-    if lowering_facts.is_some_and(|facts| facts.assembly_call_plan(callee.machine).is_some()) {
+    if lowering_facts.is_some_and(|facts| facts.assembly_hardware_entry(callee.machine).is_some()) {
         return false;
     }
     if !callee.entry_claims.is_empty() || !callee.block_entry_claims.is_empty() {
@@ -177,6 +177,7 @@ pub(super) fn callee_is_sound_to_inline(
                     | RegisterAccessEvent::ModelSpecificRead { .. }
                     | RegisterAccessEvent::ModelSpecificWrite { .. } => return false,
                     RegisterAccessEvent::CpuPause
+                    | RegisterAccessEvent::CpuNop
                     | RegisterAccessEvent::PrefetchRead { .. }
                     | RegisterAccessEvent::MemoryFence { .. }
                     | RegisterAccessEvent::CpuFeatureProbe(_)

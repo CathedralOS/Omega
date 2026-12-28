@@ -776,6 +776,7 @@ fn constant_artifact(through_boundary: bool) -> Arc<CanonicalTerminalArtifact> {
             ..MachineContract::empty(ContractId::new(1).unwrap())
         },
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
     });
     if through_boundary {
         let boundary = semantic_vocabulary::BoundaryMachineId::new(1).unwrap();

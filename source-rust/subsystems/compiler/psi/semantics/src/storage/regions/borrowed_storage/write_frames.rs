@@ -1255,6 +1255,7 @@ mod tests {
         };
         let mut machine = TerminalMachine {
             assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id: MachineId::new(1).unwrap(),
             attachment: None,
             ranked_scc: None,
@@ -1303,6 +1304,7 @@ mod tests {
             let contract_id = ContractId::new(ordinal).unwrap();
             module.machines.push(TerminalMachine {
                 assembly_target_requirement: RegisterTargetApplicability::Any,
+                assembly_verbatim: false,
                 id: machine_id,
                 attachment: None,
                 ranked_scc: None,
@@ -1550,6 +1552,7 @@ mod tests {
         provider_contract.declaration = Some(checked_source);
         module.machines.push(TerminalMachine {
             assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id: provider_machine_id,
             attachment: None,
             ranked_scc: None,
@@ -1604,6 +1607,7 @@ mod tests {
         ));
         module.machines.push(TerminalMachine {
             assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id: caller_machine_id,
             attachment: None,
             ranked_scc: None,

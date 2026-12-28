@@ -504,6 +504,7 @@ impl<'a> AuthorityGraph<'a> {
                             let portable_cpu_hint = matches!(
                                 register_operation,
                                 terminal_psi::RegisterOperation::CpuPause
+                                    | terminal_psi::RegisterOperation::CpuNop
                                     | terminal_psi::RegisterOperation::PrefetchRead { .. }
                             ) && matches!(
                                 target_architecture,

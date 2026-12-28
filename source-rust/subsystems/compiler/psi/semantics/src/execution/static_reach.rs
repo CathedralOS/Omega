@@ -1211,6 +1211,7 @@ mod tests {
         ));
         let machine = TerminalMachine {
             assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             id: machine_id,
             attachment: None,
             ranked_scc: None,

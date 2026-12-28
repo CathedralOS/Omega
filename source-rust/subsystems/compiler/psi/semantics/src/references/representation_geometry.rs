@@ -1255,6 +1255,7 @@ mod tests {
             id: MachineId::new(1).unwrap(),
             entry: BlockId::new(1).unwrap(),
             assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
             attachment: None,
             ranked_scc: None,
             structural_places: vec![terminal_psi::StructuralPlaceDeclaration {

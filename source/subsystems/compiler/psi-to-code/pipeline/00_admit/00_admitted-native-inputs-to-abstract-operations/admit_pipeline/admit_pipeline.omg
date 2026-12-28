@@ -642,7 +642,7 @@ machine lower_operation_entry(
         false -> 99u32,
         true ->
             match {
-                operation_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE ->
+                operation_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE || operation_kind == |abstract_ir|::ADMIT_OP_CPU_NOP ->
                     match source_operation.psi_operation != 0 && source_operation.obligation == 0 && source_operation.overflow_policy == 0 && source_operation.result_value_id == 0
                             && source_operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_UNIT && source_operation.left_value_id == 0 && source_operation.right_value_id == 0
                             && !source_operation.has_immediate && source_operation.call_target_id == 0 && source_operation.literal.length == 0 {
@@ -1994,7 +1994,7 @@ machine validate_function_header(
     let pt_start: u64 = function_input.parameter_types.start as u64;
     let pt_count: u64 = function_input.parameter_types.count as u64;
     let outcome: u32 = match {
-        !|exec_scope|::scope_target_accepts(function_input.assembly_target_req, scope_arch) ->
+        !|exec_scope|::scope_target_accepts(function_input.assembly_target_req, scope_arch) || (function_input.assembly_verbatim && (scope_arch == 2u8 || scope_arch == 3u8)) ->
             fail_state(state, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, function_cursor),
         function_input.result_kind > |abstract_calls|::RESULT_STRUCTURAL || (function_input.result_kind == |abstract_calls|::RESULT_STRUCTURAL) != (function_input.result_structural_type != 0) ->
             fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor),
@@ -2246,7 +2246,8 @@ machine emit_function_with_lookup(
                                     result_scalar_type: function_input.result_scalar_type,
                                     result_structural_type: function_input.result_structural_type
                                 },
-                                assembly_target_req: function_input.assembly_target_req
+                                assembly_target_req: function_input.assembly_target_req,
+                                assembly_verbatim: function_input.assembly_verbatim
                             };
                             |abstract_ir|::ADMIT_OK
                         }

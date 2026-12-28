@@ -1227,7 +1227,7 @@ fn fence_event_identity_keeps_target_mask_and_authority_separate() {
         assert!(contract.clobbers.is_empty() && contract.operands.is_empty());
         assert_eq!(contract.target, kind.target());
     }
-    assert_eq!(AsmRegisterOperation::from_catalog_tag(0x509), None);
+    assert_eq!(AsmRegisterOperation::from_catalog_tag(0x50a), None);
     for option in ["ish", "osh", "nsh", "0", "", "SY"] {
         assert_eq!(AsmFenceKind::from_aarch64_option(option), None);
     }
@@ -1247,6 +1247,7 @@ fn cpu_hint_event_tags_are_portable_and_authority_free() {
             0x508,
             AsmRegisterOperation::PrefetchRead { streaming: true },
         ),
+        (0x509, AsmRegisterOperation::CpuNop),
     ] {
         assert_eq!(operation.catalog_tag(), tag);
         assert_eq!(AsmRegisterOperation::from_catalog_tag(tag), Some(operation));
@@ -1256,7 +1257,13 @@ fn cpu_hint_event_tags_are_portable_and_authority_free() {
         );
         assert!(!operation.requires_service_authority());
         assert!(operation.result_carrier().is_none());
+        assert!(operation.is_admitted());
     }
+    assert_eq!(
+        AsmRegisterOperation::from_intrinsic_name("asm#nop"),
+        Some(AsmRegisterOperation::CpuNop)
+    );
+    assert!(AsmRegisterOperation::CpuNop.input_carriers().is_empty());
 }
 
 #[test]

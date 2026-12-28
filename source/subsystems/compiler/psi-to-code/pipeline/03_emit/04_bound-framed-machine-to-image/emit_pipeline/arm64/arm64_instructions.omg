@@ -283,7 +283,7 @@ machine encode_aarch64_instruction(
             |forms|::encode_integer_form(text_store, |machine_forms|::ARCH_AARCH64, trapping_table, bf_trapping, instruction, site, cursor, workspace),
         operation == |machine_forms|::OP_CPU_PAUSE ->
             |text|::finish_instruction(|text|::append_u32_le_text(0xd503203fu32, cursor.text_len, text_store), cursor, site),
-        operation == |machine_forms|::OP_NOP -> {
+        operation == |machine_forms|::OP_NOP || operation == |machine_forms|::OP_CPU_NOP -> {
             let next_length: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_NOP, cursor.text_len, text_store);
             match next_length > |text|::REL32_SPAN {
                 true -> |text|::EncodeCursor {

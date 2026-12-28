@@ -121,6 +121,7 @@ fn whole_byte_windows_require_zero_and_their_own_immediate_measurement() {
     .into();
     let machine = TerminalMachine {
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: MachineId::new(1).unwrap(),
         attachment: None,
         ranked_scc: None,
@@ -265,6 +266,7 @@ fn boolean_forwarding_machine() -> TerminalMachine {
     );
     TerminalMachine {
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: MachineId::new(1).unwrap(),
         attachment: None,
         ranked_scc: None,

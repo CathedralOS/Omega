@@ -489,12 +489,20 @@ pub(crate) fn scan_plan_streaming_facts(
                             has_fixed_activations = true;
                         }
                     }
-                    LegalizedScalarInstructionKind::RegisterAccess { event, .. }
-                        if check_x86_probe && !dispatch =>
-                    {
-                        if let terminal_psi::RegisterOperation::CpuFeatureProbe(
-                            target::CpuFeature::X86_64(feature),
-                        ) = event.operation()
+                    LegalizedScalarInstructionKind::RegisterAccess { event, .. } => {
+                        if let terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite {
+                            target,
+                            ..
+                        } = event
+                        {
+                            entries.push(*target);
+                            code_layout_machines.push(*target);
+                        }
+                        if check_x86_probe
+                            && !dispatch
+                            && let terminal_psi::RegisterOperation::CpuFeatureProbe(
+                                target::CpuFeature::X86_64(feature),
+                            ) = event.operation()
                         {
                             has_any_x86_probe = true;
                             if target::X86FeatureSet::from_feature(feature)

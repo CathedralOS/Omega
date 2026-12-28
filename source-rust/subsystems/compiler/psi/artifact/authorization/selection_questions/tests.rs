@@ -382,6 +382,7 @@ fn machine(id: MachineId, identity: terminal_psi::TerminalIdentityIndex) -> Term
     let block = BlockId::new(1).unwrap();
     TerminalMachine {
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id,
         attachment: None,
         ranked_scc: None,

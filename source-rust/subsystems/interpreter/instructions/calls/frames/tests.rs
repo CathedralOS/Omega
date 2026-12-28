@@ -36,6 +36,7 @@ pub(crate) fn empty_program() -> Arc<AdmittedTerminalProgram<'static>> {
     let mut module = TerminalModule::for_entry(machine);
     module.machines.push(TerminalMachine {
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: machine,
         attachment: None,
         structural_places: Default::default(),

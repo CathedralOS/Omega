@@ -367,6 +367,7 @@ register_model::isa_instruction_keys! {
         X86_64_COUNT_ONES_U64 = 2620 => count_ones_u64,
         X86_64_COUNT_ONES_U32 = 2621 => count_ones_u32,
         X86_64_PACKED_STORE_128_STREAMING = 2622 => packed_store_128_streaming,
+        X86_64_CPU_NOP = 2623 => cpu_nop,
     }
 }
 

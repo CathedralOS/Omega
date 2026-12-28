@@ -14,6 +14,7 @@ pub fn encode_function_abi(bytes: &mut Vec<u8>, abi: &LegalizedFunctionAbi) {
     encode_option(bytes, abi.assembly_hardware_entry, |bytes, entry| {
         bytes.push(entry.wire_tag())
     });
+    bytes.push(u8::from(abi.assembly_verbatim));
     encode_len(bytes, abi.assembly_register_versions.len());
     for version in abi.assembly_register_versions.iter() {
         bytes.extend_from_slice(&version.edge.get().to_le_bytes());

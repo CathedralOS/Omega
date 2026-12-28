@@ -204,7 +204,8 @@ public machine test_assembly_adjacent_and_machine_exit_validation(
         true,
         true,
         42u32,
-        0u32
+        0u32,
+        true
     );
     // Adjacent transition after a terminating return fails.
     let adj_after_return: u8 = |control_flow_and_exits|::validate_asm_block_adjacent_and_exit(
@@ -216,7 +217,8 @@ public machine test_assembly_adjacent_and_machine_exit_validation(
         true,
         true,
         42u32,
-        0u32
+        0u32,
+        true
     );
     // Adjacent transition to wrong label fails.
     let adj_missing: u8 = |control_flow_and_exits|::validate_asm_block_adjacent_and_exit(
@@ -228,10 +230,11 @@ public machine test_assembly_adjacent_and_machine_exit_validation(
         true,
         true,
         99u32,
-        0u32
+        0u32,
+        true
     );
-    // Machine body block with fallthrough and no adjacent fails; return succeeds.
-    let mach_incomplete: u8 = |control_flow_and_exits|::validate_asm_block_adjacent_and_exit(
+    // Straight-line root/leaf block without nested continuations completes normally at `}`.
+    let mach_implicit_return: u8 = |control_flow_and_exits|::validate_asm_block_adjacent_and_exit(
         0u32,
         |control_flow_and_exits|::ASM_PARENT_NONE,
         |control_flow_and_exits|::ASM_EXIT_FALLTHROUGH,
@@ -240,7 +243,34 @@ public machine test_assembly_adjacent_and_machine_exit_validation(
         false,
         false,
         0u32,
-        |control_flow_and_exits|::ASM_PARENT_NONE
+        |control_flow_and_exits|::ASM_PARENT_NONE,
+        false
+    );
+    // Block with nested local continuations rejects implicit fallthrough (must end in explicit transfer/exit).
+    let mach_nested_incomplete: u8 = |control_flow_and_exits|::validate_asm_block_adjacent_and_exit(
+        0u32,
+        |control_flow_and_exits|::ASM_PARENT_NONE,
+        |control_flow_and_exits|::ASM_EXIT_FALLTHROUGH,
+        false,
+        0u32,
+        true,
+        true,
+        42u32,
+        0u32,
+        true
+    );
+    // Conditional branch without explicit `transition -> next;` always rejects even on a leaf block.
+    let mach_zero_flag_incomplete: u8 = |control_flow_and_exits|::validate_asm_block_adjacent_and_exit(
+        0u32,
+        |control_flow_and_exits|::ASM_PARENT_NONE,
+        |control_flow_and_exits|::ASM_EXIT_ZERO_FLAG,
+        false,
+        0u32,
+        false,
+        false,
+        0u32,
+        |control_flow_and_exits|::ASM_PARENT_NONE,
+        false
     );
     let mach_return: u8 = |control_flow_and_exits|::validate_asm_block_adjacent_and_exit(
         0u32,
@@ -251,11 +281,13 @@ public machine test_assembly_adjacent_and_machine_exit_validation(
         false,
         false,
         0u32,
-        |control_flow_and_exits|::ASM_PARENT_NONE
+        |control_flow_and_exits|::ASM_PARENT_NONE,
+        false
     );
 
     let check_passed: bool8 = adj_ok == |control_flow_and_exits|::ASM_CFG_OK && adj_after_return == |control_flow_and_exits|::ASM_CFG_ERR_TRANSITION_AFTER_TERMINATOR
-        && adj_missing == |control_flow_and_exits|::ASM_CFG_ERR_MISSING_ADJACENT_BLOCK && mach_incomplete == |control_flow_and_exits|::ASM_CFG_ERR_INCOMPLETE_MACHINE_TERMINATOR
+        && adj_missing == |control_flow_and_exits|::ASM_CFG_ERR_MISSING_ADJACENT_BLOCK && mach_implicit_return == |control_flow_and_exits|::ASM_CFG_OK
+        && mach_nested_incomplete == |control_flow_and_exits|::ASM_CFG_ERR_INCOMPLETE_MACHINE_TERMINATOR && mach_zero_flag_incomplete == |control_flow_and_exits|::ASM_CFG_ERR_INCOMPLETE_MACHINE_TERMINATOR
         && mach_return == |control_flow_and_exits|::ASM_CFG_OK;
     require_true(check_passed);
 }

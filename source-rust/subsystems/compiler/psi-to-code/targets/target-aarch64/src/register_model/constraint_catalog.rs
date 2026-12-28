@@ -272,7 +272,7 @@ pub fn aarch64_register_constraint_catalog(
         // Control flow, scalar, memory, and flag-defining GPR rows.
         [AARCH64_CRASH, AARCH64_JUMP] => [], uses ["pc"], defs ["pc"];
         [AARCH64_CONDITIONAL_BRANCH] => [], uses ["nzcv", "pc"], defs ["pc"];
-        [AARCH64_MEMORY_FENCE, AARCH64_CPU_PAUSE, AARCH64_ATOMIC_FENCE] => [];
+        [AARCH64_MEMORY_FENCE, AARCH64_CPU_PAUSE, AARCH64_CPU_NOP, AARCH64_ATOMIC_FENCE] => [];
         [AARCH64_PREFETCH_READ] => [UseGpr64];
         [AARCH64_MATERIALIZE_I64, AARCH64_BYTE_LITERAL_IMAGE_ADDRESS] => [DefGpr64];
         [AARCH64_MATERIALIZE_BOOLEAN] => [DefGpr64], uses ["nzcv"];

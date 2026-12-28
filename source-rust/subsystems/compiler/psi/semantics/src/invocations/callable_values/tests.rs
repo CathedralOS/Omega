@@ -37,6 +37,7 @@ fn machine(id: u64) -> TerminalMachine {
     let entry = BlockId::new(1).unwrap();
     TerminalMachine {
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: machine_id(id),
         attachment: None,
         ranked_scc: None,

@@ -53,6 +53,7 @@ public data BlockSelectionState {
     current_block: u32;
     highest_vreg: u64;
     scratch_ring: u8;
+    assembly_verbatim: bool8;
 }
 
 public data BlockFusionScratch {
@@ -3650,6 +3651,59 @@ machine select_single_operation_no_inline(
                     )
             }
         },
+        operation_kind == |abstract_ir|::ADMIT_OP_CPU_NOP -> {
+            let valid: bool8 = (target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 || target_arch == |abstract_ir|::TARGET_ARCH_ALPHA)
+                && operation.psi_operation != 0 && operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_UNIT && operation.result_value_id == 0
+                && operation.left_value_id == 0 && operation.right_value_id == 0 && !operation.has_immediate;
+            match {
+                !valid ->
+                    record_select_refusal(
+                        output_selected,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
+                        si_trapping,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
+                        |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP,
+                        operation_index
+                    ),
+                !state.assembly_verbatim -> |selected_ir|::SELECT_OK,
+                _ -> {
+                    let nop_entry: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                        opcode: |selected_ir|::SEL_OP_CPU_NOP,
+                        ..
+                    };
+                    match |word|::append(
+                            output_selected,
+                            selected_functions,
+                            selected_blocks,
+                            selected_instructions,
+                            selected_terminators,
+                            si_trapping,
+                            selected_argument_virtual_registers,
+                            selected_argument_parameter_bits,
+                            @nop_entry
+                        ) {
+                        true -> |selected_ir|::SELECT_OK,
+                        false ->
+                            record_select_refusal(
+                                output_selected,
+                                selected_functions,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
+                                |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                                operation_index
+                            )
+                    }
+                }
+            }
+        },
         operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS ->
             select_literal_address_op(
                 target_arch,
@@ -4720,6 +4774,7 @@ machine emit_inlined_direct_call(
 {
     let root_base: u64 = state.highest_vreg;
     advance_scratch_vreg(state, plan.next_highest_vreg);
+    state.assembly_verbatim = state.assembly_verbatim || plan.callee_verbatim;
     let no_arguments: |acyclic_inline|::ResolvedArgs = |acyclic_inline|::empty_resolved_args();
     let no_ret: |acyclic_inline|::DirectReturnTarget = |acyclic_inline|::no_direct_return();
     let argument_start: u64 = caller_operation.arguments.start as u64;
@@ -4839,14 +4894,14 @@ machine remap_frame_op(
     ret: @|acyclic_inline|::DirectReturnTarget
 ) -> |abstract_ir|::AbstractOperationEntry {
     let operation_kind: u8 = raw_operation.operation_kind;
-    let ignores_left: bool8 = |abstract_ir|::scalar_constant(operation_kind) || operation_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE || operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS
-        || operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
+    let ignores_left: bool8 = |abstract_ir|::scalar_constant(operation_kind) || operation_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE || operation_kind == |abstract_ir|::ADMIT_OP_CPU_NOP
+        || operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS || operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
     let ignores_right: bool8 = ignores_left || operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || operation_kind == |abstract_ir|::ADMIT_OP_ZEXT
         || operation_kind == |abstract_ir|::ADMIT_OP_SEXT || operation_kind == |abstract_ir|::ADMIT_OP_NOT || operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD
         || operation_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS || operation_kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS || operation_kind == |abstract_ir|::ADMIT_OP_SWAP_BYTES
         || operation_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES || |abstract_ir|::integer_conversion(operation_kind) || (raw_operation.has_immediate
         && operation_kind != |abstract_ir|::ADMIT_OP_STORE_FIELD);
-    let mapped_res: u64 = match operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD || operation_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE {
+    let mapped_res: u64 = match operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD || operation_kind == |abstract_ir|::ADMIT_OP_CPU_PAUSE || operation_kind == |abstract_ir|::ADMIT_OP_CPU_NOP {
         true -> 0u64,
         false -> resolve_frame_vreg(raw_operation.result_value_id, virtual_register_base, arguments, ret)
     };
@@ -5579,7 +5634,7 @@ machine select_single_operation(
         && b_use_counts.length >= MAX_TRACKED_VREGS
 {
     let caller_operation: @|abstract_ir|::AbstractOperationEntry = @operations[operation_index];
-    let outcome: u32 = match caller_operation.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+    let outcome: u32 = match !state.assembly_verbatim && caller_operation.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
         false ->
             select_single_operation_no_inline(
                 record_rows,
@@ -6296,6 +6351,7 @@ machine emit_direct_call_at_depth(
 {
     let root_base: u64 = state.highest_vreg;
     advance_scratch_vreg(state, plan.next_highest_vreg);
+    state.assembly_verbatim = state.assembly_verbatim || plan.callee_verbatim;
     let c_argument_start: u64 = raw_operation.arguments.start as u64;
     let sub_arguments: |acyclic_inline|::ResolvedArgs = match plan.can_substitute_args {
         true -> resolve_args_for_call(argument_values, c_argument_start, plan.arg_count, virtual_register_base, caller_arguments, caller_ret),
@@ -7241,6 +7297,7 @@ machine emit_guard_outer_nested_call(
                 true -> {
                     let inner_base_virtual_register: u64 = state.highest_vreg;
                     advance_scratch_vreg(state, gplan.next_highest_vreg);
+                    state.assembly_verbatim = state.assembly_verbatim || gplan.callee_verbatim;
                     let g_argument_start: u64 = raw_operation.arguments.start as u64;
                     let g_sub_arguments: |acyclic_inline|::ResolvedArgs = match gplan.can_substitute_args {
                         true -> resolve_args_for_call(argument_values, g_argument_start, gplan.arg_count, virtual_register_base, arguments, ret),
@@ -7696,6 +7753,7 @@ machine emit_guard_branch_callee(
 {
     let root_base: u64 = state.highest_vreg;
     advance_scratch_vreg(state, plan.next_highest_vreg);
+    state.assembly_verbatim = state.assembly_verbatim || plan.callee_verbatim;
     let no_arguments: |acyclic_inline|::ResolvedArgs = |acyclic_inline|::empty_resolved_args();
     let no_ret: |acyclic_inline|::DirectReturnTarget = |acyclic_inline|::no_direct_return();
     let argument_start: u64 = caller_operation.arguments.start as u64;
@@ -7869,7 +7927,7 @@ machine select_block_operations_loop(
         true -> {
             let current_operation: @|abstract_ir|::AbstractOperationEntry = @operations[operation_cursor];
             let empty_origins: [|inline_prov|::InlinedOperationOrigin; 0] = [];
-            let gplan: |acyclic_inline|::GuardBranchInlinePlan = match current_operation.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+            let gplan: |acyclic_inline|::GuardBranchInlinePlan = match !state.assembly_verbatim && current_operation.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
                 false -> |acyclic_inline|::skipped_guard_plan(),
                 true ->
                     |acyclic_inline|::plan_guard_branch_inline(
@@ -10320,6 +10378,7 @@ machine select_functions_loop(
                             state.current_block = 0u32;
                             state.machine_id = function_entry.row.machine_id;
                             state.entry_block = function_entry.row.entry_block_id as u64;
+                            state.assembly_verbatim = function_entry.assembly_verbatim;
                             collect_use_owners(
                                 blocks,
                                 terminators,
@@ -10426,6 +10485,7 @@ machine select_functions_loop(
                                     output_selected.function_count = index + 1;
                                     selected_functions[index] = |selected_ir|::SelectedFunctionEntry {
                                         indirect_result: state.result_pointer != 0,
+                                        assembly_verbatim: state.assembly_verbatim,
                                         machine_id: function_entry.row.machine_id,
                                         entry_block_id: (function_entry.row.entry_block_id as u64),
                                         parameter_start: parameter_start,

@@ -80,6 +80,7 @@ fn two_machine_module() -> TerminalModule {
     let machine1 = TerminalMachine {
         call_formations: Default::default(),
         assembly_target_requirement: Default::default(),
+        assembly_verbatim: false,
         id: m1_id,
         attachment: None,
         ranked_scc: None,
@@ -145,6 +146,7 @@ fn two_machine_module() -> TerminalModule {
     let machine2 = TerminalMachine {
         call_formations: Default::default(),
         assembly_target_requirement: Default::default(),
+        assembly_verbatim: false,
         id: m2_id,
         attachment: None,
         ranked_scc: None,
@@ -702,7 +704,10 @@ fn win64_vzeroupper_preserves_callee_saved_xmm_while_vzeroall_fails_closed() {
         native_pcc_verifier::verify_native_body_with_index(&psi_index, &text, &witness)
     };
 
-    assert!(run([0xc5, 0xf8, 0x77]).is_ok(), "vzeroupper preserves XMM6..15");
+    assert!(
+        run([0xc5, 0xf8, 0x77]).is_ok(),
+        "vzeroupper preserves XMM6..15"
+    );
     assert!(matches!(
         run([0xc5, 0xfc, 0x77]),
         Err(NativePccError::CalleeSavedRegisterClobbered {

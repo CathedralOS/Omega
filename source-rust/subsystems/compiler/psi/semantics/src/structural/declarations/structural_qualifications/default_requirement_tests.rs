@@ -65,6 +65,7 @@ pub(super) fn machine() -> TerminalMachine {
         });
     TerminalMachine {
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: MachineId::new(1).unwrap(),
         attachment: None,
         ranked_scc: None,

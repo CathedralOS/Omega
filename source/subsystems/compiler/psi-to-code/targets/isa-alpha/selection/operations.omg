@@ -2822,7 +2822,7 @@ public machine emit(
 ) -> bool8 {
     let outcome: bool8 = match {
         operation.opcode == |machine_forms|::OP_NOP -> true,
-        operation.opcode == |machine_forms|::OP_CPU_PAUSE ->
+        operation.opcode == |machine_forms|::OP_CPU_PAUSE || operation.opcode == |machine_forms|::OP_CPU_NOP ->
             operation.destination_preg == |bound|::PHYS_REG_NONE && operation.destination_spill_slot == |bound|::SPILL_SLOT_NONE && operation.source_left_preg == |bound|::PHYS_REG_NONE
                 && operation.source_left_spill_slot == |bound|::SPILL_SLOT_NONE && operation.source_right_preg == |bound|::PHYS_REG_NONE && operation.source_right_spill_slot == |bound|::SPILL_SLOT_NONE,
         operation.opcode == |machine_forms|::OP_STORE_MEM -> store_mem(table, out, func, operation),

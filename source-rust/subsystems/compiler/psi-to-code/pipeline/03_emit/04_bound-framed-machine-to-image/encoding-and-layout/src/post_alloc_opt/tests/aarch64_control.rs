@@ -926,6 +926,7 @@ fn aapcs64_void_contracts(machine: MachineId) -> selected_instructions::Selected
         assembly_return: None,
         assembly_register_versions: std::sync::Arc::from([]),
         assembly_hardware_entry: None,
+        assembly_verbatim: false,
     }];
     let publication = [NativeFunctionPublication {
         machine,

@@ -649,7 +649,9 @@ impl PreparedSelectedOptimization {
             .base_contracts
             .function_abi(function.machine)
             .is_some_and(|abi| {
-                abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
+                abi.assembly_verbatim
+                    || abi.assembly_return.is_some()
+                    || abi.assembly_hardware_entry.is_some()
             });
 
         for &rewrite in &self.rewrites {
@@ -822,19 +824,21 @@ impl PreparedSelectedOptimization {
         }
 
         // Choose feature-specific x86 forms on the final selected CFG.
-        let x86_forms_entry = self
-            .x86_features
-            .as_ref()
-            .map_or(X86FeatureSet::EMPTY, |f| f.x86_forms_entries[sorted_index]);
-        let specialized_x86 = select_x86_forms_for_function(
-            &mut function,
-            x86_forms_entry,
-            &self.register_environment,
-            &mut scratch.machines,
-            &mut selected_value_ranges,
-        )
-        .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
-        structural_changed |= specialized_x86;
+        if !requires_assembly_sequence {
+            let x86_forms_entry = self
+                .x86_features
+                .as_ref()
+                .map_or(X86FeatureSet::EMPTY, |f| f.x86_forms_entries[sorted_index]);
+            let specialized_x86 = select_x86_forms_for_function(
+                &mut function,
+                x86_forms_entry,
+                &self.register_environment,
+                &mut scratch.machines,
+                &mut selected_value_ranges,
+            )
+            .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
+            structural_changed |= specialized_x86;
+        }
 
         selected_instructions::verify_selected_function_invariants_with_scratch(
             &function,
@@ -1256,7 +1260,9 @@ impl DispatchGraph {
                     || program_contracts
                         .function_abi(function.machine)
                         .is_some_and(|abi| {
-                            abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
+                            abi.assembly_verbatim
+                                || abi.assembly_hardware_entry.is_some()
+                                || abi.assembly_return.is_some()
                         });
                 externally_entered[function_index] = is_external;
             }

@@ -72,7 +72,7 @@ machine classify_payload(
             let event: |wire|::ReadU16Result = |wire|::read_u16(@mutable reader, payload);
             match {
                 service != |codec|::CODEC_OK || event.status != |codec|::CODEC_OK -> Observation::Malformed,
-                event.value == |registers|::TAG_CPU_PAUSE || event.value == |registers|::TAG_PREFETCH_READ || event.value == |registers|::TAG_PREFETCH_READ_STREAMING ->
+                event.value == |registers|::TAG_CPU_PAUSE || event.value == |registers|::TAG_CPU_NOP || event.value == |registers|::TAG_PREFETCH_READ || event.value == |registers|::TAG_PREFETCH_READ_STREAMING ->
                     Observation::Internal,
                 _ -> Observation::Unsupported
             }

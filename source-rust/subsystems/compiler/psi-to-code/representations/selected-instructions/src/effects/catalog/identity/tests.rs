@@ -86,7 +86,7 @@ fn keys() -> SelectedConstraintKeys {
             installed_interrupt_cpu_check: 912, installed_interrupt_task_commit: 913,
             installed_interrupt_table_publication: 914, code_segment_reload: 909,
             data_segment_reload: 910, segment_selector_read: 911, memory_fence: 812,
-            cpu_pause: 1905, prefetch_read: 1906, atomic_fence: 800, access_read: 806,
+            cpu_pause: 1905, cpu_nop: 2623, prefetch_read: 1906, atomic_fence: 800, access_read: 806,
             access_write: 807, atomic_load: 54, atomic_store: 55, atomic_update: 56,
             atomic_compare_exchange: 57, atomic_compare_exchange_once: 59,
             atomic_compare_exchange_wide: 1917, atomic_bitwise_update: 58, privileged_crash: 915,
@@ -890,9 +890,9 @@ macro_rules! pinned_family_tags {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 605] = pinned_family_tags! {
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 606] = pinned_family_tags! {
     unit {
-        InterruptControl => 256, MemoryFence => 257, CpuPause => 1902, PrefetchRead => 1903,
+        InterruptControl => 256, MemoryFence => 257, CpuPause => 1902, CpuNop => 2044, PrefetchRead => 1903,
         InvokeNoNormal => 258, GlobalDescriptorTableLoad => 259,
         GlobalDescriptorTableStore => 260, FxStateSave => 419, FxStateRestore => 420,
         PrivilegeInterruptReturn => 421, PrivilegeSystemReturn => 422, SwapGsBase => 423,

@@ -788,7 +788,7 @@ fn negative_twins_invalid_or_unauthorized_asm_fail_closed_with_zero_ices() {
         ),
         (
             "missing_terminator_fallthrough",
-            "asm machine bad() -> u32 { mov eax, 42; }
+            "asm machine bad() -> u32 { mov eax, 42; asm machine next requires eax == 42u32 { ret; } }
              public machine main() { let _x: u32 = bad(); }",
         ),
         (

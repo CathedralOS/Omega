@@ -203,19 +203,28 @@ machine write_machine_body(
         true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             let spec_id_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(@mutable scratch.encode_arena[..], offset, spec.id);
-            // Field 2: assembly_target_requirement = 0 (Any)
+            // Field 2: assembly_target_requirement (0=Any, 1=X86_64, 2=Aarch64)
             let w1_tgt: |codec_bytes|::WriteResult = match spec_id_write_result.ok {
-                true -> |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], spec_id_write_result.next_pos, 0u8),
+                true -> |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], spec_id_write_result.next_pos, spec.assembly_target),
                 _ -> spec_id_write_result
             };
-            // Field 3: optional attachment (0 or 1 + u64 structural type ID)
-            let w1a: |codec_bytes|::WriteResult = match w1_tgt.ok {
-                false -> w1_tgt,
+            // Field 3: assembly_verbatim (0=false, 1=true)
+            let verbatim_byte: u8 = match spec.assembly_verbatim {
+                true -> 1u8,
+                false -> 0u8
+            };
+            let w1_verb: |codec_bytes|::WriteResult = match w1_tgt.ok {
+                true -> |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], w1_tgt.next_pos, verbatim_byte),
+                _ -> w1_tgt
+            };
+            // Field 4: optional attachment (0 or 1 + u64 structural type ID)
+            let w1a: |codec_bytes|::WriteResult = match w1_verb.ok {
+                false -> w1_verb,
                 true ->
                     match spec.has_attachment {
-                        false -> |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], w1_tgt.next_pos, 0u8),
+                        false -> |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], w1_verb.next_pos, 0u8),
                         true -> {
-                            let wa: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], w1_tgt.next_pos, 1u8);
+                            let wa: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], w1_verb.next_pos, 1u8);
                             match wa.ok {
                                 true -> |codec_bytes|::write_u64(@mutable scratch.encode_arena[..], wa.next_pos, spec.attachment_type),
                                 _ -> wa

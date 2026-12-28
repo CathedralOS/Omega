@@ -340,6 +340,7 @@ public machine clause_boundary(
                         "bytes"
                     )
                 },
+                word == |effects|::CLAUSE_WORD_VERBATIM -> !clause_word_is_an_operand(source, stream, cursor, word),
                 word == |effects|::CLAUSE_WORD_OTHER || word == |effects|::CLAUSE_WORD_RETIRED_INCREASES -> false,
                 _ -> !clause_word_is_an_operand(source, stream, cursor, word)
             }
@@ -742,6 +743,7 @@ machine is_ensures_scan_stop_word(
         |effects|::CLAUSE_WORD_BLOCKS -> true,
         |effects|::CLAUSE_WORD_SATISFIES -> true,
         |effects|::CLAUSE_WORD_STACK -> true,
+        |effects|::CLAUSE_WORD_VERBATIM -> true,
         |effects|::CLAUSE_WORD_OTHER -> false,
         |effects|::CLAUSE_WORD_RETIRED_INCREASES -> false,
         |effects|::CLAUSE_WORD_RETIRED_BOUNDARY -> false,

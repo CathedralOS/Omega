@@ -193,6 +193,7 @@ fn fixture(second_arrival: u64) -> TerminalModule {
     module.machines.push(TerminalMachine {
         call_formations: Default::default(),
         assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
         id: MachineId::new(1).unwrap(),
         attachment: None,
         ranked_scc: None,

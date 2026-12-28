@@ -148,6 +148,7 @@ mod tests {
                 semantic_vocabulary::ContractId::new(id).expect("nonzero contract id"),
             ),
             assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
         }
     }
 

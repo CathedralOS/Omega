@@ -1028,6 +1028,7 @@ mod tests {
         module.machines.push(terminal_psi::TerminalMachine {
             call_formations: Default::default(),
             assembly_target_requirement: Default::default(),
+            assembly_verbatim: false,
             id: entry,
             attachment: None,
             ranked_scc: None,

@@ -100,7 +100,7 @@ fn published_target_entry_emits_linux_image() {
     let artifact = CanonicalTerminalArtifact::from_bytes(SAVED).unwrap();
     assert_eq!(
         artifact.manifest().identity().to_string(),
-        "b4295b8628654a2ae6ba6187c5befa07e02c9a4db9e418899f3666a12ff20e41"
+        "524468cdc2c45243429abf50dae926b977b30ed7db36ff8bc87cad3c933fd60b"
     );
     let entry = artifact
         .semantic_module()

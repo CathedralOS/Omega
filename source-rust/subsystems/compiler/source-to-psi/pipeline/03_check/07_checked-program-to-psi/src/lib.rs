@@ -123,6 +123,7 @@ pub(crate) fn empty_test_machine(
     terminal_psi::TerminalMachine {
         call_formations: Default::default(),
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::default(),
+        assembly_verbatim: false,
         id,
         attachment: None,
         ranked_scc: None,

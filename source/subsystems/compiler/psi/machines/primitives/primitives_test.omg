@@ -163,7 +163,9 @@ public machine register_access_test(
     require_true(probe_event.imm == 3u32 && probe_event.op0 == 0u64);
 
     require_true(|register_access|::register_kind_is_valid(|register_access|::REG_TSC_READ));
-    require_true(!|register_access|::register_kind_is_valid(20u8));
+    require_true(|register_access|::register_kind_is_valid(|register_access|::REG_CPU_NOP));
+    require_true(|register_access|::register_input_count(|register_access|::REG_CPU_NOP) == 0u64);
+    require_true(!|register_access|::register_kind_is_valid(21u8));
     require_true(!|register_access|::register_kind_is_valid(255u8));
 }
 

@@ -458,15 +458,16 @@ machine write_machines(
             let contract_end: u64 = row.contract.end;
             // Machine wire layout at `body.start`:
             //   [0..8): machine_id (`u64`), [8]: assembly_target (`u8`),
-            //   [9..): optional attachment `StructuralTypeId`, then field 4 `ranked_scc`,
-            //   fields 5..11, and field 12 `blocks` ending at `body_end`.
-            match body_start <= body_end && body_end <= semantic.length && 9u64 <= body_end - body_start && contract_start <= contract_end && contract_end <= semantic.length {
+            //   [9]: assembly_verbatim (`u8` flag),
+            //   [10..): optional attachment `StructuralTypeId`, then field 5 `ranked_scc`,
+            //   fields 6..12, and field 13 `blocks` ending at `body_end`.
+            match body_start <= body_end && body_end <= semantic.length && 10u64 <= body_end - body_start && contract_start <= contract_end && contract_end <= semantic.length {
                 false -> {
                     cursor.ok = false;
                 },
                 true -> {
                     let body_bytes: @[u8] = @semantic[0u64..body_end];
-                    mutable body_reader: |wire|::WireReader = |wire|::WireReader { offset: body_start + 9u64 };
+                    mutable body_reader: |wire|::WireReader = |wire|::WireReader { offset: body_start + 10u64 };
                     let attachment: |wire|::ReadOptIdResult = |wire|::read_optional_id(@mutable body_reader, body_bytes);
                     let contract_bytes: @[u8] = @semantic[contract_start..contract_end];
                     let offsets: |format_primitives|::ContractReportOffsets = scan_contract_report_offsets(contract_bytes);

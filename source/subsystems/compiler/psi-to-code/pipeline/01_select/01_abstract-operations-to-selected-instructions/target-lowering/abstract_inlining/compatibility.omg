@@ -111,6 +111,7 @@ public const REG_EVENT_MEMORY_FENCE: u8 = 2u8;
 public const REG_EVENT_CPU_FEATURE_PROBE: u8 = 3u8;
 public const REG_EVENT_TSC_READ: u8 = 4u8;
 public const REG_EVENT_PRIVILEGED_IO: u8 = 5u8;
+public const REG_EVENT_CPU_NOP: u8 = 6u8;
 
 public const NO_PLACE: u64 = 18446744073709551615u64;
 
@@ -544,8 +545,8 @@ public machine structural_type_contains_borrowed_storage(
 machine register_event_sound_to_inline(
     event_tag: u8
 ) -> bool8 {
-    event_tag == REG_EVENT_CPU_PAUSE || event_tag == REG_EVENT_PREFETCH_READ || event_tag == REG_EVENT_MEMORY_FENCE || event_tag == REG_EVENT_CPU_FEATURE_PROBE
-        || event_tag == REG_EVENT_TSC_READ
+    event_tag == REG_EVENT_CPU_PAUSE || event_tag == REG_EVENT_CPU_NOP || event_tag == REG_EVENT_PREFETCH_READ || event_tag == REG_EVENT_MEMORY_FENCE
+        || event_tag == REG_EVENT_CPU_FEATURE_PROBE || event_tag == REG_EVENT_TSC_READ
 }
 
 machine borrow_at_sound_to_inline(

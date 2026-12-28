@@ -203,6 +203,7 @@ fn close_function_abi(
         assembly_return: function.assembly_return,
         assembly_register_versions: std::sync::Arc::clone(&function.assembly_register_versions),
         assembly_hardware_entry: function.assembly_hardware_entry,
+        assembly_verbatim: function.assembly_verbatim,
         machine: function.machine,
         call_plan: function.graph.call_plan.clone(),
         entry_scalar_codecs: entry_scalar_codecs(function, types)?.into(),
