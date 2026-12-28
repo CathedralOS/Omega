@@ -5,6 +5,9 @@ use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
+// All publication tables and name pools grow dynamically via DynamicBuffer<T>
+// with no static capacity caps; the public constants below remain solely as
+// nominal symbols for downstream consumers awaiting migration.
 public const MAX_SYMBOLS: u64 = 1310720u64;
 public const MAX_NAMES: u64 = 262144u64;
 public const MAX_NAME_BYTES: u64 = 4194304u64;

@@ -13,20 +13,18 @@ use lowered_types.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-// One-based handles reserve zero and the all-ones sentinel. Nominal page
-// sizes below are retained for consumers that test growth across old limits.
+// One-based u32 handles reserve zero and the all-ones sentinel.
+// All variable-size tables grow dynamically via DynamicBuffer<T>; the
+// remaining public `MAX_*` constants below are nominal compatibility symbols
+// retained only while downstream pipeline stages migrate off them.
 public const MAX_ROW_COUNT: u64 = 4294967294u64;
-public const MACHINE_PAGE_ROWS: u64 = 64u64;
-public const MAX_MACHINE_PAGES: u64 = 1024u64;
-public const MAX_LOWERED_MACHINES: u64 = MACHINE_PAGE_ROWS * MAX_MACHINE_PAGES;
+public const MAX_LOWERED_MACHINES: u64 = 65536u64;
 public const MAX_LOWERED_LOCALS: u64 = 524288u64;
 public const MAX_LOWERED_BLOCKS: u64 = 786432u64;
 // IDs span the whole product, including all instantiated bodies.
 // Only instructions need corresponding CheckedProgramVerdict rows.
 public const MAX_LOWERED_INSTS: u64 = 3145728u64;
 public const MAX_LOWERED_ARGS: u64 = 2097152u64;
-public const MAX_LITERAL_BYTES: u64 = 4194304u64;
-public const MAX_CONST_STRING_LITERALS: u64 = 4096u64;
 
 public data ConstStringLiteral [copy] {
     source_module: u32;
@@ -574,7 +572,6 @@ public data LowerRefusal [copy] {
 }
 
 public const MAX_CRASH_ROUTES: u64 = 131072u64;
-public const MAX_KERNEL_ASSUMPTIONS: u64 = 256u64;
 
 public data LoweredKernelAssumption [copy] {
     sym_id: u32;
@@ -582,8 +579,6 @@ public data LoweredKernelAssumption [copy] {
     type_param_count: u16;
     param_count: u16;
 }
-
-public const MAX_CALLBACK_DELEGATIONS: u64 = 256u64;
 
 public data LoweredCallbackDelegation [copy] {
     machine_id: u32;
@@ -604,8 +599,6 @@ public data CrashCondition [copy] {
     case Ordered(parameter: u32);
     case CpuFeatureAbsent(has_required: bool8, required_arch: u8, required_feature: u8, absent_arch: u8, absent_feature: u8);
 }
-
-public const MAX_CPU_FEATURE_GUARDS: u64 = 1024u64;
 
 public data CpuFeatureGuard [copy] {
     machine_id: u32;
@@ -792,7 +785,6 @@ public data ResultLowerBound [copy] {
 }
 
 public const MAX_PARAMETER_FIELD_BOUNDS: u64 = MAX_ROW_COUNT;
-public const MAX_BOUNDARY_REQUIRES: u64 = 4096u64;
 public const BOUNDARY_REQ_UNPROVED: u8 = 1u8;
 public const BOUNDARY_REQ_SCALAR_BOUND: u8 = 2u8;
 public const BOUNDARY_REQ_FIELD_BOUND: u8 = 3u8;
@@ -856,9 +848,7 @@ public machine field_range_holds(
 }
 
 public const MAX_RECORD_SYMBOLS: u64 = MAX_ROW_COUNT;
-public const MAX_RECORD_CASES: u64 = 65536u64;
 public const MAX_RECORD_FIELDS: u64 = 131072u64;
-public const MAX_RECORD_CANDIDATES: u64 = 65536u64;
 
 public data RecordCandidate [copy] {
     application: u32;
@@ -898,8 +888,6 @@ public data ResultBinary [copy] {
     suffix: u64;
 }
 
-public const MAX_RESULT_FIELD_IDENTITIES: u64 = MAX_ROW_COUNT;
-
 public data ResultFieldIdentity [copy] {
     preserves_source: bool8;
     owner: u64;
@@ -929,8 +917,6 @@ public data BoundaryResultRange [copy] {
 public const MAX_SERVICE_REACH: u64 = 32u64;
 public const MAX_SERVICE_CLOSURES: u64 = 128u64;
 public const MAX_SERVICE_ROW_SLOTS: u64 = 8192u64;
-public const SERVICE_ROW_SLAB_CAPACITY: u64 = MAX_SERVICE_ROW_SLOTS * MAX_SERVICE_REACH;
-public const SERVICE_ROW_CAPACITY: u64 = MAX_LOWERED_MACHINES * MAX_SERVICE_REACH;
 
 public data ServiceRowHeader [copy] {
     authored: bool8;
@@ -1022,14 +1008,12 @@ public data EnsuresFieldBound [copy] {
 }
 
 public const GUARD_RESULT_BOOL: u32 = 4294967295u32;
-public const MAX_RESULT_EXCLUDED_VARIANTS: u64 = MAX_ROW_COUNT;
 
 public data ResultExcludedVariant [copy] {
     owner: u64;
     variant_symbol: u32;
 }
 
-public const MAX_RESULT_CASE_DISJUNCTIONS: u64 = MAX_ROW_COUNT;
 public const MAX_CASE_DISJUNCTION_VARIANTS: u64 = 8u64;
 
 public data ResultCaseDisjunction [copy] {
@@ -1073,7 +1057,6 @@ public data ProgramExtent [copy] {
     case Rows(count: u64);
 }
 
-public const MAX_RANK_COMPONENTS: u64 = MAX_ROW_COUNT;
 public const MAX_FIELD_PREFIXES: u64 = MAX_ROW_COUNT;
 
 // Per-machine metadata packed into one growable buffer (replaces 14 separate arrays).
@@ -8802,9 +8785,10 @@ public machine reserve_service_row(
             let before: @[ServiceRowHeader] = |dynamic_buffer|::as_slice::<ServiceRowHeader>(@rows.rows);
             let previous: ServiceRowHeader = before[slot];
             let start: u64 = rows.symbols.length;
+            // Start sparse rows compactly (4 slots) and double geometrically.
             let doubled: u64 = previous.capacity *| 2u64;
-            let minimum: u64 = match needed < MAX_SERVICE_REACH {
-                true -> MAX_SERVICE_REACH,
+            let minimum: u64 = match needed < 4u64 {
+                true -> 4u64,
                 false -> needed
             };
             let growth: u64 = match doubled > MAX_ROW_COUNT {
@@ -8891,7 +8875,7 @@ public machine ensure_service_row_slot(
 ) -> u64
     reaches |virtual_memory|::OsPageMemory
 {
-    reserve_service_row(rows, slot, MAX_SERVICE_REACH)
+    reserve_service_row(rows, slot, 4u64)
 }
 
 public machine set_service_row_symbol(

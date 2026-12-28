@@ -1217,11 +1217,151 @@ public machine test_result_variant_guard_tables_append_and_reset_twins(
     require_true(dj_s.length > 0u64 && dj_s[0u64].variant_count == 2u8 && dj_s[0u64].variants[1] == 43u32);
     require_true(bufs.program.ensures_field_bound_count == 1u64 && ef_s.length > 0u64 && ef_s[0u64].guard_variant == 42u32);
 
-    // Reset clears counts in O(1), and appending grows dynamically past legacy MAX_RESULT_EXCLUDED_VARIANTS.
+    // Reset clears counts in O(1), and appending grows dynamically without static ceilings.
     |lowered_program|::init_lowered_program_for_symbols(@mutable bufs.program, 4u64);
     require_true(bufs.program.result_excluded_variant_count == 0u64);
     require_true(bufs.program.result_case_disjunction_count == 0u64);
     require_true(bufs.program.ensures_field_bound_count == 0u64);
     require_true(|lowered_program|::append_result_excluded_variant(@mutable bufs.program, excluded, 99u32));
     require_true(bufs.program.result_excluded_variant_count == 1u64 && |lowered_program|::is_ok(@bufs.program));
+}
+
+public machine test_dynamic_ir_growth_past_legacy_caps(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+
+    // 1. ServiceRows starts compactly at 4 slots and grows geometrically past 32 without losing entries.
+    require_true(|lowered_program|::set_service_row_symbol(@mutable bufs.program.reach, 0u64, 0u64, 100u64));
+    let initial_headers: @[|lowered_program|::ServiceRowHeader] = |dynamic_buffer|::as_slice::<|lowered_program|::ServiceRowHeader>(@bufs.program.reach.rows);
+    require_true(initial_headers.length >= 1u64 && initial_headers[0u64].capacity == 4u64);
+    fill_service_row(@mutable bufs.program.reach, 1u64, 40u64);
+    require_true(|lowered_program|::set_service_row_count(@mutable bufs.program.reach, 0u64, 40u64));
+    verify_service_row(@bufs.program.reach, 0u64, 40u64);
+    // Negative twin: index at/past MAX_ROW_COUNT fails closed.
+    require_true(!|lowered_program|::set_service_row_symbol(@mutable bufs.program.reach, 0u64, |lowered_program|::MAX_ROW_COUNT, 999u64));
+
+    // 2. Kernel assumptions, callback delegations, and CPU feature guards grow unboundedly past 256 / 1024.
+    fill_assumptions(@mutable bufs.program, 0u32, 300u32);
+    fill_callbacks(@mutable bufs.program, 0u32, 300u32);
+    fill_cpu_guards(@mutable bufs.program, 0u32, 1100u32);
+    require_true(bufs.program.kernel_assumption_count == 300u64);
+    require_true(bufs.program.callback_delegation_count == 300u64);
+    require_true(bufs.program.cpu_guard_count == 1100u64);
+    let assumptions: @[|lowered_program|::LoweredKernelAssumption] = |lowered_program|::kernel_assumptions_slice(@bufs.program);
+    let callbacks: @[|lowered_program|::LoweredCallbackDelegation] = |lowered_program|::callback_delegations_slice(@bufs.program);
+    let guards: @[|lowered_program|::CpuFeatureGuard] = |lowered_program|::cpu_guards_slice(@bufs.program);
+    require_true(assumptions.length >= 300u64 && assumptions[0u64].sym_id == 1u32 && assumptions[299u64].sym_id == 300u32);
+    require_true(callbacks.length >= 300u64 && callbacks[0u64].machine_id == 1u32 && callbacks[299u64].machine_id == 300u32);
+    require_true(guards.length >= 1100u64 && guards[0u64].machine_id == 1u32 && guards[1099u64].machine_id == 1100u32);
+    require_true(|lowered_program|::is_ok(@bufs.program));
+
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    require_true(bufs.program.kernel_assumption_count == 0u64 && bufs.program.callback_delegation_count == 0u64 && bufs.program.cpu_guard_count == 0u64);
+
+    machine fill_service_row(
+        rows: @mutable |lowered_program|::ServiceRows,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit
+        reaches |virtual_memory|::OsPageMemory
+        terminates by limit - index
+        crashes? Trap
+    {
+        match index == limit {
+            true -> {},
+            false -> {
+                require_true(|lowered_program|::set_service_row_symbol(rows, 0u64, index, 100u64 +| index));
+                fill_service_row(rows, index + 1u64, limit)
+            }
+        };
+    }
+
+    machine verify_service_row(
+        rows: @|lowered_program|::ServiceRows,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit
+        terminates by limit - index
+        crashes? Trap
+    {
+        match index == limit {
+            true -> {},
+            false -> {
+                let base: u64 = |lowered_program|::service_row_base(rows, 0u64);
+                let symbols: @[u64] = |lowered_program|::service_row_symbols_slice(rows);
+                require_true(base <= symbols.length && index < symbols.length - base && symbols[base + index] == 100u64 +| index);
+                verify_service_row(rows, index + 1u64, limit)
+            }
+        };
+    }
+
+    machine fill_assumptions(
+        program: @mutable |lowered_program|::LoweredProgram,
+        index: u32,
+        limit: u32
+    )
+        requires index <= limit
+        reaches |virtual_memory|::OsPageMemory
+        terminates by limit - index
+        crashes? Trap
+    {
+        match index == limit {
+            true -> {},
+            false -> {
+                let next: u32 = index + 1u32;
+                let row: |lowered_program|::LoweredKernelAssumption = |lowered_program|::LoweredKernelAssumption { sym_id: next, result_type: 1u32, .. };
+                require_true(|lowered_program|::append_kernel_assumption(program, row));
+                fill_assumptions(program, next, limit)
+            }
+        };
+    }
+
+    machine fill_callbacks(
+        program: @mutable |lowered_program|::LoweredProgram,
+        index: u32,
+        limit: u32
+    )
+        requires index <= limit
+        reaches |virtual_memory|::OsPageMemory
+        terminates by limit - index
+        crashes? Trap
+    {
+        match index == limit {
+            true -> {},
+            false -> {
+                let next: u32 = index + 1u32;
+                let row: |lowered_program|::LoweredCallbackDelegation = |lowered_program|::LoweredCallbackDelegation { machine_id: next, .. };
+                require_true(|lowered_program|::append_callback_delegation(program, row, next));
+                fill_callbacks(program, next, limit)
+            }
+        };
+    }
+
+    machine fill_cpu_guards(
+        program: @mutable |lowered_program|::LoweredProgram,
+        index: u32,
+        limit: u32
+    )
+        requires index <= limit
+        reaches |virtual_memory|::OsPageMemory
+        terminates by limit - index
+        crashes? Trap
+    {
+        match index == limit {
+            true -> {},
+            false -> {
+                let next: u32 = index + 1u32;
+                let row: |lowered_program|::CpuFeatureGuard = |lowered_program|::CpuFeatureGuard { machine_id: next, .. };
+                require_true(|lowered_program|::append_cpu_guard(program, row, next));
+                fill_cpu_guards(program, next, limit)
+            }
+        };
+    }
 }
