@@ -4725,3 +4725,633 @@ public machine prove_param_negated_conjunctions(
         outcome
     }
 }
+
+machine eg_peel_imm_and_widen(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    value: u32,
+    fuel: u8
+) -> u32
+    terminates by fuel
+{
+    let outcome: u32 = match fuel == 0u8 || value == 0u32 {
+        true -> value,
+        false -> {
+            let imm_val: u32 = immutable_origin(program, value, 4u8);
+            let widened: u32 = peel_unsigned_widen_value(program, facts, imm_val, 4u8);
+            match widened != value {
+                true -> eg_peel_imm_and_widen(program, facts, widened, fuel - 1u8),
+                false -> widened
+            }
+        }
+    };
+    outcome
+}
+
+machine eg_peel_view_for_init(
+    program: @|lowered_program|::LoweredProgram,
+    value: u32,
+    fuel: u8
+) -> u32
+    terminates by fuel
+{
+    let outcome: u32 = match fuel == 0u8 || value == 0u32 {
+        true -> value,
+        false -> {
+            let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
+            let row: |lowered_program|::LoweredInst = inst_at(program, unwrapped);
+            match (row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_DEREF || row.op == |lowered_program|::OP_UPGRADE_MUTABILITY)
+                    && row.arg_a != 0u32 {
+                true -> eg_peel_view_for_init(program, row.arg_a, fuel - 1u8),
+                false -> unwrapped
+            }
+        }
+    };
+    outcome
+}
+
+// Recover the reaching initializer of an owned local (immutable or mutable)
+// strictly prior to `start_effect` along the checked effect history chain.
+// Fails closed (0) on any CFG join, field/index/deref write, or call that
+// could mutate the local.
+machine eg_reaching_init_before(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    value: u32,
+    start_effect: u32,
+    hops: u8
+) -> u32
+    terminates by hops
+{
+    let outcome: u32 = match hops == 0u8 || value == 0u32 {
+        true -> 0u32,
+        false -> {
+            let view: u32 = eg_peel_view_for_init(program, value, 4u8);
+            let row: |lowered_program|::LoweredInst = inst_at(program, view);
+            match {
+                row.op == |lowered_program|::OP_CALL || (row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 != 0u64) -> view,
+                row.op != |lowered_program|::OP_LOAD_LOCAL -> 0u32,
+                _ -> {
+                    let local_id: u32 = row.arg_a;
+                    let local_slot: u64 = (local_id as u64) -| 1u64;
+                    match local_id == 0u32 || local_slot >= program.locals.length || local_slot >= program.local_count {
+                        true -> 0u32,
+                        false -> {
+                            let local_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_slot);
+                            match local_row.is_param || local_row.type_id != row.type_id || !local_row.is_mutable {
+                                true -> 0u32,
+                                false -> {
+                                    let limit: u64 = (start_effect as u64) +| 1u64;
+                                    let store_eff: u32 = find_reaching_store_effect(
+                                        program,
+                                        facts,
+                                        history,
+                                        local_id,
+                                        local_row.type_id,
+                                        start_effect as u64,
+                                        limit
+                                    );
+                                    match store_eff == 0u32 {
+                                        true -> 0u32,
+                                        false -> {
+                                            let stored_val: u32 = immutable_origin(program, inst_at(program, store_eff).arg_b, 4u8);
+                                            let srow: |lowered_program|::LoweredInst = inst_at(program, stored_val);
+                                            match srow.op == |lowered_program|::OP_LOAD_LOCAL {
+                                                true ->
+                                                    eg_reaching_init_before(
+                                                        program,
+                                                        facts,
+                                                        history,
+                                                        stored_val,
+                                                        |projections|::previous_at(history, store_eff as u64),
+                                                        hops - 1u8
+                                                    ),
+                                                false -> stored_val
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine find_reaching_store_effect(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        target_local: u32,
+        target_type: u32,
+        effect: u64,
+        limit: u64
+    ) -> u32
+        terminates by limit
+    {
+        let outcome: u32 = match {
+            effect == 0u64 || effect >= limit || effect > program.insts.length || effect > |lowered_program|::MAX_LOWERED_INSTS -> 0u32,
+            _ -> {
+                let step: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, effect - 1u64);
+                let step_local: u64 = step.arg_a as u64;
+                let stored: u64 = step.arg_b as u64;
+                let non_mutating_op: bool8 = step.op == |lowered_program|::OP_BORROW || step.op == |lowered_program|::OP_BORROW_AT || step.op == |lowered_program|::OP_UPGRADE_MUTABILITY
+                    || step.op == |lowered_program|::OP_CAST || step.op == |lowered_program|::OP_STRUCT_INIT || step.op == |lowered_program|::OP_CASE_INIT
+                    || step.op == |lowered_program|::OP_ARRAY_INIT || step.op == |lowered_program|::OP_COLLECTION_WINDOW || step.op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL;
+                match {
+                    step.op == |lowered_program|::OP_STORE_LOCAL && step.arg_a == target_local ->
+                        match step_local > 0u64 && step_local <= program.locals.length && |lowered_program|::locals_at(program, step_local - 1u64).type_id == step.type_id
+                                && stored > 0u64 && stored < effect && stored <= program.insts.length && |lowered_program|::insts_at(program, stored - 1u64).type_id == target_type {
+                            true -> effect as u32,
+                            false -> 0u32
+                        },
+                    step.op == |lowered_program|::OP_STORE_LOCAL && step_local > 0u64 && step_local <= program.locals.length && |lowered_program|::locals_at(program, step_local - 1u64).type_id == step.type_id ->
+                        find_reaching_store_effect(
+                            program,
+                            facts,
+                            history,
+                            target_local,
+                            target_type,
+                            |projections|::previous_at(history, effect) as u64,
+                            effect
+                        ),
+                    non_mutating_op || (step.op == |lowered_program|::OP_CALL && |projections|::call_preserves_parameter(program, facts, step, target_local)) ->
+                        find_reaching_store_effect(
+                            program,
+                            facts,
+                            history,
+                            target_local,
+                            target_type,
+                            |projections|::previous_at(history, effect) as u64,
+                            effect
+                        ),
+                    _ -> 0u32
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine eg_actual_arg_matches_subject(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    actual_count: u32,
+    v_arg: u32,
+    v_field: u32,
+    need_strict: bool8,
+    row_strict: bool8
+) -> bool8 {
+    let cand: u32 = eg_peel_imm_and_widen(program, facts, actual_count, 6u8);
+    let eq_ok: bool8 = !need_strict || row_strict;
+    let outcome: bool8 = match actual_count == 0u32 || cand == 0u32 || v_arg == 0u32 {
+        true -> false,
+        false ->
+            match v_field == 0u32 {
+                true -> {
+                    let v_peeled: u32 = eg_peel_imm_and_widen(program, facts, v_arg, 6u8);
+                    let cand_loc: u32 = |bounds|::stable_local(program, cand);
+                    let v_loc: u32 = |bounds|::stable_local(program, v_peeled);
+                    let same_scalar: bool8 = eq_ok && (cand == v_peeled || (cand_loc != 0u32 && cand_loc == v_loc));
+                    let v_iv: |checks|::Interval = match (v_arg as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                            verdict,
+                            (v_arg as u64) - 1u64
+                        ) {
+                        true -> |checks|::value_range_at(verdict, (v_arg as u64) - 1u64),
+                        false -> |checks|::Interval { .. }
+                    };
+                    let c_iv: |checks|::Interval = match (actual_count as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                            verdict,
+                            (actual_count as u64) - 1u64
+                        ) {
+                        true -> |checks|::value_range_at(verdict, (actual_count as u64) - 1u64),
+                        false -> |checks|::Interval { .. }
+                    };
+                    let by_iv: bool8 = !same_scalar && v_iv.known && c_iv.known && v_iv.minimum >= 0i128 && match need_strict && !row_strict {
+                        true -> v_iv.maximum < c_iv.minimum,
+                        false -> v_iv.maximum <= c_iv.minimum
+                    };
+                    same_scalar || by_iv
+                },
+                false -> {
+                    let cand_inst: |lowered_program|::LoweredInst = inst_at(program, cand);
+                    let field_zero: u32 = v_field - 1u32;
+                    let is_field_read: bool8 = eq_ok && cand_inst.op == |lowered_program|::OP_FIELD_READ && cand_inst.imm_u64 == 0u64 && cand_inst.arg_b == field_zero;
+                    match !is_field_read {
+                        true -> false,
+                        false -> {
+                            let c_rec: u32 = peel_shared_borrow_or_load(program, cand_inst.arg_a, 4u8);
+                            let v_rec: u32 = peel_shared_borrow_or_load(program, v_arg, 4u8);
+                            let c_loc: u32 = |bounds|::stable_local(program, c_rec);
+                            let v_loc: u32 = |bounds|::stable_local(program, v_rec);
+                            (c_loc != 0u32 && c_loc == v_loc && root_local_is_immutable_shared(program, facts, c_loc)) || eg_same_receiver_path(
+                                program,
+                                facts,
+                                cand_inst.arg_a,
+                                v_arg,
+                                4u8
+                            )
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Discharge `v_arg.<v_field> <= recv.<field_zero_based>` (or `<` when `need_strict`)
+// at `at_effect` by tracing `recv` back to a call (direct record return or sum-case
+// payload extraction) whose `EnsuresFieldBound` guarantees a lower bound on
+// `result.<field>` (or `result.<payload>.<field>` under `guard_variant`).
+machine eg_subject_le_field_from_call_ensures(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    v_arg: u32,
+    v_field: u32,
+    recv: u32,
+    field_zero_based: u32,
+    at_effect: u32,
+    need_strict: bool8
+) -> bool8 {
+    let origin: u32 = eg_reaching_init_before(program, facts, history, recv, at_effect, 4u8);
+    let outcome: bool8 = match origin == 0u32 || program.ensures_field_bound_count == 0u64 {
+        true -> false,
+        false -> {
+            let orow: |lowered_program|::LoweredInst = inst_at(program, origin);
+            let is_case_payload: bool8 = orow.op == |lowered_program|::OP_FIELD_READ && orow.imm_u64 != 0u64;
+            let call_val: u32 = match is_case_payload {
+                true -> immutable_origin(program, orow.arg_a, 4u8),
+                false -> origin
+            };
+            let call_inst: |lowered_program|::LoweredInst = inst_at(program, call_val);
+            let callee_id: u64 = match call_inst.op == |lowered_program|::OP_CALL {
+                true -> |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64,
+                false -> 0u64
+            };
+            match callee_id == 0u64 || callee_id >(program.machine_count as u64) || callee_id > program.machines.length || callee_id > program.machine_meta.length
+                    || |lowered_program|::residual_ensures_at(program, callee_id - 1u64) {
+                true -> false,
+                false -> {
+                    let limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+                        true -> program.ensures_field_bound_count,
+                        false -> program.ensures_field_bounds.length
+                    };
+                    scan_efb_lower(
+                        program,
+                        facts,
+                        verdict,
+                        |lowered_program|::machines_at(program, callee_id - 1u64),
+                        callee_id - 1u64,
+                        call_inst,
+                        is_case_payload,
+                        orow.arg_b,
+                        orow.imm_u64,
+                        field_zero_based,
+                        v_arg,
+                        v_field,
+                        need_strict,
+                        0u64,
+                        limit
+                    )
+                }
+            }
+        }
+    };
+    outcome
+
+    machine scan_efb_lower(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        callee: |lowered_program|::LoweredMachine,
+        callee_slot: u64,
+        call_inst: |lowered_program|::LoweredInst,
+        is_case_payload: bool8,
+        outer_off: u32,
+        variant: u64,
+        field_zero_based: u32,
+        v_arg: u32,
+        v_field: u32,
+        need_strict: bool8,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index >= limit {
+            true -> false,
+            false -> {
+                let row: |lowered_program|::EnsuresFieldBound = |lowered_program|::ensures_field_bounds_at(program, index);
+                let path_ok: bool8 = match is_case_payload {
+                    true ->
+                        (row.guard_variant == 0u32 || (row.guard_variant as u64) == variant) && row.prefix_depth == 2u64 && row.prefix_offsets[0] == outer_off
+                            && row.prefix_offsets[1] == field_zero_based,
+                    false -> row.guard_variant == 0u32 && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field_zero_based
+                };
+                let shape_ok: bool8 = path_ok && row.owner == callee_slot && row.param_local == 0u32 && row.result_peer == 0u32 && !row.has_index
+                    && row.suffix_depth == 0u64 && !row.is_length && row.guard_field == 0u32 && !row.value_param_is_length && row.lower;
+                let proved: bool8 = match shape_ok {
+                    false -> false,
+                    true ->
+                        match row.value_param != 0u32 {
+                            true -> {
+                                let p_id: u64 = row.value_param as u64;
+                                let pstart: u64 = callee.param_start as u64;
+                                let arg_off: u64 = (p_id -| pstart) -| 1u64;
+                                let arg_pos: u64 = (call_inst.arg_b as u64) +| arg_off;
+                                match p_id <= pstart || arg_off >= (callee.param_count as u64) || arg_off >= call_inst.imm_u64 || arg_pos >= (program.arg_count as u64)
+                                        || arg_pos >= program.args.length {
+                                    true -> false,
+                                    false ->
+                                        eg_actual_arg_matches_subject(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            |lowered_program|::args_at(program, arg_pos),
+                                            v_arg,
+                                            v_field,
+                                            need_strict,
+                                            row.strict
+                                        )
+                                }
+                            },
+                            false ->
+                                match v_field == 0u32 && v_arg > 0u32 && (v_arg as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                                        verdict,
+                                        (v_arg as u64) - 1u64
+                                    ) {
+                                    false -> false,
+                                    true -> {
+                                        let v_iv: |checks|::Interval = |checks|::value_range_at(verdict, (v_arg as u64) - 1u64);
+                                        let lo: i128 = match row.strict {
+                                            true -> (row.endpoint as i128) +% 1i128,
+                                            false -> row.endpoint as i128
+                                        };
+                                        v_iv.known && v_iv.minimum >= 0i128 && match need_strict {
+                                            true -> v_iv.maximum < lo,
+                                            false -> v_iv.maximum <= lo
+                                        }
+                                    }
+                                }
+                        }
+                };
+                match proved {
+                    true -> true,
+                    false ->
+                        scan_efb_lower(
+                            program,
+                            facts,
+                            verdict,
+                            callee,
+                            callee_slot,
+                            call_inst,
+                            is_case_payload,
+                            outer_off,
+                            variant,
+                            field_zero_based,
+                            v_arg,
+                            v_field,
+                            need_strict,
+                            index + 1u64,
+                            limit
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Discharge `ScalarGuard::Ordered(v_arg.<v_field> <= up_arg.<upper_field>)`
+// from a reaching call `EnsuresFieldBound` on `up_arg`.
+public machine eg_ordered_from_call_ensures(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    v_arg: u32,
+    v_field: u32,
+    up_arg: u32,
+    up_field_1based: u32
+) -> bool8 {
+    up_field_1based != 0u32 && eg_subject_le_field_from_call_ensures(
+        program,
+        facts,
+        history,
+        verdict,
+        v_arg,
+        v_field,
+        up_arg,
+        up_field_1based - 1u32,
+        history.latest,
+        false
+    )
+}
+
+// Discharge `ScalarGuard::LengthBound(v_arg.<v_field> <=/< c_arg.length)` when
+// `c_arg` is produced by a call proving `ResultFieldIdentity { result_is_length: true,
+// source_has_field: true }` (`c_arg.length == recv.<source_position>`), and at that
+// call site `v_arg.<v_field> <=/< recv.<source_position>` holds via either a reaching
+// call `EnsuresFieldBound` on `recv` or a caller `ScalarGuard::Ordered` on an
+// immutable/shared `recv` parameter.
+public machine eg_length_bound_from_rfi_ensures(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    v_arg: u32,
+    v_field: u32,
+    c_arg: u32,
+    need_strict: bool8
+) -> bool8 {
+    let slice_val: u32 = immutable_origin(program, c_arg, 4u8);
+    let slice_inst: |lowered_program|::LoweredInst = inst_at(program, slice_val);
+    let callee_id: u64 = match slice_inst.op == |lowered_program|::OP_CALL {
+        true -> |lowered_program|::find_machine_by_spec(program, slice_inst.arg_a) as u64,
+        false -> 0u64
+    };
+    let outcome: bool8 = match callee_id == 0u64 || callee_id >(program.machine_count as u64) || callee_id > program.machines.length || callee_id > program.machine_meta.length
+            || |lowered_program|::residual_ensures_at(program, callee_id - 1u64) || program.result_field_identity_count == 0u64 {
+        true -> false,
+        false -> {
+            let rfi_limit: u64 = match program.result_field_identity_count <= program.result_field_identities.length {
+                true -> program.result_field_identity_count,
+                false -> program.result_field_identities.length
+            };
+            let at_effect: u32 = |projections|::previous_at(history, slice_val as u64);
+            scan_rfi_rows(
+                program,
+                facts,
+                history,
+                verdict,
+                caller_machine_idx,
+                |lowered_program|::machines_at(program, callee_id - 1u64),
+                callee_id - 1u64,
+                slice_inst,
+                at_effect,
+                v_arg,
+                v_field,
+                need_strict,
+                0u64,
+                rfi_limit
+            )
+        }
+    };
+    outcome
+
+    machine caller_ordered_field_matches(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        caller_machine_idx: u32,
+        v_arg: u32,
+        v_field: u32,
+        recv_arg: u32,
+        field_1based: u32
+    ) -> bool8 {
+        let v_base: u32 = peel_shared_borrow_or_load(program, v_arg, 4u8);
+        let r_base: u32 = peel_shared_borrow_or_load(program, recv_arg, 4u8);
+        let v_loc: u32 = |bounds|::stable_local(program, v_base);
+        let r_loc: u32 = |bounds|::stable_local(program, r_base);
+        let can_check: bool8 = caller_machine_idx != 0u32 && v_loc != 0u32 && r_loc != 0u32 && root_local_is_immutable_shared(program, facts, v_loc)
+            && root_local_is_immutable_shared(program, facts, r_loc);
+        let glim: u64 = match program.guard_count <= program.guards.length {
+            true -> program.guard_count,
+            false -> program.guards.length
+        };
+        can_check && scan_caller_ord(program, caller_machine_idx, v_loc, v_field, r_loc, field_1based, 0u64, glim)
+    }
+
+    machine scan_caller_ord(
+        program: @|lowered_program|::LoweredProgram,
+        caller_machine_idx: u32,
+        v_loc: u32,
+        v_field: u32,
+        r_loc: u32,
+        field_1based: u32,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.guards.length
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index >= limit {
+            true -> false,
+            false -> {
+                let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, index);
+                let hit: bool8 = guard.machine_id == caller_machine_idx && match guard.predicate {
+                    |lowered_program|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                        upper_prefix == 0u32 && !lower.is_length && !upper.is_length && lower.local == v_loc && lower.field == v_field && upper.local == r_loc
+                            && upper.field == field_1based,
+                    |lowered_program|::ScalarGuard::LengthBound { .. } -> false,
+                    |lowered_program|::ScalarGuard::Alternative { .. } -> false,
+                    |lowered_program|::ScalarGuard::Affine { .. } -> false,
+                    |lowered_program|::ScalarGuard::EmbeddedSum { .. } -> false,
+                    |lowered_program|::ScalarGuard::Window { .. } -> false,
+                    |lowered_program|::ScalarGuard::DifferenceBound { .. } -> false,
+                    |lowered_program|::ScalarGuard::NotEqual { .. } -> false,
+                    |lowered_program|::ScalarGuard::NoWrap { .. } -> false,
+                    |lowered_program|::ScalarGuard::LinearRelation { .. } -> false,
+                    |lowered_program|::ScalarGuard::SubConstUpper { .. } -> false,
+                    |lowered_program|::ScalarGuard::QuotientUpper { .. } -> false
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_caller_ord(program, caller_machine_idx, v_loc, v_field, r_loc, field_1based, index + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_rfi_rows(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        callee: |lowered_program|::LoweredMachine,
+        callee_slot: u64,
+        slice_inst: |lowered_program|::LoweredInst,
+        at_effect: u32,
+        v_arg: u32,
+        v_field: u32,
+        need_strict: bool8,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.result_field_identities.length
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index >= limit {
+            true -> false,
+            false -> {
+                let entry: |lowered_program|::ResultFieldIdentity = |lowered_program|::result_field_identities_at(program, index);
+                let matches_rfi: bool8 = entry.owner == callee_slot && entry.result_is_length && entry.position == 0u32 && entry.source_has_field
+                    && entry.extra_prefix_depth == 0u8 && (entry.parameter as u64) >(callee.param_start as u64);
+                let proved: bool8 = match matches_rfi {
+                    false -> false,
+                    true -> {
+                        let arg_off: u64 = ((entry.parameter as u64) -| (callee.param_start as u64)) -| 1u64;
+                        let arg_pos: u64 = (slice_inst.arg_b as u64) +| arg_off;
+                        match arg_off >= (callee.param_count as u64) || arg_off >= slice_inst.imm_u64 || arg_pos >= (program.arg_count as u64)
+                                || arg_pos >= program.args.length {
+                            true -> false,
+                            false -> {
+                                let recv_arg: u32 = |lowered_program|::args_at(program, arg_pos);
+                                eg_subject_le_field_from_call_ensures(
+                                    program,
+                                    facts,
+                                    history,
+                                    verdict,
+                                    v_arg,
+                                    v_field,
+                                    recv_arg,
+                                    entry.source_position,
+                                    at_effect,
+                                    need_strict
+                                ) || (!need_strict && entry.source_position < 4294967295u32 && caller_ordered_field_matches(
+                                    program,
+                                    facts,
+                                    caller_machine_idx,
+                                    v_arg,
+                                    v_field,
+                                    recv_arg,
+                                    entry.source_position + 1u32
+                                ))
+                            }
+                        }
+                    }
+                };
+                match proved {
+                    true -> true,
+                    false ->
+                        scan_rfi_rows(
+                            program,
+                            facts,
+                            history,
+                            verdict,
+                            caller_machine_idx,
+                            callee,
+                            callee_slot,
+                            slice_inst,
+                            at_effect,
+                            v_arg,
+                            v_field,
+                            need_strict,
+                            index + 1u64,
+                            limit
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
