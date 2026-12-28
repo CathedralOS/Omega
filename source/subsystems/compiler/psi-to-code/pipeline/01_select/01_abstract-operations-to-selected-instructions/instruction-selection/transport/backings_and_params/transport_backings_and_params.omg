@@ -1429,6 +1429,225 @@ public machine compute_reachable_machines(
     }
 }
 
+// ============================================================================
+// Candidate-gated foreign backings (`#29761` `foreign_scalar_backings.rs`)
+// and unbounded slice-backed required-value bitset (lifts 256-value fixed cap).
+// ============================================================================
+
+public data StructuralArgDerivationKind [copy] {
+    case Owned;
+    case InlineLoan;
+    case IndirectLoan;
+    case WholeBorrow;
+    case PrimitiveLocal;
+    case FixedByteView;
+    case FixedElementView;
+    case ByteOwnerView;
+}
+
+public data BackingValueClass [copy] {
+    case BorrowedReference;
+    case Other;
+}
+
+public data BackingCallArgRow [copy] {
+    caller_function_index: u64;
+    derivation: StructuralArgDerivationKind;
+    last_slot_is_scalar_descriptor: bool8;
+    value_class: BackingValueClass;
+}
+
+// Mirrors `foreign_scalar_backings.rs::structural_arg_is_backing_candidate`:
+// exhaustive match with zero fail-open wildcards.
+public machine structural_arg_is_backing_candidate(
+    derivation: StructuralArgDerivationKind,
+    last_slot_is_scalar_descriptor: bool8,
+    value_class: BackingValueClass
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match derivation {
+        StructuralArgDerivationKind::IndirectLoan -> last_slot_is_scalar_descriptor,
+        StructuralArgDerivationKind::WholeBorrow ->
+            match value_class {
+                BackingValueClass::BorrowedReference -> true,
+                BackingValueClass::Other -> false
+            },
+        StructuralArgDerivationKind::Owned -> false,
+        StructuralArgDerivationKind::InlineLoan -> false,
+        StructuralArgDerivationKind::PrimitiveLocal -> false,
+        StructuralArgDerivationKind::FixedByteView -> false,
+        StructuralArgDerivationKind::FixedElementView -> false,
+        StructuralArgDerivationKind::ByteOwnerView -> false
+    };
+    outcome
+}
+
+// Single-pass candidate-site bitset builder mirroring `ForeignScalarBackingsIndex::new_in`
+// (`has_query_site` bitset). Returns `false` if any argument references an out-of-range
+// function index or if `has_query_site` is undersized (fail-closed: marks all true).
+public machine scan_function_backing_query_sites(
+    function_count: u64,
+    arguments: @[BackingCallArgRow],
+    has_query_site: @mutable [bool8]
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match function_count > has_query_site.length {
+        true -> {
+            fill_query_flags(has_query_site, has_query_site.length, 0u64, true);
+            false
+        },
+        false -> {
+            fill_query_flags(has_query_site, function_count, 0u64, false);
+            let scan_ok: bool8 = scan_args_loop(arguments, function_count, 0u64, has_query_site);
+            match scan_ok {
+                true -> true,
+                false -> {
+                    fill_query_flags(has_query_site, function_count, 0u64, true);
+                    false
+                }
+            }
+        }
+    };
+    outcome
+
+    machine fill_query_flags(
+        flags: @mutable [bool8],
+        limit_count: u64,
+        slot_index: u64,
+        flag_value: bool8
+    )
+        requires limit_count <= flags.length && slot_index <= limit_count
+        reaches none
+        terminates by limit_count - slot_index
+    {
+        match slot_index < limit_count {
+            false -> {},
+            true -> {
+                flags[slot_index] = flag_value;
+                fill_query_flags(flags, limit_count, slot_index + 1u64, flag_value)
+            }
+        };
+    }
+
+    machine scan_args_loop(
+        rows: @[BackingCallArgRow],
+        limit_functions: u64,
+        arg_index: u64,
+        flags: @mutable [bool8]
+    ) -> bool8
+        requires limit_functions <= flags.length && arg_index <= rows.length
+        reaches none
+        terminates by rows.length - arg_index
+    {
+        let outcome: bool8 = match arg_index < rows.length {
+            false -> true,
+            true -> {
+                let row: BackingCallArgRow = rows[arg_index];
+                match row.caller_function_index < limit_functions {
+                    false -> false,
+                    true -> {
+                        match !flags[row.caller_function_index] && structural_arg_is_backing_candidate(
+                                row.derivation,
+                                row.last_slot_is_scalar_descriptor,
+                                row.value_class
+                            ) {
+                            true -> {
+                                flags[row.caller_function_index] = true;
+                            },
+                            false -> {}
+                        };
+                        scan_args_loop(rows, limit_functions, arg_index + 1u64, flags)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Mirrors `ForeignScalarBackingsIndex::has_query_site` gating: fails closed (`false`,
+// i.e., cannot skip) when `function_index` is out of bounds.
+public machine can_skip_foreign_backing_analysis(
+    has_query_site: @[bool8],
+    function_index: u64
+) -> bool8
+    reaches none
+{
+    transition function_index < has_query_site.length {
+        true -> !has_query_site[function_index],
+        false -> false
+    }
+}
+
+// Unbounded caller-slice required-value bitset (lifts the 256-value fixed cap on
+// `RequiredValueSet`). Out-of-bounds value IDs flip `overflow_all_required` and
+// fail closed (`contains` returns `true`) so live values are never elided.
+public data RequiredValueBitsetState [copy] {
+    overflow_all_required: bool8;
+}
+
+public machine required_bitset_clear(
+    words: @mutable [u64]
+) -> RequiredValueBitsetState
+    reaches none
+{
+    zero_words(words, 0u64);
+    RequiredValueBitsetState { overflow_all_required: false }
+
+    machine zero_words(
+        buffer: @mutable [u64],
+        word_index: u64
+    )
+        requires word_index <= buffer.length
+        reaches none
+        terminates by buffer.length - word_index
+    {
+        match word_index < buffer.length {
+            false -> {},
+            true -> {
+                buffer[word_index] = 0u64;
+                zero_words(buffer, word_index + 1u64)
+            }
+        };
+    }
+}
+
+public machine required_bitset_insert(
+    state: RequiredValueBitsetState,
+    words: @mutable [u64],
+    value_id: u64
+) -> RequiredValueBitsetState
+    reaches none
+{
+    let word_index: u64 = value_id >> 6u64;
+    let outcome: RequiredValueBitsetState = match state.overflow_all_required || word_index >= words.length {
+        true -> RequiredValueBitsetState { overflow_all_required: true },
+        false -> {
+            let bit_mask: u64 = 1u64 << (value_id & 63u64);
+            words[word_index] = words[word_index] | bit_mask;
+            state
+        }
+    };
+    outcome
+}
+
+public machine required_bitset_contains(
+    state: RequiredValueBitsetState,
+    words: @[u64],
+    value_id: u64
+) -> bool8
+    reaches none
+{
+    let word_index: u64 = value_id >> 6u64;
+    let outcome: bool8 = match state.overflow_all_required || word_index >= words.length {
+        true -> true,
+        false -> (words[word_index] & (1u64 << (value_id & 63u64))) != 0u64
+    };
+    outcome
+}
+
 machine filter_reachable_calls_loop(
     calls: @[ForeignCallIngress],
     reachable: @[bool8],

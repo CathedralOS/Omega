@@ -7,6 +7,7 @@ use {wire}/hashes/digest_encoder.omg;
 use {backend_target}/target_profile.omg;
 use {backend_target}/features/aarch64_features.omg;
 use identities.omg;
+use register_mask.omg;
 use register_vocabulary.omg;
 use register_model.omg;
 use reservation_profiles.omg;
@@ -1761,4 +1762,72 @@ public machine test_vocabulary_heapsort_dedup_and_overlap_fast_paths(
     require_true(|register_vocabulary|::view_footprints_overlap(v_wide_a, v_wide_b, @pool[..]));
     require_true(!|register_vocabulary|::view_footprints_overlap(v_wide_a, v_r0, @pool[..]));
     require_true(!|register_vocabulary|::view_footprints_overlap(v_oob, v_r0, @pool[..]));
+}
+
+public machine test_inline_register_mask_four_word_ops_and_cursor(
+    bufs: @mutable RegModelTestBufs
+)
+    satisfies RegisterModelTests::run
+    crashes? Trap
+{
+    require_true(bufs.scratch.length == 4096u64);
+    let empty: |register_mask|::RegisterMask = |register_mask|::register_mask_empty();
+    require_true(|register_mask|::register_mask_is_empty(empty));
+    require_true(|register_mask|::register_mask_count_ones(empty) == 0u32);
+    require_true(!|register_mask|::register_mask_is_power_of_two(empty));
+    require_true(|register_mask|::register_mask_trailing_zeros(empty) == 256u32);
+    require_true(!|register_mask|::register_mask_highest_index(empty).found);
+    // Negative twin: out-of-range view index (>= 256) fails closed on set and contains.
+    let oob_mask: |register_mask|::RegisterMask = |register_mask|::register_mask_set(empty, 256u64);
+    require_true(|register_mask|::register_mask_is_empty(oob_mask));
+    require_true(!|register_mask|::register_mask_contains(oob_mask, 256u64));
+    require_true(!|register_mask|::register_mask_contains(|register_mask|::register_mask_not(empty), 256u64));
+
+    // Set one bit in each of the 4 inline u64 words: 3, 67, 130, 255.
+    let single: |register_mask|::RegisterMask = |register_mask|::register_mask_bit(130u64);
+    require_true(|register_mask|::register_mask_is_power_of_two(single));
+    require_true(|register_mask|::register_mask_trailing_zeros(single) == 130u32);
+    let single_high: |register_mask|::HighestViewIndex = |register_mask|::register_mask_highest_index(single);
+    require_true(single_high.found && single_high.view_index == 130u16);
+
+    let step1: |register_mask|::RegisterMask = |register_mask|::register_mask_set(empty, 3u64);
+    let step2: |register_mask|::RegisterMask = |register_mask|::register_mask_set(step1, 67u64);
+    let step3: |register_mask|::RegisterMask = |register_mask|::register_mask_set(step2, 130u64);
+    let combined: |register_mask|::RegisterMask = |register_mask|::register_mask_set(step3, 255u64);
+    require_true(|register_mask|::register_mask_count_ones(combined) == 4u32);
+    require_true(!|register_mask|::register_mask_is_power_of_two(combined));
+    require_true(|register_mask|::register_mask_trailing_zeros(combined) == 3u32);
+    let high: |register_mask|::HighestViewIndex = |register_mask|::register_mask_highest_index(combined);
+    require_true(high.found && high.view_index == 255u16);
+    require_true(|register_mask|::register_mask_contains(combined, 3u64) && |register_mask|::register_mask_contains(combined, 67u64) && |register_mask|::register_mask_contains(
+        combined,
+        130u64
+    ) && |register_mask|::register_mask_contains(combined, 255u64));
+    require_true(!|register_mask|::register_mask_contains(combined, 64u64));
+
+    // Bitwise intersects / and / or / difference across word boundaries.
+    let probe_hit: |register_mask|::RegisterMask = |register_mask|::register_mask_bit(255u64);
+    let probe_miss: |register_mask|::RegisterMask = |register_mask|::register_mask_bit(254u64);
+    require_true(|register_mask|::register_mask_intersects(combined, probe_hit));
+    require_true(!|register_mask|::register_mask_intersects(combined, probe_miss));
+    let cleared: |register_mask|::RegisterMask = |register_mask|::register_mask_difference(combined, probe_hit);
+    require_true(|register_mask|::register_mask_count_ones(cleared) == 3u32);
+    let cleared_high: |register_mask|::HighestViewIndex = |register_mask|::register_mask_highest_index(cleared);
+    require_true(cleared_high.found && cleared_high.view_index == 130u16);
+    let rejoined: |register_mask|::RegisterMask = |register_mask|::register_mask_or(cleared, probe_hit);
+    require_true(|register_mask|::register_mask_eq(rejoined, combined));
+    require_true(|register_mask|::register_mask_eq(|register_mask|::register_mask_and(combined, probe_hit), probe_hit));
+    require_true(|register_mask|::register_mask_eq(|register_mask|::register_mask_clear(combined, 255u64), cleared));
+
+    // Cursor yields exact sorted bits [3, 67, 130, 255] then terminates.
+    let next0: |register_mask|::RegisterMaskNextBit = |register_mask|::register_mask_next_one(|register_mask|::register_mask_cursor(combined));
+    require_true(next0.found && next0.view_index == 3u16);
+    let next1: |register_mask|::RegisterMaskNextBit = |register_mask|::register_mask_next_one(next0.cursor);
+    require_true(next1.found && next1.view_index == 67u16);
+    let next2: |register_mask|::RegisterMaskNextBit = |register_mask|::register_mask_next_one(next1.cursor);
+    require_true(next2.found && next2.view_index == 130u16);
+    let next3: |register_mask|::RegisterMaskNextBit = |register_mask|::register_mask_next_one(next2.cursor);
+    require_true(next3.found && next3.view_index == 255u16);
+    let next4: |register_mask|::RegisterMaskNextBit = |register_mask|::register_mask_next_one(next3.cursor);
+    require_true(!next4.found);
 }

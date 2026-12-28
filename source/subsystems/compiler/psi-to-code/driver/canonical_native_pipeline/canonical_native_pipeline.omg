@@ -297,7 +297,7 @@ public machine bt_alloc(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: BatchProgramBuffersOutcome = match |page_slab|::alloc_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |
-    proof|::AcceptedObligationFactRecord, u8>(|abstract_ir|::MAX_BATCH_FUNCTIONS, |abstract_ir|::MAX_BATCH_BLOCKS, |abstract_ir|::MAX_BATCH_BLOCKS, |abstract_ir|::MAX_BATCH_OPERATIONS, |abstract_ir|::MAX_BATCH_ARGUMENTS, |abstract_ir|::MAX_BATCH_BINDINGS, |abstract_ir|::MAX_BATCH_FACTS, 65536u64) {
+    proof|::AcceptedObligationFactRecord, u8>(|selected_ir|::MAX_SELECTED_FUNCTIONS, |selected_ir|::MAX_SELECTED_BLOCKS, |selected_ir|::MAX_SELECTED_BLOCKS, |selected_ir|::MAX_SELECTED_INSTRUCTIONS, 16384u64, 16384u64, |selected_ir|::MAX_SELECTED_INSTRUCTIONS, 65536u64) {
         |page_slab|::PageHetero8Outcome::Failed -> BatchProgramBuffersOutcome::Failed, |page_slab|::PageHetero8Outcome::Ok { slab } -> BatchProgramBuffersOutcome::Ok {
             bufs: BatchProgramBuffers { slab: move slab }
         }
@@ -329,7 +329,7 @@ machine ab_alloc(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: AbstractProgramBuffersOutcome = match |page_slab|::alloc_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |
-    proof|::AcceptedObligationFactRecord, u8>(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS, |abstract_ir|::MAX_ABSTRACT_BLOCKS, |abstract_ir|::MAX_ABSTRACT_BLOCKS, |abstract_ir|::MAX_ABSTRACT_OPERATIONS, |abstract_ir|::MAX_ABSTRACT_OPERATIONS, |abstract_ir|::MAX_ABSTRACT_OPERATIONS, |abstract_ir|::MAX_ABSTRACT_FACTS, 65536u64) {
+    proof|::AcceptedObligationFactRecord, u8>(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS, |abstract_ir|::MAX_ABSTRACT_BLOCKS, |abstract_ir|::MAX_ABSTRACT_BLOCKS, |abstract_ir|::MAX_ABSTRACT_OPERATIONS, |abstract_ir|::MAX_ABSTRACT_OPERATIONS, |abstract_ir|::MAX_ABSTRACT_OPERATIONS, |abstract_ir|::MAX_INTEGER_EVIDENCE, 65536u64) {
         |page_slab|::PageHetero8Outcome::Failed -> AbstractProgramBuffersOutcome::Failed, |page_slab|::PageHetero8Outcome::Ok { slab } -> AbstractProgramBuffersOutcome::Ok {
             bufs: AbstractProgramBuffers { slab: move slab }
         }
@@ -1011,8 +1011,8 @@ data StreamPhaseOutcome [copy] {
     totals: StreamTotals;
 }
 
-// Per-function Stage 00 buffers sized from Pass 0 exact single-function demand
-// (+ bounded inline headroom), clamped to `MAX_BATCH_*`.
+// Per-function Stage 00 buffers sized dynamically from Pass 0 exact single-function
+// demand (+ bounded inline headroom) with zero fixed `MAX_BATCH_*` clamping.
 data StreamBtBufs [linear] {
     functions: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>;
     blocks: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>;
@@ -1064,6 +1064,16 @@ data EmitPerFnScratch [linear] {
 data EmitPerFnScratchOutcome {
     case Failed;
     case Ok(bufs: EmitPerFnScratch);
+}
+
+machine at_least_cap(
+    needed: u64,
+    minimum: u64
+) -> u64 {
+    transition needed < minimum {
+        true -> minimum,
+        false -> needed
+    }
 }
 
 machine clamp_cap(
@@ -1125,7 +1135,7 @@ machine alloc_stream_bt_bufs(
     reaches |virtual_memory|::OsPageMemory
 {
     let fn_cap: u64 = match allow_inlining {
-        true -> clamp_cap(16u64, 1u64, |abstract_ir|::MAX_BATCH_FUNCTIONS),
+        true -> 16u64,
         false -> 1u64
     };
     let blk_headroom: u64 = match allow_inlining {
@@ -1140,12 +1150,12 @@ machine alloc_stream_bt_bufs(
         true -> 512u64,
         false -> 0u64
     };
-    let blk_cap: u64 = clamp_cap(demand.max_blocks +| blk_headroom, 1u64, |abstract_ir|::MAX_BATCH_BLOCKS);
-    let op_cap: u64 = clamp_cap(demand.max_operations +| op_headroom, 1u64, |abstract_ir|::MAX_BATCH_OPERATIONS);
-    let arg_cap: u64 = clamp_cap(demand.max_arguments +| aux_headroom, 1u64, |abstract_ir|::MAX_BATCH_ARGUMENTS);
-    let bind_cap: u64 = clamp_cap(demand.max_bindings +| aux_headroom, 1u64, |abstract_ir|::MAX_BATCH_BINDINGS);
-    let fact_cap: u64 = clamp_cap(op_cap, 1u64, |abstract_ir|::MAX_BATCH_FACTS);
-    let type_cap: u64 = clamp_cap(demand.max_type_bytes +| aux_headroom, 64u64, 65536u64);
+    let blk_cap: u64 = at_least_cap(demand.max_blocks +| blk_headroom, 1u64);
+    let op_cap: u64 = at_least_cap(demand.max_operations +| op_headroom, 1u64);
+    let arg_cap: u64 = at_least_cap(demand.max_arguments +| aux_headroom, 1u64);
+    let bind_cap: u64 = at_least_cap(demand.max_bindings +| aux_headroom, 1u64);
+    let fact_cap: u64 = at_least_cap(op_cap, 1u64);
+    let type_cap: u64 = at_least_cap(demand.max_type_bytes +| aux_headroom, 64u64);
     let outcome: StreamBtBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AbstractFunctionEntry>(fn_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> StreamBtBufsOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as functions } ->

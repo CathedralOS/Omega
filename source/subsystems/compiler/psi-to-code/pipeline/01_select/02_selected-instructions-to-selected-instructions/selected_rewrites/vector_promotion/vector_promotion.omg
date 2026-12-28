@@ -72,3 +72,66 @@ public machine can_skip_vec_edge_resolution(
 ) -> bool8 {
     total_promoted_vec_param_count == 0u64
 }
+
+// =========================================================================
+// Deferred Pass-0 x86 SSE2 promotion gating (`#29761` `streaming.rs`)
+// =========================================================================
+
+public data Pass0X86PromotionMode [copy] {
+    case None;
+    case DeferredUntilSeed;
+    case EagerAll;
+}
+
+/// Mirrors `PreparedSelectedOptimization::new` (`#29761`):
+/// - Baseline SSE2 without probes -> `None`
+/// - Baseline SSE2 with local CPUID probes -> `DeferredUntilSeed` (keeps
+///   `ContractDeferral` active across Pass 0 and promotes only AVX seeds and
+///   the minimal `VZeroUpper` follow-up subset)
+/// - Deployment with AVX globally enabled -> `EagerAll`.
+public machine select_pass0_x86_promotion_mode(
+    is_x86_64: bool8,
+    has_packed_vector: bool8,
+    deployment_has_avx: bool8,
+    has_any_x86_probe: bool8
+) -> Pass0X86PromotionMode
+    reaches none
+{
+    let outcome: Pass0X86PromotionMode = match is_x86_64 && has_packed_vector {
+        false -> Pass0X86PromotionMode::None,
+        true ->
+            match deployment_has_avx {
+                true -> Pass0X86PromotionMode::EagerAll,
+                false ->
+                    match has_any_x86_probe {
+                        true -> Pass0X86PromotionMode::DeferredUntilSeed,
+                        false -> Pass0X86PromotionMode::None
+                    }
+            }
+    };
+    outcome
+}
+
+public machine pass0_needs_materialized_contracts(
+    mode: Pass0X86PromotionMode
+) -> bool8
+    reaches none
+{
+    transition mode {
+        Pass0X86PromotionMode::None -> false,
+        Pass0X86PromotionMode::DeferredUntilSeed -> false,
+        Pass0X86PromotionMode::EagerAll -> true
+    }
+}
+
+public machine needs_deferred_pass0_x86_promotion(
+    mode: Pass0X86PromotionMode
+) -> bool8
+    reaches none
+{
+    transition mode {
+        Pass0X86PromotionMode::None -> false,
+        Pass0X86PromotionMode::DeferredUntilSeed -> true,
+        Pass0X86PromotionMode::EagerAll -> false
+    }
+}

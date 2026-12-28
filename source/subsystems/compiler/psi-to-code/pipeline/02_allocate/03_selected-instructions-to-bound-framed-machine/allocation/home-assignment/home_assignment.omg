@@ -630,3 +630,49 @@ public machine ha_propagate_singleton_domains_csr_worklist(
         processed
     )
 }
+
+public machine ha_precompute_self_conflict_masks(
+    view_count: u64,
+    conflict_masks_flat: @[u64],
+    self_conflict_masks: @mutable [u64]
+) -> bool8 {
+    |prepared_conflicts|::precompute_self_conflict_masks(view_count, conflict_masks_flat, self_conflict_masks)
+}
+
+public machine ha_has_view_self_conflict(
+    candidate_mask: u64,
+    self_conflict_masks: @[u64],
+    pair: |prepared_conflicts|::DomainPair
+) -> bool8 {
+    |prepared_conflicts|::has_view_self_conflict(candidate_mask, self_conflict_masks, pair)
+}
+
+public machine ha_build_affine_domain_bitset(
+    domain_count: u64,
+    affinity_offsets: @[u32],
+    affine_bits: @mutable [u64]
+) -> bool8 {
+    |prepared_conflicts|::build_affine_domain_bitset(domain_count, affinity_offsets, affine_bits)
+}
+
+public machine ha_filter_conflict_rows_by_affine_bits(
+    domain_count: u64,
+    conflict_offsets: @[u32],
+    conflict_row_ends: @[u32],
+    conflict_entries: @[u32],
+    affine_bits: @[u64],
+    affinity_row_starts: @mutable [u32],
+    affinity_row_ends: @mutable [u32],
+    affinity_entries: @mutable [u32]
+) -> |prepared_conflicts|::AffineFilterResult {
+    |prepared_conflicts|::filter_conflict_rows_by_affine_bits(
+        domain_count,
+        conflict_offsets,
+        conflict_row_ends,
+        conflict_entries,
+        affine_bits,
+        affinity_row_starts,
+        affinity_row_ends,
+        affinity_entries
+    )
+}

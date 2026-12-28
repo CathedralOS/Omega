@@ -1855,3 +1855,75 @@ public machine test_promotion_order_and_reachable_backedges()
     );
     require_true(!short.valid && short.has_backedge && blocks[5u64].in_call_cycle);
 }
+
+public machine test_deferred_sse2_pass0_mode_and_vzeroupper_followup_subset()
+    satisfies VectorPromotionTests::run
+    crashes? Trap
+{
+    // 1. Pass0X86PromotionMode selection matching `#29761`.
+    let non_x86: |vector_promotion|::Pass0X86PromotionMode = |vector_promotion|::select_pass0_x86_promotion_mode(false, true, true, true);
+    let sse2_no_probe: |vector_promotion|::Pass0X86PromotionMode = |vector_promotion|::select_pass0_x86_promotion_mode(true, true, false, false);
+    let sse2_with_probe: |vector_promotion|::Pass0X86PromotionMode = |vector_promotion|::select_pass0_x86_promotion_mode(true, true, false, true);
+    let avx_deploy: |vector_promotion|::Pass0X86PromotionMode = |vector_promotion|::select_pass0_x86_promotion_mode(true, true, true, false);
+    require_true(!|vector_promotion|::pass0_needs_materialized_contracts(non_x86) && !|vector_promotion|::needs_deferred_pass0_x86_promotion(non_x86));
+    require_true(!|vector_promotion|::pass0_needs_materialized_contracts(sse2_no_probe) && !|vector_promotion|::needs_deferred_pass0_x86_promotion(sse2_no_probe));
+    // Baseline SSE2 + local CPUID probe keeps ContractDeferral active and defers promotion to seeds + follow-ups.
+    require_true(!|vector_promotion|::pass0_needs_materialized_contracts(sse2_with_probe) && |vector_promotion|::needs_deferred_pass0_x86_promotion(sse2_with_probe));
+    require_true(|vector_promotion|::pass0_needs_materialized_contracts(avx_deploy) && !|vector_promotion|::needs_deferred_pass0_x86_promotion(avx_deploy));
+
+    // 2. Minimal VZeroUpper follow-up subset:
+    //    fn0 (unpromoted, calls fn1) -> may_dirty_ymm=true, not guaranteed clean -> FOLLOWUP!
+    //    fn1 (promoted seed, directly_dirties_ymm=true) -> already promoted -> skipped
+    //    fn2 (unpromoted, scalar_effects_are_stable=true, calls fn1) -> stable -> skipped
+    //    fn3 (unpromoted, calls fn4 which saves_xmm_for_call) -> guaranteed clean via reverse propagation -> skipped!
+    //    fn4 (unpromoted, calls fn1, saves_xmm_for_call=true) -> guaranteed clean -> skipped!
+    mutable fns: [|ymm_module|::Function; 5];
+    fns[0u64].is_entry_machine = true;
+    fns[1u64].directly_dirties_ymm = true;
+    fns[2u64].is_entry_machine = true;
+    fns[3u64].is_entry_machine = true;
+    mutable sums: [|ymm_module|::FollowupSummary; 5];
+    sums[1u64].promoted = true;
+    sums[2u64].scalar_effects_are_stable = true;
+    sums[4u64].saves_xmm_for_call = true;
+    let calls: [|ymm_module|::Call; 4] = [
+        |ymm_module|::Call { caller_index: 0u64, callee_index: 1u64, is_tail_call: false },
+        |ymm_module|::Call { caller_index: 2u64, callee_index: 1u64, is_tail_call: false },
+        |ymm_module|::Call { caller_index: 3u64, callee_index: 4u64, is_tail_call: false },
+        |ymm_module|::Call { caller_index: 4u64, callee_index: 1u64, is_tail_call: false }
+    ];
+    mutable pols: [|ymm_module|::Policy; 5];
+    mutable verts: [|ymm_module|::Vertex; 5];
+    mutable links: [|ymm_module|::Links; 4];
+    mutable clean_flags: [bool8; 5];
+    mutable work: [u64; 5];
+    mutable followups: [u64; 5];
+    let res: |ymm_module|::FollowupResult = |ymm_module|::collect_vzeroupper_followup_indices(
+        @fns[..],
+        @sums[..],
+        @calls[..],
+        true,
+        @mutable pols[..],
+        @mutable verts[..],
+        @mutable links[..],
+        @mutable clean_flags[..],
+        @mutable work[..],
+        @mutable followups[..]
+    );
+    require_true(res.valid && res.followup_count == 1u64 && followups[0u64] == 0u64);
+
+    // Negative twin: undersized followups slice fails closed (`valid == false`).
+    let bad: |ymm_module|::FollowupResult = |ymm_module|::collect_vzeroupper_followup_indices(
+        @fns[..],
+        @sums[..],
+        @calls[..],
+        true,
+        @mutable pols[..],
+        @mutable verts[..],
+        @mutable links[..],
+        @mutable clean_flags[..],
+        @mutable work[..],
+        @mutable followups[0u64..4u64]
+    );
+    require_true(!bad.valid);
+}

@@ -140,7 +140,39 @@ const SMALL_PROBE_LIMIT: u64 = 256u64;
 const PROBE_SLOTS: u64 = 2u64 * PAGE;
 const MAX_U64: u64 = 0xffffffffffffffffu64;
 
-const BATCH_PROBE_SLOTS: u64 = 2u64 * |abstract_ir|::MAX_BATCH_BLOCKS;
+// Computes a power-of-two direct-probe table size (`>= 2 * block_count`, min 64)
+// dynamically so batch admission never rejects functions above a fixed block cap.
+machine dynamic_probe_slot_count(
+    block_count: u64
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match {
+        block_count == 0u64 -> 64u64,
+        block_count > MAX_U64 / 2u64 -> 0u64,
+        _ -> grow_pow2(64u64, block_count * 2u64, 58u64)
+    };
+    outcome
+
+    machine grow_pow2(
+        current: u64,
+        target: u64,
+        steps_remaining: u64
+    ) -> u64
+        reaches none
+        terminates by steps_remaining
+    {
+        let outcome: u64 = match current >= target {
+            true -> current,
+            false ->
+                match steps_remaining == 0u64 || current > MAX_U64 / 2u64 {
+                    true -> 0u64,
+                    false -> grow_pow2(current * 2u64, target, steps_remaining - 1u64)
+                }
+        };
+        outcome
+    }
+}
 
 data BlockLookup [copy] {
     contiguous: bool8;
@@ -2755,44 +2787,53 @@ machine lower_functions_indexed(
             && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
     {
-        let outcome: u32 = match |dynamic_buffer|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(BATCH_PROBE_SLOTS) {
-            |dynamic_buffer|::CreateOutcome::Failed -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
-            |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_slots } -> {
-                mutable slots_buffer: |dynamic_buffer|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move raw_slots;
-                mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: BATCH_PROBE_SLOTS, len: 0u64, epoch: 1u32 };
-                let status: u32 = lower_functions_with_index(
-                    input,
-                    admitted_types,
-                    admitted_bindings,
-                    admitted_arguments,
-                    admitted_evidence_index,
-                    admitted_evidence_rows,
-                    admitted_functions,
-                    admitted_blocks,
-                    admitted_operations,
-                    @mutable header,
-                    |dynamic_buffer|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable slots_buffer),
-                    scope_arch,
-                    first_function,
-                    function_cursor,
-                    function_limit,
-                    block_limit,
-                    operation_limit,
-                    output_functions,
-                    output_blocks,
-                    output_terminators,
-                    output_operations,
-                    output_arguments,
-                    output_bindings,
-                    output_facts,
-                    output_scalar_types,
-                    output_scalar_type_bytes,
-                    require_exact_spans,
-                    state
-                );
-                |dynamic_buffer|::release::<|direct_probe|::DirectProbeSlotU64U32>(move slots_buffer);
-                status
-            }
+        let probe_slots: u64 = dynamic_probe_slot_count(output_blocks.length);
+        let outcome: u32 = match probe_slots == 0u64 {
+            true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
+            false ->
+                match |dynamic_buffer|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(probe_slots) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_slots } -> {
+                        mutable slots_buffer: |dynamic_buffer|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move raw_slots;
+                        mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader {
+                            slot_count: probe_slots,
+                            len: 0u64,
+                            epoch: 1u32
+                        };
+                        let status: u32 = lower_functions_with_index(
+                            input,
+                            admitted_types,
+                            admitted_bindings,
+                            admitted_arguments,
+                            admitted_evidence_index,
+                            admitted_evidence_rows,
+                            admitted_functions,
+                            admitted_blocks,
+                            admitted_operations,
+                            @mutable header,
+                            |dynamic_buffer|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable slots_buffer),
+                            scope_arch,
+                            first_function,
+                            function_cursor,
+                            function_limit,
+                            block_limit,
+                            operation_limit,
+                            output_functions,
+                            output_blocks,
+                            output_terminators,
+                            output_operations,
+                            output_arguments,
+                            output_bindings,
+                            output_facts,
+                            output_scalar_types,
+                            output_scalar_type_bytes,
+                            require_exact_spans,
+                            state
+                        );
+                        |dynamic_buffer|::release::<|direct_probe|::DirectProbeSlotU64U32>(move slots_buffer);
+                        status
+                    }
+                }
         };
         outcome
     }
@@ -3318,7 +3359,7 @@ public machine admit_batch(
             let status: u32 = match {
                 function_limit > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS || block_limit > |abstract_ir|::MAX_ABSTRACT_BLOCKS || operation_limit > |abstract_ir|::MAX_ABSTRACT_OPERATIONS || input.literals.count > input.literals.bytes.length ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
-                first >= limit || limit > function_limit || limit - first > |abstract_ir|::MAX_BATCH_FUNCTIONS ->
+                first >= limit || limit > function_limit || limit - first > out_functions.length ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, first),
                 scope_arch == 255 || policy_arch == 255 -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0),
                 _ -> {
@@ -3970,21 +4011,22 @@ machine emit_single_admitted_function(
                     }
                 }
             },
-            false ->
-                match blocks_length > |abstract_ir|::MAX_BATCH_BLOCKS {
+            false -> {
+                let probe_slots: u64 = dynamic_probe_slot_count(blocks_length);
+                match probe_slots == 0u64 {
                     true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, function_cursor),
                     false ->
-                        match |dynamic_buffer|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(BATCH_PROBE_SLOTS) {
+                        match |dynamic_buffer|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(probe_slots) {
                             |dynamic_buffer|::CreateOutcome::Failed -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, function_cursor),
                             |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_slots } -> {
                                 mutable slot_buf: |dynamic_buffer|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move raw_slots;
                                 let slot_slice: @mutable [|direct_probe|::DirectProbeSlotU64U32] = |dynamic_buffer|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable slot_buf);
                                 mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader {
-                                    slot_count: BATCH_PROBE_SLOTS,
+                                    slot_count: probe_slots,
                                     len: 0u64,
                                     epoch: 1u32
                                 };
-                                let status: u32 = match !index_blocks(
+                                let status: u32 = match probe_slots > slot_slice.length || !index_blocks(
                                         input,
                                         ad_types,
                                         ad_bindings,
@@ -3995,7 +4037,7 @@ machine emit_single_admitted_function(
                                         ad_blks,
                                         ad_ops,
                                         @mutable header,
-                                        @mutable slot_slice[..BATCH_PROBE_SLOTS],
+                                        @mutable slot_slice[..probe_slots],
                                         blocks_start,
                                         blocks_start,
                                         blocks_end
@@ -4025,7 +4067,7 @@ machine emit_single_admitted_function(
                                             destination_blocks_start,
                                             blocks_length,
                                             lookup,
-                                            @slot_slice[..BATCH_PROBE_SLOTS],
+                                            @slot_slice[..probe_slots],
                                             block_limit,
                                             operation_limit,
                                             out_functions,
@@ -4047,6 +4089,7 @@ machine emit_single_admitted_function(
                             }
                         }
                 }
+            }
         };
         outcome
     }

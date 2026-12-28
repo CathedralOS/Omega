@@ -2196,3 +2196,96 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
     );
     require_ok(viol_small_cov == |atomic_coherence|::VIOL_INVALID_PATH_ALTERNATIVES);
 }
+
+public machine test_unbounded_obligation_facts_and_scalar_types_above_legacy_caps(
+    bufs: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+{
+    require_ok(bufs.covered.length == 32u64);
+    mutable program_fp: [u8; 32];
+    program_fp[0u64] = 7u8;
+    let psi_identity: |function_identity|::TerminalPsiIdentity = |function_identity|::TerminalPsiIdentity {
+        program_fingerprint: program_fp,
+        vocabulary_marker: 330u16
+    };
+    mutable proof_bundle: [u8; 32];
+    proof_bundle[0u64] = 9u8;
+    mutable facts_80: [|proof_and_graph|::AcceptedObligationFactRecord; 80];
+    fill_reverse_facts(@mutable facts_80[..], psi_identity, proof_bundle, 0u64);
+
+    // Order 80 facts (> legacy MAX_FACTS = 64) cleanly in-place with zero fixed cap.
+    require_ok(|proof_and_graph|::order_accepted_facts(@mutable facts_80[..]) == |proof_and_graph|::ATTACH_OK);
+    let found_first: |proof_and_graph|::ObligationLookup = |proof_and_graph|::retained_fact(@facts_80[..], 1u64, |proof_and_graph|::OWNER_OPERATION, 1u64, 1u64);
+    let found_last: |proof_and_graph|::ObligationLookup = |proof_and_graph|::retained_fact(
+        @facts_80[..],
+        1u64,
+        |proof_and_graph|::OWNER_OPERATION,
+        80u64,
+        80u64
+    );
+    let missing_fact: |proof_and_graph|::ObligationLookup = |proof_and_graph|::retained_fact(
+        @facts_80[..],
+        1u64,
+        |proof_and_graph|::OWNER_OPERATION,
+        81u64,
+        81u64
+    );
+    require_ok(found_first.found && found_last.found && !missing_fact.found);
+
+    // Negative twin 1: duplicate owner coordinate fails closed.
+    mutable dup_facts: [|proof_and_graph|::AcceptedObligationFactRecord; 80] = facts_80;
+    dup_facts[79u64] = facts_80[0u64];
+    require_ok(|proof_and_graph|::order_accepted_facts(@mutable dup_facts[..]) == |proof_and_graph|::ATTACH_DUPLICATE_OWNER);
+
+    // ScalarTypePool scales dynamically to caller slice length without MAX_SCALAR_TYPES.
+    mutable pool: |abstract_operation_program|::ScalarTypePool = |abstract_operation_program|::ScalarTypePool { count: 0u64 };
+    mutable dest_types: [u8; 96];
+    mutable batch_types: [u8; 80];
+    batch_types[0u64] = |abstract_operation_program|::SCALAR_TYPE_U64;
+    batch_types[79u64] = |abstract_operation_program|::SCALAR_TYPE_U64;
+    let appended: |abstract_operation_program|::ScalarTypeSpanResult = |abstract_operation_program|::append_scalar_types(
+        @mutable pool,
+        @mutable dest_types[..],
+        @batch_types[..]
+    );
+    require_ok(appended.ok && appended.span.start == 0u32 && appended.span.count == 80u32 && pool.count == 80u64);
+    // Negative twin 2: exceeding caller slice length fails closed.
+    let overflowed: |abstract_operation_program|::ScalarTypeSpanResult = |abstract_operation_program|::append_scalar_types(
+        @mutable pool,
+        @mutable dest_types[..],
+        @batch_types[..]
+    );
+    require_ok(!overflowed.ok && pool.count == 80u64);
+
+    machine fill_reverse_facts(
+        destination: @mutable [|proof_and_graph|::AcceptedObligationFactRecord],
+        psi_id: |function_identity|::TerminalPsiIdentity,
+        bundle_fp: [u8; 32],
+        slot_index: u64
+    )
+        requires destination.length == 80u64 && slot_index <= 80u64
+        terminates by 80u64 - slot_index
+    {
+        match slot_index < 80u64 {
+            false -> {},
+            true -> {
+                let operation_id: u64 = 80u64 - slot_index;
+                mutable fact_id: [u8; 32];
+                fact_id[0u64] = 1u8;
+                destination[slot_index] = |proof_and_graph|::AcceptedObligationFactRecord {
+                    identity: fact_id,
+                    psi: psi_id,
+                    proof_bundle_fp: bundle_fp,
+                    machine: 1u64,
+                    owner_kind: |proof_and_graph|::OWNER_OPERATION,
+                    owner_id: operation_id,
+                    obligation: operation_id,
+                    ..
+                };
+                fill_reverse_facts(destination, psi_id, bundle_fp, slot_index + 1u64)
+            }
+        };
+    }
+}

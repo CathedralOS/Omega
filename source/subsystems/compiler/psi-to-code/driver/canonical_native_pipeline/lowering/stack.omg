@@ -573,7 +573,7 @@ machine ab_alloc_6(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|
-    proof|::AcceptedObligationFactRecord>(|abstract_operation_program|::MAX_ABSTRACT_FACTS) {
+    proof|::AcceptedObligationFactRecord>(|abstract_operation_program|::MAX_INTEGER_EVIDENCE) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractFunctionEntry>(move abstract_functions);
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractBlockEntry>(move abstract_blocks);
@@ -1032,7 +1032,7 @@ machine inspect(
                             |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as o_ready } ->
-                            match |dynamic_buffer|::allocate_zeroed::<u64>(|abstract_operation_program|::BACKEND_MAX_ARGS) {
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(|canonical_publish|::CANONICAL_MAX_OPS +| 16384u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
                                     |dynamic_buffer|::release::<|scalar|::ScalarValue>(move p_ready);

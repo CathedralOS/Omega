@@ -423,3 +423,283 @@ public machine find_last_referent_crossing(
         false -> scan_last_referent_loop(segments, 0u64, false, 0u64)
     }
 }
+
+// =========================================================================
+// O(1) `active_place_uniqueness` parameter & root-type lookup (`#29792`)
+// Mirrors `reference_input.rs::{borrowed_scalar_source, root_type}`.
+// =========================================================================
+
+public data PlaceDeclarationKind [copy] {
+    case Parameter;
+    case BlockParameter;
+    case Result;
+    case OperationResult;
+    case ByteSequenceLiteral;
+    case ProviderAttachment;
+    case TrivialAffineLocal;
+    case Absent;
+}
+
+public data IndexedPlaceDeclaration [copy] {
+    kind: PlaceDeclarationKind;
+    block_index: u64;
+    position: u32;
+}
+
+public data DeclaredParameterRow [copy] {
+    place_id: u64;
+    structural_type_id: u64;
+    access: |reference_and_record_inputs|::BorrowAccessKind;
+}
+
+public data BlockParameterSpan [copy] {
+    start_offset: u64;
+    param_count: u64;
+}
+
+public data ActivePlaceUniqueness [copy] {
+    places_unique: bool8;
+    parameters_unique: bool8;
+}
+
+public data ResolvedParameterLookup [copy] {
+    found: bool8;
+    structural_type_id: u64;
+    access: |reference_and_record_inputs|::BorrowAccessKind;
+}
+
+machine lookup_parameter_direct(
+    place_id: u64,
+    entry_block_index: u64,
+    place_declarations: @[IndexedPlaceDeclaration],
+    function_parameters: @[DeclaredParameterRow],
+    block_param_spans: @[BlockParameterSpan],
+    block_parameters: @[DeclaredParameterRow]
+) -> ResolvedParameterLookup {
+    let not_found: ResolvedParameterLookup = ResolvedParameterLookup {
+        found: false,
+        structural_type_id: 0u64,
+        access: |reference_and_record_inputs|::BorrowAccessKind::Owned
+    };
+    let outcome: ResolvedParameterLookup = match place_id < place_declarations.length {
+        false -> not_found,
+        true -> {
+            let declaration: IndexedPlaceDeclaration = place_declarations[place_id];
+            let slot_index: u64 = declaration.position as u64;
+            match declaration.kind {
+                PlaceDeclarationKind::Parameter ->
+                    match slot_index < function_parameters.length {
+                        false -> not_found,
+                        true -> {
+                            let row: DeclaredParameterRow = function_parameters[slot_index];
+                            match row.place_id == place_id {
+                                true -> ResolvedParameterLookup {
+                                        found: true,
+                                        structural_type_id: row.structural_type_id,
+                                        access: row.access
+                                    },
+                                false -> not_found
+                            }
+                        }
+                    },
+                PlaceDeclarationKind::BlockParameter ->
+                    match declaration.block_index != entry_block_index && declaration.block_index < block_param_spans.length {
+                        false -> not_found,
+                        true -> {
+                            let span: BlockParameterSpan = block_param_spans[declaration.block_index];
+                            let row_index: u64 = span.start_offset +| slot_index;
+                            match slot_index < span.param_count && span.start_offset <= block_parameters.length && slot_index < block_parameters.length - span.start_offset
+                                    && row_index < block_parameters.length {
+                                false -> not_found,
+                                true -> {
+                                    let row: DeclaredParameterRow = block_parameters[row_index];
+                                    match row.place_id == place_id {
+                                        true -> ResolvedParameterLookup {
+                                                found: true,
+                                                structural_type_id: row.structural_type_id,
+                                                access: row.access
+                                            },
+                                        false -> not_found
+                                    }
+                                }
+                            }
+                        }
+                    },
+                PlaceDeclarationKind::Result -> not_found,
+                PlaceDeclarationKind::OperationResult -> not_found,
+                PlaceDeclarationKind::ByteSequenceLiteral -> not_found,
+                PlaceDeclarationKind::ProviderAttachment -> not_found,
+                PlaceDeclarationKind::TrivialAffineLocal -> not_found,
+                PlaceDeclarationKind::Absent -> not_found
+            }
+        }
+    };
+    outcome
+}
+
+machine find_first_matching_parameter(
+    rows: @[DeclaredParameterRow],
+    place_id: u64,
+    row_index: u64
+) -> ResolvedParameterLookup
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
+{
+    let outcome: ResolvedParameterLookup = match row_index < rows.length {
+        false -> ResolvedParameterLookup {
+                found: false,
+                structural_type_id: 0u64,
+                access: |reference_and_record_inputs|::BorrowAccessKind::Owned
+            },
+        true -> {
+            let row: DeclaredParameterRow = rows[row_index];
+            match row.place_id == place_id {
+                true -> ResolvedParameterLookup {
+                        found: true,
+                        structural_type_id: row.structural_type_id,
+                        access: row.access
+                    },
+                false -> find_first_matching_parameter(rows, place_id, row_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine find_unique_matching_parameter(
+    rows: @[DeclaredParameterRow],
+    place_id: u64,
+    row_index: u64,
+    match_count: u64,
+    matched_type: u64,
+    matched_access: |reference_and_record_inputs|::BorrowAccessKind
+) -> ResolvedParameterLookup
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
+{
+    let outcome: ResolvedParameterLookup = match row_index < rows.length {
+        false ->
+            match match_count == 1u64 {
+                true -> ResolvedParameterLookup {
+                        found: true,
+                        structural_type_id: matched_type,
+                        access: matched_access
+                    },
+                false -> ResolvedParameterLookup {
+                        found: false,
+                        structural_type_id: 0u64,
+                        access: |reference_and_record_inputs|::BorrowAccessKind::Owned
+                    }
+            },
+        true -> {
+            let row: DeclaredParameterRow = rows[row_index];
+            match row.place_id == place_id {
+                true ->
+                    match match_count >= 1u64 {
+                        true ->
+                            ResolvedParameterLookup {
+                                found: false,
+                                structural_type_id: 0u64,
+                                access: |reference_and_record_inputs|::BorrowAccessKind::Owned
+                            },
+                        false -> find_unique_matching_parameter(rows, place_id, row_index + 1u64, 1u64, row.structural_type_id, row.access)
+                    },
+                false -> find_unique_matching_parameter(rows, place_id, row_index + 1u64, match_count, matched_type, matched_access)
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `reference_input.rs::borrowed_scalar_source` (`#29792`): uses O(1)
+// indexed place lookup when `places_unique && parameters_unique`, otherwise
+// falls back to scanning function then non-entry block parameters, and refuses
+// `Owned` parameters fail-closed.
+public machine resolve_borrowed_scalar_source_place(
+    place_id: u64,
+    entry_block_index: u64,
+    uniqueness: ActivePlaceUniqueness,
+    place_declarations: @[IndexedPlaceDeclaration],
+    function_parameters: @[DeclaredParameterRow],
+    block_param_spans: @[BlockParameterSpan],
+    block_parameters: @[DeclaredParameterRow]
+) -> ResolvedParameterLookup {
+    let raw_lookup: ResolvedParameterLookup = match uniqueness.places_unique && uniqueness.parameters_unique {
+        true -> lookup_parameter_direct(place_id, entry_block_index, place_declarations, function_parameters, block_param_spans, block_parameters),
+        false -> {
+            let function_hit: ResolvedParameterLookup = find_first_matching_parameter(function_parameters, place_id, 0u64);
+            match function_hit.found {
+                true -> function_hit,
+                false -> find_first_matching_parameter(block_parameters, place_id, 0u64)
+            }
+        }
+    };
+    let is_owned: bool8 = match raw_lookup.access {
+        |reference_and_record_inputs|::BorrowAccessKind::Owned -> true,
+        |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow -> false,
+        |reference_and_record_inputs|::BorrowAccessKind::MutableBorrow -> false,
+        |reference_and_record_inputs|::BorrowAccessKind::WriteOnlyBorrow -> false
+    };
+    let outcome: ResolvedParameterLookup = match raw_lookup.found && !is_owned {
+        true -> raw_lookup,
+        false -> ResolvedParameterLookup {
+                found: false,
+                structural_type_id: 0u64,
+                access: |reference_and_record_inputs|::BorrowAccessKind::Owned
+            }
+    };
+    outcome
+}
+
+// Mirrors `reference_input.rs::root_type` (`#29792`): resolves a parameter's
+// root structural type in O(1) when `places_unique && parameters_unique`, or
+// enforces uniqueness via linear scan when uniqueness flags are absent.
+public machine resolve_root_parameter_type(
+    place_id: u64,
+    entry_block_index: u64,
+    uniqueness: ActivePlaceUniqueness,
+    place_declarations: @[IndexedPlaceDeclaration],
+    function_parameters: @[DeclaredParameterRow],
+    block_param_spans: @[BlockParameterSpan],
+    block_parameters: @[DeclaredParameterRow]
+) -> ResolvedParameterLookup {
+    let outcome: ResolvedParameterLookup = match uniqueness.places_unique && uniqueness.parameters_unique {
+        true -> lookup_parameter_direct(place_id, entry_block_index, place_declarations, function_parameters, block_param_spans, block_parameters),
+        false -> {
+            let function_hit: ResolvedParameterLookup = find_unique_matching_parameter(
+                function_parameters,
+                place_id,
+                0u64,
+                0u64,
+                0u64,
+                |reference_and_record_inputs|::BorrowAccessKind::Owned
+            );
+            let block_hit: ResolvedParameterLookup = find_unique_matching_parameter(
+                block_parameters,
+                place_id,
+                0u64,
+                0u64,
+                0u64,
+                |reference_and_record_inputs|::BorrowAccessKind::Owned
+            );
+            let dup_in_function: bool8 = !function_hit.found && find_first_matching_parameter(function_parameters, place_id, 0u64).found;
+            let dup_in_block: bool8 = !block_hit.found && find_first_matching_parameter(block_parameters, place_id, 0u64).found;
+            match {
+                dup_in_function || dup_in_block || (function_hit.found && block_hit.found) ->
+                    ResolvedParameterLookup {
+                        found: false,
+                        structural_type_id: 0u64,
+                        access: |reference_and_record_inputs|::BorrowAccessKind::Owned
+                    },
+                function_hit.found -> function_hit,
+                block_hit.found -> block_hit,
+                _ -> ResolvedParameterLookup {
+                        found: false,
+                        structural_type_id: 0u64,
+                        access: |reference_and_record_inputs|::BorrowAccessKind::Owned
+                    }
+            }
+        }
+    };
+    outcome
+}

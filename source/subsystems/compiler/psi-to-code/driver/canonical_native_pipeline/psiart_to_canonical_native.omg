@@ -367,7 +367,7 @@ machine allocate_rows(
                             RowsOutcome::Failed { code: BRIDGE_ERR_INVALID_PSIART, site: 0u64 }
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as o_ready } ->
-                            match |dynamic_buffer|::allocate_zeroed::<u64>(|abstract_ir|::BACKEND_MAX_ARGS) {
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(|canonical_publish|::CANONICAL_MAX_OPS +| 16384u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
                                     |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move p_ready);

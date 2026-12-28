@@ -644,3 +644,153 @@ public machine test_wired_all_reference_and_record_inputs_entrypoints()
     let ag_shape: |address_join_input|::CarrierShape = |address_join_input|::carrier_shape(false);
     assert_true(sc_shape.byte_size == 16u32 && ag_shape.byte_size == 8u32);
 }
+
+public machine test_active_place_uniqueness_fast_path_and_fail_closed_twins()
+    satisfies ReferenceAndRecordInputsTests::run
+    crashes? Trap
+{
+    let place_decls: [|reference_input|::IndexedPlaceDeclaration; 5] = [
+        |reference_input|::IndexedPlaceDeclaration {
+            kind: |reference_input|::PlaceDeclarationKind::Parameter,
+            block_index: 0u64,
+            position: 0u32
+        },
+        |reference_input|::IndexedPlaceDeclaration {
+            kind: |reference_input|::PlaceDeclarationKind::Parameter,
+            block_index: 0u64,
+            position: 1u32
+        },
+        |reference_input|::IndexedPlaceDeclaration {
+            kind: |reference_input|::PlaceDeclarationKind::BlockParameter,
+            block_index: 1u64,
+            position: 0u32
+        },
+        |reference_input|::IndexedPlaceDeclaration {
+            kind: |reference_input|::PlaceDeclarationKind::BlockParameter,
+            block_index: 0u64,
+            position: 0u32
+        },
+        |reference_input|::IndexedPlaceDeclaration {
+            kind: |reference_input|::PlaceDeclarationKind::OperationResult,
+            block_index: 1u64,
+            position: 0u32
+        }
+    ];
+    let fn_params: [|reference_input|::DeclaredParameterRow; 2] = [
+        |reference_input|::DeclaredParameterRow {
+            place_id: 0u64,
+            structural_type_id: 101u64,
+            access: |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow
+        },
+        |reference_input|::DeclaredParameterRow {
+            place_id: 1u64,
+            structural_type_id: 102u64,
+            access: |reference_and_record_inputs|::BorrowAccessKind::Owned
+        }
+    ];
+    let block_spans: [|reference_input|::BlockParameterSpan; 2] = [
+        |reference_input|::BlockParameterSpan { start_offset: 0u64, param_count: 0u64 },
+        |reference_input|::BlockParameterSpan { start_offset: 0u64, param_count: 1u64 }
+    ];
+    let block_params: [|reference_input|::DeclaredParameterRow; 1] = [|reference_input|::DeclaredParameterRow { place_id: 2u64, structural_type_id: 202u64, access: |reference_and_record_inputs|::BorrowAccessKind::MutableBorrow }];
+    let unique_flags: |reference_input|::ActivePlaceUniqueness = |reference_input|::ActivePlaceUniqueness { places_unique: true, parameters_unique: true };
+    let fallback_flags: |reference_input|::ActivePlaceUniqueness = |reference_input|::ActivePlaceUniqueness { places_unique: false, parameters_unique: false };
+
+    // Positive: O(1) indexed fast path agrees identically with linear fallback on parameter and non-entry block parameter.
+    let fast_fn: |reference_input|::ResolvedParameterLookup = |reference_input|::resolve_borrowed_scalar_source_place(
+        0u64,
+        0u64,
+        unique_flags,
+        @place_decls[..],
+        @fn_params[..],
+        @block_spans[..],
+        @block_params[..]
+    );
+    let slow_fn: |reference_input|::ResolvedParameterLookup = |reference_input|::resolve_borrowed_scalar_source_place(
+        0u64,
+        0u64,
+        fallback_flags,
+        @place_decls[..],
+        @fn_params[..],
+        @block_spans[..],
+        @block_params[..]
+    );
+    assert_true(fast_fn.found && slow_fn.found && fast_fn.structural_type_id == 101u64 && slow_fn.structural_type_id == 101u64);
+
+    let fast_blk: |reference_input|::ResolvedParameterLookup = |reference_input|::resolve_borrowed_scalar_source_place(
+        2u64,
+        0u64,
+        unique_flags,
+        @place_decls[..],
+        @fn_params[..],
+        @block_spans[..],
+        @block_params[..]
+    );
+    let slow_blk: |reference_input|::ResolvedParameterLookup = |reference_input|::resolve_borrowed_scalar_source_place(
+        2u64,
+        0u64,
+        fallback_flags,
+        @place_decls[..],
+        @fn_params[..],
+        @block_spans[..],
+        @block_params[..]
+    );
+    assert_true(fast_blk.found && slow_blk.found && fast_blk.structural_type_id == 202u64 && slow_blk.structural_type_id == 202u64);
+
+    // Owned parameter: refused by borrowed_scalar_source, admitted by root_type.
+    assert_true(!|reference_input|::resolve_borrowed_scalar_source_place(
+        1u64,
+        0u64,
+        unique_flags,
+        @place_decls[..],
+        @fn_params[..],
+        @block_spans[..],
+        @block_params[..]
+    ).found);
+    let owned_root: |reference_input|::ResolvedParameterLookup = |reference_input|::resolve_root_parameter_type(
+        1u64,
+        0u64,
+        unique_flags,
+        @place_decls[..],
+        @fn_params[..],
+        @block_spans[..],
+        @block_params[..]
+    );
+    assert_true(owned_root.found && owned_root.structural_type_id == 102u64);
+
+    // Negative twins: entry-block BlockParameter (place 3), OperationResult (place 4), and out-of-bounds place 99 fail closed.
+    assert_true(!|reference_input|::resolve_root_parameter_type(3u64, 0u64, unique_flags, @place_decls[..], @fn_params[..], @block_spans[..], @block_params[..]).found);
+    assert_true(!|reference_input|::resolve_root_parameter_type(4u64, 0u64, unique_flags, @place_decls[..], @fn_params[..], @block_spans[..], @block_params[..]).found);
+    assert_true(!|reference_input|::resolve_root_parameter_type(
+        99u64,
+        0u64,
+        unique_flags,
+        @place_decls[..],
+        @fn_params[..],
+        @block_spans[..],
+        @block_params[..]
+    ).found);
+
+    // Negative twin: duplicate place in fallback path fails closed on root_type.
+    let dup_params: [|reference_input|::DeclaredParameterRow; 2] = [
+        |reference_input|::DeclaredParameterRow {
+            place_id: 7u64,
+            structural_type_id: 300u64,
+            access: |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow
+        },
+        |reference_input|::DeclaredParameterRow {
+            place_id: 7u64,
+            structural_type_id: 301u64,
+            access: |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow
+        }
+    ];
+    assert_true(!|reference_input|::resolve_root_parameter_type(
+        7u64,
+        0u64,
+        fallback_flags,
+        @place_decls[..],
+        @dup_params[..],
+        @block_spans[..],
+        @block_params[..]
+    ).found);
+}

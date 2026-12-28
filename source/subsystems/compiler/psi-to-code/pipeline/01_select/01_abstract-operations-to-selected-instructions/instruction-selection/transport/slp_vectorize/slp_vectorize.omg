@@ -53,7 +53,6 @@ public const TREE_NODE_LOAD: u8 = 0u8;
 public const TREE_NODE_BINARY: u8 = 1u8;
 
 public const MAX_SLP_DEPTH: u64 = 8u64;
-public const MAX_WINDOW_LEN: u64 = 128u64;
 
 // Header for caller-owned unbounded overflow storage mirroring `ImplicitUnitSet`.
 public data SlpImplicitUnitSetHeader [copy] {
@@ -1189,7 +1188,7 @@ public machine find_slp_candidate(
     worklist: @mutable [MatchPair],
     checkpoints: @mutable [CommutativeCheckpoint]
 ) -> SlpCandidateResult
-    requires used.length >= MAX_WINDOW_LEN
+    requires used.length >= 1u64
     requires frames.length >= 1u64
     requires worklist.length >= 1u64
 {
@@ -1226,8 +1225,9 @@ public machine find_slp_candidate(
                             match header_ok {
                                 false -> none,
                                 true -> {
-                                    let lower: u64 = match store_index >= MAX_WINDOW_LEN {
-                                        true -> store_index - MAX_WINDOW_LEN,
+                                    let window_capacity: u64 = used.length;
+                                    let lower: u64 = match store_index >= window_capacity {
+                                        true -> store_index - window_capacity,
                                         false -> 0u64
                                     };
                                     let window_length: u64 = store_index - lower;

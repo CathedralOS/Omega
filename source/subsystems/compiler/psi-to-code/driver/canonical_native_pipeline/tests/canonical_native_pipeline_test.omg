@@ -438,11 +438,11 @@ public machine test_full_operation_span_and_capacity_refusal(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    // Fill a single function to the full Stage 00/01/03 batch ceilings
-    // (`MAX_BATCH_OPERATIONS` across `MAX_BATCH_BLOCKS`) without exhausting the
+    // Fill a single function to the full Stage 01/03 batch scale
+    // (8,192 operations across 2,048 blocks) without exhausting the
     // per-function value namespace. The first parameter is the destination.
-    let count: u64 = |abstract_ir|::MAX_BATCH_OPERATIONS;
-    let blocks: u64 = |abstract_ir|::MAX_BATCH_BLOCKS;
+    let count: u64 = 8192u64;
+    let blocks: u64 = 2048u64;
     let per_block: u64 = count / blocks;
     require_ok(count >= 8192u64 && blocks >= 2048u64 && per_block >= 1u64 && per_block <= 16u64 && per_block * blocks == count && count < |abstract_ir|::MAX_ABSTRACT_OPERATIONS);
     seed_constant_add_input(
@@ -558,7 +558,7 @@ public machine test_full_operation_span_and_capacity_refusal(
     )
         requires index <
         blocks &&
-        blocks == |abstract_ir|::MAX_BATCH_BLOCKS
+        blocks == 2048u64
             && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
             && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && per_block >= 1u64
@@ -599,7 +599,7 @@ public machine test_full_block_span_and_capacity_refusal(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let count: u64 = |abstract_ir|::MAX_BATCH_BLOCKS;
+    let count: u64 = 2048u64;
     require_ok(count >= 2048u64 && count < |abstract_ir|::MAX_ABSTRACT_BLOCKS);
     check_span(bufs, count);
     // Negative 1: a single function exceeding MAX_SELECTED_BLOCKS fails closed in Stage 01.

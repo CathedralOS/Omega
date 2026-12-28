@@ -2178,3 +2178,133 @@ public machine test_dce_does_not_attach_dead_provenance_to_frame_address_instruc
     );
     require_true(routed.destination == |dead_local_stores|::ROUTE_TO_TERMINATOR);
 }
+
+public machine test_dense_recycled_dce_tables_l1_removal_and_binding_guard()
+    satisfies CleanupTests::run
+    crashes? Trap
+{
+    mutable single_block: [u32; 8];
+    require_true(|cleanup|::reset_dense_u32_table(@mutable single_block[..], 8u64, |cleanup|::DENSE_UNSEEN_BLOCK));
+    // Negative twin: count exceeding slice length fails closed.
+    require_true(!|cleanup|::reset_dense_u32_table(@mutable single_block[..], 9u64, |cleanup|::DENSE_UNSEEN_BLOCK));
+
+    // Dense single-block tracking: UNSEEN -> 2 -> 2 (local) -> 5 (MULTI_BLOCK).
+    require_true(|cleanup|::record_vreg_block_dense(@mutable single_block[..], 3u32, 2u32));
+    require_true(|cleanup|::record_vreg_block_dense(@mutable single_block[..], 3u32, 2u32));
+    require_true(|cleanup|::is_vreg_local_to_block_dense(@single_block[..], 3u32, 2u32));
+    require_true(!|cleanup|::is_vreg_local_to_block_dense(@single_block[..], 3u32, 5u32));
+    require_true(|cleanup|::record_vreg_block_dense(@mutable single_block[..], 3u32, 5u32));
+    require_true(!|cleanup|::is_vreg_local_to_block_dense(@single_block[..], 3u32, 2u32));
+    require_true(single_block[3u64] == |cleanup|::DENSE_MULTI_BLOCK);
+    // Negative twin: out-of-range vreg or sentinel block fails closed.
+    require_true(!|cleanup|::record_vreg_block_dense(@mutable single_block[..], 8u32, 1u32));
+    require_true(!|cleanup|::record_vreg_block_dense(@mutable single_block[..], 1u32, |cleanup|::DENSE_UNSEEN_BLOCK));
+
+    // Dense use-count forward + retire + underflow fail-closed twin.
+    mutable use_counts: [u32; 8] = [0u32, 2u32, 1u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    require_true(|cleanup|::forward_vreg_read_dense(@mutable use_counts[..], 1u32, 2u32));
+    require_true(use_counts[1u64] == 1u32 && use_counts[2u64] == 2u32);
+    let retired_live: |cleanup|::DenseRetireResult = |cleanup|::retire_vreg_read_dense(@mutable use_counts[..], 2u32);
+    require_true(retired_live.valid && !retired_live.became_dead && use_counts[2u64] == 1u32);
+    let retired_dead: |cleanup|::DenseRetireResult = |cleanup|::retire_vreg_read_dense(@mutable use_counts[..], 1u32);
+    require_true(retired_dead.valid && retired_dead.became_dead && use_counts[1u64] == 0u32);
+    let retired_underflow: |cleanup|::DenseRetireResult = |cleanup|::retire_vreg_read_dense(@mutable use_counts[..], 1u32);
+    require_true(!retired_underflow.valid);
+
+    // L1-first removal classification: dead scalar def -> DeadScalarRegister; live def -> Keep; protected -> Keep.
+    let dead_defs: [u32; 1] = [1u32];
+    let live_defs: [u32; 1] = [2u32];
+    let no_defs: [u32; 0] = [];
+    let oob_defs: [u32; 1] = [9u32];
+    let inst_ops: [u64; 1] = [42u64];
+    let no_prot: [u64; 0] = [];
+    let prot_ops: [u64; 1] = [42u64];
+
+    let dead_scalar: |cleanup|::DceRemovalKind = |cleanup|::classify_dce_removal_l1_first(
+        10u32,
+        @dead_defs[..],
+        @use_counts[..],
+        |cleanup|::DceRegisterPurity::PureScalar,
+        false,
+        false,
+        @inst_ops[..],
+        @no_prot[..]
+    );
+    let dead_scalar_ok: bool8 = match dead_scalar {
+        |cleanup|::DceRemovalKind::DeadScalarRegister -> true,
+        _ -> false
+    };
+    require_true(dead_scalar_ok);
+
+    let live_keep: |cleanup|::DceRemovalKind = |cleanup|::classify_dce_removal_l1_first(
+        11u32,
+        @live_defs[..],
+        @use_counts[..],
+        |cleanup|::DceRegisterPurity::PureScalar,
+        false,
+        false,
+        @inst_ops[..],
+        @no_prot[..]
+    );
+    let live_keep_ok: bool8 = match live_keep {
+        |cleanup|::DceRemovalKind::Keep -> true,
+        _ -> false
+    };
+    require_true(live_keep_ok);
+
+    let nodef_keep: bool8 = match |cleanup|::classify_dce_removal_l1_first(
+            12u32,
+            @no_defs[..],
+            @use_counts[..],
+            |cleanup|::DceRegisterPurity::PureVector,
+            false,
+            false,
+            @inst_ops[..],
+            @no_prot[..]
+        ) {
+        |cleanup|::DceRemovalKind::Keep -> true,
+        _ -> false
+    };
+    require_true(nodef_keep);
+
+    let foreign_keep: bool8 = match |cleanup|::classify_dce_removal_l1_first(
+            13u32,
+            @dead_defs[..],
+            @use_counts[..],
+            |cleanup|::DceRegisterPurity::RemovableLoad,
+            false,
+            false,
+            @inst_ops[..],
+            @prot_ops[..]
+        ) {
+        |cleanup|::DceRemovalKind::Keep -> true,
+        _ -> false
+    };
+    require_true(foreign_keep);
+
+    let oob_keep: bool8 = match |cleanup|::classify_dce_removal_l1_first(
+            14u32,
+            @oob_defs[..],
+            @use_counts[..],
+            |cleanup|::DceRegisterPurity::PureScalar,
+            false,
+            false,
+            @inst_ops[..],
+            @no_prot[..]
+        ) {
+        |cleanup|::DceRemovalKind::Keep -> true,
+        _ -> false
+    };
+    require_true(oob_keep);
+
+    // Structural binding guard: empty skips escaped rebuild; active ET continuation sets both flags.
+    let empty_bindings: [|cleanup|::StructuralBindingRow; 0] = [];
+    let scan_empty: |cleanup|::StructuralBindingScan = |cleanup|::scan_structural_binding_presence(@empty_bindings[..]);
+    require_true(!scan_empty.has_any_structural_binding && !scan_empty.may_have_et_binding);
+    let unused_only: [|cleanup|::StructuralBindingRow; 1] = [|cleanup|::StructuralBindingRow { is_edge_transfer_continuation: true, is_unused_transport: true }];
+    let scan_unused: |cleanup|::StructuralBindingScan = |cleanup|::scan_structural_binding_presence(@unused_only[..]);
+    require_true(scan_unused.has_any_structural_binding && !scan_unused.may_have_et_binding);
+    let active_et: [|cleanup|::StructuralBindingRow; 1] = [|cleanup|::StructuralBindingRow { is_edge_transfer_continuation: true, is_unused_transport: false }];
+    let scan_active: |cleanup|::StructuralBindingScan = |cleanup|::scan_structural_binding_presence(@active_et[..]);
+    require_true(scan_active.has_any_structural_binding && scan_active.may_have_et_binding);
+}
