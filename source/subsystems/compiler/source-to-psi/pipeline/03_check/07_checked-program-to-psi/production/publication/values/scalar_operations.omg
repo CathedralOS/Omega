@@ -1035,10 +1035,12 @@ public machine emit_float_operation_op(
             );
             match {
                 !resolved.supported -> unsupported,
-                argument_count != resolved.arity || resolved.arity < 1u64 || resolved.arity > 3u64 || instruction.type_id != resolved.result_type_id -> invalid,
+                argument_count != resolved.arity || resolved.arity < 1u64 || resolved.arity > 3u64 -> invalid,
+                instruction.type_id != resolved.result_type_id && !(resolved.result_type_id == |typed_table|::TYPE_BOOL && |scalar_body|::is_boolean(|storage|::scalar_type_for_type_id(typed, instruction.type_id as u32))) ->
+                    invalid,
                 _ -> {
                     let param_carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, resolved.param_type_id);
-                    let result_carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, resolved.result_type_id);
+                    let result_carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
                     let id0: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), raw0);
                     let ok0: bool8 = id0 != 0u64 && |scalar_body|::same_type(type0, param_carrier);
                     let id1: u64 = match resolved.arity >= 2u64 {

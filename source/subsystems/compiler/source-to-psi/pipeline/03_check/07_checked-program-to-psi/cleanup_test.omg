@@ -1344,3 +1344,159 @@ public machine linear_sum_projected_move_and_retire_twins()
         }
     };
 }
+
+// A non-plain-retirable linear value (`owns_linear_claim == true`) live across
+// a branch whose sibling arm crashes (`TERM_CRASH`) defers settlement along the
+// live continuation arm without emitting cleanup on the crash edge; leaking it
+// on a return arm still fails closed. Affine views (`TAG_ELEMENT_VIEW`) receive
+// `DiscardRoot` on exit unless already released by `OP_RELEASE_REFERENCE`, and
+// returning an already-released view place fails closed.
+public machine linear_crash_and_released_view_twins()
+    satisfies CleanupTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Type 1: non-plain-retirable linear record (`owns_linear_claim: true`).
+    // Type 2: affine element view (`TAG_ELEMENT_VIEW`, `no_code_affine_cleanup: true`, `descriptor_cleanup: true`).
+    mutable input: |codec|::CanonicalPublishInput;
+    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        owns_linear_claim: true,
+        ..
+    };
+    input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        shape_tag: |types|::TAG_ELEMENT_VIEW,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        ..
+    };
+    input.structural_type_count = 2u64;
+    input.structural_place_count = 2u64;
+    input.struct_op_results[0] = |codec|::PublishedStructOpResult {
+        place_id: 1u64,
+        structural_type: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    input.struct_op_results[1] = |codec|::PublishedStructOpResult {
+        place_id: 2u64,
+        structural_type: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    input.struct_op_result_count = 2u64;
+    input.struct_ops[0] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_ESTABLISH_RECORD,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 0u32,
+        ..
+    };
+    input.struct_ops[1] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 1u32,
+        ..
+    };
+    input.struct_op_count = 2u64;
+    input.ops[0] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 0u64, .. };
+    input.ops[1] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 1u64, .. };
+    input.op_count = 1u64;
+
+    match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |ir|::LoweredProgramCreateOutcome::Ok { program as created_program } -> {
+            mutable program: |ir|::LoweredProgram = move created_program;
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|ir|::LoweredBlock>(@mutable program.blocks, 3u64));
+            match program.blocks.length >= 3u64 {
+                true -> {
+                    let blocks: @mutable [|ir|::LoweredBlock] = |dynamic_buffer|::as_mut_slice::<|ir|::LoweredBlock>(@mutable program.blocks);
+                    blocks[0] = |ir|::LoweredBlock {
+                        terminator_kind: |ir|::TERM_BRANCH,
+                        term_target_true: 2u32,
+                        term_target_false: 3u32,
+                        ..
+                    };
+                    blocks[1] = |ir|::LoweredBlock { inst_count: 1u32, terminator_kind: |ir|::TERM_RETURN, .. };
+                    blocks[2] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_CRASH, .. };
+                    program.block_count = 3u32;
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+            mutable flow: |cleanup|::ParameterFlow = make_flow();
+            check(|cleanup|::reset(@mutable flow, 3u64, 0u64));
+            let entry: |cleanup|::BlockRoots = match 0u64 < flow.blocks.length {
+                true -> |cleanup|::enter(@mutable flow, 0u64, 0u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            // Positive 1: linear claim value live across TERM_BRANCH with TERM_CRASH arm succeeds with zero crash-edge cleanup.
+            check(|cleanup|::index_transfers(@input, @mutable flow));
+            check(|cleanup|::branch_discards(@mutable input, @program, 0u64, 0u64, 0u64, 0u64, 2u64, 3u64, @entry, @mutable flow));
+            check(input.cleanup_action_count == 0u64);
+            // Negative twin 1: leaking that non-plain-retirable linear value on the TERM_RETURN arm MUST fail closed.
+            let live_arm: |cleanup|::BlockRoots = match 1u64 < flow.blocks.length {
+                true -> |cleanup|::enter(@mutable flow, 1u64, 0u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(!|cleanup|::return_discards(@mutable input, @live_arm, @mutable flow, 1u64, 1u64, 1u64, false));
+
+            // Positive 2: affine element view (place 2) receives DiscardRoot (tag=1) on terminal return.
+            mutable view_input: |codec|::CanonicalPublishInput = input;
+            view_input.op_count = 2u64;
+            view_input.cleanup_action_count = 0u64;
+            view_input.block_ext_count = 0u64;
+            mutable view_flow: |cleanup|::ParameterFlow = make_flow();
+            check(|cleanup|::reset(@mutable view_flow, 1u64, 0u64));
+            let view_roots: |cleanup|::BlockRoots = match 0u64 < view_flow.blocks.length {
+                true -> |cleanup|::enter(@mutable view_flow, 0u64, 0u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(|cleanup|::index_transfers(@view_input, @mutable view_flow));
+            check(|cleanup|::return_discards(@mutable view_input, @view_roots, @mutable view_flow, 1u64, 1u64, 0u64, false));
+            check(view_input.cleanup_action_count == 1u64 && discard(view_input.cleanup_actions[0], 2u64));
+
+            // Positive 3: when OP_RELEASE_REFERENCE already released place 2, cleanup emits zero duplicate DiscardRoot actions.
+            view_input.cleanup_action_count = 0u64;
+            view_input.block_ext_count = 0u64;
+            view_input.struct_ops[2] = |codec|::PublishedStructOp {
+                op_tag: |structural|::OP_RELEASE_REFERENCE,
+                result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
+                id_a: 2u64,
+                ..
+            };
+            view_input.struct_op_count = 3u64;
+            view_input.ops[2] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 2u64, .. };
+            view_input.op_count = 3u64;
+            check(|cleanup|::reset(@mutable view_flow, 1u64, 0u64));
+            let released_roots: |cleanup|::BlockRoots = match 0u64 < view_flow.blocks.length {
+                true -> |cleanup|::enter(@mutable view_flow, 0u64, 0u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(|cleanup|::index_transfers(@view_input, @mutable view_flow));
+            check(|cleanup|::return_discards(@mutable view_input, @released_roots, @mutable view_flow, 1u64, 1u64, 0u64, false));
+            check(view_input.cleanup_action_count == 0u64);
+
+            // Negative twin 2: returning an already-released view place MUST fail closed.
+            view_input.block_exts[0] = |codec|::PublishedBlockExt { block_slot: 0u32, term_source_place: 2u64, .. };
+            view_input.block_ext_count = 1u64;
+            check(|cleanup|::reset(@mutable view_flow, 1u64, 0u64));
+            let bad_return_roots: |cleanup|::BlockRoots = match 0u64 < view_flow.blocks.length {
+                true -> |cleanup|::enter(@mutable view_flow, 0u64, 0u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(|cleanup|::index_transfers(@view_input, @mutable view_flow));
+            check(!|cleanup|::return_discards(@mutable view_input, @bad_return_roots, @mutable view_flow, 1u64, 1u64, 0u64, true));
+
+            |cleanup|::release(move view_flow);
+            |cleanup|::release(move flow);
+            |ir|::lowered_program_release(move program);
+        }
+    };
+}

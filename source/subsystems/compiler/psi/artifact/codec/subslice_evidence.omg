@@ -167,6 +167,7 @@ machine source_type(
             match {
                 row.place_id != source -> false,
                 row.kind.tag == |places|::PLACE_OPERATION_RESULT -> row.kind.id_b == descriptor,
+                row.kind.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL -> !mutable_view && row.kind.id_a == descriptor,
                 row.kind.tag != |places|::PLACE_PARAMETER || input.structural_param_count > input.structural_params.length -> false,
                 _ -> parameter(@input.structural_params[..input.structural_param_count], source, storage, expected_access, 0u64)
             }

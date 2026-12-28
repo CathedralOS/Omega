@@ -54,6 +54,7 @@ public data PlaceUse [copy] {
     array: u64;
     move_arg: u64;
     join: u64;
+    released: u64;
     affine_discardable: bool8;
     linear_retirable: bool8;
     structural_type: u64;
@@ -320,6 +321,16 @@ public machine index_transfers(
                             }
                         }
                     },
+                    row.op_tag == |structural|::OP_RELEASE_REFERENCE -> {
+                        let released_place: u64 = row.id_a;
+                        match released_place == 0u64 || released_place > places.length {
+                            true -> false,
+                            false -> {
+                                places[released_place - 1u64].released = slot + 1u64;
+                                operations(input, places, slot + 1, end)
+                            }
+                        }
+                    },
                     row.op_tag != |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || row.result_kind != |block_wire|::TAG_OP_RESULT_STRUCTURAL ->
                         operations(input, places, slot + 1, end),
                     result >= input.struct_op_result_count || result >= input.struct_op_results.length -> false,
@@ -521,7 +532,7 @@ public machine jump_discards(
     let outcome: bool8 = match {
         first > end || end > input.ops.length -> false,
         !index_transfers(input, flow) -> false,
-        !collect(input, flow, first, end, 0) -> false,
+        !collect(input, flow, first, end, 0, false) -> false,
         start == input.cleanup_action_count -> true,
         _ -> write_discards(input, block_index, start, false, true, false)
     };
@@ -537,7 +548,8 @@ public machine is_affine_discardable_type(
         false -> {
             let spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[type_id - 1u64];
             spec.id == type_id && spec.multiplicity == |tags|::MULTIPLICITY_AFFINE && (spec.shape_tag == |types|::TAG_RECORD_PACKED || spec.shape_tag == |types|::TAG_SUM
-                || spec.shape_tag == |types|::TAG_FIXED_ARRAY) && !spec.owns_linear_claim && spec.no_code_affine_cleanup && spec.descriptor_cleanup
+                || spec.shape_tag == |types|::TAG_FIXED_ARRAY || spec.shape_tag == |types|::TAG_ELEMENT_VIEW || spec.shape_tag == |types|::TAG_BYTE_SEQUENCE)
+                && !spec.owns_linear_claim && spec.no_code_affine_cleanup && spec.descriptor_cleanup
         }
     };
     outcome
@@ -2135,10 +2147,15 @@ public machine branch_discards(
     let end: u64 = input.op_count;
     mutable pending: InheritedLocals;
     mutable next: ParameterState;
-    let settle_yes: bool8 = terminal(program, base, yes);
-    let settle_no: bool8 = terminal(program, base, no);
+    let return_yes: bool8 = terminal_return(program, base, yes);
+    let return_no: bool8 = terminal_return(program, base, no);
+    let crash_yes: bool8 = terminal_crash(program, base, yes);
+    let crash_no: bool8 = terminal_crash(program, base, no);
+    let settle_yes: bool8 = return_yes || crash_yes;
+    let settle_no: bool8 = return_no || crash_no;
+    let allow_deferred_linear: bool8 = !return_yes && !return_no;
     let outcome: bool8 = match {
-        first > end || end > input.ops.length || !outgoing(input, roots, flow, @mutable next) || (first_struct < input.struct_op_count && !collect(input, flow, first, end, 0)) || !settle_inherited(input, roots, flow, 0, true) ->
+        first > end || end > input.ops.length || !outgoing(input, roots, flow, @mutable next) || (first_struct < input.struct_op_count && !collect(input, flow, first, end, 0, allow_deferred_linear)) || !settle_inherited(input, roots, flow, 0, true, allow_deferred_linear) ->
             false,
         _ -> {
             let live: bool8 = start != input.cleanup_action_count;
@@ -2149,7 +2166,7 @@ public machine branch_discards(
             let settled_branch: bool8 = match {
                 !recorded_pending -> false,
                 !live -> true,
-                settle_yes || settle_no -> write_discards(input, block_index, start, false, settle_yes, settle_no),
+                return_yes || return_no -> write_discards(input, block_index, start, false, return_yes, return_no),
                 _ -> {
                     input.cleanup_action_count = start;
                     true
@@ -2183,12 +2200,24 @@ public machine branch_discards(
             _ -> {
                 let arm: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block);
                 // Both value-producing and unit match arms jump to a shared
-                // continuation. `carry` and `carry_edge` still enforce that
-                // inherited roots remain intact or cleanly settled on edges,
-                // match every predecessor in order, and never reopen a settled
-                // block on a backedge.
-                (arm.terminator_kind == |lowered_program|::TERM_RETURN || arm.terminator_kind == |lowered_program|::TERM_BRANCH || arm.terminator_kind == |lowered_program|::TERM_JUMP)
-                    && carry_edge(input, first_param, next, flow, block_index, is_false, target, $pending, 0u64, count)
+                // continuation, and non-empty crash arms may still release
+                // live linear storage before crashing. `carry` and `carry_edge`
+                // still enforce that inherited roots remain intact or cleanly
+                // settled on edges, match every predecessor in order, and never
+                // reopen a settled block on a backedge.
+                (arm.terminator_kind == |lowered_program|::TERM_RETURN || arm.terminator_kind == |lowered_program|::TERM_BRANCH || arm.terminator_kind == |lowered_program|::TERM_JUMP
+                    || arm.terminator_kind == |lowered_program|::TERM_CRASH) && carry_edge(
+                    input,
+                    first_param,
+                    next,
+                    flow,
+                    block_index,
+                    is_false,
+                    target,
+                    $pending,
+                    0u64,
+                    count
+                )
             }
         };
         outcome
@@ -2245,7 +2274,7 @@ public machine branch_discards(
     }
 }
 
-machine terminal(
+machine terminal_return(
     program: @|lowered_program|::LoweredProgram,
     base: u64,
     target: u64
@@ -2256,7 +2285,22 @@ machine terminal(
             let row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, base + target -1);
             // A value return still reads its operand. Settle that arm at
             // the return, after evaluating the returned value.
-            row.inst_count == 0 && ((row.terminator_kind == |lowered_program|::TERM_RETURN && row.term_val_a == 0) || row.terminator_kind == |lowered_program|::TERM_CRASH)
+            row.inst_count == 0 && row.terminator_kind == |lowered_program|::TERM_RETURN && row.term_val_a == 0
+        }
+    };
+    outcome
+}
+
+machine terminal_crash(
+    program: @|lowered_program|::LoweredProgram,
+    base: u64,
+    target: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        base >= program.blocks.length || target == 0 || target > program.blocks.length - base -> false,
+        _ -> {
+            let row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, base + target -1);
+            row.inst_count == 0 && row.terminator_kind == |lowered_program|::TERM_CRASH
         }
     };
     outcome
@@ -2286,8 +2330,8 @@ public machine return_discards(
         structural_result && returned == 0 -> false,
         first > end || end > input.ops.length -> false,
         !outgoing(input, roots, flow, @mutable next) -> false,
-        first_struct < input.struct_op_count && !collect(input, flow, first, end, returned) -> false,
-        !settle_inherited(input, roots, flow, returned, false) -> false,
+        first_struct < input.struct_op_count && !collect(input, flow, first, end, returned, false) -> false,
+        !settle_inherited(input, roots, flow, returned, false, false) -> false,
         !parameters(input, flow, roots.first_param, next, parameter_count, returned) -> false,
         start == input.cleanup_action_count -> true,
         _ -> write_discards(input, block_index, start, structural_result, true, false)
@@ -2322,17 +2366,24 @@ public machine settle_edge(
             false -> {
                 let place: u64 = retired[offset] as u64;
                 let place_key: u64 = place -| 1u64;
-                let tag: u8 = match place > 0u64 && place_key < places.length {
-                    false -> 1u8,
-                    true ->
-                        match places[place_key].linear_retirable {
-                            true -> 4u8,
-                            false -> 1u8
+                let has_place_entry: bool8 = place > 0u64 && place_key < places.length;
+                let released_reference: bool8 = has_place_entry && places[place_key].released != 0u64;
+                let has_typed_place: bool8 = has_place_entry && places[place_key].structural_type != 0u64;
+                let discard_tag: u8 = place_discard_tag(places, place);
+                let tag: u8 = match discard_tag != 0u8 {
+                    true -> discard_tag,
+                    false ->
+                        match !has_typed_place {
+                            true -> 1u8,
+                            false -> 0u8
                         }
                 };
                 match {
                     place == 0u64 -> false,
+                    released_reference && place == transferred_place -> false,
+                    released_reference -> append_retired(input, places, retired, transferred_place, ext_index, offset + 1u64),
                     place == transferred_place -> append_retired(input, places, retired, transferred_place, ext_index, offset + 1u64),
+                    tag == 0u8 -> false,
                     !append_ext_discard(input, ext_index, false, place, tag) -> false,
                     _ -> append_retired(input, places, retired, transferred_place, ext_index, offset + 1u64)
                 }
@@ -2371,7 +2422,8 @@ machine settle_inherited(
     roots: @BlockRoots,
     flow: @ParameterFlow,
     returned: u64,
-    for_branch: bool8
+    for_branch: bool8,
+    allow_deferred_linear: bool8
 ) -> bool8 {
     let first: u64 = roots.inherited.start;
     let count: u64 = roots.inherited.count;
@@ -2387,6 +2439,7 @@ machine settle_inherited(
                 roots.first_arg,
                 returned,
                 for_branch,
+                allow_deferred_linear,
                 0
             )
     };
@@ -2400,6 +2453,7 @@ machine settle_inherited_places(
     first_arg: u64,
     returned: u64,
     for_branch: bool8,
+    allow_deferred_linear: bool8,
     index: u64
 ) -> bool8
     requires index <= inherited.length
@@ -2410,12 +2464,16 @@ machine settle_inherited_places(
         false -> {
             let place: u64 = inherited[index] as u64;
             let entry_position: u64 = input.cleanup_action_count;
+            let place_key: u64 = place -| 1u64;
+            let has_place_entry: bool8 = place > 0u64 && place_key < places.length;
+            let released_reference: bool8 = has_place_entry && places[place_key].released != 0u64;
             let consumed: bool8 = transferred(places, place, first_arg);
             match {
                 place == 0 -> false,
+                released_reference && place == returned -> false,
+                released_reference -> settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, allow_deferred_linear, index + 1),
                 consumed && place == returned -> false,
                 consumed -> {
-                    let place_key: u64 = place -| 1u64;
                     let settled_consumed: bool8 = match place > 0u64 && place_key < places.length {
                         false -> false,
                         true -> {
@@ -2458,24 +2516,30 @@ machine settle_inherited_places(
                     };
                     match settled_consumed {
                         false -> false,
-                        true -> settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, index + 1)
+                        true -> settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, allow_deferred_linear, index + 1)
                     }
                 },
-                place == returned -> settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, index + 1),
+                place == returned -> settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, allow_deferred_linear, index + 1),
                 entry_position >= input.cleanup_actions.length -> false,
                 _ -> {
-                    let place_key: u64 = place -| 1u64;
-                    let action_tag: u8 = match place > 0u64 && place_key < places.length {
-                        false -> 1u8,
-                        true ->
-                            match places[place_key].linear_retirable {
-                                true -> 4u8,
-                                false -> 1u8
-                            }
-                    };
-                    input.cleanup_actions[entry_position] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
-                    input.cleanup_action_count = entry_position + 1;
-                    settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, index + 1)
+                    let has_typed_place: bool8 = has_place_entry && places[place_key].structural_type != 0u64;
+                    let discard_tag: u8 = place_discard_tag(places, place);
+                    match has_typed_place && !allow_deferred_linear && discard_tag == 0u8 {
+                        true -> false,
+                        false -> {
+                            let action_tag: u8 = match discard_tag != 0u8 {
+                                true -> discard_tag,
+                                false ->
+                                    match has_typed_place {
+                                        true -> 4u8,
+                                        false -> 1u8
+                                    }
+                            };
+                            input.cleanup_actions[entry_position] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
+                            input.cleanup_action_count = entry_position + 1;
+                            settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, allow_deferred_linear, index + 1)
+                        }
+                    }
                 }
             }
         }
@@ -2540,7 +2604,8 @@ machine collect(
     flow: @mutable ParameterFlow,
     first: u64,
     end: u64,
-    returned: u64
+    returned: u64,
+    allow_deferred_linear: bool8
 ) -> bool8
     terminates by end
 {
@@ -2550,10 +2615,10 @@ machine collect(
         _ -> {
             let operation: |scalar|::ScalarOperation = input.ops[end - 1];
             match {
-                operation.kind != |codec|::OP_STRUCTURAL_DISPATCH -> collect(input, flow, first, end - 1, returned),
+                operation.kind != |codec|::OP_STRUCTURAL_DISPATCH -> collect(input, flow, first, end - 1, returned, allow_deferred_linear),
                 operation.constant >= input.struct_op_count || operation.constant >= input.struct_ops.length -> false,
-                !discard_result(input, flow, operation.constant, returned) -> false,
-                _ -> collect(input, flow, first, end - 1, returned)
+                !discard_result(input, flow, operation.constant, returned, allow_deferred_linear) -> false,
+                _ -> collect(input, flow, first, end - 1, returned, allow_deferred_linear)
             }
         }
     };
@@ -2564,7 +2629,8 @@ machine discard_result(
     input: @mutable |codec|::CanonicalPublishInput,
     flow: @mutable ParameterFlow,
     index: u64,
-    returned: u64
+    returned: u64,
+    allow_deferred_linear: bool8
 ) -> bool8 {
     let outcome: bool8 = match {
         index >= input.struct_op_count || index >= input.struct_ops.length -> false,
@@ -2581,37 +2647,45 @@ machine discard_result(
                     let entry_id: u64 = home.structural_type;
                     let key: u64 = home.place_id -| 1;
                     let place_len: u64 = flow.places.length;
-                    let already_settled: bool8 = key < place_len && (returned == home.place_id || transferred(
-                        |dynamic_buffer|::as_slice::<PlaceUse>(@flow.places),
+                    let place_snapshot: @[PlaceUse] = |dynamic_buffer|::as_slice::<PlaceUse>(@flow.places);
+                    let already_settled: bool8 = key < place_len && (returned == home.place_id || place_snapshot[key].released != 0u64 || transferred(
+                        place_snapshot,
                         home.place_id,
                         0
-                    ) || |dynamic_buffer|::as_slice::<PlaceUse>(@flow.places)[key].array > index +| 1);
+                    ) || place_snapshot[key].array > index +| 1);
                     match {
                         home.multiplicity != |tags|::MULTIPLICITY_AFFINE && home.multiplicity != |tags|::MULTIPLICITY_LINEAR -> true,
                         entry_id == 0 || entry_id > input.structural_type_count || entry_id > input.structural_types.length || home.place_id == 0 -> false,
                         key >= place_len -> false,
+                        returned == home.place_id && place_snapshot[key].released != 0u64 -> false,
                         already_settled -> true,
                         _ -> {
                             let before_cleanup: u64 = input.cleanup_action_count;
-                            let discarded: bool8 = discard_root(input, @mutable flow.types, home.place_id, entry_id, home.multiplicity);
+                            let type_spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[entry_id - 1u64];
+                            let exact_retirable: bool8 = home.multiplicity == |tags|::MULTIPLICITY_LINEAR && plain_linear_retirable(
+                                input,
+                                @mutable flow.types,
+                                entry_id
+                            );
+                            let exact_discardable: bool8 = home.multiplicity == |tags|::MULTIPLICITY_AFFINE && is_affine_discardable_type(input, entry_id);
+                            let discarded: bool8 = discard_root(
+                                input,
+                                home.place_id,
+                                entry_id,
+                                home.multiplicity,
+                                exact_retirable,
+                                exact_discardable,
+                                allow_deferred_linear,
+                                type_spec
+                            );
                             match discarded && input.cleanup_action_count > before_cleanup {
                                 true -> {
                                     let mutable_places: @mutable [PlaceUse] = |dynamic_buffer|::as_mut_slice::<PlaceUse>(@mutable flow.places);
                                     match key < mutable_places.length {
                                         true -> {
                                             mutable_places[key].structural_type = entry_id;
-                                            match home.multiplicity == |tags|::MULTIPLICITY_AFFINE {
-                                                true -> {
-                                                    mutable_places[key].affine_discardable = true;
-                                                },
-                                                false -> {}
-                                            };
-                                            match home.multiplicity == |tags|::MULTIPLICITY_LINEAR {
-                                                true -> {
-                                                    mutable_places[key].linear_retirable = true;
-                                                },
-                                                false -> {}
-                                            };
+                                            mutable_places[key].affine_discardable = exact_discardable;
+                                            mutable_places[key].linear_retirable = exact_retirable;
                                         },
                                         false -> {}
                                     };
@@ -2663,6 +2737,7 @@ machine plain_linear_retirable(
                 match {
                     node.done -> true,
                     published_structural_type_specification.id != current -> false,
+                    published_structural_type_specification.owns_linear_claim -> false,
                     !node.active -> {
                         match published_structural_type_specification.shape_tag != |types|::TAG_RECORD_PACKED && published_structural_type_specification.shape_tag != |types|::TAG_SUM {
                             true -> false,
@@ -2736,17 +2811,21 @@ machine plain_linear_retirable(
 
 machine discard_root(
     input: @mutable |codec|::CanonicalPublishInput,
-    nodes: @mutable |dynamic_buffer|::DynamicBuffer<RetireNode>,
     place: u64,
     id: u64,
-    multiplicity: u8
+    multiplicity: u8,
+    exact_retirable: bool8,
+    exact_discardable: bool8,
+    allow_deferred_linear: bool8,
+    published_structural_type_specification: |codec|::PublishedStructuralTypeSpec
 ) -> bool8 {
     let entry_position: u64 = input.cleanup_action_count;
     let outcome: bool8 = match {
         multiplicity != |tags|::MULTIPLICITY_AFFINE && multiplicity != |tags|::MULTIPLICITY_LINEAR -> true,
         place == 0 || id == 0 || id > input.structural_types.length || id > input.structural_type_count -> false,
+        published_structural_type_specification.id != id -> false,
         multiplicity == |tags|::MULTIPLICITY_LINEAR -> {
-            match !plain_linear_retirable(input, nodes, id) || entry_position >= input.cleanup_actions.length {
+            match (!exact_retirable && !allow_deferred_linear) || entry_position >= input.cleanup_actions.length {
                 true -> false,
                 false -> {
                     input.cleanup_actions[entry_position] = |codec|::PublishedCleanupAction { tag: 4, place_id: place, .. };
@@ -2756,13 +2835,12 @@ machine discard_root(
             }
         },
         _ -> {
-            let published_structural_type_specification: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
+            let tracked_affine_shape: bool8 = published_structural_type_specification.shape_tag == |types|::TAG_RECORD_PACKED || published_structural_type_specification.shape_tag == |types|::TAG_SUM
+                || published_structural_type_specification.shape_tag == |types|::TAG_FIXED_ARRAY || published_structural_type_specification.shape_tag == |types|::TAG_ELEMENT_VIEW
+                || published_structural_type_specification.shape_tag == |types|::TAG_BYTE_SEQUENCE;
             match {
-                published_structural_type_specification.id != id -> false,
-                published_structural_type_specification.shape_tag != |types|::TAG_RECORD_PACKED && published_structural_type_specification.shape_tag != |types|::TAG_SUM && published_structural_type_specification.shape_tag != |types|::TAG_FIXED_ARRAY ->
-                    true,
-                published_structural_type_specification.owns_linear_claim || !published_structural_type_specification.no_code_affine_cleanup || !published_structural_type_specification.descriptor_cleanup || entry_position >= input.cleanup_actions.length ->
-                    false,
+                !tracked_affine_shape -> true,
+                (!exact_discardable && !allow_deferred_linear) || entry_position >= input.cleanup_actions.length -> false,
                 _ -> {
                     input.cleanup_actions[entry_position] = |codec|::PublishedCleanupAction { tag: 1, place_id: place, .. };
                     input.cleanup_action_count = entry_position + 1;
@@ -2803,8 +2881,36 @@ machine parameters(
                 state.projection_start != 0 && at >= entries.length -> false,
                 argument != 0 && (!consumed || parameter.access != |tags|::ACCESS_OWNED || argument > input.struct_arg_count || argument > input.struct_args.length || input.struct_args[argument - 1].place_id != parameter.place_id || !complement(input, parameter, input.struct_args[argument - 1])) ->
                     false,
-                parameter.access == |tags|::ACCESS_OWNED && !consumed && parameter.place_id != returned && !discard_root(input, @mutable flow.types, parameter.place_id, parameter.structural_type, parameter.multiplicity) ->
-                    false,
+                parameter.access == |tags|::ACCESS_OWNED && !consumed && parameter.place_id != returned -> {
+                    let param_spec_valid: bool8 = parameter.structural_type > 0u64 && parameter.structural_type <= input.structural_type_count
+                        && parameter.structural_type <= input.structural_types.length;
+                    let param_spec: |codec|::PublishedStructuralTypeSpec = match param_spec_valid {
+                        true -> input.structural_types[parameter.structural_type - 1u64],
+                        false -> |codec|::PublishedStructuralTypeSpec { .. }
+                    };
+                    let param_retirable: bool8 = parameter.multiplicity == |tags|::MULTIPLICITY_LINEAR && plain_linear_retirable(
+                        input,
+                        @mutable flow.types,
+                        parameter.structural_type
+                    );
+                    let param_discardable: bool8 = parameter.multiplicity == |tags|::MULTIPLICITY_AFFINE && is_affine_discardable_type(
+                        input,
+                        parameter.structural_type
+                    );
+                    match param_spec_valid && discard_root(
+                            input,
+                            parameter.place_id,
+                            parameter.structural_type,
+                            parameter.multiplicity,
+                            param_retirable,
+                            param_discardable,
+                            false,
+                            param_spec
+                        ) {
+                        true -> parameters(input, flow, first, state, limit - 1, returned),
+                        false -> false
+                    }
+                },
                 _ -> parameters(input, flow, first, state, limit - 1, returned)
             }
         }

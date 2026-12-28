@@ -72,7 +72,16 @@ machine emit_selected_element(
                     }
                 },
                 |place_uses|::observes_place(program, slot) ->
-                    |place_updates|::observe_projection(slot, place, destination.access, @path, state, workspace, arenas),
+                    |place_updates|::observe_projection(
+                        slot,
+                        place,
+                        |place_uses|::observed_borrow_access(typed, program, root, destination.access),
+                        |place_uses|::observes_write_only_borrow(program, slot),
+                        @path,
+                        state,
+                        workspace,
+                        arenas
+                    ),
                 !(|projection|::nominal(@typed.pool, instruction.type_id as u32) || |typed_table|::type_kind(@typed.pool, instruction.type_id as u32) == |typed_table|::TY_KIND_ARRAY) -> {
                     match destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW {
                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),

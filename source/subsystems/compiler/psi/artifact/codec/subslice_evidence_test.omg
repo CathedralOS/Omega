@@ -10,6 +10,7 @@ use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle
 use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use publication/declaration_tags.omg as access;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_wire_block_wire}/block_wire.omg as blocks;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
@@ -431,4 +432,104 @@ public machine test_bounded_range_and_byte_subslice_evidence(
         );
         |fixtures|::require_ok(parts.ok && parts.assumption_count == hypotheses && parts.axiom_count == definitions && parts.proof_system_marker == |oracle|::PROOF_SYSTEM_MARKER_CANONICAL);
     }
+}
+
+public machine test_byte_sequence_literal_subslice_twins(
+    buffers: @mutable |fixtures|::PublishTestBufs
+)
+    satisfies SuffixEvidenceTests::run
+    crashes? Trap
+{
+    |publish|::reset_publish_input(@mutable buffers.input);
+    buffers.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        shape_tag: |types|::TAG_BYTE_SEQUENCE,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        target_access: |access|::ACCESS_SHARED_BORROW,
+        has_target_access: true,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        ..
+    };
+    buffers.input.structural_types[1] = |publish|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        shape_tag: |types|::TAG_BYTE_SEQUENCE,
+        multiplicity: |access|::MULTIPLICITY_AFFINE,
+        target_access: |access|::ACCESS_MUTABLE_BORROW,
+        has_target_access: true,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        ..
+    };
+    buffers.input.structural_type_count = 2u64;
+    buffers.input.structural_places[0].place_id = 1u64;
+    buffers.input.structural_places[0].kind.tag = |places|::PLACE_BYTE_SEQUENCE_LITERAL;
+    buffers.input.structural_places[0].kind.id_a = 1u64;
+    buffers.input.structural_place_count = 1u64;
+    buffers.input.struct_args[0] = |publish|::PublishedStructArg { place_id: 1u64, access: |access|::ACCESS_SHARED_BORROW, .. };
+    buffers.input.struct_arg_count = 1u64;
+    buffers.input.struct_ops[0] = |publish|::PublishedStructOp {
+        op_tag: |operations|::OP_BYTE_SEQUENCE_LENGTH,
+        result_kind: |blocks|::TAG_OP_RESULT_SCALAR,
+        first_a: 0u32,
+        count_a: 1u32,
+        ..
+    };
+    buffers.input.struct_op_count = 1u64;
+    buffers.input.ops[0] = |scalar|::ScalarOperation {
+        id: 3u64,
+        kind: |publish|::OP_STRUCTURAL_DISPATCH,
+        constant: 0u64,
+        result: |scalar|::ScalarValue {
+            id: 4294967302u64,
+            scalar_type: |scalar|::unsigned_type(64u16)
+        },
+        ..
+    };
+    buffers.input.op_count = 1u64;
+    let start_const: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 1u64, .. };
+    let end_const: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 3u64, .. };
+    let extent_const: |integer|::OperandFact = |integer|::OperandFact {
+        has_bounds: true,
+        lo_mag: 5u64,
+        hi_mag: 18446744073709551615u64,
+        ..
+    };
+    // Negative twin: mutable subslice of a readonly byte-sequence literal MUST fail closed.
+    buffers.input.struct_args[0].access = |access|::ACCESS_MUTABLE_BORROW;
+    |fixtures|::require_ok(|suffix|::view_subslice(
+        @mutable buffers.input,
+        1u64,
+        4u64,
+        true,
+        1u64,
+        2u64,
+        2u64,
+        7u64,
+        4294967301u64,
+        4294967303u64,
+        4294967302u64,
+        start_const,
+        end_const,
+        extent_const
+    ) == 0u64);
+    // Positive twin: shared subslice of a byte-sequence literal succeeds and emits its obligation seal.
+    buffers.input.struct_args[0].access = |access|::ACCESS_SHARED_BORROW;
+    |fixtures|::require_ok(|suffix|::view_subslice(
+        @mutable buffers.input,
+        1u64,
+        4u64,
+        true,
+        1u64,
+        1u64,
+        1u64,
+        7u64,
+        4294967301u64,
+        4294967303u64,
+        4294967302u64,
+        start_const,
+        end_const,
+        extent_const
+    ) == 2u64);
+    |fixtures|::require_ok(buffers.input.evidence_seal_count == 1u64);
 }

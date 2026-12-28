@@ -20,6 +20,8 @@ use production/stored_views.omg as views;
 use production/publication/places/indexed_access.omg;
 use production/publication/places/atomic_access.omg;
 use production/machines/machine_results.omg;
+use production/values/constructors.omg;
+use production/values/index_evidence.omg;
 use production/values/returned_borrow.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use production/storage_types.omg as storage;
@@ -1166,8 +1168,10 @@ machine emit_store_local(
                 }
             };
         },
-        !builtin_scalar && is_place_type(typed, type_id) ->
-            emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
+        !builtin_scalar && is_place_type(typed, type_id) -> {
+            emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas);
+            promote_cross_block_view_local(program, instruction, inst_base, inst_base +| inst_count, state, arenas);
+        },
         instruction.arg_a == |lowered_ir|::LOCAL_NONE || !|arenas_mod|::contains_local(arenas, (instruction.arg_a - 1u32) as u64) -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
@@ -1179,6 +1183,84 @@ machine emit_store_local(
                 },
                 false -> emit_store_scalar_local_with_count(typed, program, instruction, inst_base, inst_count, local_slot, state, workspace, arenas)
             }
+        }
+    };
+}
+
+machine local_loaded_outside_block(
+    program: @|lowered_ir|::LoweredProgram,
+    local_id: u32,
+    block_start: u64,
+    block_end: u64
+) -> bool8 {
+    let insts: @[|lowered_ir|::LoweredInst] = |lowered_ir|::insts_slice(program);
+    let total: u64 = match (program.inst_count as u64) <= insts.length {
+        true -> program.inst_count as u64,
+        false -> insts.length
+    };
+    let clamped_start: u64 = match block_start <= total {
+        true -> block_start,
+        false -> total
+    };
+    let clamped_end: u64 = match block_end <= total {
+        true -> block_end,
+        false -> total
+    };
+    scan_range(insts, local_id, clamped_end, total) || scan_range(insts, local_id, 0u64, clamped_start)
+
+    machine scan_range(
+        insts: @[|lowered_ir|::LoweredInst],
+        target_local: u32,
+        cursor: u64,
+        limit: u64
+    ) -> bool8
+        requires cursor <= limit && limit <= insts.length
+        terminates by limit - cursor
+    {
+        transition {
+            cursor == limit -> false,
+            insts[cursor].op == |lowered_ir|::OP_LOAD_LOCAL && insts[cursor].arg_a == target_local -> true,
+            _ -> scan_range(insts, target_local, cursor + 1u64, limit)
+        }
+    }
+}
+
+machine promote_cross_block_view_local(
+    program: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst,
+    block_start: u64,
+    block_end: u64,
+    state: @mutable |block_state|::MachineBlockState,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) {
+    let local_id: u32 = instruction.arg_a;
+    let source_id: u32 = instruction.arg_b;
+    match state.error_code == |publisher|::CANONICAL_PUB_OK && local_id > 0u32 && source_id > 0u32 {
+        false -> {},
+        true -> {
+            let local_slot: u64 = (local_id - 1u32) as u64;
+            let source_slot: u64 = (source_id - 1u32) as u64;
+            let stored_place: |projection|::Place = |arenas_mod|::local_places_at(arenas, local_slot);
+            let source_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, source_slot);
+            let is_pending_view: bool8 = stored_place.id != 0u64 && stored_place.resident_source != 0u32 && source_place.resident_source == stored_place.resident_source;
+            let needed_views: u64 = match stored_place.parent_view != 0u64 {
+                true -> 2u64,
+                false -> 1u64
+            };
+            match is_pending_view && state.pending_views >= needed_views && local_loaded_outside_block(program, local_id, block_start, block_end) {
+                true -> {
+                    mutable promoted_local: |projection|::Place = stored_place;
+                    promoted_local.resident_source = 0u32;
+                    promoted_local.parent_view = 0u64;
+                    mutable promoted_source: |projection|::Place = source_place;
+                    promoted_source.resident_source = 0u32;
+                    promoted_source.parent_view = 0u64;
+                    |arenas_mod|::set_local_places(arenas, local_slot, promoted_local);
+                    |arenas_mod|::set_value_places(arenas, source_slot, promoted_source);
+                    state.pending_views = state.pending_views -| needed_views;
+                },
+                false -> {}
+            };
         }
     };
 }
@@ -1205,14 +1287,28 @@ machine emit_store_scalar_local_with_count(
         },
         false -> {
             let stored_type: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(stored_code);
-            let returned: bool8 = cell_place.seg_count == 1u32 && cell_place.resident_source == 0u32 && |returned_borrow|::writable(cell_place.access);
-            let cell_place_id: u64 = match returned {
+            let projected_cell: bool8 = cell_place.seg_count != 0u32 && cell_place.resident_source == 0u32 && |returned_borrow|::writable(cell_place.access);
+            let returned: bool8 = projected_cell && |returned_borrow|::is_referent_place(cell_place, @workspace.input);
+            let cell_place_id: u64 = match projected_cell {
                 true -> cell_place.id,
                 false -> |projection|::whole(cell_place)
             };
             match cell_place_id != 0u64 {
                 true ->
-                    emit_store_cell_place(typed, program, local_slot, stored_value, stored_type, cell_place, returned, cell_place_id, state, workspace, arenas),
+                    emit_store_cell_place(
+                        typed,
+                        program,
+                        local_slot,
+                        stored_value,
+                        stored_type,
+                        cell_place,
+                        projected_cell,
+                        returned,
+                        cell_place_id,
+                        state,
+                        workspace,
+                        arenas
+                    ),
                 false -> {
                     let local: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, local_slot);
                     match stored_value == 0u64 || !|storage|::value_scalar(stored_type) || (stored_type.width == 128u16 && !|scalar_body|::same_type(
@@ -1283,6 +1379,7 @@ machine emit_store_cell_place(
     stored_value: u64,
     stored_type: |scalar_body|::ScalarType,
     cell_place: |projection|::Place,
+    projected_cell: bool8,
     returned: bool8,
     cell_place_id: u64,
     state: @mutable |block_state|::MachineBlockState,
@@ -1299,8 +1396,8 @@ machine emit_store_cell_place(
         false -> |typed_table|::type_data_a(@typed.pool, reference_type)
     };
     let writable_cell: bool8 = owned || (|returned_borrow|::writable(cell_place.access) && |typed_table|::type_kind(@typed.pool, reference_type) == |typed_table|::TY_KIND_REFERENCE);
-    let path_slot: u64 = match returned {
-        true -> cell_place.first_seg as u64,
+    let path_slot: u64 = match projected_cell {
+        true -> |index_evidence|::operand(@mutable workspace.input, cell_place.first_seg, cell_place.seg_count),
         false -> 0u64
     };
     let struct_index: u64 = workspace.input.struct_op_count;
@@ -1317,7 +1414,7 @@ machine emit_store_cell_place(
         },
         _ -> {
             workspace.input.struct_ops[struct_index] = |canonical_publish|::PublishedStructOp {
-                op_tag: match returned {
+                op_tag: match projected_cell {
                     true -> |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
                     false -> |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE
                 },
@@ -1998,6 +2095,8 @@ machine emit_comparison_op(
                     );
                     apply_next_state(state, next);
                 },
+                workspace.value_places_dirty && (opcode == |lowered_ir|::OP_EQ || opcode == |lowered_ir|::OP_NE) && left_code == 0u16 && right_code == 0u16 && is_fieldless_case_equality(typed, program, instruction) ->
+                    emit_fieldless_case_equality(typed, program, instruction, inst_slot, state, workspace, arenas),
                 left_code == 4u16 || left_code == 5u16 -> emit_float_compare(typed, instruction, inst_slot, state, workspace, arenas),
                 opcode == |lowered_ir|::OP_NE -> {
                     let current: |block_state|::MachineBlockState = $state;
@@ -2006,6 +2105,125 @@ machine emit_comparison_op(
                 },
                 _ -> emit_scalar_leaf(typed, instruction, inst_slot, state, workspace, arenas)
             }
+        }
+    };
+}
+
+machine is_fieldless_case_init(
+    typed: @|typed_table|::LoweredTypes,
+    instruction: |lowered_ir|::LoweredInst
+) -> bool8 {
+    instruction.op == |lowered_ir|::OP_CASE_INIT && instruction.arg_b == 0u32 && instruction.imm_u64 > 0u64 && |projection|::nominal(
+        @typed.pool,
+        instruction.type_id as u32
+    )
+}
+
+machine is_fieldless_case_equality(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst
+) -> bool8 {
+    let left_id: u64 = instruction.arg_a as u64;
+    let right_id: u64 = instruction.arg_b as u64;
+    let outcome: bool8 = match left_id == 0u64 || right_id == 0u64 || left_id > program.insts.length || right_id > program.insts.length {
+        true -> false,
+        false -> {
+            let left_inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, left_id - 1u64);
+            let right_inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, right_id - 1u64);
+            let left_carrier: u32 = |typed_table|::reference_carrier(@typed.pool, left_inst.type_id as u32);
+            let right_carrier: u32 = |typed_table|::reference_carrier(@typed.pool, right_inst.type_id as u32);
+            left_carrier != |typed_table|::TYPE_NONE && left_carrier == right_carrier && |projection|::nominal(@typed.pool, left_carrier) && (is_fieldless_case_init(
+                typed,
+                left_inst
+            ) || is_fieldless_case_init(typed, right_inst))
+        }
+    };
+    outcome
+}
+
+machine emit_fieldless_case_equality(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst,
+    inst_slot: u64,
+    state: @mutable |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) {
+    let left_slot: u64 = (instruction.arg_a as u64) -| 1u64;
+    let right_slot: u64 = (instruction.arg_b as u64) -| 1u64;
+    let left_inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, left_slot);
+    let right_inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, right_slot);
+    let right_is_case: bool8 = is_fieldless_case_init(typed, right_inst);
+    let subject_slot: u64 = match right_is_case {
+        true -> left_slot,
+        false -> right_slot
+    };
+    let case_inst: |lowered_ir|::LoweredInst = match right_is_case {
+        true -> right_inst,
+        false -> left_inst
+    };
+    let subject_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, subject_slot);
+    let subject_place_id: u64 = |projection|::whole(subject_place);
+    let case_test_inst: |lowered_ir|::LoweredInst = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_CASE_TEST,
+        type_id: instruction.type_id,
+        arg_a: (subject_slot +| 1u64) as u32,
+        imm_u64: case_inst.imm_u64,
+        ..
+    };
+    let case_member_id: u64 = |constructors|::case_identity(typed, program, @arenas.storage_types, @workspace.input, case_test_inst);
+    let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
+    let negate_result: bool8 = instruction.op == |lowered_ir|::OP_NE;
+    let target_slot: u64 = workspace.input.op_count;
+    let struct_index: u64 = workspace.input.struct_op_count;
+    match {
+        subject_place_id == 0u64 || subject_place.access == |declaration|::ACCESS_WRITE_ONLY_BORROW || case_member_id == 0u64 || !|scalar_body|::is_boolean(result_scalar_type) -> {
+            state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+        },
+        workspace.input.ops.length < 2u64 || target_slot >= workspace.input.ops.length - 1u64 || target_slot >= |canonical_publish|::CANONICAL_MAX_OPS - 1u64 || struct_index >= workspace.input.struct_ops.length -> {
+            state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
+        },
+        _ -> {
+            let match_value_id: u64 = state.next_value_id;
+            workspace.input.struct_ops[struct_index] = |canonical_publish|::PublishedStructOp {
+                op_tag: |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP,
+                result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                id_a: subject_place_id,
+                id_b: case_member_id,
+                ..
+            };
+            workspace.input.struct_op_count = struct_index + 1u64;
+            workspace.input.ops[target_slot] = |scalar_body|::ScalarOperation {
+                id: state.next_op_id,
+                result: |scalar_body|::ScalarValue { id: match_value_id, scalar_type: result_scalar_type },
+                kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                constant: struct_index,
+                ..
+            };
+            workspace.input.op_count = target_slot + 1u64;
+            advance_op_and_value(state, true, true);
+            match negate_result {
+                true -> {
+                    let negated_value_id: u64 = state.next_value_id;
+                    workspace.input.ops[target_slot + 1u64] = |scalar_body|::ScalarOperation {
+                        id: state.next_op_id,
+                        result: |scalar_body|::ScalarValue { id: negated_value_id, scalar_type: result_scalar_type },
+                        kind: |scalar_body|::BOOLEAN_NOT,
+                        left: match_value_id,
+                        ..
+                    };
+                    workspace.input.op_count = target_slot + 2u64;
+                    |arenas_mod|::set_val_remap(arenas, inst_slot, negated_value_id);
+                    |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(result_scalar_type));
+                    advance_op_and_value(state, true, true);
+                },
+                false -> {
+                    |arenas_mod|::set_val_remap(arenas, inst_slot, match_value_id);
+                    |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(result_scalar_type));
+                }
+            };
         }
     };
 }

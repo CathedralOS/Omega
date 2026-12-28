@@ -268,7 +268,8 @@ machine mark_value_uses(
                 true
             },
             |lowered_ir|::OP_CAST -> {
-                match |projection|::nominal(@typed.pool, insts[cursor].type_id as u32) {
+                let cast_type_id: u32 = insts[cursor].type_id as u32;
+                match |projection|::nominal(@typed.pool, cast_type_id) || |typed_table|::type_kind(@typed.pool, cast_type_id) == |typed_table|::TY_KIND_REFERENCE {
                     true -> mark(needed, insts[cursor].arg_a),
                     false -> {}
                 };
@@ -560,11 +561,58 @@ machine observes_place(
     let next: u64 = slot +| 1;
     let after: u64 = next +| 1;
     let outcome: bool8 = match {
+        slot >= program.insts.length || slot >= program.inst_count as u64 -> false,
         next >= program.insts.length || next >= program.inst_count as u64 || |lowered_ir|::insts_at(program, next).arg_a as u64 != next -> false,
         |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_STORAGE_ALIGNMENT || |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_COLLECTION_LENGTH ->
             true,
-        |lowered_ir|::insts_at(program, next).op != |lowered_ir|::OP_BORROW || after >= program.insts.length || after >= program.inst_count as u64 -> false,
+        |lowered_ir|::insts_at(program, next).op != |lowered_ir|::OP_BORROW -> false,
+        |lowered_ir|::insts_at(program, slot).op == |lowered_ir|::OP_FIELD_READ || |lowered_ir|::insts_at(program, slot).op == |lowered_ir|::OP_INDEX_READ ->
+            true,
+        after >= program.insts.length || after >= program.inst_count as u64 -> false,
         _ -> |lowered_ir|::insts_at(program, after).op == |lowered_ir|::OP_STORAGE_ADDRESS && |lowered_ir|::insts_at(program, after).arg_a as u64 == after
+    };
+    outcome
+}
+
+machine observes_write_only_borrow(
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64
+) -> bool8 {
+    let next: u64 = slot +| 1;
+    let outcome: bool8 = match next >= program.insts.length || next >= program.inst_count as u64 {
+        true -> false,
+        false -> {
+            let following: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, next);
+            following.op == |lowered_ir|::OP_BORROW && following.arg_a as u64 == next && following.arg_b == |typed_table|::REF_ACCESS_WRITE_ONLY
+        }
+    };
+    outcome
+}
+
+machine observed_borrow_access(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    root: u64,
+    root_access: u8
+) -> u8 {
+    let outcome: u8 = match root >= program.insts.length || root >= program.inst_count as u64 {
+        true -> root_access,
+        false -> {
+            let root_inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, root);
+            let local_id: u64 = root_inst.arg_a as u64;
+            match (root_inst.op == |lowered_ir|::OP_LOAD_LOCAL || root_inst.op == |lowered_ir|::OP_PARAM) && local_id > 0u64 && local_id <= program.locals.length
+                    && local_id <= program.local_count as u64 {
+                false -> root_access,
+                true -> {
+                    let local_row: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, local_id - 1u64);
+                    match root_access == |declaration|::ACCESS_OWNED && |typed_table|::type_kind(@typed.pool, local_row.type_id as u32) != |typed_table|::TY_KIND_REFERENCE
+                            && !local_row.is_mutable {
+                        true -> |declaration|::ACCESS_SHARED_BORROW,
+                        false -> root_access
+                    }
+                }
+            }
+        }
     };
     outcome
 }
