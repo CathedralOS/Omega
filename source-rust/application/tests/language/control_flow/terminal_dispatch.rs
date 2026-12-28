@@ -349,17 +349,27 @@ machine main() crashes? Trap {
             let output = run(&compiler, source, action);
             assert!(output.status.success(), "{compiler:?} {action}: {output:?}");
         }
-        for invalid in [
-            source.replace("    value\n", "    value +% 1\n"),
-            source.replace("    };\n}", "    };\n    $total = 0;\n}"),
+        for (machine, invalid) in [
+            ("step", source.replace("    value\n", "    value +% 1\n")),
+            (
+                "count",
+                source.replace("    };\n}", "    };\n    $total = 0;\n}"),
+            ),
         ] {
             let output = run(&compiler, &invalid, "--check");
             let diagnostic = String::from_utf8_lossy(&output.stderr);
             assert_eq!(output.status.code(), Some(1), "{diagnostic}");
-            assert!(
-                diagnostic.contains("recursion outside a terminal position"),
-                "{diagnostic}"
-            );
+            if compiler == Path::new(env!("CARGO_BIN_EXE_omega")) {
+                assert!(
+                    diagnostic.contains("recursion outside a terminal position"),
+                    "{diagnostic}"
+                );
+            } else {
+                // The hosted checker reports non-tail edges as an unproved
+                // cycle. Require the refusal to name the changed machine.
+                let refusal = format!("CHECK_REFUSAL_UNRANKED_CYCLE (machine `{machine}`)");
+                assert!(diagnostic.contains(&refusal), "{diagnostic}");
+            }
         }
     }
 }

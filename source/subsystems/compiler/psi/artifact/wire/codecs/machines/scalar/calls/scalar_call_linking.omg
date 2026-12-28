@@ -22,6 +22,8 @@ use codecs/structural/structural_operation_encode.omg as structural;
 
 public machine forwards_result(
     blocks: @[|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue],
+    arguments: @[u64],
     first: u64,
     count: u64,
     block: |scalar|::ScalarBlock,
@@ -35,7 +37,7 @@ public machine forwards_result(
     let outcome: bool8 = match {
         index >= operations.length || |scalar|::final_call(operations, block.first_op, end) != index -> false,
         _ ->
-            match |scalar|::return_path(blocks, first, count, block) {
+            match |scalar|::return_path(blocks, first, count, block, block_parameters, arguments, operation) {
                 |scalar|::ScalarExit::Return { edge, value } -> operation.kind == |scalar|::SCALAR_CALL && value == operation.result.id,
                 |scalar|::ScalarExit::ReturnUnit { edge } -> operation.kind == |scalar|::UNIT_CALL,
                 |scalar|::ScalarExit::ReturnStructural { edge, source } ->
@@ -431,7 +433,7 @@ public machine call_at_with_scratch(
         op_index >= caller.operation_count || op_index >= operations.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
             false,
         recursive && callee.record_result.view -> false,
-        recursive && !forwards_result(block_rows, caller.first_block, caller.block_count, block_rows[block], @table.record_results, rr_rows, operations, operations[op_index], op_index) ->
+        recursive && !forwards_result(block_rows, block_parameters, arguments, caller.first_block, caller.block_count, block_rows[block], @table.record_results, rr_rows, operations, operations[op_index], op_index) ->
             false,
         !call_result(operations[op_index], callee) -> false,
         operations[op_index].has_binding && !|callbacks|::matches(@|callbacks|::get_selection(@table.selections, selection_rows, operations[op_index].selection_slot), callee) ->

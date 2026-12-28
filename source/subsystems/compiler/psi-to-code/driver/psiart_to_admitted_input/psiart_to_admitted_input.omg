@@ -2045,6 +2045,7 @@ machine translate_blocks(
                                 },
                                 _ -> {
                                     mutable post_operation_cursor: u64 = operations_output.next_dest;
+                                    let call_index: u64 = |scalar_body|::final_call(operations, operation_start, operation_start +| operation_count);
                                     mutable block: |abstract_ir|::AdmittedBlockInput = lower_block_exit(
                                         output_input.target_arch,
                                         blocks_table,
@@ -2054,8 +2055,17 @@ machine translate_blocks(
                                         first_block,
                                         block_count,
                                         arguments,
-                                        match |scalar_body|::final_call(operations, operation_start, operation_start +| operation_count) < operations.length {
-                                            true -> |scalar_body|::return_path(block_rows, first_block, block_count, current_block),
+                                        match call_index < operations.length {
+                                            true ->
+                                                |scalar_body|::return_path(
+                                                    block_rows,
+                                                    first_block,
+                                                    block_count,
+                                                    current_block,
+                                                    block_parameters,
+                                                    arguments,
+                                                    operations[call_index]
+                                                ),
                                             false -> current_block.exit
                                         },
                                         transfers,

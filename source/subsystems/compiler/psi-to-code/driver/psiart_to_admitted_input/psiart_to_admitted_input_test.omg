@@ -962,9 +962,8 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     require_ok(multi_entry.ok && bufs.input_program.function_count == 3u64 && bufs.input_program.block_count == 7u64 && bufs.input_program.operation_count == 3u64
         && bufs.input_program.bindings.count == 6u64);
 
-    // Case 3: Recursive call inside a jump-terminated join arm (not a direct
-    // return tail call) stays as an ordinary `ADMIT_OP_CALL_MACHINE` call
-    // instead of failing tail-transfer folding.
+    // A local match passes the recursive result unchanged to an empty
+    // return block. It must fold just like a direct return.
     bufs.program.identity.program_fingerprint[0u64] = 6u8;
     bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     bufs.program.count = 2u64;
@@ -1024,6 +1023,7 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
         argument_count: 1u64,
         ..
     };
+    bufs.program.blocks.param_count = 1u64;
     bufs.program.blocks.count = 3u64;
     bufs.block_rows[0u64] = |scalar_body|::ScalarBlock {
         id: 1u64,
@@ -1060,31 +1060,13 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
         ..
     };
 
-    let join_rec: |bridge|::BlockTranslationStatus = lower_test_input(
-        |target_profile_mod|::PROFILE_LINUX_X64,
-        @mutable bufs.program,
-        @bufs.machines[..],
-        imports,
-        @mutable bufs.parameters[..],
-        @mutable bufs.operations[..],
-        @mutable bufs.arguments[..],
-        @mutable bufs.block_rows[..],
-        @mutable bufs.block_params[..],
-        @bufs.block_literals[..],
-        @bufs.record_rows[..],
-        @bufs.proof_rows[..],
-        @mutable bufs.rt_rows[..],
-        @bufs.rr_rows[..],
-        @mutable bufs.input_program,
-        @mutable bufs.ad_types[..],
-        @mutable bufs.ad_bindings[..],
-        @mutable bufs.ad_args[..],
-        @mutable bufs.ad_ev_idx[..],
-        @mutable bufs.ad_ev_rows[..],
-        @mutable bufs.ad_fns[..],
-        @mutable bufs.ad_blks[..],
-        @mutable bufs.ad_ops[..]
-    );
+    let forwarded: |bridge|::BlockTranslationStatus = lower_join(bufs, imports);
+    require_ok(forwarded.ok && bufs.input_program.function_count == 2u64 && bufs.input_program.block_count == 4u64 && bufs.input_program.operation_count == 2u64
+        && bufs.input_program.bindings.count == 2u64);
+
+    // If the edge instead passes the original argument, retain the call.
+    bufs.arguments[2u64] = 1u64;
+    let join_rec: |bridge|::BlockTranslationStatus = lower_join(bufs, imports);
     require_ok(join_rec.ok && bufs.input_program.function_count == 2u64 && bufs.input_program.block_count == 3u64 && bufs.input_program.operation_count == 3u64
         && bufs.ad_ops[2u64].operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE);
 
@@ -1107,33 +1089,41 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
         ..
     };
 
-    let discarded_ret: |bridge|::BlockTranslationStatus = lower_test_input(
-        |target_profile_mod|::PROFILE_LINUX_X64,
-        @mutable bufs.program,
-        @bufs.machines[..],
-        imports,
-        @mutable bufs.parameters[..],
-        @mutable bufs.operations[..],
-        @mutable bufs.arguments[..],
-        @mutable bufs.block_rows[..],
-        @mutable bufs.block_params[..],
-        @bufs.block_literals[..],
-        @bufs.record_rows[..],
-        @bufs.proof_rows[..],
-        @mutable bufs.rt_rows[..],
-        @bufs.rr_rows[..],
-        @mutable bufs.input_program,
-        @mutable bufs.ad_types[..],
-        @mutable bufs.ad_bindings[..],
-        @mutable bufs.ad_args[..],
-        @mutable bufs.ad_ev_idx[..],
-        @mutable bufs.ad_ev_rows[..],
-        @mutable bufs.ad_fns[..],
-        @mutable bufs.ad_blks[..],
-        @mutable bufs.ad_ops[..]
-    );
+    bufs.program.blocks.param_count = 0u64;
+    let discarded_ret: |bridge|::BlockTranslationStatus = lower_join(bufs, imports);
     require_ok(discarded_ret.ok && bufs.input_program.function_count == 2u64 && bufs.input_program.block_count == 2u64 && bufs.input_program.operation_count == 3u64
         && bufs.ad_ops[2u64].operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE);
+
+    machine lower_join(
+        bufs: @mutable BridgeLookupTestBufs,
+        imports: |publication|::ExternalImportTable
+    ) -> |bridge|::BlockTranslationStatus {
+        lower_test_input(
+            |target_profile_mod|::PROFILE_LINUX_X64,
+            @mutable bufs.program,
+            @bufs.machines[..],
+            imports,
+            @mutable bufs.parameters[..],
+            @mutable bufs.operations[..],
+            @mutable bufs.arguments[..],
+            @mutable bufs.block_rows[..],
+            @mutable bufs.block_params[..],
+            @bufs.block_literals[..],
+            @bufs.record_rows[..],
+            @bufs.proof_rows[..],
+            @mutable bufs.rt_rows[..],
+            @bufs.rr_rows[..],
+            @mutable bufs.input_program,
+            @mutable bufs.ad_types[..],
+            @mutable bufs.ad_bindings[..],
+            @mutable bufs.ad_args[..],
+            @mutable bufs.ad_ev_idx[..],
+            @mutable bufs.ad_ev_rows[..],
+            @mutable bufs.ad_fns[..],
+            @mutable bufs.ad_blks[..],
+            @mutable bufs.ad_ops[..]
+        )
+    }
 }
 
 public machine test_field_runtime_index_record_array_write_and_read(

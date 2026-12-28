@@ -99,6 +99,8 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_facade}/compiler.omg as facade;
 use {compiler_facade}/source/parse_diagnostics.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg as parse_errors;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/dispatch.omg as dispatch_rules;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -3889,10 +3891,14 @@ machine build_input_error(
                         true -> "could not lex the installed Build source",
                         false -> "could not lex the authored Build source"
                     },
-                |syntax|::ParseResult::Parse { .. } ->
-                    match installed {
-                        true -> "could not parse the installed Build source",
-                        false -> "could not parse the authored Build source"
+                |syntax|::ParseResult::Parse { error as parse } ->
+                    match parse.reason {
+                        |parse_errors|::Reason::DispatchRule { kind } -> |dispatch_rules|::message(kind),
+                        _ ->
+                            match installed {
+                                true -> "could not parse the installed Build source",
+                                false -> "could not parse the authored Build source"
+                            }
                     },
                 |syntax|::ParseResult::Complete -> "unexpected completed parse refusal"
             },
