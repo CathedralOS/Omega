@@ -1,4 +1,5 @@
-// Verifies that registered tests receive independent snapshotted stdin copies and judge stdout/stderr expectations independently on both engines.
+// Verifies that registered tests receive independent snapshotted stdin copies and judge
+// stdout/stderr expectations independently on both engines.
 #![cfg(any(
     all(
         target_os = "linux",
@@ -10,7 +11,7 @@
     )
 ))]
 
-use super::project;
+use super::{assert_test_agreed_both_engines, project, test_report_row};
 
 #[cfg(target_os = "linux")]
 const BUILD: &str = include_str!("../../fixtures/build/run/registered_streams/build.omg");
@@ -100,40 +101,21 @@ machine echo() reaches |process_authority|::StandardInput + |process_authority|:
 machine main() {}
 "#;
 
-fn compare(configuration: &str) -> (bool, String) {
-    let host = target::TargetProfile::host_if_supported().unwrap();
+fn compare(build_source: &str) -> (bool, String) {
+    let host_target = target::TargetProfile::host_if_supported()
+        .unwrap()
+        .target_name();
     project::check(
         "registered-streams",
-        &[("build.omg", configuration), ("main.omg", PROGRAM)],
+        &[("build.omg", build_source), ("main.omg", PROGRAM)],
         &[
             "build",
             "--compare-tests",
             "--target",
-            host.target_name(),
+            host_target,
             "build.omg",
         ],
     )
-}
-
-#[test]
-fn every_test_and_engine_replays_an_independent_copy_of_finite_stdin() {
-    let (success, output) = compare(BUILD);
-    assert!(success, "{output}");
-    for (test, group) in [
-        ("first_echo", "echo"),
-        ("second_echo", "echo"),
-        ("default_input_is_empty", "empty_input"),
-    ] {
-        let row = output
-            .lines()
-            .find(|row| row.contains(&format!("test `{test}` in group `Checks::{group}`")))
-            .unwrap_or_else(|| panic!("{output}"));
-        assert!(
-            row.contains("passed on Psi interpreter, native")
-                && row.contains("native/Psi comparison agrees"),
-            "{row}"
-        );
-    }
 }
 
 fn binary_echo(before_expectation: &str) -> String {
@@ -147,25 +129,30 @@ fn binary_echo(before_expectation: &str) -> String {
 }
 
 #[test]
+fn every_test_and_engine_replays_an_independent_copy_of_finite_stdin() {
+    let (succeeded, report) = compare(BUILD);
+    assert!(succeeded, "{report}");
+    for (test_name, group_name) in [
+        ("first_echo", "Checks::echo"),
+        ("second_echo", "Checks::echo"),
+        ("default_input_is_empty", "Checks::empty_input"),
+    ] {
+        assert_test_agreed_both_engines(&report, test_name, group_name);
+    }
+}
+
+#[test]
 fn binary_stdin_and_expectations_are_snapshotted_before_mutation() {
-    let (success, output) = compare(&binary_echo(""));
-    assert!(success, "{output}");
-    for test in ["first_echo", "second_echo"] {
-        let row = output
-            .lines()
-            .find(|row| row.contains(&format!("test `{test}` in group `Checks::echo`")))
-            .unwrap_or_else(|| panic!("{output}"));
-        assert!(
-            row.contains("passed on Psi interpreter, native")
-                && row.contains("native/Psi comparison agrees"),
-            "{row}"
-        );
+    let (succeeded, report) = compare(&binary_echo(""));
+    assert!(succeeded, "{report}");
+    for test_name in ["first_echo", "second_echo"] {
+        assert_test_agreed_both_engines(&report, test_name, "Checks::echo");
     }
 }
 
 #[test]
 fn matching_wrong_output_fails_each_engine_and_keeps_the_comparison() {
-    for (config, mismatch) in [
+    for (manifest, mismatch) in [
         (
             binary_echo("bytes[1] = 254;"),
             "stdout byte 1: expected 0xfe, observed 0xff",
@@ -179,13 +166,10 @@ fn matching_wrong_output_fails_each_engine_and_keeps_the_comparison() {
             "stderr byte 0: expected end of stream, observed 0x21",
         ),
     ] {
-        let (success, output) = compare(&config);
-        assert!(!success, "{output}");
-        for test in ["first_echo", "second_echo"] {
-            let row = output
-                .lines()
-                .find(|row| row.contains(&format!("test `{test}` in group `Checks::echo`")))
-                .unwrap_or_else(|| panic!("{output}"));
+        let (succeeded, report) = compare(&manifest);
+        assert!(!succeeded, "{report}");
+        for test_name in ["first_echo", "second_echo"] {
+            let row = test_report_row(&report, test_name, "Checks::echo");
             assert!(
                 row.contains(&format!("failed on the Psi interpreter engine: {mismatch}"))
                     && row.contains(&format!("failed on the native engine: {mismatch}"))

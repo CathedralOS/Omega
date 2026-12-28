@@ -1,20 +1,78 @@
 //! Positive and negative twins for package review retention across trait requirement
 //! signatures, generic type aliases, and richer member type applications.
-use super::project;
+use super::{assert_staged_update_refused, assert_staged_update_succeeds, project};
 
 const PACKAGE_BUILD: &str = r#"machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Package { name: "retention_pkg" };
 }"#;
 
+const UPDATE_WINDOWS: &[&str] = &[
+    "packages",
+    "update",
+    "--offline",
+    "--target",
+    "windows_x86_64",
+];
+const UPDATE_WINDOWS_ACCEPT_ALL: &[&str] = &[
+    "packages",
+    "update",
+    "--offline",
+    "--target",
+    "windows_x86_64",
+    "--dangerously-accept-all",
+];
+const UPDATE_LINUX: &[&str] = &[
+    "packages",
+    "update",
+    "--offline",
+    "--target",
+    "linux_x86_64",
+];
+const UPDATE_LINUX_ACCEPT_ALL: &[&str] = &[
+    "packages",
+    "update",
+    "--offline",
+    "--target",
+    "linux_x86_64",
+    "--dangerously-accept-all",
+];
+const UPDATE_MACOS_ACCEPT_ALL: &[&str] = &[
+    "packages",
+    "update",
+    "--offline",
+    "--target",
+    "macos_x86_64",
+    "--dangerously-accept-all",
+];
+
+fn assert_retention_twin(
+    prefix_stem: &str,
+    update_arguments: &[&str],
+    positive_main: &str,
+    negative_main: &str,
+    refusal_context: &str,
+    expected_any_fragments: &[&str],
+) {
+    let _positive = assert_staged_update_succeeds(
+        &format!("{prefix_stem}-pos"),
+        &[("build.omg", PACKAGE_BUILD), ("main.omg", positive_main)],
+        update_arguments,
+    );
+    assert_staged_update_refused(
+        &format!("{prefix_stem}-neg"),
+        &[("build.omg", PACKAGE_BUILD), ("main.omg", negative_main)],
+        update_arguments,
+        refusal_context,
+        expected_any_fragments,
+    );
+}
+
 #[test]
 fn retains_generic_trait_requirements_and_rejects_private_service_reach_leak() {
-    let positive = project::stage(
-        "pkgrev-trait-req-pos",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"public data Cell { value: u64; }
+    assert_retention_twin(
+        "pkgrev-trait-req",
+        UPDATE_WINDOWS,
+        r#"public data Cell { value: u64; }
 public boundary trait Console {
     machine write() reaches Console;
 }
@@ -32,107 +90,43 @@ public trait Forward<Value> {
     machine forward<const Count: u64>(value: Value) -> Value { value }
 }
 public Selected<const Count: u64> satisfies Forward<Padded<Count>> {}"#,
-            ),
-        ],
-    );
-    let update = [
-        "packages",
-        "update",
-        "--offline",
-        "--target",
-        "windows_x86_64",
-    ];
-    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
-    assert!(accepted, "{diagnostic}");
-
-    // Negative twin: a public requirement cannot name a private service in its installation-bound reach.
-    let negative = project::stage(
-        "pkgrev-trait-req-neg",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"boundary trait PrivateConsole {
+        r#"boundary trait PrivateConsole {
     machine write() reaches PrivateConsole;
 }
 public boundary trait Logger {
     machine log() reaches <= PrivateConsole;
 }"#,
-            ),
-        ],
-    );
-    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
-    assert!(
-        !accepted,
-        "private service reach in public trait must fail closed"
-    );
-    assert!(
-        diagnostic.contains("private service") || diagnostic.contains("package review"),
-        "{diagnostic}"
+        "private service reach in public trait must fail closed",
+        &["private service", "package review"],
     );
 }
 
 #[test]
 fn retains_generic_type_parameter_aliases_and_rejects_private_alias_target_leak() {
-    let positive = project::stage(
-        "pkgrev-alias-type-param-pos",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"public data Choice<T [copy]> [copy] {
+    assert_retention_twin(
+        "pkgrev-alias-type-param",
+        UPDATE_WINDOWS,
+        r#"public data Choice<T [copy]> [copy] {
     case Some(value: T);
     case Empty;
 }
 public data Chosen<T [copy]> = Choice<T>;"#,
-            ),
-        ],
-    );
-    let update = [
-        "packages",
-        "update",
-        "--offline",
-        "--target",
-        "windows_x86_64",
-    ];
-    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
-    assert!(accepted, "{diagnostic}");
-
-    // Negative twin: a public generic type alias cannot leak a private generic data type.
-    let negative = project::stage(
-        "pkgrev-alias-type-param-neg",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"data HiddenChoice<T [copy]> [copy] {
+        r#"data HiddenChoice<T [copy]> [copy] {
     case Some(value: T);
     case Empty;
 }
 public data Leaked<T [copy]> = HiddenChoice<T>;"#,
-            ),
-        ],
-    );
-    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
-    assert!(
-        !accepted,
-        "public alias leaking private generic target must fail closed"
-    );
-    assert!(
-        diagnostic.contains("private declaration") || diagnostic.contains("package review"),
-        "{diagnostic}"
+        "public alias leaking private generic target must fail closed",
+        &["private declaration", "package review"],
     );
 }
 
 #[test]
 fn retains_richer_member_types_and_rejects_invalid_contract_twin() {
-    let positive = project::stage(
-        "pkgrev-member-types-pos",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"data Callback<Value> = machine(argument: @Value, count: u64) -> bool8 reaches none requires count <= 64;
+    assert_retention_twin(
+        "pkgrev-member-types",
+        UPDATE_WINDOWS,
+        r#"data Callback<Value> = machine(argument: @Value, count: u64) -> bool8 reaches none requires count <= 64;
 data Holder<'view> { value: @'view u64; }
 boundary trait Bytes {
     machine last<const Count: u64, T [copy]>(bytes: @[T; Count]) -> T reaches none requires Count > 0;
@@ -148,27 +142,7 @@ machine check<'view>(holder: Holder<'view>, slice: @[u8], count: u64) -> u64
     let _: bool8 = observed == len;
     count
 }"#,
-            ),
-        ],
-    );
-    let update = [
-        "packages",
-        "update",
-        "--offline",
-        "--target",
-        "windows_x86_64",
-    ];
-    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
-    assert!(accepted, "{diagnostic}");
-
-    // Negative twin: calling a retained requirement without proving its const bound is rejected.
-    let negative = project::stage(
-        "pkgrev-member-types-neg",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"boundary trait Bytes {
+        r#"boundary trait Bytes {
     machine last<const Count: u64, T [copy]>(bytes: @[T; Count]) -> T reaches none requires Count > 0;
 }
 SelectedBytes satisfies Bytes {
@@ -177,14 +151,8 @@ SelectedBytes satisfies Bytes {
 machine bad(bytes: @[u8; 0]) -> u8 reaches Bytes {
     Bytes::last::<0u64>(bytes)
 }"#,
-            ),
-        ],
-    );
-    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
-    assert!(!accepted, "violating retained const bound must fail");
-    assert!(
-        diagnostic.contains("requires") || diagnostic.contains("failed"),
-        "{diagnostic}"
+        "violating retained const bound must fail",
+        &["requires", "failed"],
     );
 }
 
@@ -241,13 +209,10 @@ public machine capacity<const Size: u64>() -> u64
 
 #[test]
 fn retains_public_generic_machines_and_rejects_private_service_reach_in_generic_machine() {
-    let positive = project::stage(
-        "pkgrev-public-generic-machine-pos",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"public boundary trait Console {
+    assert_retention_twin(
+        "pkgrev-public-generic-machine",
+        UPDATE_WINDOWS,
+        r#"public boundary trait Console {
     machine write() reaches Console;
 }
 public machine shift_right<const Count: u64>(value: u64) -> u64
@@ -266,55 +231,23 @@ public machine log_generic<Value>(value: Value) -> Value
 public trait Guarded<const Limit: i32> {
     machine check(value: i32) -> i32 crashes? Trap value < Limit;
 }"#,
-            ),
-        ],
-    );
-    let update = [
-        "packages",
-        "update",
-        "--offline",
-        "--target",
-        "windows_x86_64",
-    ];
-    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
-    assert!(accepted, "{diagnostic}");
-
-    // Negative twin: a public generic machine cannot expose a private declaration in its signature.
-    let negative = project::stage(
-        "pkgrev-public-generic-machine-neg",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"data PrivateToken {
+        r#"data PrivateToken {
     value: u64;
 }
 public machine leak<Value>(value: Value) -> PrivateToken {
     PrivateToken { value: 1u64 }
 }"#,
-            ),
-        ],
-    );
-    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
-    assert!(
-        !accepted,
-        "public generic machine exposing private type must fail closed"
-    );
-    assert!(
-        diagnostic.contains("private declaration") || diagnostic.contains("package review"),
-        "{diagnostic}"
+        "public generic machine exposing private type must fail closed",
+        &["private declaration", "package review"],
     );
 }
 
 #[test]
 fn retains_byte_sequence_domain_predicates_lifetime_data_and_const_traits() {
-    let positive = project::stage(
-        "pkgrev-domain-bytes-lifetime-data-pos",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"use {omega}/language/core/collections/byte_observation.omg as bytes;
+    assert_retention_twin(
+        "pkgrev-domain-bytes-lifetime-data",
+        UPDATE_WINDOWS,
+        r#"use {omega}/language/core/collections/byte_observation.omg as bytes;
 public domain [u8]::Path
     requires |bytes|::no_nul(@self[..]);
 public data BorrowedSlice<'reason> {
@@ -324,55 +257,23 @@ public trait Policy {
     machine allow() -> bool8;
 }
 public trait Tagged<const Selected: Policy> {}"#,
-            ),
-        ],
-    );
-    let update = [
-        "packages",
-        "update",
-        "--offline",
-        "--target",
-        "windows_x86_64",
-    ];
-    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
-    assert!(accepted, "{diagnostic}");
-
-    // Negative twin: lifetime-generic public data cannot expose a private field type.
-    let negative = project::stage(
-        "pkgrev-domain-bytes-lifetime-data-neg",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"data Secret {
+        r#"data Secret {
     value: u64;
 }
 public data Leaked<'reason> {
     hidden: @'reason Secret;
 }"#,
-            ),
-        ],
-    );
-    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
-    assert!(
-        !accepted,
-        "lifetime-generic public data exposing private type must fail closed"
-    );
-    assert!(
-        diagnostic.contains("private declaration") || diagnostic.contains("package review"),
-        "{diagnostic}"
+        "lifetime-generic public data exposing private type must fail closed",
+        &["private declaration", "package review"],
     );
 }
 
 #[test]
 fn retains_builtin_atomic_constructor_with_const_domain_and_refuses_private_leakage() {
-    let positive = project::stage(
-        "pkgrev-builtin-atomic-const-domain-pos",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"public domain u32::Small requires self <= 100;
+    assert_retention_twin(
+        "pkgrev-builtin-atomic-const-domain",
+        UPDATE_LINUX,
+        r#"public domain u32::Small requires self <= 100;
 domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound;
 public machine swap_small(level: @Atomic<u32 in Small>, next: u32 in Small) -> u32 {
     let previous: u32 in Small = level.swap(next, NoOrdering);
@@ -382,53 +283,21 @@ machine swap_level(level: @Atomic<u32 in AtMost<100>>, next: u32 in AtMost<100>)
     let previous: u32 in AtMost<100> = level.swap(next, NoOrdering);
     previous as -AtMost<100>
 }"#,
-            ),
-        ],
-    );
-    let update = [
-        "packages",
-        "update",
-        "--offline",
-        "--target",
-        "linux_x86_64",
-    ];
-    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
-    assert!(accepted, "{diagnostic}");
-
-    // Negative twin: a public signature cannot expose a private domain inside Atomic<...>.
-    let negative = project::stage(
-        "pkgrev-builtin-atomic-const-domain-neg",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"domain u32::SecretSmall requires self <= 100;
+        r#"domain u32::SecretSmall requires self <= 100;
 public machine leak_level(level: @Atomic<u32 in SecretSmall>) -> u32 {
     level.load(NoOrdering) as -SecretSmall
 }"#,
-            ),
-        ],
-    );
-    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
-    assert!(
-        !accepted,
-        "public signature exposing private domain inside Atomic must fail closed"
-    );
-    assert!(
-        diagnostic.contains("private declaration") || diagnostic.contains("package review"),
-        "{diagnostic}"
+        "public signature exposing private domain inside Atomic must fail closed",
+        &["private declaration", "package review"],
     );
 }
 
 #[test]
 fn retains_named_mathematical_predicate_calls_and_refuses_private_callee_in_public_contract() {
-    let positive = project::stage(
-        "pkgrev-math-predicate-call-pos",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"use {omega}/language/core/proof/foundation.omg as proof;
+    assert_retention_twin(
+        "pkgrev-math-predicate-call",
+        UPDATE_LINUX,
+        r#"use {omega}/language/core/proof/foundation.omg as proof;
 let terminal_relation<T, const Limit: u32>(value: T): |proof|::Strict<0> =
     Limit == 7;
 let terminal_relation_alias<T, const Limit: u32>(value: T): |proof|::Strict<0> =
@@ -440,27 +309,7 @@ ensures terminal_relation_alias::<i32, 7>(7i32)
 {
     7i32
 }"#,
-            ),
-        ],
-    );
-    let update = [
-        "packages",
-        "update",
-        "--offline",
-        "--target",
-        "linux_x86_64",
-    ];
-    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
-    assert!(accepted, "{diagnostic}");
-
-    // Negative twin: a public machine contract cannot reference a private mathematical predicate.
-    let negative = project::stage(
-        "pkgrev-math-predicate-call-neg",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"use {omega}/language/core/proof/foundation.omg as proof;
+        r#"use {omega}/language/core/proof/foundation.omg as proof;
 let secret_relation<T, const Limit: u32>(value: T): |proof|::Strict<0> =
     Limit == 7;
 
@@ -469,31 +318,21 @@ requires secret_relation::<i32, 7>(7i32)
 {
     7i32
 }"#,
-            ),
+        "public contract referencing private mathematical predicate must fail closed",
+        &[
+            "the checked named target of a contract call",
+            "package review",
         ],
-    );
-    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
-    assert!(
-        !accepted,
-        "public contract referencing private mathematical predicate must fail closed"
-    );
-    assert!(
-        diagnostic.contains("the checked named target of a contract call")
-            || diagnostic.contains("package review"),
-        "{diagnostic}"
     );
 }
 
 #[test]
 fn retains_match_contracts_struct_consts_and_overloaded_domains_and_refuses_private_match_variant()
 {
-    let positive = project::stage(
-        "pkgrev-match-const-overloaded-pos",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"use {omega}/language/core/collections/byte_observation.omg as bytes;
+    assert_retention_twin(
+        "pkgrev-match-const-overloaded",
+        UPDATE_LINUX,
+        r#"use {omega}/language/core/collections/byte_observation.omg as bytes;
 
 public data Pair {
     first: u64;
@@ -533,27 +372,7 @@ ensures buffer in Ascii
     input.length
 }
 "#,
-            ),
-        ],
-    );
-    let update = [
-        "packages",
-        "update",
-        "--offline",
-        "--target",
-        "linux_x86_64",
-    ];
-    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
-    assert!(accepted, "{diagnostic}");
-
-    // Negative twin: a public machine's match contract cannot name a private variant owner.
-    let negative = project::stage(
-        "pkgrev-match-const-overloaded-neg",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"data SecretOutcome {
+        r#"data SecretOutcome {
     case Hidden(value: u64);
 }
 
@@ -565,24 +384,14 @@ ensures match result {
     SecretOutcome::Hidden { value: input }
 }
 "#,
-            ),
-        ],
-    );
-    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
-    assert!(
-        !accepted,
-        "public match contract naming a private data declaration must fail closed"
-    );
-    assert!(
-        diagnostic.contains("private declaration `SecretOutcome`")
-            || diagnostic.contains("package review"),
-        "{diagnostic}"
+        "public match contract naming a private data declaration must fail closed",
+        &["private declaration `SecretOutcome`", "package review"],
     );
 }
 
 #[test]
 fn retains_native_calling_plan_with_requirement_lifetime_parameters() {
-    let build = r#"use main.omg as app;
+    let build_manifest = r#"use main.omg as app;
 use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
@@ -600,10 +409,10 @@ machine build(builder: @mutable BuildPlan) {
     );
 }
 "#;
-    let positive = project::stage(
+    let positive_directory = assert_staged_update_succeeds(
         "pkgrev-native-lifetime-plan-pos",
         &[
-            ("build.omg", build),
+            ("build.omg", build_manifest),
             (
                 "main.omg",
                 r#"public data Cell {
@@ -623,34 +432,23 @@ public machine touch(cell: @mutable Cell) -> u64 reaches Memory {
 "#,
             ),
         ],
+        UPDATE_LINUX_ACCEPT_ALL,
     );
-    let update = [
-        "packages",
-        "update",
-        "--offline",
-        "--target",
-        "linux_x86_64",
-        "--dangerously-accept-all",
-    ];
-    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
-    assert!(accepted, "{diagnostic}");
-    let lock = std::fs::read_to_string(positive.path().join("omega.lock")).unwrap();
+    let lock_text = std::fs::read_to_string(positive_directory.path().join("omega.lock")).unwrap();
     assert!(
-        lock.contains("field requirement_lifetime_parameter_count {\n          u32 1")
-            || lock.contains("field requirement_lifetime_parameter_count {\n            u32 1"),
-        "expected retained requirement_lifetime_parameter_count in lock:\n{lock}"
+        lock_text.contains("field requirement_lifetime_parameter_count {\n          u32 1")
+            || lock_text
+                .contains("field requirement_lifetime_parameter_count {\n            u32 1"),
+        "expected retained requirement_lifetime_parameter_count in lock:\n{lock_text}"
     );
 }
 
 #[test]
 fn retains_nested_invariants_memberships_erased_and_contract_calls() {
-    let positive = project::stage(
-        "pkgrev-contracts-45-pos",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"use {omega}/language/core/proof/foundation.omg as proof;
+    assert_retention_twin(
+        "pkgrev-contracts-45",
+        UPDATE_LINUX,
+        r#"use {omega}/language/core/proof/foundation.omg as proof;
 
 public data Cell [copy] { value: i32; }
 public data Counter [copy] requires self.cell.value <= 60 && peer <= 60 {
@@ -708,51 +506,22 @@ public machine id_reflexive(value: Rep)
 ensures |proof|::Identity::<Rep>(value, value)
 {}
 "#,
-            ),
-        ],
-    );
-    let update = [
-        "packages",
-        "update",
-        "--offline",
-        "--target",
-        "linux_x86_64",
-    ];
-    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
-    assert!(accepted, "{diagnostic}");
-
-    // Negative twin: a public contract naming a private type in `|proof|::Identity` must fail closed.
-    let negative = project::stage(
-        "pkgrev-contracts-45-neg",
-        &[
-            ("build.omg", PACKAGE_BUILD),
-            (
-                "main.omg",
-                r#"use {omega}/language/core/proof/foundation.omg as proof;
+        r#"use {omega}/language/core/proof/foundation.omg as proof;
 
 data SecretRep [copy] { value: i32; }
 public machine leak_identity(value: SecretRep)
 ensures |proof|::Identity::<SecretRep>(value, value)
 {}
 "#,
-            ),
-        ],
-    );
-    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
-    assert!(
-        !accepted,
-        "public contract naming a private declaration in proof::Identity must fail closed"
-    );
-    assert!(
-        diagnostic.contains("private") || diagnostic.contains("package review"),
-        "{diagnostic}"
+        "public contract naming a private declaration in proof::Identity must fail closed",
+        &["private", "package review"],
     );
 }
 
 #[test]
 fn retains_trait_const_params_closed_indirect_calls_evaluated_consts_and_qualified_native_results_while_refusing_unbound_public_callables()
  {
-    let positive = project::stage(
+    let positive_directory = project::stage(
         "pkgrev-prov-traits-indirect-consts-pos",
         &[
             (
@@ -824,14 +593,7 @@ public boundary trait TaggedFactory {
             ),
         ],
     );
-    let update = [
-        "packages",
-        "update",
-        "--offline",
-        "--target",
-        "linux_x86_64",
-    ];
-    let output = project::omega(positive.path(), &update);
+    let output = project::omega(positive_directory.path(), UPDATE_LINUX);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -840,7 +602,7 @@ public boundary trait TaggedFactory {
     );
 
     // Negative twin: a public machine invoking an unbound runtime callable parameter must fail closed.
-    let negative = project::stage(
+    assert_staged_update_refused(
         "pkgrev-prov-unbound-public-callable-neg",
         &[
             ("build.omg", PACKAGE_BUILD),
@@ -853,21 +615,15 @@ public machine open_invoke(step: OpenStep, x: u32) -> u32 {
 "#,
             ),
         ],
-    );
-    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
-    assert!(
-        !accepted,
-        "public machine invoking an unbound callable parameter must fail closed"
-    );
-    assert!(
-        diagnostic.contains("boundary and indirect calls") || diagnostic.contains("package review"),
-        "{diagnostic}"
+        UPDATE_LINUX,
+        "public machine invoking an unbound callable parameter must fail closed",
+        &["boundary and indirect calls", "package review"],
     );
 }
 
 #[test]
 fn retains_unused_generic_native_binding_on_mixed_private_boundary_trait() {
-    let build = r#"use main.omg as app;
+    let build_manifest = r#"use main.omg as app;
 use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
@@ -894,21 +650,7 @@ machine build(builder: @mutable BuildPlan) {
     );
 }
 "#;
-    let update = [
-        "packages",
-        "update",
-        "--offline",
-        "--target",
-        "macos_x86_64",
-        "--dangerously-accept-all",
-    ];
-    let positive = project::stage(
-        "pkgrev-mixed-generic-native-pos",
-        &[
-            ("build.omg", build),
-            (
-                "main.omg",
-                r#"boundary trait MixedNativeIo {
+    let positive_main = r#"boundary trait MixedNativeIo {
     machine get_id() -> i32
     reaches none;
     machine send_bytes<const Count: u64>(text: @[u8; Count]) -> u64
@@ -919,56 +661,38 @@ machine build(builder: @mutable BuildPlan) {
 public machine answer() -> u64 reaches none {
     42
 }
-"#,
-            ),
-        ],
+"#;
+    let positive_directory = assert_staged_update_succeeds(
+        "pkgrev-mixed-generic-native-pos",
+        &[("build.omg", build_manifest), ("main.omg", positive_main)],
+        UPDATE_MACOS_ACCEPT_ALL,
     );
-    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
-    assert!(accepted, "{diagnostic}");
-    let lock = std::fs::read_to_string(positive.path().join("omega.lock")).unwrap();
+    let lock_text = std::fs::read_to_string(positive_directory.path().join("omega.lock")).unwrap();
     assert!(
-        lock.contains("MixedNativeIo::send_bytes") && lock.contains("Count"),
-        "expected retained unused generic native binding in lock:\n{lock}"
+        lock_text.contains("MixedNativeIo::send_bytes") && lock_text.contains("Count"),
+        "expected retained unused generic native binding in lock:\n{lock_text}"
     );
     assert!(
-        lock.contains("MixedNativeIo::get_id"),
-        "expected retained concrete native binding in lock:\n{lock}"
+        lock_text.contains("MixedNativeIo::get_id"),
+        "expected retained concrete native binding in lock:\n{lock_text}"
     );
 
-    let negative = project::stage(
+    let negative_main = positive_main.replace(
+        "requires Count > 0\n    reaches none;",
+        "requires Count > 0;",
+    );
+    assert_staged_update_refused(
         "pkgrev-mixed-generic-native-neg",
-        &[
-            ("build.omg", build),
-            (
-                "main.omg",
-                r#"boundary trait MixedNativeIo {
-    machine get_id() -> i32
-    reaches none;
-    machine send_bytes<const Count: u64>(text: @[u8; Count]) -> u64
-    requires Count > 0;
-}
-
-public machine answer() -> u64 reaches none {
-    42
-}
-"#,
-            ),
-        ],
-    );
-    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
-    assert!(
-        !accepted,
-        "unused generic native binding without a closed reach limit must fail closed"
-    );
-    assert!(
-        diagnostic.contains("reach") || diagnostic.contains("package review"),
-        "{diagnostic}"
+        &[("build.omg", build_manifest), ("main.omg", &negative_main)],
+        UPDATE_MACOS_ACCEPT_ALL,
+        "unused generic native binding without a closed reach limit must fail closed",
+        &["reach", "package review"],
     );
 }
 
 #[test]
 fn retains_multiple_specializations_of_generic_native_binding() {
-    let build = r#"use main.omg as app;
+    let build_manifest = r#"use main.omg as app;
 use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
@@ -985,21 +709,7 @@ machine build(builder: @mutable BuildPlan) {
     );
 }
 "#;
-    let update = [
-        "packages",
-        "update",
-        "--offline",
-        "--target",
-        "windows_x86_64",
-        "--dangerously-accept-all",
-    ];
-    let positive = project::stage(
-        "pkgrev-multi-spec-generic-native-pos",
-        &[
-            ("build.omg", build),
-            (
-                "main.omg",
-                r#"boundary trait MultiSpecNativeIo {
+    let positive_main = r#"boundary trait MultiSpecNativeIo {
     machine utf8<const Units: u64, const Bytes: u64>(
         source: @[u16; Units],
         output: @mutable [u8; Bytes],
@@ -1020,81 +730,42 @@ public machine encode_pair() -> i32 reaches none {
         false -> (first),
     }
 }
-"#,
-            ),
-        ],
+"#;
+    let positive_directory = assert_staged_update_succeeds(
+        "pkgrev-multi-spec-generic-native-pos",
+        &[("build.omg", build_manifest), ("main.omg", positive_main)],
+        UPDATE_WINDOWS_ACCEPT_ALL,
     );
-    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
-    assert!(accepted, "{diagnostic}");
-    let lock = std::fs::read_to_string(positive.path().join("omega.lock")).unwrap();
+    let lock_text = std::fs::read_to_string(positive_directory.path().join("omega.lock")).unwrap();
     assert!(
-        lock.contains("MultiSpecNativeIo::utf8")
-            && lock.contains("16")
-            && lock.contains("48")
-            && lock.contains("64")
-            && lock.contains("192"),
-        "expected both concrete specializations in lock:\n{lock}"
+        lock_text.contains("MultiSpecNativeIo::utf8")
+            && lock_text.contains("16")
+            && lock_text.contains("48")
+            && lock_text.contains("64")
+            && lock_text.contains("192"),
+        "expected both concrete specializations in lock:\n{lock_text}"
     );
 
-    let negative = project::stage(
+    let negative_main = positive_main.replace(
+        "requires Units > 0 && Bytes > 0\n    reaches none;",
+        "requires Units > 0 && Bytes > 0;",
+    );
+    assert_staged_update_refused(
         "pkgrev-multi-spec-generic-native-neg",
-        &[
-            ("build.omg", build),
-            (
-                "main.omg",
-                r#"boundary trait MultiSpecNativeIo {
-    machine utf8<const Units: u64, const Bytes: u64>(
-        source: @[u16; Units],
-        output: @mutable [u8; Bytes],
-    ) -> i32
-    requires Units > 0 && Bytes > 0;
-}
-
-public machine encode_pair() -> i32 reaches none {
-    mutable small_in: [u16; 16];
-    mutable small_out: [u8; 48];
-    let first: i32 = MultiSpecNativeIo::utf8::<16, 48>(@small_in, @mutable small_out);
-    mutable large_in: [u16; 64];
-    mutable large_out: [u8; 192];
-    let second: i32 = MultiSpecNativeIo::utf8::<64, 192>(@large_in, @mutable large_out);
-    transition first == 0 {
-        true -> (second),
-        false -> (first),
-    }
-}
-"#,
-            ),
-        ],
-    );
-    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
-    assert!(
-        !accepted,
-        "specialized generic native binding without a closed reach limit must fail closed"
-    );
-    assert!(
-        diagnostic.contains("reach") || diagnostic.contains("package review"),
-        "{diagnostic}"
+        &[("build.omg", build_manifest), ("main.omg", &negative_main)],
+        UPDATE_WINDOWS_ACCEPT_ALL,
+        "specialized generic native binding without a closed reach limit must fail closed",
+        &["reach", "package review"],
     );
 }
 
 #[test]
 fn retains_data_invariants_zero_input_borrows_and_integer_extent_expressions() {
-    let build = r#"machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Package { name: "pkgrev_invariants_borrows_extents" };
-}
-"#;
-    let update = [
-        "packages",
-        "update",
-        "--offline",
-        "--target",
-        "linux_x86_64",
-        "--dangerously-accept-all",
-    ];
-    let positive = project::stage(
+    let build_manifest = super::package_manifest("pkgrev_invariants_borrows_extents");
+    let positive_directory = assert_staged_update_succeeds(
         "pkgrev-top24-core-pos",
         &[
-            ("build.omg", build),
+            ("build.omg", &build_manifest),
             (
                 "main.omg",
                 r#"public const COLS: u16 = 4;
@@ -1119,79 +790,52 @@ public machine static_label() -> @[u8] {
 "#,
             ),
         ],
+        UPDATE_LINUX_ACCEPT_ALL,
     );
-    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
-    assert!(accepted, "{diagnostic}");
-    let lock = std::fs::read_to_string(positive.path().join("omega.lock")).unwrap();
+    let lock_text = std::fs::read_to_string(positive_directory.path().join("omega.lock")).unwrap();
     assert!(
-        lock.contains("acceptance_schema"),
-        "expected retained acceptance baseline in lock:\n{lock}"
+        lock_text.contains("acceptance_schema"),
+        "expected retained acceptance baseline in lock:\n{lock_text}"
     );
 
     // Negative twin 1: ambiguous returned borrow with two elided input lifetimes must fail closed.
-    let negative_borrow = project::stage(
+    assert_staged_update_refused(
         "pkgrev-top24-ambiguous-borrow-neg",
         &[
-            ("build.omg", build),
+            ("build.omg", &build_manifest),
             (
                 "main.omg",
-                r#"public machine pick(first: @u64, second: @u64) -> @u64 {
-    first
-}
-"#,
+                "public machine pick(first: @u64, second: @u64) -> @u64 {\n    first\n}\n",
             ),
         ],
-    );
-    let (accepted, diagnostic) = project::status(&project::omega(negative_borrow.path(), &update));
-    assert!(
-        !accepted,
-        "ambiguous returned borrow with multiple input lifetimes must fail closed"
-    );
-    assert!(
-        diagnostic.contains("lifetime") || diagnostic.contains("package review"),
-        "{diagnostic}"
+        UPDATE_LINUX_ACCEPT_ALL,
+        "ambiguous returned borrow with multiple input lifetimes must fail closed",
+        &["lifetime", "package review"],
     );
 
     // Negative twin 2: boolean comparison in fixed-array extent must fail closed.
-    let negative_extent = project::stage(
+    assert_staged_update_refused(
         "pkgrev-top24-bool-extent-neg",
         &[
-            ("build.omg", build),
+            ("build.omg", &build_manifest),
             (
                 "main.omg",
-                r#"public data BadExtent<const Count: u64> = [u8; Count == 1u64];
-"#,
+                "public data BadExtent<const Count: u64> = [u8; Count == 1u64];\n",
             ),
         ],
-    );
-    let (accepted, diagnostic) = project::status(&project::omega(negative_extent.path(), &update));
-    assert!(!accepted, "boolean array extent must fail closed");
-    assert!(
-        diagnostic.contains("extent")
-            || diagnostic.contains("bool")
-            || diagnostic.contains("integer"),
-        "{diagnostic}"
+        UPDATE_LINUX_ACCEPT_ALL,
+        "boolean array extent must fail closed",
+        &["extent", "bool", "integer"],
     );
 }
 
 #[test]
 fn retains_public_erased_content_projection_and_overloaded_domains() {
-    let build = r#"machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Package { name: "pkgrev_erased_and_domains" };
-}
-"#;
-    let update = [
-        "packages",
-        "update",
-        "--offline",
-        "--target",
-        "linux_x86_64",
-        "--dangerously-accept-all",
-    ];
-    let positive = project::stage(
+    let build_manifest = super::package_manifest("pkgrev_erased_and_domains");
+    let _positive_directory = assert_staged_update_succeeds(
         "pkgrev-top24-erased-domains-pos",
         &[
-            ("build.omg", build),
+            ("build.omg", &build_manifest),
             (
                 "main.omg",
                 r#"use {omega}/language/core/memory/measure.omg;
@@ -1217,12 +861,11 @@ ensures buffer in Ascii {
 "#,
             ),
         ],
+        UPDATE_LINUX_ACCEPT_ALL,
     );
-    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
-    assert!(accepted, "{diagnostic}");
 
     // Negative twin: private generic conformance in a public trait parent must fail closed.
-    let negative_private_policy = project::stage(
+    assert_staged_update_refused(
         "pkgrev-top24-private-generic-policy-neg",
         &[
             (
@@ -1251,30 +894,15 @@ public boundary trait PublicEntry: |calling|::Calling<PrivatePolicy<Box<u64>, 8>
 "#,
             ),
         ],
-    );
-    let (accepted, diagnostic) =
-        project::status(&project::omega(negative_private_policy.path(), &update));
-    assert!(
-        !accepted,
-        "private generic conformance in a public trait parent must fail closed"
-    );
-    assert!(
-        diagnostic.contains("private") || diagnostic.contains("package review"),
-        "{diagnostic}"
+        UPDATE_LINUX_ACCEPT_ALL,
+        "private generic conformance in a public trait parent must fail closed",
+        &["private", "package review"],
     );
 }
 
 #[test]
 fn retains_outcome_contracts_cross_width_comparisons_and_domain_aliases() {
-    let update = [
-        "packages",
-        "update",
-        "--offline",
-        "--target",
-        "macos_x86_64",
-        "--dangerously-accept-all",
-    ];
-    let positive = project::stage(
+    let positive_directory = assert_staged_update_succeeds(
         "pkgrev-tail-contracts-pos",
         &[
             ("build.omg", PACKAGE_BUILD),
@@ -1328,16 +956,15 @@ public machine observe(value: f64) -> f64 in TravelTime {
 "#,
             ),
         ],
+        UPDATE_MACOS_ACCEPT_ALL,
     );
-    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
-    assert!(accepted, "{diagnostic}");
-    let lock = std::fs::read_to_string(positive.path().join("omega.lock")).unwrap();
+    let lock_text = std::fs::read_to_string(positive_directory.path().join("omega.lock")).unwrap();
     assert!(
-        lock.contains("omega-policy-decisions") && lock.contains("decisions 0"),
-        "expected clean accepted package review lock:\n{lock}"
+        lock_text.contains("omega-policy-decisions") && lock_text.contains("decisions 0"),
+        "expected clean accepted package review lock:\n{lock_text}"
     );
 
-    let negative = project::stage(
+    let diagnostic = assert_staged_update_refused(
         "pkgrev-tail-contracts-neg",
         &[
             ("build.omg", PACKAGE_BUILD),
@@ -1352,25 +979,23 @@ ensures Outcome::Ok -> { value >= 5 }
 "#,
             ),
         ],
-    );
-    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
-    assert!(
-        !accepted,
-        "unproved outcome-specific contract must fail closed"
+        UPDATE_MACOS_ACCEPT_ALL,
+        "unproved outcome-specific contract must fail closed",
+        &[],
     );
     assert!(!diagnostic.is_empty(), "expected refusal diagnostic");
 }
 
 #[test]
 fn retains_public_math_defs_erased_proofs_and_inherited_trait_requires() {
-    let update = [
+    let update_arguments = [
         "packages",
         "update",
         "--target",
         "macos_x86_64",
         "--dangerously-accept-all",
     ];
-    let positive = project::stage(
+    let positive_directory = assert_staged_update_succeeds(
         "pkgrev-final5-pos",
         &[
             ("build.omg", PACKAGE_BUILD),
@@ -1412,16 +1037,15 @@ ensures |defs|::SameNat(embed(value) as |nat|::Nat, embed(result) as |nat|::Nat)
 "#,
             ),
         ],
+        &update_arguments,
     );
-    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
-    assert!(accepted, "{diagnostic}");
-    let lock = std::fs::read_to_string(positive.path().join("omega.lock")).unwrap();
+    let lock_text = std::fs::read_to_string(positive_directory.path().join("omega.lock")).unwrap();
     assert!(
-        lock.contains("omega-policy-decisions") && lock.contains("decisions 0"),
-        "expected clean accepted package review lock:\n{lock}"
+        lock_text.contains("omega-policy-decisions") && lock_text.contains("decisions 0"),
+        "expected clean accepted package review lock:\n{lock_text}"
     );
 
-    let negative = project::stage(
+    assert_staged_update_refused(
         "pkgrev-final5-neg",
         &[
             ("build.omg", PACKAGE_BUILD),
@@ -1438,15 +1062,9 @@ public machine entry(value: u64) -> u64 { value }
 "#,
             ),
         ],
-    );
-    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
-    assert!(
-        !accepted,
-        "public mathematical definition referencing private type must fail closed"
-    );
-    assert!(
-        diagnostic.contains("private declaration"),
-        "expected private declaration refusal, got:\n{diagnostic}"
+        &update_arguments,
+        "public mathematical definition referencing private type must fail closed",
+        &["private declaration"],
     );
 }
 

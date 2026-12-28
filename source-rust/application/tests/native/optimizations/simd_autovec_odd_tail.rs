@@ -8,6 +8,8 @@
 // 65, 127, 128, 129`) with full optimizations and `--every-validator`,
 // asserting bit-exact Native SIMD == Psi scalar output.
 
+#[path = "../../support/native_binary.rs"]
+mod native_binary;
 #[path = "../../support/project.rs"]
 mod project;
 
@@ -27,29 +29,38 @@ const EXPECTED_KERNEL_COUNT: usize = 42;
     any(target_os = "linux", target_os = "macos"),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
-fn assert_bit_exact_stdout(label: &str, psi_stdout: &str, native_stdout: &str) {
-    if psi_stdout == native_stdout {
-        return;
-    }
-    let psi_lines: Vec<&str> = psi_stdout.lines().collect();
-    let native_lines: Vec<&str> = native_stdout.lines().collect();
-    let mut diffs = String::new();
-    let maximum_lines = psi_lines.len().max(native_lines.len());
-    for line_index in 0..maximum_lines {
-        let psi_line = psi_lines.get(line_index).copied().unwrap_or("<missing>");
-        let native_line = native_lines.get(line_index).copied().unwrap_or("<missing>");
-        if psi_line != native_line {
-            diffs.push_str(&format!(
-                "  line {line_index}: psi=`{psi_line}` vs {label}=`{native_line}`\n"
-            ));
+fn assert_bit_exact_native_case(
+    scratch_directory: &std::path::Path,
+    label: &str,
+    output_directory: &str,
+    psi_stdout: &str,
+) -> std::path::PathBuf {
+    let executable_path = scratch_directory
+        .join(output_directory)
+        .join("simd_autovec_odd_tail");
+    let execution = project::assert_executable_exit(&executable_path, 0, label);
+    let native_stdout = String::from_utf8_lossy(&execution.stdout);
+    if psi_stdout != native_stdout {
+        let psi_lines: Vec<&str> = psi_stdout.lines().collect();
+        let native_lines: Vec<&str> = native_stdout.lines().collect();
+        let mut differences = String::new();
+        for line_index in 0..psi_lines.len().max(native_lines.len()) {
+            let psi_line = psi_lines.get(line_index).copied().unwrap_or("<missing>");
+            let native_line = native_lines.get(line_index).copied().unwrap_or("<missing>");
+            if psi_line != native_line {
+                differences.push_str(&format!(
+                    "  line {line_index}: psi=`{psi_line}` vs {label}=`{native_line}`\n"
+                ));
+            }
         }
+        panic!("bit-exact Native SIMD == Psi mismatch for {label}:\n{differences}");
     }
-    panic!("bit-exact Native SIMD == Psi mismatch for {label}:\n{diffs}");
+    executable_path
 }
 
 #[test]
 fn simd_autovec_odd_tail_bit_exact_native_equals_psi() {
-    let scratch = project::stage(
+    let scratch_directory = project::stage(
         "simd-autovec-odd-tail",
         &[
             ("build.omg", BUILD_OMG),
@@ -61,20 +72,19 @@ fn simd_autovec_odd_tail_bit_exact_native_equals_psi() {
     );
 
     // 1. Reference Psi scalar execution.
-    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
-    let (psi_ok, psi_report) = project::status(&psi);
-    assert!(psi_ok, "Psi run failed:\n{psi_report}");
-    let psi_stdout = String::from_utf8_lossy(&psi.stdout).into_owned();
-    let kernel_lines: Vec<&str> = psi_stdout.lines().collect();
+    let psi_output = project::omega(scratch_directory.path(), &["run", "build.omg"]);
+    let (psi_succeeded, psi_report) = project::status(&psi_output);
+    assert!(psi_succeeded, "Psi run failed:\n{psi_report}");
+    let psi_stdout = String::from_utf8_lossy(&psi_output.stdout).into_owned();
     assert_eq!(
-        kernel_lines.len(),
+        psi_stdout.lines().count(),
         EXPECTED_KERNEL_COUNT,
         "unexpected Psi output line count:\n{psi_stdout}"
     );
 
     // 2. Compile with full optimizations + `--every-validator` across x86-64 (SSE2, SSE4.1, AVX2)
     //    and AArch64 (NEON, NEON+DotProd).
-    let matrix: &[(&str, &str, Option<&str>, &str)] = &[
+    let build_matrix: &[(&str, &str, Option<&str>, &str)] = &[
         (
             "macos-x86_64-sse2",
             "macos_x86_64",
@@ -119,139 +129,82 @@ fn simd_autovec_odd_tail_bit_exact_native_equals_psi() {
         ),
     ];
 
-    for (label, target, profile, output_directory) in matrix {
-        let mut arguments = vec![
+    for (label, target_name, profile_option, output_directory) in build_matrix {
+        let mut build_arguments = vec![
             "build",
             "--every-validator",
             "--target",
-            target,
+            target_name,
             "--build-dir",
             output_directory,
         ];
-        if let Some(profile_name) = profile {
-            arguments.push("--profile");
-            arguments.push(profile_name);
+        if let Some(profile_name) = profile_option {
+            build_arguments.extend(["--profile", profile_name]);
         }
-        arguments.push("build.omg");
-        let output = project::omega(scratch.path(), &arguments);
-        let (command_succeeded, report) = project::status(&output);
+        build_arguments.push("build.omg");
+        let build_output = project::omega(scratch_directory.path(), &build_arguments);
+        let (build_succeeded, build_report) = project::status(&build_output);
         assert!(
-            command_succeeded,
-            "build `{label}` with --every-validator failed:\n{report}"
+            build_succeeded,
+            "build `{label}` with --every-validator failed:\n{build_report}"
         );
     }
 
     // 3. Execute host native SIMD binaries and assert bit-exact agreement with Psi scalar.
     #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-    {
-        for (label, output_directory, expected_simd_tokens) in [
-            (
-                "macos-x86_64-sse2",
-                "out-macos-x86_64-sse2",
-                &["padd", "pxor", "psadbw"][..],
-            ),
-            (
-                "macos-x86_64-sse41",
-                "out-macos-x86_64-sse41",
-                &["padd", "pmulld", "psadbw"][..],
-            ),
-            (
-                "macos-x86_64-avx2",
-                "out-macos-x86_64-avx2",
-                &["vpadd", "vpmulld", "vpsadbw", "ymm"][..],
-            ),
-        ] {
-            let binary_path = scratch
-                .path()
-                .join(output_directory)
-                .join("simd_autovec_odd_tail");
-            let run = std::process::Command::new(&binary_path)
-                .stdin(std::process::Stdio::null())
-                .output()
-                .unwrap_or_else(|error| panic!("failed to run {label}: {error}"));
-            assert_eq!(
-                run.status.code(),
-                Some(0),
-                "{label} exited non-zero: {run:?}"
-            );
-            let native_stdout = String::from_utf8_lossy(&run.stdout);
-            assert_bit_exact_stdout(label, &psi_stdout, &native_stdout);
-
-            // Verify actual SIMD instructions were emitted (not silently scalar).
-            let disasm = std::process::Command::new("otool")
-                .args(["-tV"])
-                .arg(&binary_path)
-                .stdin(std::process::Stdio::null())
-                .output()
-                .expect("otool -tV");
-            assert!(disasm.status.success(), "otool failed for {label}");
-            let text = String::from_utf8_lossy(&disasm.stdout);
-            for token in expected_simd_tokens {
-                assert!(
-                    text.contains(token),
-                    "expected SIMD instruction `{token}` in {label} disassembly"
-                );
-            }
-        }
+    for (label, output_directory, expected_simd_tokens) in [
+        (
+            "macos-x86_64-sse2",
+            "out-macos-x86_64-sse2",
+            &["padd", "pxor", "psadbw"][..],
+        ),
+        (
+            "macos-x86_64-sse41",
+            "out-macos-x86_64-sse41",
+            &["padd", "pmulld", "psadbw"][..],
+        ),
+        (
+            "macos-x86_64-avx2",
+            "out-macos-x86_64-avx2",
+            &["vpadd", "vpmulld", "vpsadbw", "ymm"][..],
+        ),
+    ] {
+        let executable_path = assert_bit_exact_native_case(
+            scratch_directory.path(),
+            label,
+            output_directory,
+            &psi_stdout,
+        );
+        let disassembly = native_binary::disassemble_macos_macho_text(&executable_path);
+        native_binary::assert_disassembly_contains_all(&disassembly, expected_simd_tokens, label);
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    {
-        for (label, output_directory) in [
-            ("linux-x86_64-sse41", "out-linux-x86_64-sse41"),
-            ("linux-x86_64-avx2", "out-linux-x86_64-avx2"),
-        ] {
-            let binary_path = scratch
-                .path()
-                .join(output_directory)
-                .join("simd_autovec_odd_tail");
-            let run = std::process::Command::new(&binary_path)
-                .stdin(std::process::Stdio::null())
-                .output()
-                .unwrap_or_else(|error| panic!("failed to run {label}: {error}"));
-            assert_eq!(
-                run.status.code(),
-                Some(0),
-                "{label} exited non-zero: {run:?}"
-            );
-            let native_stdout = String::from_utf8_lossy(&run.stdout);
-            assert_bit_exact_stdout(label, &psi_stdout, &native_stdout);
-        }
+    for (label, output_directory) in [
+        ("linux-x86_64-sse41", "out-linux-x86_64-sse41"),
+        ("linux-x86_64-avx2", "out-linux-x86_64-avx2"),
+    ] {
+        assert_bit_exact_native_case(
+            scratch_directory.path(),
+            label,
+            output_directory,
+            &psi_stdout,
+        );
     }
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    {
-        let binary_path = scratch
-            .path()
-            .join("out-macos-arm64-neon/simd_autovec_odd_tail");
-        let run = std::process::Command::new(&binary_path)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .expect("failed to run macos-arm64-neon");
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "macos-arm64-neon failed: {run:?}"
-        );
-        let native_stdout = String::from_utf8_lossy(&run.stdout);
-        assert_bit_exact_stdout("macos-arm64-neon", &psi_stdout, &native_stdout);
-    }
+    assert_bit_exact_native_case(
+        scratch_directory.path(),
+        "macos-arm64-neon",
+        "out-macos-arm64-neon",
+        &psi_stdout,
+    );
 
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-    {
-        let binary_path = scratch
-            .path()
-            .join("out-linux-arm64-dotprod/simd_autovec_odd_tail");
-        let run = std::process::Command::new(&binary_path)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .expect("failed to run linux-arm64-dotprod");
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "linux-arm64-dotprod failed: {run:?}"
-        );
-        let native_stdout = String::from_utf8_lossy(&run.stdout);
-        assert_bit_exact_stdout("linux-arm64-dotprod", &psi_stdout, &native_stdout);
-    }
+    assert_bit_exact_native_case(
+        scratch_directory.path(),
+        "linux-arm64-dotprod",
+        "out-linux-arm64-dotprod",
+        &psi_stdout,
+    );
 }

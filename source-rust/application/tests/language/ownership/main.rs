@@ -8,6 +8,8 @@
 // project staging, `declared_exit`, or Linux C-provider shared libraries live in
 // separate test binaries (`owned_record_sequence.rs` and `references/*.rs`).
 
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../../support/program.rs"]
 mod program;
 #[path = "../../support/mod.rs"]

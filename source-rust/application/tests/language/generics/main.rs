@@ -8,6 +8,10 @@
 // This binary stays strictly on end-to-end CLI-level generics behavior; stage-internal unit
 // checks belong in the individual compiler crates under `source-rust/subsystems/compiler/`.
 
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
+#[path = "../../support/native_binary.rs"]
+mod native_binary;
 #[path = "../../support/program.rs"]
 mod program;
 #[path = "../../support/mod.rs"]
@@ -49,3 +53,77 @@ mod integer_carrier_families;
 mod relation_parameter_statements;
 #[path = "operations/width_operators.rs"]
 mod width_operators;
+
+pub(crate) fn emit_terminal_artifact(
+    directory_prefix: &str,
+    artifact_file_name: &str,
+    source: &str,
+) -> (
+    platform_custody::temporary_directory::TemporaryDirectory,
+    terminal_codec::CanonicalTerminalArtifact,
+) {
+    let directory =
+        platform_custody::temporary_directory::TemporaryDirectory::create(directory_prefix, false)
+            .unwrap();
+    let artifact_path = directory.path().join(artifact_file_name);
+    let (output, report) =
+        program::invoke(source, &["--emit-psi", artifact_path.to_str().unwrap()]);
+    assert!(output.status.success(), "{report}");
+    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(
+        &std::fs::read(&artifact_path).unwrap(),
+    )
+    .unwrap();
+    (directory, artifact)
+}
+
+pub(crate) fn assert_closed_reach_tamper_rejected<Tamper>(
+    module: &terminal_psi::TerminalModule,
+    machine_id: semantic_vocabulary::MachineId,
+    recompute_commitment: bool,
+    expected_error: &str,
+    tamper: Tamper,
+) where
+    Tamper: FnOnce(&mut terminal_psi::ClosedReachApplication),
+{
+    let mut tampered = module.clone();
+    let owner = tampered
+        .machines
+        .iter_mut()
+        .find(|machine| machine.id == machine_id)
+        .unwrap();
+    let owner_contract = owner.contract.clone();
+    let application = owner.closed_reach_application.as_mut().unwrap();
+    tamper(application);
+    if recompute_commitment {
+        application.template_commitment = terminal_psi::closed_reach_template_commitment(
+            application.template_base_commitment,
+            application.parameters(),
+            &application.suspension_dependency,
+            &application.blocking_dependency,
+            &application.crash_dependencies,
+            &application.termination_dependency,
+            &application.write_frame_dependency,
+            |service| {
+                module
+                    .interfaces
+                    .services
+                    .iter()
+                    .find(|row| row.id == service)
+                    .and_then(|row| module.identities.text(row.identity))
+            },
+            |formal, fields| {
+                terminal_semantics::borrowed_storage::portable_write_path(
+                    module,
+                    &owner_contract,
+                    formal,
+                    fields,
+                )
+            },
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        terminal_semantics::closed_reach::validate_closed_reach_applications(&tampered),
+        Err(expected_error),
+    );
+}

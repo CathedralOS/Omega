@@ -2,6 +2,10 @@
 // interpretation, native execution (with and without vector promotion/inlining), cross-target
 // builds, and disassembly checks.
 
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
+#[path = "../../support/native_binary.rs"]
+mod native_binary;
 #[path = "../../support/observations.rs"]
 mod observations;
 #[path = "../../support/mod.rs"]
@@ -19,6 +23,186 @@ const SELECTIONS: &[&[&str]] = &[
     ],
 ];
 
+const LINUX_AND_MACOS_ARM64_TARGETS: &[&str] = &["linux_x86_64", "linux_arm64", "macos_arm64"];
+const LINUX_X86_AND_MACOS_ARM64_TARGETS: &[&str] = &["linux_x86_64", "macos_arm64"];
+
+const F32X8_ASM_PRELUDE: &str = r#"
+asm machine compute_splat_f32x8(dst: @write [f32; 8], v0: @[f32; 1]) crashes? Trap {
+    splat_f32x8 $dst, v0;
+    ret;
+}
+
+asm machine compute_add_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) crashes? Trap {
+    add_f32x8 $dst, v0, v1;
+    ret;
+}
+
+asm machine compute_sub_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) crashes? Trap {
+    sub_f32x8 $dst, v0, v1;
+    ret;
+}
+
+asm machine compute_mul_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) crashes? Trap {
+    mul_f32x8 $dst, v0, v1;
+    ret;
+}
+
+asm machine compute_fma_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8], v2: @[f32; 8]) crashes? Trap {
+    fma_f32x8 $dst, v0, v1, v2;
+    ret;
+}
+
+asm machine compute_hsum_f32x8(dst: @write [f32; 1], v0: @[f32; 8]) crashes? Trap {
+    hsum_f32x8 $dst, v0;
+    ret;
+}
+"#;
+
+fn hardware_imports(modules: &[&str]) -> String {
+    let mut header = String::new();
+    for entry in modules {
+        if let Some(omega_path) = entry.strip_prefix("omega:") {
+            header.push_str(&format!("use {{omega}}/{omega_path};\n"));
+        } else if entry.contains('/') {
+            header.push_str(&format!("use {{hardware}}/{entry};\n"));
+        } else {
+            header.push_str(&format!("use {{hardware}}/simd/{entry}.omg as {entry};\n"));
+        }
+    }
+    header
+}
+
+fn simd_check_program(
+    imports: &[&str],
+    preamble: &str,
+    main_signature_suffix: &str,
+    body: &str,
+    verdict: &str,
+) -> String {
+    let mut header = hardware_imports(imports);
+    if !preamble.is_empty() {
+        header.push('\n');
+        header.push_str(preamble.trim_matches('\n'));
+    }
+    build_manifest::trap_check_program(&header, main_signature_suffix, body, verdict)
+}
+
+fn assert_simd_action_refused(source: &str, action: &str, context: &str) -> String {
+    let scratch_directory = project_source(source);
+    let (output, report) = observations::run(&scratch_directory, &[action], &["build.omg"]);
+    assert!(
+        !output.status.success(),
+        "{context} must be refused, but succeeded:
+{report}"
+    );
+    report
+}
+
+fn format_f32_array(lanes: &[f32]) -> String {
+    let elements = lanes
+        .iter()
+        .map(|lane_value| format!("{lane_value:?}f32"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("[{elements}]")
+}
+
+fn f32x8_horizontal_sum(lanes: [f32; 8]) -> f32 {
+    let half_sums = [
+        lanes[0] + lanes[4],
+        lanes[1] + lanes[5],
+        lanes[2] + lanes[6],
+        lanes[3] + lanes[7],
+    ];
+    (half_sums[0] + half_sums[1]) + (half_sums[2] + half_sums[3])
+}
+
+fn f32_lane_checks(binding_name: &str, place: &str, expected: &[f32]) -> String {
+    let checks: Vec<String> = expected
+        .iter()
+        .enumerate()
+        .map(|(lane_index, lane_value)| format!("{place}[{lane_index}] == {lane_value:?}f32"))
+        .collect();
+    format!("    let {binding_name}: bool8 = {};\n", checks.join(" && "))
+}
+
+fn assert_i32x4_binary_op(operation: &str, left: [i32; 4], right: [i32; 4], expected: [i32; 4]) {
+    let format_lanes = |lanes: [i32; 4]| {
+        lanes
+            .map(|lane_value| format!("{lane_value}i32"))
+            .join(", ")
+    };
+    let checks = expected
+        .iter()
+        .enumerate()
+        .map(|(lane_index, expected_value)| {
+            format!("result.values[{lane_index}] == {expected_value}i32")
+        })
+        .collect::<Vec<_>>()
+        .join(" && ");
+    let body = format!(
+        "    let a: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
+             let b: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
+             let result: |simd|::Lanes<i32, 4> = |words|::{operation}(@a, @b);",
+        format_lanes(left),
+        format_lanes(right),
+    );
+    let source = simd_check_program(&["simd/i32x4.omg as words", "simd"], "", "", &body, &checks);
+    assert_silent_return_under_each_selection(&source);
+}
+
+fn assert_i16x8_binary_op(operation: &str, left: [i16; 8], right: [i16; 8], expected: [i16; 8]) {
+    let body = format!(
+        "    let a: [i16; 8] = {};
+             let b: [i16; 8] = {};
+             let l: |simd|::Lanes<i16, 8> = |words|::load(@a);
+             let r: |simd|::Lanes<i16, 8> = |words|::load(@b);
+             let computed: |simd|::Lanes<i16, 8> = |words|::{operation}(@l, @r);
+             mutable lanes: [i16; 8];
+             |words|::store(@mutable lanes, @computed);
+{}",
+        i16_array(&left),
+        i16_array(&right),
+        i16_checks("ok", "lanes", &expected),
+    );
+    let source = simd_check_program(&["simd/i16x8.omg as words", "simd"], "", "", &body, "ok");
+    assert_silent_return_under_each_selection(&source);
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn build_and_disassemble_linux_x86_64(
+    scratch_directory: &TemporaryDirectory,
+    extra_arguments: &[&str],
+) -> String {
+    let mut build_arguments = vec!["build"];
+    build_arguments.extend_from_slice(extra_arguments);
+    build_arguments.extend(["--target", "linux_x86_64"]);
+    let (output, report) = observations::run(scratch_directory, &build_arguments, &["build.omg"]);
+    assert!(output.status.success(), "{report}");
+    native_binary::disassemble_linux_x86_64(&scratch_directory.path().join("build/simd_lane_add"))
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn assert_linux_x86_64_compare_tests(
+    scratch_directory: &TemporaryDirectory,
+    group_path: &str,
+    context: &str,
+) {
+    insert_manifest_statements(
+        scratch_directory,
+        &format!("    _ = builder.tests.group::<{group_path}>();"),
+    );
+    let (output, report) = observations::run(
+        scratch_directory,
+        &["build", "--target", "linux_x86_64", "--compare-tests"],
+        &["build.omg"],
+    );
+    assert!(
+        output.status.success() && report.contains("native/Psi comparison agrees"),
+        "{context}: {report}"
+    );
+}
+
 fn assert_silent_return_under_each_selection(source: &str) {
     for selected in SELECTIONS {
         observations::assert_silent_return(
@@ -28,34 +212,97 @@ fn assert_silent_return_under_each_selection(source: &str) {
     }
 }
 
-fn disassemble_linux_x86_64(binary: &std::path::Path) -> String {
-    let bytes = fs::read(binary).unwrap();
-    assert_eq!(&bytes[..6], b"\x7fELF\x02\x01");
-    let first_program_header_offset =
-        u64::from_le_bytes(bytes[32..40].try_into().unwrap()) as usize;
-    let segment = &bytes[first_program_header_offset..first_program_header_offset + 56];
-    let segment_type = u32::from_le_bytes(segment[0..4].try_into().unwrap());
-    let segment_flags = u32::from_le_bytes(segment[4..8].try_into().unwrap());
-    let segment_offset = u64::from_le_bytes(segment[8..16].try_into().unwrap());
-    let segment_size = u64::from_le_bytes(segment[32..40].try_into().unwrap());
-    assert_eq!(segment_type, 1);
-    assert_ne!(segment_flags & 1, 0);
-    assert_eq!(segment_offset, 0);
+fn assert_cross_target_builds_under_selections(
+    source: &str,
+    targets: &[&str],
+    extra_build_arguments: &[&str],
+) {
+    for selected in SELECTIONS {
+        let scratch_directory = selected_project_source(source, selected);
+        let base_manifest = fs::read_to_string(scratch_directory.path().join("build.omg")).unwrap();
+        native_binary::assert_cross_target_builds(
+            scratch_directory.path(),
+            &base_manifest,
+            targets,
+            extra_build_arguments,
+            false,
+            &format!("packed_integer ({selected:?})"),
+        );
+    }
+}
 
-    // Omega's static ELF has no section table. Its first load segment includes
-    // the headers and padding up to the 4 KiB text offset.
-    let disassembler_output = std::process::Command::new("objdump")
-        .args(["-D", "-b", "binary", "-m", "i386:x86-64", "-M", "intel"])
-        .arg("--start-address=0x1000")
-        .arg(format!("--stop-address={segment_size:#x}"))
-        .arg(binary)
-        .output()
-        .unwrap();
-    assert!(
-        disassembler_output.status.success(),
-        "{disassembler_output:?}"
+fn assert_silent_and_linux_builds(source: &str) {
+    assert_silent_return_under_each_selection(source);
+    assert_cross_target_builds_under_selections(source, build_manifest::LINUX_PAIR_TARGETS, &[]);
+}
+
+fn assert_silent_and_validated_builds(source: &str, targets: &[&str]) {
+    assert_silent_return_under_each_selection(source);
+    assert_cross_target_builds_under_selections(source, targets, &["--every-validator"]);
+}
+
+fn build_targets_with_validators(
+    source: &str,
+    selected_optimizations: &[&str],
+    disable_inlining: bool,
+    targets: &[&str],
+) -> TemporaryDirectory {
+    let scratch_directory = selected_project_source(source, selected_optimizations);
+    let manifest_path = scratch_directory.path().join("build.omg");
+    let mut base_manifest = fs::read_to_string(&manifest_path).unwrap();
+    if disable_inlining {
+        base_manifest = build_manifest::insert_before_first_bind(
+            &base_manifest,
+            &build_manifest::optimization_disable_statements(
+                "builder",
+                &["SelectedAcyclicCallInlining"],
+            ),
+        );
+    }
+    native_binary::assert_cross_target_builds(
+        scratch_directory.path(),
+        &base_manifest,
+        targets,
+        &["--every-validator"],
+        true,
+        "packed_integer validated build",
     );
-    String::from_utf8(disassembler_output.stdout).unwrap()
+    scratch_directory
+}
+
+fn insert_manifest_statements(scratch_directory: &TemporaryDirectory, statements: &str) -> String {
+    let manifest_path = scratch_directory.path().join("build.omg");
+    let base_manifest = fs::read_to_string(&manifest_path).unwrap();
+    let updated_manifest = build_manifest::insert_before_first_bind(&base_manifest, statements);
+    fs::write(&manifest_path, &updated_manifest).unwrap();
+    updated_manifest
+}
+
+fn assert_linux_x86_64_disassembly_and_arm64_validated_build(
+    source: &str,
+    expected_mnemonics: &[&str],
+) {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        let scratch_directory = project_source(source);
+        let disassembly = build_and_disassemble_linux_x86_64(&scratch_directory, &[]);
+        native_binary::assert_disassembly_contains_all(
+            &disassembly,
+            expected_mnemonics,
+            "linux_x86_64 disassembly",
+        );
+    }
+
+    let scratch_directory = project_source(source);
+    let base_manifest = fs::read_to_string(scratch_directory.path().join("build.omg")).unwrap();
+    native_binary::assert_cross_target_builds(
+        scratch_directory.path(),
+        &base_manifest,
+        &["linux_arm64"],
+        &["--every-validator"],
+        false,
+        "linux_arm64 validated build",
+    );
 }
 
 fn project_source(source: &str) -> TemporaryDirectory {
@@ -63,28 +310,23 @@ fn project_source(source: &str) -> TemporaryDirectory {
 }
 
 fn selected_project_source(source: &str, selected: &[&str]) -> TemporaryDirectory {
-    let root = support::repository_root();
-    let fixture = root.join("source-rust/application/tests/fixtures/simd/positive/wrapping_add");
-    let scratch = TemporaryDirectory::create("packed-integer", false).unwrap();
-    fs::write(scratch.path().join("main.omg"), source).unwrap();
-    let build = fs::read_to_string(fixture.join("build.omg")).unwrap();
-    let library = root
-        .join("source/library/hardware")
-        .to_string_lossy()
-        .replace('\\', "/");
-    let enabled: String = selected
-        .iter()
-        .map(|name| {
-            format!(
-                "    Optimizations::enable(@mutable builder.optimizations, Optimization::{name});\n"
-            )
-        })
-        .collect();
-    let build = build
-        .replace("../../../../../../../source/library/hardware", &library)
-        .replacen("    Build::bind(", &format!("{enabled}    Build::bind("), 1);
-    fs::write(scratch.path().join("build.omg"), build).unwrap();
-    scratch
+    let fixture_directory = observations::project::fixture_directory("simd/positive/wrapping_add");
+    let scratch_directory = TemporaryDirectory::create("packed-integer", false).unwrap();
+    fs::write(scratch_directory.path().join("main.omg"), source).unwrap();
+    let base_manifest = fs::read_to_string(fixture_directory.join("build.omg")).unwrap();
+    let hardware_library = observations::project::omega_path_literal(
+        &observations::project::library_root_directory().join("hardware"),
+    );
+    let enabled = build_manifest::optimization_enable_statements("builder", selected);
+    let manifest = build_manifest::insert_before_first_bind(
+        &base_manifest.replace(
+            "../../../../../../../source/library/hardware",
+            &hardware_library,
+        ),
+        &enabled,
+    );
+    fs::write(scratch_directory.path().join("build.omg"), manifest).unwrap();
+    scratch_directory
 }
 
 fn fixture_source(short_input: bool) -> String {
@@ -132,7 +374,7 @@ fn counted_integer_maps_follow_x86_deployment() {
 
         #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
         {
-            let assembly = disassemble_linux_x86_64(
+            let assembly = native_binary::disassemble_linux_x86_64(
                 &scratch.path().join("images/linux_x86_64/x86_integer_maps"),
             );
             let expected: &[&str] = if wide {
@@ -287,14 +529,16 @@ fn dependent_additions_wrap_each_lane() {
 
 #[test]
 fn byte_xor_and_carryless_fold_match_all_sixteen_bytes() {
-    let source = r#"
-use {hardware}/x86_64/pclmulqdq.omg as x86_pclmulqdq;
-use {hardware}/x86_64/sse2.omg as x86_sse2;
-use {hardware}/x86_64/x86_64.omg as x86;
-
-use {omega}/language/core/hardware/x86_64.omg as cpu;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "x86_64/pclmulqdq.omg as x86_pclmulqdq",
+            "x86_64/sse2.omg as x86_sse2",
+            "x86_64/x86_64.omg as x86",
+            "omega:language/core/hardware/x86_64.omg as cpu",
+        ],
+        "",
+        "",
+        r#"
     match |cpu|::cpu_supports(|cpu|::Feature::Pclmulqdq) {
         true -> exercise(),
         false -> unavailable()
@@ -316,31 +560,19 @@ machine exercise()
     mutable product: [u8; 16];
     |x86|::mm_store_si128(@mutable x, @xor);
     |x86|::mm_store_si128(@mutable product, @fold);
-    transition x[0] == 240u8 && x[1] == 170u8 && x[2] == 2u8 && x[3] == 214u8
-               && x[4] == 75u8 && x[5] == 234u8 && x[6] == 21u8 && x[7] == 34u8
-               && x[8] == 182u8 && x[9] == 3u8 && x[10] == 186u8 && x[11] == 207u8
-               && x[12] == 183u8 && x[13] == 123u8 && x[14] == 124u8 && x[15] == 124u8
-               && product[0] == 14u8 && product[1] == 180u8 && product[2] == 252u8 && product[3] == 245u8
-               && product[4] == 92u8 && product[5] == 197u8 && product[6] == 135u8 && product[7] == 1u8
-               && product[8] == 49u8 && product[9] == 205u8 && product[10] == 157u8 && product[11] == 48u8
-               && product[12] == 245u8 && product[13] == 35u8 && product[14] == 148u8 && product[15] == 55u8 {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "x[0] == 240u8 && x[1] == 170u8 && x[2] == 2u8 && x[3] == 214u8 && x[4] == 75u8 && x[5] == 234u8 && x[6] == 21u8 && x[7] == 34u8 && x[8] == 182u8 && x[9] == 3u8 && x[10] == 186u8 && x[11] == 207u8 && x[12] == 183u8 && x[13] == 123u8 && x[14] == 124u8 && x[15] == 124u8 && product[0] == 14u8 && product[1] == 180u8 && product[2] == 252u8 && product[3] == 245u8 && product[4] == 92u8 && product[5] == 197u8 && product[6] == 135u8 && product[7] == 1u8 && product[8] == 49u8 && product[9] == 205u8 && product[10] == 157u8 && product[11] == 48u8 && product[12] == 245u8 && product[13] == 35u8 && product[14] == 148u8 && product[15] == 55u8",
+    );
     assert_silent_return_under_each_selection(source);
 }
 
 #[test]
 fn u8x16_wrapping_addition_matches_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u8x16.omg as u8x16;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &["simd", "u8x16"],
+        "",
+        "",
+        r#"
     let left: [u8; 16] = [255u8, 200u8, 0u8, 127u8, 128u8, 10u8, 250u8, 1u8, 99u8, 254u8, 42u8, 16u8, 240u8, 3u8, 120u8, 200u8];
     let right: [u8; 16] = [1u8, 100u8, 0u8, 1u8, 128u8, 245u8, 10u8, 255u8, 157u8, 3u8, 214u8, 240u8, 20u8, 252u8, 136u8, 56u8];
     let a: |simd|::Lanes<u8, 16> = |u8x16|::load(@left);
@@ -348,17 +580,9 @@ public machine main() crashes? Trap {
     let sum: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@a, @b);
     mutable out: [u8; 16];
     |u8x16|::store(@mutable out, @sum);
-    transition out[0] == 0u8 && out[1] == 44u8 && out[2] == 0u8 && out[3] == 128u8 &&
-               out[4] == 0u8 && out[5] == 255u8 && out[6] == 4u8 && out[7] == 0u8 &&
-               out[8] == 0u8 && out[9] == 1u8 && out[10] == 0u8 && out[11] == 0u8 &&
-               out[12] == 4u8 && out[13] == 255u8 && out[14] == 0u8 && out[15] == 0u8 {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "out[0] == 0u8 && out[1] == 44u8 && out[2] == 0u8 && out[3] == 128u8 && out[4] == 0u8 && out[5] == 255u8 && out[6] == 4u8 && out[7] == 0u8 && out[8] == 0u8 && out[9] == 1u8 && out[10] == 0u8 && out[11] == 0u8 && out[12] == 4u8 && out[13] == 255u8 && out[14] == 0u8 && out[15] == 0u8",
+    );
     assert_silent_return_under_each_selection(source);
 }
 
@@ -398,10 +622,9 @@ public machine main() crashes? Trap {
 /// code, and the cast reference still reads elements directly.
 #[test]
 fn u8x16_loads_windows_of_a_view() {
-    let source = r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u8x16.omg as u8x16;
-
+    let source = &simd_check_program(
+        &["simd", "u8x16"],
+        r#"
 machine sum(row: @[u8]) -> u64 requires row.length >= 33 {
     let a: @[u8; 16] = @row[1..17] as @[u8; 16];
     let b: @[u8; 16] = @row[17..33] as @[u8; 16];
@@ -410,14 +633,14 @@ machine sum(row: @[u8]) -> u64 requires row.length >= 33 {
     let s: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@va, @vb);
     (s.values[0] as u64) + (s.values[15] as u64) + (a[2] as u64)
 }
-public machine main() crashes? Trap {
+"#,
+        "",
+        r#"
     let data: [u8; 40] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8, 28u8, 29u8, 30u8, 31u8, 32u8, 33u8, 34u8, 35u8, 36u8, 37u8, 38u8, 39u8];
     let w: u64 = sum(@data as @[u8]);
-    transition w == 69u64 { true -> done(), false -> wrong() }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "w == 69u64",
+    );
     assert_silent_return_under_each_selection(source);
 }
 
@@ -425,10 +648,9 @@ public machine main() crashes? Trap {
 /// a mutable view, the shape of PNG's Up filter, on Psi and in native code.
 #[test]
 fn u8x16_stores_into_a_window_of_a_mutable_view() {
-    let source = r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u8x16.omg as u8x16;
-
+    let source = &simd_check_program(
+        &["simd", "u8x16"],
+        r#"
 machine up(out: @mutable [u8], raw: @[u8], prior: @[u8]) requires out.length >= 20 && raw.length >= 20 && prior.length >= 20 {
     let x: @[u8; 16] = @raw[2..18] as @[u8; 16];
     let y: @[u8; 16] = @prior[2..18] as @[u8; 16];
@@ -438,30 +660,26 @@ machine up(out: @mutable [u8], raw: @[u8], prior: @[u8]) requires out.length >= 
     let lane: @mutable [u8; 16] = @mutable out[4..20] as @mutable [u8; 16];
     |u8x16|::store(lane, @s);
 }
-
-public machine main() crashes? Trap {
+"#,
+        "",
+        r#"
     let raw: [u8; 20] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8];
     let prior: [u8; 20] = [250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8];
     mutable out: [u8; 20] = [7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8];
     up(@mutable out[..], @raw[..], @prior[..]);
-    transition out[3] == 7u8 && out[4] == 252u8 && out[9] == 1u8 && out[19] == 11u8 {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "out[3] == 7u8 && out[4] == 252u8 && out[9] == 1u8 && out[19] == 11u8",
+    );
     observations::assert_silent_return(|| project_source(source), &["build.omg"]);
 }
 
 #[test]
 fn i16x8_abs_min_cmpgt_and_bitops_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/i16x8.omg as i16x8;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &["simd", "i16x8"],
+        "",
+        "",
+        r#"
     let a_arr: [i16; 8] = [-32768i16, -5i16, 0i16, 7i16, -1i16, 32767i16, -256i16, 255i16];
     let b_arr: [i16; 8] = [10i16, -10i16, 0i16, 12i16, 5i16, -1i16, -300i16, 255i16];
     let mask_arr: [i16; 8] = [-1i16, 0i16, 255i16, 15i16, -256i16, 255i16, -1i16, 0i16];
@@ -500,15 +718,9 @@ public machine main() crashes? Trap {
                        out_and[4] == 4608i16 && out_and[5] == 255i16 && out_and[6] == -123i16 && out_and[7] == 0i16;
     let ok_andn: bool8 = out_andn[0] == 0i16 && out_andn[1] == 42i16 && out_andn[2] == 4608i16 && out_andn[3] == 4656i16 &&
                         out_andn[4] == 52i16 && out_andn[5] == 0i16 && out_andn[6] == 0i16 && out_andn[7] == -123i16;
-
-    transition ok_abs && ok_min && ok_cmp && ok_and && ok_andn {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "ok_abs && ok_min && ok_cmp && ok_and && ok_andn",
+    );
     assert_silent_return_under_each_selection(source);
 }
 
@@ -763,12 +975,11 @@ fn packed_instruction_catalog_target_applies_to_checks_and_native_builds() {
     let build = scratch.path().join("build.omg");
     let source = fs::read_to_string(&build).unwrap();
     for target in ["linux_x86_64", "linux_arm64"] {
-        let build_source = source
-            .lines()
-            .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-            .collect::<Vec<_>>()
-            .join("\n");
-        fs::write(&build, build_source).unwrap();
+        fs::write(
+            &build,
+            build_manifest::filter_manifest_to_target(&source, target),
+        )
+        .unwrap();
         let (output, report) =
             observations::run(&scratch, &["--check", "--target", target], &["build.omg"]);
         assert!(output.status.success(), "{target} --check: {report}");
@@ -797,11 +1008,11 @@ public machine main() {}
 
 #[test]
 fn f32x4_arithmetic_and_fma_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/f32x4.omg as f32x4;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &["simd", "f32x4"],
+        "",
+        "",
+        r#"
     let va_arr: [f32; 4] = [1.5f32, -2.25f32, 3.0f32, 16777217.0f32];
     let vb_arr: [f32; 4] = [2.0f32, 4.0f32, -0.5f32, 1.0f32];
     let vc_arr: [f32; 4] = [0.25f32, 10.0f32, 1.5f32, -16777216.0f32];
@@ -850,14 +1061,9 @@ public machine main() crashes? Trap {
         out_exact[1] == -0.000000059604644775390625f32 &&
         out_exact[2] == -0.000000059604644775390625f32 &&
         out_exact[3] == -0.000000059604644775390625f32;
-    transition ok_basic && ok_fma_exact {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "ok_basic && ok_fma_exact",
+    );
     assert_silent_return_under_each_selection(source);
 }
 
@@ -879,34 +1085,16 @@ public machine main() crashes? Trap {
     |f32x4|::store(@mutable out, @r);
 }
 "#;
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+    assert_cross_target_builds_under_selections(source, build_manifest::LINUX_PAIR_TARGETS, &[]);
 }
 
 #[test]
 fn u8x16_eq_gt_signed_bit_and_movemask_match_psi_and_native() {
-    let source = r#"
-use {hardware}/x86_64/sse2.omg as x86_sse2;
-use {hardware}/x86_64/x86_64.omg as x86;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &["x86_64/sse2.omg as x86_sse2", "x86_64/x86_64.omg as x86"],
+        "",
+        "",
+        r#"
     // 1. mm_cmpeq_epi8 + mm_movemask_epi8: match ASCII space (0x20) across a 16-byte chunk.
     // Spaces at lanes 0, 5, 11, 15 -> mask = (1<<0)|(1<<5)|(1<<11)|(1<<15) = 0x8821 = 34849u32.
     let chunk: [u8; 16] = [
@@ -991,42 +1179,13 @@ public machine main() crashes? Trap {
     let mo: u32 = |x86_sse2|::mm_movemask_epi8(@vo);
     let m0: u32 = |x86_sse2|::mm_movemask_epi8(@v0);
     let m15: u32 = |x86_sse2|::mm_movemask_epi8(@v15);
-
-    transition eq_out[0] == 255u8 && eq_out[1] == 0u8 && eq_out[5] == 255u8 && eq_out[15] == 255u8 &&
-               space_mask == 34849u32 &&
-               gt_out[0] == 255u8 && gt_out[1] == 0u8 && gt_out[2] == 255u8 && gt_out[3] == 255u8 &&
-               gt_mask == 21837u32 &&
-               lower_mask == 478u32 &&
-               mz == 0u32 && mo == 65535u32 && m0 == 1u32 && m15 == 32768u32 {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "eq_out[0] == 255u8 && eq_out[1] == 0u8 && eq_out[5] == 255u8 && eq_out[15] == 255u8 && space_mask == 34849u32 && gt_out[0] == 255u8 && gt_out[1] == 0u8 && gt_out[2] == 255u8 && gt_out[3] == 255u8 && gt_mask == 21837u32 && lower_mask == 478u32 && mz == 0u32 && mo == 65535u32 && m0 == 1u32 && m15 == 32768u32",
+    );
     assert_silent_return_under_each_selection(source);
 
     // Also verify cross-compilation to linux_x86_64 and linux_arm64 under both selections.
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+    assert_cross_target_builds_under_selections(source, build_manifest::LINUX_PAIR_TARGETS, &[]);
 }
 
 #[test]
@@ -1166,25 +1325,7 @@ public machine main() crashes? Trap {{
     assert_silent_return_under_each_selection(&source);
 
     // Also verify cross-compilation to linux_x86_64 and linux_arm64 under both selections.
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(&source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+    assert_cross_target_builds_under_selections(&source, build_manifest::LINUX_PAIR_TARGETS, &[]);
 }
 
 #[test]
@@ -1226,94 +1367,31 @@ public machine main() crashes? Trap {{
 fn signed_dword_products_wrap_independently() {
     let left = [i32::MIN, i32::MAX, -65537, 12345];
     let right = [-1, 2, 65537, -7];
-    let literals = |lanes: [i32; 4]| {
-        lanes
-            .map(|lane_value| format!("{lane_value}i32"))
-            .join(", ")
-    };
-    let checks = left
-        .iter()
-        .zip(right)
-        .enumerate()
-        .map(|(lane_index, (left_value, right_value))| {
-            format!(
-                "product.values[{lane_index}] == {}i32",
-                left_value.wrapping_mul(right_value)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" && ");
-    let source = format!(
-        r#"
-use {{hardware}}/simd/i32x4.omg as words;
-use {{hardware}}/simd/simd.omg as simd;
-public machine main() crashes? Trap {{
-    let a: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
-    let b: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
-    let product: |simd|::Lanes<i32, 4> = |words|::wrapping_mul(@a, @b);
-    transition {checks} {{ true -> done(), false -> wrong() }}
-    machine done() {{}}
-    machine wrong() crashes Trap {{ crash Trap; }}
-}}
-"#,
-        literals(left),
-        literals(right)
-    );
-    assert_silent_return_under_each_selection(&source);
+    let expected =
+        std::array::from_fn(|lane_index| left[lane_index].wrapping_mul(right[lane_index]));
+    assert_i32x4_binary_op("wrapping_mul", left, right, expected);
 }
 
 #[test]
 fn signed_dword_subtractions_wrap_independently() {
     let left = [7i32, -11, i32::MAX, i32::MIN + 1];
     let right = [9, -20, -1, 2];
-    let literals = |lanes: [i32; 4]| {
-        lanes
-            .map(|lane_value| format!("{lane_value}i32"))
-            .join(", ")
-    };
-    let checks = left
-        .iter()
-        .zip(right)
-        .enumerate()
-        .map(|(lane_index, (left_value, right_value))| {
-            format!(
-                "difference.values[{lane_index}] == {}i32",
-                left_value.wrapping_sub(right_value)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" && ");
-    let source = format!(
-        r#"
-use {{hardware}}/simd/i32x4.omg as words;
-use {{hardware}}/simd/simd.omg as simd;
-public machine main() crashes? Trap {{
-    let a: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
-    let b: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
-    let difference: |simd|::Lanes<i32, 4> = |words|::wrapping_sub(@a, @b);
-    transition {checks} {{ true -> done(), false -> wrong() }}
-    machine done() {{}}
-    machine wrong() crashes Trap {{ crash Trap; }}
-}}
-"#,
-        literals(left),
-        literals(right)
-    );
-    assert_silent_return_under_each_selection(&source);
+    let expected =
+        std::array::from_fn(|lane_index| left[lane_index].wrapping_sub(right[lane_index]));
+    assert_i32x4_binary_op("wrapping_sub", left, right, expected);
 }
 
 #[test]
 fn unsigned_dot_product_groups_four_full_range_byte_products() {
-    assert_silent_return_under_each_selection(
+    assert_silent_return_under_each_selection(&simd_check_program(
+        &[
+            "aarch64/aarch64.omg as neon",
+            "aarch64/dotprod.omg as neon_dotprod",
+            "omega:language/core/hardware/aarch64.omg as cpu",
+            "simd/simd.omg",
+            "simd/u32x4.omg",
+        ],
         r#"
-use {hardware}/aarch64/aarch64.omg as neon;
-use {hardware}/aarch64/dotprod.omg as neon_dotprod;
-
-
-use {omega}/language/core/hardware/aarch64.omg as cpu;
-use {hardware}/simd/simd.omg;
-use {hardware}/simd/u32x4.omg;
-
 machine dot_product(acc: @|neon|::Uint32x4, left: @|neon|::Uint8x16, right: @|neon|::Uint8x16) -> |neon|::Uint32x4 {
     let outcome: |neon|::Uint32x4 = match |cpu|::cpu_supports(|cpu|::Feature::DotProd) {
         true -> |neon_dotprod|::vdotq_u32(acc, left, right),
@@ -1326,8 +1404,9 @@ machine dot_product(acc: @|neon|::Uint32x4, left: @|neon|::Uint8x16, right: @|ne
         |neon|::Uint32x4 { lanes: result.values }
     }
 }
-
-public machine main() crashes? Trap {
+"#,
+        "",
+        r#"
     let a: [u8; 16] = [255u8, 255u8, 255u8, 255u8, 255u8, 0u8, 128u8, 1u8, 1u8, 2u8, 3u8, 4u8, 7u8, 11u8, 13u8, 17u8];
     let b: [u8; 16] = [255u8, 255u8, 255u8, 255u8, 128u8, 255u8, 127u8, 254u8, 64u8, 63u8, 62u8, 61u8, 1u8, 1u8, 1u8, 1u8];
     let z: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
@@ -1337,25 +1416,18 @@ public machine main() crashes? Trap {
     let dots: |neon|::Uint32x4 = dot_product(@zero, @left, @right);
     mutable lanes: [u32; 4];
     |neon|::vst1q_u32_array(@mutable lanes, @dots);
-    transition lanes[0u64] == 260100u32 && lanes[1u64] == 49150u32 && lanes[2u64] == 620u32 && lanes[3u64] == 48u32 {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
 "#,
-    );
+        "lanes[0u64] == 260100u32 && lanes[1u64] == 49150u32 && lanes[2u64] == 620u32 && lanes[3u64] == 48u32",
+    ));
 }
 
 #[test]
 fn byte_table_lookup_clears_every_out_of_range_class() {
-    assert_silent_return_under_each_selection(
+    assert_silent_return_under_each_selection(&simd_check_program(
+        &["simd", "u8x16"],
+        "",
+        "",
         r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u8x16.omg as u8x16;
-
-public machine main() crashes? Trap {
     let table: [u8; 16] = [3u8, 20u8, 37u8, 54u8, 71u8, 88u8, 105u8, 122u8, 139u8, 156u8, 173u8, 190u8, 207u8, 224u8, 241u8, 2u8];
     let indices: [u8; 16] = [0u8, 15u8, 16u8, 17u8, 31u8, 32u8, 63u8, 64u8, 127u8, 128u8, 129u8, 239u8, 240u8, 255u8, 9u8, 1u8];
     let values: |simd|::Lanes<u8, 16> = |u8x16|::load(@table);
@@ -1363,18 +1435,9 @@ public machine main() crashes? Trap {
     let result: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@values, @selectors);
     mutable out: [u8; 16];
     |u8x16|::store(@mutable out, @result);
-    transition out[0] == 3u8 && out[1] == 2u8 && out[2] == 0u8 && out[3] == 0u8 &&
-               out[4] == 0u8 && out[5] == 0u8 && out[6] == 0u8 && out[7] == 0u8 &&
-               out[8] == 0u8 && out[9] == 0u8 && out[10] == 0u8 && out[11] == 0u8 &&
-               out[12] == 0u8 && out[13] == 0u8 && out[14] == 156u8 && out[15] == 20u8 {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
 "#,
-    );
+        "out[0] == 3u8 && out[1] == 2u8 && out[2] == 0u8 && out[3] == 0u8 && out[4] == 0u8 && out[5] == 0u8 && out[6] == 0u8 && out[7] == 0u8 && out[8] == 0u8 && out[9] == 0u8 && out[10] == 0u8 && out[11] == 0u8 && out[12] == 0u8 && out[13] == 0u8 && out[14] == 156u8 && out[15] == 20u8",
+    ));
 }
 
 #[test]
@@ -1571,37 +1634,16 @@ public machine main() crashes? Trap {{
         eq2 = format_word_checks("out2", third_column),
         eq3 = format_word_checks("out3", fourth_column),
     );
-    assert_silent_return_under_each_selection(&source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(&source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+    assert_silent_and_linux_builds(&source);
 }
 
 #[test]
 fn byte_or_matches_scalar_lanes() {
-    assert_silent_return_under_each_selection(
+    assert_silent_return_under_each_selection(&simd_check_program(
+        &["simd", "u8x16"],
+        "",
+        "",
         r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u8x16.omg as u8x16;
-
-public machine main() crashes? Trap {
     let left: [u8; 16] = [3u8, 20u8, 37u8, 54u8, 71u8, 88u8, 105u8, 122u8, 139u8, 156u8, 173u8, 190u8, 207u8, 224u8, 241u8, 2u8];
     let right: [u8; 16] = [0u8, 15u8, 16u8, 17u8, 31u8, 32u8, 63u8, 64u8, 127u8, 128u8, 129u8, 239u8, 240u8, 255u8, 9u8, 1u8];
     let values: |simd|::Lanes<u8, 16> = |u8x16|::load(@left);
@@ -1609,18 +1651,9 @@ public machine main() crashes? Trap {
     let result: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@values, @mask);
     mutable out: [u8; 16];
     |u8x16|::store(@mutable out, @result);
-    transition out[0] == 3u8 && out[1] == 31u8 && out[2] == 53u8 && out[3] == 55u8 &&
-               out[4] == 95u8 && out[5] == 120u8 && out[6] == 127u8 && out[7] == 122u8 &&
-               out[8] == 255u8 && out[9] == 156u8 && out[10] == 173u8 && out[11] == 255u8 &&
-               out[12] == 255u8 && out[13] == 255u8 && out[14] == 249u8 && out[15] == 3u8 {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
 "#,
-    );
+        "out[0] == 3u8 && out[1] == 31u8 && out[2] == 53u8 && out[3] == 55u8 && out[4] == 95u8 && out[5] == 120u8 && out[6] == 127u8 && out[7] == 122u8 && out[8] == 255u8 && out[9] == 156u8 && out[10] == 173u8 && out[11] == 255u8 && out[12] == 255u8 && out[13] == 255u8 && out[14] == 249u8 && out[15] == 3u8",
+    ));
 }
 
 #[test]
@@ -1631,32 +1664,7 @@ fn signed_word_absolute_difference_keeps_all_sixteen_bits() {
     let expected: [i16; 8] = std::array::from_fn(|lane_index| {
         i32::from(left[lane_index]).abs_diff(i32::from(right[lane_index])) as u16 as i16
     });
-    let source = format!(
-        r#"
-use {{hardware}}/simd/i16x8.omg as words;
-use {{hardware}}/simd/simd.omg as simd;
-
-public machine main() crashes? Trap {{
-    let a: [i16; 8] = {left};
-    let b: [i16; 8] = {right};
-    let l: |simd|::Lanes<i16, 8> = |words|::load(@a);
-    let r: |simd|::Lanes<i16, 8> = |words|::load(@b);
-    let distance: |simd|::Lanes<i16, 8> = |words|::abs_diff(@l, @r);
-    mutable lanes: [i16; 8];
-    |words|::store(@mutable lanes, @distance);
-{checks}    transition ok {{
-        true -> done(),
-        false -> wrong()
-    }}
-    machine done() {{}}
-    machine wrong() crashes Trap {{ crash Trap; }}
-}}
-"#,
-        left = i16_array(&left),
-        right = i16_array(&right),
-        checks = i16_checks("ok", "lanes", &expected),
-    );
-    assert_silent_return_under_each_selection(&source);
+    assert_i16x8_binary_op("abs_diff", left, right, expected);
 }
 
 #[test]
@@ -1665,32 +1673,7 @@ fn signed_word_products_keep_the_low_half() {
     let right: [i16; 8] = [-1, i16::MAX, 2, 3, 3, -1, i16::MIN, -257];
     let expected: [i16; 8] =
         std::array::from_fn(|lane_index| left[lane_index].wrapping_mul(right[lane_index]));
-    let source = format!(
-        r#"
-use {{hardware}}/simd/i16x8.omg as words;
-use {{hardware}}/simd/simd.omg as simd;
-
-public machine main() crashes? Trap {{
-    let a: [i16; 8] = {left};
-    let b: [i16; 8] = {right};
-    let l: |simd|::Lanes<i16, 8> = |words|::load(@a);
-    let r: |simd|::Lanes<i16, 8> = |words|::load(@b);
-    let product: |simd|::Lanes<i16, 8> = |words|::wrapping_mul(@l, @r);
-    mutable lanes: [i16; 8];
-    |words|::store(@mutable lanes, @product);
-{checks}    transition ok {{
-        true -> done(),
-        false -> wrong()
-    }}
-    machine done() {{}}
-    machine wrong() crashes Trap {{ crash Trap; }}
-}}
-"#,
-        left = i16_array(&left),
-        right = i16_array(&right),
-        checks = i16_checks("ok", "lanes", &expected),
-    );
-    assert_silent_return_under_each_selection(&source);
+    assert_i16x8_binary_op("wrapping_mul", left, right, expected);
 }
 
 #[test]
@@ -1709,83 +1692,27 @@ fn packed_f32x8_arithmetic_fma_splat_and_hsum_agree_across_engines_and_targets()
     let expected_fused_results: [f32; 8] = std::array::from_fn(|lane_index| {
         left_lanes[lane_index].mul_add(right_lanes[lane_index], addends[lane_index])
     });
-    let expected_horizontal_sum: f32 = {
-        let half_sums = [
-            left_lanes[0] + left_lanes[4],
-            left_lanes[1] + left_lanes[5],
-            left_lanes[2] + left_lanes[6],
-            left_lanes[3] + left_lanes[7],
-        ];
-        (half_sums[0] + half_sums[1]) + (half_sums[2] + half_sums[3])
-    };
+    let expected_horizontal_sum = f32x8_horizontal_sum(left_lanes);
 
     // Multi-iteration fma_f32x8 dot-product loop: 4 iterations accumulating into acc.
-    let expected_loop_sum: f32 = {
+    let expected_loop_sum = {
         let mut accumulators = [0.0f32; 8];
         let mut current_left_lanes = left_lanes;
-        let step = [0.5f32; 8];
         for _ in 0..4 {
             for lane_index in 0..8 {
                 accumulators[lane_index] = current_left_lanes[lane_index]
                     .mul_add(right_lanes[lane_index], accumulators[lane_index]);
-                current_left_lanes[lane_index] += step[lane_index];
+                current_left_lanes[lane_index] += 0.5f32;
             }
         }
-        let half_sums = [
-            accumulators[0] + accumulators[4],
-            accumulators[1] + accumulators[5],
-            accumulators[2] + accumulators[6],
-            accumulators[3] + accumulators[7],
-        ];
-        (half_sums[0] + half_sums[1]) + (half_sums[2] + half_sums[3])
+        f32x8_horizontal_sum(accumulators)
     };
 
-    let format_float_array = |lanes: &[f32]| -> String {
-        let body = lanes
-            .iter()
-            .map(|lane_value| format!("{lane_value:?}f32"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!("[{body}]")
-    };
-
-    let source = format!(
-        r#"
-asm machine compute_splat_f32x8(dst: @write [f32; 8], v0: @[f32; 1]) crashes? Trap {{
-    splat_f32x8 $dst, v0;
-    ret;
-}}
-
-asm machine compute_add_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) crashes? Trap {{
-    add_f32x8 $dst, v0, v1;
-    ret;
-}}
-
-asm machine compute_sub_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) crashes? Trap {{
-    sub_f32x8 $dst, v0, v1;
-    ret;
-}}
-
-asm machine compute_mul_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) crashes? Trap {{
-    mul_f32x8 $dst, v0, v1;
-    ret;
-}}
-
-asm machine compute_fma_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8], v2: @[f32; 8]) crashes? Trap {{
-    fma_f32x8 $dst, v0, v1, v2;
-    ret;
-}}
-
-asm machine compute_hsum_f32x8(dst: @write [f32; 1], v0: @[f32; 8]) crashes? Trap {{
-    hsum_f32x8 $dst, v0;
-    ret;
-}}
-
-public machine main() crashes? Trap terminates? {{
-    let a: [f32; 8] = {a_lit};
+    let main_body = format!(
+        r#"    let a: [f32; 8] = {a_lit};
     let b: [f32; 8] = {b_lit};
     let c: [f32; 8] = {c_lit};
-    let s_in: [f32; 1] = [{splat_val:?}f32];
+    let s_in: [f32; 1] = [{broadcast_value:?}f32];
     let zero_in: [f32; 1] = [0.0f32];
     let half_in: [f32; 1] = [0.5f32];
 
@@ -1810,135 +1737,57 @@ public machine main() crashes? Trap terminates? {{
     compute_splat_f32x8(@write step, @half_in);
 
     let acc: [f32; 8] = dot_loop(acc0, cur_a0, b, step);
-
     mutable loop_hsum: [f32; 1];
     compute_hsum_f32x8(@write loop_hsum, @acc);
 
-    let ok_splat: bool8 =
-        v_splat[0] == {splat_val:?}f32 && v_splat[1] == {splat_val:?}f32 &&
-        v_splat[2] == {splat_val:?}f32 && v_splat[3] == {splat_val:?}f32 &&
-        v_splat[4] == {splat_val:?}f32 && v_splat[5] == {splat_val:?}f32 &&
-        v_splat[6] == {splat_val:?}f32 && v_splat[7] == {splat_val:?}f32;
-    let ok_add: bool8 =
-        v_add[0] == {add0:?}f32 && v_add[1] == {add1:?}f32 &&
-        v_add[2] == {add2:?}f32 && v_add[3] == {add3:?}f32 &&
-        v_add[4] == {add4:?}f32 && v_add[5] == {add5:?}f32 &&
-        v_add[6] == {add6:?}f32 && v_add[7] == {add7:?}f32;
-    let ok_sub: bool8 =
-        v_sub[0] == {sub0:?}f32 && v_sub[1] == {sub1:?}f32 &&
-        v_sub[2] == {sub2:?}f32 && v_sub[3] == {sub3:?}f32 &&
-        v_sub[4] == {sub4:?}f32 && v_sub[5] == {sub5:?}f32 &&
-        v_sub[6] == {sub6:?}f32 && v_sub[7] == {sub7:?}f32;
-    let ok_mul: bool8 =
-        v_mul[0] == {mul0:?}f32 && v_mul[1] == {mul1:?}f32 &&
-        v_mul[2] == {mul2:?}f32 && v_mul[3] == {mul3:?}f32 &&
-        v_mul[4] == {mul4:?}f32 && v_mul[5] == {mul5:?}f32 &&
-        v_mul[6] == {mul6:?}f32 && v_mul[7] == {mul7:?}f32;
-    let ok_fma: bool8 =
-        v_fma[0] == {fma0:?}f32 && v_fma[1] == {fma1:?}f32 &&
-        v_fma[2] == {fma2:?}f32 && v_fma[3] == {fma3:?}f32 &&
-        v_fma[4] == {fma4:?}f32 && v_fma[5] == {fma5:?}f32 &&
-        v_fma[6] == {fma6:?}f32 && v_fma[7] == {fma7:?}f32;
-    let ok_hsum: bool8 = v_hsum[0] == {exp_hsum:?}f32;
-    let ok_loop: bool8 = loop_hsum[0] == {exp_loop_hsum:?}f32;
-
-    transition ok_splat && ok_add && ok_sub && ok_mul && ok_fma && ok_hsum && ok_loop {{
-        true -> done(),
-        false -> wrong()
-    }}
-    machine done() {{}}
-    machine wrong() crashes Trap {{ crash Trap; }}
-}}
-
-machine dot_loop(acc0: [f32; 8], cur_a0: [f32; 8], b: [f32; 8], step: [f32; 8]) -> [f32; 8] crashes? Trap terminates? {{
-    transition {{ _ -> iter(0u64, acc0, cur_a0, b, step) }}
+{check_splat}{check_add}{check_sub}{check_mul}{check_fma}    let ok_hsum: bool8 = v_hsum[0] == {expected_horizontal_sum:?}f32;
+    let ok_loop: bool8 = loop_hsum[0] == {expected_loop_sum:?}f32;"#,
+        a_lit = format_f32_array(&left_lanes),
+        b_lit = format_f32_array(&right_lanes),
+        c_lit = format_f32_array(&addends),
+        check_splat = f32_lane_checks("ok_splat", "v_splat", &[broadcast_value; 8]),
+        check_add = f32_lane_checks("ok_add", "v_add", &expected_sums),
+        check_sub = f32_lane_checks("ok_sub", "v_sub", &expected_differences),
+        check_mul = f32_lane_checks("ok_mul", "v_mul", &expected_products),
+        check_fma = f32_lane_checks("ok_fma", "v_fma", &expected_fused_results),
+    );
+    let source = format!(
+        "{}\n{}",
+        build_manifest::trap_check_program(
+            F32X8_ASM_PRELUDE,
+            "terminates?",
+            &main_body,
+            "ok_splat && ok_add && ok_sub && ok_mul && ok_fma && ok_hsum && ok_loop",
+        ),
+        r#"machine dot_loop(acc0: [f32; 8], cur_a0: [f32; 8], b: [f32; 8], step: [f32; 8]) -> [f32; 8] crashes? Trap terminates? {
+    transition { _ -> iter(0u64, acc0, cur_a0, b, step) }
     machine iter(k: u64, acc_cur: [f32; 8], a_cur: [f32; 8], b_in: [f32; 8], step_in: [f32; 8]) -> [f32; 8]
     requires k <= 4u64
     crashes? Trap
     terminates?
-    {{
-        transition k < 4u64 {{
+    {
+        transition k < 4u64 {
             true -> body(k, acc_cur, a_cur, b_in, step_in),
             false -> finish(acc_cur)
-        }}
+        }
         machine body(k: u64, acc_cur: [f32; 8], a_cur: [f32; 8], b_in: [f32; 8], step_in: [f32; 8]) -> [f32; 8]
         requires k < 4u64
         crashes? Trap
         terminates?
-        {{
+        {
             mutable next_acc: [f32; 8];
             mutable next_a: [f32; 8];
             compute_fma_f32x8(@write next_acc, @acc_cur, @a_cur, @b_in);
             compute_add_f32x8(@write next_a, @a_cur, @step_in);
-            transition {{ _ -> iter(k + 1u64, next_acc, next_a, b_in, step_in) }}
-        }}
-        machine finish(acc_cur: [f32; 8]) -> [f32; 8] {{
+            transition { _ -> iter(k + 1u64, next_acc, next_a, b_in, step_in) }
+        }
+        machine finish(acc_cur: [f32; 8]) -> [f32; 8] {
             acc_cur
-        }}
-    }}
-}}
-"#,
-        a_lit = format_float_array(&left_lanes),
-        b_lit = format_float_array(&right_lanes),
-        c_lit = format_float_array(&addends),
-        splat_val = broadcast_value,
-        add0 = expected_sums[0],
-        add1 = expected_sums[1],
-        add2 = expected_sums[2],
-        add3 = expected_sums[3],
-        add4 = expected_sums[4],
-        add5 = expected_sums[5],
-        add6 = expected_sums[6],
-        add7 = expected_sums[7],
-        sub0 = expected_differences[0],
-        sub1 = expected_differences[1],
-        sub2 = expected_differences[2],
-        sub3 = expected_differences[3],
-        sub4 = expected_differences[4],
-        sub5 = expected_differences[5],
-        sub6 = expected_differences[6],
-        sub7 = expected_differences[7],
-        mul0 = expected_products[0],
-        mul1 = expected_products[1],
-        mul2 = expected_products[2],
-        mul3 = expected_products[3],
-        mul4 = expected_products[4],
-        mul5 = expected_products[5],
-        mul6 = expected_products[6],
-        mul7 = expected_products[7],
-        fma0 = expected_fused_results[0],
-        fma1 = expected_fused_results[1],
-        fma2 = expected_fused_results[2],
-        fma3 = expected_fused_results[3],
-        fma4 = expected_fused_results[4],
-        fma5 = expected_fused_results[5],
-        fma6 = expected_fused_results[6],
-        fma7 = expected_fused_results[7],
-        exp_hsum = expected_horizontal_sum,
-        exp_loop_hsum = expected_loop_sum,
-    );
-
-    assert_silent_return_under_each_selection(&source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(&source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
         }
     }
+}"#,
+    );
+    assert_silent_and_linux_builds(&source);
 }
 
 #[test]
@@ -1949,93 +1798,31 @@ fn packed_f32x8_vec256_promotion_loop_and_chain_pass_every_validator() {
     let bias: f32 = 0.25;
 
     // Chain: splat(gain) -> mul(a, g) -> sub(m, splat(bias)) -> fma(s, b, g) -> hsum
-    let expected_chain_result: f32 = {
-        let mut result_lanes = [0.0f32; 8];
-        for lane_index in 0..8 {
-            let scaled_value = left_lanes[lane_index] * gain;
-            let adjusted_value = scaled_value - bias;
-            result_lanes[lane_index] = right_lanes[lane_index].mul_add(gain, adjusted_value);
-        }
-        let half_sums = [
-            result_lanes[0] + result_lanes[4],
-            result_lanes[1] + result_lanes[5],
-            result_lanes[2] + result_lanes[6],
-            result_lanes[3] + result_lanes[7],
-        ];
-        (half_sums[0] + half_sums[1]) + (half_sums[2] + half_sums[3])
-    };
+    let expected_chain_result = f32x8_horizontal_sum(std::array::from_fn(|lane_index| {
+        right_lanes[lane_index].mul_add(gain, left_lanes[lane_index] * gain - bias)
+    }));
 
     // 16-iteration dual-accumulator fma_f32x8 loop.
-    let expected_loop_result: f32 = {
+    let expected_loop_result = {
         let mut product_accumulators = [0.0f32; 8];
         let mut step_accumulators = [0.0f32; 8];
         let mut current_left_lanes = left_lanes;
-        let step = [0.125f32; 8];
         for _ in 0..16 {
             for lane_index in 0..8 {
                 product_accumulators[lane_index] = current_left_lanes[lane_index]
                     .mul_add(right_lanes[lane_index], product_accumulators[lane_index]);
-                step_accumulators[lane_index] = right_lanes[lane_index]
-                    .mul_add(step[lane_index], step_accumulators[lane_index]);
-                current_left_lanes[lane_index] += step[lane_index];
+                step_accumulators[lane_index] =
+                    right_lanes[lane_index].mul_add(0.125f32, step_accumulators[lane_index]);
+                current_left_lanes[lane_index] += 0.125f32;
             }
         }
-        let mut combined = [0.0f32; 8];
-        for lane_index in 0..8 {
-            combined[lane_index] = product_accumulators[lane_index] - step_accumulators[lane_index];
-        }
-        let half_sums = [
-            combined[0] + combined[4],
-            combined[1] + combined[5],
-            combined[2] + combined[6],
-            combined[3] + combined[7],
-        ];
-        (half_sums[0] + half_sums[1]) + (half_sums[2] + half_sums[3])
+        f32x8_horizontal_sum(std::array::from_fn(|lane_index| {
+            product_accumulators[lane_index] - step_accumulators[lane_index]
+        }))
     };
 
-    let format_float_array = |lanes: &[f32]| -> String {
-        let body = lanes
-            .iter()
-            .map(|lane_value| format!("{lane_value:?}f32"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!("[{body}]")
-    };
-
-    let source = format!(
-        r#"
-asm machine compute_splat_f32x8(dst: @write [f32; 8], v0: @[f32; 1]) crashes? Trap {{
-    splat_f32x8 $dst, v0;
-    ret;
-}}
-
-asm machine compute_mul_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) crashes? Trap {{
-    mul_f32x8 $dst, v0, v1;
-    ret;
-}}
-
-asm machine compute_sub_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) crashes? Trap {{
-    sub_f32x8 $dst, v0, v1;
-    ret;
-}}
-
-asm machine compute_fma_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8], v2: @[f32; 8]) crashes? Trap {{
-    fma_f32x8 $dst, v0, v1, v2;
-    ret;
-}}
-
-asm machine compute_hsum_f32x8(dst: @write [f32; 1], v0: @[f32; 8]) crashes? Trap {{
-    hsum_f32x8 $dst, v0;
-    ret;
-}}
-
-asm machine compute_add_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) crashes? Trap {{
-    add_f32x8 $dst, v0, v1;
-    ret;
-}}
-
-public machine main() crashes? Trap terminates? {{
-    let a: [f32; 8] = {a_lit};
+    let main_body = format!(
+        r#"    let a: [f32; 8] = {a_lit};
     let b: [f32; 8] = {b_lit};
     let gain_in: [f32; 1] = [{gain:?}f32];
     let bias_in: [f32; 1] = [{bias:?}f32];
@@ -2065,81 +1852,57 @@ public machine main() crashes? Trap terminates? {{
     mutable loop_hsum: [f32; 1];
     compute_hsum_f32x8(@write loop_hsum, @combined);
 
-    let ok_chain: bool8 = chain_hsum[0] == {exp_chain:?}f32;
-    let ok_loop: bool8 = loop_hsum[0] == {exp_loop:?}f32;
-    transition ok_chain && ok_loop {{
-        true -> done(),
-        false -> wrong()
-    }}
-    machine done() {{}}
-    machine wrong() crashes Trap {{ crash Trap; }}
-}}
-
-machine dual_fma_loop(
-    acc0_init: [f32; 8],
-    acc1_init: [f32; 8],
-    cur_init: [f32; 8],
-    b: [f32; 8],
-    step: [f32; 8]
-) -> [f32; 8] crashes? Trap terminates? {{
-    transition {{ _ -> iter(0u64, acc0_init, acc1_init, cur_init, b, step) }}
+    let ok_chain: bool8 = chain_hsum[0] == {expected_chain_result:?}f32;
+    let ok_loop: bool8 = loop_hsum[0] == {expected_loop_result:?}f32;"#,
+        a_lit = format_f32_array(&left_lanes),
+        b_lit = format_f32_array(&right_lanes),
+    );
+    let source = format!(
+        "{}\n{}",
+        build_manifest::trap_check_program(
+            F32X8_ASM_PRELUDE,
+            "terminates?",
+            &main_body,
+            "ok_chain && ok_loop",
+        ),
+        r#"machine dual_fma_loop(
+    acc0_init: [f32; 8], acc1_init: [f32; 8], cur_init: [f32; 8], b: [f32; 8], step: [f32; 8]
+) -> [f32; 8] crashes? Trap terminates? {
+    transition { _ -> iter(0u64, acc0_init, acc1_init, cur_init, b, step) }
     machine iter(
-        k: u64,
-        acc0: [f32; 8],
-        acc1: [f32; 8],
-        cur: [f32; 8],
-        b_in: [f32; 8],
-        step_in: [f32; 8]
-    ) -> [f32; 8]
-    requires k <= 16u64
-    crashes? Trap
-    terminates?
-    {{
-        transition k < 16u64 {{
+        k: u64, acc0: [f32; 8], acc1: [f32; 8], cur: [f32; 8], b_in: [f32; 8], step_in: [f32; 8]
+    ) -> [f32; 8] requires k <= 16u64 crashes? Trap terminates? {
+        transition k < 16u64 {
             true -> body(k, acc0, acc1, cur, b_in, step_in),
             false -> finish(acc0, acc1)
-        }}
+        }
         machine body(
-            k: u64,
-            acc0: [f32; 8],
-            acc1: [f32; 8],
-            cur: [f32; 8],
-            b_in: [f32; 8],
-            step_in: [f32; 8]
-        ) -> [f32; 8]
-        requires k < 16u64
-        crashes? Trap
-        terminates?
-        {{
+            k: u64, acc0: [f32; 8], acc1: [f32; 8], cur: [f32; 8], b_in: [f32; 8], step_in: [f32; 8]
+        ) -> [f32; 8] requires k < 16u64 crashes? Trap terminates? {
             mutable next0: [f32; 8];
             mutable next1: [f32; 8];
             mutable next_cur: [f32; 8];
             compute_fma_f32x8(@write next0, @acc0, @cur, @b_in);
             compute_fma_f32x8(@write next1, @acc1, @b_in, @step_in);
             compute_add_f32x8(@write next_cur, @cur, @step_in);
-            transition {{ _ -> iter(k + 1u64, next0, next1, next_cur, b_in, step_in) }}
-        }}
-        machine finish(acc0: [f32; 8], acc1: [f32; 8]) -> [f32; 8] crashes? Trap {{
+            transition { _ -> iter(k + 1u64, next0, next1, next_cur, b_in, step_in) }
+        }
+        machine finish(acc0: [f32; 8], acc1: [f32; 8]) -> [f32; 8] crashes? Trap {
             mutable out: [f32; 8];
             compute_sub_f32x8(@write out, @acc0, @acc1);
             out
-        }}
-    }}
-}}
-"#,
-        a_lit = format_float_array(&left_lanes),
-        b_lit = format_float_array(&right_lanes),
-        gain = gain,
-        bias = bias,
-        exp_chain = expected_chain_result,
-        exp_loop = expected_loop_result,
+        }
+    }
+}"#,
     );
 
     assert_silent_return_under_each_selection(&source);
-
-    let scratch = selected_project_source(&source, &["SelectedPackedVectorPromotion"]);
-    let (output, report) =
-        observations::run(&scratch, &["build", "--every-validator"], &["build.omg"]);
+    let scratch_directory = selected_project_source(&source, &["SelectedPackedVectorPromotion"]);
+    let (output, report) = observations::run(
+        &scratch_directory,
+        &["build", "--every-validator"],
+        &["build.omg"],
+    );
     assert!(
         output.status.success(),
         "--every-validator build failed: {report}"
@@ -2148,12 +1911,11 @@ machine dual_fma_loop(
 
 #[test]
 fn mask_u8x16_operations_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u8x16.omg as u8x16;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &["mask", "simd", "u8x16"],
+        "",
+        "",
+        r#"
     let all_t: |mask|::Mask<u8, 16> = |mask|::splat_u8x16(true);
     let all_f: |mask|::Mask<u8, 16> = |mask|::splat_u8x16(false);
     let flags: [bool8; 16] = [
@@ -2199,26 +1961,19 @@ public machine main() crashes? Trap {
         && sel.values[5] == 170u8
         && sel.values[14] == 85u8
         && sel.values[15] == 170u8;
-
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "ok",
+    );
     assert_silent_return_under_each_selection(source);
 }
 
 #[test]
 fn u8x16_portable_ops_comparisons_shifts_and_reductions_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u8x16.omg as u8x16;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &["mask", "simd", "u8x16"],
+        "",
+        "",
+        r#"
     let buf: [u8; 20] = [
         9u8, 9u8,
         0u8, 127u8, 128u8, 255u8, 10u8, 20u8, 30u8, 40u8,
@@ -2301,36 +2056,10 @@ public machine main() crashes? Trap {
         && r_and == 0u8
         && r_or == 31u8
         && r_xor == 0u8;
-
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
@@ -2347,12 +2076,7 @@ public machine main() {
     let _bad: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(@buf[..], 1u64);
 }
 "#;
-    let scratch = project_source(source);
-    let (output, report) = observations::run(&scratch, &["build"], &["build.omg"]);
-    assert!(
-        !output.status.success(),
-        "out-of-bounds u8x16::from_slice must be refused, but succeeded:\n{report}"
-    );
+    let report = assert_simd_action_refused(source, "build", "out-of-bounds u8x16::from_slice");
     assert!(
         !report.contains("not a byte view"),
         "expected bounds contract refusal, not view-borrowing error:\n{report}"
@@ -2361,13 +2085,11 @@ public machine main() {
 
 #[test]
 fn i8x16_and_u16x8_portable_ops_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/i8x16.omg as i8x16;
-use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u16x8.omg as u16x8;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &["i8x16", "mask", "simd", "u16x8"],
+        "",
+        "",
+        r#"
     let a8_arr: [i8; 16] = [
         -128i8, -10i8, 0i8, 127i8, -1i8, 5i8, 10i8, -20i8,
         1i8, 2i8, 3i8, 4i8, 5i8, 6i8, 7i8, 8i8
@@ -2416,31 +2138,21 @@ public machine main() crashes? Trap {
         && shr16.values[0] == 0u16 && shr16.values[1] == 0u16 && shr16.values[2] == 0x1234u16
         && |u16x8|::reduce_min(@a16) == 1u16
         && |u16x8|::reduce_max(@a16) == 65535u16;
-
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "ok",
+    );
     assert_silent_return_under_each_selection(source);
 }
 
 #[test]
 fn i32x4_u32x4_u64x2_i64x2_and_float_portable_ops_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/f32x4.omg as f32x4;
-use {hardware}/simd/f64x2.omg as f64x2;
-use {hardware}/simd/i32x4.omg as i32x4;
-use {hardware}/simd/i64x2.omg as i64x2;
-use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u32x4.omg as u32x4;
-use {hardware}/simd/u64x2.omg as u64x2;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "f32x4", "f64x2", "i32x4", "i64x2", "mask", "simd", "u32x4", "u64x2",
+        ],
+        "",
+        "",
+        r#"
     // u32x4 & i32x4: swap_bytes, comparisons, shifts, select
     let bytes32: [u8; 16] = [
         0x78u8, 0x56u8, 0x34u8, 0x12u8,
@@ -2509,41 +2221,17 @@ public machine main() crashes? Trap {
         && half64.values[0] == 2.0f64 && half64.values[1] == 4.5f64
         && |mask|::to_bitmask_u64x2(@m64) == 2u64
         && |f64x2|::reduce_sum(@half64) == 6.5f64;
-
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
 fn deinterleave3_and_interleave3_preserve_all_three_channels_and_pointer_registers() {
-    let source = r#"
+    let source = &simd_check_program(
+        &[],
+        r#"
 asm machine separate(dst: @write [u8; 48], src: @[u8; 48]) {
     vdeinterleave3_u8x16 $dst, src;
     ret;
@@ -2552,7 +2240,9 @@ asm machine combine(dst: @write [u8; 48], src: @[u8; 48]) {
     vinterleave3_u8x16 $dst, src;
     ret;
 }
-public machine main() crashes? Trap {
+"#,
+        "",
+        r#"
     let rgb_in: [u8; 48] = [
         1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8,
         13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8,
@@ -2574,23 +2264,17 @@ public machine main() crashes? Trap {
         && planar[37] == 18u8 && planar[41] == 30u8 && planar[42] == 33u8 && planar[47] == 48u8
         && round_trip[0] == 1u8 && round_trip[1] == 2u8 && round_trip[2] == 3u8
         && round_trip[23] == 24u8 && round_trip[45] == 46u8 && round_trip[47] == 48u8;
-
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "ok",
+    );
     assert_silent_return_under_each_selection(source);
 }
 
 #[test]
 fn vector_promotion_flushes_pending_slot_before_cross_block_scalar_read() {
-    let source = r#"
-use {omega}/language/core/float/float.omg as flt;
-
+    let source = &simd_check_program(
+        &["omega:language/core/float/float.omg as flt"],
+        r#"
 asm machine perform_vload_le_u32x4(dst: @write [u32; 4], bytes: @[u8; 16]) {
     vload_le_u32x4 $dst, $bytes;
     ret;
@@ -2610,8 +2294,9 @@ machine cast_bytes_to_f32x4(bytes: @[u8; 16]) -> [f32; 4] {
         |flt|::from_bits(u[3])
     ]
 }
-
-public machine main() crashes? Trap {
+"#,
+        "",
+        r#"
     let b0: u32 = |flt|::to_bits(3.125f32);
     let b1: u32 = |flt|::to_bits(4.25f32);
     let b2: u32 = |flt|::to_bits(6.5f32);
@@ -2628,32 +2313,28 @@ public machine main() crashes? Trap {
         && lanes[1] == 4.25f32
         && lanes[2] == 6.5f32
         && lanes[3] == 9.0f32;
-
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "ok",
+    );
     assert_silent_return_under_each_selection(source);
 }
 
 #[test]
 fn arch_x86_64_safe_intrinsics_match_psi_and_native() {
-    let source = r#"
-use {omega}/language/core/float/float.omg as flt;
-use {hardware}/x86_64/avx.omg as x86_avx;
-use {hardware}/x86_64/fma.omg as x86_fma;
-use {hardware}/x86_64/sse2.omg as x86_sse2;
-use {hardware}/x86_64/sse4_1.omg as x86_sse4_1;
-use {hardware}/x86_64/ssse3.omg as x86_ssse3;
-use {hardware}/x86_64/x86_64.omg as x86;
-
-use {omega}/language/core/hardware/x86_64.omg as cpu;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "omega:language/core/float/float.omg as flt",
+            "x86_64/avx.omg as x86_avx",
+            "x86_64/fma.omg as x86_fma",
+            "x86_64/sse2.omg as x86_sse2",
+            "x86_64/sse4_1.omg as x86_sse4_1",
+            "x86_64/ssse3.omg as x86_ssse3",
+            "x86_64/x86_64.omg as x86",
+            "omega:language/core/hardware/x86_64.omg as cpu",
+        ],
+        "",
+        "",
+        r#"
     match |cpu|::cpu_supports(|cpu|::Feature::Avx) &&
         |cpu|::cpu_supports(|cpu|::Feature::Avx2) &&
         |cpu|::cpu_supports(|cpu|::Feature::Fma) &&
@@ -2731,36 +2412,10 @@ machine exercise()
         && |flt|::to_bits(f_rt.lanes[2]) == |flt|::to_bits(6.5f32)
         && |flt|::to_bits(f_rt.lanes[3]) == |flt|::to_bits(9.0f32)
         && |flt|::to_bits(y_sum) == |flt|::to_bits(56.0f32);
-
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
@@ -2776,25 +2431,21 @@ public machine main() {
     let _v: |x86|::M128i = |x86|::mm_loadu_si128(@raw[..], 1u64);
 }
 "#;
-    let scratch = project_source(source);
-    let (output, report) = observations::run(&scratch, &["--check"], &["build.omg"]);
-    assert!(
-        !output.status.success(),
-        "out-of-bounds mm_loadu_si128 must be refused at compile time:\n{report}"
-    );
+    assert_simd_action_refused(source, "--check", "out-of-bounds mm_loadu_si128");
 }
 
 #[test]
 fn arch_aarch64_safe_intrinsics_match_psi_and_native() {
-    let source = r#"
-use {hardware}/aarch64/aarch64.omg as arm;
-use {hardware}/aarch64/dotprod.omg as arm_dotprod;
-use {hardware}/aarch64/neon.omg as arm_neon;
-
-use {omega}/language/core/hardware/aarch64.omg as cpu;
-use {hardware}/simd/simd.omg;
-use {hardware}/simd/u32x4.omg;
-
+    let source = &simd_check_program(
+        &[
+            "aarch64/aarch64.omg as arm",
+            "aarch64/dotprod.omg as arm_dotprod",
+            "aarch64/neon.omg as arm_neon",
+            "omega:language/core/hardware/aarch64.omg as cpu",
+            "simd/simd.omg",
+            "simd/u32x4.omg",
+        ],
+        r#"
 machine dot_product(acc: @|arm|::Uint32x4, left: @|arm|::Uint8x16, right: @|arm|::Uint8x16) -> |arm|::Uint32x4 {
     let outcome: |arm|::Uint32x4 = match |cpu|::cpu_supports(|cpu|::Feature::DotProd) {
         true -> |arm_dotprod|::vdotq_u32(acc, left, right),
@@ -2807,8 +2458,9 @@ machine dot_product(acc: @|arm|::Uint32x4, left: @|arm|::Uint8x16, right: @|arm|
         |arm|::Uint32x4 { lanes: result.values }
     }
 }
-
-public machine main() crashes? Trap {
+"#,
+        "",
+        r#"
     let lo: |arm|::Uint8x8 = |arm|::Uint8x8 { lanes: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8] };
     let hi: |arm|::Uint8x8 = |arm|::Uint8x8 { lanes: [9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8] };
     let full: |arm|::Uint8x16 = |arm|::vcombine_u8(@lo, @hi);
@@ -2881,55 +2533,22 @@ public machine main() crashes? Trap {
         && tbl_out.lanes[6] == 0u8 && tbl_out.lanes[7] == 0u8 && tbl_out.lanes[8] == 0u8 && tbl_out.lanes[9] == 0u8
         && tbl_out.lanes[10] == 15u8 && tbl_out.lanes[11] == 114u8 && tbl_out.lanes[12] == 0u8
         && tbl_out.lanes[13] == 20u8 && tbl_out.lanes[14] == 119u8 && tbl_out.lanes[15] == 0u8;
-
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
 fn portable_simd_256_and_512_bit_widths_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/u8x32.omg as u8x32;
-use {hardware}/simd/u8x64.omg as u8x64;
-use {hardware}/simd/u32x8.omg as u32x8;
-use {hardware}/simd/u32x16.omg as u32x16;
-use {hardware}/simd/u64x4.omg as u64x4;
-use {hardware}/simd/u64x8.omg as u64x8;
-use {hardware}/simd/f32x8.omg as f32x8;
-use {hardware}/simd/f32x16.omg as f32x16;
-use {hardware}/simd/f64x4.omg as f64x4;
-use {hardware}/simd/f64x8.omg as f64x8;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "simd", "mask", "u8x32", "u8x64", "u32x8", "u32x16", "u64x4", "u64x8", "f32x8",
+            "f32x16", "f64x4", "f64x8",
+        ],
+        "",
+        "",
+        r#"
     // 256-bit u8x32: add, compare, bitmask, shift_elements_left, reduce_max
     let b32_a: |simd|::Lanes<u8, 32> = |u8x32|::load(@[
         1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8,
@@ -2991,49 +2610,19 @@ public machine main() crashes? Trap {
         && |u64x4|::reduce_sum(@u64_4) == 1000u64
         && u64_bits8 == 240u64
         && d8_sum == 24.0f64;
-
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
 fn squalr_style_memory_and_pointer_scanner_matches_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/u8x32.omg as u8x32;
-use {hardware}/simd/u32x16.omg as u32x16;
-use {hardware}/simd/u64x8.omg as u64x8;
-use {hardware}/simd/f32x8.omg as f32x8;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &["simd", "mask", "u8x32", "u32x16", "u64x8", "f32x8"],
+        "",
+        "",
+        r#"
     // Pattern 1: 32-byte aligned byte-value scan + overlapping unaligned 2-byte sequence scan
     // Target 2-byte pattern: [0xAB, 0xCD] at offsets 5 and 27.
     let mem: [u8; 32] = [
@@ -3086,15 +2675,9 @@ public machine main() crashes? Trap {
         && tol_hits == 206u64
         && be_hits == 33794u64
         && ptr_hits == 28u64;
-
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "ok",
+    );
     assert_silent_return_under_each_selection(source);
 }
 
@@ -3114,28 +2697,26 @@ public machine main() {
     let _v: |simd|::Lanes<u8, 64> = |u8x64|::from_slice(@raw[..], 1u64);
 }
 "#;
-    let scratch = project_source(source);
-    let (output, report) = observations::run(&scratch, &["--check"], &["build.omg"]);
-    assert!(
-        !output.status.success(),
-        "out-of-bounds u8x64::from_slice must be refused at compile time:\n{report}"
-    );
+    assert_simd_action_refused(source, "--check", "out-of-bounds u8x64::from_slice");
 }
 
 #[test]
 fn hardware_sub_min_max_u8x16_and_cmp_32x4_match_psi_and_native() {
-    let source = r#"
-use {hardware}/aarch64/aarch64.omg as arm;
-use {hardware}/aarch64/neon.omg as arm_neon;
-use {hardware}/x86_64/sse2.omg as x86_sse2;
-use {hardware}/x86_64/x86_64.omg as x86;
-use {hardware}/simd/i32x4.omg as i32x4;
-use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u32x4.omg as u32x4;
-use {hardware}/simd/u8x16.omg as u8x16;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "aarch64/aarch64.omg as arm",
+            "aarch64/neon.omg as arm_neon",
+            "x86_64/sse2.omg as x86_sse2",
+            "x86_64/x86_64.omg as x86",
+            "i32x4",
+            "mask",
+            "simd",
+            "u32x4",
+            "u8x16",
+        ],
+        "",
+        "",
+        r#"
     // 1. Direct chained u8x16 vpsubb + vpminub + vpmaxub (promotes to VEX/NEON reg forms)
     // Exercises unsigned wraparound (0 - 1 = 255, 10 - 25 = 241) and unsigned 127 vs 128 boundary.
     let a_bytes: [u8; 16] = [
@@ -3235,50 +2816,27 @@ public machine main() crashes? Trap {
         && gt_i32_bits == 9u64
         && eq_i32_bits == 2u64
         && ok_arch;
-
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
 fn hardware_float_128_vdivps_and_f64x2_ops_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/f32x4.omg as f32x4;
-use {hardware}/simd/f64x2.omg as f64x2;
-use {hardware}/x86_64/sse2.omg as x86_sse2;
-use {hardware}/x86_64/x86_64.omg as x86;
-use {hardware}/aarch64/aarch64.omg as arm;
-use {hardware}/aarch64/neon.omg as arm_neon;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "simd",
+            "f32x4",
+            "f64x2",
+            "x86_64/sse2.omg as x86_sse2",
+            "x86_64/x86_64.omg as x86",
+            "aarch64/aarch64.omg as arm",
+            "aarch64/neon.omg as arm_neon",
+        ],
+        "",
+        "",
+        r#"
     // 1. Hardware vdivps via portable f32x4::div and chained register promotion
     let a32: |simd|::Lanes<f32, 4> = |f32x4|::load(@[9.0f32, -15.0f32, 7.5f32, 1.0f32]);
     let b32: |simd|::Lanes<f32, 4> = |f32x4|::load(@[3.0f32, 5.0f32, 2.5f32, 4.0f32]);
@@ -3351,51 +2909,28 @@ public machine main() crashes? Trap {
         && adiv64.lanes[1] == -18.0f64;
 
     let ok: bool8 = ok_f32 && ok_f64 && ok_arch;
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
 fn hardware_i16x8_vpmulhw_and_vpmulhrsw_ops_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/i16x8.omg as i16x8;
-use {hardware}/x86_64/sse2.omg as x86_sse2;
-use {hardware}/x86_64/ssse3.omg as x86_ssse3;
-use {hardware}/x86_64/x86_64.omg as x86;
-use {hardware}/aarch64/aarch64.omg as arm;
-use {hardware}/aarch64/neon.omg as arm_neon;
-
-use {omega}/language/core/hardware/x86_64.omg as cpu;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "simd",
+            "i16x8",
+            "x86_64/sse2.omg as x86_sse2",
+            "x86_64/ssse3.omg as x86_ssse3",
+            "x86_64/x86_64.omg as x86",
+            "aarch64/aarch64.omg as arm",
+            "aarch64/neon.omg as arm_neon",
+            "omega:language/core/hardware/x86_64.omg as cpu",
+        ],
+        "",
+        "",
+        r#"
     // 1. Portable i16x8::mul_high (vpmulhw) & i16x8::mul_high_round_scale (vpmulhrsw / sqrdmulh)
     // Includes positive, negative, rounding ties, and the (-32768, -32768) saturation edge case.
     let a: |simd|::Lanes<i16, 8> = |i16x8|::load(@[
@@ -3456,74 +2991,19 @@ public machine main() crashes? Trap {
 
     let ok: bool8 = ok_hi && ok_hrs && ok_chain && ok_arch;
     check_x86();
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-
-machine check_x86() crashes? Trap {
-    match |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
-        true -> exercise(),
-        false -> unavailable()
-    };
-    machine unavailable() {}
-}
-
-machine exercise()
-    requires |cpu|::cpu_supports(|cpu|::Feature::Ssse3)
-    crashes? Trap
-{
-    let xa: |x86|::M128i = |x86|::mm_set1_epi16(16384i16);
-    let xb: |x86|::M128i = |x86|::mm_set1_epi16(16384i16);
-    let xhi: |x86|::M128i = |x86_sse2|::mm_mulhi_epi16(@xa, @xb);
-    let xhrs: |x86|::M128i = |x86_ssse3|::mm_mulhrs_epi16(@xa, @xb);
-    let ok: bool8 =
-        xhi.bytes[0] == 0u8
-        && xhi.bytes[1] == 16u8
-        && xhrs.bytes[0] == 0u8
-        && xhrs.bytes[1] == 32u8;
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok { true -> done(), false -> wrong() } machine done() {} machine wrong() crashes Trap { crash Trap; } } machine check_x86() crashes? Trap { match |cpu|::cpu_supports(|cpu|::Feature::Ssse3) { true -> exercise(), false -> unavailable() }; machine unavailable() {} } machine exercise() requires |cpu|::cpu_supports(|cpu|::Feature::Ssse3) crashes? Trap { let xa: |x86|::M128i = |x86|::mm_set1_epi16(16384i16); let xb: |x86|::M128i = |x86|::mm_set1_epi16(16384i16); let xhi: |x86|::M128i = |x86_sse2|::mm_mulhi_epi16(@xa, @xb); let xhrs: |x86|::M128i = |x86_ssse3|::mm_mulhrs_epi16(@xa, @xb); let ok: bool8 = xhi.bytes[0] == 0u8 && xhi.bytes[1] == 16u8 && xhrs.bytes[0] == 0u8 && xhrs.bytes[1] == 32u8; transition ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
 fn portable_i16x8_std_simd_parity_agrees_across_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/i16x8.omg as v;
-use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/simd.omg as simd;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &["simd/i16x8.omg as v", "mask", "simd"],
+        "",
+        "",
+        r#"
     let raw: [u8; 16] = [
         0x00u8, 0x80u8, // -32768
         0xFFu8, 0xFFu8, // -1
@@ -3595,48 +3075,41 @@ public machine main() crashes? Trap {
 
     // Sum mod 65536: -32768 + -1 + 0 + 1 + 4660 + 32767 + -10 + 42 = 4691
     let ok_red: bool8 = rsum == 4691i16 && rmin == -32768i16 && rmax == 32767i16;
-
-    transition ok_bytes && ok_cmp && ok_bits && ok_perm && ok_red {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "ok_bytes && ok_cmp && ok_bits && ok_perm && ok_red",
+    );
     assert_silent_return_under_each_selection(source);
 
-    let scratch = selected_project_source(source, SELECTIONS[1]);
-    let build = scratch.path().join("build.omg");
-    let base = fs::read_to_string(&build).unwrap();
-    for target in ["linux_x86_64", "linux_arm64"] {
-        let build_source = base
-            .lines()
-            .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-            .collect::<Vec<_>>()
-            .join("\n");
-        fs::write(&build, build_source).unwrap();
-        let (output, report) =
-            observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-        assert!(output.status.success(), "{target} build: {report}");
-    }
+    let scratch_directory = selected_project_source(source, SELECTIONS[1]);
+    let base_manifest = fs::read_to_string(scratch_directory.path().join("build.omg")).unwrap();
+    native_binary::assert_cross_target_builds(
+        scratch_directory.path(),
+        &base_manifest,
+        build_manifest::LINUX_PAIR_TARGETS,
+        &[],
+        false,
+        "portable_i16x8_std_simd_parity",
+    );
 }
 
 #[test]
 fn hardware_baseline_128bit_u64x2_i16x8_u32x4_ops_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/u64x2.omg as u64x2;
-use {hardware}/simd/i64x2.omg as i64x2;
-use {hardware}/simd/i16x8.omg as i16x8;
-use {hardware}/simd/u32x4.omg as u32x4;
-use {hardware}/x86_64/sse2.omg as x86_sse2;
-use {hardware}/x86_64/x86_64.omg as x86;
-use {hardware}/aarch64/aarch64.omg as arm;
-use {hardware}/aarch64/neon.omg as arm_neon;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "simd",
+            "mask",
+            "u64x2",
+            "i64x2",
+            "i16x8",
+            "u32x4",
+            "x86_64/sse2.omg as x86_sse2",
+            "x86_64/x86_64.omg as x86",
+            "aarch64/aarch64.omg as arm",
+            "aarch64/neon.omg as arm_neon",
+        ],
+        "",
+        "",
+        r#"
     // 1. Hardware vpaddq / vpsubq via portable u64x2 and i64x2 (including wraparound & chained reg forms)
     let ua: |simd|::Lanes<u64, 2> = |u64x2|::load(@[18446744073709551615u64, 100u64]);
     let ub: |simd|::Lanes<u64, 2> = |u64x2|::load(@[5u64, 250u64]);
@@ -3752,42 +3225,17 @@ public machine main() crashes? Trap {
         && a32_sub.lanes[1] == 99u32;
 
     let ok: bool8 = ok_u64 && ok_i16 && ok_u32 && ok_arch;
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
 fn hardware_scalar_bitops_ctz_clz_bswap_match_psi_and_native() {
-    let source = r#"
-use {omega}/language/core/numeric/integer.omg as integer;
-
+    let source = &simd_check_program(
+        &["omega:language/core/numeric/integer.omg as integer"],
+        r#"
 machine check_u64(x: u64) -> u64 {
     let tz: u64 = |integer|::trailing_zeros_u64(x);
     let lz: u64 = |integer|::leading_zeros_u64(x);
@@ -3803,8 +3251,9 @@ machine check_u32(x: u32) -> u32 {
     let sw2: u32 = |integer|::swap_bytes_u32(sw);
     (tz +% (lz *% 256u32)) ^ (sw2 ^ x)
 }
-
-public machine main() crashes? Trap {
+"#,
+        "",
+        r#"
     // Constant-folded cases
     let c_tz64_0: u64 = |integer|::trailing_zeros_u64(0u64);
     let c_lz64_0: u64 = |integer|::leading_zeros_u64(0u64);
@@ -3845,52 +3294,30 @@ public machine main() crashes? Trap {
         && r32_msb == (31u32 +% (0u32 *% 256u32));
 
     let ok: bool8 = ok_const && ok_rt64 && ok_rt32;
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
 fn hardware_saturating_128bit_integer_ops_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/u8x16.omg as u8x16;
-use {hardware}/simd/i8x16.omg as i8x16;
-use {hardware}/simd/i16x8.omg as i16x8;
-use {hardware}/simd/u16x8.omg as u16x8;
-use {hardware}/x86_64/sse2.omg as x86_sse2;
-use {hardware}/x86_64/x86_64.omg as x86;
-use {hardware}/aarch64/aarch64.omg as arm;
-use {hardware}/aarch64/neon.omg as arm_neon;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "simd",
+            "mask",
+            "u8x16",
+            "i8x16",
+            "i16x8",
+            "u16x8",
+            "x86_64/sse2.omg as x86_sse2",
+            "x86_64/x86_64.omg as x86",
+            "aarch64/aarch64.omg as arm",
+            "aarch64/neon.omg as arm_neon",
+        ],
+        "",
+        "",
+        r#"
     // 1. u8x16 saturating add/sub (vpaddusb / vpsubusb) + chained reg promotion
     let u8a: |simd|::Lanes<u8, 16> = |u8x16|::load(@[
         250u8, 10u8, 0u8, 255u8, 100u8, 200u8, 5u8, 128u8,
@@ -4009,53 +3436,30 @@ public machine main() crashes? Trap {
         && a_qadd_u16.lanes[0] == 65535u16 && a_qsub_u16.lanes[0] == 0u16;
 
     let ok: bool8 = ok_u8 && ok_i8 && ok_i16 && ok_u16 && ok_arch;
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
 fn hardware_minmax_128bit_integer_ops_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/i8x16.omg as i8x16;
-use {hardware}/simd/u16x8.omg as u16x8;
-use {hardware}/simd/i32x4.omg as i32x4;
-use {hardware}/simd/u32x4.omg as u32x4;
-use {hardware}/x86_64/sse4_1.omg as x86_sse4_1;
-use {hardware}/x86_64/x86_64.omg as x86;
-use {hardware}/aarch64/aarch64.omg as arm;
-use {hardware}/aarch64/neon.omg as arm_neon;
-
-use {omega}/language/core/hardware/x86_64.omg as cpu;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "simd",
+            "i8x16",
+            "u16x8",
+            "i32x4",
+            "u32x4",
+            "x86_64/sse4_1.omg as x86_sse4_1",
+            "x86_64/x86_64.omg as x86",
+            "aarch64/aarch64.omg as arm",
+            "aarch64/neon.omg as arm_neon",
+            "omega:language/core/hardware/x86_64.omg as cpu",
+        ],
+        "",
+        "",
+        r#"
     // 1. i8x16 signed min/max (vpminsb / vpmaxsb) + chained reg promotion
     let i8a: |simd|::Lanes<i8, 16> = |i8x16|::load(@[
         -128i8, 127i8, -1i8, 0i8, 50i8, -50i8, 10i8, -10i8,
@@ -4145,100 +3549,35 @@ public machine main() crashes? Trap {
 
     let ok: bool8 = ok_i8 && ok_u16 && ok_i32 && ok_u32 && ok_arch;
     check_x86();
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-
-machine check_x86() crashes? Trap {
-    match |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) {
-        true -> exercise(),
-        false -> unavailable()
-    };
-    machine unavailable() {}
-}
-
-machine exercise()
-    requires |cpu|::cpu_supports(|cpu|::Feature::Sse4_1)
-    crashes? Trap
-{
-    let xb_a: |x86|::M128i = |x86|::mm_set1_epi8(-10i8);
-    let xb_b: |x86|::M128i = |x86|::mm_set1_epi8(5i8);
-    let x_min_i8: |x86|::M128i = |x86_sse4_1|::mm_min_epi8(@xb_a, @xb_b);
-    let x_max_i8: |x86|::M128i = |x86_sse4_1|::mm_max_epi8(@xb_a, @xb_b);
-
-    let xw_a: |x86|::M128i = |x86|::mm_set1_epi16(-1i16); // 65535u16
-    let xw_b: |x86|::M128i = |x86|::mm_set1_epi16(100i16);
-    let x_min_u16: |x86|::M128i = |x86_sse4_1|::mm_min_epu16(@xw_a, @xw_b);
-    let x_max_u16: |x86|::M128i = |x86_sse4_1|::mm_max_epu16(@xw_a, @xw_b);
-
-    let xd_a: |x86|::M128i = |x86|::mm_set1_epi32(-1i32); // 0xFFFF_FFFFu32
-    let xd_b: |x86|::M128i = |x86|::mm_set1_epi32(7i32);
-    let x_min_i32: |x86|::M128i = |x86_sse4_1|::mm_min_epi32(@xd_a, @xd_b);
-    let x_max_i32: |x86|::M128i = |x86_sse4_1|::mm_max_epi32(@xd_a, @xd_b);
-    let x_min_u32: |x86|::M128i = |x86_sse4_1|::mm_min_epu32(@xd_a, @xd_b);
-    let x_max_u32: |x86|::M128i = |x86_sse4_1|::mm_max_epu32(@xd_a, @xd_b);
-    let ok: bool8 =
-        x_min_i8.bytes[0] == 246u8 && x_max_i8.bytes[0] == 5u8
-        && x_min_u16.bytes[0] == 100u8 && x_min_u16.bytes[1] == 0u8
-        && x_max_u16.bytes[0] == 255u8 && x_max_u16.bytes[1] == 255u8
-        && x_min_i32.bytes[0] == 255u8 && x_max_i32.bytes[0] == 7u8
-        && x_min_u32.bytes[0] == 7u8 && x_max_u32.bytes[0] == 255u8;
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok { true -> done(), false -> wrong() } machine done() {} machine wrong() crashes Trap { crash Trap; } } machine check_x86() crashes? Trap { match |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) { true -> exercise(), false -> unavailable() }; machine unavailable() {} } machine exercise() requires |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) crashes? Trap { let xb_a: |x86|::M128i = |x86|::mm_set1_epi8(-10i8); let xb_b: |x86|::M128i = |x86|::mm_set1_epi8(5i8); let x_min_i8: |x86|::M128i = |x86_sse4_1|::mm_min_epi8(@xb_a, @xb_b); let x_max_i8: |x86|::M128i = |x86_sse4_1|::mm_max_epi8(@xb_a, @xb_b); let xw_a: |x86|::M128i = |x86|::mm_set1_epi16(-1i16); // 65535u16\nlet xw_b: |x86|::M128i = |x86|::mm_set1_epi16(100i16); let x_min_u16: |x86|::M128i = |x86_sse4_1|::mm_min_epu16(@xw_a, @xw_b); let x_max_u16: |x86|::M128i = |x86_sse4_1|::mm_max_epu16(@xw_a, @xw_b); let xd_a: |x86|::M128i = |x86|::mm_set1_epi32(-1i32); // 0xFFFF_FFFFu32\nlet xd_b: |x86|::M128i = |x86|::mm_set1_epi32(7i32); let x_min_i32: |x86|::M128i = |x86_sse4_1|::mm_min_epi32(@xd_a, @xd_b); let x_max_i32: |x86|::M128i = |x86_sse4_1|::mm_max_epi32(@xd_a, @xd_b); let x_min_u32: |x86|::M128i = |x86_sse4_1|::mm_min_epu32(@xd_a, @xd_b); let x_max_u32: |x86|::M128i = |x86_sse4_1|::mm_max_epu32(@xd_a, @xd_b); let ok: bool8 = x_min_i8.bytes[0] == 246u8 && x_max_i8.bytes[0] == 5u8 && x_min_u16.bytes[0] == 100u8 && x_min_u16.bytes[1] == 0u8 && x_max_u16.bytes[0] == 255u8 && x_max_u16.bytes[1] == 255u8 && x_min_i32.bytes[0] == 255u8 && x_max_i32.bytes[0] == 7u8 && x_min_u32.bytes[0] == 7u8 && x_max_u32.bytes[0] == 255u8; transition ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
 fn hardware_avg_mulhuw_maddwd_cmp64_ops_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/u8x8.omg as u8x8;
-use {hardware}/simd/u8x16.omg as u8x16;
-use {hardware}/simd/u16x8.omg as u16x8;
-use {hardware}/simd/i16x8.omg as i16x8;
-use {hardware}/simd/u64x2.omg as u64x2;
-use {hardware}/simd/i64x2.omg as i64x2;
-use {hardware}/x86_64/sse2.omg as x86_sse2;
-use {hardware}/x86_64/sse4_1.omg as x86_sse4_1;
-use {hardware}/x86_64/sse4_2.omg as x86_sse4_2;
-use {hardware}/x86_64/x86_64.omg as x86;
-use {hardware}/aarch64/aarch64.omg as arm;
-use {hardware}/aarch64/neon.omg as arm_neon;
-
-use {omega}/language/core/hardware/x86_64.omg as cpu;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "simd",
+            "mask",
+            "u8x8",
+            "u8x16",
+            "u16x8",
+            "i16x8",
+            "u64x2",
+            "i64x2",
+            "x86_64/sse2.omg as x86_sse2",
+            "x86_64/sse4_1.omg as x86_sse4_1",
+            "x86_64/sse4_2.omg as x86_sse4_2",
+            "x86_64/x86_64.omg as x86",
+            "aarch64/aarch64.omg as arm",
+            "aarch64/neon.omg as arm_neon",
+            "omega:language/core/hardware/x86_64.omg as cpu",
+        ],
+        "",
+        "",
+        r#"
     // 1. u8x16::avg (vpavgb / urhadd.16b) including 255+255=255 and odd sums rounding up
     let u8a: |simd|::Lanes<u8, 16> = |u8x16|::load(@[
         0u8, 1u8, 255u8, 254u8, 100u8, 10u8, 128u8, 127u8,
@@ -4349,92 +3688,28 @@ public machine main() crashes? Trap {
 
     let ok: bool8 = ok_u8 && ok_u16 && ok_madd && ok_64 && ok_arch;
     check_x86();
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-
-machine check_x86() crashes? Trap {
-    match |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) &&
-        |cpu|::cpu_supports(|cpu|::Feature::Sse4_2) {
-        true -> exercise(),
-        false -> unavailable()
-    };
-    machine unavailable() {}
-}
-
-machine exercise()
-    requires |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) &&
-        |cpu|::cpu_supports(|cpu|::Feature::Sse4_2)
-    crashes? Trap
-{
-    let xb1: |x86|::M128i = |x86|::mm_set1_epi8(10i8);
-    let xb2: |x86|::M128i = |x86|::mm_set1_epi8(11i8);
-    let x_avg8: |x86|::M128i = |x86_sse2|::mm_avg_epu8(@xb1, @xb2);
-
-    let xw1: |x86|::M128i = |x86|::mm_set1_epi16(1000i16);
-    let xw2: |x86|::M128i = |x86|::mm_set1_epi16(2001i16);
-    let x_avg16: |x86|::M128i = |x86_sse2|::mm_avg_epu16(@xw1, @xw2);
-    let x_mulhu: |x86|::M128i = |x86_sse2|::mm_mulhi_epu16(@xw1, @xw2);
-    let x_madd: |x86|::M128i = |x86_sse2|::mm_madd_epi16(@xw1, @xw2);
-
-    let xq1: |x86|::M128i = |x86|::mm_set1_epi64x(-1i64);
-    let xq2: |x86|::M128i = |x86|::mm_set1_epi64x(0i64);
-    let x_eq64: |x86|::M128i = |x86_sse4_1|::mm_cmpeq_epi64(@xq1, @xq1);
-    let x_gt64: |x86|::M128i = |x86_sse4_2|::mm_cmpgt_epi64(@xq2, @xq1);
-    let ok: bool8 =
-        x_avg8.bytes[0] == 11u8
-        && x_avg16.bytes[0] == 221u8 && x_avg16.bytes[1] == 5u8 // 1501 = 0x05DD
-        && x_mulhu.bytes[0] == 30u8 && x_mulhu.bytes[1] == 0u8
-        && x_madd.bytes[0] == 208u8 && x_madd.bytes[1] == 16u8
-        && x_eq64.bytes[0] == 255u8 && x_gt64.bytes[0] == 255u8;
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok { true -> done(), false -> wrong() } machine done() {} machine wrong() crashes Trap { crash Trap; } } machine check_x86() crashes? Trap { match |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) && |cpu|::cpu_supports(|cpu|::Feature::Sse4_2) { true -> exercise(), false -> unavailable() }; machine unavailable() {} } machine exercise() requires |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) && |cpu|::cpu_supports(|cpu|::Feature::Sse4_2) crashes? Trap { let xb1: |x86|::M128i = |x86|::mm_set1_epi8(10i8); let xb2: |x86|::M128i = |x86|::mm_set1_epi8(11i8); let x_avg8: |x86|::M128i = |x86_sse2|::mm_avg_epu8(@xb1, @xb2); let xw1: |x86|::M128i = |x86|::mm_set1_epi16(1000i16); let xw2: |x86|::M128i = |x86|::mm_set1_epi16(2001i16); let x_avg16: |x86|::M128i = |x86_sse2|::mm_avg_epu16(@xw1, @xw2); let x_mulhu: |x86|::M128i = |x86_sse2|::mm_mulhi_epu16(@xw1, @xw2); let x_madd: |x86|::M128i = |x86_sse2|::mm_madd_epi16(@xw1, @xw2); let xq1: |x86|::M128i = |x86|::mm_set1_epi64x(-1i64); let xq2: |x86|::M128i = |x86|::mm_set1_epi64x(0i64); let x_eq64: |x86|::M128i = |x86_sse4_1|::mm_cmpeq_epi64(@xq1, @xq1); let x_gt64: |x86|::M128i = |x86_sse4_2|::mm_cmpgt_epi64(@xq2, @xq1); let ok: bool8 = x_avg8.bytes[0] == 11u8 && x_avg16.bytes[0] == 221u8 && x_avg16.bytes[1] == 5u8 // 1501 = 0x05DD\n&& x_mulhu.bytes[0] == 30u8 && x_mulhu.bytes[1] == 0u8 && x_madd.bytes[0] == 208u8 && x_madd.bytes[1] == 16u8 && x_eq64.bytes[0] == 255u8 && x_gt64.bytes[0] == 255u8; transition ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
 fn hardware_vsqrtps_vsqrtpd_ops_match_psi_and_native() {
-    let source = r#"
-use {omega}/language/core/float/float.omg as flt;
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/f32x4.omg as f32x4;
-use {hardware}/simd/f64x2.omg as f64x2;
-use {hardware}/x86_64/sse2.omg as x86_sse2;
-use {hardware}/x86_64/x86_64.omg as x86;
-use {hardware}/aarch64/aarch64.omg as arm;
-use {hardware}/aarch64/neon.omg as arm_neon;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "omega:language/core/float/float.omg as flt",
+            "simd",
+            "f32x4",
+            "f64x2",
+            "x86_64/sse2.omg as x86_sse2",
+            "x86_64/x86_64.omg as x86",
+            "aarch64/aarch64.omg as arm",
+            "aarch64/neon.omg as arm_neon",
+        ],
+        "",
+        "",
+        r#"
     // 1. Portable f32x4::sqrt (exact squares, IEEE-754 rounding of sqrt(2), signed -0.0)
     let neg_zero_f32: f32 = |flt|::from_bits(0x80000000u32);
     let a32: |simd|::Lanes<f32, 4> = |f32x4|::load(@[0.0f32, 4.0f32, 2.0f32, neg_zero_f32]);
@@ -4494,35 +3769,10 @@ public machine main() crashes? Trap {
         && r64.lanes[1] == 7.0f64;
 
     let ok: bool8 = ok_f32 && ok_f64 && ok_arch;
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
@@ -4720,43 +3970,26 @@ public machine main() crashes? Trap {{
         eq_aq_r13 = format_u64_checks("aq_r13.lanes", quadwords_right_by_thirteen),
         eq_aiq_l1 = format_i64_checks("aiq_l1.lanes", signed_quadwords_left_by_one),
     );
-    assert_silent_return_under_each_selection(&source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(&source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+    assert_silent_and_linux_builds(&source);
 }
 
 #[test]
 fn hardware_float_cmp_ops_match_psi_and_native() {
-    let source = r#"
-use {omega}/language/core/float/float.omg as flt;
-use {hardware}/aarch64/aarch64.omg as arm;
-use {hardware}/aarch64/neon.omg as arm_neon;
-use {hardware}/x86_64/sse2.omg as x86_sse2;
-use {hardware}/x86_64/x86_64.omg as x86;
-use {hardware}/simd/f32x4.omg as f32x4;
-use {hardware}/simd/f64x2.omg as f64x2;
-use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/simd.omg as simd;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "omega:language/core/float/float.omg as flt",
+            "aarch64/aarch64.omg as arm",
+            "aarch64/neon.omg as arm_neon",
+            "x86_64/sse2.omg as x86_sse2",
+            "x86_64/x86_64.omg as x86",
+            "f32x4",
+            "f64x2",
+            "mask",
+            "simd",
+        ],
+        "",
+        "",
+        r#"
     let all32: u32 = 4294967295u32;
     let all64: u64 = 18446744073709551615u64;
     let nan32: f32 = |flt|::from_bits(2143289344u32);
@@ -4930,57 +4163,33 @@ public machine main() crashes? Trap {
         && arm64_le.lanes[0] == all64 && arm64_le.lanes[1] == 0u64
         && arm64_gt.lanes[0] == 0u64 && arm64_gt.lanes[1] == all64
         && arm64_ge.lanes[0] == all64 && arm64_ge.lanes[1] == all64;
-
-    transition ok_f32 && ok_f64 && ok_x86 && ok_arm {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok_f32 && ok_f64 && ok_x86 && ok_arm",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
 fn hardware_vfmaddpd_vpabsb_vpabsd_ops_match_psi_and_native() {
-    let source = r#"
-use {omega}/language/core/float/float.omg as flt;
-use {hardware}/aarch64/aarch64.omg as arm;
-use {hardware}/aarch64/neon.omg as arm_neon;
-use {hardware}/x86_64/fma.omg as x86_fma;
-use {hardware}/x86_64/ssse3.omg as x86_ssse3;
-use {hardware}/x86_64/x86_64.omg as x86;
-use {hardware}/simd/f64x2.omg as f64x2;
-use {hardware}/simd/f64x4.omg as f64x4;
-use {hardware}/simd/f64x8.omg as f64x8;
-use {hardware}/simd/i32x4.omg as i32x4;
-use {hardware}/simd/i8x16.omg as i8x16;
-use {hardware}/simd/simd.omg as simd;
-
-use {omega}/language/core/hardware/x86_64.omg as cpu;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "omega:language/core/float/float.omg as flt",
+            "aarch64/aarch64.omg as arm",
+            "aarch64/neon.omg as arm_neon",
+            "x86_64/fma.omg as x86_fma",
+            "x86_64/ssse3.omg as x86_ssse3",
+            "x86_64/x86_64.omg as x86",
+            "f64x2",
+            "f64x4",
+            "f64x8",
+            "i32x4",
+            "i8x16",
+            "simd",
+            "omega:language/core/hardware/x86_64.omg as cpu",
+        ],
+        "",
+        "",
+        r#"
     // 1. Single-rounding f64 FMA proof:
     // (1 + 2^-52) * (1 - 2^-52) + (-1.0) = -2^-104 (0xb970_0000_0000_0000),
     // whereas unfused (a * b) + (-1.0) rounds a*b to 1.0 and yields 0.0.
@@ -5075,85 +4284,17 @@ public machine main() crashes? Trap {
         && ai32_abs.lanes[3] == 17i32;
 
     check_x86(one_plus_eps, one_minus_eps, neg_2_m104_bits);
-    transition ok_fma && ok_absb && ok_absd && ok_arch {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-
-machine check_x86(one_plus_eps: f64, one_minus_eps: f64, neg_2_m104_bits: u64) crashes? Trap {
-    match |cpu|::cpu_supports(|cpu|::Feature::Fma) &&
-        |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
-        true -> exercise(one_plus_eps, one_minus_eps, neg_2_m104_bits),
-        false -> unavailable()
-    };
-    machine unavailable() {}
-}
-
-machine exercise(one_plus_eps: f64, one_minus_eps: f64, neg_2_m104_bits: u64)
-    requires |cpu|::cpu_supports(|cpu|::Feature::Fma) &&
-        |cpu|::cpu_supports(|cpu|::Feature::Ssse3)
-    crashes? Trap
-{
-    let xd_a: |x86|::M128d = |x86|::mm_setr_pd(one_plus_eps, 2.5f64);
-    let xd_b: |x86|::M128d = |x86|::mm_setr_pd(one_minus_eps, 4.0f64);
-    let xd_c: |x86|::M128d = |x86|::mm_setr_pd(-1.0f64, 3.0f64);
-    let xd_fma: |x86|::M128d = |x86_fma|::mm_fmadd_pd(@xd_a, @xd_b, @xd_c);
-    let xb_in: |x86|::M128i = |x86|::M128i {
-        bytes: [128u8, 129u8, 255u8, 0u8, 1u8, 127u8, 214u8, 42u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 249u8]
-    };
-    let xb_abs: |x86|::M128i = |x86_ssse3|::mm_abs_epi8(@xb_in);
-    let xi32_in: |x86|::M128i = |x86|::mm_setr_epi32(-2147483648i32, -99i32, 0i32, 17i32);
-    let xi32_abs: |x86|::M128i = |x86_ssse3|::mm_abs_epi32(@xi32_in);
-    let ok: bool8 =
-        |flt|::to_bits(xd_fma.lanes[0]) == neg_2_m104_bits
-        && xd_fma.lanes[1] == 13.0f64
-        && xb_abs.bytes[0] == 128u8
-        && xb_abs.bytes[1] == 127u8
-        && xb_abs.bytes[2] == 1u8
-        && xb_abs.bytes[6] == 42u8
-        && xb_abs.bytes[15] == 7u8
-        && xi32_abs.bytes[3] == 128u8
-        && xi32_abs.bytes[4] == 99u8
-        && xi32_abs.bytes[12] == 17u8;
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok_fma && ok_absb && ok_absd && ok_arch { true -> done(), false -> wrong() } machine done() {} machine wrong() crashes Trap { crash Trap; } } machine check_x86(one_plus_eps: f64, one_minus_eps: f64, neg_2_m104_bits: u64) crashes? Trap { match |cpu|::cpu_supports(|cpu|::Feature::Fma) && |cpu|::cpu_supports(|cpu|::Feature::Ssse3) { true -> exercise(one_plus_eps, one_minus_eps, neg_2_m104_bits), false -> unavailable() }; machine unavailable() {} } machine exercise(one_plus_eps: f64, one_minus_eps: f64, neg_2_m104_bits: u64) requires |cpu|::cpu_supports(|cpu|::Feature::Fma) && |cpu|::cpu_supports(|cpu|::Feature::Ssse3) crashes? Trap { let xd_a: |x86|::M128d = |x86|::mm_setr_pd(one_plus_eps, 2.5f64); let xd_b: |x86|::M128d = |x86|::mm_setr_pd(one_minus_eps, 4.0f64); let xd_c: |x86|::M128d = |x86|::mm_setr_pd(-1.0f64, 3.0f64); let xd_fma: |x86|::M128d = |x86_fma|::mm_fmadd_pd(@xd_a, @xd_b, @xd_c); let xb_in: |x86|::M128i = |x86|::M128i { bytes: [128u8, 129u8, 255u8, 0u8, 1u8, 127u8, 214u8, 42u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 249u8] }; let xb_abs: |x86|::M128i = |x86_ssse3|::mm_abs_epi8(@xb_in); let xi32_in: |x86|::M128i = |x86|::mm_setr_epi32(-2147483648i32, -99i32, 0i32, 17i32); let xi32_abs: |x86|::M128i = |x86_ssse3|::mm_abs_epi32(@xi32_in); let ok: bool8 = |flt|::to_bits(xd_fma.lanes[0]) == neg_2_m104_bits && xd_fma.lanes[1] == 13.0f64 && xb_abs.bytes[0] == 128u8 && xb_abs.bytes[1] == 127u8 && xb_abs.bytes[2] == 1u8 && xb_abs.bytes[6] == 42u8 && xb_abs.bytes[15] == 7u8 && xi32_abs.bytes[3] == 128u8 && xi32_abs.bytes[4] == 99u8 && xi32_abs.bytes[12] == 17u8; transition ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
 fn unaligned_u32_u64_le_load_store_match_psi_and_native() {
-    let source = r#"
-use {omega}/language/core/collections/byte_observation.omg as bytes;
-
+    let source = &simd_check_program(
+        &["omega:language/core/collections/byte_observation.omg as bytes"],
+        r#"
 public machine read_u64_dyn(buf: @[u8], off: u64) -> u64
 requires embed(off) + 8 <= embed(buf.length)
 reaches none {
@@ -5177,8 +4318,9 @@ requires buf.length >= 4u64 && off <= buf.length - 4u64
 reaches none {
     |bytes|::store_u32_le(buf, off, val);
 }
-
-public machine main() crashes? Trap {
+"#,
+        "",
+        r#"
     let src: [u8; 16] = [
         0x01u8, 0x23u8, 0x45u8, 0x67u8,
         0x89u8, 0xabu8, 0xcdu8, 0xefu8,
@@ -5240,65 +4382,23 @@ public machine main() crashes? Trap {
         && dst[11] == 0xefu8
         && dst[14] == 0xdeu8
         && dst[15] == 0u8;
-
-    transition ok_loads && ok_stores {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok_loads && ok_stores",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
 fn portable_simd_hardware_cmp_bitwise_sqrt_and_clamp_parity_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/f32x16.omg as f32x16;
-use {hardware}/simd/f32x4.omg as f32x4;
-use {hardware}/simd/f32x8.omg as f32x8;
-use {hardware}/simd/f64x2.omg as f64x2;
-use {hardware}/simd/f64x4.omg as f64x4;
-use {hardware}/simd/f64x8.omg as f64x8;
-use {hardware}/simd/i16x8.omg as i16x8;
-use {hardware}/simd/i32x4.omg as i32x4;
-use {hardware}/simd/i64x2.omg as i64x2;
-use {hardware}/simd/i8x16.omg as i8x16;
-use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u16x8.omg as u16x8;
-use {hardware}/simd/u32x16.omg as u32x16;
-use {hardware}/simd/u32x4.omg as u32x4;
-use {hardware}/simd/u32x8.omg as u32x8;
-use {hardware}/simd/u64x2.omg as u64x2;
-use {hardware}/simd/u64x4.omg as u64x4;
-use {hardware}/simd/u64x8.omg as u64x8;
-use {hardware}/simd/u8x16.omg as u8x16;
-use {hardware}/simd/u8x32.omg as u8x32;
-use {hardware}/simd/u8x64.omg as u8x64;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "f32x16", "f32x4", "f32x8", "f64x2", "f64x4", "f64x8", "i16x8", "i32x4", "i64x2",
+            "i8x16", "mask", "simd", "u16x8", "u32x16", "u32x4", "u32x8", "u64x2", "u64x4",
+            "u64x8", "u8x16", "u8x32", "u8x64",
+        ],
+        "",
+        "",
+        r#"
     // 1. u8x16 / i8x16 hardware cmp_ge / cmp_le / clamp
     let u8a: |simd|::Lanes<u8, 16> = |u8x16|::load(@[
         0u8, 127u8, 128u8, 255u8, 10u8, 10u8, 200u8, 50u8,
@@ -5476,36 +4576,10 @@ public machine main() crashes? Trap {
         && f64_8_cl.values[0] == 1.5f64
         && f64_8_cl.values[7] == 2.0f64
         && f64_8_ne == 51u64;
-
-    transition ok_8 && ok_16 && ok_32 && ok_64 && ok_wide_int && ok_flt {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok_8 && ok_16 && ok_32 && ok_64 && ok_wide_int && ok_flt",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
@@ -5560,14 +4634,17 @@ public machine main() {}
 
 #[test]
 fn hardware_vpslldq_vpsrldq_byte_shift_ops_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u8x16.omg as u8x16;
-use {hardware}/simd/i8x16.omg as i8x16;
-use {hardware}/x86_64/sse2.omg as x86_sse2;
-use {hardware}/x86_64/x86_64.omg as x86;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "simd",
+            "u8x16",
+            "i8x16",
+            "x86_64/sse2.omg as x86_sse2",
+            "x86_64/x86_64.omg as x86",
+        ],
+        "",
+        "",
+        r#"
     let raw: [u8; 16] = [
         10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8,
         18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8
@@ -5627,36 +4704,10 @@ public machine main() crashes? Trap {
         && xm_r2.bytes[0] == 14u8
         && i_left.values[0] == -5i8 && i_left.values[12] == 8i8 && i_left.values[13] == 0i8
         && i_right.values[0] == 0i8 && i_right.values[2] == 0i8 && i_right.values[3] == -8i8 && i_right.values[15] == 5i8;
-
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
@@ -5701,26 +4752,14 @@ public machine main() {}
 
 #[test]
 fn portable_simd_unaligned_le_slice_loads_stores_and_swap_bytes_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/f32x16.omg as f32x16;
-use {hardware}/simd/f32x4.omg as f32x4;
-use {hardware}/simd/f32x8.omg as f32x8;
-use {hardware}/simd/f64x2.omg as f64x2;
-use {hardware}/simd/f64x4.omg as f64x4;
-use {hardware}/simd/f64x8.omg as f64x8;
-use {hardware}/simd/i16x8.omg as i16x8;
-use {hardware}/simd/i32x4.omg as i32x4;
-use {hardware}/simd/i64x2.omg as i64x2;
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u16x8.omg as u16x8;
-use {hardware}/simd/u32x16.omg as u32x16;
-use {hardware}/simd/u32x4.omg as u32x4;
-use {hardware}/simd/u32x8.omg as u32x8;
-use {hardware}/simd/u64x2.omg as u64x2;
-use {hardware}/simd/u64x4.omg as u64x4;
-use {hardware}/simd/u64x8.omg as u64x8;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "f32x16", "f32x4", "f32x8", "f64x2", "f64x4", "f64x8", "i16x8", "i32x4", "i64x2",
+            "simd", "u16x8", "u32x16", "u32x4", "u32x8", "u64x2", "u64x4", "u64x8",
+        ],
+        "",
+        "",
+        r#"
     mutable buf: [u8; 67] = [
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
@@ -5856,36 +4895,10 @@ public machine main() crashes? Trap {
         && r_u64_8.values[7] == 18446744073709551615u64
         && r_f64_8.values[0] == -12.75f64
         && r_f64_8.values[7] == 1024.0625f64;
-
-    transition ok_u16 && ok_i16 && ok_u32 && ok_i32 && ok_f32 && ok_u64 && ok_i64 && ok_f64 && ok_wide {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok_u16 && ok_i16 && ok_u32 && ok_i32 && ok_f32 && ok_u64 && ok_i64 && ok_f64 && ok_wide",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
@@ -5900,12 +4913,7 @@ requires dst.length >= 15u64 {
 }
 public machine main() {}
 "#;
-    let scratch = project_source(source);
-    let (output, report) = observations::run(&scratch, &["build"], &["build.omg"]);
-    assert!(
-        !output.status.success(),
-        "store_le_bytes with length >= 15 must be refused, but succeeded:\n{report}"
-    );
+    let report = assert_simd_action_refused(source, "build", "store_le_bytes with length >= 15");
     assert!(
         !report.contains("expected an installed"),
         "store_le_bytes failed on import instead of buffer length contract:\n{report}"
@@ -5914,18 +4922,21 @@ public machine main() {}
 
 #[test]
 fn packed_vcvtdq2ps_and_saturating_vcvttps2dq_match_psi_and_native() {
-    let source = r#"
-use {hardware}/aarch64/aarch64.omg as aarch64;
-use {hardware}/aarch64/neon.omg as aarch64_neon;
-use {hardware}/x86_64/sse2.omg as x86_64_sse2;
-use {hardware}/x86_64/x86_64.omg as x86_64;
-use {hardware}/simd/f32x16.omg as f32x16;
-use {hardware}/simd/f32x4.omg as f32x4;
-use {hardware}/simd/f32x8.omg as f32x8;
-use {hardware}/simd/i32x4.omg as i32x4;
-use {hardware}/simd/simd.omg as simd;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "aarch64/aarch64.omg as aarch64",
+            "aarch64/neon.omg as aarch64_neon",
+            "x86_64/sse2.omg as x86_64_sse2",
+            "x86_64/x86_64.omg as x86_64",
+            "f32x16",
+            "f32x4",
+            "f32x8",
+            "i32x4",
+            "simd",
+        ],
+        "",
+        "",
+        r#"
     // 1. i32x4 -> f32x4 (including exact, rounding, i32::MAX, i32::MIN).
     let i_a: |simd|::Lanes<i32, 4> = |i32x4|::load(@[0i32, -42i32, 16777217i32, 2147483647i32]);
     let f_a: |simd|::Lanes<f32, 4> = |f32x4|::from_i32x4(@i_a);
@@ -6027,36 +5038,10 @@ public machine main() crashes? Trap {
         && a_rt.lanes[0] == -7i32
         && a_rt.lanes[2] == 19i32
         && a_rt.lanes[3] == 2147483647i32;
-
-    transition ok_i2f && ok_f2i && ok_wide && ok_arch {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok_i2f && ok_f2i && ok_wide && ok_arch",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
@@ -6073,28 +5058,25 @@ public machine bad(src: @[u32; 4]) -> [f32; 4] {
 }
 public machine main() {}
 "#;
-    let scratch = project_source(source);
-    let (output, report) = observations::run(&scratch, &["build"], &["build.omg"]);
-    assert!(
-        !output.status.success(),
-        "vcvtdq2ps with [u32; 4] must be refused, but succeeded:\n{report}"
-    );
+    assert_simd_action_refused(source, "build", "vcvtdq2ps with [u32; 4]");
 }
 
 #[test]
 fn packed_vpalignr_byte_align_and_rotate_match_psi_and_native() {
-    let source = r#"
-use {hardware}/aarch64/aarch64.omg as aarch64;
-use {hardware}/aarch64/neon.omg as aarch64_neon;
-use {hardware}/x86_64/ssse3.omg as x86_64_ssse3;
-use {hardware}/x86_64/x86_64.omg as x86_64;
-use {hardware}/simd/i8x16.omg as i8x16;
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u8x16.omg as u8x16;
-
-use {omega}/language/core/hardware/x86_64.omg as cpu;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "aarch64/aarch64.omg as aarch64",
+            "aarch64/neon.omg as aarch64_neon",
+            "x86_64/ssse3.omg as x86_64_ssse3",
+            "x86_64/x86_64.omg as x86_64",
+            "i8x16",
+            "simd",
+            "u8x16",
+            "omega:language/core/hardware/x86_64.omg as cpu",
+        ],
+        "",
+        "",
+        r#"
     let lo_arr: [u8; 16] = [
         0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8,
         8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8
@@ -6159,60 +5141,10 @@ public machine main() crashes? Trap {
         && arm_sres.lanes[0] == -3i8 && arm_sres.lanes[11] == 10i8 && arm_sres.lanes[15] == 14i8;
 
     check_x86(hi_arr, lo_arr);
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-
-machine check_x86(hi_arr: [u8; 16], lo_arr: [u8; 16]) crashes? Trap {
-    match |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
-        true -> exercise(hi_arr, lo_arr),
-        false -> unavailable()
-    };
-    machine unavailable() {}
-}
-
-machine exercise(hi_arr: [u8; 16], lo_arr: [u8; 16])
-    requires |cpu|::cpu_supports(|cpu|::Feature::Ssse3)
-    crashes? Trap
-{
-    let x_hi: |x86_64|::M128i = |x86_64|::M128i { bytes: hi_arr };
-    let x_lo: |x86_64|::M128i = |x86_64|::M128i { bytes: lo_arr };
-    let x_res: |x86_64|::M128i = |x86_64_ssse3|::mm_alignr_epi8::<4u64>(@x_hi, @x_lo);
-    let ok: bool8 =
-        x_res.bytes[0] == 4u8 && x_res.bytes[12] == 16u8 && x_res.bytes[15] == 19u8;
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok { true -> done(), false -> wrong() } machine done() {} machine wrong() crashes Trap { crash Trap; } } machine check_x86(hi_arr: [u8; 16], lo_arr: [u8; 16]) crashes? Trap { match |cpu|::cpu_supports(|cpu|::Feature::Ssse3) { true -> exercise(hi_arr, lo_arr), false -> unavailable() }; machine unavailable() {} } machine exercise(hi_arr: [u8; 16], lo_arr: [u8; 16]) requires |cpu|::cpu_supports(|cpu|::Feature::Ssse3) crashes? Trap { let x_hi: |x86_64|::M128i = |x86_64|::M128i { bytes: hi_arr }; let x_lo: |x86_64|::M128i = |x86_64|::M128i { bytes: lo_arr }; let x_res: |x86_64|::M128i = |x86_64_ssse3|::mm_alignr_epi8::<4u64>(@x_hi, @x_lo); let ok: bool8 = x_res.bytes[0] == 4u8 && x_res.bytes[12] == 16u8 && x_res.bytes[15] == 19u8; transition ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
@@ -6229,27 +5161,25 @@ public machine bad(hi: @[u8; 16], lo: @[u8; 16]) -> [u8; 16] {
 }
 public machine main() {}
 "#;
-    let scratch = project_source(source);
-    let (output, report) = observations::run(&scratch, &["build"], &["build.omg"]);
-    assert!(
-        !output.status.success(),
-        "vpalignr with count 16 must be refused, but succeeded:\n{report}"
-    );
+    assert_simd_action_refused(source, "build", "vpalignr with count 16");
 }
 
 #[test]
 fn packed_vpshufd_lane_shuffle_and_arch_wrappers_match_psi_and_native() {
-    let source = r#"
-use {hardware}/aarch64/aarch64.omg as aarch64;
-use {hardware}/aarch64/neon.omg as aarch64_neon;
-use {hardware}/x86_64/sse2.omg as x86_64_sse2;
-use {hardware}/x86_64/x86_64.omg as x86_64;
-use {hardware}/simd/f32x4.omg as f32x4;
-use {hardware}/simd/i32x4.omg as i32x4;
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u32x4.omg as u32x4;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "aarch64/aarch64.omg as aarch64",
+            "aarch64/neon.omg as aarch64_neon",
+            "x86_64/sse2.omg as x86_64_sse2",
+            "x86_64/x86_64.omg as x86_64",
+            "f32x4",
+            "i32x4",
+            "simd",
+            "u32x4",
+        ],
+        "",
+        "",
+        r#"
     let u_arr: [u32; 4] = [10u32, 20u32, 30u32, 40u32];
     let u: |simd|::Lanes<u32, 4> = |u32x4|::load(@u_arr);
 
@@ -6316,36 +5246,10 @@ public machine main() crashes? Trap {
         && au_dup0.lanes[0] == 10u32 && au_dup0.lanes[3] == 10u32
         && as_dup2.lanes[0] == -30i32 && as_dup2.lanes[3] == -30i32
         && af_dup1.lanes[0] == -2.5f32 && af_dup1.lanes[3] == -2.5f32;
-
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) =
-                observations::run(&scratch, &["build", "--target", target], &["build.omg"]);
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok",
+    );
+    assert_silent_and_linux_builds(source);
 }
 
 #[test]
@@ -6362,29 +5266,27 @@ public machine bad(src: @[u32; 4]) -> [u32; 4] {
 }
 public machine main() {}
 "#;
-    let scratch = project_source(source);
-    let (output, report) = observations::run(&scratch, &["build"], &["build.omg"]);
-    assert!(
-        !output.status.success(),
-        "vpshufd with control 256 must be refused, but succeeded:\n{report}"
-    );
+    assert_simd_action_refused(source, "build", "vpshufd with control 256");
 }
 
 #[test]
 fn hardware_vminps_vmaxps_vminpd_vmaxpd_match_psi_and_native() {
-    let source = r#"
-use {omega}/language/core/float/float.omg as flt;
-use {hardware}/aarch64/aarch64.omg as arm;
-use {hardware}/aarch64/neon.omg as arm_neon;
-use {hardware}/x86_64/sse2.omg as x86_sse2;
-use {hardware}/x86_64/x86_64.omg as x86;
-use {hardware}/simd/f32x4.omg as f32x4;
-use {hardware}/simd/f32x8.omg as f32x8;
-use {hardware}/simd/f64x2.omg as f64x2;
-use {hardware}/simd/f64x4.omg as f64x4;
-use {hardware}/simd/simd.omg as simd;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &[
+            "omega:language/core/float/float.omg as flt",
+            "aarch64/aarch64.omg as arm",
+            "aarch64/neon.omg as arm_neon",
+            "x86_64/sse2.omg as x86_sse2",
+            "x86_64/x86_64.omg as x86",
+            "f32x4",
+            "f32x8",
+            "f64x2",
+            "f64x4",
+            "simd",
+        ],
+        "",
+        "",
+        r#"
     let pos0_32: f32 = 0.0f32;
     let neg0_32: f32 = |flt|::from_bits(2147483648u32);
     let inf_32: f32 = |flt|::from_bits(2139095040u32);
@@ -6498,44 +5400,17 @@ public machine main() crashes? Trap {
         && x32_mx.lanes[0] == 2.25f32
         && x64_mn.lanes[1] == ninf_64
         && x64_mx.lanes[1] == inf_64;
-
-    transition ok32 && ok64 && ok_wrappers {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) = observations::run(
-                &scratch,
-                &["build", "--every-validator", "--target", target],
-                &["build.omg"],
-            );
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok32 && ok64 && ok_wrappers",
+    );
+    assert_silent_and_validated_builds(source, build_manifest::LINUX_PAIR_TARGETS);
 }
 
 #[test]
 fn if_convert_trampoline_diamond_and_flag_reuse_match_psi_and_native() {
-    let source = r#"
+    let source = &simd_check_program(
+        &[],
+        r#"
 machine step(off_s: u64, rng1: u64, pos_state: u64, neg_state: u64) -> u64 {
     let ge: bool8 = off_s >= rng1;
     let next_off: u64 = match ge {
@@ -6548,8 +5423,9 @@ machine step(off_s: u64, rng1: u64, pos_state: u64, neg_state: u64) -> u64 {
     };
     next_off +% (next_state <<% 16u64)
 }
-
-public machine main() crashes? Trap {
+"#,
+        "",
+        r#"
     let r0: u64 = step(10u64, 25u64, 3u64, 7u64);
     let r1: u64 = step(25u64, 25u64, 3u64, 7u64);
     let r2: u64 = step(40u64, 25u64, 3u64, 7u64);
@@ -6557,52 +5433,26 @@ public machine main() crashes? Trap {
         r0 == (10u64 +% (3u64 <<% 16u64))
         && r1 == (0u64 +% (7u64 <<% 16u64))
         && r2 == (15u64 +% (7u64 <<% 16u64));
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "macos_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) = observations::run(
-                &scratch,
-                &["build", "--every-validator", "--target", target],
-                &["build.omg"],
-            );
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok",
+    );
+    assert_silent_and_validated_builds(source, LINUX_X86_AND_MACOS_ARM64_TARGETS);
 }
 
 #[test]
 fn hardware_vnegps_vbslps_and_indexed_loads_match_psi_and_native() {
-    let source = r#"
-use {omega}/language/core/float/float.omg as flt;
-use {hardware}/aarch64/aarch64.omg as arm;
-use {hardware}/aarch64/neon.omg as arm_neon;
-use {hardware}/x86_64/sse2.omg as x86_sse2;
-use {hardware}/x86_64/x86_64.omg as x86;
-use {hardware}/simd/f32x4.omg as f32x4;
-use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/simd.omg as simd;
-
+    let source = &simd_check_program(
+        &[
+            "omega:language/core/float/float.omg as flt",
+            "aarch64/aarch64.omg as arm",
+            "aarch64/neon.omg as arm_neon",
+            "x86_64/sse2.omg as x86_sse2",
+            "x86_64/x86_64.omg as x86",
+            "f32x4",
+            "mask",
+            "simd",
+        ],
+        r#"
 machine slice_i32_sum(xs: @[i32], i0: u64, i1: u64) -> i32
 requires i0 < xs.length && i1 < xs.length {
     xs[i0] +% xs[i1]
@@ -6612,8 +5462,9 @@ machine slice_f32_copy_add(src: @[f32], dst: @mutable [f32], i: u64, j: u64)
 requires i < src.length && j < src.length && j < dst.length {
     dst[j] = src[i] + src[j];
 }
-
-public machine main() crashes? Trap {
+"#,
+        "",
+        r#"
     let pos0: f32 = 0.0f32;
     let neg0: f32 = |flt|::from_bits(2147483648u32);
     let ninf: f32 = |flt|::from_bits(4286578688u32);
@@ -6675,54 +5526,27 @@ public machine main() crashes? Trap {
         && x_sel.lanes[3] == -4.0f32;
 
     let ok_idx: bool8 = s_i32 == 66i32 && f32_dst[3] == 7.5f32;
-
-    transition ok_neg && ok_sel && ok_idx {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "macos_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) = observations::run(
-                &scratch,
-                &["build", "--every-validator", "--target", target],
-                &["build.omg"],
-            );
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok_neg && ok_sel && ok_idx",
+    );
+    assert_silent_and_validated_builds(source, LINUX_X86_AND_MACOS_ARM64_TARGETS);
 }
 
 #[test]
 fn dynamic_simd_splats_broadcast_in_register_and_match_psi_and_native() {
-    let source = r#"
-use {omega}/language/core/float/float.omg as flt;
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u8x16.omg as u8x16;
-use {hardware}/simd/i8x16.omg as i8x16;
-use {hardware}/simd/i16x8.omg as i16x8;
-use {hardware}/simd/u16x8.omg as u16x8;
-use {hardware}/simd/i32x4.omg as i32x4;
-use {hardware}/simd/u32x4.omg as u32x4;
-use {hardware}/simd/f32x4.omg as f32x4;
-
+    let source = &simd_check_program(
+        &[
+            "omega:language/core/float/float.omg as flt",
+            "simd",
+            "u8x16",
+            "i8x16",
+            "i16x8",
+            "u16x8",
+            "i32x4",
+            "u32x4",
+            "f32x4",
+        ],
+        r#"
 machine check_u8(x: u8) -> bool8 {
     let z: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let zv: |simd|::Lanes<u8, 16> = |u8x16|::load(@z);
@@ -6796,8 +5620,9 @@ machine check_f32_bits(bits: u32) -> bool8 {
         && |flt|::to_bits(out[2]) == bits
         && |flt|::to_bits(out[3]) == bits
 }
-
-public machine main() crashes? Trap {
+"#,
+        "",
+        r#"
     let ok_u8: bool8 = check_u8(0u8) && check_u8(1u8) && check_u8(127u8) && check_u8(255u8);
     let ok_i8: bool8 = check_i8(-128i8) && check_i8(-1i8) && check_i8(0i8) && check_i8(127i8);
     let ok_i16: bool8 = check_i16(-32768i16)
@@ -6820,48 +5645,19 @@ public machine main() crashes? Trap {
         && check_f32_bits(1069547520u32)
         && check_f32_bits(3257466880u32)
         && check_f32_bits(2143289344u32);
-
-    transition ok_u8 && ok_i8 && ok_i16 && ok_u16 && ok_i32 && ok_u32 && ok_f32 {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "macos_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) = observations::run(
-                &scratch,
-                &["build", "--every-validator", "--target", target],
-                &["build.omg"],
-            );
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok_u8 && ok_i8 && ok_i16 && ok_u16 && ok_i32 && ok_u32 && ok_f32",
+    );
+    assert_silent_and_validated_builds(source, LINUX_X86_AND_MACOS_ARM64_TARGETS);
 }
 
 #[test]
 fn packed_i32x4_unpack_transpose_matches_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/i32x4.omg as i32x4;
-use {hardware}/simd/simd.omg as simd;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &["i32x4", "simd"],
+        "",
+        "",
+        r#"
     let a0: [i32; 4] = [-2147483648i32, -1i32, 0i32, 2147483647i32];
     let a1: [i32; 4] = [10i32, -20i32, 30i32, -40i32];
     let a2: [i32; 4] = [-100i32, 200i32, -300i32, 400i32];
@@ -6900,50 +5696,17 @@ public machine main() crashes? Trap {
     let ok1: bool8 = out1[0] == -1i32 && out1[1] == -20i32 && out1[2] == 200i32 && out1[3] == 8i32;
     let ok2: bool8 = out2[0] == 0i32 && out2[1] == 30i32 && out2[2] == -300i32 && out2[3] == -9i32;
     let ok3: bool8 = out3[0] == 2147483647i32 && out3[1] == -40i32 && out3[2] == 400i32 && out3[3] == -10i32;
-
-    transition ok0 && ok1 && ok2 && ok3 {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) = observations::run(
-                &scratch,
-                &["build", "--every-validator", "--target", target],
-                &["build.omg"],
-            );
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok0 && ok1 && ok2 && ok3",
+    );
+    assert_silent_and_validated_builds(source, LINUX_AND_MACOS_ARM64_TARGETS);
 }
 
 #[test]
 fn packed_4x32_external_stores_coalesce_and_f32x4_shuffle_const_no_spills() {
-    let source = r#"
-use {hardware}/simd/u32x4.omg as u32x4;
-use {hardware}/simd/i32x4.omg as i32x4;
-use {hardware}/simd/i16x8.omg as i16x8;
-use {hardware}/simd/f32x4.omg as f32x4;
-use {hardware}/simd/simd.omg as simd;
-
+    let source = &simd_check_program(
+        &["u32x4", "i32x4", "i16x8", "f32x4", "simd"],
+        r#"
 public machine store_u32_le(
     dst: @mutable [u8],
     offset: u64,
@@ -7035,8 +5798,9 @@ terminates by steps {
         false -> {}
     }
 }
-
-public machine main() crashes? Trap {
+"#,
+        "",
+        r#"
     let src_u32: [u8; 16] = [
         1u8, 0u8, 0u8, 0u8,
         2u8, 0u8, 0u8, 0u8,
@@ -7091,65 +5855,25 @@ public machine main() crashes? Trap {
         && rot_l.values[3] == 8.0f32
         && rot_r.values[0] == 2.0f32
         && rot_r.values[1] == 8.0f32;
-
-    transition u_ok && i_ok && f_ok && i16_ok && shuf_ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "u_ok && i_ok && f_ok && i16_ok && shuf_ok",
+    );
     assert_silent_return_under_each_selection(source);
 
     // The execution checks above include inlining. Keep these helpers
     // separate so each store and its own stack frame can be inspected.
-    let scratch = selected_project_source(source, &["SelectedPackedVectorPromotion"]);
-    let build = scratch.path().join("build.omg");
-    let base = fs::read_to_string(&build).unwrap().replacen(
-        "    Optimizations::enable(",
-        "    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);\n    Optimizations::enable(",
-        1,
+    let scratch = build_targets_with_validators(
+        source,
+        &["SelectedPackedVectorPromotion"],
+        true,
+        LINUX_AND_MACOS_ARM64_TARGETS,
     );
-    for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
-        let build_source = base
-            .lines()
-            .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-            .collect::<Vec<_>>()
-            .join("\n");
-        fs::write(&build, build_source).unwrap();
-        let output_directory = format!("out-{target}");
-        let (output, report) = observations::run(
-            &scratch,
-            &[
-                "build",
-                "--every-validator",
-                "--target",
-                target,
-                "--build-dir",
-                &output_directory,
-            ],
-            &["build.omg"],
-        );
-        assert!(output.status.success(), "{target} build failed:\n{report}");
-    }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         let executable = scratch.path().join("out-macos_arm64/simd_lane_add");
-        let run = std::process::Command::new(&executable).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "macos_arm64 run failed: {run:?}"
-        );
+        observations::project::assert_executable_exit(&executable, 0, "macos_arm64 run failed");
 
-        let disassembler_output = std::process::Command::new("otool")
-            .args(["-tV"])
-            .arg(&executable)
-            .output()
-            .unwrap();
-        assert!(disassembler_output.status.success());
-        let text = String::from_utf8_lossy(&disassembler_output.stdout);
+        let text = native_binary::disassemble_macos_macho_text(&executable);
         let mut store16_zero_spill_count = 0usize;
         let mut saw_reverse = false;
         for section in text.split("\n_omega_terminal_machine_").skip(1) {
@@ -7196,13 +5920,8 @@ public machine main() crashes? Trap {
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         let executable = scratch.path().join("out-linux_x86_64/simd_lane_add");
-        let run = std::process::Command::new(&executable).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "linux_x86_64 run failed: {run:?}"
-        );
-        let text = disassemble_linux_x86_64(&executable);
+        observations::project::assert_executable_exit(&executable, 0, "linux_x86_64 run failed");
+        let text = native_binary::disassemble_linux_x86_64(&executable);
         assert!(
             text.contains("vpshufd"),
             "expected register-only vpshufd in linux_x86_64 disassembly:\n{text}"
@@ -7212,13 +5931,11 @@ public machine main() crashes? Trap {
 
 #[test]
 fn packed_i16x8_mul_add_sub_widen_add_and_u8x16_ext_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/i16x8.omg as i16x8;
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u8x16.omg as u8x16;
-use {hardware}/simd/u8x8.omg as u8x8;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &["i16x8", "simd", "u8x16", "u8x8"],
+        "",
+        "",
+        r#"
     // 1. i16x8::mul_add and i16x8::mul_sub (including negative values and wrapping overflow)
     let acc_arr: [i16; 8] = [100i16, -50i16, 32760i16, -32760i16, 10i16, 20i16, 30i16, 40i16];
     let a_arr: [i16; 8]   = [5i16, -3i16, 4i16, 5i16, 20i16, -20i16, 0i16, 100i16];
@@ -7315,50 +6032,19 @@ public machine main() crashes? Trap {
         && s05_lo.values[0] == 70i16 && s05_hi.values[0] == 230i16
         && tap_lo.values[0] == 1120i16 && tap_lo.values[7] == 3360i16
         && tap_hi.values[0] == 3680i16;
-
-    transition ok_mla && ok_mls && ok_wa && ok_ext_mc {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) = observations::run(
-                &scratch,
-                &["build", "--every-validator", "--target", target],
-                &["build.omg"],
-            );
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok_mla && ok_mls && ok_wa && ok_ext_mc",
+    );
+    assert_silent_and_validated_builds(source, LINUX_AND_MACOS_ARM64_TARGETS);
 }
 
 #[test]
 fn packed_vmovmskps_and_vmovmskpd_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/mask.omg as smask;
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u32x4.omg as u32x4;
-use {hardware}/simd/u64x2.omg as u64x2;
-
-public machine main() crashes? Trap {
+    let source = &simd_check_program(
+        &["simd/mask.omg as smask", "simd", "u32x4", "u64x2"],
+        "",
+        "",
+        r#"
     let a32: |simd|::Lanes<u32, 4> = |u32x4|::load(@[10u32, 20u32, 30u32, 40u32]);
     let b32: |simd|::Lanes<u32, 4> = |u32x4|::load(@[10u32, 99u32, 30u32, 40u32]);
     let m32_eq: |smask|::Mask<u32, 4> = |u32x4|::cmp_eq(@a32, @b32);
@@ -7398,39 +6084,10 @@ public machine main() crashes? Trap {
         && |smask|::to_bitmask_u64x2(@m64_all) == 3u64
         && |smask|::all_u64x2(@m64_all)
         && |smask|::to_bitmask_u64x2(@m64_msb) == 1u64;
-
-    transition ok32 && ok64 {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) = observations::run(
-                &scratch,
-                &["build", "--every-validator", "--target", target],
-                &["build.omg"],
-            );
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok32 && ok64",
+    );
+    assert_silent_and_validated_builds(source, LINUX_AND_MACOS_ARM64_TARGETS);
 }
 #[test]
 fn packed_u8x16_ext_rejects_out_of_range_imm() {
@@ -7444,22 +6101,14 @@ public machine main() {
     let _bad: |simd|::Lanes<u8, 16> = |u8x16|::ext::<16u64>(@a, @b);
 }
 "#;
-    let scratch = project_source(source);
-    let (output, report) = observations::run(&scratch, &["--check"], &["build.omg"]);
-    assert!(
-        !output.status.success(),
-        "out-of-range u8x16::ext::<16> must be refused at compile time:\n{report}"
-    );
+    assert_simd_action_refused(source, "--check", "out-of-range u8x16::ext::<16>");
 }
 
 #[test]
 fn packed_ubfx_umull_umlal_uqrshrn_and_mla_coalescing_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/i16x8.omg as i16x8;
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u16x8.omg as u16x8;
-use {hardware}/simd/u8x8.omg as u8x8;
-
+    let source = &simd_check_program(
+        &["i16x8", "simd", "u16x8", "u8x8"],
+        r#"
 machine cabac_ubfx(rng: u64) -> u64 {
     let q: u64 = (rng >> 6u64) & 3u64;
     let b: u64 = (rng >> 8u64) & 255u64;
@@ -7546,8 +6195,9 @@ terminates by rem
                 w00, w01, w10, w11, lim_s, lim_d)
         }
 }
-
-public machine main() crashes? Trap {
+"#,
+        "",
+        r#"
     mutable src: [u8; 32] = [
         10u8, 20u8, 30u8, 40u8, 50u8, 60u8, 70u8, 80u8, 90u8, 100u8,
         15u8, 25u8, 35u8, 45u8, 55u8, 65u8, 75u8, 85u8, 95u8, 105u8,
@@ -7613,64 +6263,18 @@ public machine main() crashes? Trap {
         && dst1[4] == dst2[4] && dst1[5] == dst2[5] && dst1[6] == dst2[6] && dst1[7] == dst2[7]
         && dst1[8] == dst2[8] && dst1[9] == dst2[9] && dst1[10] == dst2[10] && dst1[11] == dst2[11]
         && dst1[12] == dst2[12] && dst1[13] == dst2[13] && dst1[14] == dst2[14] && dst1[15] == dst2[15];
-
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "ok",
+    );
     assert_silent_return_under_each_selection(source);
 
-    let scratch = selected_project_source(
-        source,
-        &[
-            "SelectedAcyclicCallInlining",
-            "SelectedPackedVectorPromotion",
-        ],
-    );
-    let build = scratch.path().join("build.omg");
-    let base = fs::read_to_string(&build).unwrap();
-    for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
-        let build_source = base
-            .lines()
-            .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-            .collect::<Vec<_>>()
-            .join("\n");
-        fs::write(&build, build_source).unwrap();
-        let output_directory = scratch.path().join(format!("out-{target}"));
-        let (output, report) = observations::run(
-            &scratch,
-            &[
-                "build",
-                "--every-validator",
-                "--target",
-                target,
-                "--build-dir",
-                output_directory.to_str().unwrap(),
-            ],
-            &["build.omg"],
-        );
-        assert!(output.status.success(), "{target} build failed: {report}");
-    }
+    let scratch =
+        build_targets_with_validators(source, SELECTIONS[1], false, LINUX_AND_MACOS_ARM64_TARGETS);
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         let executable = scratch.path().join("out-macos_arm64/simd_lane_add");
-        let run = std::process::Command::new(&executable).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "macos_arm64 run failed: {run:?}"
-        );
-        let disassembler_output = std::process::Command::new("otool")
-            .args(["-tV"])
-            .arg(&executable)
-            .output()
-            .unwrap();
-        assert!(disassembler_output.status.success());
-        let text = String::from_utf8_lossy(&disassembler_output.stdout);
+        observations::project::assert_executable_exit(&executable, 0, "macos_arm64 run failed");
+        let text = native_binary::disassemble_macos_macho_text(&executable);
         let mut saw_ubfx = false;
         let mut saw_umlal_loop = false;
         let mut saw_mla_loop = false;
@@ -7738,13 +6342,8 @@ public machine main() crashes? Trap {
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         let executable = scratch.path().join("out-linux_x86_64/simd_lane_add");
-        let run = std::process::Command::new(&executable).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "linux_x86_64 run failed: {run:?}"
-        );
-        let text = disassemble_linux_x86_64(&executable);
+        observations::project::assert_executable_exit(&executable, 0, "linux_x86_64 run failed");
+        let text = native_binary::disassemble_linux_x86_64(&executable);
         assert!(
             text.contains("pmullw") && text.contains("packuswb"),
             "expected baseline SSE2 pmullw + packuswb in linux_x86_64 disassembly:\n{text}"
@@ -7777,15 +6376,11 @@ public machine main() {{
 
 #[test]
 fn packed_avx2_int256_all_ops_agree_psi_native_and_cross_targets() {
-    let source = r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/i16x8.omg as i16x8;
-use {hardware}/simd/i16x16.omg as i16x16;
-use {hardware}/simd/i32x8.omg as i32x8;
-use {hardware}/simd/u8x16.omg as u8x16;
-use {hardware}/simd/u8x32.omg as u8x32;
-
-public machine main() crashes? Trap terminates? {
+    let source = &simd_check_program(
+        &["simd", "i16x8", "i16x16", "i32x8", "u8x16", "u8x32"],
+        "",
+        "terminates?",
+        r#"
     let a16: |simd|::Lanes<i16, 16> = |i16x16|::load(@[
         10i16, -20i16, 30000i16, -30000i16, 100i16, -100i16, 7i16, -8i16,
         1000i16, -1000i16, 32767i16, -32768i16, 42i16, -42i16, 512i16, -512i16
@@ -8074,39 +6669,10 @@ public machine main() crashes? Trap terminates? {
         && uwhi.values[18] == ub.values[24] && uwhi.values[19] == ub.values[25]
         && uwhi.values[28] == ua.values[30] && uwhi.values[29] == ua.values[31]
         && uwhi.values[30] == ub.values[30] && uwhi.values[31] == ub.values[31];
-
-    transition ok_16 && ok_madd && ok_32 && ok_pack && ok_narrow && ok_widen && ok_u8x32 && ok_in_lanes {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) = observations::run(
-                &scratch,
-                &["build", "--every-validator", "--target", target],
-                &["build.omg"],
-            );
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok_16 && ok_madd && ok_32 && ok_pack && ok_narrow && ok_widen && ok_u8x32 && ok_in_lanes",
+    );
+    assert_silent_and_validated_builds(source, LINUX_AND_MACOS_ARM64_TARGETS);
 }
 
 #[test]
@@ -8120,23 +6686,18 @@ public machine main() {
     let _bad: |simd|::Lanes<i16, 16> = |i16x16|::shift_right_arithmetic::<16u64>(@a);
 }
 "#;
-    let scratch = project_source(source);
-    let (output, report) = observations::run(&scratch, &["--check"], &["build.omg"]);
-    assert!(
-        !output.status.success(),
-        "out-of-range i16x16::shift_right_arithmetic::<16> must be refused at compile time:\n{report}"
+    assert_simd_action_refused(
+        source,
+        "--check",
+        "out-of-range i16x16::shift_right_arithmetic::<16>",
     );
 }
 
 #[test]
 fn packed_udot_sdot_and_aarch64_ldpq_stpq_zero_bytes_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/i32x4.omg as i32x4;
-use {hardware}/simd/i8x16.omg as i8x16;
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/u32x4.omg as u32x4;
-use {hardware}/simd/u8x16.omg as u8x16;
-
+    let source = &simd_check_program(
+        &["i32x4", "i8x16", "simd", "u32x4", "u8x16"],
+        r#"
 machine udot_acc_loop(
     a: @[u8], b: @[u8], off: u64, rem: u64, acc: |simd|::Lanes<u32, 4>, lim: u64
 ) -> |simd|::Lanes<u32, 4>
@@ -8232,8 +6793,9 @@ machine check_bulk_zero() -> bool8 {
     big1083[1082] = 11u8;
     z0 && small64[0] == 3u8 && small64[63] == 5u8 && big1083[0] == 7u8 && big1083[1082] == 11u8
 }
-
-public machine main() crashes? Trap {
+"#,
+        "",
+        r#"
     let ua: [u8; 64] = [
         1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8,
         255u8, 255u8, 255u8, 255u8, 10u8, 20u8, 30u8, 40u8, 100u8, 101u8, 102u8, 103u8, 0u8, 1u8, 2u8, 3u8,
@@ -8307,75 +6869,25 @@ public machine main() crashes? Trap {
         && copy_dst[31] == 206u8
         && copy_dst[63] == 15u8
         && check_bulk_zero();
-
-    transition ok {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "ok",
+    );
     assert_silent_return_under_each_selection(source);
 
     // Keep the inspected loop helpers as separate functions (SIMD leaves still
     // inline under `SelectedPackedVectorPromotion`) after #29116 prunes
     // unreachable inlined callees; full inlining is already checked above.
-    let scratch = selected_project_source(
+    let scratch = build_targets_with_validators(
         source,
         &["TargetScalarCleanup", "SelectedPackedVectorPromotion"],
+        true,
+        build_manifest::ALL_HOSTED_TARGETS,
     );
-    let build = scratch.path().join("build.omg");
-    let base = fs::read_to_string(&build).unwrap().replacen(
-        "    Optimizations::enable(",
-        "    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);\n    Optimizations::enable(",
-        1,
-    );
-    for target in [
-        "linux_x86_64",
-        "linux_arm64",
-        "macos_arm64",
-        "macos_x86_64",
-        "windows_x86_64",
-        "windows_arm64",
-    ] {
-        let build_source = base
-            .lines()
-            .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-            .collect::<Vec<_>>()
-            .join("\n");
-        fs::write(&build, build_source).unwrap();
-        let output_directory = scratch.path().join(format!("out-{target}"));
-        let (output, report) = observations::run(
-            &scratch,
-            &[
-                "build",
-                "--every-validator",
-                "--target",
-                target,
-                "--build-dir",
-                output_directory.to_str().unwrap(),
-            ],
-            &["build.omg"],
-        );
-        assert!(output.status.success(), "{target} build failed: {report}");
-    }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         let executable = scratch.path().join("out-macos_arm64/simd_lane_add");
-        let run = std::process::Command::new(&executable).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "macos_arm64 run failed: {run:?}"
-        );
-        let disassembler_output = std::process::Command::new("otool")
-            .args(["-tV"])
-            .arg(&executable)
-            .output()
-            .unwrap();
-        assert!(disassembler_output.status.success());
-        let text = String::from_utf8_lossy(&disassembler_output.stdout);
+        observations::project::assert_executable_exit(&executable, 0, "macos_arm64 run failed");
+        let text = native_binary::disassemble_macos_macho_text(&executable);
         let mut saw_udot_loop = false;
         let mut saw_sdot_loop = false;
         let mut saw_copy_add_pair = false;
@@ -8465,18 +6977,11 @@ public machine main() crashes? Trap {
 
 #[test]
 fn wave_z2_simd_seal_and_av1_u16x8_primitives_match_psi_and_native() {
-    let source = r#"
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/u8x8.omg as u8x8;
-use {hardware}/simd/u8x16.omg as u8x16;
-use {hardware}/simd/i16x8.omg as i16x8;
-use {hardware}/simd/u16x8.omg as u16x8;
-use {hardware}/simd/i32x4.omg as i32x4;
-use {hardware}/simd/u32x4.omg as u32x4;
-use {hardware}/simd/f32x4.omg as f32x4;
-use {hardware}/simd/f64x2.omg as f64x2;
-
+    let source = &simd_check_program(
+        &[
+            "simd", "mask", "u8x8", "u8x16", "i16x8", "u16x8", "i32x4", "u32x4", "f32x4", "f64x2",
+        ],
+        r#"
 // 1. u8x16::from_slice / store_slice -> ldr q / str q (zero scalar ldrb/strb)
 machine copy_u8x16_xor(
     src: @[u8],
@@ -8590,8 +7095,9 @@ machine av1_msac_and_cdef_kernel(
     $out_u8 = narrow;
     ((|mask|::to_bitmask_u16x8(@m_ge) & 255u64) << 8u64) | (|mask|::to_bitmask_u16x8(@m_gt) & 255u64)
 }
-
-public machine main() crashes? Trap {
+"#,
+        "",
+        r#"
     // 1. u8x16 from_slice / store_slice
     let src_bytes: [u8; 32] = [
         0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8,
@@ -8780,74 +7286,29 @@ public machine main() crashes? Trap {
         && av1_i16[6] == 8000i16 && av1_i16[7] == 2048i16
         && av1_u8[0] == 0u8 && av1_u8[1] == 63u8 && av1_u8[2] == 250u8 && av1_u8[3] == 0u8
         && av1_u8[4] == 0u8 && av1_u8[5] == 0u8 && av1_u8[6] == 255u8 && av1_u8[7] == 128u8;
-
-    transition ok_slice && ok_splat && ok_reduce && ok_bytes && ok_av1 {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
+"#,
+        "ok_slice && ok_splat && ok_reduce && ok_bytes && ok_av1",
+    );
     // 1. Psi interpreter exit 0 on default selection.
     assert_silent_return_under_each_selection(source);
 
     // 2. Full 6-target native matrix build with --every-validator!
-    let scratch = selected_project_source(
+    let scratch = build_targets_with_validators(
         source,
-        &[
-            "SelectedAcyclicCallInlining",
-            "SelectedPackedVectorPromotion",
-        ],
+        SELECTIONS[1],
+        false,
+        build_manifest::ALL_HOSTED_TARGETS,
     );
-    let build = scratch.path().join("build.omg");
-    let base = fs::read_to_string(&build).unwrap();
-    for target in [
-        "linux_x86_64",
-        "linux_arm64",
-        "macos_arm64",
-        "macos_x86_64",
-        "windows_x86_64",
-        "windows_arm64",
-    ] {
-        let build_source = base
-            .lines()
-            .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-            .collect::<Vec<_>>()
-            .join("\n");
-        fs::write(&build, build_source).unwrap();
-        let output_directory = scratch.path().join(format!("out-{target}"));
-        let (output, report) = observations::run(
-            &scratch,
-            &[
-                "build",
-                "--every-validator",
-                "--target",
-                target,
-                "--build-dir",
-                output_directory.to_str().unwrap(),
-            ],
-            &["build.omg"],
-        );
-        assert!(output.status.success(), "{target} build failed: {report}");
-    }
 
     // 3. Execute macos_arm64 binary and pin exact NEON disassembly!
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         let executable = scratch.path().join("out-macos_arm64/simd_lane_add");
-        let run = std::process::Command::new(&executable).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "macos_arm64 native run failed: {run:?}"
+        observations::project::assert_executable_exit(
+            &executable,
+            0,
+            "macos_arm64 native run failed",
         );
-        let disassembler_output = std::process::Command::new("otool")
-            .args(["-tV"])
-            .arg(&executable)
-            .output()
-            .unwrap();
-        assert!(disassembler_output.status.success());
-        let text = String::from_utf8_lossy(&disassembler_output.stdout);
+        let text = native_binary::disassemble_macos_macho_text(&executable);
         let mut saw_copy_xor = false;
         let mut saw_dynamic_splats = false;
         let mut saw_reduce_and_mask = false;
@@ -8987,15 +7448,12 @@ fn x86_crypto_deployments_select_only_the_declared_instructions() {
         ),
     ] {
         let set_deployment = |scratch: &TemporaryDirectory, deployment: &str| {
-            let build_path = scratch.path().join("build.omg");
-            let build = fs::read_to_string(&build_path).unwrap().replacen(
-                "    Build::bind(",
+            insert_manifest_statements(
+                scratch,
                 &format!(
-                    "    builder.x86_deployment_features = X86DeploymentFeatures::{deployment};\n    Build::bind("
+                    "    builder.x86_deployment_features = X86DeploymentFeatures::{deployment};"
                 ),
-                1,
             );
-            fs::write(build_path, build).unwrap();
         };
         let deployed_project = |deployment: &str| {
             let scratch = project_source(source);
@@ -9041,7 +7499,9 @@ fn x86_crypto_deployments_select_only_the_declared_instructions() {
                 &["build.omg"],
             );
             assert!(output.status.success(), "{report}");
-            let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
+            let disassembly = native_binary::disassemble_linux_x86_64(
+                &scratch.path().join("build/simd_lane_add"),
+            );
             if scratch.path() == baseline.path() {
                 let code = disassembly
                     .split_once("Disassembly of section .data:")
@@ -9072,13 +7532,10 @@ fn x86_crypto_deployments_select_only_the_declared_instructions() {
 
         if available {
             let comparison = deployed_project(deployment);
-            let build_path = comparison.path().join("build.omg");
-            let build = fs::read_to_string(&build_path).unwrap().replacen(
-                "    Build::bind(",
-                "    _ = builder.tests.group::<|app|::CryptoVectors::compare>();\n    Build::bind(",
-                1,
+            insert_manifest_statements(
+                &comparison,
+                "    _ = builder.tests.group::<|app|::CryptoVectors::compare>();",
             );
-            fs::write(build_path, build).unwrap();
             let (output, report) = observations::run(
                 &comparison,
                 &["build", "--target", "linux_x86_64", "--compare-tests"],
@@ -9124,13 +7581,9 @@ fn counted_f32_keeps_separate_rounding_and_nan_order_through_cleanup() {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         // A scalar fallback would also pass the bit comparisons.
-        let disassembly = std::process::Command::new("otool")
-            .arg("-tvV")
-            .arg(project.path().join("build/neon_edges"))
-            .output()
-            .unwrap();
-        assert!(disassembly.status.success(), "{disassembly:?}");
-        let assembly = String::from_utf8_lossy(&disassembly.stdout);
+        let assembly = native_binary::disassemble_macos_macho_verbose(
+            &project.path().join("build/neon_edges"),
+        );
         // Array initialization elsewhere in the binary also emits paired stores.
         let scale_add = assembly
             .split(":\n")
@@ -9154,13 +7607,10 @@ fn ml_tensor_dot_half_and_reductions_match_psi_and_native() {
     let source = include_str!("../../fixtures/simd/positive/ml_tensor/main.omg");
     assert_silent_return_under_each_selection(source);
     let comparison = project_source(source);
-    let build = comparison.path().join("build.omg");
-    let text = fs::read_to_string(&build).unwrap().replacen(
-        "    Build::bind(",
-        "    _ = builder.tests.group::<|app|::SimdChecks::compare>();\n    Build::bind(",
-        1,
+    insert_manifest_statements(
+        &comparison,
+        "    _ = builder.tests.group::<|app|::SimdChecks::compare>();",
     );
-    fs::write(build, text).unwrap();
     let (output, report) =
         observations::run(&comparison, &["build", "--compare-tests"], &["build.omg"]);
     assert!(output.status.success(), "{report}");
@@ -9177,7 +7627,7 @@ fn ml_tensor_dot_half_and_reductions_match_psi_and_native() {
         );
         assert!(output.status.success(), "{report}");
         let binary = scratch.path().join("build/simd_lane_add");
-        let disassembly = disassemble_linux_x86_64(&binary);
+        let disassembly = native_binary::disassemble_linux_x86_64(&binary);
         assert!(!disassembly.contains("vpdpbusd"), "{disassembly}");
         // Returning a 32-byte result in one YMM store requires an AVX-capable
         // deployment. Keep the baseline check independent of that guarantee.
@@ -9202,7 +7652,8 @@ fn ml_tensor_dot_half_and_reductions_match_psi_and_native() {
             &["build.omg"],
         );
         assert!(output.status.success(), "{report}");
-        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
+        let disassembly =
+            native_binary::disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
         assert!(!disassembly.contains("vpdpbusd"), "{disassembly}");
         let register_only_dots = disassembly
             .split("\tret\n")
@@ -9320,13 +7771,13 @@ machine standalone_from_i32x8(\n\
 }}\n"
     );
     let scratch = project_source(&wrapped);
-    let path = scratch.path().join("build.omg");
-    let build = fs::read_to_string(&path).unwrap().replacen(
-        "    Build::bind(",
-        "    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);\n    Build::bind(",
-        1,
+    insert_manifest_statements(
+        &scratch,
+        &build_manifest::optimization_disable_statements(
+            "builder",
+            &["SelectedAcyclicCallInlining"],
+        ),
     );
-    fs::write(path, build).unwrap();
     scratch
 }
 
@@ -9363,7 +7814,8 @@ fn check_vnni_tensor_dot(deployment: &str, prefix: u8, available: bool) {
         &["build.omg"],
     );
     assert!(output.status.success(), "{report}");
-    let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
+    let disassembly =
+        native_binary::disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
     let expected_prefix = format!("{prefix:02x} ");
     let dot_count = |body: &str| {
         body.lines()
@@ -9418,15 +7870,18 @@ fn check_vnni_tensor_dot(deployment: &str, prefix: u8, available: bool) {
 
 #[test]
 fn packed_avx2_f32x8_min_max_and_converts_agree_psi_native_and_cross_targets() {
-    let source = r#"
-use {omega}/language/core/float/float.omg as flt;
-use {hardware}/simd/simd.omg as simd;
-use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/f32x8.omg as f32x8;
-use {hardware}/simd/i16x8.omg as i16x8;
-use {hardware}/simd/i32x8.omg as i32x8;
-
-public machine main() crashes? Trap terminates? {
+    let source = &simd_check_program(
+        &[
+            "omega:language/core/float/float.omg as flt",
+            "simd",
+            "mask",
+            "f32x8",
+            "i16x8",
+            "i32x8",
+        ],
+        "",
+        "terminates?",
+        r#"
     let nan: f32 = 0.0f32 / 0.0f32;
     let pos_inf: f32 = 1.0f32 / 0.0f32;
     let neg_inf: f32 = -1.0f32 / 0.0f32;
@@ -9581,39 +8036,10 @@ public machine main() crashes? Trap terminates? {
         splat_i16.values[0] == -1234i16
         && splat_i16.values[3] == -1234i16
         && splat_i16.values[7] == -1234i16;
-
-    transition ok_minmax && ok_to_i32 && ok_from_i32 && ok_halves && ok_neg && ok_cmp_select && ok_splat_i16 {
-        true -> done(),
-        false -> wrong()
-    }
-    machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
-}
-"#;
-    assert_silent_return_under_each_selection(source);
-
-    for selected in SELECTIONS {
-        let scratch = selected_project_source(source, selected);
-        let build = scratch.path().join("build.omg");
-        let base = fs::read_to_string(&build).unwrap();
-        for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
-            let build_source = base
-                .lines()
-                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fs::write(&build, build_source).unwrap();
-            let (output, report) = observations::run(
-                &scratch,
-                &["build", "--every-validator", "--target", target],
-                &["build.omg"],
-            );
-            assert!(
-                output.status.success(),
-                "{target} build ({selected:?}): {report}"
-            );
-        }
-    }
+"#,
+        "ok_minmax && ok_to_i32 && ok_from_i32 && ok_halves && ok_neg && ok_cmp_select && ok_splat_i16",
+    );
+    assert_silent_and_validated_builds(source, LINUX_AND_MACOS_ARM64_TARGETS);
 }
 
 #[test]
@@ -9621,33 +8047,7 @@ fn columnar_lane_operations_agree_in_psi_and_native() {
     let source = include_str!("../../fixtures/simd/positive/columnar_lane_operations/main.omg");
     assert_silent_return_under_each_selection(source);
 
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let scratch = project_source(source);
-        let (output, report) = observations::run(
-            &scratch,
-            &["build", "--target", "linux_x86_64"],
-            &["build.omg"],
-        );
-        assert!(output.status.success(), "{report}");
-        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
-        assert!(disassembly.contains("vpermd"), "{disassembly}");
-    }
-
-    let scratch = project_source(source);
-    let build_path = scratch.path().join("build.omg");
-    let build_source = fs::read_to_string(&build_path).unwrap();
-    let arm_build = build_source
-        .lines()
-        .filter(|line| !line.contains("Build::bind(") || line.contains("linux_arm64"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    fs::write(build_path, arm_build).unwrap();
-    let (output, report) = observations::run(
-        &scratch,
-        &["build", "--every-validator", "--target", "linux_arm64"],
-        &["build.omg"],
-    );
-    assert!(output.status.success(), "{report}");
+    assert_linux_x86_64_disassembly_and_arm64_validated_build(source, &["vpermd"]);
 }
 
 #[test]
@@ -9760,34 +8160,7 @@ public machine main() crashes? Trap {
 "#;
     assert_silent_return_under_each_selection(source);
 
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let scratch = project_source(source);
-        let (output, report) = observations::run(
-            &scratch,
-            &["build", "--target", "linux_x86_64"],
-            &["build.omg"],
-        );
-        assert!(output.status.success(), "{report}");
-        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
-        assert!(disassembly.contains("vpmulhw"), "{disassembly}");
-        assert!(disassembly.contains("vpmaddubsw"), "{disassembly}");
-    }
-
-    let scratch = project_source(source);
-    let build_path = scratch.path().join("build.omg");
-    let build_source = fs::read_to_string(&build_path).unwrap();
-    let arm_build = build_source
-        .lines()
-        .filter(|line| !line.contains("Build::bind(") || line.contains("linux_arm64"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    fs::write(build_path, arm_build).unwrap();
-    let (output, report) = observations::run(
-        &scratch,
-        &["build", "--every-validator", "--target", "linux_arm64"],
-        &["build.omg"],
-    );
-    assert!(output.status.success(), "{report}");
+    assert_linux_x86_64_disassembly_and_arm64_validated_build(source, &["vpmulhw", "vpmaddubsw"]);
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -9795,20 +8168,18 @@ public machine main() crashes? Trap {
 fn tagged_atomic_u128_matches_psi_and_emits_cmpxchg16b() {
     let source = include_str!("../../fixtures/synchronization/positive/atomic_u128/main.omg");
     let scratch = project_source(source);
-    let build_path = scratch.path().join("build.omg");
-    let build = fs::read_to_string(&build_path).unwrap().replacen(
-        "    Build::bind(",
-        "    builder.x86_deployment_features = X86DeploymentFeatures::CompareExchange16Bytes;\n    _ = builder.tests.group::<|app|::WideCompareExchangeChecks::compare>();\n    Build::bind(",
-        1,
+    insert_manifest_statements(
+        &scratch,
+        "    builder.x86_deployment_features = X86DeploymentFeatures::CompareExchange16Bytes;\n    _ = builder.tests.group::<|app|::WideCompareExchangeChecks::compare>();",
     );
-    fs::write(build_path, build).unwrap();
     let (emitted, report) = observations::run(
         &scratch,
         &["build", "--compare-tests", "--target", "linux_x86_64"],
         &["build.omg"],
     );
     assert!(emitted.status.success(), "{report}");
-    let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
+    let disassembly =
+        native_binary::disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
     assert!(disassembly.contains("lock cmpxchg16b"), "{disassembly}");
 }
 
@@ -9946,61 +8317,17 @@ public machine main() crashes? Trap {
 "#;
     assert_silent_return_under_each_selection(source);
 
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let scratch = project_source(source);
-        let (output, report) = observations::run(
-            &scratch,
-            &["build", "--target", "linux_x86_64"],
-            &["build.omg"],
-        );
-        assert!(output.status.success(), "{report}");
-        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
-        assert!(disassembly.contains("vpalignr"), "{disassembly}");
-        assert!(disassembly.contains("vperm2i128"), "{disassembly}");
-    }
-
-    let scratch = project_source(source);
-    let build_path = scratch.path().join("build.omg");
-    let build_source = fs::read_to_string(&build_path).unwrap();
-    let arm_build = build_source
-        .lines()
-        .filter(|line| !line.contains("Build::bind(") || line.contains("linux_arm64"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    fs::write(build_path, arm_build).unwrap();
-    let (output, report) = observations::run(
-        &scratch,
-        &["build", "--every-validator", "--target", "linux_arm64"],
-        &["build.omg"],
-    );
-    assert!(output.status.success(), "{report}");
+    assert_linux_x86_64_disassembly_and_arm64_validated_build(source, &["vpalignr", "vperm2i128"]);
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn runtime_feature_listing(source: &str, selected: &[&str]) -> String {
-    let scratch = selected_project_source(source, selected);
-    let build_path = scratch.path().join("build.omg");
-    let (output, report) = observations::run(
-        &scratch,
-        &["build", "--target", "linux_x86_64"],
-        &["build.omg"],
-    );
-    assert!(output.status.success(), "{report}");
-    let listing = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
-    let build = fs::read_to_string(&build_path).unwrap().replacen(
-        "    Build::bind(",
-        "    _ = builder.tests.group::<|app|::SimdChecks::compare>();\n    Build::bind(",
-        1,
-    );
-    fs::write(build_path, build).unwrap();
-    let (output, report) = observations::run(
-        &scratch,
-        &["build", "--target", "linux_x86_64", "--compare-tests"],
-        &["build.omg"],
-    );
-    assert!(
-        output.status.success() && report.contains("native/Psi comparison agrees"),
-        "{report}"
+    let scratch_directory = selected_project_source(source, selected);
+    let listing = build_and_disassemble_linux_x86_64(&scratch_directory, &[]);
+    assert_linux_x86_64_compare_tests(
+        &scratch_directory,
+        "|app|::SimdChecks::compare",
+        "runtime feature compare-tests",
     );
     listing
 }
@@ -10122,7 +8449,8 @@ fn wide_fp32_and_byte_dot_follow_deployment_and_match_psi() {
             &["build.omg"],
         );
         assert!(output.status.success(), "{deployment}: {report}");
-        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
+        let disassembly =
+            native_binary::disassemble_linux_x86_64(&scratch.path().join("build/simd_lane_add"));
         for (mnemonic, expected) in [
             ("vmovups", wide_float),
             ("vaddps", wide_float),
@@ -10142,15 +8470,9 @@ fn wide_fp32_and_byte_dot_follow_deployment_and_match_psi() {
             assert_resident_accumulators(&disassembly, "vpdpbusd", 2);
         }
         if available {
-            let execution = std::process::Command::new(scratch.path().join("build/simd_lane_add"))
-                .stdin(std::process::Stdio::null())
-                .output()
-                .unwrap();
-            assert!(
-                execution.status.success()
-                    && execution.stdout.is_empty()
-                    && execution.stderr.is_empty(),
-                "{deployment}: {execution:?}"
+            observations::project::assert_executable_silent_success(
+                &scratch.path().join("build/simd_lane_add"),
+                deployment,
             );
             let comparison_build = build.replacen(
                 "    Build::bind(",
@@ -10176,13 +8498,9 @@ fn wide_fp32_and_byte_dot_follow_deployment_and_match_psi() {
                 &["build.omg"],
             );
             assert!(output.status.success(), "{report}");
-            let listing = std::process::Command::new("objdump")
-                .args(["-d", "-M", "intel"])
-                .arg(scratch.path().join("build/simd_lane_add.exe"))
-                .output()
-                .unwrap();
-            assert!(listing.status.success(), "{listing:?}");
-            let disassembly = String::from_utf8(listing.stdout).unwrap();
+            let disassembly = native_binary::disassemble_pe_x86_64(
+                &scratch.path().join("build/simd_lane_add.exe"),
+            );
             assert!(disassembly.contains("pei-x86-64"), "{disassembly}");
             assert_resident_accumulators(&disassembly, "vfmadd231ps", 4);
             assert_resident_accumulators(&disassembly, "vpdpbusd", 2);
@@ -10392,8 +8710,9 @@ fn standard_integer_widths_follow_the_deployment_guarantee() {
         build.extend(["--target", "linux_x86_64", "--target", "linux_arm64"]);
         let (output, report) = observations::run(&scratch, &build, &["build.omg"]);
         assert!(output.status.success(), "{report}");
-        let assembly =
-            disassemble_linux_x86_64(&scratch.path().join("images/linux_x86_64/standard_integer"));
+        let assembly = native_binary::disassemble_linux_x86_64(
+            &scratch.path().join("images/linux_x86_64/standard_integer"),
+        );
         for mnemonic in [
             "vpaddsb", "vpsubsb", "vpminsb", "vpmaxsb", "vpaddusw", "vpsubusw", "vpminuw",
             "vpmaxuw", "vpaddq", "vpsubq", "vpcmpeqq", "vpcmpgtq",
@@ -10569,7 +8888,7 @@ public machine main()
     assert!(output.status.success(), "build failed: {report}");
 
     let binary = scratch.path().join("build/simd_lane_add");
-    let disassembly = disassemble_linux_x86_64(&binary);
+    let disassembly = native_binary::disassemble_linux_x86_64(&binary);
 
     // Split disassembly into individual function bodies using `call <addr>` targets
     // (every standalone loop machine is reached by a direct `call` from `main`).
@@ -10671,16 +8990,7 @@ public machine main()
     });
 
     if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt") {
-        let execution = std::process::Command::new(&binary)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
-        assert!(
-            execution.status.success()
-                && execution.stdout.is_empty()
-                && execution.stderr.is_empty(),
-            "native run failed: {execution:?}"
-        );
+        observations::project::assert_executable_silent_success(&binary, "native run");
         let comparison_build = build.replacen(
             "    Build::bind(",
             "    _ = builder.tests.group::<|app|::RatchetChecks::compare>();\n    Build::bind(",

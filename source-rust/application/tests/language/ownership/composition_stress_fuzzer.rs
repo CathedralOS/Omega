@@ -33,22 +33,9 @@ use std::time::Instant;
 use target::TargetProfile;
 
 const BASE_TYPES: &str = r#"
-data Leaf {
-    first: u64;
-    second: u64;
-}
-
-data Lane {
-    items: [Leaf; 4];
-    bytes: [u8; 8];
-    meta: u64;
-}
-
-data Bank {
-    lanes: [Lane; 2];
-    extra: [u8; 8];
-    tag: u64;
-}
+data Leaf { first: u64; second: u64; }
+data Lane { items: [Leaf; 4]; bytes: [u8; 8]; meta: u64; }
+data Bank { lanes: [Lane; 2]; extra: [u8; 8]; tag: u64; }
 
 machine make_bank(seed: u64) -> Bank {
     Bank {
@@ -83,312 +70,113 @@ machine make_bank(seed: u64) -> Bank {
 const HELPER_CATALOG: &[(&str, &str)] = &[
     (
         "read_slice_pair",
-        r#"
-machine read_slice_pair(view: @[u8]) -> u64
-    requires view.length >= 2u64
-{
-    (view[0u64] as u64) +% (view[1u64] as u64)
-}
-"#,
+        "machine read_slice_pair(view: @[u8]) -> u64 requires view.length >= 2u64 { (view[0u64] as u64) +% (view[1u64] as u64) }\n",
     ),
     (
         "pick_lane0_leaf_first",
-        r#"
-machine pick_lane0_leaf_first<'a>(
-    bank: @'a mutable Bank,
-    item_index: u64
-) -> @'a mutable u64
-    requires item_index < 4u64
-{
-    @mutable bank.lanes[0u64].items[item_index].first
-}
-"#,
+        "machine pick_lane0_leaf_first<'a>(bank: @'a mutable Bank, item_index: u64) -> @'a mutable u64 requires item_index < 4u64 { @mutable bank.lanes[0u64].items[item_index].first }\n",
     ),
     (
         "pick_lane1_leaf_first",
-        r#"
-machine pick_lane1_leaf_first<'a>(
-    bank: @'a mutable Bank,
-    item_index: u64
-) -> @'a mutable u64
-    requires item_index < 4u64
-{
-    @mutable bank.lanes[1u64].items[item_index].first
-}
-"#,
+        "machine pick_lane1_leaf_first<'a>(bank: @'a mutable Bank, item_index: u64) -> @'a mutable u64 requires item_index < 4u64 { @mutable bank.lanes[1u64].items[item_index].first }\n",
     ),
     (
         "pick_lane0_leaf_first_shared",
-        r#"
-machine pick_lane0_leaf_first_shared<'a>(
-    bank: @'a Bank,
-    item_index: u64
-) -> @'a u64
-    requires item_index < 4u64
-{
-    @bank.lanes[0u64].items[item_index].first
-}
-"#,
+        "machine pick_lane0_leaf_first_shared<'a>(bank: @'a Bank, item_index: u64) -> @'a u64 requires item_index < 4u64 { @bank.lanes[0u64].items[item_index].first }\n",
     ),
     (
         "pick_lane_bytes",
-        r#"
-machine pick_lane_bytes<'a>(
-    bank: @'a mutable Bank,
-    lane_index: u64
-) -> @'a mutable [u8]
-    requires lane_index < 2u64
-    ensures result.length == 8u64
-{
-    @mutable bank.lanes[lane_index].bytes[..]
-}
-"#,
+        "machine pick_lane_bytes<'a>(bank: @'a mutable Bank, lane_index: u64) -> @'a mutable [u8] requires lane_index < 2u64 ensures result.length == 8u64 { @mutable bank.lanes[lane_index].bytes[..] }\n",
     ),
     (
         "pick_lane0_subslice",
-        r#"
-machine pick_lane0_subslice<'a>(
-    bank: @'a mutable Bank
-) -> @'a mutable [u8]
-    ensures result.length == 4u64
-{
-    @mutable bank.lanes[0u64].bytes[2u64..6u64]
-}
-"#,
+        "machine pick_lane0_subslice<'a>(bank: @'a mutable Bank) -> @'a mutable [u8] ensures result.length == 4u64 { @mutable bank.lanes[0u64].bytes[2u64..6u64] }\n",
     ),
     (
         "pick_lane1_subslice",
-        r#"
-machine pick_lane1_subslice<'a>(
-    bank: @'a mutable Bank
-) -> @'a mutable [u8]
-    ensures result.length == 4u64
-{
-    @mutable bank.lanes[1u64].bytes[2u64..6u64]
-}
-"#,
+        "machine pick_lane1_subslice<'a>(bank: @'a mutable Bank) -> @'a mutable [u8] ensures result.length == 4u64 { @mutable bank.lanes[1u64].bytes[2u64..6u64] }\n",
     ),
     (
         "pick_lane0_subslice_shared",
-        r#"
-machine pick_lane0_subslice_shared<'a>(
-    bank: @'a Bank
-) -> @'a [u8]
-    ensures result.length == 4u64
-{
-    @bank.lanes[0u64].bytes[2u64..6u64]
-}
-"#,
+        "machine pick_lane0_subslice_shared<'a>(bank: @'a Bank) -> @'a [u8] ensures result.length == 4u64 { @bank.lanes[0u64].bytes[2u64..6u64] }\n",
     ),
     (
         "narrow_mut_slice",
-        r#"
-machine narrow_mut_slice<'a>(view: @'a mutable [u8]) -> @'a mutable [u8]
-    requires view.length >= 4u64
-    ensures result.length == 2u64
-{
-    @mutable view[1u64..3u64]
-}
-"#,
+        "machine narrow_mut_slice<'a>(view: @'a mutable [u8]) -> @'a mutable [u8] requires view.length >= 4u64 ensures result.length == 2u64 { @mutable view[1u64..3u64] }\n",
     ),
     (
         "narrow_shared_slice",
-        r#"
-machine narrow_shared_slice<'a>(view: @'a [u8]) -> @'a [u8]
-    requires view.length >= 4u64
-    ensures result.length == 2u64
-{
-    view[1u64..3u64]
-}
-"#,
+        "machine narrow_shared_slice<'a>(view: @'a [u8]) -> @'a [u8] requires view.length >= 4u64 ensures result.length == 2u64 { view[1u64..3u64] }\n",
     ),
     (
         "pick_branch_leaf_first",
-        r#"
-machine pick_branch_leaf_first<'a>(
-    bank: @'a mutable Bank,
-    flag: bool8,
-    item_index: u64
-) -> @'a mutable u64
-    requires item_index < 4u64
-{
-    transition flag {
-        true -> @mutable bank.lanes[0u64].items[item_index].first,
-        false -> @mutable bank.lanes[1u64].items[item_index].first
-    }
-}
-"#,
+        "machine pick_branch_leaf_first<'a>(bank: @'a mutable Bank, flag: bool8, item_index: u64) -> @'a mutable u64 requires item_index < 4u64 { transition flag { true -> @mutable bank.lanes[0u64].items[item_index].first, false -> @mutable bank.lanes[1u64].items[item_index].first } }\n",
     ),
     (
         "pick_transition_leaf_first",
-        r#"
-machine pick_transition_leaf_first<'a>(
-    bank: @'a mutable Bank,
-    flag: bool8,
-    item_index: u64
-) -> @'a mutable u64
-    requires item_index < 4u64
-{
-    transition flag {
-        true -> @mutable bank.lanes[0u64].items[item_index].first,
-        false -> @mutable bank.lanes[1u64].items[item_index].first
-    }
-}
-"#,
+        "machine pick_transition_leaf_first<'a>(bank: @'a mutable Bank, flag: bool8, item_index: u64) -> @'a mutable u64 requires item_index < 4u64 { transition flag { true -> @mutable bank.lanes[0u64].items[item_index].first, false -> @mutable bank.lanes[1u64].items[item_index].first } }\n",
     ),
     (
         "pick_branch_bytes",
-        r#"
-machine pick_branch_bytes<'a>(
-    bank: @'a mutable Bank,
-    flag: bool8
-) -> @'a mutable [u8]
-    ensures result.length == 4u64
-{
-    transition flag {
-        true -> @mutable bank.lanes[0u64].bytes[1u64..5u64],
-        false -> @mutable bank.lanes[1u64].bytes[2u64..6u64]
-    }
-}
-"#,
+        "machine pick_branch_bytes<'a>(bank: @'a mutable Bank, flag: bool8) -> @'a mutable [u8] ensures result.length == 4u64 { transition flag { true -> @mutable bank.lanes[0u64].bytes[1u64..5u64], false -> @mutable bank.lanes[1u64].bytes[2u64..6u64] } }\n",
     ),
     (
         "pick_transition_bytes",
-        r#"
-machine pick_transition_bytes<'a>(
-    bank: @'a mutable Bank,
-    flag: bool8
-) -> @'a mutable [u8]
-    ensures result.length == 4u64
-{
-    transition flag {
-        true -> @mutable bank.lanes[0u64].bytes[1u64..5u64],
-        false -> @mutable bank.lanes[1u64].bytes[2u64..6u64]
-    }
-}
-"#,
+        "machine pick_transition_bytes<'a>(bank: @'a mutable Bank, flag: bool8) -> @'a mutable [u8] ensures result.length == 4u64 { transition flag { true -> @mutable bank.lanes[0u64].bytes[1u64..5u64], false -> @mutable bank.lanes[1u64].bytes[2u64..6u64] } }\n",
     ),
     (
         "chained_pick_lane0_leaf_first",
-        r#"
-machine chained_pick_lane0_leaf_first<'a>(
-    bank: @'a mutable Bank,
-    item_index: u64
-) -> @'a mutable u64
-    requires item_index < 4u64
-{
-    pick_lane0_leaf_first(bank, item_index)
-}
-"#,
+        "machine chained_pick_lane0_leaf_first<'a>(bank: @'a mutable Bank, item_index: u64) -> @'a mutable u64 requires item_index < 4u64 { pick_lane0_leaf_first(bank, item_index) }\n",
     ),
     (
         "chained_pick_lane0_subslice",
-        r#"
-machine chained_pick_lane0_subslice<'a>(
-    bank: @'a mutable Bank
-) -> @'a mutable [u8]
-    ensures result.length == 2u64
-{
-    let middle: @mutable [u8] = pick_lane0_subslice(bank);
-    narrow_mut_slice(middle)
-}
-"#,
+        "machine chained_pick_lane0_subslice<'a>(bank: @'a mutable Bank) -> @'a mutable [u8] ensures result.length == 2u64 { let middle: @mutable [u8] = pick_lane0_subslice(bank); narrow_mut_slice(middle) }\n",
     ),
     (
         "chained_pick_lane1_subslice",
-        r#"
-machine chained_pick_lane1_subslice<'a>(
-    bank: @'a mutable Bank
-) -> @'a mutable [u8]
-    ensures result.length == 2u64
-{
-    let middle: @mutable [u8] = pick_lane1_subslice(bank);
-    narrow_mut_slice(middle)
-}
-"#,
+        "machine chained_pick_lane1_subslice<'a>(bank: @'a mutable Bank) -> @'a mutable [u8] ensures result.length == 2u64 { let middle: @mutable [u8] = pick_lane1_subslice(bank); narrow_mut_slice(middle) }\n",
     ),
     (
         "forward_mut_u64",
-        r#"
-machine forward_mut_u64<'a>(value: @'a mutable u64) -> @'a mutable u64 {
-    value
-}
-"#,
+        "machine forward_mut_u64<'a>(value: @'a mutable u64) -> @'a mutable u64 { value }\n",
     ),
     (
         "forward_shared_u64",
-        r#"
-machine forward_shared_u64<'a>(value: @'a u64) -> @'a u64 {
-    value
-}
-"#,
+        "machine forward_shared_u64<'a>(value: @'a u64) -> @'a u64 { value }\n",
     ),
     (
         "forward_mut_slice",
-        r#"
-machine forward_mut_slice<'a>(view: @'a mutable [u8]) -> @'a mutable [u8]
-    ensures result.length == view.length
-{
-    view
-}
-"#,
+        "machine forward_mut_slice<'a>(view: @'a mutable [u8]) -> @'a mutable [u8] ensures result.length == view.length { view }\n",
     ),
     (
         "bump_two_u64",
-        r#"
-machine bump_two_u64(left: @mutable u64, right: @mutable u64) {
-    $left = $left +% 1u64;
-    $right = $right +% 2u64;
-}
-"#,
+        "machine bump_two_u64(left: @mutable u64, right: @mutable u64) { $left = $left +% 1u64; $right = $right +% 2u64; }\n",
     ),
     (
         "bump_two_slices",
-        r#"
-machine bump_two_slices(left: @mutable [u8], right: @mutable [u8])
-    requires left.length >= 1u64 && right.length >= 1u64
-{
-    left[0u64] = left[0u64] +% 1u8;
-    right[0u64] = right[0u64] +% 2u8;
-}
-"#,
+        "machine bump_two_slices(left: @mutable [u8], right: @mutable [u8]) requires left.length >= 1u64 && right.length >= 1u64 { left[0u64] = left[0u64] +% 1u8; right[0u64] = right[0u64] +% 2u8; }\n",
     ),
     (
         "loop_write_view",
-        r#"
-machine loop_write_view(
-    view: @mutable [u8],
-    rounds: u64,
-    acc: u64
-) -> u64
-    requires view.length >= 2u64
-    terminates?
+        r#"machine loop_write_view(view: @mutable [u8], rounds: u64, acc: u64) -> u64
+    requires view.length >= 2u64 terminates?
 {
     transition rounds > 0u64 {
         true -> loop_write_view_advance(view, rounds, acc),
         false -> acc +% (view[0u64] as u64)
     }
-
     machine loop_write_view_advance(view: @mutable [u8], rounds: u64, acc: u64) -> u64
-    requires view.length >= 2u64
-    terminates?
-        requires rounds > 0u64 {
-            view[0u64] = view[0u64] +% 1u8;
-            loop_write_view(view, rounds - 1u64, acc +% (view[1u64] as u64))
-        }
+        requires view.length >= 2u64 terminates? requires rounds > 0u64 {
+        view[0u64] = view[0u64] +% 1u8;
+        loop_write_view(view, rounds - 1u64, acc +% (view[1u64] as u64))
+    }
 }
 "#,
     ),
     (
         "loop_read_view",
-        r#"
-machine loop_read_view(
-    view: @[u8],
-    rounds: u64,
-    acc: u64
-) -> u64
-    requires view.length >= 2u64
-    terminates?
+        r#"machine loop_read_view(view: @[u8], rounds: u64, acc: u64) -> u64
+    requires view.length >= 2u64 terminates?
 {
     transition rounds > 0u64 {
         true -> loop_read_view(view, rounds - 1u64, acc +% (view[0u64] as u64)),
@@ -401,37 +189,20 @@ machine loop_read_view(
 
 const PROVIDER_MACHINES: &str = r#"
 trait SliceProvider {
-    machine apply(view: @mutable [u8], delta: u8) -> u64
-        requires view.length >= 2u64
-        reaches none;
-    machine inspect(view: @[u8]) -> u64
-        requires view.length >= 2u64
-        reaches none;
-    machine apply_pair(left: @mutable [u8], right: @mutable [u8]) -> u64
-        requires left.length >= 1u64 && right.length >= 1u64
-        reaches none;
+    machine apply(view: @mutable [u8], delta: u8) -> u64 requires view.length >= 2u64 reaches none;
+    machine inspect(view: @[u8]) -> u64 requires view.length >= 2u64 reaches none;
+    machine apply_pair(left: @mutable [u8], right: @mutable [u8]) -> u64 requires left.length >= 1u64 && right.length >= 1u64 reaches none;
 }
 
 LocalSliceProvider satisfies SliceProvider {
-    machine apply(view: @mutable [u8], delta: u8) -> u64
-        requires view.length >= 2u64
-        reaches none
-    {
+    machine apply(view: @mutable [u8], delta: u8) -> u64 requires view.length >= 2u64 reaches none {
         view[0u64] = view[0u64] +% delta;
         (view[0u64] as u64) +% (view[1u64] as u64)
     }
-
-    machine inspect(view: @[u8]) -> u64
-        requires view.length >= 2u64
-        reaches none
-    {
+    machine inspect(view: @[u8]) -> u64 requires view.length >= 2u64 reaches none {
         (view[0u64] as u64) +% (view[1u64] as u64)
     }
-
-    machine apply_pair(left: @mutable [u8], right: @mutable [u8]) -> u64
-        requires left.length >= 1u64 && right.length >= 1u64
-        reaches none
-    {
+    machine apply_pair(left: @mutable [u8], right: @mutable [u8]) -> u64 requires left.length >= 1u64 && right.length >= 1u64 reaches none {
         left[0u64] = left[0u64] +% 3u8;
         right[0u64] = right[0u64] +% 5u8;
         (left[0u64] as u64) +% (right[0u64] as u64)
@@ -442,33 +213,15 @@ LocalSliceProvider satisfies SliceProvider {
 const PROVIDER_DISPATCHERS: &[(&str, &str)] = &[
     (
         "dispatch_apply",
-        r#"
-machine dispatch_apply<const P: SliceProvider>(view: @mutable [u8], delta: u8) -> u64
-    requires view.length >= 2u64
-{
-    P::apply(view, delta)
-}
-"#,
+        "machine dispatch_apply<const P: SliceProvider>(view: @mutable [u8], delta: u8) -> u64 requires view.length >= 2u64 { P::apply(view, delta) }\n",
     ),
     (
         "dispatch_inspect",
-        r#"
-machine dispatch_inspect<const P: SliceProvider>(view: @[u8]) -> u64
-    requires view.length >= 2u64
-{
-    P::inspect(view)
-}
-"#,
+        "machine dispatch_inspect<const P: SliceProvider>(view: @[u8]) -> u64 requires view.length >= 2u64 { P::inspect(view) }\n",
     ),
     (
         "dispatch_pair",
-        r#"
-machine dispatch_pair<const P: SliceProvider>(left: @mutable [u8], right: @mutable [u8]) -> u64
-    requires left.length >= 1u64 && right.length >= 1u64
-{
-    P::apply_pair(left, right)
-}
-"#,
+        "machine dispatch_pair<const P: SliceProvider>(left: @mutable [u8], right: @mutable [u8]) -> u64 requires left.length >= 1u64 && right.length >= 1u64 { P::apply_pair(left, right) }\n",
     ),
 ];
 
@@ -488,6 +241,52 @@ struct FailureRecord {
     expect_valid: bool,
     kind: &'static str,
     detail: String,
+}
+
+fn push_checked_case(
+    cases: &mut Vec<GeneratedCase>,
+    family: &'static str,
+    name: impl Into<String>,
+    expect_valid: bool,
+    needs_terminates: bool,
+    statements: impl AsRef<str>,
+    assertion_condition: impl AsRef<str>,
+) {
+    cases.push(GeneratedCase {
+        name: name.into(),
+        family,
+        expect_valid,
+        needs_terminates,
+        body: format!(
+            "{}\n    transition {} {{\n        true -> ok(),\n        false -> bad()\n    }}",
+            statements.as_ref(),
+            assertion_condition.as_ref()
+        ),
+    });
+}
+
+fn push_bank_case(
+    cases: &mut Vec<GeneratedCase>,
+    family: &'static str,
+    name: impl Into<String>,
+    expect_valid: bool,
+    needs_terminates: bool,
+    seed: u64,
+    statements: impl AsRef<str>,
+    assertion_condition: impl AsRef<str>,
+) {
+    push_checked_case(
+        cases,
+        family,
+        name,
+        expect_valid,
+        needs_terminates,
+        format!(
+            "    mutable bank: Bank = make_bank({seed}u64);\n{}",
+            statements.as_ref()
+        ),
+        assertion_condition,
+    );
 }
 
 fn prelude_for_bodies(bodies: &[&str]) -> String {
@@ -519,25 +318,26 @@ fn prelude_for_bodies(bodies: &[&str]) -> String {
         }
     }
 
-    let mut generated_source = String::from(BASE_TYPES);
-    for (index, (_, source_fragment)) in HELPER_CATALOG.iter().enumerate() {
+    let mut rendered = String::from(BASE_TYPES);
+    for (index, (_, helper_source)) in HELPER_CATALOG.iter().enumerate() {
         if needed[index] {
-            generated_source.push_str(source_fragment);
+            rendered.push_str(helper_source);
         }
     }
     if bodies.iter().any(|body| body.contains("dispatch_")) {
-        generated_source.push_str(PROVIDER_MACHINES);
-        for &(name, source_fragment) in PROVIDER_DISPATCHERS {
+        rendered.push_str(PROVIDER_MACHINES);
+        for &(name, dispatcher_source) in PROVIDER_DISPATCHERS {
             if bodies.iter().any(|body| body.contains(name)) {
-                generated_source.push_str(source_fragment);
+                rendered.push_str(dispatcher_source);
             }
         }
     }
-    generated_source
+    rendered
 }
 
 fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
     let mut cases = Vec::new();
+    const FAMILY: &str = "A_proj_subslice";
 
     // A1: Record -> fixed array -> static/runtime index -> field -> leaf field (4 layers)
     for (index_mode, lane_expression, item_expression, guard_prefix) in [
@@ -556,34 +356,36 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
         ),
     ] {
         for (disjoint_label, disjoint_stmt, disjoint_check) in [
-            ("bank_tag", "bank.tag = 999u64;", "bank.tag == 999u64"),
+            (
+                "bank_tag",
+                "bank.tag = 999u64;".to_owned(),
+                "bank.tag == 999u64".to_owned(),
+            ),
             (
                 "bank_extra",
-                "bank.extra[0u64] = 88u8;",
-                "bank.extra[0u64] == 88u8",
+                "bank.extra[0u64] = 88u8;".to_owned(),
+                "bank.extra[0u64] == 88u8".to_owned(),
             ),
             (
                 "sibling_leaf_second",
-                &format!("bank.lanes[{lane_expression}].items[{item_expression}].second = 777u64;"),
-                &format!("bank.lanes[{lane_expression}].items[{item_expression}].second == 777u64"),
+                format!("bank.lanes[{lane_expression}].items[{item_expression}].second = 777u64;"),
+                format!("bank.lanes[{lane_expression}].items[{item_expression}].second == 777u64"),
             ),
         ] {
-            cases.push(GeneratedCase {
-                name: format!("a1_valid_mut_leaf_{index_mode}_{disjoint_label}"),
-                family: "A_proj_subslice",
-                expect_valid: true,
-                needs_terminates: false,
-                body: format!(
-                    r#"    mutable bank: Bank = make_bank(10u64);
-    {guard_prefix}    let target: @mutable u64 = @mutable bank.lanes[{lane_expression}].items[{item_expression}].first;
-    {disjoint_stmt}
-    $target = 555u64;
-    transition bank.lanes[{lane_expression}].items[{item_expression}].first == 555u64 && {disjoint_check} {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+            push_bank_case(
+                &mut cases,
+                FAMILY,
+                format!("a1_valid_mut_leaf_{index_mode}_{disjoint_label}"),
+                true,
+                false,
+                10,
+                format!(
+                    "    {guard_prefix}    let target: @mutable u64 = @mutable bank.lanes[{lane_expression}].items[{item_expression}].first;\n    {disjoint_stmt}\n    $target = 555u64;"
                 ),
-            });
+                format!(
+                    "bank.lanes[{lane_expression}].items[{item_expression}].first == 555u64 && {disjoint_check}"
+                ),
+            );
         }
 
         // Negative twins for A1
@@ -599,44 +401,35 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
                 ),
             ),
         ] {
-            cases.push(GeneratedCase {
-                name: format!("a1_invalid_mut_leaf_{index_mode}_{conflict_label}"),
-                family: "A_proj_subslice",
-                expect_valid: false,
-                needs_terminates: false,
-                body: format!(
-                    r#"    mutable bank: Bank = make_bank(10u64);
-    {guard_prefix}    let target: @mutable u64 = @mutable bank.lanes[{lane_expression}].items[{item_expression}].first;
-    {conflict_stmt}
-    $target = 555u64;
-    transition bank.lanes[{lane_expression}].items[{item_expression}].first == 555u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+            push_bank_case(
+                &mut cases,
+                FAMILY,
+                format!("a1_invalid_mut_leaf_{index_mode}_{conflict_label}"),
+                false,
+                false,
+                10,
+                format!(
+                    "    {guard_prefix}    let target: @mutable u64 = @mutable bank.lanes[{lane_expression}].items[{item_expression}].first;\n    {conflict_stmt}\n    $target = 555u64;"
                 ),
-            });
+                format!("bank.lanes[{lane_expression}].items[{item_expression}].first == 555u64"),
+            );
         }
 
         if index_mode == "static" {
-            cases.push(GeneratedCase {
-                name: "a1_valid_mut_leaf_static_other_static_elem".to_owned(),
-                family: "A_proj_subslice",
-                expect_valid: true,
-                needs_terminates: false,
-                body: r#"    mutable bank: Bank = make_bank(10u64);
-    let target: @mutable u64 = @mutable bank.lanes[0u64].items[1u64].first;
-    bank.lanes[0u64].items[0u64].first = 123u64;
-    $target = 555u64;
-    transition bank.lanes[0u64].items[1u64].first == 555u64 && bank.lanes[0u64].items[0u64].first == 123u64 {
-        true -> ok(),
-        false -> bad()
-    }"#
-                .to_owned(),
-            });
+            push_bank_case(
+                &mut cases,
+                FAMILY,
+                "a1_valid_mut_leaf_static_other_static_elem",
+                true,
+                false,
+                10,
+                "    let target: @mutable u64 = @mutable bank.lanes[0u64].items[1u64].first;\n    bank.lanes[0u64].items[0u64].first = 123u64;\n    $target = 555u64;",
+                "bank.lanes[0u64].items[1u64].first == 555u64 && bank.lanes[0u64].items[0u64].first == 123u64",
+            );
         } else {
             cases.push(GeneratedCase {
                 name: format!("a1_invalid_mut_leaf_{index_mode}_other_element_conflict"),
-                family: "A_proj_subslice",
+                family: FAMILY,
                 expect_valid: false,
                 needs_terminates: false,
                 body: format!(
@@ -697,7 +490,7 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
         ),
     ];
 
-    for (slice_kind, derive_code, write_offset, expected_backing_index, allows_elem0_disjoint) in
+    for &(slice_kind, derive_code, write_offset, expected_backing_idx, allows_elem0_disjoint) in
         static_slice_shapes
     {
         for (disjoint_label, disjoint_stmt, disjoint_check) in [
@@ -713,41 +506,35 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
                 "bank.lanes[1u64].bytes[0u64] == 61u8",
             ),
         ] {
-            cases.push(GeneratedCase {
-                name: format!("a2_valid_{slice_kind}_{disjoint_label}"),
-                family: "A_proj_subslice",
-                expect_valid: true,
-                needs_terminates: false,
-                body: format!(
-                    r#"    mutable bank: Bank = make_bank(20u64);
-    {derive_code}
-    {disjoint_stmt}
-    view[{write_offset}] = 77u8;
-    transition bank.lanes[0u64].bytes[{expected_backing_index}] == 77u8 && {disjoint_check} {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+            push_bank_case(
+                &mut cases,
+                FAMILY,
+                format!("a2_valid_{slice_kind}_{disjoint_label}"),
+                true,
+                false,
+                20,
+                format!("    {derive_code}\n    {disjoint_stmt}\n    view[{write_offset}] = 77u8;"),
+                format!(
+                    "bank.lanes[0u64].bytes[{expected_backing_idx}] == 77u8 && {disjoint_check}"
                 ),
-            });
+            );
         }
 
-        if *allows_elem0_disjoint {
-            cases.push(GeneratedCase {
-                name: format!("a2_valid_{slice_kind}_disjoint_elem0"),
-                family: "A_proj_subslice",
-                expect_valid: true,
-                needs_terminates: false,
-                body: format!(
-                    r#"    mutable bank: Bank = make_bank(20u64);
-    {derive_code}
-    bank.lanes[0u64].bytes[0u64] = 51u8;
-    view[{write_offset}] = 77u8;
-    transition bank.lanes[0u64].bytes[{expected_backing_index}] == 77u8 && bank.lanes[0u64].bytes[0u64] == 51u8 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+        if allows_elem0_disjoint {
+            push_bank_case(
+                &mut cases,
+                FAMILY,
+                format!("a2_valid_{slice_kind}_disjoint_elem0"),
+                true,
+                false,
+                20,
+                format!(
+                    "    {derive_code}\n    bank.lanes[0u64].bytes[0u64] = 51u8;\n    view[{write_offset}] = 77u8;"
                 ),
-            });
+                format!(
+                    "bank.lanes[0u64].bytes[{expected_backing_idx}] == 77u8 && bank.lanes[0u64].bytes[0u64] == 51u8"
+                ),
+            );
         }
 
         for (conflict_label, conflict_stmt) in [
@@ -760,26 +547,21 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
                 "let peek: u8 = bank.lanes[0u64].bytes[3u64];",
             ),
         ] {
-            cases.push(GeneratedCase {
-                name: format!("a2_invalid_{slice_kind}_{conflict_label}"),
-                family: "A_proj_subslice",
-                expect_valid: false,
-                needs_terminates: false,
-                body: format!(
-                    r#"    mutable bank: Bank = make_bank(20u64);
-    {derive_code}
-    {conflict_stmt}
-    view[{write_offset}] = 77u8;
-    transition bank.lanes[0u64].bytes[{expected_backing_index}] == 77u8 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
-                ),
-            });
+            push_bank_case(
+                &mut cases,
+                FAMILY,
+                format!("a2_invalid_{slice_kind}_{conflict_label}"),
+                false,
+                false,
+                20,
+                format!("    {derive_code}\n    {conflict_stmt}\n    view[{write_offset}] = 77u8;"),
+                format!("bank.lanes[0u64].bytes[{expected_backing_idx}] == 77u8"),
+            );
         }
     }
 
     // A2-runtime: Full slice of runtime-indexed lane bytes + nested subslice of that full slice
+    let runtime_lane_setup = "    let lane_index: u64 = 1u64;\n    let view: @mutable [u8] = @mutable bank.lanes[lane_index].bytes[..];";
     for (disjoint_label, disjoint_stmt, disjoint_check) in [
         ("bank_tag", "bank.tag = 445u64;", "bank.tag == 445u64"),
         (
@@ -788,23 +570,16 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
             "bank.extra[2u64] == 98u8",
         ),
     ] {
-        cases.push(GeneratedCase {
-            name: format!("a2_valid_runtime_lane_full_slice_{disjoint_label}"),
-            family: "A_proj_subslice",
-            expect_valid: true,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(21u64);
-    let lane_index: u64 = 1u64;
-    let view: @mutable [u8] = @mutable bank.lanes[lane_index].bytes[..];
-    {disjoint_stmt}
-    view[3u64] = 79u8;
-    transition bank.lanes[1u64].bytes[3u64] == 79u8 && {disjoint_check} {{
-        true -> ok(),
-        false -> bad()
-    }}"#
-            ),
-        });
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("a2_valid_runtime_lane_full_slice_{disjoint_label}"),
+            true,
+            false,
+            21,
+            format!("{runtime_lane_setup}\n    {disjoint_stmt}\n    view[3u64] = 79u8;"),
+            format!("bank.lanes[1u64].bytes[3u64] == 79u8 && {disjoint_check}"),
+        );
     }
 
     for (conflict_label, conflict_stmt) in [
@@ -812,80 +587,59 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
         ("write_lane1", "bank.lanes[1u64].bytes[3u64] = 2u8;"),
         ("read_lane1", "let peek: u8 = bank.lanes[1u64].bytes[3u64];"),
     ] {
-        cases.push(GeneratedCase {
-            name: format!("a2_invalid_runtime_lane_full_slice_{conflict_label}"),
-            family: "A_proj_subslice",
-            expect_valid: false,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(21u64);
-    let lane_index: u64 = 1u64;
-    let view: @mutable [u8] = @mutable bank.lanes[lane_index].bytes[..];
-    {conflict_stmt}
-    view[3u64] = 79u8;
-    transition bank.lanes[1u64].bytes[3u64] == 79u8 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
-            ),
-        });
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("a2_invalid_runtime_lane_full_slice_{conflict_label}"),
+            false,
+            false,
+            21,
+            format!("{runtime_lane_setup}\n    {conflict_stmt}\n    view[3u64] = 79u8;"),
+            "bank.lanes[1u64].bytes[3u64] == 79u8",
+        );
     }
 
     // A3: Shared nested subslices + dual-read + invalid write-while-shared & shared-to-mut upgrade
-    for lane_index in ["0u64", "1u64"] {
-        cases.push(GeneratedCase {
-            name: format!("a3_valid_shared_nested_subslice_lane{lane_index}"),
-            family: "A_proj_subslice",
-            expect_valid: true,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(30u64);
-    let outer: @[u8] = @bank.lanes[{lane_index}].bytes[1u64..7u64];
-    let inner: @[u8] = outer[1u64..4u64];
-    let sibling_read: u8 = bank.lanes[{lane_index}].bytes[0u64];
-    bank.tag = 512u64;
-    let total: u64 = read_slice_pair(inner) +% (sibling_read as u64);
-    transition total > 0u64 && bank.tag == 512u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+    for lane_idx in ["0u64", "1u64"] {
+        let shared_setup = format!(
+            "    let outer: @[u8] = @bank.lanes[{lane_idx}].bytes[1u64..7u64];\n    let inner: @[u8] = outer[1u64..4u64];"
+        );
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("a3_valid_shared_nested_subslice_lane{lane_idx}"),
+            true,
+            false,
+            30,
+            format!(
+                "{shared_setup}\n    let sibling_read: u8 = bank.lanes[{lane_idx}].bytes[0u64];\n    bank.tag = 512u64;\n    let total: u64 = read_slice_pair(inner) +% (sibling_read as u64);"
             ),
-        });
-
-        cases.push(GeneratedCase {
-            name: format!("a3_invalid_shared_nested_subslice_write_backing_lane{lane_index}"),
-            family: "A_proj_subslice",
-            expect_valid: false,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(30u64);
-    let outer: @[u8] = @bank.lanes[{lane_index}].bytes[1u64..7u64];
-    let inner: @[u8] = outer[1u64..4u64];
-    bank.lanes[{lane_index}].bytes[2u64] = 99u8;
-    let total: u64 = read_slice_pair(inner);
-    transition total > 0u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+            "total > 0u64 && bank.tag == 512u64",
+        );
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("a3_invalid_shared_nested_subslice_write_backing_lane{lane_idx}"),
+            false,
+            false,
+            30,
+            format!(
+                "{shared_setup}\n    bank.lanes[{lane_idx}].bytes[2u64] = 99u8;\n    let total: u64 = read_slice_pair(inner);"
             ),
-        });
-
-        cases.push(GeneratedCase {
-            name: format!("a3_invalid_shared_to_mut_upgrade_lane{lane_index}"),
-            family: "A_proj_subslice",
-            expect_valid: false,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(30u64);
-    let outer: @[u8] = @bank.lanes[{lane_index}].bytes[1u64..7u64];
-    let inner: @mutable [u8] = @mutable outer[1u64..4u64];
-    inner[0u64] = 99u8;
-    transition bank.lanes[{lane_index}].bytes[2u64] == 99u8 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+            "total > 0u64",
+        );
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("a3_invalid_shared_to_mut_upgrade_lane{lane_idx}"),
+            false,
+            false,
+            30,
+            format!(
+                "    let outer: @[u8] = @bank.lanes[{lane_idx}].bytes[1u64..7u64];\n    let inner: @mutable [u8] = @mutable outer[1u64..4u64];\n    inner[0u64] = 99u8;"
             ),
-        });
+            format!("bank.lanes[{lane_idx}].bytes[2u64] == 99u8"),
+        );
     }
 
     cases
@@ -893,35 +647,30 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
 
 fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
     let mut cases = Vec::new();
+    const FAMILY: &str = "B_branch_join";
 
     for flag_value in ["true", "false"] {
         let expected_lane = if flag_value == "true" { "0u64" } else { "1u64" };
         let expected_byte_index = if flag_value == "true" { "2u64" } else { "3u64" };
 
         // B1a: `match` joining runtime-indexed leaf fields across 2 lanes
-        cases.push(GeneratedCase {
-            name: format!("b1a_valid_match_join_leaf_{flag_value}"),
-            family: "B_branch_join",
-            expect_valid: true,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(40u64);
-    let flag: bool8 = {flag_value};
-    let item_index: u64 = 2u64;
-    let chosen: @mutable u64 = match flag {{
-        true -> @mutable bank.lanes[0u64].items[item_index].first,
-        false -> @mutable bank.lanes[1u64].items[item_index].first
-    }};
-    bank.tag = 801u64;
-    bank.extra[1u64] = 66u8;
-    $chosen = 901u64;
-    transition bank.lanes[{expected_lane}].items[2u64].first == 901u64 && bank.tag == 801u64 && bank.extra[1u64] == 66u8 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+        let b1a_setup = format!(
+            "    let flag: bool8 = {flag_value};\n    let item_index: u64 = 2u64;\n    let chosen: @mutable u64 = match flag {{\n        true -> @mutable bank.lanes[0u64].items[item_index].first,\n        false -> @mutable bank.lanes[1u64].items[item_index].first\n    }};"
+        );
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("b1a_valid_match_join_leaf_{flag_value}"),
+            true,
+            false,
+            40,
+            format!(
+                "{b1a_setup}\n    bank.tag = 801u64;\n    bank.extra[1u64] = 66u8;\n    $chosen = 901u64;"
             ),
-        });
-
+            format!(
+                "bank.lanes[{expected_lane}].items[2u64].first == 901u64 && bank.tag == 801u64 && bank.extra[1u64] == 66u8"
+            ),
+        );
         for (arm_label, conflict_stmt) in [
             ("arm0", "bank.lanes[0u64].items[2u64].first = 1u64;"),
             ("arm1", "bank.lanes[1u64].items[2u64].first = 2u64;"),
@@ -930,79 +679,50 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
                 "let peek: u64 = bank.lanes[0u64].items[2u64].first;",
             ),
         ] {
-            cases.push(GeneratedCase {
-                name: format!("b1a_invalid_match_join_leaf_{flag_value}_{arm_label}"),
-                family: "B_branch_join",
-                expect_valid: false,
-                needs_terminates: false,
-                body: format!(
-                    r#"    mutable bank: Bank = make_bank(40u64);
-    let flag: bool8 = {flag_value};
-    let item_index: u64 = 2u64;
-    let chosen: @mutable u64 = match flag {{
-        true -> @mutable bank.lanes[0u64].items[item_index].first,
-        false -> @mutable bank.lanes[1u64].items[item_index].first
-    }};
-    {conflict_stmt}
-    $chosen = 901u64;
-    transition bank.lanes[{expected_lane}].items[2u64].first == 901u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
-                ),
-            });
+            push_bank_case(
+                &mut cases,
+                FAMILY,
+                format!("b1a_invalid_match_join_leaf_{flag_value}_{arm_label}"),
+                false,
+                false,
+                40,
+                format!("{b1a_setup}\n    {conflict_stmt}\n    $chosen = 901u64;"),
+                format!("bank.lanes[{expected_lane}].items[2u64].first == 901u64"),
+            );
         }
 
         // B1b: `match` joining subslices + post-join nested subslice (5 layers!)
-        cases.push(GeneratedCase {
-            name: format!("b1b_valid_match_join_subslice_nested_{flag_value}"),
-            family: "B_branch_join",
-            expect_valid: true,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(50u64);
-    let flag: bool8 = {flag_value};
-    let joined: @mutable [u8] = match flag {{
-        true -> @mutable bank.lanes[0u64].bytes[1u64..5u64],
-        false -> @mutable bank.lanes[1u64].bytes[2u64..6u64]
-    }};
-    let narrowed: @mutable [u8] = @mutable joined[1u64..3u64];
-    bank.tag = 802u64;
-    narrowed[0u64] = 91u8;
-    transition bank.lanes[{expected_lane}].bytes[{expected_byte_index}] == 91u8 && bank.tag == 802u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+        let b1b_setup = format!(
+            "    let flag: bool8 = {flag_value};\n    let joined: @mutable [u8] = match flag {{\n        true -> @mutable bank.lanes[0u64].bytes[1u64..5u64],\n        false -> @mutable bank.lanes[1u64].bytes[2u64..6u64]\n    }};\n    let narrowed: @mutable [u8] = @mutable joined[1u64..3u64];"
+        );
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("b1b_valid_match_join_subslice_nested_{flag_value}"),
+            true,
+            false,
+            50,
+            format!("{b1b_setup}\n    bank.tag = 802u64;\n    narrowed[0u64] = 91u8;"),
+            format!(
+                "bank.lanes[{expected_lane}].bytes[{expected_byte_index}] == 91u8 && bank.tag == 802u64"
             ),
-        });
-
+        );
         for (arm_label, conflict_stmt) in [
             ("arm0_write", "bank.lanes[0u64].bytes[2u64] = 5u8;"),
             ("arm1_write", "bank.lanes[1u64].bytes[3u64] = 6u8;"),
             ("arm0_read", "let peek: u8 = bank.lanes[0u64].bytes[2u64];"),
             ("arm1_read", "let peek: u8 = bank.lanes[1u64].bytes[3u64];"),
         ] {
-            cases.push(GeneratedCase {
-                name: format!("b1b_invalid_match_join_subslice_nested_{flag_value}_{arm_label}"),
-                family: "B_branch_join",
-                expect_valid: false,
-                needs_terminates: false,
-                body: format!(
-                    r#"    mutable bank: Bank = make_bank(50u64);
-    let flag: bool8 = {flag_value};
-    let joined: @mutable [u8] = match flag {{
-        true -> @mutable bank.lanes[0u64].bytes[1u64..5u64],
-        false -> @mutable bank.lanes[1u64].bytes[2u64..6u64]
-    }};
-    let narrowed: @mutable [u8] = @mutable joined[1u64..3u64];
-    {conflict_stmt}
-    narrowed[0u64] = 91u8;
-    transition bank.lanes[{expected_lane}].bytes[{expected_byte_index}] == 91u8 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
-                ),
-            });
+            push_bank_case(
+                &mut cases,
+                FAMILY,
+                format!("b1b_invalid_match_join_subslice_nested_{flag_value}_{arm_label}"),
+                false,
+                false,
+                50,
+                format!("{b1b_setup}\n    {conflict_stmt}\n    narrowed[0u64] = 91u8;"),
+                format!("bank.lanes[{expected_lane}].bytes[{expected_byte_index}] == 91u8"),
+            );
         }
 
         // B1c: Two-root `match` join (`left_bank` vs `right_bank`) + disjoint write to both tags
@@ -1011,142 +731,104 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
         } else {
             "right_bank.lanes[0u64].bytes[2u64] == 84u8"
         };
-        cases.push(GeneratedCase {
-            name: format!("b1c_valid_match_two_roots_{flag_value}"),
-            family: "B_branch_join",
-            expect_valid: true,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable left_bank: Bank = make_bank(60u64);
-    mutable right_bank: Bank = make_bank(70u64);
-    let flag: bool8 = {flag_value};
-    let joined: @mutable [u8] = match flag {{
-        true -> @mutable left_bank.lanes[0u64].bytes[1u64..5u64],
-        false -> @mutable right_bank.lanes[0u64].bytes[1u64..5u64]
-    }};
-    left_bank.tag = 11u64;
-    right_bank.tag = 22u64;
-    joined[1u64] = 84u8;
-    transition {expected_check} && left_bank.tag == 11u64 && right_bank.tag == 22u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+        let b1c_setup = format!(
+            "    mutable left_bank: Bank = make_bank(60u64);\n    mutable right_bank: Bank = make_bank(70u64);\n    let flag: bool8 = {flag_value};\n    let joined: @mutable [u8] = match flag {{\n        true -> @mutable left_bank.lanes[0u64].bytes[1u64..5u64],\n        false -> @mutable right_bank.lanes[0u64].bytes[1u64..5u64]\n    }};"
+        );
+        push_checked_case(
+            &mut cases,
+            FAMILY,
+            format!("b1c_valid_match_two_roots_{flag_value}"),
+            true,
+            false,
+            format!(
+                "{b1c_setup}\n    left_bank.tag = 11u64;\n    right_bank.tag = 22u64;\n    joined[1u64] = 84u8;"
             ),
-        });
-
+            format!("{expected_check} && left_bank.tag == 11u64 && right_bank.tag == 22u64"),
+        );
         for (root_label, conflict_stmt) in [
             ("left_root", "left_bank.lanes[0u64].bytes[2u64] = 1u8;"),
             ("right_root", "right_bank.lanes[0u64].bytes[2u64] = 2u8;"),
         ] {
-            cases.push(GeneratedCase {
-                name: format!("b1c_invalid_match_two_roots_{flag_value}_{root_label}"),
-                family: "B_branch_join",
-                expect_valid: false,
-                needs_terminates: false,
-                body: format!(
-                    r#"    mutable left_bank: Bank = make_bank(60u64);
-    mutable right_bank: Bank = make_bank(70u64);
-    let flag: bool8 = {flag_value};
-    let joined: @mutable [u8] = match flag {{
-        true -> @mutable left_bank.lanes[0u64].bytes[1u64..5u64],
-        false -> @mutable right_bank.lanes[0u64].bytes[1u64..5u64]
-    }};
-    {conflict_stmt}
-    joined[1u64] = 84u8;
-    transition {expected_check} {{
-        true -> ok(),
-        false -> bad()
-    }}"#
-                ),
-            });
+            push_checked_case(
+                &mut cases,
+                FAMILY,
+                format!("b1c_invalid_match_two_roots_{flag_value}_{root_label}"),
+                false,
+                false,
+                format!("{b1c_setup}\n    {conflict_stmt}\n    joined[1u64] = 84u8;"),
+                expected_check,
+            );
         }
 
         // B1d: `transition`-returned views via helpers `pick_transition_bytes` & `pick_transition_leaf_first`
-        cases.push(GeneratedCase {
-            name: format!("b1d_valid_transition_return_bytes_{flag_value}"),
-            family: "B_branch_join",
-            expect_valid: true,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(55u64);
-    mutable other_bank: Bank = make_bank(56u64);
-    let flag: bool8 = {flag_value};
-    let joined: @mutable [u8] = pick_transition_bytes(@mutable bank, flag);
-    let narrowed: @mutable [u8] = narrow_mut_slice(joined);
-    other_bank.tag = 803u64;
-    narrowed[0u64] = 92u8;
-    bank.tag = 803u64;
-    transition bank.lanes[{expected_lane}].bytes[{expected_byte_index}] == 92u8 && bank.tag == 803u64 && other_bank.tag == 803u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("b1d_valid_transition_return_bytes_{flag_value}"),
+            true,
+            false,
+            55,
+            format!(
+                "    mutable other_bank: Bank = make_bank(56u64);\n    let flag: bool8 = {flag_value};\n    let joined: @mutable [u8] = pick_transition_bytes(@mutable bank, flag);\n    let narrowed: @mutable [u8] = narrow_mut_slice(joined);\n    other_bank.tag = 803u64;\n    narrowed[0u64] = 92u8;\n    bank.tag = 803u64;"
             ),
-        });
-
+            format!(
+                "bank.lanes[{expected_lane}].bytes[{expected_byte_index}] == 92u8 && bank.tag == 803u64 && other_bank.tag == 803u64"
+            ),
+        );
         for (arm_label, conflict_stmt) in [
             ("arm0_write", "bank.lanes[0u64].bytes[2u64] = 5u8;"),
             ("arm1_write", "bank.lanes[1u64].bytes[3u64] = 6u8;"),
         ] {
-            cases.push(GeneratedCase {
-                name: format!("b1d_invalid_transition_return_bytes_{flag_value}_{arm_label}"),
-                family: "B_branch_join",
-                expect_valid: false,
-                needs_terminates: false,
-                body: format!(
-                    r#"    mutable bank: Bank = make_bank(55u64);
-    let flag: bool8 = {flag_value};
-    let joined: @mutable [u8] = pick_transition_bytes(@mutable bank, flag);
-    {conflict_stmt}
-    joined[1u64] = 92u8;
-    transition bank.lanes[{expected_lane}].bytes[{expected_byte_index}] == 92u8 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+            push_bank_case(
+                &mut cases,
+                FAMILY,
+                format!("b1d_invalid_transition_return_bytes_{flag_value}_{arm_label}"),
+                false,
+                false,
+                55,
+                format!(
+                    "    let flag: bool8 = {flag_value};\n    let joined: @mutable [u8] = pick_transition_bytes(@mutable bank, flag);\n    {conflict_stmt}\n    joined[1u64] = 92u8;"
                 ),
-            });
+                format!("bank.lanes[{expected_lane}].bytes[{expected_byte_index}] == 92u8"),
+            );
         }
 
-        cases.push(GeneratedCase {
-            name: format!("b1e_valid_transition_return_leaf_{flag_value}"),
-            family: "B_branch_join",
-            expect_valid: true,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(56u64);
-    let flag: bool8 = {flag_value};
-    let item_index: u64 = 1u64;
-    let chosen: @mutable u64 = forward_mut_u64(pick_transition_leaf_first(@mutable bank, flag, item_index));
-    bank.tag = 804u64;
-    $chosen = 904u64;
-    transition bank.lanes[{expected_lane}].items[1u64].first == 904u64 && bank.tag == 804u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+        let b1e_setup = format!(
+            "    let flag: bool8 = {flag_value};\n    let item_index: u64 = 1u64;\n    let chosen: @mutable u64 = forward_mut_u64(pick_transition_leaf_first(@mutable bank, flag, item_index));"
+        );
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("b1e_valid_transition_return_leaf_{flag_value}"),
+            true,
+            false,
+            56,
+            format!("{b1e_setup}\n    bank.tag = 804u64;\n    $chosen = 904u64;"),
+            format!(
+                "bank.lanes[{expected_lane}].items[1u64].first == 904u64 && bank.tag == 804u64"
             ),
-        });
-
-        cases.push(GeneratedCase {
-            name: format!("b1e_invalid_transition_return_leaf_{flag_value}_conflict"),
-            family: "B_branch_join",
-            expect_valid: false,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(56u64);
-    let flag: bool8 = {flag_value};
-    let item_index: u64 = 1u64;
-    let chosen: @mutable u64 = forward_mut_u64(pick_transition_leaf_first(@mutable bank, flag, item_index));
-    bank.lanes[0u64].items[1u64].first = 3u64;
-    $chosen = 904u64;
-    transition bank.lanes[{expected_lane}].items[1u64].first == 904u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+        );
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("b1e_invalid_transition_return_leaf_{flag_value}_conflict"),
+            false,
+            false,
+            56,
+            format!(
+                "{b1e_setup}\n    bank.lanes[0u64].items[1u64].first = 3u64;\n    $chosen = 904u64;"
             ),
-        });
+            format!("bank.lanes[{expected_lane}].items[1u64].first == 904u64"),
+        );
     }
 
-    // B2: Nested 2-level `match` joins returning `@mutable u64` and `@mutable [u8]` across all 4 flag combinations!
-    for (outer_flag, inner_flag, expected_expression) in [
+    // B2: Nested 2-level `match` joins returning `@mutable u64` across all 4 flag combinations!
+    let b2_match_expr = |outer_flag: &str, inner_flag: &str| {
+        format!(
+            "    let outer_flag: bool8 = {outer_flag};\n    let inner_flag: bool8 = {inner_flag};\n    let item_index: u64 = 1u64;\n    let chosen: @mutable u64 = match outer_flag {{\n        true -> match inner_flag {{\n            true -> @mutable bank.lanes[0u64].items[item_index].first,\n            false -> @mutable bank.lanes[0u64].items[item_index].second\n        }},\n        false -> @mutable bank.lanes[1u64].items[item_index].first\n    }};"
+        )
+    };
+    for (outer_flag, inner_flag, expected_expr) in [
         (
             "true",
             "true",
@@ -1168,128 +850,83 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
             "bank.lanes[1u64].items[1u64].first == 4242u64",
         ),
     ] {
-        cases.push(GeneratedCase {
-            name: format!("b2_valid_nested_match_u64_{outer_flag}_{inner_flag}"),
-            family: "B_branch_join",
-            expect_valid: true,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(80u64);
-    let outer_flag: bool8 = {outer_flag};
-    let inner_flag: bool8 = {inner_flag};
-    let item_index: u64 = 1u64;
-    let chosen: @mutable u64 = match outer_flag {{
-        true -> match inner_flag {{
-            true -> @mutable bank.lanes[0u64].items[item_index].first,
-            false -> @mutable bank.lanes[0u64].items[item_index].second
-        }},
-        false -> @mutable bank.lanes[1u64].items[item_index].first
-    }};
-    bank.tag = 909u64;
-    $chosen = 4242u64;
-    transition {expected_expression} && bank.tag == 909u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("b2_valid_nested_match_u64_{outer_flag}_{inner_flag}"),
+            true,
+            false,
+            80,
+            format!(
+                "{}\n    bank.tag = 909u64;\n    $chosen = 4242u64;",
+                b2_match_expr(outer_flag, inner_flag)
             ),
-        });
+            format!("{expected_expr} && bank.tag == 909u64"),
+        );
     }
-
     for (arm_label, conflict_stmt) in [
         ("inner_true", "bank.lanes[0u64].items[1u64].first = 1u64;"),
         ("inner_false", "bank.lanes[0u64].items[1u64].second = 2u64;"),
         ("outer_false", "bank.lanes[1u64].items[1u64].first = 3u64;"),
     ] {
-        cases.push(GeneratedCase {
-            name: format!("b2_invalid_nested_match_u64_conflict_{arm_label}"),
-            family: "B_branch_join",
-            expect_valid: false,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(80u64);
-    let outer_flag: bool8 = true;
-    let inner_flag: bool8 = false;
-    let item_index: u64 = 1u64;
-    let chosen: @mutable u64 = match outer_flag {{
-        true -> match inner_flag {{
-            true -> @mutable bank.lanes[0u64].items[item_index].first,
-            false -> @mutable bank.lanes[0u64].items[item_index].second
-        }},
-        false -> @mutable bank.lanes[1u64].items[item_index].first
-    }};
-    {conflict_stmt}
-    $chosen = 4242u64;
-    transition bank.lanes[0u64].items[1u64].second == 4242u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("b2_invalid_nested_match_u64_conflict_{arm_label}"),
+            false,
+            false,
+            80,
+            format!(
+                "{}\n    {conflict_stmt}\n    $chosen = 4242u64;",
+                b2_match_expr("true", "false")
             ),
-        });
+            "bank.lanes[0u64].items[1u64].second == 4242u64",
+        );
     }
 
     // B2b: Nested 2-level `match` join returning `@mutable [u8]` + post-join subslice
-    for (outer_flag, inner_flag, expected_expression) in [
+    let b2b_match_expr = |outer_flag: &str, inner_flag: &str| {
+        format!(
+            "    let outer_flag: bool8 = {outer_flag};\n    let inner_flag: bool8 = {inner_flag};\n    let joined: @mutable [u8] = match outer_flag {{\n        true -> match inner_flag {{\n            true -> @mutable bank.lanes[0u64].bytes[1u64..4u64],\n            false -> @mutable bank.lanes[0u64].bytes[4u64..7u64]\n        }},\n        false -> @mutable bank.lanes[1u64].bytes[2u64..5u64]\n    }};\n    let narrowed: @mutable [u8] = @mutable joined[1u64..3u64];"
+        )
+    };
+    for (outer_flag, inner_flag, expected_expr) in [
         ("true", "true", "bank.lanes[0u64].bytes[2u64] == 73u8"),
         ("true", "false", "bank.lanes[0u64].bytes[5u64] == 73u8"),
         ("false", "true", "bank.lanes[1u64].bytes[3u64] == 73u8"),
     ] {
-        cases.push(GeneratedCase {
-            name: format!("b2b_valid_nested_match_bytes_{outer_flag}_{inner_flag}"),
-            family: "B_branch_join",
-            expect_valid: true,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(85u64);
-    let outer_flag: bool8 = {outer_flag};
-    let inner_flag: bool8 = {inner_flag};
-    let joined: @mutable [u8] = match outer_flag {{
-        true -> match inner_flag {{
-            true -> @mutable bank.lanes[0u64].bytes[1u64..4u64],
-            false -> @mutable bank.lanes[0u64].bytes[4u64..7u64]
-        }},
-        false -> @mutable bank.lanes[1u64].bytes[2u64..5u64]
-    }};
-    let narrowed: @mutable [u8] = @mutable joined[1u64..3u64];
-    bank.tag = 910u64;
-    narrowed[0u64] = 73u8;
-    transition {expected_expression} && bank.tag == 910u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("b2b_valid_nested_match_bytes_{outer_flag}_{inner_flag}"),
+            true,
+            false,
+            85,
+            format!(
+                "{}\n    bank.tag = 910u64;\n    narrowed[0u64] = 73u8;",
+                b2b_match_expr(outer_flag, inner_flag)
             ),
-        });
+            format!("{expected_expr} && bank.tag == 910u64"),
+        );
     }
-
     for (arm_label, conflict_stmt) in [
         ("inner_true", "bank.lanes[0u64].bytes[2u64] = 1u8;"),
         ("inner_false", "bank.lanes[0u64].bytes[5u64] = 2u8;"),
         ("outer_false", "bank.lanes[1u64].bytes[3u64] = 3u8;"),
     ] {
-        cases.push(GeneratedCase {
-            name: format!("b2b_invalid_nested_match_bytes_conflict_{arm_label}"),
-            family: "B_branch_join",
-            expect_valid: false,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(85u64);
-    let outer_flag: bool8 = true;
-    let inner_flag: bool8 = true;
-    let joined: @mutable [u8] = match outer_flag {{
-        true -> match inner_flag {{
-            true -> @mutable bank.lanes[0u64].bytes[1u64..4u64],
-            false -> @mutable bank.lanes[0u64].bytes[4u64..7u64]
-        }},
-        false -> @mutable bank.lanes[1u64].bytes[2u64..5u64]
-    }};
-    let narrowed: @mutable [u8] = @mutable joined[1u64..3u64];
-    {conflict_stmt}
-    narrowed[0u64] = 73u8;
-    transition bank.lanes[0u64].bytes[2u64] == 73u8 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("b2b_invalid_nested_match_bytes_conflict_{arm_label}"),
+            false,
+            false,
+            85,
+            format!(
+                "{}\n    {conflict_stmt}\n    narrowed[0u64] = 73u8;",
+                b2b_match_expr("true", "true")
             ),
-        });
+            "bank.lanes[0u64].bytes[2u64] == 73u8",
+        );
     }
 
     cases
@@ -1297,6 +934,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
 
 fn generate_family_c_helper_return_and_reborrow_cases() -> Vec<GeneratedCase> {
     let mut cases = Vec::new();
+    const FAMILY: &str = "C_helper_reborrow";
 
     let helper_scenarios: &[(&str, &str, &str, &str, &str, bool)] = &[
         (
@@ -1381,229 +1019,131 @@ fn generate_family_c_helper_return_and_reborrow_cases() -> Vec<GeneratedCase> {
         ),
     ];
 
-    for (label, derive_code, use_code, check_expression, conflict_stmt, allows_same_bank_sibling) in
+    for &(label, derive_code, use_code, check_expr, conflict_stmt, allows_same_bank_sibling) in
         helper_scenarios
     {
-        if *allows_same_bank_sibling {
-            for (disjoint_label, disjoint_stmt, disjoint_check) in [
-                ("tag", "bank.tag = 71u64;", "bank.tag == 71u64"),
-                (
-                    "extra",
-                    "bank.extra[2u64] = 44u8;",
-                    "bank.extra[2u64] == 44u8",
-                ),
-            ] {
-                cases.push(GeneratedCase {
-                    name: format!("c1_valid_{label}_disjoint_{disjoint_label}"),
-                    family: "C_helper_reborrow",
-                    expect_valid: true,
-                    needs_terminates: false,
-                    body: format!(
-                        r#"    mutable bank: Bank = make_bank(100u64);
-    {derive_code}
-    {disjoint_stmt}
-    {use_code}
-    transition {check_expression} && {disjoint_check} {{
-        true -> ok(),
-        false -> bad()
-    }}"#
-                    ),
-                });
-            }
+        let (other_setup, owner, label_prefix) = if allows_same_bank_sibling {
+            ("", "bank", "")
         } else {
-            for (disjoint_label, disjoint_stmt, disjoint_check) in [
-                (
-                    "other_tag",
-                    "other_bank.tag = 71u64;",
-                    "other_bank.tag == 71u64",
-                ),
-                (
-                    "other_extra",
-                    "other_bank.extra[2u64] = 44u8;",
-                    "other_bank.extra[2u64] == 44u8",
-                ),
-            ] {
-                cases.push(GeneratedCase {
-                    name: format!("c1_valid_{label}_disjoint_{disjoint_label}"),
-                    family: "C_helper_reborrow",
-                    expect_valid: true,
-                    needs_terminates: false,
-                    body: format!(
-                        r#"    mutable bank: Bank = make_bank(100u64);
-    mutable other_bank: Bank = make_bank(101u64);
-    {derive_code}
-    {disjoint_stmt}
-    {use_code}
-    transition {check_expression} && {disjoint_check} {{
-        true -> ok(),
-        false -> bad()
-    }}"#
-                    ),
-                });
-            }
-        }
-
-        cases.push(GeneratedCase {
-            name: format!("c1_invalid_{label}_conflict"),
-            family: "C_helper_reborrow",
-            expect_valid: false,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(100u64);
-    {derive_code}
-    {conflict_stmt}
-    {use_code}
-    transition {check_expression} {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+            (
+                "    mutable other_bank: Bank = make_bank(101u64);\n",
+                "other_bank",
+                "other_",
+            )
+        };
+        for (field_label, write_stmt, field_check) in [
+            (
+                "tag",
+                format!("{owner}.tag = 71u64;"),
+                format!("{owner}.tag == 71u64"),
             ),
-        });
+            (
+                "extra",
+                format!("{owner}.extra[2u64] = 44u8;"),
+                format!("{owner}.extra[2u64] == 44u8"),
+            ),
+        ] {
+            push_bank_case(
+                &mut cases,
+                FAMILY,
+                format!("c1_valid_{label}_disjoint_{label_prefix}{field_label}"),
+                true,
+                false,
+                100,
+                format!("{other_setup}    {derive_code}\n    {write_stmt}\n    {use_code}"),
+                format!("{check_expr} && {field_check}"),
+            );
+        }
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("c1_invalid_{label}_conflict"),
+            false,
+            false,
+            100,
+            format!("    {derive_code}\n    {conflict_stmt}\n    {use_code}"),
+            check_expr,
+        );
     }
 
     // C2: Sequential reborrow chain + double-mutable-arg positive & negative twins
-    cases.push(GeneratedCase {
-        name: "c2_valid_sequential_reborrow_subslice_then_outer".to_owned(),
-        family: "C_helper_reborrow",
-        expect_valid: true,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(110u64);
-    let outer: @mutable [u8] = @mutable bank.lanes[0u64].bytes[..];
-    let middle: @mutable [u8] = @mutable outer[1u64..6u64];
-    let inner: @mutable [u8] = narrow_mut_slice(middle);
-    bank.tag = 1234u64;
-    inner[0u64] = 55u8;
-    outer[0u64] = 66u8;
-    transition bank.lanes[0u64].bytes[2u64] == 55u8 && bank.lanes[0u64].bytes[0u64] == 66u8 && bank.tag == 1234u64 {
-        true -> ok(),
-        false -> bad()
-    }"#
-        .to_owned(),
-    });
-
-    cases.push(GeneratedCase {
-        name: "c2_invalid_use_outer_while_inner_live".to_owned(),
-        family: "C_helper_reborrow",
-        expect_valid: false,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(110u64);
-    let outer: @mutable [u8] = @mutable bank.lanes[0u64].bytes[..];
-    let middle: @mutable [u8] = @mutable outer[1u64..6u64];
-    let inner: @mutable [u8] = narrow_mut_slice(middle);
-    outer[0u64] = 66u8;
-    inner[0u64] = 55u8;
-    transition bank.lanes[0u64].bytes[2u64] == 55u8 {
-        true -> ok(),
-        false -> bad()
-    }"#
-        .to_owned(),
-    });
-
-    cases.push(GeneratedCase {
-        name: "c2_valid_two_disjoint_mut_args_helper_and_tag".to_owned(),
-        family: "C_helper_reborrow",
-        expect_valid: true,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(120u64);
-    let item_index: u64 = 2u64;
-    let chosen: @mutable u64 = pick_lane1_leaf_first(@mutable bank, item_index);
-    bump_two_u64(chosen, @mutable bank.tag);
-    transition bank.lanes[1u64].items[2u64].first == 146u64 && bank.tag == 422u64 {
-        true -> ok(),
-        false -> bad()
-    }"#
-        .to_owned(),
-    });
-
-    cases.push(GeneratedCase {
-        name: "c2_invalid_two_overlapping_mut_args_helper".to_owned(),
-        family: "C_helper_reborrow",
-        expect_valid: false,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(120u64);
-    let item_index: u64 = 2u64;
-    let chosen: @mutable u64 = pick_lane1_leaf_first(@mutable bank, item_index);
-    bump_two_u64(chosen, @mutable bank.lanes[1u64].items[0u64].first);
-    transition bank.tag > 0u64 {
-        true -> ok(),
-        false -> bad()
-    }"#
-        .to_owned(),
-    });
-
-    cases.push(GeneratedCase {
-        name: "c2_valid_two_disjoint_slices_helper_and_other_bank".to_owned(),
-        family: "C_helper_reborrow",
-        expect_valid: true,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(130u64);
-    mutable other_bank: Bank = make_bank(131u64);
-    let view: @mutable [u8] = chained_pick_lane0_subslice(@mutable bank);
-    bump_two_slices(view, @mutable other_bank.extra[1u64..4u64]);
-    transition bank.lanes[0u64].bytes[3u64] == 14u8 && other_bank.extra[1u64] == 33u8 {
-        true -> ok(),
-        false -> bad()
-    }"#
-        .to_owned(),
-    });
-
-    cases.push(GeneratedCase {
-        name: "c2_invalid_two_overlapping_slices_helper".to_owned(),
-        family: "C_helper_reborrow",
-        expect_valid: false,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(130u64);
-    let view: @mutable [u8] = chained_pick_lane0_subslice(@mutable bank);
-    bump_two_slices(view, @mutable bank.lanes[0u64].bytes[2u64..6u64]);
-    transition bank.tag > 0u64 {
-        true -> ok(),
-        false -> bad()
-    }"#
-        .to_owned(),
-    });
-
-    // C3: Shared helper return + chained shared narrow + negative write-while-shared
-    cases.push(GeneratedCase {
-        name: "c3_valid_shared_helper_chain_and_disjoint_write".to_owned(),
-        family: "C_helper_reborrow",
-        expect_valid: true,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(140u64);
-    mutable other_bank: Bank = make_bank(141u64);
-    let first_view: @[u8] = pick_lane0_subslice_shared(@bank);
-    let second_view: @[u8] = narrow_shared_slice(first_view);
-    let leaf_ref: @u64 = forward_shared_u64(pick_lane0_leaf_first_shared(@bank, 0u64));
-    other_bank.tag = 999u64;
-    let total: u64 = read_slice_pair(second_view) +% $leaf_ref;
-    transition total > 0u64 && other_bank.tag == 999u64 {
-        true -> ok(),
-        false -> bad()
-    }"#
-        .to_owned(),
-    });
-
-    cases.push(GeneratedCase {
-        name: "c3_invalid_shared_helper_chain_write_backing".to_owned(),
-        family: "C_helper_reborrow",
-        expect_valid: false,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(140u64);
-    let first_view: @[u8] = pick_lane0_subslice_shared(@bank);
-    let second_view: @[u8] = narrow_shared_slice(first_view);
-    bank.lanes[0u64].bytes[3u64] = 99u8;
-    let total: u64 = read_slice_pair(second_view);
-    transition total > 0u64 {
-        true -> ok(),
-        false -> bad()
-    }"#
-        .to_owned(),
-    });
+    for (name, expect_valid, seed, statements, assertion_condition) in [
+        (
+            "c2_valid_sequential_reborrow_subslice_then_outer",
+            true,
+            110,
+            "    let outer: @mutable [u8] = @mutable bank.lanes[0u64].bytes[..];\n    let middle: @mutable [u8] = @mutable outer[1u64..6u64];\n    let inner: @mutable [u8] = narrow_mut_slice(middle);\n    bank.tag = 1234u64;\n    inner[0u64] = 55u8;\n    outer[0u64] = 66u8;",
+            "bank.lanes[0u64].bytes[2u64] == 55u8 && bank.lanes[0u64].bytes[0u64] == 66u8 && bank.tag == 1234u64",
+        ),
+        (
+            "c2_invalid_use_outer_while_inner_live",
+            false,
+            110,
+            "    let outer: @mutable [u8] = @mutable bank.lanes[0u64].bytes[..];\n    let middle: @mutable [u8] = @mutable outer[1u64..6u64];\n    let inner: @mutable [u8] = narrow_mut_slice(middle);\n    outer[0u64] = 66u8;\n    inner[0u64] = 55u8;",
+            "bank.lanes[0u64].bytes[2u64] == 55u8",
+        ),
+        (
+            "c2_valid_two_disjoint_mut_args_helper_and_tag",
+            true,
+            120,
+            "    let item_index: u64 = 2u64;\n    let chosen: @mutable u64 = pick_lane1_leaf_first(@mutable bank, item_index);\n    bump_two_u64(chosen, @mutable bank.tag);",
+            "bank.lanes[1u64].items[2u64].first == 146u64 && bank.tag == 422u64",
+        ),
+        (
+            "c2_invalid_two_overlapping_mut_args_helper",
+            false,
+            120,
+            "    let item_index: u64 = 2u64;\n    let chosen: @mutable u64 = pick_lane1_leaf_first(@mutable bank, item_index);\n    bump_two_u64(chosen, @mutable bank.lanes[1u64].items[0u64].first);",
+            "bank.tag > 0u64",
+        ),
+        (
+            "c2_valid_two_disjoint_slices_helper_and_other_bank",
+            true,
+            130,
+            "    mutable other_bank: Bank = make_bank(131u64);\n    let view: @mutable [u8] = chained_pick_lane0_subslice(@mutable bank);\n    bump_two_slices(view, @mutable other_bank.extra[1u64..4u64]);",
+            "bank.lanes[0u64].bytes[3u64] == 14u8 && other_bank.extra[1u64] == 33u8",
+        ),
+        (
+            "c2_invalid_two_overlapping_slices_helper",
+            false,
+            130,
+            "    let view: @mutable [u8] = chained_pick_lane0_subslice(@mutable bank);\n    bump_two_slices(view, @mutable bank.lanes[0u64].bytes[2u64..6u64]);",
+            "bank.tag > 0u64",
+        ),
+        // C3: Shared helper return + chained shared narrow + negative write-while-shared
+        (
+            "c3_valid_shared_helper_chain_and_disjoint_write",
+            true,
+            140,
+            "    mutable other_bank: Bank = make_bank(141u64);\n    let first_view: @[u8] = pick_lane0_subslice_shared(@bank);\n    let second_view: @[u8] = narrow_shared_slice(first_view);\n    let leaf_ref: @u64 = forward_shared_u64(pick_lane0_leaf_first_shared(@bank, 0u64));\n    other_bank.tag = 999u64;\n    let total: u64 = read_slice_pair(second_view) +% $leaf_ref;",
+            "total > 0u64 && other_bank.tag == 999u64",
+        ),
+        (
+            "c3_invalid_shared_helper_chain_write_backing",
+            false,
+            140,
+            "    let first_view: @[u8] = pick_lane0_subslice_shared(@bank);\n    let second_view: @[u8] = narrow_shared_slice(first_view);\n    bank.lanes[0u64].bytes[3u64] = 99u8;\n    let total: u64 = read_slice_pair(second_view);",
+            "total > 0u64",
+        ),
+    ] {
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            name,
+            expect_valid,
+            false,
+            seed,
+            statements,
+            assertion_condition,
+        );
+    }
 
     cases
 }
 
 fn generate_family_d_provider_dispatch_cases() -> Vec<GeneratedCase> {
     let mut cases = Vec::new();
+    const FAMILY: &str = "D_provider_dispatch";
 
     let argument_derivations: &[(&str, &str, &str, &str, bool)] = &[
         (
@@ -1643,161 +1183,103 @@ fn generate_family_d_provider_dispatch_cases() -> Vec<GeneratedCase> {
         ),
     ];
 
-    for (label, derive_code, check_expression, overlap_expression, allows_same_bank_sibling) in
+    for &(label, derive_code, check_expr, overlap_expr, allows_same_bank_sibling) in
         argument_derivations
     {
-        if *allows_same_bank_sibling {
-            cases.push(GeneratedCase {
-                name: format!("d1_valid_provider_apply_{label}_with_disjoint_tag_ref"),
-                family: "D_provider_dispatch",
-                expect_valid: true,
-                needs_terminates: false,
-                body: format!(
-                    r#"    mutable bank: Bank = make_bank(200u64);
-    let tag_ref: @mutable u64 = @mutable bank.tag;
-    {derive_code}
-    let sum: u64 = dispatch_apply::<LocalSliceProvider>(view, 5u8);
-    $tag_ref = sum;
-    transition {check_expression} && bank.tag == sum && sum > 0u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
-                ),
-            });
-
-            cases.push(GeneratedCase {
-                name: format!("d2_valid_provider_pair_{label}_and_extra"),
-                family: "D_provider_dispatch",
-                expect_valid: true,
-                needs_terminates: false,
-                body: format!(
-                    r#"    mutable bank: Bank = make_bank(210u64);
-    {derive_code}
-    let sum: u64 = dispatch_pair::<LocalSliceProvider>(view, @mutable bank.extra[0u64..4u64]);
-    transition sum > 0u64 && bank.extra[0u64] == 35u8 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
-                ),
-            });
+        let (other_setup_200, other_setup_210, owner, name_prefix) = if allows_same_bank_sibling {
+            ("", "", "bank", "")
         } else {
-            cases.push(GeneratedCase {
-                name: format!("d1_valid_provider_apply_{label}_with_disjoint_other_tag_ref"),
-                family: "D_provider_dispatch",
-                expect_valid: true,
-                needs_terminates: false,
-                body: format!(
-                    r#"    mutable bank: Bank = make_bank(200u64);
-    mutable other_bank: Bank = make_bank(201u64);
-    let tag_ref: @mutable u64 = @mutable other_bank.tag;
-    {derive_code}
-    let sum: u64 = dispatch_apply::<LocalSliceProvider>(view, 5u8);
-    $tag_ref = sum;
-    transition {check_expression} && other_bank.tag == sum && sum > 0u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
-                ),
-            });
-
-            cases.push(GeneratedCase {
-                name: format!("d2_valid_provider_pair_{label}_and_other_extra"),
-                family: "D_provider_dispatch",
-                expect_valid: true,
-                needs_terminates: false,
-                body: format!(
-                    r#"    mutable bank: Bank = make_bank(210u64);
-    mutable other_bank: Bank = make_bank(211u64);
-    {derive_code}
-    let sum: u64 = dispatch_pair::<LocalSliceProvider>(view, @mutable other_bank.extra[0u64..4u64]);
-    transition sum > 0u64 && other_bank.extra[0u64] == 35u8 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
-                ),
-            });
-        }
-
-        cases.push(GeneratedCase {
-            name: format!("d1_invalid_provider_apply_{label}_live_overlap_ref"),
-            family: "D_provider_dispatch",
-            expect_valid: false,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(200u64);
-    let held: @mutable u8 = @mutable {overlap_expression};
-    {derive_code}
-    let sum: u64 = dispatch_apply::<LocalSliceProvider>(view, 5u8);
-    $held = 99u8;
-    transition sum > 0u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+            (
+                "    mutable other_bank: Bank = make_bank(201u64);\n",
+                "    mutable other_bank: Bank = make_bank(211u64);\n",
+                "other_bank",
+                "other_",
+            )
+        };
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("d1_valid_provider_apply_{label}_with_disjoint_{name_prefix}tag_ref"),
+            true,
+            false,
+            200,
+            format!(
+                "{other_setup_200}    let tag_ref: @mutable u64 = @mutable {owner}.tag;\n    {derive_code}\n    let sum: u64 = dispatch_apply::<LocalSliceProvider>(view, 5u8);\n    $tag_ref = sum;"
             ),
-        });
+            format!("{check_expr} && {owner}.tag == sum && sum > 0u64"),
+        );
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("d2_valid_provider_pair_{label}_and_{name_prefix}extra"),
+            true,
+            false,
+            210,
+            format!(
+                "{other_setup_210}    {derive_code}\n    let sum: u64 = dispatch_pair::<LocalSliceProvider>(view, @mutable {owner}.extra[0u64..4u64]);"
+            ),
+            format!("sum > 0u64 && {owner}.extra[0u64] == 35u8"),
+        );
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("d1_invalid_provider_apply_{label}_live_overlap_ref"),
+            false,
+            false,
+            200,
+            format!(
+                "    let held: @mutable u8 = @mutable {overlap_expr};\n    {derive_code}\n    let sum: u64 = dispatch_apply::<LocalSliceProvider>(view, 5u8);\n    $held = 99u8;"
+            ),
+            "sum > 0u64",
+        );
 
-        let second_argument_conflict = if *label == "runtime_full_slice" {
+        let second_arg_conflict = if label == "runtime_full_slice" {
             "@mutable bank.lanes[1u64].bytes[0u64..4u64]"
         } else {
             "@mutable bank.lanes[0u64].bytes[0u64..4u64]"
         };
-        cases.push(GeneratedCase {
-            name: format!("d2_invalid_provider_pair_{label}_overlapping_second_arg"),
-            family: "D_provider_dispatch",
-            expect_valid: false,
-            needs_terminates: false,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(210u64);
-    {derive_code}
-    let sum: u64 = dispatch_pair::<LocalSliceProvider>(view, {second_argument_conflict});
-    transition sum > 0u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("d2_invalid_provider_pair_{label}_overlapping_second_arg"),
+            false,
+            false,
+            210,
+            format!(
+                "    {derive_code}\n    let sum: u64 = dispatch_pair::<LocalSliceProvider>(view, {second_arg_conflict});"
             ),
-        });
+            "sum > 0u64",
+        );
     }
 
     // Shared provider inspect + negative shared-to-mut provider call
-    cases.push(GeneratedCase {
-        name: "d3_valid_shared_provider_inspect_4layer".to_owned(),
-        family: "D_provider_dispatch",
-        expect_valid: true,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(220u64);
-    mutable other_bank: Bank = make_bank(221u64);
-    let shared_outer: @[u8] = pick_lane0_subslice_shared(@bank);
-    let shared_inner: @[u8] = narrow_shared_slice(shared_outer);
-    other_bank.tag = 777u64;
-    let sum: u64 = dispatch_inspect::<LocalSliceProvider>(shared_inner);
-    transition sum == 27u64 && other_bank.tag == 777u64 {
-        true -> ok(),
-        false -> bad()
-    }"#
-        .to_owned(),
-    });
-
-    cases.push(GeneratedCase {
-        name: "d3_invalid_shared_view_passed_to_mut_provider".to_owned(),
-        family: "D_provider_dispatch",
-        expect_valid: false,
-        needs_terminates: false,
-        body: r#"    mutable bank: Bank = make_bank(220u64);
-    let shared_outer: @[u8] = pick_lane0_subslice_shared(@bank);
-    let shared_inner: @[u8] = narrow_shared_slice(shared_outer);
-    let sum: u64 = dispatch_apply::<LocalSliceProvider>(shared_inner, 1u8);
-    transition sum > 0u64 {
-        true -> ok(),
-        false -> bad()
-    }"#
-        .to_owned(),
-    });
+    push_bank_case(
+        &mut cases,
+        FAMILY,
+        "d3_valid_shared_provider_inspect_4layer",
+        true,
+        false,
+        220,
+        "    mutable other_bank: Bank = make_bank(221u64);\n    let shared_outer: @[u8] = pick_lane0_subslice_shared(@bank);\n    let shared_inner: @[u8] = narrow_shared_slice(shared_outer);\n    other_bank.tag = 777u64;\n    let sum: u64 = dispatch_inspect::<LocalSliceProvider>(shared_inner);",
+        "sum == 27u64 && other_bank.tag == 777u64",
+    );
+    push_bank_case(
+        &mut cases,
+        FAMILY,
+        "d3_invalid_shared_view_passed_to_mut_provider",
+        false,
+        false,
+        220,
+        "    let shared_outer: @[u8] = pick_lane0_subslice_shared(@bank);\n    let shared_inner: @[u8] = narrow_shared_slice(shared_outer);\n    let sum: u64 = dispatch_apply::<LocalSliceProvider>(shared_inner, 1u8);",
+        "sum > 0u64",
+    );
 
     cases
 }
 
 fn generate_family_e_loop_transition_view_cases() -> Vec<GeneratedCase> {
     let mut cases = Vec::new();
+    const FAMILY: &str = "E_loop_transition";
 
     for (label, derive_code, expect_byte, overlap_stmt, allows_same_bank_sibling) in [
         (
@@ -1836,95 +1318,60 @@ fn generate_family_e_loop_transition_view_cases() -> Vec<GeneratedCase> {
             false,
         ),
     ] {
-        if allows_same_bank_sibling {
-            cases.push(GeneratedCase {
-                name: format!("e1_valid_loop_write_view_{label}"),
-                family: "E_loop_transition",
-                expect_valid: true,
-                needs_terminates: true,
-                body: format!(
-                    r#"    mutable bank: Bank = make_bank(300u64);
-    let tag_ref: @mutable u64 = @mutable bank.tag;
-    {derive_code}
-    let result: u64 = loop_write_view(view, 3u64, 0u64);
-    $tag_ref = result;
-    transition {expect_byte} && bank.tag == result && result > 0u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
-                ),
-            });
+        let (other_setup, owner) = if allows_same_bank_sibling {
+            ("", "bank")
         } else {
-            cases.push(GeneratedCase {
-                name: format!("e1_valid_loop_write_view_{label}"),
-                family: "E_loop_transition",
-                expect_valid: true,
-                needs_terminates: true,
-                body: format!(
-                    r#"    mutable bank: Bank = make_bank(300u64);
-    mutable other_bank: Bank = make_bank(301u64);
-    let tag_ref: @mutable u64 = @mutable other_bank.tag;
-    {derive_code}
-    let result: u64 = loop_write_view(view, 3u64, 0u64);
-    $tag_ref = result;
-    transition {expect_byte} && other_bank.tag == result && result > 0u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
-                ),
-            });
-        }
-
-        cases.push(GeneratedCase {
-            name: format!("e1_invalid_loop_write_view_{label}_overlap"),
-            family: "E_loop_transition",
-            expect_valid: false,
-            needs_terminates: true,
-            body: format!(
-                r#"    mutable bank: Bank = make_bank(300u64);
-    {derive_code}
-    {overlap_stmt}
-    let result: u64 = loop_write_view(view, 3u64, 0u64);
-    transition result > 0u64 {{
-        true -> ok(),
-        false -> bad()
-    }}"#
+            (
+                "    mutable other_bank: Bank = make_bank(301u64);\n",
+                "other_bank",
+            )
+        };
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("e1_valid_loop_write_view_{label}"),
+            true,
+            true,
+            300,
+            format!(
+                "{other_setup}    let tag_ref: @mutable u64 = @mutable {owner}.tag;\n    {derive_code}\n    let result: u64 = loop_write_view(view, 3u64, 0u64);\n    $tag_ref = result;"
             ),
-        });
+            format!("{expect_byte} && {owner}.tag == result && result > 0u64"),
+        );
+        push_bank_case(
+            &mut cases,
+            FAMILY,
+            format!("e1_invalid_loop_write_view_{label}_overlap"),
+            false,
+            true,
+            300,
+            format!(
+                "    {derive_code}\n    {overlap_stmt}\n    let result: u64 = loop_write_view(view, 3u64, 0u64);"
+            ),
+            "result > 0u64",
+        );
     }
 
-    cases.push(GeneratedCase {
-        name: "e2_valid_loop_read_shared_view_with_disjoint_write".to_owned(),
-        family: "E_loop_transition",
-        expect_valid: true,
-        needs_terminates: true,
-        body: r#"    mutable bank: Bank = make_bank(310u64);
-    mutable other_bank: Bank = make_bank(311u64);
-    let shared_view: @[u8] = narrow_shared_slice(pick_lane0_subslice_shared(@bank));
-    other_bank.tag = 505u64;
-    let result: u64 = loop_read_view(shared_view, 3u64, 0u64);
-    transition result == 53u64 && other_bank.tag == 505u64 {
-        true -> ok(),
-        false -> bad()
-    }"#
-        .to_owned(),
-    });
-
-    cases.push(GeneratedCase {
-        name: "e2_invalid_loop_read_shared_view_write_backing".to_owned(),
-        family: "E_loop_transition",
-        expect_valid: false,
-        needs_terminates: true,
-        body: r#"    mutable bank: Bank = make_bank(310u64);
-    let shared_view: @[u8] = narrow_shared_slice(pick_lane0_subslice_shared(@bank));
-    bank.lanes[0u64].bytes[3u64] = 99u8;
-    let result: u64 = loop_read_view(shared_view, 3u64, 0u64);
-    transition result > 0u64 {
-        true -> ok(),
-        false -> bad()
-    }"#
-        .to_owned(),
-    });
+    push_bank_case(
+        &mut cases,
+        FAMILY,
+        "e2_valid_loop_read_shared_view_with_disjoint_write",
+        true,
+        true,
+        310,
+        "    mutable other_bank: Bank = make_bank(311u64);\n    let shared_view: @[u8] = narrow_shared_slice(pick_lane0_subslice_shared(@bank));\n    other_bank.tag = 505u64;\n    let result: u64 = loop_read_view(shared_view, 3u64, 0u64);",
+        "result == 53u64 && other_bank.tag == 505u64",
+    );
+    push_bank_case(
+        &mut cases,
+        FAMILY,
+        "e2_invalid_loop_read_shared_view_write_backing",
+        false,
+        true,
+        310,
+        "    let shared_view: @[u8] = narrow_shared_slice(pick_lane0_subslice_shared(@bank));\n    bank.lanes[0u64].bytes[3u64] = 99u8;\n    let result: u64 = loop_read_view(shared_view, 3u64, 0u64);",
+        "result > 0u64",
+    );
 
     cases
 }
@@ -1947,49 +1394,62 @@ fn render_standalone_program(case: &GeneratedCase) -> String {
     };
     let prelude = prelude_for_bodies(&[case.body.as_str()]);
     format!(
-        r#"{prelude}
-
-public machine main() {terminates_clause}crashes? Trap {{
-{body}
-    machine ok() {{}}
-    machine bad() crashes? Trap {{ crash Trap; }}
-}}
-"#,
+        "{prelude}\n\npublic machine main() {terminates_clause}crashes? Trap {{\n{body}\n    machine ok() {{}}\n    machine bad() crashes? Trap {{ crash Trap; }}\n}}\n",
         body = case.body,
     )
 }
 
 fn render_batched_native_program(cases: &[&GeneratedCase]) -> String {
     let bodies: Vec<&str> = cases.iter().map(|case| case.body.as_str()).collect();
-    let mut generated_source = prelude_for_bodies(&bodies);
-    generated_source.push('\n');
+    let mut rendered = prelude_for_bodies(&bodies);
+    rendered.push('\n');
     for (case_index, case) in cases.iter().enumerate() {
         let terminates_clause = if case.needs_terminates {
             "terminates? "
         } else {
             ""
         };
-        generated_source.push_str(&format!(
-            r#"
-machine case_{case_index}() {terminates_clause}crashes? Trap {{
-{body}
-    machine ok() {{}}
-    machine bad() crashes? Trap {{ crash Trap; }}
-}}
-"#,
+        rendered.push_str(&format!(
+            "\nmachine case_{case_index}() {terminates_clause}crashes? Trap {{\n{body}\n    machine ok() {{}}\n    machine bad() crashes? Trap {{ crash Trap; }}\n}}\n",
             body = case.body,
         ));
     }
-    let any_terminates = cases.iter().any(|case| case.needs_terminates);
-    let main_terminates = if any_terminates { "terminates? " } else { "" };
-    generated_source.push_str(&format!(
+    let main_terminates = if cases.iter().any(|case| case.needs_terminates) {
+        "terminates? "
+    } else {
+        ""
+    };
+    rendered.push_str(&format!(
         "\npublic machine main() {main_terminates}crashes? Trap {{\n"
     ));
     for case_index in 0..cases.len() {
-        generated_source.push_str(&format!("    case_{case_index}();\n"));
+        rendered.push_str(&format!("    case_{case_index}();\n"));
     }
-    generated_source.push_str("}\n");
-    generated_source
+    rendered.push_str("}\n");
+    rendered
+}
+
+fn check_source_in_process(source_path: &Path) -> Result<Result<(), String>, String> {
+    let mut request = ProjectBuildRequest::new(source_path);
+    request.targets = TargetSelection::Host;
+    request.offline = true;
+    request.mode = ProjectBuildMode::Check {
+        floor_only: false,
+        verify: false,
+    };
+    match catch_unwind(AssertUnwindSafe(|| build_project(&request))) {
+        Err(panic_payload) => Err(panic_payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| {
+                panic_payload
+                    .downcast_ref::<&str>()
+                    .map(|text| (*text).to_owned())
+            })
+            .unwrap_or_else(|| "<non-string panic payload>".to_owned())),
+        Ok(Ok(_)) => Ok(Ok(())),
+        Ok(Err(failure)) => Ok(Err(format!("{failure:?}"))),
+    }
 }
 
 fn check_single_case_in_process(
@@ -2001,72 +1461,42 @@ fn check_single_case_in_process(
     let source_path = case_directory.join("main.omg");
     std::fs::write(&source_path, render_standalone_program(case)).expect("write case source");
 
-    let mut request = ProjectBuildRequest::new(&source_path);
-    request.targets = TargetSelection::Host;
-    request.offline = true;
-    request.mode = ProjectBuildMode::Check {
-        floor_only: false,
-        verify: false,
-    };
-
-    let build_outcome = catch_unwind(AssertUnwindSafe(|| build_project(&request)));
-    match build_outcome {
-        Err(panic_payload) => {
-            let message = panic_payload
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| {
-                    panic_payload
-                        .downcast_ref::<&str>()
-                        .map(|text| (*text).to_owned())
-                })
-                .unwrap_or_else(|| "<non-string panic payload>".to_owned());
+    match check_source_in_process(&source_path) {
+        Err(message) => Some(FailureRecord {
+            name: case.name.clone(),
+            family: case.family,
+            expect_valid: case.expect_valid,
+            kind: "ICE",
+            detail: message,
+        }),
+        Ok(Ok(())) if !case.expect_valid => Some(FailureRecord {
+            name: case.name.clone(),
+            family: case.family,
+            expect_valid: false,
+            kind: "SOUNDNESS_BUG_INVALID_ACCEPTED",
+            detail: "invalid overlapping-write negative twin was accepted by checker".to_owned(),
+        }),
+        Ok(Ok(())) => None,
+        Ok(Err(rendered)) if case.expect_valid => Some(FailureRecord {
+            name: case.name.clone(),
+            family: case.family,
+            expect_valid: true,
+            kind: "FALSE_REJECTION",
+            detail: rendered,
+        }),
+        Ok(Err(rendered))
+            if rendered.contains("stage: Some(Parsing)")
+                || rendered.contains("Parse(InvalidSyntax)") =>
+        {
             Some(FailureRecord {
                 name: case.name.clone(),
                 family: case.family,
-                expect_valid: case.expect_valid,
-                kind: "ICE",
-                detail: message,
+                expect_valid: false,
+                kind: "PARSE_ERROR_ON_NEGATIVE_TWIN",
+                detail: rendered,
             })
         }
-        Ok(Ok(_)) => {
-            if !case.expect_valid {
-                Some(FailureRecord {
-                    name: case.name.clone(),
-                    family: case.family,
-                    expect_valid: false,
-                    kind: "SOUNDNESS_BUG_INVALID_ACCEPTED",
-                    detail: "invalid overlapping-write negative twin was accepted by checker"
-                        .to_owned(),
-                })
-            } else {
-                None
-            }
-        }
-        Ok(Err(failure)) => {
-            let rendered = format!("{failure:?}");
-            if case.expect_valid {
-                Some(FailureRecord {
-                    name: case.name.clone(),
-                    family: case.family,
-                    expect_valid: true,
-                    kind: "FALSE_REJECTION",
-                    detail: rendered,
-                })
-            } else if rendered.contains("stage: Some(Parsing)")
-                || rendered.contains("Parse(InvalidSyntax)")
-            {
-                Some(FailureRecord {
-                    name: case.name.clone(),
-                    family: case.family,
-                    expect_valid: false,
-                    kind: "PARSE_ERROR_ON_NEGATIVE_TWIN",
-                    detail: rendered,
-                })
-            } else {
-                None
-            }
-        }
+        Ok(Err(_)) => None,
     }
 }
 
@@ -2106,25 +1536,22 @@ fn deterministic_stage06_composition_stress_suite() {
     //    (all 140+ negative twins are checked in <5s by `source-compiler`'s
     //    `in_memory_stage06_composition_stress_matrix`; here we verify end-to-end
     //    `omega::build::build_project` refusal across every family in <15s).
-    let sampled_negatives: Vec<&GeneratedCase> = {
-        let mut selected = Vec::new();
-        for family in [
-            "A_proj_subslice",
-            "B_branch_join",
-            "C_helper_reborrow",
-            "D_provider_dispatch",
-            "E_loop_transition",
-        ] {
-            selected.extend(
-                invalid_cases
-                    .iter()
-                    .copied()
-                    .filter(|case| case.family == family)
-                    .take(4),
-            );
-        }
-        selected
-    };
+    let sampled_negatives: Vec<&GeneratedCase> = [
+        "A_proj_subslice",
+        "B_branch_join",
+        "C_helper_reborrow",
+        "D_provider_dispatch",
+        "E_loop_transition",
+    ]
+    .into_iter()
+    .flat_map(|family| {
+        invalid_cases
+            .iter()
+            .copied()
+            .filter(move |case| case.family == family)
+            .take(4)
+    })
+    .collect();
     let negative_started = Instant::now();
     let scratch = TemporaryDirectory::create("s06-comp-fuzzer", false).expect("create scratch dir");
     let worker_count = std::thread::available_parallelism()
@@ -2134,16 +1561,18 @@ fn deterministic_stage06_composition_stress_suite() {
     let mut failures: Vec<FailureRecord> = Vec::new();
 
     std::thread::scope(|scope| {
-        let mut handles = Vec::new();
-        for chunk in sampled_negatives.chunks(chunk_size) {
-            let scratch_path = scratch.path();
-            handles.push(scope.spawn(move || {
-                chunk
-                    .iter()
-                    .filter_map(|case| check_single_case_in_process(scratch_path, case))
-                    .collect::<Vec<_>>()
-            }));
-        }
+        let handles: Vec<_> = sampled_negatives
+            .chunks(chunk_size)
+            .map(|chunk| {
+                let scratch_path = scratch.path();
+                scope.spawn(move || {
+                    chunk
+                        .iter()
+                        .filter_map(|case| check_single_case_in_process(scratch_path, case))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
         for handle in handles {
             failures.extend(handle.join().expect("worker thread completed"));
         }
@@ -2186,27 +1615,16 @@ fn boundary_slot_provider_composition_stress() {
     let valid_main = format!(
         r#"{BASE_TYPES}
 boundary trait ByteService {{
-    machine transform(view: @mutable [u8], delta: u8) -> u64
-        requires view.length >= 2u64
-        reaches none;
-    machine inspect(view: @[u8]) -> u64
-        requires view.length >= 2u64
-        reaches none;
+    machine transform(view: @mutable [u8], delta: u8) -> u64 requires view.length >= 2u64 reaches none;
+    machine inspect(view: @[u8]) -> u64 requires view.length >= 2u64 reaches none;
 }}
 
 LocalByteService satisfies ByteService {{
-    machine transform(view: @mutable [u8], delta: u8) -> u64
-        requires view.length >= 2u64
-        reaches none
-    {{
+    machine transform(view: @mutable [u8], delta: u8) -> u64 requires view.length >= 2u64 reaches none {{
         view[0u64] = view[0u64] +% delta;
         (view[0u64] as u64) +% (view[1u64] as u64)
     }}
-
-    machine inspect(view: @[u8]) -> u64
-        requires view.length >= 2u64
-        reaches none
-    {{
+    machine inspect(view: @[u8]) -> u64 requires view.length >= 2u64 reaches none {{
         (view[0u64] as u64) +% (view[1u64] as u64)
     }}
 }}
@@ -2317,7 +1735,8 @@ fn known_stage06_origin_algebra_gaps_fail_closed_without_ice() {
     let scratch =
         TemporaryDirectory::create("s06-known-gaps", false).expect("create known-gaps dir");
 
-    let gap_programs: &[(&str, &str)] = &[
+    let narrow_mut_helper = "machine narrow_mut<'a>(view: @'a mutable [u8]) -> @'a mutable [u8] requires view.length >= 4u64 ensures result.length == 2u64 { @mutable view[1u64..3u64] }\n";
+    let gap_programs: &[(&str, String)] = &[
         (
             "gap1_runtime_index_field_subslice_invalid_twin",
             r#"
@@ -2331,44 +1750,35 @@ public machine main() crashes? Trap {
     machine ok() {}
     machine bad() crashes? Trap { crash Trap; }
 }
-"#,
+"#
+            .to_owned(),
         ),
         (
             "gap2_erased_element_chained_helper_invalid_twin",
-            r#"
+            format!(
+                r#"
 machine pick_lane_subslice<'a>(bank: @'a mutable Bank, lane_index: u64) -> @'a mutable [u8]
-    requires lane_index < 2u64
-    ensures result.length == 4u64
-{
-    @mutable bank.lanes[lane_index].bytes[2u64..6u64]
-}
-machine narrow_mut<'a>(view: @'a mutable [u8]) -> @'a mutable [u8]
-    requires view.length >= 4u64
-    ensures result.length == 2u64
-{
-    @mutable view[1u64..3u64]
-}
-public machine main() crashes? Trap {
+    requires lane_index < 2u64 ensures result.length == 4u64 {{ @mutable bank.lanes[lane_index].bytes[2u64..6u64] }}
+{narrow_mut_helper}
+public machine main() crashes? Trap {{
     mutable bank: Bank = make_bank(2u64);
     let lane_index: u64 = 1u64;
     let middle: @mutable [u8] = pick_lane_subslice(@mutable bank, lane_index);
     let view: @mutable [u8] = narrow_mut(middle);
     bank.lanes[0u64].bytes[3u64] = 9u8;
     view[0u64] = 77u8;
-    transition bank.lanes[1u64].bytes[3u64] == 77u8 { true -> ok(), false -> bad() }
-    machine ok() {}
-    machine bad() crashes? Trap { crash Trap; }
-}
-"#,
+    transition bank.lanes[1u64].bytes[3u64] == 77u8 {{ true -> ok(), false -> bad() }}
+    machine ok() {{}}
+    machine bad() crashes? Trap {{ crash Trap; }}
+}}
+"#
+            ),
         ),
         (
             "gap3_two_level_runtime_index_helper_invalid_twin",
             r#"
 machine pick_two_level<'a>(bank: @'a mutable Bank, lane_index: u64, item_index: u64) -> @'a mutable u64
-    requires lane_index < 2u64 && item_index < 4u64
-{
-    @mutable bank.lanes[lane_index].items[item_index].first
-}
+    requires lane_index < 2u64 && item_index < 4u64 { @mutable bank.lanes[lane_index].items[item_index].first }
 public machine main() crashes? Trap {
     mutable bank: Bank = make_bank(3u64);
     let lane_index: u64 = 1u64;
@@ -2380,52 +1790,39 @@ public machine main() crashes? Trap {
     machine ok() {}
     machine bad() crashes? Trap { crash Trap; }
 }
-"#,
+"#
+            .to_owned(),
         ),
         (
             "gap4_slice_param_subslice_chained_invalid_twin",
-            r#"
+            format!(
+                r#"
 machine pick_from_lanes<'a>(lanes: @'a mutable [Lane], lane_index: u64) -> @'a mutable [u8]
-    requires lane_index < lanes.length
-    ensures result.length == 4u64
-{
-    @mutable lanes[lane_index].bytes[1u64..5u64]
-}
-machine narrow_mut<'a>(view: @'a mutable [u8]) -> @'a mutable [u8]
-    requires view.length >= 4u64
-    ensures result.length == 2u64
-{
-    @mutable view[1u64..3u64]
-}
-public machine main() crashes? Trap {
+    requires lane_index < lanes.length ensures result.length == 4u64 {{ @mutable lanes[lane_index].bytes[1u64..5u64] }}
+{narrow_mut_helper}
+public machine main() crashes? Trap {{
     mutable bank: Bank = make_bank(4u64);
     let lane_index: u64 = 1u64;
     let outer: @mutable [u8] = pick_from_lanes(@mutable bank.lanes[..], lane_index);
     let view: @mutable [u8] = narrow_mut(outer);
     bank.lanes[1u64].bytes[2u64] = 9u8;
     view[0u64] = 77u8;
-    transition bank.lanes[1u64].bytes[2u64] == 77u8 { true -> ok(), false -> bad() }
-    machine ok() {}
-    machine bad() crashes? Trap { crash Trap; }
-}
-"#,
+    transition bank.lanes[1u64].bytes[2u64] == 77u8 {{ true -> ok(), false -> bad() }}
+    machine ok() {{}}
+    machine bad() crashes? Trap {{ crash Trap; }}
+}}
+"#
+            ),
         ),
     ];
 
     for (name, suffix) in gap_programs {
-        let directory = scratch.path().join(name);
-        std::fs::create_dir_all(&directory).expect("create gap dir");
-        let source_path = directory.join("main.omg");
+        let gap_directory = scratch.path().join(name);
+        std::fs::create_dir_all(&gap_directory).expect("create gap dir");
+        let source_path = gap_directory.join("main.omg");
         std::fs::write(&source_path, format!("{BASE_TYPES}\n{suffix}")).expect("write gap source");
-        let mut request = ProjectBuildRequest::new(&source_path);
-        request.targets = TargetSelection::Host;
-        request.offline = true;
-        request.mode = ProjectBuildMode::Check {
-            floor_only: false,
-            verify: false,
-        };
-        let outcome = catch_unwind(AssertUnwindSafe(|| build_project(&request)))
-            .expect("known gap check must never ICE/panic");
+        let outcome =
+            check_source_in_process(&source_path).expect("known gap check must never ICE/panic");
         assert!(
             outcome.is_err(),
             "known gap overlapping-write twin `{name}` must be soundly rejected"

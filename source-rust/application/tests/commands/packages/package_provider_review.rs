@@ -1,73 +1,124 @@
 // We test that package audit retains target-selected providers, public contract types,
 // domain casts, elided lifetimes, and authored capability ceilings.
-use super::project;
+use super::{assert_audit_with_code, package_manifest, project, support};
 
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fs;
 
+fn stage_reader_package(
+    directory_prefix: &str,
+    package_name: &str,
+    select_local_reader: bool,
+) -> TemporaryDirectory {
+    let manifest = if select_local_reader {
+        format!(
+            "use reader.omg;\nmachine build(builder: @mutable BuildPlan) {{\n    builder.product = BuildProduct::Package {{ name: \"{package_name}\" }};\n    Build::select_provider::<|reader|::Reader, |reader|::LocalReader>(builder, linux_x86_64);\n}}"
+        )
+    } else {
+        package_manifest(package_name)
+    };
+    project::stage(directory_prefix, &[("build.omg", &manifest)])
+}
+
+fn audit_reader(scratch_directory: &TemporaryDirectory, source: &str) -> (Option<i32>, String) {
+    audit_reader_with_options(scratch_directory, source, &[])
+}
+
+fn audit_reader_with_options(
+    scratch_directory: &TemporaryDirectory,
+    source: &str,
+    options: &[&str],
+) -> (Option<i32>, String) {
+    fs::write(scratch_directory.path().join("reader.omg"), source).unwrap();
+    let base_arguments = ["packages", "audit", "--offline", "--target", "linux_x86_64"];
+    let output = project::omega(
+        scratch_directory.path(),
+        &[&base_arguments[..], options].concat(),
+    );
+    (
+        output.status.code(),
+        String::from_utf8(output.stdout).unwrap(),
+    )
+}
+
+fn assert_reader_fresh_analysis(scratch_directory: &TemporaryDirectory, source: &str) -> String {
+    let (status, report) = audit_reader(scratch_directory, source);
+    assert_eq!(status, Some(0), "{report}");
+    assert!(report.contains("fresh-analysis complete"), "{report}");
+    report
+}
+
+fn assert_reader_refused(
+    scratch_directory: &TemporaryDirectory,
+    source: &str,
+    expected_fragments: &[&str],
+) -> String {
+    let (status, report) = audit_reader(scratch_directory, source);
+    assert_eq!(status, Some(1), "{report}");
+    for expected_fragment in expected_fragments {
+        assert!(report.contains(expected_fragment), "{report}");
+    }
+    report
+}
+
 #[test]
 fn private_effectful_providers_are_checked_without_publishing_inactive_methods() {
-    let project = TemporaryDirectory::create("private-provider-effects", false).unwrap();
-    let fixture = super::support::repository_root()
-        .join("source-rust/application/tests/fixtures/packages/pass/private_provider_effects");
-    for file in ["build.omg", "main.omg"] {
-        fs::copy(fixture.join(file), project.path().join(file)).unwrap();
+    let scratch_directory = TemporaryDirectory::create("private-provider-effects", false).unwrap();
+    let fixture_directory = project::fixture_directory("packages/pass/private_provider_effects");
+    for file_name in ["build.omg", "main.omg"] {
+        fs::copy(
+            fixture_directory.join(file_name),
+            scratch_directory.path().join(file_name),
+        )
+        .unwrap();
     }
-    for (target, selected, inactive) in [
+    for (target_name, selected_provider, inactive_provider) in [
         ("linux_x86_64", "LinuxReading", "MacReading"),
         ("macos_arm64", "MacReading", "LinuxReading"),
     ] {
-        let output = project::omega(
-            project.path(),
-            &["packages", "audit", "--offline", "--target", target],
-        );
-        let report = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "{report}{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let report = assert_audit_with_code(scratch_directory.path(), target_name, &[], 0);
         assert!(
-            report.contains(&format!("main.omg::{selected}::read")),
+            report.contains(&format!("main.omg::{selected_provider}::read")),
             "{report}"
         );
-        assert!(!report.contains(inactive), "{report}");
+        assert!(!report.contains(inactive_provider), "{report}");
     }
 }
 
 #[test]
 fn review_retains_the_provider_already_checked_for_each_target() {
-    let project = TemporaryDirectory::create("review-selected-provider", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"use reading.omg as app;
+    let scratch_directory = project::stage(
+        "review-selected-provider",
+        &[
+            (
+                "build.omg",
+                r#"use reading.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "reading" };
     Build::select_provider::<|app|::Reading, |app|::LinuxReading>(builder, linux_x86_64);
     Build::select_provider::<|app|::Reading, |app|::MacReading>(builder, macos_arm64);
 }"#,
-    )
-    .unwrap();
-    fs::write(
-        project.path().join("reading.omg"),
-        "public boundary trait Reading { machine read() -> u64 reaches none; }
+            ),
+            (
+                "reading.omg",
+                "public boundary trait Reading { machine read() -> u64 reaches none; }
 public LinuxReading satisfies Reading { machine read() -> u64 { 1 } }
 public MacReading satisfies Reading { machine read() -> u64 { 2 } }",
-    )
-    .unwrap();
-    for (target, provider, inactive) in [
+            ),
+        ],
+    );
+    for (target_name, provider_name, inactive_provider) in [
         ("linux_x86_64", "LinuxReading", "MacReading"),
         ("macos_arm64", "MacReading", "LinuxReading"),
     ] {
         let output = project::omega(
-            project.path(),
+            scratch_directory.path(),
             &[
                 "packages",
                 "audit",
                 "--offline",
                 "--target",
-                target,
+                target_name,
                 "--details",
             ],
         );
@@ -82,11 +133,11 @@ public MacReading satisfies Reading { machine read() -> u64 { 2 } }",
             .filter(|line| line.trim_start().starts_with("provider-type "))
             .collect();
         assert!(
-            selected.iter().any(|line| line.contains(provider)),
+            selected.iter().any(|line| line.contains(provider_name)),
             "{report}"
         );
         assert!(
-            !selected.iter().any(|line| line.contains(inactive)),
+            !selected.iter().any(|line| line.contains(inactive_provider)),
             "{report}"
         );
     }
@@ -94,16 +145,7 @@ public MacReading satisfies Reading { machine read() -> u64 { 2 } }",
 
 #[test]
 fn review_retains_owned_boundary_results_disclosed_by_public_data() {
-    let project = TemporaryDirectory::create("review-owned-result", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"use reader.omg;
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Package { name: "returned_status" };
-    Build::select_provider::<|reader|::Reader, |reader|::LocalReader>(builder, linux_x86_64);
-}"#,
-    )
-    .unwrap();
+    let scratch_directory = stage_reader_package("review-owned-result", "returned_status", true);
     let source = r#"public data Status { case Read(count: u64); }
 public data Receipt [linear] { case Read(count: u64); }
 public boundary trait Reader {
@@ -114,35 +156,22 @@ public LocalReader satisfies Reader {
     machine status() -> Status { Status::Read { count: 7 } }
     machine receipt() -> Receipt { Receipt::Read { count: 7 } }
 }"#;
-    let (status, report) = audit_reader(&project, source);
-    assert_eq!(status, Some(0), "{report}");
-    assert!(report.contains("fresh-analysis complete"), "{report}");
+    let report = assert_reader_fresh_analysis(&scratch_directory, source);
     assert!(report.contains("public declarations: data 2"), "{report}");
 
-    let (status, report) = audit_reader(
-        &project,
+    assert_reader_refused(
+        &scratch_directory,
         &source.replace("public data Status", "data Status"),
-    );
-    assert_eq!(status, Some(1), "{report}");
-    assert!(
-        report.contains("exposes private declaration `Status` in its interface")
-            && report.contains("LocalReader::status"),
-        "{report}"
+        &[
+            "exposes private declaration `Status` in its interface",
+            "LocalReader::status",
+        ],
     );
 }
 
 #[test]
 fn review_retains_checked_domain_casts_at_their_declared_exposure() {
-    let project = TemporaryDirectory::create("review-domain-cast", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"use reader.omg;
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Package { name: "cast_contract" };
-    Build::select_provider::<|reader|::Reader, |reader|::LocalReader>(builder, linux_x86_64);
-}"#,
-    )
-    .unwrap();
+    let scratch_directory = stage_reader_package("review-domain-cast", "cast_contract", true);
     let source = r#"public domain u64::Handle;
 public domain u64::Other;
 public boundary trait Reader {
@@ -153,39 +182,26 @@ public LocalReader satisfies Reader {
     machine take(handle: u64 in Handle) -> u64
     requires (handle as -Handle) != 0 { 17 }
 }"#;
-    let (status, report) = audit_reader(&project, source);
-    assert_eq!(status, Some(0), "{report}");
-    assert!(report.contains("fresh-analysis complete"), "{report}");
-
-    let (status, report) = audit_reader(&project, &source.replace("-Handle", "-Other"));
-    assert_eq!(status, Some(1), "{report}");
-    assert!(report.contains("does not carry `Other`"), "{report}");
+    assert_reader_fresh_analysis(&scratch_directory, source);
+    assert_reader_refused(
+        &scratch_directory,
+        &source.replace("-Handle", "-Other"),
+        &["does not carry `Other`"],
+    );
 
     let private_domain = source.replace("public domain u64::Handle", "domain u64::Handle");
-    let (status, report) = audit_reader(&project, &private_domain);
-    assert_eq!(status, Some(1), "{report}");
-    assert!(report.contains("private domain"), "{report}");
+    assert_reader_refused(&scratch_directory, &private_domain, &["private domain"]);
 
     let private_schema = private_domain
         .replace("public boundary trait Reader", "boundary trait Reader")
         .replace("public LocalReader satisfies", "LocalReader satisfies");
-    let (status, report) = audit_reader(&project, &private_schema);
-    assert_eq!(status, Some(0), "{report}");
-    assert!(report.contains("fresh-analysis complete"), "{report}");
+    assert_reader_fresh_analysis(&scratch_directory, &private_schema);
 }
 
 #[test]
 fn review_retains_core_policy_and_nominal_domain_parameters_together() {
-    let project = TemporaryDirectory::create("review-parameter-policy", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"use reader.omg;
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Package { name: "policy_boundary" };
-    Build::select_provider::<|reader|::Reader, |reader|::LocalReader>(builder, linux_x86_64);
-}"#,
-    )
-    .unwrap();
+    let scratch_directory =
+        stage_reader_package("review-parameter-policy", "policy_boundary", true);
     let source = r#"use {omega}/language/core/numeric/numeric_policy.omg;
 public domain u64::Km;
 public boundary trait Reader {
@@ -195,9 +211,7 @@ public boundary trait Reader {
 public LocalReader satisfies Reader {
     machine take(first: u64 in |numeric_policy|::Wrapping, second: u64 in Km & |numeric_policy|::Saturating, third: u64 in |numeric_policy|::Trapping) -> u64 { 17 }
 }"#;
-    let (status, report) = audit_reader(&project, source);
-    assert_eq!(status, Some(0), "{report}");
-    assert!(report.contains("fresh-analysis complete"), "{report}");
+    assert_reader_fresh_analysis(&scratch_directory, source);
 
     // This declaration shadows core Wrapping; its nominal membership must survive review.
     let shadow = r#"use {omega}/language/core/numeric/numeric_policy.omg;
@@ -210,19 +224,14 @@ public boundary trait Reader {
 public LocalReader satisfies Reader {
     machine take(first: u64 in Wrapping, second: u64 in Km & |numeric_policy|::Saturating, third: u64 in |numeric_policy|::Trapping) -> u64 { 17 }
 }"#;
-    let (status, report) = audit_reader(&project, shadow);
-    assert_eq!(status, Some(0), "{report}");
+    let report = assert_reader_fresh_analysis(&scratch_directory, shadow);
     assert!(report.contains("domains 2"), "{report}");
 }
 
 #[test]
 fn review_checks_boundary_predicates_at_each_const_application() {
-    let project = TemporaryDirectory::create("review-const-predicates", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "const_boundary" }; }"#,
-    )
-    .unwrap();
+    let scratch_directory =
+        stage_reader_package("review-const-predicates", "const_boundary", false);
     let source = r#"public boundary trait Reader {
     machine read<const Count: u64>(bytes: @[u8; Count], count: u64) -> u64
     requires count <= Count reaches none;
@@ -233,23 +242,18 @@ public LocalReader satisfies Reader {
 }
 public machine four<'a>(bytes: @'a [u8; 4]) -> u64 reaches Reader { Reader::read::<4>(bytes, 3) }
 public machine eight<'a>(bytes: @'a [u8; 8]) -> u64 reaches Reader { Reader::read::<8>(bytes, 7) }"#;
-    let (status, report) = audit_reader(&project, source);
-    assert_eq!(status, Some(0), "{report}");
-    assert!(report.contains("fresh-analysis complete"), "{report}");
-
-    let (status, report) = audit_reader(&project, &source.replace("(bytes, 3)", "(bytes, 5)"));
-    assert_eq!(status, Some(1), "{report}");
-    assert!(report.contains("cannot prove requires clause"), "{report}");
+    assert_reader_fresh_analysis(&scratch_directory, source);
+    assert_reader_refused(
+        &scratch_directory,
+        &source.replace("(bytes, 3)", "(bytes, 5)"),
+        &["cannot prove requires clause"],
+    );
 }
 
 #[test]
 fn review_checks_predicates_of_a_lifetime_bound_requirement() {
-    let project = TemporaryDirectory::create("review-lifetime-predicates", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "borrowed_boundary" }; }"#,
-    )
-    .unwrap();
+    let scratch_directory =
+        stage_reader_package("review-lifetime-predicates", "borrowed_boundary", false);
     let source = r#"data Name<'scope> { bytes: @'scope [u8; 4]; }
 boundary trait Reader {
     machine open<'scope>(name: @Name<'scope>, mode: u32) -> i32
@@ -259,50 +263,36 @@ public machine read(bytes: @[u8; 4]) -> i32 reaches Reader {
     let name: Name = Name { bytes: bytes };
     Reader::open(@name, 2)
 }"#;
-    let (status, report) = audit_reader(&project, source);
-    assert_eq!(status, Some(0), "{report}");
-    assert!(report.contains("fresh-analysis complete"), "{report}");
-
-    let (status, report) = audit_reader(&project, &source.replace("(@name, 2)", "(@name, 4)"));
-    assert_eq!(status, Some(1), "{report}");
-    assert!(report.contains("cannot prove requires clause"), "{report}");
+    assert_reader_fresh_analysis(&scratch_directory, source);
+    assert_reader_refused(
+        &scratch_directory,
+        &source.replace("(@name, 2)", "(@name, 4)"),
+        &["cannot prove requires clause"],
+    );
 }
 
 #[test]
 fn review_names_the_hidden_type_and_its_public_owner() {
-    let project = TemporaryDirectory::create("review-private-type-owner", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "signature_edges" }; }"#,
-    )
-    .unwrap();
-
+    let scratch_directory =
+        stage_reader_package("review-private-type-owner", "signature_edges", false);
     for published in [
         "public data Published { inner: Hidden; }",
         "public data Published = Hidden;",
     ] {
         let source = format!("data Hidden {{ value: u64; }}\n{published}");
-        let (status, report) = audit_reader(&project, &source);
-        assert_eq!(status, Some(1), "{report}");
-        assert!(
-            report.contains("Hidden` in the public type of `"),
-            "{report}"
+        assert_reader_refused(
+            &scratch_directory,
+            &source,
+            &["Hidden` in the public type of `", "Published`"],
         );
-        assert!(report.contains("Published`"), "{report}");
-        let (status, report) = audit_reader(&project, &format!("public {source}"));
-        assert_eq!(status, Some(0), "{report}");
-        assert!(report.contains("fresh-analysis complete"), "{report}");
+        assert_reader_fresh_analysis(&scratch_directory, &format!("public {source}"));
     }
 }
 
 #[test]
 fn review_retains_a_domain_on_a_nested_borrowed_field() {
-    let project = TemporaryDirectory::create("review-nested-field-domain", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "nested_fields" }; }"#,
-    )
-    .unwrap();
+    let scratch_directory =
+        stage_reader_package("review-nested-field-domain", "nested_fields", false);
     let source = r#"domain [u8; 4]::ValidPath;
 data Name<'scope> { bytes: @'scope [u8; 4] in ValidPath; }
 data Attributes<'scope> { name: @'scope Name<'scope>; }
@@ -315,13 +305,11 @@ public machine read() -> i32 reaches Reader {
     let attributes: Attributes = Attributes { name: @name };
     Reader::open(@attributes)
 }"#;
-    let (status, report) = audit_reader(&project, source);
-    assert_eq!(status, Some(0), "{report}");
-    assert!(report.contains("fresh-analysis complete"), "{report}");
+    assert_reader_fresh_analysis(&scratch_directory, source);
 
     // A public requirement cannot publish the package's private field contract.
     let leaked = source.replace("boundary trait Reader", "public boundary trait Reader");
-    let (status, report) = audit_reader(&project, &leaked);
+    let (status, report) = audit_reader(&scratch_directory, &leaked);
     assert_eq!(status, Some(1), "{report}");
     assert!(
         report.contains("Reader::open") || report.contains("non-public declaration"),
@@ -331,15 +319,11 @@ public machine read() -> i32 reaches Reader {
 
 #[test]
 fn review_numbers_elided_input_lifetimes_and_reuses_the_returned_input() {
-    let project = TemporaryDirectory::create("review-elided-callable-signatures", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "elided_inputs" }; }"#,
-    )
-    .unwrap();
+    let scratch_directory =
+        stage_reader_package("review-elided-callable-signatures", "elided_inputs", false);
     let source = r#"public machine first_lane(first: @[u8; 4], second: @[u8; 4]) -> u8 { first[0] }
 public machine reborrow(value: @u32) -> @u32 { value }"#;
-    let (status, report) = audit_reader_with_options(&project, source, &["--details"]);
+    let (status, report) = audit_reader_with_options(&scratch_directory, source, &["--details"]);
     assert_eq!(status, Some(0), "{report}");
     let signature = |path: &str| {
         report
@@ -373,16 +357,12 @@ public machine reborrow(value: @u32) -> @u32 { value }"#;
 
 #[test]
 fn review_keeps_a_caller_chosen_borrow_in_a_requirement_result() {
-    let project = TemporaryDirectory::create("review-borrowed-result-payload", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "review_paths" }; }"#,
-    )
-    .unwrap();
+    let scratch_directory =
+        stage_reader_package("review-borrowed-result-payload", "review_paths", false);
     let source = r#"public data Rejection<'reason> { reason: @'reason [u8]; }
 public data PlanResult<'reason> { case Accepted(code: u32); case Rejected(reason: Rejection<'reason>); }
 public trait CallingPolicy { machine plan(signature: u32) -> PlanResult; }"#;
-    let (status, report) = audit_reader_with_options(&project, source, &["--details"]);
+    let (status, report) = audit_reader_with_options(&scratch_directory, source, &["--details"]);
     assert_eq!(status, Some(0), "{report}");
     let requirement = report
         .split_once(r#"string "reader.omg::CallingPolicy::plan""#)
@@ -409,15 +389,10 @@ public trait CallingPolicy { machine plan(signature: u32) -> PlanResult; }"#;
 
 #[test]
 fn review_preserves_the_owning_record_of_an_invariant_field() {
-    let project = TemporaryDirectory::create("review-invariant-field", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "review_scope" }; }"#,
-    )
-    .unwrap();
+    let scratch_directory = stage_reader_package("review-invariant-field", "review_scope", false);
     let source = "public data OtherCounters { used: u64; }
 public data ReviewedCounters requires used <= 64, self.used <= 64 { used: u64; }";
-    let (status, report) = audit_reader_with_options(&project, source, &["--details"]);
+    let (status, report) = audit_reader_with_options(&scratch_directory, source, &["--details"]);
     assert_eq!(status, Some(0), "{report}");
     let invariants = report
         .split_once(r#"string "reader.omg::ReviewedCounters""#)
@@ -440,19 +415,14 @@ public data ReviewedCounters requires used <= 64, self.used <= 64 { used: u64; }
 
 #[test]
 fn public_generic_callables_review_their_own_checked_bodies() {
-    let project = TemporaryDirectory::create("review-public-generic", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "review_scope" }; }"#,
-    )
-    .unwrap();
+    let scratch_directory = stage_reader_package("review-public-generic", "review_scope", false);
     let source = r#"boundary trait Reader { machine read() -> u32 reaches Reader; }
 boundary trait Idle { machine idle() reaches none; }
 public machine uncalled<const Count: u64>(bytes: @[u8; Count]) -> u32
 reaches Reader + Idle { Reader::read() }
 public machine used<const Count: u64>(bytes: @[u8; Count]) -> u32 { 0u32 }
 public machine use_two(a: @[u8; 2], b: @[u8; 4]) -> bool8 { used(a) == used(b) }"#;
-    let (status, report) = audit_reader_with_options(&project, source, &["--details"]);
+    let (status, report) = audit_reader_with_options(&scratch_directory, source, &["--details"]);
     assert_eq!(status, Some(0), "{report}");
     let row = |name: &str| {
         let heading = format!(
@@ -498,59 +468,36 @@ public machine use_two(a: @[u8; 2], b: @[u8; 4]) -> bool8 { used(a) == used(b) }
 
 #[test]
 fn rootless_package_reviews_private_uefi_provider_without_an_entry() {
-    let project = TemporaryDirectory::create("rootless-uefi-selected-review", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"use main.omg as app;
+    let scratch_directory = project::stage(
+        "rootless-uefi-selected-review",
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "rootless_selected" };
     Build::select_provider::<|app|::Answer, |app|::SelectedAnswer>(builder, uefi_x86_64);
 }"#,
-    )
-    .unwrap();
-    let with_caller = r#"public boundary trait Answer { machine read() -> u32 reaches none; }
+            ),
+            (
+                "main.omg",
+                r#"public boundary trait Answer { machine read() -> u32 reaches none; }
 SelectedAnswer satisfies Answer { machine read() -> u32 { 7u32 } }
 public machine answer() -> u32 invokes Answer { Answer::read() }
-public machine calculate(value: f64) -> f64 { value + 1.0 }"#;
-    fs::write(project.path().join("main.omg"), with_caller).unwrap();
-
-    let output = project::omega(
-        project.path(),
-        &[
-            "packages",
-            "audit",
-            "--offline",
-            "--target",
-            "uefi_x86_64",
-            "--details",
+public machine calculate(value: f64) -> f64 { value + 1.0 }"#,
+            ),
         ],
     );
-    let report = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "{report}{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(report.contains("fresh-analysis complete"), "{report}");
-    assert!(
-        report.contains("public declarations: data 0 traits 1 conformances 0"),
-        "{report}"
-    );
-    assert!(
-        report.contains(r#"provider-type "rootless_selected"::"main.omg::SelectedAnswer""#),
-        "{report}"
-    );
-    assert!(
-        report.contains(r#"schema "rootless_selected"::"main.omg::Answer""#),
-        "{report}"
-    );
-    assert!(
-        report.contains(
-            r#"binding "rootless_selected"::"main.omg::Answer::read" -> "rootless_selected"::"main.omg::SelectedAnswer::read" CheckedAdapter"#
-        ),
-        "{report}"
-    );
+    let report = assert_audit_with_code(scratch_directory.path(), "uefi_x86_64", &["--details"], 0);
+    for expected in [
+        "fresh-analysis complete",
+        "public declarations: data 0 traits 1 conformances 0",
+        r#"provider-type "rootless_selected"::"main.omg::SelectedAnswer""#,
+        r#"schema "rootless_selected"::"main.omg::Answer""#,
+        r#"binding "rootless_selected"::"main.omg::Answer::read" -> "rootless_selected"::"main.omg::SelectedAnswer::read" CheckedAdapter"#,
+    ] {
+        assert!(report.contains(expected), "{report}");
+    }
     let applications = report
         .split_once("field boundary_applications {")
         .unwrap()
@@ -564,17 +511,7 @@ public machine calculate(value: f64) -> f64 { value + 1.0 }"#;
     );
 
     // Auditing a target with no provider selection must not invent the UEFI choice.
-    let linux = project::omega(
-        project.path(),
-        &["packages", "audit", "--offline", "--target", "linux_x86_64"],
-    );
-    let linux_report = String::from_utf8(linux.stdout).unwrap();
-    assert_eq!(
-        linux.status.code(),
-        Some(0),
-        "{linux_report}{}",
-        String::from_utf8_lossy(&linux.stderr)
-    );
+    let linux_report = assert_audit_with_code(scratch_directory.path(), "linux_x86_64", &[], 0);
     assert!(
         linux_report.contains("providers 0 families 0"),
         "{linux_report}"
@@ -584,41 +521,27 @@ public machine calculate(value: f64) -> f64 { value + 1.0 }"#;
 
 #[test]
 fn reviewed_service_rows_preserve_authored_provider_reach_and_checked_effects() {
-    let repo_root = super::support::repository_root();
-    let probes = repo_root.join("samples/spec/packages");
+    let probes_directory = support::repository_root().join("samples/spec/packages");
 
     // Review a staged copy: `omega.lock` is host-local and ignored under
     // `samples/`, so a lock left by an earlier build for another target would
     // otherwise make the checked-in sample answer for that host's targets.
-    let staged = TemporaryDirectory::create("reviewed-service-rows", false).unwrap();
-    let staged_support = staged.path().join("reviewed_service_rows_support");
+    let staged_directory = TemporaryDirectory::create("reviewed-service-rows", false).unwrap();
+    let staged_support = staged_directory
+        .path()
+        .join("reviewed_service_rows_support");
     fs::create_dir(&staged_support).unwrap();
-    for file in ["build.omg", "main.omg", "operations.omg"] {
+    for file_name in ["build.omg", "main.omg", "operations.omg"] {
         fs::copy(
-            probes.join("reviewed_service_rows_support").join(file),
-            staged_support.join(file),
+            probes_directory
+                .join("reviewed_service_rows_support")
+                .join(file_name),
+            staged_support.join(file_name),
         )
         .unwrap();
     }
 
-    let support = project::omega(
-        &staged_support,
-        &[
-            "packages",
-            "audit",
-            "--offline",
-            "--target",
-            "macos_arm64",
-            "--details",
-        ],
-    );
-    let support_report = String::from_utf8(support.stdout).unwrap();
-    assert_eq!(
-        support.status.code(),
-        Some(0),
-        "{support_report}{}",
-        String::from_utf8_lossy(&support.stderr)
-    );
+    let support_report = assert_audit_with_code(&staged_support, "macos_arm64", &["--details"], 0);
     assert!(
         support_report.contains("fresh-analysis complete"),
         "{support_report}"
@@ -663,11 +586,13 @@ fn reviewed_service_rows_preserve_authored_provider_reach_and_checked_effects() 
         "{pure_value}"
     );
 
-    let staged_application = staged.path().join("reviewed_service_rows");
-    fs::create_dir(&staged_application).unwrap();
-    fs::write(
-        staged_application.join("build.omg"),
-        r#"use {omega}/build/dependency.omg;
+    let staged_app = staged_directory.path().join("reviewed_service_rows");
+    project::write(
+        &staged_app,
+        &[
+            (
+                "build.omg",
+                r#"use {omega}/build/dependency.omg;
 
 machine build(builder: @mutable BuildPlan) {
     mutable reviewed_service_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../reviewed_service_rows_support" });
@@ -676,11 +601,10 @@ machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::InterpretedBuild { entry: "product.omg" };
 }
 "#,
-    )
-    .unwrap();
-    fs::write(
-        staged_application.join("main.omg"),
-        r#"use {reviewed_service}/operations.omg;
+            ),
+            (
+                "main.omg",
+                r#"use {reviewed_service}/operations.omg;
 Reader satisfies |operations|::Operations {
     machine read(value: i32) -> i32 reaches |operations|::ReadCapability { read_value_provider(value) }
     machine identity(value: i32) -> i32 { identity_provider(value) }
@@ -701,11 +625,10 @@ machine entry_start() reaches |operations|::ReadCapability crashes? Trap {
     check_reviewed_operations(@mutable entry_storage);
 }
 "#,
-    )
-    .unwrap();
-    fs::write(
-        staged_application.join("product.omg"),
-        r#"use main.omg as product;
+            ),
+            (
+                "product.omg",
+                r#"use main.omg as product;
 use {reviewed_service}/operations.omg;
 use {omega}/build/dependency.omg;
 
@@ -731,47 +654,22 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, windows_x86_64::ProgramEntry, |product|::entry_start);
 }
 "#,
-    )
-    .unwrap();
-
-    let application_output = project::omega(
-        &staged_application,
-        &[
-            "packages",
-            "audit",
-            "--offline",
-            "--target",
-            "macos_arm64",
-            "--details",
+            ),
         ],
     );
-    let application_report = String::from_utf8(application_output.stdout).unwrap();
-    assert_eq!(
-        application_output.status.code(),
-        Some(0),
-        "{application_report}{}",
-        String::from_utf8_lossy(&application_output.stderr)
-    );
-    assert!(
-        application_report.contains("fresh-analysis complete"),
-        "{application_report}"
-    );
-    assert!(
-        application_report.contains(r#"provider-type "reviewed_service_rows"::"main.omg::Reader""#),
-        "{application_report}"
-    );
-    assert!(
-        application_report.contains(
-            r#"binding "reviewed_service"::"operations.omg::Operations::read" -> "reviewed_service_rows"::"main.omg::Reader::read" CheckedAdapter"#
-        ),
-        "{application_report}"
-    );
-    assert!(
-        application_report.contains(
-            r#"binding "reviewed_service"::"operations.omg::Operations::identity" -> "reviewed_service_rows"::"main.omg::Reader::identity" CheckedAdapter"#
-        ),
-        "{application_report}"
-    );
+
+    let application_report = assert_audit_with_code(&staged_app, "macos_arm64", &["--details"], 0);
+    for expected in [
+        "fresh-analysis complete",
+        r#"provider-type "reviewed_service_rows"::"main.omg::Reader""#,
+        r#"binding "reviewed_service"::"operations.omg::Operations::read" -> "reviewed_service_rows"::"main.omg::Reader::read" CheckedAdapter"#,
+        r#"binding "reviewed_service"::"operations.omg::Operations::identity" -> "reviewed_service_rows"::"main.omg::Reader::identity" CheckedAdapter"#,
+    ] {
+        assert!(
+            application_report.contains(expected),
+            "{application_report}"
+        );
+    }
     let read_method = application_report
         .split_once(r#"method "read" "reviewed_service"::"operations.omg::Operations::read""#)
         .unwrap()
@@ -800,16 +698,17 @@ machine build(builder: @mutable BuildPlan) {
     );
 
     // Negative twin: an implementation authoring a capability outside its requirement's ceiling must reject.
-    let project = TemporaryDirectory::create("review-provider-reach-ceiling", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"use reader.omg;
+    let ceiling_directory = project::stage(
+        "review-provider-reach-ceiling",
+        &[(
+            "build.omg",
+            r#"use reader.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "provider_reach_ceiling" };
     Build::select_provider::<|reader|::Operations, |reader|::Reader>(builder, linux_x86_64);
 }"#,
-    )
-    .unwrap();
+        )],
+    );
     let valid = r#"public boundary trait ReadCapability {}
 public boundary trait Operations {
     machine read(value: i32) -> i32 reaches ReadCapability;
@@ -819,48 +718,28 @@ Reader satisfies Operations {
     machine read(value: i32) -> i32 reaches ReadCapability { value }
     machine identity(value: i32) -> i32 { value }
 }"#;
-    let (status, report) = audit_reader(&project, valid);
-    assert_eq!(status, Some(0), "{report}");
-    assert!(report.contains("fresh-analysis complete"), "{report}");
+    assert_reader_fresh_analysis(&ceiling_directory, valid);
 
     let exceeding = valid.replace(
         "machine identity(value: i32) -> i32 { value }",
         "machine identity(value: i32) -> i32 reaches ReadCapability { value }",
     );
-    let (status, report) = audit_reader(&project, &exceeding);
-    assert_eq!(status, Some(1), "{report}");
-}
-
-fn audit_reader(project: &TemporaryDirectory, source: &str) -> (Option<i32>, String) {
-    audit_reader_with_options(project, source, &[])
-}
-
-fn audit_reader_with_options(
-    project: &TemporaryDirectory,
-    source: &str,
-    options: &[&str],
-) -> (Option<i32>, String) {
-    fs::write(project.path().join("reader.omg"), source).unwrap();
-    let arguments = ["packages", "audit", "--offline", "--target", "linux_x86_64"];
-    let output = project::omega(project.path(), &[&arguments[..], options].concat());
-    (
-        output.status.code(),
-        String::from_utf8(output.stdout).unwrap(),
-    )
+    assert_reader_refused(&ceiling_directory, &exceeding, &[]);
 }
 
 #[test]
 fn only_a_library_can_defer_a_selected_providers_input_to_its_consumer() {
-    let project = TemporaryDirectory::create("symbolic-provider-input", false).unwrap();
-    fs::write(
-        project.path().join("reading.omg"),
-        "public boundary trait Reading { machine read() -> u64 reaches none; }
+    let scratch_directory = project::stage(
+        "symbolic-provider-input",
+        &[(
+            "reading.omg",
+            "public boundary trait Reading { machine read() -> u64 reaches none; }
 public boundary trait Input { machine get() -> u64 reaches none; }
 public Adapter satisfies Reading { machine read() -> u64 { Input::get() } }
 public machine main() { _ = Reading::read(); }",
-    )
-    .unwrap();
-    for (product, entry) in [
+        )],
+    );
+    for (product_kind, entry_binding) in [
         ("Package", ""),
         (
             "Application",
@@ -868,19 +747,19 @@ public machine main() { _ = Reading::read(); }",
         ),
     ] {
         fs::write(
-            project.path().join("build.omg"),
+            scratch_directory.path().join("build.omg"),
             format!(
                 r#"use reading.omg as app;
 machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::{product} {{ name: "reading" }};
+    builder.product = BuildProduct::{product_kind} {{ name: "reading" }};
     Build::select_provider::<|app|::Reading, |app|::Adapter>(builder, linux_x86_64);
-    {entry}
+    {entry_binding}
 }}"#
             ),
         )
         .unwrap();
         let output = project::omega(
-            project.path(),
+            scratch_directory.path(),
             &[
                 "packages",
                 "audit",
@@ -891,7 +770,7 @@ machine build(builder: @mutable BuildPlan) {{
             ],
         );
         let report = String::from_utf8(output.stdout).unwrap();
-        if entry.is_empty() {
+        if entry_binding.is_empty() {
             assert!(
                 report
                     .lines()
@@ -910,47 +789,37 @@ machine build(builder: @mutable BuildPlan) {{
 #[test]
 fn review_accepts_some_openings_native_export_machines_and_layout_domain_contracts() {
     // 1. `some` existential type opening (`Reader<some S>`) erases to the public `Reader` carrier.
-    {
-        let project = TemporaryDirectory::create("review-some-reader", false).unwrap();
-        fs::write(
-            project.path().join("main.omg"),
-            include_str!("../../fixtures/callables/run/some_reader/main.omg"),
-        )
-        .unwrap();
-        fs::write(
-            project.path().join("build.omg"),
-            r#"use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "saved_readers" };
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-}"#,
-        )
-        .unwrap();
-        let output = project::omega(
-            project.path(),
-            &["packages", "audit", "--offline", "--target", "linux_x86_64"],
-        );
-        let report = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "{report}{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(!report.contains("fresh-analysis unavailable"), "{report}");
-    }
+    let some_directory = project::stage(
+        "review-some-reader",
+        &[
+            (
+                "main.omg",
+                include_str!("../../fixtures/callables/run/some_reader/main.omg"),
+            ),
+            (
+                "build.omg",
+                &super::application_manifest_with_dependencies(
+                    "saved_readers",
+                    "linux_x86_64",
+                    &[],
+                ),
+            ),
+        ],
+    );
+    let report = assert_audit_with_code(some_directory.path(), "linux_x86_64", &[], 0);
+    assert!(!report.contains("fresh-analysis unavailable"), "{report}");
 
     // 2. Public native-exported product machine is retained and passes package review.
-    {
-        let project = TemporaryDirectory::create("review-native-export-machine", false).unwrap();
-        fs::write(
-            project.path().join("main.omg"),
-            r#"public machine exported_add(value: u64) -> u64 { value +% 1u64 }"#,
-        )
-        .unwrap();
-        fs::write(
-            project.path().join("build.omg"),
-            r#"use main.omg as app;
+    let export_directory = project::stage(
+        "review-native-export-machine",
+        &[
+            (
+                "main.omg",
+                "public machine exported_add(value: u64) -> u64 { value +% 1u64 }",
+            ),
+            (
+                "build.omg",
+                r#"use main.omg as app;
 use {omega}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "native_export_review" };
@@ -964,32 +833,22 @@ machine build(builder: @mutable BuildPlan) {
         },
     );
 }"#,
-        )
-        .unwrap();
-        let output = project::omega(
-            project.path(),
-            &["packages", "audit", "--offline", "--target", "linux_x86_64"],
-        );
-        let report = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "{report}{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(
-            !report.contains("fresh-analysis unavailable")
-                && report.contains("main.omg::exported_add"),
-            "{report}"
-        );
-    }
+            ),
+        ],
+    );
+    let report = assert_audit_with_code(export_directory.path(), "linux_x86_64", &[], 0);
+    assert!(
+        !report.contains("fresh-analysis unavailable") && report.contains("main.omg::exported_add"),
+        "{report}"
+    );
 
     // 3. Domain membership contracts over `CLayout<T>` (`LayoutStorage`) carriers pass review.
-    {
-        let project = TemporaryDirectory::create("review-clayout-domain", false).unwrap();
-        fs::write(
-            project.path().join("main.omg"),
-            r#"use {omega}/language/core/memory/access.omg as policy;
+    let clayout_directory = project::stage(
+        "review-clayout-domain",
+        &[
+            (
+                "main.omg",
+                r#"use {omega}/language/core/memory/access.omg as policy;
 use {omega}/language/core/memory/c_layout.omg as abi;
 use {omega}/language/core/memory/layout.omg as layout;
 use {omega}/language/core/types/reflect.omg as reflection;
@@ -1010,11 +869,10 @@ public boundary trait TableSource {
 public machine main() reaches none {
     _ = TableSource::provide(0u32);
 }"#,
-        )
-        .unwrap();
-        fs::write(
-            project.path().join("build.omg"),
-            r#"use main.omg as app;
+            ),
+            (
+                "build.omg",
+                r#"use main.omg as app;
 use {omega}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "clayout_domain_review" };
@@ -1031,24 +889,14 @@ machine build(builder: @mutable BuildPlan) {
         },
     );
 }"#,
-        )
-        .unwrap();
-        let output = project::omega(
-            project.path(),
-            &["packages", "audit", "--offline", "--target", "linux_x86_64"],
-        );
-        let report = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(3),
-            "{report}{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(
-            !report.contains("fresh-analysis unavailable")
-                && report.contains("ProtocolFields::Initialized")
-                && report.contains("used in predicate of"),
-            "{report}"
-        );
-    }
+            ),
+        ],
+    );
+    let report = assert_audit_with_code(clayout_directory.path(), "linux_x86_64", &[], 3);
+    assert!(
+        !report.contains("fresh-analysis unavailable")
+            && report.contains("ProtocolFields::Initialized")
+            && report.contains("used in predicate of"),
+        "{report}"
+    );
 }

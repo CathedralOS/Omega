@@ -5,6 +5,7 @@
 #[path = "../../support/project.rs"]
 mod project;
 
+use std::path::Path;
 use std::process::ExitStatus;
 use terminal_codec::CanonicalTerminalArtifact;
 use terminal_psi::{CheckedMachineDeclaration, TerminalMachine, TerminalModule};
@@ -15,77 +16,83 @@ enum Invocation {
     BuildAndRun,
 }
 
+const BUILD_INPUT_ARGS: &[&str] = &[
+    "build.omg",
+    "--build-input",
+    "build.omg",
+    "--build-input",
+    "main.omg",
+];
+
 fn host_target() -> Option<&'static str> {
     target::TargetProfile::host_if_supported().map(|profile| profile.target_name())
 }
 
 fn run_project(
     invocation: Invocation,
-    name: &str,
-    source: &str,
-    build: &str,
+    case_name: &str,
+    main_source: &str,
+    build_source: &str,
 ) -> (ExitStatus, String) {
-    let scratch = project::stage(name, &[("main.omg", source), ("build.omg", build)]);
-    let inputs = [
-        "build.omg",
-        "--build-input",
-        "build.omg",
-        "--build-input",
-        "main.omg",
-    ];
-    let output = match invocation {
-        Invocation::Interpret => project::omega(scratch.path(), &[&["run"][..], &inputs].concat()),
-        Invocation::BuildAndRun => project::build_and_run(scratch.path(), &inputs),
-    };
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    let scratch_directory = project::stage(
+        case_name,
+        &[("main.omg", main_source), ("build.omg", build_source)],
     );
-    (output.status, report)
+    let output = match invocation {
+        Invocation::Interpret => project::omega(
+            scratch_directory.path(),
+            &[&["run"][..], BUILD_INPUT_ARGS].concat(),
+        ),
+        Invocation::BuildAndRun => {
+            project::build_and_run(scratch_directory.path(), BUILD_INPUT_ARGS)
+        }
+    };
+    (output.status, project::combined_output(&output))
 }
 
-fn emit_psi(name: &str, source: &str, build: &str) -> TerminalModule {
-    let scratch = project::stage(name, &[("main.omg", source), ("build.omg", build)]);
-    let artifact = scratch.path().join("out.psi");
-    let output = project::omega(
-        scratch.path(),
-        &[
-            "--emit-psi",
-            artifact.to_str().unwrap(),
-            "build.omg",
-            "--build-input",
-            "build.omg",
-            "--build-input",
-            "main.omg",
-        ],
-    );
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(output.status.success(), "{report}");
-    let bytes = std::fs::read(&artifact).expect("saved psi artifact");
+fn emit_psi_in_directory(
+    working_directory: &Path,
+    artifact_name: &str,
+    extra_arguments: &[&str],
+) -> TerminalModule {
+    let artifact_path = working_directory.join(artifact_name);
+    let mut arguments = vec!["--emit-psi", artifact_path.to_str().unwrap()];
+    arguments.extend_from_slice(extra_arguments);
+    project::assert_omega_succeeds(working_directory, &arguments);
+    let bytes = std::fs::read(&artifact_path).expect("saved psi artifact");
     CanonicalTerminalArtifact::from_bytes(&bytes)
         .expect("canonical psi artifact")
         .semantic_module()
         .clone()
 }
 
-fn check_source(name: &str, source: &str) -> (bool, String) {
-    project::check(name, &[("main.omg", source)], &["--check", "main.omg"])
+fn emit_psi(case_name: &str, main_source: &str, build_source: &str) -> TerminalModule {
+    let scratch_directory = project::stage(
+        case_name,
+        &[("main.omg", main_source), ("build.omg", build_source)],
+    );
+    emit_psi_in_directory(scratch_directory.path(), "out.psi", BUILD_INPUT_ARGS)
 }
 
-fn assert_both_engines_pass(name: &str, source: &str, build: &str) {
+fn assert_source_checked_refused(case_name: &str, source: &str, expected_fragments: &[&str]) {
+    let (succeeded, report) =
+        project::check(case_name, &[("main.omg", source)], &["--check", "main.omg"]);
+    assert!(!succeeded, "{case_name} must reject:\n{report}");
+    assert!(!report.is_empty(), "{case_name}: empty refusal diagnostic");
+    for fragment in expected_fragments {
+        assert!(
+            report.contains(fragment),
+            "{case_name}: missing `{fragment}` in refusal:\n{report}"
+        );
+    }
+}
+
+fn assert_both_engines_pass(case_name: &str, main_source: &str, build_source: &str) {
     for invocation in [Invocation::Interpret, Invocation::BuildAndRun] {
-        let (status, report) = run_project(invocation, name, source, build);
-        assert!(status.success(), "{report}");
-        match invocation {
-            Invocation::Interpret => {}
-            Invocation::BuildAndRun => {
-                assert!(report.is_empty(), "{report}");
-            }
+        let (exit_status, report) = run_project(invocation, case_name, main_source, build_source);
+        assert!(exit_status.success(), "{report}");
+        if matches!(invocation, Invocation::BuildAndRun) {
+            assert!(report.is_empty(), "{report}");
         }
     }
 }
@@ -136,14 +143,53 @@ fn published_service_names(module: &TerminalModule, machine: &TerminalMachine) -
         .collect()
 }
 
-fn build_with_single_provider(target: &str, slot: &str, provider: &str) -> String {
+fn build_with_providers(
+    product_name: &str,
+    target_name: &str,
+    provider_selections: &[(&str, &str)],
+) -> String {
+    let selections = provider_selections
+        .iter()
+        .map(|(slot_name, provider_name)| {
+            format!(
+                "    Build::select_provider::<|app|::{slot_name}, |app|::{provider_name}>(builder, {target_name});\n"
+            )
+        })
+        .collect::<String>();
     format!(
-        r#"use main.omg as app;
-machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "boundary_slot_view" }};
-    Build::select_provider::<|app|::{slot}, |app|::{provider}>(builder, {target});
-    Build::bind(builder, {target}::ProgramEntry, |app|::entry);
-}}"#
+        "use main.omg as app;\n\
+         machine build(builder: @mutable BuildPlan) {{\n\
+         \x20   builder.product = BuildProduct::Application {{ name: \"{product_name}\" }};\n\
+         {selections}\
+         \x20   Build::bind(builder, {target_name}::ProgramEntry, |app|::entry);\n\
+         }}"
+    )
+}
+
+fn build_with_single_provider(target_name: &str, slot_name: &str, provider_name: &str) -> String {
+    build_with_providers(
+        "boundary_slot_view",
+        target_name,
+        &[(slot_name, provider_name)],
+    )
+}
+
+fn constant_clock_provider(provider_name: &str, trait_name: &str, value_expr: &str) -> String {
+    format!(
+        "{provider_name} satisfies {trait_name} {{\n\
+         \x20   machine now(state: @mutable NoState) -> u64 reaches TimeObservation {{ {value_expr} }}\n\
+         }}"
+    )
+}
+
+fn checked_entry(reach_clause: &str, body: &str, condition: &str) -> String {
+    format!(
+        "machine entry() reaches {reach_clause} crashes? Trap {{\n\
+         {body}\n\
+         \x20   transition {condition} {{ true -> ok(), false -> fail() }}\n\
+         \x20   machine ok() {{}}\n\
+         \x20   machine fail() crashes? Trap {{ crash Trap; }}\n\
+         }}\n"
     )
 }
 
@@ -172,45 +218,33 @@ machine stamp<S, const C: ClockOps<S>>(clock: @mutable S, entry: @mutable Entry)
 /// nothing.
 #[test]
 fn case_1_slot_and_const_alias_share_application_identity_and_publish_slot_reach() {
-    let Some(target) = host_target() else { return };
+    let Some(target_name) = host_target() else {
+        return;
+    };
     let source = format!(
-        r#"{CLOCK_PRELUDE}
-const RealClock: ClockOps<NoState> = WallClock;
-
-HostClock satisfies WallClock {{
-    machine now(state: @mutable NoState) -> u64
-        reaches TimeObservation
-    {{
-        42u64
-    }}
-}}
-
-machine idle<S, const C: ClockOps<S>>(value: u64) -> u64 {{
-    value
-}}
-
-machine entry() reaches TimeObservation crashes? Trap {{
-    mutable none: NoState = NoState {{}};
-    mutable first: Entry = Entry {{ at: 0u64 }};
-    mutable second: Entry = Entry {{ at: 0u64 }};
-    stamp::<NoState, WallClock>(@mutable none, @mutable first);
-    stamp::<NoState, RealClock>(@mutable none, @mutable second);
-    let direct: u64 = WallClock::now(@mutable none);
-    let kept: u64 = idle::<NoState, RealClock>(1u64);
-    transition first.at == 42u64 && second.at == 42u64 && direct == 42u64 && kept == 1u64 {{
-        true -> ok(),
-        false -> fail()
-    }}
-    machine ok() {{}}
-    machine fail() crashes? Trap {{ crash Trap; }}
-}}
-"#
+        "{CLOCK_PRELUDE}\n\
+         const RealClock: ClockOps<NoState> = WallClock;\n\
+         {}\n\
+         machine idle<S, const C: ClockOps<S>>(value: u64) -> u64 {{ value }}\n\
+         {}",
+        constant_clock_provider("HostClock", "WallClock", "42u64"),
+        checked_entry(
+            "TimeObservation",
+            "    mutable none: NoState = NoState {};\n\
+             \x20   mutable first: Entry = Entry { at: 0u64 };\n\
+             \x20   mutable second: Entry = Entry { at: 0u64 };\n\
+             \x20   stamp::<NoState, WallClock>(@mutable none, @mutable first);\n\
+             \x20   stamp::<NoState, RealClock>(@mutable none, @mutable second);\n\
+             \x20   let direct: u64 = WallClock::now(@mutable none);\n\
+             \x20   let kept: u64 = idle::<NoState, RealClock>(1u64);",
+            "first.at == 42u64 && second.at == 42u64 && direct == 42u64 && kept == 1u64",
+        ),
     );
-    let build = build_with_single_provider(target, "WallClock", "HostClock");
-    assert_both_engines_pass("bsv-case-1", &source, &build);
+    let build_source = build_with_single_provider(target_name, "WallClock", "HostClock");
+    assert_both_engines_pass("bsv-case-1", &source, &build_source);
 
-    let module = emit_psi("bsv-case-1-psi", &source, &build);
-    let stamps = machines_named(&module, "stamp");
+    let terminal_module = emit_psi("bsv-case-1-psi", &source, &build_source);
+    let stamps = machines_named(&terminal_module, "stamp");
     assert_eq!(
         stamps.len(),
         1,
@@ -220,17 +254,17 @@ machine entry() reaches TimeObservation crashes? Trap {{
             .map(|machine| machine.declaration.as_ref())
             .collect::<Vec<_>>()
     );
-    let services = published_service_names(&module, stamps[0]);
+    let services = published_service_names(&terminal_module, stamps[0]);
     assert!(
         services.iter().any(|name| name.contains("TimeObservation")),
         "stamp<NoState, WallClock> must publish TimeObservation reach; got {services:?}"
     );
-    let idles = machines_named(&module, "idle");
+    let idles = machines_named(&terminal_module, "idle");
     assert_eq!(idles.len(), 1);
     assert!(
         idles[0].published_service_ceiling.is_empty(),
         "naming/forwarding the view without calling must reach nothing; got {:?}",
-        published_service_names(&module, idles[0])
+        published_service_names(&terminal_module, idles[0])
     );
 }
 
@@ -238,154 +272,105 @@ machine entry() reaches TimeObservation crashes? Trap {{
 /// `ClockOps` parent.
 #[test]
 fn case_2_ordinary_implementation_under_same_parent_publishes_empty_reach() {
-    let Some(target) = host_target() else { return };
+    let Some(target_name) = host_target() else {
+        return;
+    };
     let source = format!(
-        r#"{CLOCK_PRELUDE}
-data SimClock {{ tick: u64; }}
-
-Simulated satisfies ClockOps<SimClock> {{
-    machine now(state: @mutable SimClock) -> u64
-        reaches none
-    {{
-        state.tick = state.tick +% 1u64;
-        state.tick
-    }}
-}}
-
-machine entry() reaches none crashes? Trap {{
-    mutable sim: SimClock = SimClock {{ tick: 9u64 }};
-    mutable out: Entry = Entry {{ at: 0u64 }};
-    stamp::<SimClock, Simulated>(@mutable sim, @mutable out);
-    transition out.at == 10u64 {{
-        true -> ok(),
-        false -> fail()
-    }}
-    machine ok() {{}}
-    machine fail() crashes? Trap {{ crash Trap; }}
-}}
-"#
+        "{CLOCK_PRELUDE}\n\
+         data SimClock {{ tick: u64; }}\n\
+         Simulated satisfies ClockOps<SimClock> {{\n\
+         \x20   machine now(state: @mutable SimClock) -> u64 reaches none {{ state.tick = state.tick +% 1u64; state.tick }}\n\
+         }}\n\
+         {}",
+        checked_entry(
+            "none",
+            "    mutable sim: SimClock = SimClock { tick: 9u64 };\n\
+             \x20   mutable out: Entry = Entry { at: 0u64 };\n\
+             \x20   stamp::<SimClock, Simulated>(@mutable sim, @mutable out);",
+            "out.at == 10u64",
+        ),
     );
-    let build = format!(
-        r#"use main.omg as app;
-machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "bsv_case_2" }};
-    Build::bind(builder, {target}::ProgramEntry, |app|::entry);
-}}"#
-    );
-    assert_both_engines_pass("bsv-case-2", &source, &build);
+    let build_source = build_with_providers("bsv_case_2", target_name, &[]);
+    assert_both_engines_pass("bsv-case-2", &source, &build_source);
 
-    let module = emit_psi("bsv-case-2-psi", &source, &build);
-    let stamps = machines_named(&module, "stamp");
+    let terminal_module = emit_psi("bsv-case-2-psi", &source, &build_source);
+    let stamps = machines_named(&terminal_module, "stamp");
     assert_eq!(stamps.len(), 1);
     assert!(
         stamps[0].published_service_ceiling.is_empty(),
         "stamp<SimClock, Simulated> must publish empty reach; got {:?}",
-        published_service_names(&module, stamps[0])
+        published_service_names(&terminal_module, stamps[0])
     );
 }
 
 /// Case 3: A view through a transitive ordinary parent is accepted.
 #[test]
 fn case_3_transitive_ordinary_parent_view_is_accepted() {
-    let Some(target) = host_target() else { return };
-    let source = r#"
-boundary trait TimeObservation {}
+    let Some(target_name) = host_target() else {
+        return;
+    };
+    let source = format!(
+        "boundary trait TimeObservation {{}}\n\
+         data NoState {{}}\n\
+         data Entry {{ at: u64; }}\n\
+         trait BaseClock<S> {{ machine now(state: @mutable S) -> u64 reaches TimeObservation; }}\n\
+         trait ExtendedClock<S>: BaseClock<S> {{}}\n\
+         boundary trait WallClock: ExtendedClock<NoState> {{}}\n\
+         const TransitiveView: BaseClock<NoState> = WallClock;\n\
+         machine stamp<S, const C: BaseClock<S>>(clock: @mutable S, entry: @mutable Entry) {{ entry.at = C::now(clock); }}\n\
+         {}\n\
+         {}",
+        constant_clock_provider("HostClock", "WallClock", "77u64"),
+        checked_entry(
+            "TimeObservation",
+            "    mutable none: NoState = NoState {};\n\
+             \x20   mutable a: Entry = Entry { at: 0u64 };\n\
+             \x20   mutable b: Entry = Entry { at: 0u64 };\n\
+             \x20   stamp::<NoState, WallClock>(@mutable none, @mutable a);\n\
+             \x20   stamp::<NoState, TransitiveView>(@mutable none, @mutable b);",
+            "a.at == 77u64 && b.at == 77u64",
+        ),
+    );
+    let build_source = build_with_single_provider(target_name, "WallClock", "HostClock");
+    assert_both_engines_pass("bsv-case-3", &source, &build_source);
 
-data NoState {}
-data Entry { at: u64; }
-
-trait BaseClock<S> {
-    machine now(state: @mutable S) -> u64
-        reaches TimeObservation
-;
-}
-
-trait ExtendedClock<S>: BaseClock<S> {}
-
-boundary trait WallClock: ExtendedClock<NoState> {}
-
-const TransitiveView: BaseClock<NoState> = WallClock;
-
-machine stamp<S, const C: BaseClock<S>>(clock: @mutable S, entry: @mutable Entry) {
-    entry.at = C::now(clock);
-}
-
-HostClock satisfies WallClock {
-    machine now(state: @mutable NoState) -> u64
-        reaches TimeObservation
-    {
-        77u64
-    }
-}
-
-machine entry() reaches TimeObservation crashes? Trap {
-    mutable none: NoState = NoState {};
-    mutable a: Entry = Entry { at: 0u64 };
-    mutable b: Entry = Entry { at: 0u64 };
-    stamp::<NoState, WallClock>(@mutable none, @mutable a);
-    stamp::<NoState, TransitiveView>(@mutable none, @mutable b);
-    transition a.at == 77u64 && b.at == 77u64 {
-        true -> ok(),
-        false -> fail()
-    }
-    machine ok() {}
-    machine fail() crashes? Trap { crash Trap; }
-}
-"#;
-    let build = build_with_single_provider(target, "WallClock", "HostClock");
-    assert_both_engines_pass("bsv-case-3", source, &build);
-
-    let module = emit_psi("bsv-case-3-psi", source, &build);
-    let stamps = machines_named(&module, "stamp");
-    assert_eq!(stamps.len(), 1);
+    let terminal_module = emit_psi("bsv-case-3-psi", &source, &build_source);
+    assert_eq!(machines_named(&terminal_module, "stamp").len(), 1);
 }
 
 /// Case 4: `WallClock` and `SteadyClock` passed to one generic produce two
 /// distinct applications even when Build selects one provider for both.
 #[test]
 fn case_4_two_slots_produce_distinct_applications_with_one_shared_provider() {
-    let Some(target) = host_target() else { return };
+    let Some(target_name) = host_target() else {
+        return;
+    };
     let source = format!(
-        r#"{CLOCK_PRELUDE}
-boundary trait SteadyClock: ClockOps<NoState> {{}}
-boundary trait BothClocks: WallClock + SteadyClock {{}}
-
-SharedClock satisfies BothClocks {{
-    machine now(state: @mutable NoState) -> u64
-        reaches TimeObservation
-    {{
-        99u64
-    }}
-}}
-
-machine entry() reaches TimeObservation crashes? Trap {{
-    mutable none: NoState = NoState {{}};
-    mutable wall: Entry = Entry {{ at: 0u64 }};
-    mutable steady: Entry = Entry {{ at: 0u64 }};
-    stamp::<NoState, WallClock>(@mutable none, @mutable wall);
-    stamp::<NoState, SteadyClock>(@mutable none, @mutable steady);
-    transition wall.at == 99u64 && steady.at == 99u64 {{
-        true -> ok(),
-        false -> fail()
-    }}
-    machine ok() {{}}
-    machine fail() crashes? Trap {{ crash Trap; }}
-}}
-"#
+        "{CLOCK_PRELUDE}\n\
+         boundary trait SteadyClock: ClockOps<NoState> {{}}\n\
+         boundary trait BothClocks: WallClock + SteadyClock {{}}\n\
+         {}\n\
+         {}",
+        constant_clock_provider("SharedClock", "BothClocks", "99u64"),
+        checked_entry(
+            "TimeObservation",
+            "    mutable none: NoState = NoState {};\n\
+             \x20   mutable wall: Entry = Entry { at: 0u64 };\n\
+             \x20   mutable steady: Entry = Entry { at: 0u64 };\n\
+             \x20   stamp::<NoState, WallClock>(@mutable none, @mutable wall);\n\
+             \x20   stamp::<NoState, SteadyClock>(@mutable none, @mutable steady);",
+            "wall.at == 99u64 && steady.at == 99u64",
+        ),
     );
-    let build = format!(
-        r#"use main.omg as app;
-machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "bsv_case_4" }};
-    Build::select_provider::<|app|::WallClock, |app|::SharedClock>(builder, {target});
-    Build::select_provider::<|app|::SteadyClock, |app|::SharedClock>(builder, {target});
-    Build::bind(builder, {target}::ProgramEntry, |app|::entry);
-}}"#
+    let build_source = build_with_providers(
+        "bsv_case_4",
+        target_name,
+        &[("WallClock", "SharedClock"), ("SteadyClock", "SharedClock")],
     );
-    assert_both_engines_pass("bsv-case-4", &source, &build);
+    assert_both_engines_pass("bsv-case-4", &source, &build_source);
 
-    let module = emit_psi("bsv-case-4-psi", &source, &build);
-    let stamps = machines_named(&module, "stamp");
+    let terminal_module = emit_psi("bsv-case-4-psi", &source, &build_source);
+    let stamps = machines_named(&terminal_module, "stamp");
     assert_eq!(
         stamps.len(),
         2,
@@ -397,13 +382,13 @@ machine build(builder: @mutable BuildPlan) {{
         first.specialization, second.specialization,
         "distinct boundary slots must not share specialization identity"
     );
-    let boundary_owners: Vec<&str> = module
+    let boundary_owners: Vec<&str> = terminal_module
         .interfaces
         .boundary_machines
         .iter()
         .filter_map(|row| {
             let declaration = row.declaration.as_ref()?;
-            module
+            terminal_module
                 .identities
                 .text(declaration.source.machine.identity())
         })
@@ -433,49 +418,27 @@ machine build(builder: @mutable BuildPlan) {{
 /// signatures rejects.
 #[test]
 fn case_5_unrelated_trait_with_matching_signatures_rejects() {
-    let argument_source = format!(
-        r#"{CLOCK_PRELUDE}
-trait OtherClockOps<S> {{
-    machine now(state: @mutable S) -> u64
-        reaches TimeObservation
-;
-}}
-
-machine stamp_other<S, const C: OtherClockOps<S>>(clock: @mutable S, entry: @mutable Entry) {{
-    entry.at = C::now(clock);
-}}
-
-machine entry() reaches TimeObservation {{
-    mutable none: NoState = NoState {{}};
-    mutable out: Entry = Entry {{ at: 0u64 }};
-    stamp_other::<NoState, WallClock>(@mutable none, @mutable out);
-}}
-"#
+    let other_trait = "trait OtherClockOps<S> { machine now(state: @mutable S) -> u64 reaches TimeObservation; }\n";
+    assert_source_checked_refused(
+        "bsv-case-5-arg",
+        &format!(
+            "{CLOCK_PRELUDE}\n{other_trait}\
+             machine stamp_other<S, const C: OtherClockOps<S>>(clock: @mutable S, entry: @mutable Entry) {{ entry.at = C::now(clock); }}\n\
+             machine entry() reaches TimeObservation {{\n\
+                 mutable none: NoState = NoState {{}};\n\
+                 mutable out: Entry = Entry {{ at: 0u64 }};\n\
+                 stamp_other::<NoState, WallClock>(@mutable none, @mutable out);\n\
+             }}\n"
+        ),
+        &[],
     );
-    let (command_succeeded, report) = check_source("bsv-case-5-arg", &argument_source);
-    assert!(
-        !command_succeeded,
-        "unrelated trait with matching signatures must reject as static argument"
+    assert_source_checked_refused(
+        "bsv-case-5-const",
+        &format!(
+            "{CLOCK_PRELUDE}\n{other_trait}const BadView: OtherClockOps<NoState> = WallClock;\n"
+        ),
+        &[],
     );
-    assert!(!report.is_empty());
-
-    let const_source = format!(
-        r#"{CLOCK_PRELUDE}
-trait OtherClockOps<S> {{
-    machine now(state: @mutable S) -> u64
-        reaches TimeObservation
-;
-}}
-
-const BadView: OtherClockOps<NoState> = WallClock;
-"#
-    );
-    let (command_succeeded, report) = check_source("bsv-case-5-const", &const_source);
-    assert!(
-        !command_succeeded,
-        "unrelated trait with matching signatures must reject in const annotation"
-    );
-    assert!(!report.is_empty());
 }
 
 /// Case 6: A parent whose requirement leaves `reaches` open rejects at the
@@ -483,36 +446,26 @@ const BadView: OtherClockOps<NoState> = WallClock;
 /// by default under `?` operational modality) is accepted.
 #[test]
 fn case_6_open_reaches_or_crashes_on_inherited_parent_rejects_at_declaration() {
-    let open_reaches = r#"
-data NoState {}
-
-trait OpenReachClock<S> {
-    machine now(state: @mutable S) -> u64
-;
-}
-
-boundary trait BadWallClock: OpenReachClock<NoState> {}
-"#;
-    let (command_succeeded, report) = check_source("bsv-case-6-reaches", open_reaches);
-    assert!(
-        !command_succeeded && report.contains("reaches") && report.contains("BadWallClock"),
-        "missing reaches on inherited parent must reject at BadWallClock declaration: {report}"
+    assert_source_checked_refused(
+        "bsv-case-6-reaches",
+        "data NoState {}\n\
+         trait OpenReachClock<S> { machine now(state: @mutable S) -> u64; }\n\
+         boundary trait BadWallClock: OpenReachClock<NoState> {}\n",
+        &["reaches", "BadWallClock"],
     );
-
-    let closed_non_crashing = r#"
-boundary trait TimeObservation {}
-data NoState {}
-
-trait NonCrashingClock<S> {
-    machine now(state: @mutable S) -> u64
-        reaches TimeObservation;
-}
-
-boundary trait GoodWallClock: NonCrashingClock<NoState> {}
-"#;
-    let (command_succeeded, report) = check_source("bsv-case-6-non-crashing", closed_non_crashing);
+    let (succeeded, report) = project::check(
+        "bsv-case-6-non-crashing",
+        &[(
+            "main.omg",
+            "boundary trait TimeObservation {}\n\
+             data NoState {}\n\
+             trait NonCrashingClock<S> { machine now(state: @mutable S) -> u64 reaches TimeObservation; }\n\
+             boundary trait GoodWallClock: NonCrashingClock<NoState> {}\n",
+        )],
+        &["--check", "main.omg"],
+    );
     assert!(
-        command_succeeded,
+        succeeded,
         "omitting crashes on inherited parent is closed non-crashing by default: {report}"
     );
 }
@@ -521,72 +474,46 @@ boundary trait GoodWallClock: NonCrashingClock<NoState> {}
 /// the provider, not the view's consumers.
 #[test]
 fn case_7_unmet_parent_law_rejects_provider_not_view_consumers() {
-    let Some(target) = host_target() else { return };
+    let Some(target_name) = host_target() else {
+        return;
+    };
     let source_for = |body: &str, provider_name: &str| {
         format!(
-            r#"
-boundary trait TimeObservation {{}}
-
-data NoState {{}}
-data Entry {{ at: u64; }}
-
-trait PositiveClockOps<S> {{
-    machine now(state: @mutable S) -> u64
-        ensures result >= 1u64
-        reaches TimeObservation
-;
-}}
-
-boundary trait WallClock: PositiveClockOps<NoState> {{}}
-
-const RealClock: PositiveClockOps<NoState> = WallClock;
-
-machine stamp<S, const C: PositiveClockOps<S>>(clock: @mutable S, entry: @mutable Entry)
-    ensures entry.at >= 1u64
-{{
-    entry.at = C::now(clock);
-}}
-
-{provider_name} satisfies WallClock {{
-    machine now(state: @mutable NoState) -> u64
-        ensures result >= 1u64
-        reaches TimeObservation
-    {{
-        {body}
-    }}
-}}
-
-machine entry() reaches TimeObservation crashes? Trap {{
-    mutable none: NoState = NoState {{}};
-    mutable out: Entry = Entry {{ at: 0u64 }};
-    stamp::<NoState, RealClock>(@mutable none, @mutable out);
-    transition out.at >= 1u64 {{
-        true -> ok(),
-        false -> fail()
-    }}
-    machine ok() {{}}
-    machine fail() crashes? Trap {{ crash Trap; }}
-}}
-"#
+            "boundary trait TimeObservation {{}}\n\
+             data NoState {{}}\n\
+             data Entry {{ at: u64; }}\n\
+             trait PositiveClockOps<S> {{ machine now(state: @mutable S) -> u64 ensures result >= 1u64 reaches TimeObservation; }}\n\
+             boundary trait WallClock: PositiveClockOps<NoState> {{}}\n\
+             const RealClock: PositiveClockOps<NoState> = WallClock;\n\
+             machine stamp<S, const C: PositiveClockOps<S>>(clock: @mutable S, entry: @mutable Entry) ensures entry.at >= 1u64 {{ entry.at = C::now(clock); }}\n\
+             {provider_name} satisfies WallClock {{ machine now(state: @mutable NoState) -> u64 ensures result >= 1u64 reaches TimeObservation {{ {body} }} }}\n\
+             {}",
+            checked_entry(
+                "TimeObservation",
+                "    mutable none: NoState = NoState {};\n\
+                 \x20   mutable out: Entry = Entry { at: 0u64 };\n\
+                 \x20   stamp::<NoState, RealClock>(@mutable none, @mutable out);",
+                "out.at >= 1u64",
+            ),
         )
     };
 
     // Positive twin passes both engines.
-    let good_source = source_for("42u64", "GoodClock");
-    let good_build = build_with_single_provider(target, "WallClock", "GoodClock");
-    assert_both_engines_pass("bsv-case-7-good", &good_source, &good_build);
+    assert_both_engines_pass(
+        "bsv-case-7-good",
+        &source_for("42u64", "GoodClock"),
+        &build_with_single_provider(target_name, "WallClock", "GoodClock"),
+    );
 
     // Negative twin fails on BadClock's implementation, not on stamp or RealClock.
-    let bad_source = source_for("0u64", "BadClock");
-    let bad_build = build_with_single_provider(target, "WallClock", "BadClock");
-    let (status, report) = run_project(
+    let (exit_status, report) = run_project(
         Invocation::Interpret,
         "bsv-case-7-bad",
-        &bad_source,
-        &bad_build,
+        &source_for("0u64", "BadClock"),
+        &build_with_single_provider(target_name, "WallClock", "BadClock"),
     );
     assert!(
-        !status.success(),
+        !exit_status.success(),
         "provider failing parent law must be rejected"
     );
     assert!(
@@ -602,125 +529,74 @@ machine entry() reaches TimeObservation crashes? Trap {{
 /// Case 8: Placing the view in a runtime record rejects and names the proxy route.
 #[test]
 fn case_8_runtime_record_materialization_rejects_and_names_proxy_route() {
-    let direct_slot = format!(
-        r#"{CLOCK_PRELUDE}
-data Holder {{ clock: ClockOps<NoState>; }}
-
-machine make_holder() -> Holder {{
-    Holder {{ clock: WallClock }}
-}}
-"#
-    );
-    let (command_succeeded, report) = check_source("bsv-case-8-slot", &direct_slot);
-    assert!(
-        !command_succeeded && report.contains("proxy"),
-        "placing boundary slot view in runtime record must reject and name the proxy route: {report}"
-    );
-
-    let via_const = format!(
-        r#"{CLOCK_PRELUDE}
-const RealClock: ClockOps<NoState> = WallClock;
-data Holder {{ clock: ClockOps<NoState>; }}
-
-machine make_holder() -> Holder {{
-    Holder {{ clock: RealClock }}
-}}
-"#
-    );
-    let (command_succeeded, report) = check_source("bsv-case-8-const", &via_const);
-    assert!(
-        !command_succeeded && report.contains("proxy"),
-        "placing const boundary slot view in runtime record must reject and name the proxy route: {report}"
-    );
+    for (case_name, extra_line, field_value) in [
+        ("bsv-case-8-slot", "", "WallClock"),
+        (
+            "bsv-case-8-const",
+            "const RealClock: ClockOps<NoState> = WallClock;\n",
+            "RealClock",
+        ),
+    ] {
+        assert_source_checked_refused(
+            case_name,
+            &format!(
+                "{CLOCK_PRELUDE}\n{extra_line}\
+                 data Holder {{ clock: ClockOps<NoState>; }}\n\
+                 machine make_holder() -> Holder {{ Holder {{ clock: {field_value} }} }}\n"
+            ),
+            &["proxy"],
+        );
+    }
 }
 
 /// Case 9: Selecting another provider does not change the generic application's
 /// identity and does change its recorded realization dependency.
 #[test]
 fn case_9_switching_provider_keeps_application_identity_and_changes_realization_dependency() {
-    let Some(target) = host_target() else { return };
-    let source_for = |expected: u64| {
+    let Some(target_name) = host_target() else {
+        return;
+    };
+    let source_for = |expected_value: u64| {
         format!(
-            r#"{CLOCK_PRELUDE}
-ProviderA satisfies WallClock {{
-    machine now(state: @mutable NoState) -> u64
-        reaches TimeObservation
-    {{
-        101u64
-    }}
-}}
-
-ProviderB satisfies WallClock {{
-    machine now(state: @mutable NoState) -> u64
-        reaches TimeObservation
-    {{
-        202u64
-    }}
-}}
-
-machine entry() reaches TimeObservation crashes? Trap {{
-    mutable none: NoState = NoState {{}};
-    mutable out: Entry = Entry {{ at: 0u64 }};
-    stamp::<NoState, WallClock>(@mutable none, @mutable out);
-    transition out.at == {expected}u64 {{
-        true -> ok(),
-        false -> fail()
-    }}
-    machine ok() {{}}
-    machine fail() crashes? Trap {{ crash Trap; }}
-}}
-"#
+            "{CLOCK_PRELUDE}\n{}\n{}\n{}",
+            constant_clock_provider("ProviderA", "WallClock", "101u64"),
+            constant_clock_provider("ProviderB", "WallClock", "202u64"),
+            checked_entry(
+                "TimeObservation",
+                "    mutable none: NoState = NoState {};\n\
+                 \x20   mutable out: Entry = Entry { at: 0u64 };\n\
+                 \x20   stamp::<NoState, WallClock>(@mutable none, @mutable out);",
+                &format!("out.at == {expected_value}u64"),
+            ),
         )
     };
 
-    let build_a = build_with_single_provider(target, "WallClock", "ProviderA");
-    let build_b = build_with_single_provider(target, "WallClock", "ProviderB");
-
-    assert_both_engines_pass("bsv-case-9-a", &source_for(101), &build_a);
-    assert_both_engines_pass("bsv-case-9-b", &source_for(202), &build_b);
+    assert_both_engines_pass(
+        "bsv-case-9-a",
+        &source_for(101),
+        &build_with_single_provider(target_name, "WallClock", "ProviderA"),
+    );
+    assert_both_engines_pass(
+        "bsv-case-9-b",
+        &source_for(202),
+        &build_with_single_provider(target_name, "WallClock", "ProviderB"),
+    );
 
     // Put the slot, generic `stamp`, and providers in an unchanged dependency
     // package so both builds share the exact same package-owner identity while
     // changing only `Build::select_provider`.
-    let kit_build = r#"machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Package { name: "clock_kit" };
-}
-"#;
+    let kit_build = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"clock_kit\" }; }\n";
     let kit_source = r#"
 public data NoState {}
 public data Entry { at: u64; }
-
-public trait ClockOps<S> {
-    machine now(state: @mutable S) -> u64
-        reaches none
-;
-}
-
+public trait ClockOps<S> { machine now(state: @mutable S) -> u64 reaches none; }
 public boundary trait WallClock: ClockOps<NoState> {}
-
-public machine stamp<S, const C: ClockOps<S>>(clock: @mutable S, entry: @mutable Entry) {
-    entry.at = C::now(clock);
-}
-
-public ProviderA satisfies WallClock {
-    machine now(state: @mutable NoState) -> u64
-        reaches none
-    {
-        101u64
-    }
-}
-
-public ProviderB satisfies WallClock {
-    machine now(state: @mutable NoState) -> u64
-        reaches none
-    {
-        202u64
-    }
-}
+public machine stamp<S, const C: ClockOps<S>>(clock: @mutable S, entry: @mutable Entry) { entry.at = C::now(clock); }
+public ProviderA satisfies WallClock { machine now(state: @mutable NoState) -> u64 reaches none { 101u64 } }
+public ProviderB satisfies WallClock { machine now(state: @mutable NoState) -> u64 reaches none { 202u64 } }
 "#;
     let application_source = r#"
 use {clock_kit}/main.omg as kit;
-
 machine entry() reaches none {
     mutable none: |kit|::NoState = |kit|::NoState {};
     mutable out: |kit|::Entry = |kit|::Entry { at: 0u64 };
@@ -729,7 +605,7 @@ machine entry() reaches none {
 "#;
     // Stage ONE scratch project so `kit/` keeps the exact same package-owner
     // identity while we switch only `Build::select_provider` in `build.omg`.
-    let scratch = project::stage(
+    let scratch_directory = project::stage(
         "bsv-case-9-psi",
         &[
             ("main.omg", application_source),
@@ -737,36 +613,20 @@ machine entry() reaches none {
             ("kit/build.omg", kit_build),
         ],
     );
-    let emit_with_provider = |artifact_name: &str, provider: &str| -> TerminalModule {
-        let application_build = format!(
-            r#"use main.omg as app;
-use {{clock_kit}}/main.omg as kit;
-use {{omega}}/build/dependency.omg;
-
-machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "bsv_case_9" }};
-    let _kit: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {{ location: "kit" }}));
-    Build::select_provider::<|kit|::WallClock, |kit|::{provider}>(builder, {target});
-    Build::bind(builder, {target}::ProgramEntry, |app|::entry);
-}}"#
+    let emit_with_provider = |artifact_name: &str, provider_name: &str| -> TerminalModule {
+        let app_build = format!(
+            "use main.omg as app;\n\
+             use {{clock_kit}}/main.omg as kit;\n\
+             use {{omega}}/build/dependency.omg;\n\
+             machine build(builder: @mutable BuildPlan) {{\n\
+             \x20   builder.product = BuildProduct::Application {{ name: \"bsv_case_9\" }};\n\
+             \x20   let _kit: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {{ location: \"kit\" }}));\n\
+             \x20   Build::select_provider::<|kit|::WallClock, |kit|::{provider_name}>(builder, {target_name});\n\
+             \x20   Build::bind(builder, {target_name}::ProgramEntry, |app|::entry);\n\
+             }}"
         );
-        std::fs::write(scratch.path().join("build.omg"), &application_build).unwrap();
-        let artifact = scratch.path().join(artifact_name);
-        let output = project::omega(
-            scratch.path(),
-            &["--emit-psi", artifact.to_str().unwrap(), "build.omg"],
-        );
-        let report = format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(output.status.success(), "{report}");
-        let bytes = std::fs::read(&artifact).expect("saved psi artifact");
-        CanonicalTerminalArtifact::from_bytes(&bytes)
-            .expect("canonical psi artifact")
-            .semantic_module()
-            .clone()
+        std::fs::write(scratch_directory.path().join("build.omg"), &app_build).unwrap();
+        emit_psi_in_directory(scratch_directory.path(), artifact_name, &["build.omg"])
     };
     let module_a = emit_with_provider("provider_a.psi", "ProviderA");
     let module_b = emit_with_provider("provider_b.psi", "ProviderB");

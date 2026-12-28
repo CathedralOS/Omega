@@ -5,56 +5,47 @@
 // and native full-opt --every-validator, asserting bit-exact to_bits()
 // agreement between Native and Psi as well as independent IEEE-754 expectations.
 
+#[path = "../../../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../../../support/project.rs"]
 mod project;
 
-use project::{build_and_run_command, omega, stage};
-use std::process::{Command, Stdio};
-
-fn build_omg(name: &str, enable_full_optimizations: bool) -> String {
+fn build_manifest_source(product_name: &str, enable_full_optimizations: bool) -> String {
     let x86_features = if cfg!(target_arch = "x86_64") {
         "    builder.x86_deployment_features = X86DeploymentFeatures::AvxFma3;\n"
     } else {
         ""
     };
-    let optimization_lines = if enable_full_optimizations {
-        let x86_optimizations = if cfg!(target_arch = "x86_64") {
-            "    Optimizations::enable(@mutable builder.optimizations, Optimization::X86ScaledIndexedLoad);\n\
-             \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::X86RelaxConditionalBranchesToRel8);\n"
-        } else {
-            ""
-        };
-        format!(
-            "{x86_optimizations}    Optimizations::enable(@mutable builder.optimizations, Optimization::UnsignedPowerOfTwoRemainderMask);\n\
-             \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);\n\
-             \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);\n"
-        )
+    let enabled_optimizations: &[&str] = if !enable_full_optimizations {
+        &[]
+    } else if cfg!(target_arch = "x86_64") {
+        &[
+            "X86ScaledIndexedLoad",
+            "X86RelaxConditionalBranchesToRel8",
+            "UnsignedPowerOfTwoRemainderMask",
+            "SelectedAcyclicCallInlining",
+            "SelectedPackedVectorPromotion",
+        ]
     } else {
-        "    Optimizations::disable_all(@mutable builder.optimizations);\n".to_string()
+        &[
+            "UnsignedPowerOfTwoRemainderMask",
+            "SelectedAcyclicCallInlining",
+            "SelectedPackedVectorPromotion",
+        ]
     };
-
-    format!(
-        r#"use main.omg as app;
-use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/authority/process_authority.omg;
-use {{omega}}/language/core/process/process_exit.omg;
-
-machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "{name}" }};
-{x86_features}{optimization_lines}    let system: DependencyDescription = |dependency|::from_source(Source::Bundled {{ name: "system" }});
-    let system_reach: [BoundaryServiceReference; 2] = [
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, system, @system_reach[..]);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
-    Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
-}}
-"#
+    let extra_statements = if enable_full_optimizations {
+        x86_features.to_owned()
+    } else {
+        format!("{x86_features}    Optimizations::disable_all(@mutable builder.optimizations);\n")
+    };
+    build_manifest::system_services_application_manifest(
+        product_name,
+        "|app|::entry_start",
+        build_manifest::ALL_HOSTED_TARGETS,
+        &[],
+        enabled_optimizations,
+        &[],
+        &extra_statements,
     )
 }
 
@@ -73,221 +64,67 @@ machine emit_hex_nibble(nibble: u64) reaches |process_authority|::StandardOutput
     }
 }
 
-machine emit_u32_hex(tag: @[u8], value: u32) reaches |process_authority|::StandardOutput {
+machine emit_hex_digits(tag: @[u8], value: u64, nibble_count: u64)
+requires nibble_count <= 16u64
+reaches |process_authority|::StandardOutput {
     |console|::Console::write(tag);
     |console|::Console::write_byte(61i32);
-    let wide: u64 = value as u64;
-    emit_hex_nibble((wide >> 28u64) & 15u64);
-    emit_hex_nibble((wide >> 24u64) & 15u64);
-    emit_hex_nibble((wide >> 20u64) & 15u64);
-    emit_hex_nibble((wide >> 16u64) & 15u64);
-    emit_hex_nibble((wide >> 12u64) & 15u64);
-    emit_hex_nibble((wide >> 8u64) & 15u64);
-    emit_hex_nibble((wide >> 4u64) & 15u64);
-    emit_hex_nibble(wide & 15u64);
+    emit_loop(value, nibble_count);
     |console|::Console::write_byte(10i32);
+    machine emit_loop(bits: u64, remaining: u64)
+    requires remaining <= 16u64
+    terminates by remaining
+    reaches |process_authority|::StandardOutput {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> step(bits, remaining)
+        }
+        machine step(bits: u64, remaining: u64)
+        requires remaining >= 1u64 && remaining <= 16u64
+        terminates by remaining
+        reaches |process_authority|::StandardOutput {
+            emit_hex_nibble((bits >> ((remaining - 1u64) * 4u64)) & 15u64);
+            emit_loop(bits, remaining - 1u64)
+        }
+    }
 }
 
-machine emit_u64_hex(tag: @[u8], value: u64) reaches |process_authority|::StandardOutput {
-    |console|::Console::write(tag);
-    |console|::Console::write_byte(61i32);
-    emit_hex_nibble((value >> 60u64) & 15u64);
-    emit_hex_nibble((value >> 56u64) & 15u64);
-    emit_hex_nibble((value >> 52u64) & 15u64);
-    emit_hex_nibble((value >> 48u64) & 15u64);
-    emit_hex_nibble((value >> 44u64) & 15u64);
-    emit_hex_nibble((value >> 40u64) & 15u64);
-    emit_hex_nibble((value >> 36u64) & 15u64);
-    emit_hex_nibble((value >> 32u64) & 15u64);
-    emit_hex_nibble((value >> 28u64) & 15u64);
-    emit_hex_nibble((value >> 24u64) & 15u64);
-    emit_hex_nibble((value >> 20u64) & 15u64);
-    emit_hex_nibble((value >> 16u64) & 15u64);
-    emit_hex_nibble((value >> 12u64) & 15u64);
-    emit_hex_nibble((value >> 8u64) & 15u64);
-    emit_hex_nibble((value >> 4u64) & 15u64);
-    emit_hex_nibble(value & 15u64);
-    |console|::Console::write_byte(10i32);
-}
-
-machine emit_i32_hex(tag: @[u8], value: i32) reaches |process_authority|::StandardOutput {
-    emit_u32_hex(tag, $(@value as @u32));
-}
-
-machine emit_i64_hex(tag: @[u8], value: i64) reaches |process_authority|::StandardOutput {
-    emit_u64_hex(tag, $(@value as @u64));
-}
-
-machine emit_f32(tag: @[u8], value: f32) reaches |process_authority|::StandardOutput {
-    emit_u32_hex(tag, |float|::to_bits(value));
-}
-
-machine emit_f64(tag: @[u8], value: f64) reaches |process_authority|::StandardOutput {
-    emit_u64_hex(tag, |float|::to_bits(value));
-}
-
-machine emit_f32_canon_nan(tag: @[u8], value: f32) reaches |process_authority|::StandardOutput {
-    emit_u32_hex(tag, |float|::to_bits(|float|::canonicalize_nan::<f32>(value)));
-}
-
-machine emit_f64_canon_nan(tag: @[u8], value: f64) reaches |process_authority|::StandardOutput {
-    emit_u64_hex(tag, |float|::to_bits(|float|::canonicalize_nan::<f64>(value)));
-}
+machine emit_u32_hex(tag: @[u8], value: u32) reaches |process_authority|::StandardOutput { emit_hex_digits(tag, value as u64, 8u64); }
+machine emit_u64_hex(tag: @[u8], value: u64) reaches |process_authority|::StandardOutput { emit_hex_digits(tag, value, 16u64); }
+machine emit_i32_hex(tag: @[u8], value: i32) reaches |process_authority|::StandardOutput { emit_u32_hex(tag, $(@value as @u32)); }
+machine emit_i64_hex(tag: @[u8], value: i64) reaches |process_authority|::StandardOutput { emit_u64_hex(tag, $(@value as @u64)); }
+machine emit_f32(tag: @[u8], value: f32) reaches |process_authority|::StandardOutput { emit_u32_hex(tag, |float|::to_bits(value)); }
+machine emit_f64(tag: @[u8], value: f64) reaches |process_authority|::StandardOutput { emit_u64_hex(tag, |float|::to_bits(value)); }
+machine emit_f32_canon_nan(tag: @[u8], value: f32) reaches |process_authority|::StandardOutput { emit_u32_hex(tag, |float|::to_bits(|float|::canonicalize_nan::<f32>(value))); }
+machine emit_f64_canon_nan(tag: @[u8], value: f64) reaches |process_authority|::StandardOutput { emit_u64_hex(tag, |float|::to_bits(|float|::canonicalize_nan::<f64>(value))); }
 
 machine emit_bool(tag: @[u8], value: bool8) reaches |process_authority|::StandardOutput {
     |console|::Console::write(tag);
     |console|::Console::write_byte(61i32);
     transition value {
-        true -> emit_one(),
-        _ -> emit_zero()
+        true -> emit_digit(49i32),
+        _ -> emit_digit(48i32)
     }
-    machine emit_one() reaches |process_authority|::StandardOutput {
-        |console|::Console::write_byte(49i32);
-        |console|::Console::write_byte(10i32);
-    }
-    machine emit_zero() reaches |process_authority|::StandardOutput {
-        |console|::Console::write_byte(48i32);
+    machine emit_digit(byte: i32) reaches |process_authority|::StandardOutput {
+        |console|::Console::write_byte(byte);
         |console|::Console::write_byte(10i32);
     }
 }
 "#;
 
-fn assert_stdout_lines_equal(
-    label: &str,
-    left_name: &str,
-    left: &str,
-    right_name: &str,
-    right: &str,
-) {
-    if left == right {
-        return;
-    }
-    let left_lines: Vec<&str> = left.lines().collect();
-    let right_lines: Vec<&str> = right.lines().collect();
-    let mut diffs = Vec::new();
-    let maximum_length = left_lines.len().max(right_lines.len());
-    for index in 0..maximum_length {
-        let left_line = left_lines.get(index).copied().unwrap_or("<missing>");
-        let right_line = right_lines.get(index).copied().unwrap_or("<missing>");
-        if left_line != right_line {
-            diffs.push(format!(
-                "  line {}: {left_name}=`{left_line}` vs {right_name}=`{right_line}`",
-                index + 1
-            ));
-            if diffs.len() >= 25 {
-                diffs.push("  ... (more differences truncated)".to_string());
-                break;
-            }
-        }
-    }
-    panic!(
-        "[{label}] {left_name} != {right_name}:\n{}",
-        diffs.join("\n")
-    );
-}
-
-fn run_torture_case(name: &str, main_omg: &str, expected_lines: &[(&str, &str)]) {
+fn run_torture_case(case_label: &str, main_source: &str, expected_lines: &[(&str, &str)]) {
     let expected_stdout = expected_lines
         .iter()
-        .map(|(tag, value)| format!("{tag}={value}\n"))
+        .map(|(tag, expected_value)| format!("{tag}={expected_value}\n"))
         .collect::<String>();
-
-    // 1. Run under Psi and native disable_all --every-validator.
-    let project_no_optimization = stage(
-        &format!("{name}_no_opt"),
-        &[
-            ("build.omg", &build_omg(name, false)),
-            ("main.omg", main_omg),
-        ],
-    );
-
-    let psi = omega(project_no_optimization.path(), &["run", "build.omg"]);
-    assert!(
-        psi.status.success(),
-        "[{name}] Psi execution failed ({:?}):\nstdout:\n{}\nstderr:\n{}",
-        psi.status.code(),
-        String::from_utf8_lossy(&psi.stdout),
-        String::from_utf8_lossy(&psi.stderr),
-    );
-    let psi_stdout = String::from_utf8_lossy(&psi.stdout).into_owned();
-    assert_stdout_lines_equal(
-        name,
-        "psi",
-        &psi_stdout,
-        "expected_ieee754",
-        &expected_stdout,
-    );
-
-    let mut no_optimization_command = Command::new(env!("CARGO_BIN_EXE_omega"));
-    no_optimization_command
-        .args(["build", "--every-validator", "build.omg"])
-        .current_dir(project_no_optimization.path())
-        .stdin(Stdio::null());
-    let built_no_optimization = build_and_run_command(&mut no_optimization_command);
-    assert!(
-        built_no_optimization.compiler.status.success(),
-        "[{name}] native disable_all --every-validator build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&built_no_optimization.compiler.stdout),
-        String::from_utf8_lossy(&built_no_optimization.compiler.stderr),
-    );
-    let native_no_optimization = built_no_optimization
-        .execution
-        .expect("native disable_all executable must run");
-    assert!(
-        native_no_optimization.status.success(),
-        "[{name}] native disable_all executable failed ({:?}):\nstdout:\n{}\nstderr:\n{}",
-        native_no_optimization.status.code(),
-        String::from_utf8_lossy(&native_no_optimization.stdout),
-        String::from_utf8_lossy(&native_no_optimization.stderr),
-    );
-    let native_no_optimization_stdout =
-        String::from_utf8_lossy(&native_no_optimization.stdout).into_owned();
-    assert_stdout_lines_equal(
-        name,
-        "native_no_opt",
-        &native_no_optimization_stdout,
-        "psi",
-        &psi_stdout,
-    );
-
-    // 2. Run under native full optimizations + --every-validator.
-    let project_optimization = stage(
-        &format!("{name}_full_opt"),
-        &[
-            ("build.omg", &build_omg(name, true)),
-            ("main.omg", main_omg),
-        ],
-    );
-    let mut optimization_command = Command::new(env!("CARGO_BIN_EXE_omega"));
-    optimization_command
-        .args(["build", "--every-validator", "build.omg"])
-        .current_dir(project_optimization.path())
-        .stdin(Stdio::null());
-    let built_optimization = build_and_run_command(&mut optimization_command);
-    assert!(
-        built_optimization.compiler.status.success(),
-        "[{name}] native full-opt --every-validator build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&built_optimization.compiler.stdout),
-        String::from_utf8_lossy(&built_optimization.compiler.stderr),
-    );
-    let native_optimization = built_optimization
-        .execution
-        .expect("native full-opt executable must run");
-    assert!(
-        native_optimization.status.success(),
-        "[{name}] native full-opt executable failed ({:?}):\nstdout:\n{}\nstderr:\n{}",
-        native_optimization.status.code(),
-        String::from_utf8_lossy(&native_optimization.stdout),
-        String::from_utf8_lossy(&native_optimization.stderr),
-    );
-    let native_optimization_stdout =
-        String::from_utf8_lossy(&native_optimization.stdout).into_owned();
-    assert_stdout_lines_equal(
-        name,
-        "native_opt",
-        &native_optimization_stdout,
-        "psi",
-        &psi_stdout,
+    project::assert_psi_and_dual_opt_native_agree(
+        case_label,
+        &build_manifest_source(case_label, true),
+        &build_manifest_source(case_label, false),
+        main_source,
+        Some(&expected_stdout),
+        false,
+        &[],
     );
 }
 
@@ -513,6 +350,25 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
 
 #[test]
 fn infinity_and_nan_propagation_and_comparisons_native_equals_psi() {
+    let branch_machines: String = ["f32", "f64"]
+        .into_iter()
+        .flat_map(|float_type| {
+            [
+                ("lt", "<"),
+                ("le", "<="),
+                ("gt", ">"),
+                ("ge", ">="),
+                ("eq", "=="),
+                ("ne", "!="),
+            ]
+            .into_iter()
+            .map(move |(name, operator)| {
+                format!(
+                    "machine branch_{name}_{float_type}(a: {float_type}, b: {float_type}) -> bool8 {{ transition a {operator} b {{ true -> (true), _ -> (false) }} }}\n"
+                )
+            })
+        })
+        .collect();
     let main_omg = format!(
         r#"use {{omega}}/language/core/authority/process_authority.omg;
 use {{omega}}/language/core/float/float.omg;
@@ -520,44 +376,7 @@ use {{omega}}/language/core/float/float_operations.omg;
 use {{omega}}/language/core/process/process_exit.omg;
 use {{system}}/console/console.omg;
 {HEX_EMITTER_HELPERS}
-
-machine branch_lt_f32(a: f32, b: f32) -> bool8 {{
-    transition a < b {{ true -> (true), _ -> (false) }}
-}}
-machine branch_le_f32(a: f32, b: f32) -> bool8 {{
-    transition a <= b {{ true -> (true), _ -> (false) }}
-}}
-machine branch_gt_f32(a: f32, b: f32) -> bool8 {{
-    transition a > b {{ true -> (true), _ -> (false) }}
-}}
-machine branch_ge_f32(a: f32, b: f32) -> bool8 {{
-    transition a >= b {{ true -> (true), _ -> (false) }}
-}}
-machine branch_eq_f32(a: f32, b: f32) -> bool8 {{
-    transition a == b {{ true -> (true), _ -> (false) }}
-}}
-machine branch_ne_f32(a: f32, b: f32) -> bool8 {{
-    transition a != b {{ true -> (true), _ -> (false) }}
-}}
-
-machine branch_lt_f64(a: f64, b: f64) -> bool8 {{
-    transition a < b {{ true -> (true), _ -> (false) }}
-}}
-machine branch_le_f64(a: f64, b: f64) -> bool8 {{
-    transition a <= b {{ true -> (true), _ -> (false) }}
-}}
-machine branch_gt_f64(a: f64, b: f64) -> bool8 {{
-    transition a > b {{ true -> (true), _ -> (false) }}
-}}
-machine branch_ge_f64(a: f64, b: f64) -> bool8 {{
-    transition a >= b {{ true -> (true), _ -> (false) }}
-}}
-machine branch_eq_f64(a: f64, b: f64) -> bool8 {{
-    transition a == b {{ true -> (true), _ -> (false) }}
-}}
-machine branch_ne_f64(a: f64, b: f64) -> bool8 {{
-    transition a != b {{ true -> (true), _ -> (false) }}
-}}
+{branch_machines}
 
 machine run_inf_nan_f32(pinf: f32, ninf: f32, nan: f32, zero: f32, one: f32) reaches |process_authority|::StandardOutput {{
     emit_f32("f32_pinf_add_pinf", pinf + pinf);
@@ -940,6 +759,32 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
 
 #[test]
 fn float_integer_boundary_conversions_bit_exact_native_equals_psi() {
+    let saturating_machines: String = [
+        ("i8", "I8", "f32"),
+        ("i8", "I8", "f64"),
+        ("u8", "U8", "f32"),
+        ("u8", "U8", "f64"),
+        ("i16", "I16", "f32"),
+        ("u16", "U16", "f64"),
+        ("i32", "I32", "f32"),
+        ("i32", "I32", "f64"),
+        ("u32", "U32", "f32"),
+        ("u32", "U32", "f64"),
+        ("i64", "I64", "f32"),
+        ("i64", "I64", "f64"),
+        ("u64", "U64", "f32"),
+        ("u64", "U64", "f64"),
+    ]
+    .into_iter()
+    .map(|(integer_type, module_name, float_type)| {
+        format!(
+            "machine sat_{integer_type}_{float_type}(v: {float_type}) -> {integer_type} {{\n\
+                 let r: {integer_type} in |numeric_policy|::Saturating = |float_operations|::{module_name}::from_{float_type}(v);\n\
+                 r as - |numeric_policy|::Saturating\n\
+             }}\n"
+        )
+    })
+    .collect();
     let main_omg = format!(
         r#"use {{omega}}/language/core/authority/process_authority.omg;
 use {{omega}}/language/core/float/float.omg;
@@ -948,63 +793,7 @@ use {{omega}}/language/core/numeric/numeric_policy.omg;
 use {{omega}}/language/core/process/process_exit.omg;
 use {{system}}/console/console.omg;
 {HEX_EMITTER_HELPERS}
-
-machine sat_i8_f32(v: f32) -> i8 {{
-    let r: i8 in |numeric_policy|::Saturating = |float_operations|::I8::from_f32(v);
-    r as - |numeric_policy|::Saturating
-}}
-machine sat_i8_f64(v: f64) -> i8 {{
-    let r: i8 in |numeric_policy|::Saturating = |float_operations|::I8::from_f64(v);
-    r as - |numeric_policy|::Saturating
-}}
-machine sat_u8_f32(v: f32) -> u8 {{
-    let r: u8 in |numeric_policy|::Saturating = |float_operations|::U8::from_f32(v);
-    r as - |numeric_policy|::Saturating
-}}
-machine sat_u8_f64(v: f64) -> u8 {{
-    let r: u8 in |numeric_policy|::Saturating = |float_operations|::U8::from_f64(v);
-    r as - |numeric_policy|::Saturating
-}}
-machine sat_i16_f32(v: f32) -> i16 {{
-    let r: i16 in |numeric_policy|::Saturating = |float_operations|::I16::from_f32(v);
-    r as - |numeric_policy|::Saturating
-}}
-machine sat_u16_f64(v: f64) -> u16 {{
-    let r: u16 in |numeric_policy|::Saturating = |float_operations|::U16::from_f64(v);
-    r as - |numeric_policy|::Saturating
-}}
-machine sat_i32_f32(v: f32) -> i32 {{
-    let r: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f32(v);
-    r as - |numeric_policy|::Saturating
-}}
-machine sat_i32_f64(v: f64) -> i32 {{
-    let r: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(v);
-    r as - |numeric_policy|::Saturating
-}}
-machine sat_u32_f32(v: f32) -> u32 {{
-    let r: u32 in |numeric_policy|::Saturating = |float_operations|::U32::from_f32(v);
-    r as - |numeric_policy|::Saturating
-}}
-machine sat_u32_f64(v: f64) -> u32 {{
-    let r: u32 in |numeric_policy|::Saturating = |float_operations|::U32::from_f64(v);
-    r as - |numeric_policy|::Saturating
-}}
-machine sat_i64_f32(v: f32) -> i64 {{
-    let r: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f32(v);
-    r as - |numeric_policy|::Saturating
-}}
-machine sat_i64_f64(v: f64) -> i64 {{
-    let r: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(v);
-    r as - |numeric_policy|::Saturating
-}}
-machine sat_u64_f32(v: f32) -> u64 {{
-    let r: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f32(v);
-    r as - |numeric_policy|::Saturating
-}}
-machine sat_u64_f64(v: f64) -> u64 {{
-    let r: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(v);
-    r as - |numeric_policy|::Saturating
-}}
+{saturating_machines}
 
 machine test_int_to_float_runtime(
     v_i8_min: i8, v_i8_max: i8, v_u8_max: u8,
@@ -1192,6 +981,31 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
 
 #[test]
 fn algebraic_traps_fma_directed_rounding_and_vector_loop_native_equals_psi() {
+    let algebraic_traps: String = ["f32", "f64"]
+        .into_iter()
+        .map(|float_type| {
+            format!(
+                "machine algebraic_traps_{float_type}(nz: {float_type}, pz: {float_type}, pinf: {float_type}, nan: {float_type}, neg_one: {float_type}) reaches |process_authority|::StandardOutput {{\n\
+                     emit_{float_type}(\"alg_{float_type}_nz_add_0\", nz + 0.0{float_type});\n\
+                     emit_{float_type}(\"alg_{float_type}_nz_sub_0\", nz - 0.0{float_type});\n\
+                     emit_{float_type}(\"alg_{float_type}_pz_add_nz\", pz + (-0.0{float_type}));\n\
+                     emit_{float_type}(\"alg_{float_type}_nz_add_nz\", nz + (-0.0{float_type}));\n\
+                     emit_{float_type}_canon_nan(\"alg_{float_type}_inf_sub_self\", pinf - pinf);\n\
+                     emit_{float_type}_canon_nan(\"alg_{float_type}_nan_sub_self\", nan - nan);\n\
+                     emit_{float_type}(\"alg_{float_type}_nz_sub_self\", nz - nz);\n\
+                     emit_{float_type}(\"alg_{float_type}_n1_mul_0\", neg_one * 0.0{float_type});\n\
+                     emit_{float_type}_canon_nan(\"alg_{float_type}_inf_mul_0\", pinf * 0.0{float_type});\n\
+                     emit_{float_type}(\"alg_{float_type}_nz_mul_1\", nz * 1.0{float_type});\n\
+                     emit_{float_type}(\"alg_{float_type}_nz_div_1\", nz / 1.0{float_type});\n\
+                     emit_{float_type}_canon_nan(\"alg_{float_type}_0_div_0\", pz / pz);\n\
+                     emit_{float_type}_canon_nan(\"alg_{float_type}_inf_div_inf\", pinf / pinf);\n\
+                     emit_{float_type}(\"alg_{float_type}_dneg_pz\", -(-pz));\n\
+                     emit_{float_type}(\"alg_{float_type}_dneg_nz\", -(-nz));\n\
+                     emit_{float_type}(\"alg_{float_type}_cst_neg_expr\", -(0.0{float_type} + 0.0{float_type}));\n\
+                 }}\n"
+            )
+        })
+        .collect();
     let main_omg = format!(
         r#"use {{omega}}/language/core/authority/process_authority.omg;
 use {{omega}}/language/core/float/float.omg;
@@ -1199,53 +1013,7 @@ use {{omega}}/language/core/float/float_operations.omg;
 use {{omega}}/language/core/process/process_exit.omg;
 use {{system}}/console/console.omg;
 {HEX_EMITTER_HELPERS}
-
-machine algebraic_traps_f32(nz: f32, pz: f32, pinf: f32, nan: f32, neg_one: f32) reaches |process_authority|::StandardOutput {{
-    // x + 0.0 must NOT simplify to x when x = -0.0
-    emit_f32("alg_f32_nz_add_0", nz + 0.0f32);
-    // x - 0.0 must preserve -0.0
-    emit_f32("alg_f32_nz_sub_0", nz - 0.0f32);
-    // x + (-0.0) must preserve +0.0 and -0.0
-    emit_f32("alg_f32_pz_add_nz", pz + (-0.0f32));
-    emit_f32("alg_f32_nz_add_nz", nz + (-0.0f32));
-    // x - x must NOT simplify to 0.0 for Inf or NaN
-    emit_f32_canon_nan("alg_f32_inf_sub_self", pinf - pinf);
-    emit_f32_canon_nan("alg_f32_nan_sub_self", nan - nan);
-    emit_f32("alg_f32_nz_sub_self", nz - nz);
-    // x * 0.0 must NOT simplify to 0.0 for -1.0 or Inf
-    emit_f32("alg_f32_n1_mul_0", neg_one * 0.0f32);
-    emit_f32_canon_nan("alg_f32_inf_mul_0", pinf * 0.0f32);
-    // x * 1.0 and x / 1.0 must preserve -0.0
-    emit_f32("alg_f32_nz_mul_1", nz * 1.0f32);
-    emit_f32("alg_f32_nz_div_1", nz / 1.0f32);
-    // x / x must NOT simplify to 1.0 for 0.0 or Inf
-    emit_f32_canon_nan("alg_f32_0_div_0", pz / pz);
-    emit_f32_canon_nan("alg_f32_inf_div_inf", pinf / pinf);
-    // Double unary negation preserves signed zero
-    emit_f32("alg_f32_dneg_pz", -(-pz));
-    emit_f32("alg_f32_dneg_nz", -(-nz));
-    // Constant-folded unary negation of non-literal zero expression
-    emit_f32("alg_f32_cst_neg_expr", -(0.0f32 + 0.0f32));
-}}
-
-machine algebraic_traps_f64(nz: f64, pz: f64, pinf: f64, nan: f64, neg_one: f64) reaches |process_authority|::StandardOutput {{
-    emit_f64("alg_f64_nz_add_0", nz + 0.0f64);
-    emit_f64("alg_f64_nz_sub_0", nz - 0.0f64);
-    emit_f64("alg_f64_pz_add_nz", pz + (-0.0f64));
-    emit_f64("alg_f64_nz_add_nz", nz + (-0.0f64));
-    emit_f64_canon_nan("alg_f64_inf_sub_self", pinf - pinf);
-    emit_f64_canon_nan("alg_f64_nan_sub_self", nan - nan);
-    emit_f64("alg_f64_nz_sub_self", nz - nz);
-    emit_f64("alg_f64_n1_mul_0", neg_one * 0.0f64);
-    emit_f64_canon_nan("alg_f64_inf_mul_0", pinf * 0.0f64);
-    emit_f64("alg_f64_nz_mul_1", nz * 1.0f64);
-    emit_f64("alg_f64_nz_div_1", nz / 1.0f64);
-    emit_f64_canon_nan("alg_f64_0_div_0", pz / pz);
-    emit_f64_canon_nan("alg_f64_inf_div_inf", pinf / pinf);
-    emit_f64("alg_f64_dneg_pz", -(-pz));
-    emit_f64("alg_f64_dneg_nz", -(-nz));
-    emit_f64("alg_f64_cst_neg_expr", -(0.0f64 + 0.0f64));
-}}
+{algebraic_traps}
 
 machine test_fma_and_directed_rounding(pz32: f32, nz32: f32, max32: f32, min_sub32: f32, pz64: f64, nz64: f64, max64: f64, min_sub64: f64) reaches |process_authority|::StandardOutput {{
     // FMA signed zero & overflow-free cancellation

@@ -1,13 +1,12 @@
 // We run each `fixtures/source_obligations/` accept/reject pair through
 // `omega --check` to verify that valid programs pass and invalid ones fail at
 // their expected obligation.
-use super::{project, support};
+use super::{Program, project};
 
-fn check_twins(case: &str, diagnostic: &str) {
-    let root = support::repository_root()
-        .join("source-rust/application/tests/fixtures/source_obligations");
-    for (tier, code) in [("accept", 0), ("reject", 1)] {
-        let directory = root.join(tier).join(case);
+fn check_twins(case_name: &str, diagnostic: &str) {
+    let root = project::fixture_directory("source_obligations");
+    for (tier, expected_code) in [("accept", 0), ("reject", 1)] {
+        let directory = root.join(tier).join(case_name);
         let entry = if directory.join("build.omg").is_file() {
             "build.omg"
         } else {
@@ -18,9 +17,13 @@ fn check_twins(case: &str, diagnostic: &str) {
             &["--check", "--target", "windows_x86_64", entry],
         );
         let message = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(code), "{case}/{tier}: {message}");
-        if code == 1 {
-            assert!(message.contains(diagnostic), "{case}: {message}");
+        assert_eq!(
+            output.status.code(),
+            Some(expected_code),
+            "{case_name}/{tier}: {message}"
+        );
+        if expected_code == 1 {
+            assert!(message.contains(diagnostic), "{case_name}: {message}");
         }
     }
 }
@@ -39,7 +42,7 @@ fn reviewed_reference_predicate() {
         "reviewed_predicate",
         "cannot prove requires contract for call read from main",
     );
-    let project = project::stage(
+    let scratch_directory = project::stage(
         "reviewed-reference-predicate",
         &[
             (
@@ -57,7 +60,7 @@ fn reviewed_reference_predicate() {
         ],
     );
     let output = project::omega(
-        project.path(),
+        scratch_directory.path(),
         &[
             "packages",
             "update",
@@ -70,7 +73,7 @@ fn reviewed_reference_predicate() {
     // The first update can request review. Both outcomes must have checked
     // the contract and produced the review document.
     assert!(
-        project
+        scratch_directory
             .path()
             .join("build/package-manager/review-windows_x86_64.txt")
             .is_file(),
@@ -156,23 +159,23 @@ fn carrier_depth_and_recursion() {
         )
         .unwrap();
     }
-    for (field, code) in [("Link144", 0), ("Storage", 1)] {
+    for (field, expected_code) in [("Link144", 0), ("Storage", 1)] {
         let source = format!(
             "{declarations}public data Storage {{ value: Layer<Layer<{field}>>; }}\n\
              public TokenStorage satisfies |representation|::OpaqueRepresentation<Token, Storage> {{ }}\n\
              public machine entry() {{}}\n"
         );
-        let directory = project::stage(
+        let (_, output, message) = project::stage_and_run(
             "carrier-graph",
             &[("build.omg", build), ("main.omg", &source)],
-        );
-        let output = project::omega(
-            directory.path(),
             &["--check", "--target", "windows_x86_64", "build.omg"],
         );
-        let message = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(code), "{field}: {message}");
-        if code != 0 {
+        assert_eq!(
+            output.status.code(),
+            Some(expected_code),
+            "{field}: {message}"
+        );
+        if expected_code != 0 {
             assert!(
                 message.contains(
                     "opaque type cannot contain fields with independent ownership or cleanup"
@@ -185,8 +188,8 @@ fn carrier_depth_and_recursion() {
 
 #[test]
 fn carrier_selection_requires_a_named_witness_and_structural_copy() {
-    let build = include_str!("../../fixtures/source_obligations/accept/carrier/build.omg");
-    for (operand, leaf, expected) in [
+    let base_build = include_str!("../../fixtures/source_obligations/accept/carrier/build.omg");
+    for (operand, leaf_property, expected_refusal) in [
         (
             "Storage",
             "[copy]",
@@ -199,30 +202,26 @@ fn carrier_selection_requires_a_named_witness_and_structural_copy() {
         ),
         ("TokenStorage", "[copy]", None),
     ] {
-        let build = build.replace("::TokenStorage", &format!("::{operand}"));
+        let build = base_build.replace("::TokenStorage", &format!("::{operand}"));
         let source = format!(
             "use {{omega}}/language/core/memory/representation.omg;\n\
              public boundary data Token [copy];\n\
-             public data Word {leaf} {{ bits: u32; }}\n\
+             public data Word {leaf_property} {{ bits: u32; }}\n\
              public data Storage [copy] {{ value: Word; }}\n\
              public TokenStorage satisfies |representation|::OpaqueRepresentation<Token, Storage> {{ }}\n\
              public machine entry() {{}}\n"
         );
-        let directory = project::stage(
+        let (_, output, message) = project::stage_and_run(
             "carrier-selection",
             &[("build.omg", &build), ("main.omg", &source)],
-        );
-        let output = project::omega(
-            directory.path(),
             &["--check", "--target", "windows_x86_64", "build.omg"],
         );
-        let message = String::from_utf8_lossy(&output.stderr);
         assert_eq!(
             output.status.code(),
-            Some(i32::from(expected.is_some())),
+            Some(i32::from(expected_refusal.is_some())),
             "{operand}: {message}"
         );
-        if let Some(reason) = expected {
+        if let Some(reason) = expected_refusal {
             assert!(message.contains(reason), "{message}");
         }
     }
@@ -231,18 +230,15 @@ fn carrier_selection_requires_a_named_witness_and_structural_copy() {
 #[test]
 fn rotated_parameters_preserve_the_current_lenders() {
     let body = include_str!("../../fixtures/borrows/run/rotating_parameters/main.omg");
-    let program = super::Program::new(body, &[]);
-    program.assert_psi_returns();
-    program.assert_native_returns();
+    Program::new(body, &[]).assert_both_return();
 }
 
 #[test]
 fn rotated_parameters_cannot_lend_one_slot_twice() {
     let body = include_str!("../../fixtures/borrows/run/rotating_parameters/main.omg");
     let aliased = body.replace("finish(previous, current)", "finish(previous, previous)");
-    let program = super::Program::new(&aliased, &[]);
-    let output = program.check();
-    let diagnostic = super::report(&output);
+    let output = Program::new(&aliased, &[]).check();
+    let diagnostic = project::combined_output(&output);
     assert_eq!(output.status.code(), Some(1), "{diagnostic}");
     assert!(diagnostic.contains("conflicting loans"), "{diagnostic}");
 }

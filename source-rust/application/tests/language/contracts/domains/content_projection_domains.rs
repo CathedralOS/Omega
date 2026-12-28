@@ -3,6 +3,54 @@
 
 use super::program;
 
+fn assert_inspect_succeeds(source: &str, machine_name: &str) -> String {
+    let (output, report) = program::invoke(source, &["psi", "inspect", "--machine", machine_name]);
+    assert!(output.status.success(), "{machine_name}: {report}");
+    report
+}
+
+fn assert_inspect_refused(source: &str, machine_name: &str, expected_fragments: &[&str]) -> String {
+    let (output, report) = program::invoke(source, &["psi", "inspect", "--machine", machine_name]);
+    assert!(
+        !output.status.success(),
+        "{machine_name}: expected refusal, got success:\n{report}"
+    );
+    for expected_fragment in expected_fragments {
+        assert!(
+            report.contains(expected_fragment),
+            "{machine_name}: missing `{expected_fragment}`:\n{report}"
+        );
+    }
+    report
+}
+
+fn emit_inspected_artifact(
+    directory_prefix: &str,
+    artifact_file_name: &str,
+    machine_name: &str,
+    source: &str,
+) -> (Vec<u8>, terminal_codec::CanonicalTerminalArtifact) {
+    let scratch =
+        platform_custody::temporary_directory::TemporaryDirectory::create(directory_prefix, false)
+            .unwrap();
+    let artifact_path = scratch.path().join(artifact_file_name);
+    let (output, report) = program::invoke(
+        source,
+        &[
+            "psi",
+            "inspect",
+            "--machine",
+            machine_name,
+            "--output",
+            artifact_path.to_str().unwrap(),
+        ],
+    );
+    assert!(output.status.success(), "{report}");
+    let bytes = std::fs::read(&artifact_path).unwrap();
+    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    (bytes, artifact)
+}
+
 const ARBITRARY_ALGEBRA: &str = r#"use {omega}/language/core/memory/measure.omg as algebra;
 data Region { length: u64; }
 domain Region::Owned;
@@ -13,11 +61,9 @@ machine main() {}"#;
 
 #[test]
 fn a_declaring_package_cannot_choose_an_arbitrary_content_algebra() {
-    let (output, report) = program::invoke(ARBITRARY_ALGEBRA, &["--check"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("core Measure requires IntervalSet<Space> or Quantity<Unit>"),
-        "{report}"
+    program::assert_check_refused(
+        ARBITRARY_ALGEBRA,
+        &["core Measure requires IntervalSet<Space> or Quantity<Unit>"],
     );
 }
 
@@ -59,12 +105,11 @@ requires input in Owned
 }
 machine main() {}"#,
     );
-    let inspect = &["psi", "inspect", "--machine", "observed_length"];
-    let (output, report) = program::invoke(&source, inspect);
-    assert!(output.status.success(), "{report}");
+    assert_inspect_succeeds(&source, "observed_length");
 
     let other = source.replace("@input as +Owned", "@other as +Owned");
-    let (output, report) = program::invoke(&other, inspect);
+    let (output, report) =
+        program::invoke(&other, &["psi", "inspect", "--machine", "observed_length"]);
     assert_eq!(output.status.code(), Some(1), "{report}");
     assert!(
         report.contains("fresh content needs an authorized introduction"),
@@ -85,25 +130,20 @@ fn a_content_projector_covers_each_carrier_lifetime_independently() {
             "retain(input: Region in Owned) -> Region in Owned",
             "retain<'a, 'b>(input: Region<'a, 'b> in Owned) -> Region<'a, 'b> in Owned",
         );
-    let (output, report) = program::invoke(&source, &["--check"]);
-    assert!(output.status.success(), "{report}");
+    program::assert_check_succeeds(&source);
 
     let narrower = source
         .replace("subject: @Region<'a, 'b>", "subject: @Region<'a, 'a>")
         .replace("::Measure<Region<'a, 'b>,", "::Measure<Region<'a, 'a>,");
-    let (output, report) = program::invoke(&narrower, &["--check"]);
-    assert!(
-        !output.status.success()
-            && report.contains("content projection signature must match its declaring carrier"),
-        "{report}"
+    program::assert_check_refused(
+        &narrower,
+        &["content projection signature must match its declaring carrier"],
     );
 }
 
 #[test]
 fn a_content_projection_retains_the_selected_unit_and_its_subject_field() {
-    let (output, report) =
-        program::invoke(FIELD_PROJECTION, &["psi", "inspect", "--machine", "retain"]);
-    assert!(output.status.success(), "{report}");
+    let report = assert_inspect_succeeds(FIELD_PROJECTION, "retain");
     let domain = report
         .lines()
         .find(|line| line.starts_with("domain ") && line.contains("Owned"))
@@ -126,11 +166,10 @@ fn an_arbitrary_helper_call_remains_outside_the_content_projection_fragment() {
             "machine read(subject: @Region) -> u64 { subject.length }\nmachine Owned::measure",
         )
         .replace("embed(subject.length)", "embed(read(subject))");
-    let (output, report) = program::invoke(&source, &["psi", "inspect", "--machine", "retain"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("content projection embed requires a subject field"),
-        "{report}"
+    assert_inspect_refused(
+        &source,
+        "retain",
+        &["content projection embed requires a subject field"],
     );
 }
 
@@ -140,8 +179,7 @@ fn interval_projection_orders_proof_naturals_before_qualifying_the_resource() {
         .replace("data Region { length: u64; }", "data Region { base: address; length: u64; }")
         .replace("Quantity", "IntervalSet")
         .replace("magnitude: embed(subject.length) as |nat|::Nat", "start: embed(subject.base) as |nat|::Nat, end: (embed(subject.base) + embed(subject.length)) as |nat|::Nat");
-    let (output, report) = program::invoke(&source, &["psi", "inspect", "--machine", "retain"]);
-    assert!(output.status.success(), "{report}");
+    let report = assert_inspect_succeeds(&source, "retain");
     let domain = report
         .lines()
         .find(|line| line.starts_with("domain ") && line.contains("Owned"))
@@ -150,12 +188,7 @@ fn interval_projection_orders_proof_naturals_before_qualifying_the_resource() {
 
     let reversed = source.replace("start: embed(subject.base) as |nat|::Nat, end: (embed(subject.base) + embed(subject.length))",
         "start: (embed(subject.base) + embed(subject.length)) as |nat|::Nat, end: embed(subject.base)");
-    let (output, report) = program::invoke(&reversed, &["psi", "inspect", "--machine", "retain"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("content projection") && report.contains("not proved"),
-        "{report}"
-    );
+    assert_inspect_refused(&reversed, "retain", &["content projection", "not proved"]);
 }
 
 const REBUILT_RESULT: &str = r#"use {omega}/language/core/memory/access.omg;
@@ -195,16 +228,14 @@ machine main() {}"#;
 
 #[test]
 fn a_conservation_law_keeps_the_promised_membership_of_a_rebuilt_result() {
-    let (output, report) = program::invoke(REBUILT_RESULT, &["--check"]);
-    assert!(output.status.success(), "{report}");
+    program::assert_check_succeeds(REBUILT_RESULT);
     // The same promise over a rebuilt region of other content breaks the law.
     let other = REBUILT_RESULT.replace(
         "let { length } = kept;\n    Region { length: length }",
         "let { length as _ } = kept;\n    Region { length: 7u64 }",
     );
     assert_ne!(other, REBUILT_RESULT);
-    let (output, report) = program::invoke(&other, &["--check"]);
-    assert!(!output.status.success(), "{report}");
+    let report = program::assert_check_refused(&other, &[]);
     assert!(!report.contains("internal compiler error"), "{report}");
     assert!(!report.contains("not supported yet"), "{report}");
 }
@@ -221,11 +252,9 @@ fn promising_content_membership_requires_a_qualified_returned_value() {
         .replace("machine retain(", "public machine retain(");
     program::assert_silent_return(&promise);
     let forged = promise.replace("input as -Owned", "Region { length: 0u64 }");
-    let (output, report) = program::invoke(&forged, &["--check"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("normal completion does not establish its promised runtime membership"),
-        "{report}"
+    program::assert_check_refused(
+        &forged,
+        &["normal completion does not establish its promised runtime membership"],
     );
 }
 
@@ -257,17 +286,10 @@ requires
     Window { base: merged_base, length: merged_length, region: move merged }
 }
 machine main() {}"#;
-    let inspect = &["psi", "inspect", "--machine", "join"];
-    let (output, report) = program::invoke(source, inspect);
-    assert!(output.status.success(), "{report}");
+    assert_inspect_succeeds(source, "join");
 
     let gap = source.replace("embed(left.base) + embed(left.length)", "embed(left.base)");
-    let (output, report) = program::invoke(&gap, inspect);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("cannot prove requires") && report.contains("merge_vacant"),
-        "{report}"
-    );
+    assert_inspect_refused(&gap, "join", &["cannot prove requires", "merge_vacant"]);
 }
 
 #[test]
@@ -300,42 +322,21 @@ requires requested <= whole.length
     Window { base: base, length: length, region: move merged }
 }
 machine main() {}"#;
-    let inspect = &["psi", "inspect", "--machine", "rejoin"];
-    let (output, report) = program::invoke(source, inspect);
-    assert!(output.status.success(), "{report}");
+    assert_inspect_succeeds(source, "rejoin");
 
     let unchecked = source.replace("requires requested <= whole.length", "");
-    let (output, report) = program::invoke(&unchecked, inspect);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("cannot prove") || !output.status.success(),
-        "{report}"
-    );
+    assert_inspect_refused(&unchecked, "rejoin", &[]);
 }
 
 #[test]
 fn two_input_extents_can_be_repartitioned_into_two_new_extents() {
     let source = include_str!("../../../fixtures/contracts/pass/repartition_intervals/main.omg");
-    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let (bytes, saved) = emit_inspected_artifact(
         "repartitioned-extents",
-        false,
-    )
-    .unwrap();
-    let artifact = scratch.path().join("redistribute.psi");
-    let (output, report) = program::invoke(
+        "redistribute.psi",
+        "redistribute",
         source,
-        &[
-            "psi",
-            "inspect",
-            "--machine",
-            "redistribute",
-            "--output",
-            artifact.to_str().unwrap(),
-        ],
     );
-    assert!(output.status.success(), "{report}");
-    let bytes = std::fs::read(artifact).unwrap();
-    let saved = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
     assert_eq!(saved.to_bytes(), bytes);
 
     // Remove the geometric premises in the received machine. Its ordinary
@@ -370,13 +371,10 @@ fn two_input_extents_can_be_repartitioned_into_two_new_extents() {
 
     for start in [1, 3] {
         let changed = source.replace("base: 2, length: 6", &format!("base: {start}, length: 6"));
-        let (output, report) =
-            program::invoke(&changed, &["psi", "inspect", "--machine", "redistribute"]);
-        assert!(
-            !output.status.success()
-                && report.contains("interval pieces")
-                && report.contains("no proof found"),
-            "{report}"
+        assert_inspect_refused(
+            &changed,
+            "redistribute",
+            &["interval pieces", "no proof found"],
         );
     }
 }
@@ -385,64 +383,26 @@ fn two_input_extents_can_be_repartitioned_into_two_new_extents() {
 fn empty_projections_conserve_content_while_consuming_distinct_claims() {
     let source =
         include_str!("../../../fixtures/contracts/pass/empty_interval_projection/main.omg");
-    let inspect = ["psi", "inspect", "--machine", "redistribute"];
-    let (output, report) = program::invoke(source, &inspect);
-    assert!(output.status.success(), "{report}");
+    assert_inspect_succeeds(source, "redistribute");
     let duplicate = source.replace("old(@right)", "old(@left)");
-    let (output, report) = program::invoke(&duplicate, &inspect);
-    assert!(
-        !output.status.success() && report.contains("distinct content operands"),
-        "{report}"
-    );
+    assert_inspect_refused(&duplicate, "redistribute", &["distinct content operands"]);
 }
 
 #[test]
 fn an_interval_residual_can_have_two_disjoint_pieces() {
     let source = include_str!("../../../fixtures/contracts/pass/interval_residual/main.omg");
-    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "content-residual",
-        false,
-    )
-    .unwrap();
-    let artifact = scratch.path().join("cut.psi");
-    let inspect = ["psi", "inspect", "--machine", "cut"];
-    let (output, report) = program::invoke(
-        source,
-        &[
-            "psi",
-            "inspect",
-            "--machine",
-            "cut",
-            "--output",
-            artifact.to_str().unwrap(),
-        ],
-    );
-    assert!(output.status.success(), "{report}");
-    let bytes = std::fs::read(&artifact).unwrap();
-    let received = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    let (bytes, received) = emit_inspected_artifact("content-residual", "cut.psi", "cut", source);
     assert_eq!(received.to_bytes(), bytes);
 
     // Symmetric, chained, and separated-kept forms reduce to the same partition.
-    let symmetric = source.replace(
-        "    remainder(Granted::measure(old(@whole)), Granted::measure(@result.middle)),\n    separate(Granted::measure(@result.low), Granted::measure(@result.high)))",
+    let target_clause = "    remainder(Granted::measure(old(@whole)), Granted::measure(@result.middle)),\n    separate(Granted::measure(@result.low), Granted::measure(@result.high)))";
+    for replacement in [
         "    separate(Granted::measure(@result.low), Granted::measure(@result.high)),\n    remainder(Granted::measure(old(@whole)), Granted::measure(@result.middle)))",
-    );
-    let (output, report) = program::invoke(&symmetric, &inspect);
-    assert!(output.status.success(), "{report}");
-
-    let chained = source.replace(
-        "    remainder(Granted::measure(old(@whole)), Granted::measure(@result.middle)),\n    separate(Granted::measure(@result.low), Granted::measure(@result.high)))",
         "    remainder(remainder(Granted::measure(old(@whole)), Granted::measure(@result.middle)), Granted::measure(@result.high)),\n    Granted::measure(@result.low))",
-    );
-    let (output, report) = program::invoke(&chained, &inspect);
-    assert!(output.status.success(), "{report}");
-
-    let separated_kept = source.replace(
-        "    remainder(Granted::measure(old(@whole)), Granted::measure(@result.middle)),\n    separate(Granted::measure(@result.low), Granted::measure(@result.high)))",
         "    remainder(Granted::measure(old(@whole)), separate(Granted::measure(@result.low), Granted::measure(@result.high))),\n    Granted::measure(@result.middle))",
-    );
-    let (output, report) = program::invoke(&separated_kept, &inspect);
-    assert!(output.status.success(), "{report}");
+    ] {
+        assert_inspect_succeeds(&source.replace(target_clause, replacement), "cut");
+    }
 
     // Out-of-bounds kept interval fails conservation at the authored contract line.
     let law_line = source
@@ -451,12 +411,10 @@ fn an_interval_residual_can_have_two_disjoint_pieces() {
         .unwrap()
         + 1;
     let outside = source.replace("base: 2, length: 4u64", "base: 8, length: 4u64");
-    let (output, report) = program::invoke(&outside, &inspect);
-    assert!(
-        !output.status.success()
-            && report.contains("no proof found")
-            && report.contains(&format!("main.omg:{law_line}:")),
-        "{report}"
+    assert_inspect_refused(
+        &outside,
+        "cut",
+        &["no proof found", &format!("main.omg:{law_line}:")],
     );
 
     // Residuals on both sides or nested inside `separate` are refused.
@@ -464,20 +422,16 @@ fn an_interval_residual_can_have_two_disjoint_pieces() {
         "    separate(Granted::measure(@result.low), Granted::measure(@result.high)))",
         "    remainder(Granted::measure(@result.low), Granted::measure(@result.high)))",
     );
-    let (output, report) = program::invoke(&both_sides, &inspect);
-    assert!(
-        !output.status.success() && report.contains("independent containment proof"),
-        "{report}"
-    );
+    assert_inspect_refused(&both_sides, "cut", &["independent containment proof"]);
 
     let nested_in_separate = source.replace(
-        "    remainder(Granted::measure(old(@whole)), Granted::measure(@result.middle)),\n    separate(Granted::measure(@result.low), Granted::measure(@result.high)))",
+        target_clause,
         "    Granted::measure(old(@whole)),\n    separate(Granted::measure(@result.low), remainder(Granted::measure(@result.middle), Granted::measure(@result.high))))",
     );
-    let (output, report) = program::invoke(&nested_in_separate, &inspect);
-    assert!(
-        !output.status.success() && report.contains("independent containment proof"),
-        "{report}"
+    assert_inspect_refused(
+        &nested_in_separate,
+        "cut",
+        &["independent containment proof"],
     );
 
     // `residual` is proof-only and cannot be called in executable code.
@@ -485,8 +439,7 @@ fn an_interval_residual_can_have_two_disjoint_pieces() {
         "let { base as start, length as previous_length } = whole;",
         "let _ = remainder(0u64, 0u64);\n    let { base as start, length as previous_length } = whole;",
     );
-    let (output, report) = program::invoke(&in_body, &inspect);
-    assert!(!output.status.success(), "{report}");
+    assert_inspect_refused(&in_body, "cut", &[]);
 }
 
 #[test]
@@ -512,20 +465,12 @@ ensures |proof|::Identity::<|algebra|::Quantity<Unit>>(
     Split { kept: Bundle { count: 3u64 } as +Owned, rest: Bundle { count: 5u64 } as +Owned }
 }
 machine main() {}"#;
-    let inspect = ["psi", "inspect", "--machine", "take"];
-    let (output, report) = program::invoke(source, &inspect);
-    assert!(output.status.success(), "{report}");
+    assert_inspect_succeeds(source, "take");
 
     let exceeds = source
         .replace("count: 3u64", "count: 9u64")
         .replace("count: 5u64", "count: 0u64");
-    let (output, report) = program::invoke(&exceeds, &inspect);
-    assert!(
-        !output.status.success()
-            && report.contains("total magnitude")
-            && report.contains("no proof found"),
-        "{report}"
-    );
+    assert_inspect_refused(&exceeds, "take", &["total magnitude", "no proof found"]);
 }
 
 #[test]
@@ -538,12 +483,9 @@ machine forward(
     |ranges|::VacantRegionParts { left: left, right: right }
 }
 machine main() {}"#;
-    let inspect = &["psi", "inspect", "--machine", "forward"];
-    let (output, report) = program::invoke(source, inspect);
-    assert!(output.status.success(), "{report}");
+    assert_inspect_succeeds(source, "forward");
     let reused = source.replace("right: right", "right: left");
-    let (output, report) = program::invoke(&reused, inspect);
-    assert!(!output.status.success(), "{report}");
+    assert_inspect_refused(&reused, "forward", &[]);
 }
 
 // Machines that author their own interval laws over a package-local carrier;
@@ -647,24 +589,14 @@ ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
 }
 machine main() {}"#;
 
-fn check_authored_law(source: &str, machine: &str) -> (bool, String) {
-    let (output, report) = program::invoke(source, &["psi", "inspect", "--machine", machine]);
-    (output.status.success(), report)
-}
-
 #[test]
 fn a_split_may_bind_its_pieces_and_drop_the_consumed_input() {
-    let (accepted, report) = check_authored_law(AUTHORED_INTERVAL_LAWS, "split");
-    assert!(accepted, "{report}");
+    assert_inspect_succeeds(AUTHORED_INTERVAL_LAWS, "split");
 
     // `keep` takes the input by value without opening it in its own entry, so
     // the input's claim could outlive the two pieces built from its fields.
     let kept = AUTHORED_INTERVAL_LAWS.replace("|drop|::drop(whole);", "keep(whole);");
-    let (accepted, report) = check_authored_law(&kept, "split");
-    assert!(
-        !accepted && report.contains("neither conserves nor opens it"),
-        "{report}"
-    );
+    assert_inspect_refused(&kept, "split", &["neither conserves nor opens it"]);
 }
 
 #[test]
@@ -678,67 +610,53 @@ fn a_split_reads_a_helper_endpoint_through_its_scalar_guarantee() {
             "Region { base: whole.base + cut, length: whole.length - cut }",
             "Region { base: boundary(whole.base, cut), length: whole.length - cut }",
         );
-    let (accepted, report) = check_authored_law(&helper_source, "split");
-    assert!(accepted, "{report}");
+    assert_inspect_succeeds(&helper_source, "split");
 
     // A helper that promises nothing about its result leaves the gap open.
     let silent = helper_source.replace("ensures embed(result) == embed(base) + embed(count)\n", "");
-    let (accepted, report) = check_authored_law(&silent, "split");
-    assert!(!accepted, "{report}");
+    assert_inspect_refused(&silent, "split", &[]);
 }
 
 #[test]
 fn inputs_returned_whole_conserve_content_only_when_they_are_separate() {
     // Directly, in both arms of a match, and through a call with the same law.
     for machine in ["forward", "choose", "relay"] {
-        let (accepted, report) = check_authored_law(AUTHORED_INTERVAL_LAWS, machine);
-        assert!(accepted, "{machine}: {report}");
+        assert_inspect_succeeds(AUTHORED_INTERVAL_LAWS, machine);
     }
 
     let overlapping = AUTHORED_INTERVAL_LAWS.replace(
         "embed(left.base) + embed(left.length) == embed(right.base)",
         "embed(left.base) + embed(left.length) >= embed(right.base)",
     );
-    let (accepted, report) = check_authored_law(&overlapping, "forward");
-    assert!(
-        !accepted && report.contains("interval pieces") && report.contains("no proof found"),
-        "{report}"
+    assert_inspect_refused(
+        &overlapping,
+        "forward",
+        &["interval pieces", "no proof found"],
     );
 }
 
 #[test]
 fn an_opened_input_may_be_rebuilt_with_exactly_its_content() {
-    let (accepted, report) = check_authored_law(AUTHORED_INTERVAL_LAWS, "rebuild");
-    assert!(accepted, "{report}");
-    let (accepted, report) = check_authored_law(AUTHORED_INTERVAL_LAWS, "merge");
-    assert!(accepted, "{report}");
+    assert_inspect_succeeds(AUTHORED_INTERVAL_LAWS, "rebuild");
+    assert_inspect_succeeds(AUTHORED_INTERVAL_LAWS, "merge");
 
     let emptied = AUTHORED_INTERVAL_LAWS.replace(
         "    let { base, length } = region;\n    Region { base: base, length: length } as +Owned",
         "    let { base, length } = region;\n    Region { base: base, length: 0 } as +Owned",
     );
     assert_ne!(emptied, AUTHORED_INTERVAL_LAWS);
-    let (accepted, report) = check_authored_law(&emptied, "rebuild");
-    assert!(
-        !accepted && report.contains("interval pieces") && report.contains("no proof found"),
-        "{report}"
-    );
+    assert_inspect_refused(&emptied, "rebuild", &["interval pieces", "no proof found"]);
 
     let shortened = AUTHORED_INTERVAL_LAWS.replace(
         "length: left_length + right_length } as +Owned",
         "length: left_length } as +Owned",
     );
-    let (accepted, report) = check_authored_law(&shortened, "merge");
-    assert!(
-        !accepted && report.contains("do not reach the whole endpoint"),
-        "{report}"
-    );
+    assert_inspect_refused(&shortened, "merge", &["do not reach the whole endpoint"]);
 }
 
 #[test]
 fn a_wrapper_composes_conserving_calls_and_reopens_their_result() {
-    let (accepted, report) = check_authored_law(AUTHORED_INTERVAL_LAWS, "reunite");
-    assert!(accepted, "{report}");
+    assert_inspect_succeeds(AUTHORED_INTERVAL_LAWS, "reunite");
 
     // Dropping one piece and rebuilding the other loses the dropped content.
     let lost = AUTHORED_INTERVAL_LAWS.replace(
@@ -746,8 +664,7 @@ fn a_wrapper_composes_conserving_calls_and_reopens_their_result() {
         "    |drop|::drop(parts.right);\n    let joined: Region in Owned = rebuild(parts.left);",
     );
     assert_ne!(lost, AUTHORED_INTERVAL_LAWS);
-    let (accepted, report) = check_authored_law(&lost, "reunite");
-    assert!(!accepted, "{report}");
+    assert_inspect_refused(&lost, "reunite", &[]);
 }
 
 // Nested states declare their own explicit conservation laws (`state_contracts.md`,
@@ -795,8 +712,7 @@ fn with_nested_states() -> String {
 fn a_nested_state_conserves_the_content_its_body_returns() {
     let source = with_nested_states();
     for machine in ["hand_over", "split_later"] {
-        let (accepted, report) = check_authored_law(&source, machine);
-        assert!(accepted, "{machine}: {report}");
+        assert_inspect_succeeds(&source, machine);
     }
 
     // Omitting the nested state's written conservation law leaves its casts
@@ -806,10 +722,10 @@ fn a_nested_state_conserves_the_content_its_body_returns() {
         "    machine cut_now(whole: Region in Owned, cut: u64) -> Parts\n    requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length\n",
     );
     assert_ne!(unwritten, source);
-    let (accepted, report) = check_authored_law(&unwritten, "split_later");
-    assert!(
-        !accepted && report.contains("fresh content needs an authorized introduction"),
-        "{report}"
+    assert_inspect_refused(
+        &unwritten,
+        "split_later",
+        &["fresh content needs an authorized introduction"],
     );
 
     // A gap between the rebuilt pieces breaks the nested state's written law.
@@ -818,8 +734,7 @@ fn a_nested_state_conserves_the_content_its_body_returns() {
         "Region { base: whole.base + cut + 1, length: whole.length - cut } as +Owned;\n        |drop|",
     );
     assert_ne!(gapped, source);
-    let (accepted, report) = check_authored_law(&gapped, "split_later");
-    assert!(!accepted, "{report}");
+    assert_inspect_refused(&gapped, "split_later", &[]);
 }
 
 #[test]
@@ -828,28 +743,23 @@ fn an_issuer_must_conserve_content_when_it_splits_a_claim() {
         "domain Region::Owned;",
         "domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(split)>;",
     );
-    let (accepted, report) = check_authored_law(&source, "split");
-    assert!(accepted, "{report}");
+    assert_inspect_succeeds(&source, "split");
 
     let gapped = source.replace(
         "length: whole.length - cut } as +Owned",
         "length: 0 } as +Owned",
     );
     assert_ne!(gapped, source);
-    let (accepted, report) = check_authored_law(&gapped, "split");
-    assert!(
-        !accepted && report.contains("interval pieces") && report.contains("no proof found"),
-        "{report}"
-    );
+    assert_inspect_refused(&gapped, "split", &["interval pieces", "no proof found"]);
 
     let forged = source.replace(
         "machine main() {}",
         "machine main() { let root: Region in Owned = Region { base: 0, length: 1 } as +Owned; |drop|::drop(root); }",
     );
-    let (accepted, report) = check_authored_law(&forged, "main");
-    assert!(
-        !accepted && report.contains("fresh content needs an authorized introduction"),
-        "{report}"
+    assert_inspect_refused(
+        &forged,
+        "main",
+        &["fresh content needs an authorized introduction"],
     );
 }
 
@@ -861,13 +771,9 @@ fn a_cast_cannot_mint_the_root_of_a_content_domain() {
         "machine main() {}",
         "machine main() {\n    let root: Region in Owned = Region { base: 10, length: 80 } as +Owned;\n    |drop|::drop(root);\n}",
     );
-    let (output, report) = program::invoke(&source, &["--check"]);
-    assert!(
-        !output.status.success()
-            && report.contains("fresh content needs an authorized introduction")
-            && !report.contains("internal compiler error"),
-        "{report}"
-    );
+    let report =
+        program::assert_check_refused(&source, &["fresh content needs an authorized introduction"]);
+    assert!(!report.contains("internal compiler error"), "{report}");
 }
 
 const INDEPENDENT_PARTITION: &str = r#"use {omega}/language/core/memory/access.omg;
@@ -922,19 +828,16 @@ machine main() {}
 // `First` alone leaves `Second` content unaccounted for.
 #[test]
 fn opening_an_input_needs_a_law_for_each_independent_qualification() {
-    let (output, report) = program::invoke(INDEPENDENT_PARTITION, &["--check"]);
-    assert!(output.status.success(), "{report}");
+    program::assert_check_succeeds(INDEPENDENT_PARTITION);
 
     let second_law = "    ),\n    |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(\n        Second::content(old(@whole)),\n        separate(Second::content(@result.left), Second::content(@result.right))\n    )";
     assert!(INDEPENDENT_PARTITION.contains(second_law));
     let first_only = INDEPENDENT_PARTITION.replace(second_law, "    )");
-    let (output, report) = program::invoke(&first_only, &["--check"]);
-    assert!(
-        !output.status.success()
-            && report.contains("no conservation law of this machine accounts for")
-            && !report.contains("not supported yet"),
-        "{report}"
+    let report = program::assert_check_refused(
+        &first_only,
+        &["no conservation law of this machine accounts for"],
     );
+    assert!(!report.contains("not supported yet"), "{report}");
 }
 
 const GENERIC_TRANSFER: &str = r#"use {omega}/language/core/memory/layout.omg;
@@ -967,8 +870,7 @@ machine main() {}"#;
 // which must prove it even without restating it.
 #[test]
 fn a_generic_trait_carries_its_content_guarantee_to_each_implementation() {
-    let (output, report) = program::invoke(GENERIC_TRANSFER, &["--check"]);
-    assert!(output.status.success(), "{report}");
+    program::assert_check_succeeds(GENERIC_TRANSFER);
 }
 
 fn with_transfer_contract() -> String {
@@ -992,26 +894,12 @@ public boundary trait Transfer {
 fn an_admitted_content_guarantee_reopens_with_its_actual_input_and_result() {
     use semantic_vocabulary::{ContentPlaceVersion, ContentTerm, Proposition};
     use terminal_psi::TerminalMachineResult;
-    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let (_bytes, saved) = emit_inspected_artifact(
         "source-content-guarantee",
-        false,
-    )
-    .unwrap();
-    let artifact = scratch.path().join("transfer.psi");
-    let (output, report) = program::invoke(
+        "transfer.psi",
+        "retain",
         &with_transfer_contract(),
-        &[
-            "psi",
-            "inspect",
-            "--machine",
-            "retain",
-            "--output",
-            artifact.to_str().unwrap(),
-        ],
     );
-    assert!(output.status.success(), "{report}");
-    let bytes = std::fs::read(&artifact).unwrap();
-    let saved = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
     let module = saved.semantic_module();
     let projection = module
         .types
@@ -1073,18 +961,14 @@ fn an_admitted_content_guarantee_reopens_with_its_actual_input_and_result() {
 #[test]
 fn a_content_guarantee_cannot_borrow_an_unqualified_input_or_an_entry_result() {
     let declaration = with_transfer_contract();
-    let unqualified = declaration.replace("pass(input: Region in Owned)", "pass(input: Region)");
-    let (output, report) = program::invoke(&unqualified, &["--check"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("exact qualification on its observed place"),
-        "{report}"
+    program::assert_check_refused(
+        &declaration.replace("pass(input: Region in Owned)", "pass(input: Region)"),
+        &["exact qualification on its observed place"],
     );
-    let invalid_old =
-        declaration.replace("Owned::measure(@result)", "Owned::measure(old(@result))");
-    let (output, report) = program::invoke(&invalid_old, &["--check"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(report.contains("has no entry content"), "{report}");
+    program::assert_check_refused(
+        &declaration.replace("Owned::measure(@result)", "Owned::measure(old(@result))"),
+        &["has no entry content"],
+    );
 }
 
 const FORWARDER: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
@@ -1140,27 +1024,8 @@ crashes? Trap crashes? Abort
 { InnerTransfer::transfer(storage) }
 Keeper satisfies Move { Move::pass = keep; }
 "#);
-    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "boundary-content-call",
-        false,
-    )
-    .unwrap();
-    let artifact = scratch.path().join("forward.psi");
-    let (command_output, report) = program::invoke(
-        &source,
-        &[
-            "psi",
-            "inspect",
-            "--machine",
-            "forward",
-            "--output",
-            artifact.to_str().unwrap(),
-        ],
-    );
-    assert!(command_output.status.success(), "{report}");
-    let saved =
-        terminal_codec::CanonicalTerminalArtifact::from_bytes(&std::fs::read(artifact).unwrap())
-            .unwrap();
+    let (_bytes, saved) =
+        emit_inspected_artifact("boundary-content-call", "forward.psi", "forward", &source);
     let module = saved.semantic_module();
     let [provider] = module.interfaces.provider_candidates.as_slice() else {
         panic!("one provider for the authored Move boundary")
@@ -1300,9 +1165,7 @@ Keeper satisfies Move { Move::pass = keep; }
 fn counted_exchange_preserves_the_total_and_the_distinct_claims() {
     let source =
         include_str!("../../../fixtures/contracts/pass/counted_quantity_partition/main.omg");
-    let inspect = ["psi", "inspect", "--machine", "redistribute"];
-    let (output, report) = program::invoke(source, &inspect);
-    assert!(output.status.success(), "{report}");
+    assert_inspect_succeeds(source, "redistribute");
 
     // The content law is written first, while the published contract holds
     // ordinary guarantees before content laws. Refusals name the authored law.
@@ -1312,57 +1175,49 @@ fn counted_exchange_preserves_the_total_and_the_distinct_claims() {
             "Owned::measure(@result.high)))",
             "Owned::measure(@result.high))),\n    result.low.count == 2u64",
         );
-    let (output, report) = program::invoke(&mixed, &inspect);
-    assert!(output.status.success(), "{report}");
+    assert_inspect_succeeds(&mixed, "redistribute");
     let law_line = mixed
         .lines()
         .position(|line| line.contains("|proof|::Identity"))
         .unwrap()
         + 1;
+    let law_location = format!("main.omg:{law_line}:");
     for magnitude in [5, 7] {
         let wrong = mixed.replace("count: 6u64", &format!("count: {magnitude}u64"));
-        let (output, report) = program::invoke(&wrong, &inspect);
-        assert!(
-            !output.status.success()
-                && report.contains("total magnitude")
-                && report.contains("no proof found")
-                && report.contains(&format!("main.omg:{law_line}:")),
-            "{report}"
+        assert_inspect_refused(
+            &wrong,
+            "redistribute",
+            &["total magnitude", "no proof found", &law_location],
         );
     }
 
-    let unclaimed = source.replace("Bundle [linear]", "Bundle");
-    let (output, report) = program::invoke(&unclaimed, &inspect);
-    assert!(
-        !output.status.success() && report.contains("original content claim"),
-        "{report}"
+    assert_inspect_refused(
+        &source.replace("Bundle [linear]", "Bundle"),
+        "redistribute",
+        &["original content claim"],
     );
-
-    let duplicate = source.replace("old(@right)", "old(@left)");
-    let (output, report) = program::invoke(&duplicate, &inspect);
-    assert!(!output.status.success(), "{report}");
+    assert_inspect_refused(
+        &source.replace("old(@right)", "old(@left)"),
+        "redistribute",
+        &[],
+    );
 }
 
 // A forwarder restates the interval law declared on `InnerTransfer::transfer`
 // or a user boundary; calling a lawless boundary leaves its own promise unproved.
 #[test]
 fn a_forwarder_restates_the_interval_law_its_boundary_call_declares() {
-    let core = FORWARDER.replace("CALL", "InnerTransfer::transfer");
-    let (output, report) = program::invoke(&core, &["--check"]);
-    assert!(output.status.success(), "{report}");
+    program::assert_check_succeeds(&FORWARDER.replace("CALL", "InnerTransfer::transfer"));
     let declared = FORWARDER.replace("CALL", "Move::pass");
-    let (output, report) = program::invoke(&declared, &["--check"]);
-    assert!(output.status.success(), "{report}");
+    program::assert_check_succeeds(&declared);
 
     let lawless = declared.replace(
         ",\n        |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(Tracked::measure(old(@storage)), Tracked::measure(@result))",
         "",
     );
     assert_ne!(lawless, declared);
-    let (output, report) = program::invoke(&lawless, &["--check"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("declares no unchanged projection for its result"),
-        "{report}"
+    program::assert_check_refused(
+        &lawless,
+        &["declares no unchanged projection for its result"],
     );
 }

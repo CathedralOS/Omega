@@ -1,13 +1,15 @@
-// End-to-end checks that optimization rollback is validated before discovery, stays outside Psi artifact identity, and propagates from the root policy to independent suppliers.
+// End-to-end checks that optimization rollback is validated before discovery, stays outside Psi
+// artifact identity, and propagates from the root policy to independent suppliers.
 
-use crate::project::{omega, stage};
+use super::{build_manifest, project, support};
 use omega::build::{ProjectBuildRequest, build_project};
 use package_compilation::optimization_requests::OptimizationRollback;
 
 #[test]
 fn invalid_rollback_precedes_discovery_and_auxiliary_output() {
-    let directory = stage("rollback-scope", &[]);
-    for (mode, name, reason) in [
+    let scratch_directory = project::stage("rollback-scope", &[]);
+    let root = scratch_directory.path();
+    for (mode_arguments, optimization_name, expected_fragment) in [
         (&["--check"][..], "ControlFlowCleanup", "--check"),
         (
             &["--emit-psi", "out.psi"][..],
@@ -15,42 +17,41 @@ fn invalid_rollback_precedes_discovery_and_auxiliary_output() {
             "SelectedAddressOffsetFold",
         ),
     ] {
-        let result = omega(
-            directory.path(),
+        let arguments = [
+            mode_arguments,
             &[
-                mode,
-                &[
-                    "--disable-optimization",
-                    name,
-                    "--every-validator",
-                    "--report-file",
-                    "report.txt",
-                    "missing.omg",
-                ],
-            ]
-            .concat(),
+                "--disable-optimization",
+                optimization_name,
+                "--every-validator",
+                "--report-file",
+                "report.txt",
+                "missing.omg",
+            ],
+        ]
+        .concat();
+        let output = project::omega(root, &arguments);
+        project::assert_output_refused(
+            &output,
+            &[expected_fragment, "rollback"],
+            optimization_name,
         );
-        let diagnostics = String::from_utf8_lossy(&result.stderr);
-        assert!(!result.status.success());
-        assert!(
-            diagnostics.contains(reason) && diagnostics.contains("rollback"),
-            "{diagnostics}"
-        );
-        assert!(result.stdout.is_empty());
-        assert!(!directory.path().join("report.txt").exists());
-        assert!(!directory.path().join("out.psi").exists());
+        assert!(output.stdout.is_empty());
+        assert!(!root.join("report.txt").exists());
+        assert!(!root.join("out.psi").exists());
 
-        let request = ProjectBuildRequest::new(directory.path().join("missing.omg"));
-        let mut request = if mode[0] == "--check" {
+        let request = ProjectBuildRequest::new(root.join("missing.omg"));
+        let mut request = if mode_arguments[0] == "--check" {
             request.check_only(false)
         } else {
-            request.emit_psi(directory.path().join("out.psi"), None)
+            request.emit_psi(root.join("out.psi"), None)
         };
-        request.optimization_rollback = OptimizationRollback::from_exact_names([name]).unwrap();
-        let failure = build_project(&request).expect_err("invalid scope");
-        let message = failure.to_string();
+        request.optimization_rollback =
+            OptimizationRollback::from_exact_names([optimization_name]).unwrap();
+        let message = build_project(&request)
+            .expect_err("invalid scope")
+            .to_string();
         assert!(
-            message.contains(reason) && message.contains("rollback"),
+            message.contains(expected_fragment) && message.contains("rollback"),
             "{message}"
         );
     }
@@ -59,11 +60,11 @@ fn invalid_rollback_precedes_discovery_and_auxiliary_output() {
 #[test]
 fn psi_rollback_is_visible_and_does_not_enter_artifact_identity() {
     let base_build = include_str!("../../fixtures/build/optimization/rollback/build.omg");
-    let report_build = base_build.replace(
-        "Build::bind(",
-        "Optimizations::emit_report(@mutable builder.optimizations);\n    Build::bind(",
+    let report_build = build_manifest::insert_before_first_bind(
+        base_build,
+        "    Optimizations::emit_report(@mutable builder.optimizations);",
     );
-    let directory = stage(
+    let scratch_directory = project::stage(
         "psi-rollback",
         &[
             ("build.omg", base_build),
@@ -74,46 +75,39 @@ fn psi_rollback_is_visible_and_does_not_enter_artifact_identity() {
             ),
         ],
     );
-    let compile = |manifest: &str, extra: &[&str]| {
-        let result = omega(
-            directory.path(),
+    let root = scratch_directory.path();
+    let compile = |manifest_file: &str, extra_arguments: &[&str]| {
+        let arguments = [
             &[
-                &[
-                    "build",
-                    "--emit-psi",
-                    "out.psi",
-                    "--target",
-                    "linux_x86_64",
-                    "--report-file",
-                    "report.txt",
-                ][..],
-                extra,
-                &[manifest],
-            ]
-            .concat(),
-        );
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        let diagnostics = String::from_utf8_lossy(&result.stderr);
-        assert!(
-            !diagnostics.contains("allocation_requests="),
-            "{diagnostics}"
-        );
-        let stdout = String::from_utf8(result.stdout).unwrap();
-        let report = std::fs::read_to_string(directory.path().join("report.txt")).unwrap();
-        let bytes = std::fs::read(directory.path().join("out.psi")).unwrap();
-        std::fs::remove_file(directory.path().join("out.psi")).unwrap();
-        std::fs::remove_file(directory.path().join("report.txt")).unwrap();
-        (stdout, report, bytes)
+                "build",
+                "--emit-psi",
+                "out.psi",
+                "--target",
+                "linux_x86_64",
+                "--report-file",
+                "report.txt",
+            ][..],
+            extra_arguments,
+            &[manifest_file],
+        ]
+        .concat();
+        let output = project::omega(root, &arguments);
+        project::assert_output_succeeds(&output, manifest_file);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("allocation_requests="), "{stderr}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let report = std::fs::read_to_string(root.join("report.txt")).unwrap();
+        let psi_bytes = std::fs::read(root.join("out.psi")).unwrap();
+        std::fs::remove_file(root.join("out.psi")).unwrap();
+        std::fs::remove_file(root.join("report.txt")).unwrap();
+        (stdout, report, psi_bytes)
     };
-    let (stdout, report, enabled) = compile("build.omg", &[]);
+
+    let (stdout, report, enabled_bytes) = compile("build.omg", &[]);
     assert!(!stdout.contains("optimizer rollback"));
-    assert!(!report.contains("optimizer rollback"));
-    assert!(!report.contains("optimizer:"));
-    let (stdout, report, unchanged) = compile(
+    assert!(!report.contains("optimizer rollback") && !report.contains("optimizer:"));
+
+    let (stdout, report, unchanged_bytes) = compile(
         "build_report.omg",
         &["--disable-optimization", "CopyPropagation"],
     );
@@ -121,19 +115,25 @@ fn psi_rollback_is_visible_and_does_not_enter_artifact_identity() {
         report.contains("optimizer: psi_passes=1 psi_rules=[ControlFlowCleanup]"),
         "{report}"
     );
-    let receipt = "optimizer rollback: requested=[CopyPropagation]; applied=[]; effective=[ControlFlowCleanup]";
-    assert!(stdout.contains(receipt), "{stdout}");
-    assert!(report.contains(receipt), "{report}");
-    assert!(enabled == unchanged);
-    let (stdout, report, disabled) = compile(
+    let noop_receipt = "optimizer rollback: requested=[CopyPropagation]; applied=[]; effective=[ControlFlowCleanup]";
+    assert!(
+        stdout.contains(noop_receipt) && report.contains(noop_receipt),
+        "{stdout}\n{report}"
+    );
+    assert!(enabled_bytes == unchanged_bytes);
+
+    let (stdout, report, disabled_bytes) = compile(
         "build.omg",
         &["--disable-optimization", "ControlFlowCleanup"],
     );
-    let receipt = "optimizer rollback: requested=[ControlFlowCleanup]; applied=[ControlFlowCleanup]; effective=[]";
-    assert!(stdout.contains(receipt), "{stdout}");
-    assert!(report.contains(receipt), "{report}");
-    assert!(enabled != disabled);
-    let (_, report, all_disabled) = compile(
+    let applied_receipt = "optimizer rollback: requested=[ControlFlowCleanup]; applied=[ControlFlowCleanup]; effective=[]";
+    assert!(
+        stdout.contains(applied_receipt) && report.contains(applied_receipt),
+        "{stdout}\n{report}"
+    );
+    assert!(enabled_bytes != disabled_bytes);
+
+    let (_, report, all_disabled_bytes) = compile(
         "build_report.omg",
         &["--disable-optimization", "ControlFlowCleanup"],
     );
@@ -141,24 +141,25 @@ fn psi_rollback_is_visible_and_does_not_enter_artifact_identity() {
         report.contains("optimizer: psi_passes=0 psi_rules=[] psi_changed=false"),
         "{report}"
     );
-    assert!(disabled == all_disabled);
-    for removed in ["--no-opt", "--stats"] {
-        let rejected = omega(directory.path(), &["build", removed, "build.omg"]);
+    assert!(disabled_bytes == all_disabled_bytes);
+
+    for removed_flag in ["--no-opt", "--stats"] {
         assert!(
-            !rejected.status.success(),
-            "{removed} must be rejected as an unknown CLI option"
+            !project::omega(root, &["build", removed_flag, "build.omg"])
+                .status
+                .success(),
+            "{removed_flag} must be rejected as an unknown CLI option"
         );
     }
 }
 
 #[test]
 fn profile_arguments_select_rules_before_compiler_rollback() {
-    let profile_build = include_str!("../../fixtures/build/optimization/rollback/profile.omg")
-        .replace(
-            "Build::bind(",
-            "Optimizations::emit_report(@mutable builder.optimizations);\n    Build::bind(",
-        );
-    let directory = stage(
+    let profile_build = build_manifest::insert_before_first_bind(
+        include_str!("../../fixtures/build/optimization/rollback/profile.omg"),
+        "    Optimizations::emit_report(@mutable builder.optimizations);",
+    );
+    let scratch_directory = project::stage(
         "profile-rollback",
         &[
             ("build.omg", &profile_build),
@@ -168,34 +169,31 @@ fn profile_arguments_select_rules_before_compiler_rollback() {
             ),
         ],
     );
-    let compile = |options: &[&str], arguments: &[&str]| {
-        let result = omega(
-            directory.path(),
-            &[
-                &["build", "--emit-psi", "out.psi", "--target", "linux_x86_64"][..],
-                options,
-                &["build.omg", "--"],
-                arguments,
-            ]
-            .concat(),
-        );
-        let diagnostics = String::from_utf8(result.stderr).unwrap();
-        assert!(result.status.success(), "{diagnostics}");
-        let path = directory.path().join("out.psi");
-        let bytes = std::fs::read(&path).unwrap();
-        std::fs::remove_file(path).unwrap();
-        (
-            diagnostics,
-            String::from_utf8(result.stdout).unwrap(),
-            bytes,
-        )
+    let root = scratch_directory.path();
+    let compile = |options: &[&str], forwarded_arguments: &[&str]| {
+        let arguments = [
+            &["build", "--emit-psi", "out.psi", "--target", "linux_x86_64"][..],
+            options,
+            &["build.omg", "--"],
+            forwarded_arguments,
+        ]
+        .concat();
+        let output = project::omega(root, &arguments);
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{stderr}");
+        let psi_path = root.join("out.psi");
+        let psi_bytes = std::fs::read(&psi_path).unwrap();
+        std::fs::remove_file(psi_path).unwrap();
+        (stderr, String::from_utf8(output.stdout).unwrap(), psi_bytes)
     };
-    let profile = ["--profile", "shipping"];
-    let (_, _, default) = compile(&[], &["--cleanup"]);
-    let (_, _, disabled) = compile(&profile, &["--cleanup=false"]);
-    assert!(default == disabled);
-    let (report, stdout, selected) = compile(
-        &profile,
+
+    let shipping_profile = ["--profile", "shipping"];
+    let (_, _, default_bytes) = compile(&[], &["--cleanup"]);
+    let (_, _, disabled_bytes) = compile(&shipping_profile, &["--cleanup=false"]);
+    assert!(default_bytes == disabled_bytes);
+
+    let (report, stdout, selected_bytes) = compile(
+        &shipping_profile,
         &["--cleanup", "--disable-optimization", "ControlFlowCleanup"],
     );
     assert!(
@@ -203,8 +201,9 @@ fn profile_arguments_select_rules_before_compiler_rollback() {
         "{report}"
     );
     assert!(!stdout.contains("optimizer rollback"));
-    assert!(selected != disabled);
-    let (report, stdout, rolled_back) = compile(
+    assert!(selected_bytes != disabled_bytes);
+
+    let (report, stdout, rolled_back_bytes) = compile(
         &[
             "--profile",
             "shipping",
@@ -218,12 +217,12 @@ fn profile_arguments_select_rules_before_compiler_rollback() {
         stdout.contains("applied=[ControlFlowCleanup]; effective=[]"),
         "{stdout}"
     );
-    assert!(rolled_back == disabled);
+    assert!(rolled_back_bytes == disabled_bytes);
 }
 
 #[test]
 fn captured_option_selects_the_exact_rule_and_reports_without_stats() {
-    let directory = stage(
+    let scratch_directory = project::stage(
         "captured-option",
         &[
             (
@@ -236,52 +235,54 @@ fn captured_option_selects_the_exact_rule_and_reports_without_stats() {
             ),
         ],
     );
-    let compile = |extra: &[&str]| {
-        let result = omega(
-            directory.path(),
+    let root = scratch_directory.path();
+    let compile = |extra_arguments: &[&str]| {
+        let arguments = [
             &[
-                &[
-                    "build",
-                    "--emit-psi",
-                    "options.psi",
-                    "--target",
-                    "linux_x86_64",
-                    "--build-input",
-                    "build.omg",
-                    "--build-input",
-                    "main.omg",
-                    "--optional-build-input",
-                    "enable-cleanup",
-                ][..],
-                extra,
-                &["build.omg"],
-            ]
-            .concat(),
-        );
-        let diagnostics = String::from_utf8(result.stderr).unwrap();
-        assert!(result.status.success(), "{diagnostics}");
-        let bytes = std::fs::read(directory.path().join("options.psi")).unwrap();
-        std::fs::remove_file(directory.path().join("options.psi")).unwrap();
-        (diagnostics, bytes)
+                "build",
+                "--emit-psi",
+                "options.psi",
+                "--target",
+                "linux_x86_64",
+                "--build-input",
+                "build.omg",
+                "--build-input",
+                "main.omg",
+                "--optional-build-input",
+                "enable-cleanup",
+            ][..],
+            extra_arguments,
+            &["build.omg"],
+        ]
+        .concat();
+        let output = project::omega(root, &arguments);
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{stderr}");
+        let psi_bytes = std::fs::read(root.join("options.psi")).unwrap();
+        std::fs::remove_file(root.join("options.psi")).unwrap();
+        (stderr, psi_bytes)
     };
-    let (report, empty) = compile(&[]);
+
+    let (report, empty_bytes) = compile(&[]);
     assert!(
         report.contains("psi_passes=0 psi_rules=[] psi_changed=false"),
         "{report}"
     );
-    std::fs::write(directory.path().join("enable-cleanup"), "").unwrap();
-    let (report, enabled) = compile(&[]);
+
+    project::write(root, &[("enable-cleanup", "")]);
+    let (report, enabled_bytes) = compile(&[]);
     assert!(
         report.contains("psi_passes=1 psi_rules=[ControlFlowCleanup]"),
         "{report}"
     );
-    assert!(enabled != empty);
-    let (report, rolled_back) = compile(&["--disable-optimization", "ControlFlowCleanup"]);
+    assert!(enabled_bytes != empty_bytes);
+
+    let (report, rolled_back_bytes) = compile(&["--disable-optimization", "ControlFlowCleanup"]);
     assert!(
         report.contains("psi_passes=0 psi_rules=[] psi_changed=false"),
         "{report}"
     );
-    assert!(rolled_back == empty);
+    assert!(rolled_back_bytes == empty_bytes);
 }
 
 #[test]
@@ -292,35 +293,44 @@ fn independent_supplier_uses_the_root_policy_after_rollback() {
 }
 
 fn check_supplier_policy() {
-    let repository = crate::support::repository_root();
-    package_compilation::toolchain_library::configure(&repository.join("source/library")).unwrap();
-    let fixture = repository.join("tests/fixtures/synchronization/run/independent_scalar_results");
-    let source = |name| std::fs::read_to_string(fixture.join(name)).unwrap();
-    let enable = |path, name: &str| {
-        source(path).replace(
+    let repository_root = support::repository_root();
+    package_compilation::toolchain_library::configure(&project::library_root_directory()).unwrap();
+    let fixture_root =
+        repository_root.join("tests/fixtures/synchronization/run/independent_scalar_results");
+    let read_fixture =
+        |relative_path| std::fs::read_to_string(fixture_root.join(relative_path)).unwrap();
+    let enable_only = |relative_path, optimization_name: &str| {
+        read_fixture(relative_path).replace(
             "build.product =",
             &format!(
-                "Optimizations::disable_all(@mutable build.optimizations);\n    Optimizations::enable(@mutable build.optimizations, Optimization::{name});\n    build.product ="
+                "Optimizations::disable_all(@mutable build.optimizations);\n    Optimizations::enable(@mutable build.optimizations, Optimization::{optimization_name});\n    build.product ="
             ),
         )
     };
-    let supplier = enable("supplier/build.omg", "CopyPropagation");
-    let receiver = enable("application/build.omg", "ControlFlowCleanup");
-    let directory = stage(
+    let scratch_directory = project::stage(
         "root-policy",
         &[
-            ("supplier/build.omg", &supplier),
-            ("supplier/main.omg", &source("supplier/main.omg")),
-            ("application/build.omg", &receiver),
-            ("application/main.omg", &source("application/main.omg")),
+            (
+                "supplier/build.omg",
+                &enable_only("supplier/build.omg", "CopyPropagation"),
+            ),
+            ("supplier/main.omg", &read_fixture("supplier/main.omg")),
+            (
+                "application/build.omg",
+                &enable_only("application/build.omg", "ControlFlowCleanup"),
+            ),
+            (
+                "application/main.omg",
+                &read_fixture("application/main.omg"),
+            ),
         ],
     );
     let profile = target::TargetProfile::LinuxX64;
     let planned = package_manager::project::open_product(
-        &directory.path().join("application/build.omg"),
+        &scratch_directory.path().join("application/build.omg"),
         profile,
         true,
-        &directory.path().join("build"),
+        &scratch_directory.path().join("build"),
         None,
     )
     .unwrap();
@@ -328,8 +338,8 @@ fn check_supplier_policy() {
         panic!("one independent supplier")
     };
     let mut product = planned.product_stage(&[profile]).unwrap();
-    let publish = |product: &project_build::ProductStage<'_>| {
-        compiler::ComponentSuppliers::publish(product, dependency.package, profile).unwrap()
+    let publish = |stage: &project_build::ProductStage<'_>| {
+        compiler::ComponentSuppliers::publish(stage, dependency.package, profile).unwrap()
     };
     let enabled = publish(&product);
     assert_eq!(enabled.optimizations.as_slice().len(), 1);
@@ -345,6 +355,7 @@ fn check_supplier_policy() {
         .as_slice();
     assert_eq!(passes.len(), 1);
     assert_eq!(passes[0].name(), "ControlFlowCleanup");
+
     product
         .apply_rollback(&OptimizationRollback::from_exact_names(["ControlFlowCleanup"]).unwrap())
         .unwrap();
@@ -363,127 +374,64 @@ fn check_supplier_policy() {
 #[test]
 fn omega_build_warns_on_stderr_when_default_optimizations_disabled() {
     let main_source = "public machine main() {}\n";
-
-    // 1. Default build (no disable): succeeds with no disabled-optimization warning on stderr.
-    let default_directory = stage(
-        "warn-default-on",
-        &[
-            ("main.omg", main_source),
-            (
+    let cases = [
+        ("warn-default-on", "default_on", &[][..], "", None),
+        (
+            "warn-disable-one",
+            "disable_one",
+            &["CopyPropagation"][..],
+            "",
+            Some("warning: default optimizations disabled: CopyPropagation"),
+        ),
+        (
+            "warn-disable-all",
+            "disable_all",
+            &[][..],
+            "    Optimizations::disable_all(@mutable builder.optimizations);",
+            Some("warning: all default optimizations disabled"),
+        ),
+    ];
+    for (case_name, product_name, disabled_passes, extra_statements, expected_warning) in cases {
+        let manifest = build_manifest::hosted_application_manifest(
+            product_name,
+            "|app|::main",
+            &["linux_x86_64"],
+            &[],
+            &[],
+            disabled_passes,
+            extra_statements,
+        );
+        let scratch_directory = project::stage(
+            case_name,
+            &[("main.omg", main_source), ("build.omg", &manifest)],
+        );
+        let output = project::omega(
+            scratch_directory.path(),
+            &[
+                "build",
+                "--emit-psi",
+                "out.psi",
+                "--target",
+                "linux_x86_64",
                 "build.omg",
-                "use main.omg as app;\n\
-                 machine build(builder: @mutable BuildPlan) {\n\
-                     builder.product = BuildProduct::Application { name: \"default_on\" };\n\
-                     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n\
-                 }\n",
+            ],
+        );
+        project::assert_output_succeeds(&output, case_name);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !stdout.contains("default optimizations disabled"),
+            "warning leaked to stdout: {stdout}"
+        );
+        match expected_warning {
+            None => assert!(
+                !stderr.contains("default optimizations disabled"),
+                "unexpected warning: {stderr}"
             ),
-        ],
-    );
-    let default_run = omega(
-        default_directory.path(),
-        &[
-            "build",
-            "--emit-psi",
-            "out.psi",
-            "--target",
-            "linux_x86_64",
-            "build.omg",
-        ],
-    );
-    assert!(
-        default_run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&default_run.stderr)
-    );
-    let default_stderr = String::from_utf8_lossy(&default_run.stderr);
-    assert!(
-        !default_stderr.contains("default optimizations disabled"),
-        "unexpected warning on default build: {default_stderr}"
-    );
-
-    // 2. Single disabled default-ON pass: warns on stderr naming the pass, exits 0, does not pollute stdout.
-    let single_directory = stage(
-        "warn-disable-one",
-        &[
-            ("main.omg", main_source),
-            (
-                "build.omg",
-                "use main.omg as app;\n\
-                 machine build(builder: @mutable BuildPlan) {\n\
-                     builder.product = BuildProduct::Application { name: \"disable_one\" };\n\
-                     Optimizations::disable(@mutable builder.optimizations, Optimization::CopyPropagation);\n\
-                     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n\
-                 }\n",
+            Some(warning) => assert!(
+                stderr.contains(warning),
+                "missing `{warning}` on stderr: {stderr}"
             ),
-        ],
-    );
-    let single_run = omega(
-        single_directory.path(),
-        &[
-            "build",
-            "--emit-psi",
-            "out.psi",
-            "--target",
-            "linux_x86_64",
-            "build.omg",
-        ],
-    );
-    assert!(
-        single_run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&single_run.stderr)
-    );
-    let single_stdout = String::from_utf8_lossy(&single_run.stdout);
-    let single_stderr = String::from_utf8_lossy(&single_run.stderr);
-    assert!(
-        !single_stdout.contains("default optimizations disabled"),
-        "warning leaked to stdout: {single_stdout}"
-    );
-    assert!(
-        single_stderr.contains("warning: default optimizations disabled: CopyPropagation"),
-        "missing single-pass warning on stderr: {single_stderr}"
-    );
-
-    // 3. disable_all: warns on stderr summarizing all default optimizations disabled, exits 0, clean stdout.
-    let all_directory = stage(
-        "warn-disable-all",
-        &[
-            ("main.omg", main_source),
-            (
-                "build.omg",
-                "use main.omg as app;\n\
-                 machine build(builder: @mutable BuildPlan) {\n\
-                     builder.product = BuildProduct::Application { name: \"disable_all\" };\n\
-                     Optimizations::disable_all(@mutable builder.optimizations);\n\
-                     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n\
-                 }\n",
-            ),
-        ],
-    );
-    let all_run = omega(
-        all_directory.path(),
-        &[
-            "build",
-            "--emit-psi",
-            "out.psi",
-            "--target",
-            "linux_x86_64",
-            "build.omg",
-        ],
-    );
-    assert!(
-        all_run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&all_run.stderr)
-    );
-    let all_stdout = String::from_utf8_lossy(&all_run.stdout);
-    let all_stderr = String::from_utf8_lossy(&all_run.stderr);
-    assert!(
-        !all_stdout.contains("default optimizations disabled"),
-        "warning leaked to stdout: {all_stdout}"
-    );
-    assert!(
-        all_stderr.contains("warning: all default optimizations disabled"),
-        "missing disable_all warning on stderr: {all_stderr}"
-    );
+        }
+    }
 }

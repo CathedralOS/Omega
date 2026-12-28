@@ -4,6 +4,8 @@
 
 use super::program;
 
+const VISITOR_DECL: &str = "data Visitor = machine<T>(item: T) -> T reaches none;\n";
+
 #[test]
 fn generic_callable_families_run_across_multiple_types_and_distinguish_binders() {
     let source = r#"
@@ -88,138 +90,76 @@ machine main() crashes? Trap {
 
 #[test]
 fn generic_callable_families_reject_mismatched_binders_and_concrete_machines() {
-    // 1. Passing a concrete non-polymorphic machine where `machine<T>` is required.
-    let concrete_for_poly = r#"
-data Visitor = machine<T>(item: T) -> T reaches none;
-machine only_u32(item: u32) -> u32 reaches none { item }
+    let use_both_visitor = r#"
 machine use_both<const V: Visitor>(a: u32, b: bool8) -> u32 reaches none {
     let x: u32 = V::<u32>(a);
     let y: bool8 = V::<bool8>(b);
     transition y { true -> done(x), false -> done(0u32) }
     machine done(v: u32) -> u32 reaches none { v }
 }
-machine main() {
-    let r: u32 = use_both::<only_u32>(7u32, true);
-}
 "#;
-    let (output, report) = program::invoke(concrete_for_poly, &["--check"]);
-    assert!(
-        !output.status.success() && report.contains("its static parameters do not match"),
-        "a concrete machine must not satisfy a generic callable binder:\n{report}"
-    );
-
-    // 2. Calling a generic callable parameter with a mismatched argument type
-    //    must reject in its own generic check form (without any concrete caller).
-    let wrong_argument_uncalled = r#"
-data Visitor = machine<T>(item: T) -> T reaches none;
-machine bad_call<const V: Visitor>(b: bool8) -> u32 reaches none {
-    V::<u32>(b)
-}
-machine main() {}
-"#;
-    let (output, report) = program::invoke(wrong_argument_uncalled, &["--check"]);
-    assert!(
-        !output.status.success() && report.contains("scalar carrier `bool8`"),
-        "V::<u32>(bool8) must reject with a type mismatch:\n{report}"
-    );
-
-    // 3. Returning `V::<u32>(count)` as enclosing `T` must reject on an uncalled
-    //    generic machine because inner `T` and enclosing `T` are distinct.
-    let return_inner_as_outer = r#"
-data Visitor = machine<T>(item: T) -> T reaches none;
-machine bad_combine<T, const V: Visitor>(outer_val: T, count: u32) -> T reaches none {
-    V::<u32>(count)
-}
-machine main() {}
-"#;
-    let (output, report) = program::invoke(return_inner_as_outer, &["--check"]);
-    assert!(
-        !output.status.success(),
-        "returning V::<u32>(count) as enclosing T must reject:\n{report}"
-    );
-
-    // 4. Passing enclosing `outer_val: T` to `V::<u32>(outer_val)` must reject.
-    let pass_outer_to_concrete_inner = r#"
-data Visitor = machine<T>(item: T) -> T reaches none;
-machine bad_arg<T, const V: Visitor>(outer_val: T) -> u32 reaches none {
-    V::<u32>(outer_val)
-}
-machine main() {}
-"#;
-    let (output, report) = program::invoke(pass_outer_to_concrete_inner, &["--check"]);
-    assert!(
-        !output.status.success(),
-        "passing enclosing T to V::<u32> must reject:\n{report}"
-    );
-
-    // 5. Enclosing `MonoVisitor<T>` does not introduce an invocation type binder.
-    let monomorphic_given_type_argument = r#"
+    let refusal_cases: &[(&str, &[&str])] = &[
+        // 1. Concrete machine where `machine<T>` is required.
+        (
+            &format!(
+                "{VISITOR_DECL}machine only_u32(item: u32) -> u32 reaches none {{ item }}\n{use_both_visitor}\nmachine main() {{ let r: u32 = use_both::<only_u32>(7u32, true); }}"
+            ),
+            &["its static parameters do not match"],
+        ),
+        // 2. Mismatched argument type in generic check form.
+        (
+            &format!(
+                "{VISITOR_DECL}machine bad_call<const V: Visitor>(b: bool8) -> u32 reaches none {{ V::<u32>(b) }}\nmachine main() {{}}"
+            ),
+            &["scalar carrier `bool8`"],
+        ),
+        // 3. Returning `V::<u32>(count)` as enclosing `T`.
+        (
+            &format!(
+                "{VISITOR_DECL}machine bad_combine<T, const V: Visitor>(outer_val: T, count: u32) -> T reaches none {{ V::<u32>(count) }}\nmachine main() {{}}"
+            ),
+            &[],
+        ),
+        // 4. Passing enclosing `outer_val: T` to `V::<u32>(outer_val)`.
+        (
+            &format!(
+                "{VISITOR_DECL}machine bad_arg<T, const V: Visitor>(outer_val: T) -> u32 reaches none {{ V::<u32>(outer_val) }}\nmachine main() {{}}"
+            ),
+            &[],
+        ),
+        // 5. Enclosing `MonoVisitor<T>` does not introduce an invocation type binder.
+        (
+            r#"
 data MonoVisitor<T> = machine(item: T) -> T reaches none;
 machine only_u32(item: u32) -> u32 reaches none { item }
-machine bad_mono<T, const M: MonoVisitor<T>>(x: T, b: bool8) -> bool8 reaches none {
-    M::<bool8>(b)
-}
-machine main() {
-    let r: bool8 = bad_mono::<u32, only_u32>(1u32, true);
-}
-"#;
-    let (output, report) = program::invoke(monomorphic_given_type_argument, &["--check"]);
-    assert!(
-        !output.status.success() && report.contains("requires 0 static argument(s) and received 1"),
-        "supplying a type argument to enclosing MonoVisitor<T> must reject:\n{report}"
-    );
-
-    // 6. Omitting explicit invocation type arguments on `Visitor = machine<T>` rejects.
-    let missing_type_argument = r#"
-data Visitor = machine<T>(item: T) -> T reaches none;
-machine id<U>(item: U) -> U reaches none { item }
-machine missing_args<const V: Visitor>(a: u32) -> u32 reaches none {
-    V(a)
-}
-machine main() {
-    let r: u32 = missing_args::<id>(7u32);
-}
-"#;
-    let (output, report) = program::invoke(missing_type_argument, &["--check"]);
-    assert!(
-        !output.status.success() && report.contains("requires 1 static argument(s) and received 0"),
-        "omitting required type arguments on a generic callable parameter must reject:\n{report}"
-    );
-
-    // 7. Inner binder `T` of `Visitor = machine<T>` does not escape into the enclosing signature.
-    let escaping_inner_binder = r#"
-data Visitor = machine<T>(item: T) -> T reaches none;
-machine bad<const V: Visitor>(x: T) -> T reaches none {
-    x
-}
-machine main() {}
-"#;
-    let (output, report) = program::invoke(escaping_inner_binder, &["--check"]);
-    assert!(
-        !output.status.success() && report.contains("unknown type name"),
-        "inner binder T must not escape into enclosing parameter or return types:\n{report}"
-    );
-
-    // 8. A trapping polymorphic callback must not satisfy a `crashes none` binder.
-    let crash_violation = r#"
-data Visitor = machine<T>(item: T) -> T reaches none;
-machine trapping_id<U>(item: U) -> U reaches none crashes? Trap {
-    crash Trap;
-}
-machine use_both<const V: Visitor>(a: u32, b: bool8) -> u32 reaches none {
-    let x: u32 = V::<u32>(a);
-    let y: bool8 = V::<bool8>(b);
-    transition y { true -> done(x), false -> done(0u32) }
-    machine done(v: u32) -> u32 reaches none { v }
-}
-machine main() {
-    let r: u32 = use_both::<trapping_id>(7u32, true);
-}
-"#;
-    let (output, report) = program::invoke(crash_violation, &["--check"]);
-    assert!(
-        !output.status.success()
-            && report.contains("cannot prove the crash guarantee of `trapping_id`"),
-        "a trapping polymorphic callback must not satisfy a crashes-none generic callable binder:\n{report}"
-    );
+machine bad_mono<T, const M: MonoVisitor<T>>(x: T, b: bool8) -> bool8 reaches none { M::<bool8>(b) }
+machine main() { let r: bool8 = bad_mono::<u32, only_u32>(1u32, true); }
+"#,
+            &["requires 0 static argument(s) and received 1"],
+        ),
+        // 6. Omitting explicit invocation type arguments on `Visitor = machine<T>`.
+        (
+            &format!(
+                "{VISITOR_DECL}machine id<U>(item: U) -> U reaches none {{ item }}\nmachine missing_args<const V: Visitor>(a: u32) -> u32 reaches none {{ V(a) }}\nmachine main() {{ let r: u32 = missing_args::<id>(7u32); }}"
+            ),
+            &["requires 1 static argument(s) and received 0"],
+        ),
+        // 7. Inner binder `T` does not escape into the enclosing signature.
+        (
+            &format!(
+                "{VISITOR_DECL}machine bad<const V: Visitor>(x: T) -> T reaches none {{ x }}\nmachine main() {{}}"
+            ),
+            &["unknown type name"],
+        ),
+        // 8. A trapping polymorphic callback must not satisfy a `crashes none` binder.
+        (
+            &format!(
+                "{VISITOR_DECL}machine trapping_id<U>(item: U) -> U reaches none crashes? Trap {{ crash Trap; }}\n{use_both_visitor}\nmachine main() {{ let r: u32 = use_both::<trapping_id>(7u32, true); }}"
+            ),
+            &["cannot prove the crash guarantee of `trapping_id`"],
+        ),
+    ];
+    for (source, expected_fragments) in refusal_cases {
+        program::assert_check_refused(source, expected_fragments);
+    }
 }

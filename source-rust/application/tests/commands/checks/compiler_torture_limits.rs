@@ -4,29 +4,23 @@
 // 3. Multi-package 4-way diamond (`app -> {left, right} -> shared`), discovery-order permutations, package review audit, and `--emit-psi` -> `psi inspect` -> `--trusted-artifact` reopen
 // 4. Negative soundness torture (overflow, OOB, overlapping `@mutable` borrow, use-after-move, unranked cycles, missing service reach)
 
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../../support/project.rs"]
 mod project;
-#[path = "../../support/mod.rs"]
-mod support;
 
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fmt::Write as _;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 
-fn omega_command(directory: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
-    command
-        .current_dir(directory)
-        .env(
-            "OMEGA_LIBRARY_ROOT",
-            support::repository_root().join("source/library"),
-        )
-        .stdin(Stdio::null());
+fn omega_with_library(working_directory: &Path) -> Command {
+    let mut command = project::omega_command(working_directory);
+    command.env("OMEGA_LIBRARY_ROOT", project::library_root_directory());
     command
 }
 
-fn combined_output(output: &Output) -> String {
+fn format_output_report(output: &Output) -> String {
     format!(
         "status: {:?}\nstdout:\n{}\nstderr:\n{}",
         output.status,
@@ -35,53 +29,59 @@ fn combined_output(output: &Output) -> String {
     )
 }
 
-fn assert_validated_native_psi_agreement(case_name: &str, files: &[(&str, &str)], entry: &str) {
-    // 1. Psi interpretation
-    let psi_directory = project::stage(&format!("torture-psi-{case_name}"), files);
-    let psi_output = omega_command(psi_directory.path())
-        .args(["run", entry])
+fn assert_silent_omega_succeeds(working_directory: &Path, arguments: &[&str], context: &str) {
+    let output = omega_with_library(working_directory)
+        .args(arguments)
         .output()
-        .expect("omega run executes");
+        .expect("omega executes");
     assert!(
-        psi_output.status.success(),
-        "[{case_name}] Psi run failed:\n{}",
-        combined_output(&psi_output)
+        output.status.success(),
+        "{context} failed:\n{}",
+        format_output_report(&output)
     );
-    let psi_stdout = psi_output.stdout;
-    let psi_stderr = psi_output.stderr;
     assert!(
-        psi_stdout.is_empty() && psi_stderr.is_empty(),
-        "[{case_name}] unexpected Psi output: stdout={psi_stdout:?}, stderr={psi_stderr:?}"
+        output.stdout.is_empty() && output.stderr.is_empty(),
+        "{context} produced unexpected output:\n{}",
+        format_output_report(&output)
+    );
+}
+
+fn assert_validated_native_psi_agreement(
+    case_name: &str,
+    files: &[(&str, &str)],
+    entry_file: &str,
+) {
+    let psi_directory = project::stage(&format!("torture-psi-{case_name}"), files);
+    assert_silent_omega_succeeds(
+        psi_directory.path(),
+        &["run", entry_file],
+        &format!("[{case_name}] Psi run"),
     );
 
-    // 2. Native build with --every-validator + execution
     let native_directory = project::stage(&format!("torture-native-{case_name}"), files);
-    let mut command = omega_command(native_directory.path());
-    command.args(["build", "--every-validator", entry]);
-    let built = project::build_and_run_command(&mut command);
+    let mut command = omega_with_library(native_directory.path());
+    command.args(["build", "--every-validator", entry_file]);
+    let built_program = project::build_and_run_command(&mut command);
     assert!(
-        built.compiler.status.success(),
+        built_program.compiler.status.success(),
         "[{case_name}] native build with --every-validator failed:\n{}",
-        combined_output(&built.compiler)
+        format_output_report(&built_program.compiler)
     );
     assert!(
-        !built.report.contains("failed"),
+        !built_program.report.contains("failed"),
         "[{case_name}] validator reported failure in build report:\n{}",
-        built.report
+        built_program.report
     );
-    let execution = built.execution.expect("native executable ran");
+    let execution = built_program.execution.expect("native executable ran");
     assert!(
         execution.status.success(),
         "[{case_name}] native execution failed:\n{}",
-        combined_output(&execution)
+        format_output_report(&execution)
     );
-    assert_eq!(
-        execution.stdout, psi_stdout,
-        "[{case_name}] native vs Psi stdout mismatch"
-    );
-    assert_eq!(
-        execution.stderr, psi_stderr,
-        "[{case_name}] native vs Psi stderr mismatch"
+    assert!(
+        execution.stdout.is_empty() && execution.stderr.is_empty(),
+        "[{case_name}] native vs Psi output mismatch:\n{}",
+        format_output_report(&execution)
     );
 }
 
@@ -90,75 +90,72 @@ fn assert_validated_trap_agreement(case_name: &str, source: &str) {
         &format!("torture-trap-psi-{case_name}"),
         &[("main.omg", source)],
     );
-    let psi_output = omega_command(psi_directory.path())
+    let psi_output = omega_with_library(psi_directory.path())
         .args(["run", "main.omg"])
         .output()
         .expect("omega run executes");
     assert!(
         !psi_output.status.success(),
         "[{case_name}] expected Psi trap (non-zero), got success:\n{}",
-        combined_output(&psi_output)
+        format_output_report(&psi_output)
     );
 
     let native_directory = project::stage(
         &format!("torture-trap-nat-{case_name}"),
         &[("main.omg", source)],
     );
-    let mut command = omega_command(native_directory.path());
+    let mut command = omega_with_library(native_directory.path());
     command.args(["build", "--every-validator", "main.omg"]);
-    let built = project::build_and_run_command(&mut command);
+    let built_program = project::build_and_run_command(&mut command);
     assert!(
-        built.compiler.status.success(),
+        built_program.compiler.status.success(),
         "[{case_name}] expected trapping program to compile cleanly with --every-validator:\n{}",
-        combined_output(&built.compiler)
+        format_output_report(&built_program.compiler)
     );
-    let execution = built.execution.expect("native executable ran");
+    let execution = built_program.execution.expect("native executable ran");
     assert!(
         !execution.status.success(),
         "[{case_name}] expected native trap (non-zero), got exit 0:\n{}",
-        combined_output(&execution)
+        format_output_report(&execution)
     );
 }
 
 fn assert_sound_rejection(case_name: &str, source: &str, expected_diagnostic_fragment: &str) {
-    let directory = project::stage(&format!("torture-neg-{case_name}"), &[("main.omg", source)]);
+    let scratch_directory =
+        project::stage(&format!("torture-neg-{case_name}"), &[("main.omg", source)]);
     for arguments in [
-        vec!["--check", "main.omg"],
-        vec!["build", "--every-validator", "main.omg"],
+        &["--check", "main.omg"][..],
+        &["build", "--every-validator", "main.omg"][..],
     ] {
-        let output = omega_command(directory.path())
-            .args(&arguments)
+        let output = omega_with_library(scratch_directory.path())
+            .args(arguments)
             .output()
             .expect("omega runs on negative fixture");
-        let combined = combined_output(&output);
+        let combined = format_output_report(&output);
+        let command_label = arguments.join(" ");
         assert!(
             !output.status.success(),
-            "[{case_name}] SOUNDNESS BUG: invalid program was ACCEPTED by `omega {}`!\n{combined}",
-            arguments.join(" ")
+            "[{case_name}] SOUNDNESS BUG: invalid program was ACCEPTED by `omega {command_label}`!\n{combined}"
         );
         assert_ne!(
             output.status.code(),
             Some(3),
-            "[{case_name}] ICE / InternalFailure (exit 3) on `omega {}`:\n{combined}",
-            arguments.join(" ")
+            "[{case_name}] ICE / InternalFailure (exit 3) on `omega {command_label}`:\n{combined}"
         );
         assert!(
             output.status.code().is_some(),
-            "[{case_name}] Compiler crashed with signal on `omega {}`:\n{combined}",
-            arguments.join(" ")
+            "[{case_name}] Compiler crashed with signal on `omega {command_label}`:\n{combined}"
         );
-        let lower = combined.to_ascii_lowercase();
+        let lowercase = combined.to_ascii_lowercase();
         assert!(
-            !lower.contains("panicked at")
-                && !lower.contains("internalfailure")
-                && !lower.contains("internal compiler error"),
-            "[{case_name}] ICE / panic detected in output of `omega {}`:\n{combined}",
-            arguments.join(" ")
+            !lowercase.contains("panicked at")
+                && !lowercase.contains("internalfailure")
+                && !lowercase.contains("internal compiler error"),
+            "[{case_name}] ICE / panic detected in output of `omega {command_label}`:\n{combined}"
         );
         assert!(
-            lower.contains(&expected_diagnostic_fragment.to_ascii_lowercase()),
-            "[{case_name}] rejected, but not for expected semantic reason `{expected_diagnostic_fragment}` on `omega {}`:\n{combined}",
-            arguments.join(" ")
+            lowercase.contains(&expected_diagnostic_fragment.to_ascii_lowercase()),
+            "[{case_name}] rejected, but not for expected semantic reason `{expected_diagnostic_fragment}` on `omega {command_label}`:\n{combined}"
         );
     }
 }
@@ -182,132 +179,105 @@ fn axis1_unsigned_bitwidth_extremes_all_policies() {
     ];
 
     let mut source = String::new();
-    let mut checks = Vec::new();
+    let mut check_calls = Vec::new();
 
-    for &(width, maximum_value) in widths {
-        let integer_type = format!("u{width}");
-        let maximum_minus_one = maximum_value - 1;
-        let largest_shift = width - 1;
-        let msb: u64 = 1u64 << largest_shift;
+    for &(bit_width, max_value) in widths {
+        let type_name = format!("u{bit_width}");
+        let max_minus_one = max_value - 1;
+        let top_shift = bit_width - 1;
+        let top_bit_value: u64 = 1u64 << top_shift;
 
         writeln!(
             source,
             r#"
-machine wrap_u{width}(zero: {integer_type}, one: {integer_type}, max_m1: {integer_type}, max_v: {integer_type}, s0: u64, sh: u64, sw: u64) -> bool8
-    requires one != 0{integer_type}
+machine wrap_u{bit_width}(zero: {type_name}, one: {type_name}, max_m1: {type_name}, max_v: {type_name}, s0: u64, sh: u64, sw: u64) -> bool8
+    requires one != 0{type_name}
 {{
-    let a1: {integer_type} = max_v +% one;
-    let a2: {integer_type} = zero -% one;
-    let a3: {integer_type} = max_v *% one;
-    let a4: {integer_type} = max_m1 +% one;
-    let a5: {integer_type} = max_v /% one;
-    let a6: {integer_type} = max_v %% one;
-    let sh0: {integer_type} = one <<% s0;
-    let sh_hi: {integer_type} = one <<% sh;
-    let sh_w: {integer_type} = one <<% sw;
-    let sr_hi: {integer_type} = sh_hi >>% sh;
-    let sr_w: {integer_type} = max_v >>% sw;
-    a1 == 0{integer_type}
-        && a2 == {maximum_value}{integer_type}
-        && a3 == {maximum_value}{integer_type}
-        && a4 == {maximum_value}{integer_type}
-        && a5 == {maximum_value}{integer_type}
-        && a6 == 0{integer_type}
-        && sh0 == 1{integer_type}
-        && sh_hi == {msb}{integer_type}
-        && sh_w == 1{integer_type}
-        && sr_hi == 1{integer_type}
-        && sr_w == {maximum_value}{integer_type}
+    let a1: {type_name} = max_v +% one;
+    let a2: {type_name} = zero -% one;
+    let a3: {type_name} = max_v *% one;
+    let a4: {type_name} = max_m1 +% one;
+    let a5: {type_name} = max_v /% one;
+    let a6: {type_name} = max_v %% one;
+    let sh0: {type_name} = one <<% s0;
+    let sh_hi: {type_name} = one <<% sh;
+    let sh_w: {type_name} = one <<% sw;
+    let sr_hi: {type_name} = sh_hi >>% sh;
+    let sr_w: {type_name} = max_v >>% sw;
+    a1 == 0{type_name} && a2 == {max_value}{type_name} && a3 == {max_value}{type_name}
+        && a4 == {max_value}{type_name} && a5 == {max_value}{type_name} && a6 == 0{type_name}
+        && sh0 == 1{type_name} && sh_hi == {top_bit_value}{type_name} && sh_w == 1{type_name}
+        && sr_hi == 1{type_name} && sr_w == {max_value}{type_name}
 }}
-
-machine sat_u{width}(zero: {integer_type}, one: {integer_type}, max_m1: {integer_type}, max_v: {integer_type}, s0: u64, sh: u64) -> bool8
-    requires s0 < {width}u64
-    requires sh < {width}u64
+machine sat_u{bit_width}(zero: {type_name}, one: {type_name}, max_m1: {type_name}, max_v: {type_name}, s0: u64, sh: u64) -> bool8
+    requires s0 < {bit_width}u64
+    requires sh < {bit_width}u64
 {{
-    let a1: {integer_type} = max_v +| one;
-    let a2: {integer_type} = zero -| one;
-    let a3: {integer_type} = max_v *| max_v;
-    let a4: {integer_type} = max_m1 +| one;
-    let sh0: {integer_type} = one <<| s0;
-    let sh_hi: {integer_type} = one <<| sh;
-    let sr_hi: {integer_type} = max_v >>| sh;
-    a1 == {maximum_value}{integer_type}
-        && a2 == 0{integer_type}
-        && a3 == {maximum_value}{integer_type}
-        && a4 == {maximum_value}{integer_type}
-        && sh0 == 1{integer_type}
-        && sh_hi == {msb}{integer_type}
-        && sr_hi == 1{integer_type}
+    let a1: {type_name} = max_v +| one;
+    let a2: {type_name} = zero -| one;
+    let a3: {type_name} = max_v *| max_v;
+    let a4: {type_name} = max_m1 +| one;
+    let sh0: {type_name} = one <<| s0;
+    let sh_hi: {type_name} = one <<| sh;
+    let sr_hi: {type_name} = max_v >>| sh;
+    a1 == {max_value}{type_name} && a2 == 0{type_name} && a3 == {max_value}{type_name}
+        && a4 == {max_value}{type_name} && sh0 == 1{type_name} && sh_hi == {top_bit_value}{type_name}
+        && sr_hi == 1{type_name}
 }}
-
-machine exact_u{width}(zero: {integer_type}, one: {integer_type}, max_m1: {integer_type}, max_v: {integer_type}, s0: u64, sh: u64) -> bool8
-    requires max_m1 <= {maximum_minus_one}{integer_type}
-    requires one == 1{integer_type}
-    requires zero == 0{integer_type}
-    requires max_v == {maximum_value}{integer_type}
+machine exact_u{bit_width}(zero: {type_name}, one: {type_name}, max_m1: {type_name}, max_v: {type_name}, s0: u64, sh: u64) -> bool8
+    requires max_m1 <= {max_minus_one}{type_name}
+    requires one == 1{type_name}
+    requires zero == 0{type_name}
+    requires max_v == {max_value}{type_name}
     requires s0 == 0u64
-    requires sh == {largest_shift}u64
+    requires sh == {top_shift}u64
 {{
-    let a1: {integer_type} = max_m1 + one;
-    let a2: {integer_type} = max_v - one;
-    let a3: {integer_type} = max_v * one;
-    let a4: {integer_type} = max_v / one;
-    let a5: {integer_type} = max_v % one;
-    let sh0: {integer_type} = one << s0;
-    let sh_hi: {integer_type} = one << sh;
-    let sr_hi: {integer_type} = sh_hi >> sh;
-    a1 == {maximum_value}{integer_type}
-        && a2 == {maximum_minus_one}{integer_type}
-        && a3 == {maximum_value}{integer_type}
-        && a4 == {maximum_value}{integer_type}
-        && a5 == 0{integer_type}
-        && sh0 == 1{integer_type}
-        && sh_hi == {msb}{integer_type}
-        && sr_hi == 1{integer_type}
+    let a1: {type_name} = max_m1 + one;
+    let a2: {type_name} = max_v - one;
+    let a3: {type_name} = max_v * one;
+    let a4: {type_name} = max_v / one;
+    let a5: {type_name} = max_v % one;
+    let sh0: {type_name} = one << s0;
+    let sh_hi: {type_name} = one << sh;
+    let sr_hi: {type_name} = sh_hi >> sh;
+    a1 == {max_value}{type_name} && a2 == {max_minus_one}{type_name} && a3 == {max_value}{type_name}
+        && a4 == {max_value}{type_name} && a5 == 0{type_name} && sh0 == 1{type_name}
+        && sh_hi == {top_bit_value}{type_name} && sr_hi == 1{type_name}
 }}
-
-machine trap_ok_u{width}(zero: {integer_type}, one: {integer_type}, max_m1: {integer_type}, max_v: {integer_type}, s0: u64, sh: u64) -> bool8
+machine trap_ok_u{bit_width}(zero: {type_name}, one: {type_name}, max_m1: {type_name}, max_v: {type_name}, s0: u64, sh: u64) -> bool8
     crashes? Trap
 {{
-    let a1: {integer_type} = max_m1 +! one;
-    let a2: {integer_type} = max_v -! one;
-    let a3: {integer_type} = max_v *! one;
-    let a4: {integer_type} = max_v /! one;
-    let a5: {integer_type} = max_v %! one;
-    let sh0: {integer_type} = one <<! s0;
-    let sh_hi: {integer_type} = one <<! sh;
-    let sr_hi: {integer_type} = sh_hi >>! sh;
-    a1 == {maximum_value}{integer_type}
-        && a2 == {maximum_minus_one}{integer_type}
-        && a3 == {maximum_value}{integer_type}
-        && a4 == {maximum_value}{integer_type}
-        && a5 == 0{integer_type}
-        && sh0 == 1{integer_type}
-        && sh_hi == {msb}{integer_type}
-        && sr_hi == 1{integer_type}
+    let a1: {type_name} = max_m1 +! one;
+    let a2: {type_name} = max_v -! one;
+    let a3: {type_name} = max_v *! one;
+    let a4: {type_name} = max_v /! one;
+    let a5: {type_name} = max_v %! one;
+    let sh0: {type_name} = one <<! s0;
+    let sh_hi: {type_name} = one <<! sh;
+    let sr_hi: {type_name} = sh_hi >>! sh;
+    a1 == {max_value}{type_name} && a2 == {max_minus_one}{type_name} && a3 == {max_value}{type_name}
+        && a4 == {max_value}{type_name} && a5 == 0{type_name} && sh0 == 1{type_name}
+        && sh_hi == {top_bit_value}{type_name} && sr_hi == 1{type_name}
 }}
 "#
         )
         .unwrap();
 
-        checks.push(format!(
-            "wrap_u{width}(0{integer_type}, 1{integer_type}, {maximum_minus_one}{integer_type}, {maximum_value}{integer_type}, 0u64, {largest_shift}u64, {width}u64)"
+        let shared_arguments = format!(
+            "0{type_name}, 1{type_name}, {max_minus_one}{type_name}, {max_value}{type_name}, 0u64, {top_shift}u64"
+        );
+        check_calls.push(format!(
+            "wrap_u{bit_width}({shared_arguments}, {bit_width}u64)"
         ));
-        checks.push(format!(
-            "sat_u{width}(0{integer_type}, 1{integer_type}, {maximum_minus_one}{integer_type}, {maximum_value}{integer_type}, 0u64, {largest_shift}u64)"
-        ));
-        checks.push(format!(
-            "exact_u{width}(0{integer_type}, 1{integer_type}, {maximum_minus_one}{integer_type}, {maximum_value}{integer_type}, 0u64, {largest_shift}u64)"
-        ));
-        checks.push(format!(
-            "trap_ok_u{width}(0{integer_type}, 1{integer_type}, {maximum_minus_one}{integer_type}, {maximum_value}{integer_type}, 0u64, {largest_shift}u64)"
-        ));
+        for prefix in ["sat", "exact", "trap_ok"] {
+            check_calls.push(format!("{prefix}_u{bit_width}({shared_arguments})"));
+        }
     }
 
     writeln!(
         source,
-        "machine main() crashes? Trap {{\n    let valid: bool8 = {};\n    transition valid {{\n        true -> {{}},\n        false -> {{ crash Trap; }},\n    }}\n}}",
-        checks.join("\n        && ")
+        "machine main() crashes? Trap {{\n    let valid: bool8 = {};\n    transition valid {{ true -> {{}}, false -> {{ crash Trap; }}, }}\n}}",
+        check_calls.join("\n        && ")
     )
     .unwrap();
 
@@ -329,126 +299,103 @@ fn axis1_signed_bitwidth_extremes_all_policies() {
     ];
 
     let mut source = String::new();
-    let mut checks = Vec::new();
+    let mut check_calls = Vec::new();
 
-    for &(width, minimum_value, maximum_value) in widths {
-        let integer_type = format!("i{width}");
-        let maximum_minus_one = maximum_value - 1;
-        let minimum_plus_one = minimum_value + 1;
-        let largest_shift = width - 1;
+    for &(bit_width, min_value, max_value) in widths {
+        let type_name = format!("i{bit_width}");
+        let max_minus_one = max_value - 1;
+        let min_plus_one = min_value + 1;
+        let top_shift = bit_width - 1;
 
         writeln!(
             source,
             r#"
-machine wrap_i{width}(zero: {integer_type}, one: {integer_type}, neg1: {integer_type}, max_m1: {integer_type}, max_v: {integer_type}, min_v: {integer_type}, min_p1: {integer_type}, s0: u64, sh: u64, sw: u64) -> bool8
-    requires neg1 != 0{integer_type}
+machine wrap_i{bit_width}(zero: {type_name}, one: {type_name}, neg1: {type_name}, max_m1: {type_name}, max_v: {type_name}, min_v: {type_name}, min_p1: {type_name}, s0: u64, sh: u64, sw: u64) -> bool8
+    requires neg1 != 0{type_name}
 {{
-    let a1: {integer_type} = max_v +% one;
-    let a2: {integer_type} = min_v -% one;
-    let a3: {integer_type} = min_v /% neg1;
-    let a4: {integer_type} = min_v %% neg1;
-    let a5: {integer_type} = max_m1 +% one;
-    let a6: {integer_type} = min_p1 -% one;
-    let sh0: {integer_type} = neg1 <<% s0;
-    let sh_hi: {integer_type} = one <<% sh;
-    let sh_w: {integer_type} = one <<% sw;
-    let sr_hi: {integer_type} = min_v >>% sh;
-    let sr_w: {integer_type} = min_v >>% sw;
-    a1 == {minimum_value}{integer_type}
-        && a2 == {maximum_value}{integer_type}
-        && a3 == {minimum_value}{integer_type}
-        && a4 == 0{integer_type}
-        && a5 == {maximum_value}{integer_type}
-        && a6 == {minimum_value}{integer_type}
-        && sh0 == -1{integer_type}
-        && sh_hi == {minimum_value}{integer_type}
-        && sh_w == 1{integer_type}
-        && sr_hi == -1{integer_type}
-        && sr_w == {minimum_value}{integer_type}
+    let a1: {type_name} = max_v +% one;
+    let a2: {type_name} = min_v -% one;
+    let a3: {type_name} = min_v /% neg1;
+    let a4: {type_name} = min_v %% neg1;
+    let a5: {type_name} = max_m1 +% one;
+    let a6: {type_name} = min_p1 -% one;
+    let sh0: {type_name} = neg1 <<% s0;
+    let sh_hi: {type_name} = one <<% sh;
+    let sh_w: {type_name} = one <<% sw;
+    let sr_hi: {type_name} = min_v >>% sh;
+    let sr_w: {type_name} = min_v >>% sw;
+    a1 == {min_value}{type_name} && a2 == {max_value}{type_name} && a3 == {min_value}{type_name}
+        && a4 == 0{type_name} && a5 == {max_value}{type_name} && a6 == {min_value}{type_name}
+        && sh0 == -1{type_name} && sh_hi == {min_value}{type_name} && sh_w == 1{type_name}
+        && sr_hi == -1{type_name} && sr_w == {min_value}{type_name}
 }}
-
-machine sat_i{width}(zero: {integer_type}, one: {integer_type}, neg1: {integer_type}, max_v: {integer_type}, min_v: {integer_type}, s0: u64, sh: u64) -> bool8
-    requires s0 < {width}u64
-    requires sh < {width}u64
+machine sat_i{bit_width}(zero: {type_name}, one: {type_name}, neg1: {type_name}, max_v: {type_name}, min_v: {type_name}, s0: u64, sh: u64) -> bool8
+    requires s0 < {bit_width}u64
+    requires sh < {bit_width}u64
 {{
-    let a1: {integer_type} = max_v +| one;
-    let a2: {integer_type} = min_v -| one;
-    let a3: {integer_type} = min_v *| neg1;
-    let a4: {integer_type} = max_v *| max_v;
-    let sh0: {integer_type} = one <<| s0;
-    let sh_hi: {integer_type} = one <<| sh;
-    let sr_hi: {integer_type} = min_v >>| sh;
-    a1 == {maximum_value}{integer_type}
-        && a2 == {minimum_value}{integer_type}
-        && a3 == {maximum_value}{integer_type}
-        && a4 == {maximum_value}{integer_type}
-        && sh0 == 1{integer_type}
-        && sh_hi == {maximum_value}{integer_type}
-        && sr_hi == -1{integer_type}
+    let a1: {type_name} = max_v +| one;
+    let a2: {type_name} = min_v -| one;
+    let a3: {type_name} = min_v *| neg1;
+    let a4: {type_name} = max_v *| max_v;
+    let sh0: {type_name} = one <<| s0;
+    let sh_hi: {type_name} = one <<| sh;
+    let sr_hi: {type_name} = min_v >>| sh;
+    a1 == {max_value}{type_name} && a2 == {min_value}{type_name} && a3 == {max_value}{type_name}
+        && a4 == {max_value}{type_name} && sh0 == 1{type_name} && sh_hi == {max_value}{type_name}
+        && sr_hi == -1{type_name}
 }}
-
-machine exact_i{width}(one: {integer_type}, neg1: {integer_type}, max_m1: {integer_type}, max_v: {integer_type}, min_v: {integer_type}, min_p1: {integer_type}, s0: u64, sh: u64) -> bool8
-    requires one == 1{integer_type}
-    requires neg1 == -1{integer_type}
-    requires max_m1 == {maximum_minus_one}{integer_type}
-    requires max_v == {maximum_value}{integer_type}
-    requires min_v == {minimum_value}{integer_type}
-    requires min_p1 == {minimum_plus_one}{integer_type}
+machine exact_i{bit_width}(one: {type_name}, neg1: {type_name}, max_m1: {type_name}, max_v: {type_name}, min_v: {type_name}, min_p1: {type_name}, s0: u64, sh: u64) -> bool8
+    requires one == 1{type_name}
+    requires neg1 == -1{type_name}
+    requires max_m1 == {max_minus_one}{type_name}
+    requires max_v == {max_value}{type_name}
+    requires min_v == {min_value}{type_name}
+    requires min_p1 == {min_plus_one}{type_name}
     requires s0 == 0u64
-    requires sh == {largest_shift}u64
+    requires sh == {top_shift}u64
 {{
-    let a1: {integer_type} = max_m1 + one;
-    let a2: {integer_type} = min_p1 - one;
-    let a3: {integer_type} = min_p1 / neg1;
-    let a4: {integer_type} = max_v * one;
-    let sh0: {integer_type} = neg1 << s0;
-    let sr_hi: {integer_type} = min_v >> sh;
-    a1 == {maximum_value}{integer_type}
-        && a2 == {minimum_value}{integer_type}
-        && a3 == {maximum_value}{integer_type}
-        && a4 == {maximum_value}{integer_type}
-        && sh0 == -1{integer_type}
-        && sr_hi == -1{integer_type}
+    let a1: {type_name} = max_m1 + one;
+    let a2: {type_name} = min_p1 - one;
+    let a3: {type_name} = min_p1 / neg1;
+    let a4: {type_name} = max_v * one;
+    let sh0: {type_name} = neg1 << s0;
+    let sr_hi: {type_name} = min_v >> sh;
+    a1 == {max_value}{type_name} && a2 == {min_value}{type_name} && a3 == {max_value}{type_name}
+        && a4 == {max_value}{type_name} && sh0 == -1{type_name} && sr_hi == -1{type_name}
 }}
-
-machine trap_ok_i{width}(one: {integer_type}, neg1: {integer_type}, max_m1: {integer_type}, max_v: {integer_type}, min_v: {integer_type}, min_p1: {integer_type}, s0: u64, sh: u64) -> bool8
+machine trap_ok_i{bit_width}(one: {type_name}, neg1: {type_name}, max_m1: {type_name}, max_v: {type_name}, min_v: {type_name}, min_p1: {type_name}, s0: u64, sh: u64) -> bool8
     crashes? Trap
 {{
-    let a1: {integer_type} = max_m1 +! one;
-    let a2: {integer_type} = min_p1 -! one;
-    let a3: {integer_type} = min_p1 /! neg1;
-    let a4: {integer_type} = min_p1 %! neg1;
-    let sh0: {integer_type} = neg1 <<! s0;
-    let sr_hi: {integer_type} = min_v >>! sh;
-    a1 == {maximum_value}{integer_type}
-        && a2 == {minimum_value}{integer_type}
-        && a3 == {maximum_value}{integer_type}
-        && a4 == 0{integer_type}
-        && sh0 == -1{integer_type}
-        && sr_hi == -1{integer_type}
+    let a1: {type_name} = max_m1 +! one;
+    let a2: {type_name} = min_p1 -! one;
+    let a3: {type_name} = min_p1 /! neg1;
+    let a4: {type_name} = min_p1 %! neg1;
+    let sh0: {type_name} = neg1 <<! s0;
+    let sr_hi: {type_name} = min_v >>! sh;
+    a1 == {max_value}{type_name} && a2 == {min_value}{type_name} && a3 == {max_value}{type_name}
+        && a4 == 0{type_name} && sh0 == -1{type_name} && sr_hi == -1{type_name}
 }}
 "#
         )
         .unwrap();
 
-        checks.push(format!(
-            "wrap_i{width}(0{integer_type}, 1{integer_type}, -1{integer_type}, {maximum_minus_one}{integer_type}, {maximum_value}{integer_type}, {minimum_value}{integer_type}, {minimum_plus_one}{integer_type}, 0u64, {largest_shift}u64, {width}u64)"
+        let exact_arguments = format!(
+            "1{type_name}, -1{type_name}, {max_minus_one}{type_name}, {max_value}{type_name}, {min_value}{type_name}, {min_plus_one}{type_name}, 0u64, {top_shift}u64"
+        );
+        check_calls.push(format!(
+            "wrap_i{bit_width}(0{type_name}, {exact_arguments}, {bit_width}u64)"
         ));
-        checks.push(format!(
-            "sat_i{width}(0{integer_type}, 1{integer_type}, -1{integer_type}, {maximum_value}{integer_type}, {minimum_value}{integer_type}, 0u64, {largest_shift}u64)"
+        check_calls.push(format!(
+            "sat_i{bit_width}(0{type_name}, 1{type_name}, -1{type_name}, {max_value}{type_name}, {min_value}{type_name}, 0u64, {top_shift}u64)"
         ));
-        checks.push(format!(
-            "exact_i{width}(1{integer_type}, -1{integer_type}, {maximum_minus_one}{integer_type}, {maximum_value}{integer_type}, {minimum_value}{integer_type}, {minimum_plus_one}{integer_type}, 0u64, {largest_shift}u64)"
-        ));
-        checks.push(format!(
-            "trap_ok_i{width}(1{integer_type}, -1{integer_type}, {maximum_minus_one}{integer_type}, {maximum_value}{integer_type}, {minimum_value}{integer_type}, {minimum_plus_one}{integer_type}, 0u64, {largest_shift}u64)"
-        ));
+        check_calls.push(format!("exact_i{bit_width}({exact_arguments})"));
+        check_calls.push(format!("trap_ok_i{bit_width}({exact_arguments})"));
     }
 
     writeln!(
         source,
-        "machine main() crashes? Trap {{\n    let valid: bool8 = {};\n    transition valid {{\n        true -> {{}},\n        false -> {{ crash Trap; }},\n    }}\n}}",
-        checks.join("\n        && ")
+        "machine main() crashes? Trap {{\n    let valid: bool8 = {};\n    transition valid {{ true -> {{}}, false -> {{ crash Trap; }}, }}\n}}",
+        check_calls.join("\n        && ")
     )
     .unwrap();
 
@@ -465,12 +412,8 @@ machine widen_chain(a: u1, b: u7, c: u13, d: u31, e: u63, s: i8) -> u64 {
     let w4: u63 = (w3 as u63) +% (d as u63);
     let w5: u64 = (w4 as u64) +% (e as u64);
     let si: i64 = s as i64;
-    transition si == -128i64 {
-        true -> w5,
-        false -> 0u64,
-    }
+    transition si == -128i64 { true -> w5, false -> 0u64, }
 }
-
 machine narrow_guarded(x: u64, y: i64) -> u13
     requires x <= 8191u64
     requires y >= -128i64
@@ -478,25 +421,18 @@ machine narrow_guarded(x: u64, y: i64) -> u13
 {
     let n1: u13 = x as u13;
     let n2: i8 = y as i8;
-    transition n2 == -128i8 {
-        true -> n1,
-        false -> 0u13,
-    }
+    transition n2 == -128i8 { true -> n1, false -> 0u13, }
 }
-
 machine main() crashes? Trap {
     let total: u64 = widen_chain(1u1, 127u7, 8191u13, 2147483647u31, 9223372036854775807u63, -128i8);
     let expected: u64 = 1u64 +% 127u64 +% 8191u64 +% 2147483647u64 +% 9223372036854775807u64;
     let narrowed: u13 = narrow_guarded(8191u64, -128i64);
-    transition total == expected && narrowed == 8191u13 {
-        true -> {},
-        false -> { crash Trap; },
-    }
+    transition total == expected && narrowed == 8191u13 { true -> {}, false -> { crash Trap; }, }
 }
 "#;
     assert_validated_native_psi_agreement("axis1-casts", &[("main.omg", cast_source)], "main.omg");
 
-    let trap_cases: &[(&str, &str)] = &[
+    for (case_name, source) in [
         (
             "u7-add-overflow",
             "machine f(a: u7, b: u7) -> u7 crashes? Trap { a +! b }\nmachine main() crashes? Trap { _ = f(127u7, 1u7); }",
@@ -521,10 +457,8 @@ machine main() crashes? Trap {
             "i8-shift-width",
             "machine f(a: i8, s: u64) -> i8 crashes? Trap { a >>! s }\nmachine main() crashes? Trap { _ = f(-1i8, 8u64); }",
         ),
-    ];
-
-    for (name, source) in trap_cases {
-        assert_validated_trap_agreement(name, source);
+    ] {
+        assert_validated_trap_agreement(case_name, source);
     }
 }
 
@@ -534,18 +468,21 @@ machine main() crashes? Trap {
 
 #[test]
 fn axis2_record_64_fields_and_36_parameters() {
-    let mut source = String::new();
-
-    writeln!(source, "data WideRecord {{").unwrap();
+    let mut source = String::from("data WideRecord {\n");
     let field_types = ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "u13"];
     for field_index in 0..64usize {
-        let field_type = field_types[field_index % field_types.len()];
-        writeln!(source, "    field_{field_index}: {field_type};").unwrap();
+        writeln!(
+            source,
+            "    field_{field_index}: {};",
+            field_types[field_index % field_types.len()]
+        )
+        .unwrap();
     }
-    writeln!(source, "}}").unwrap();
-
-    writeln!(source, "machine make_wide(seed: u8) -> WideRecord {{").unwrap();
-    writeln!(source, "    WideRecord {{").unwrap();
+    writeln!(
+        source,
+        "}}\nmachine make_wide(seed: u8) -> WideRecord {{\n    WideRecord {{"
+    )
+    .unwrap();
     for field_index in 0..64usize {
         let field_type = field_types[field_index % field_types.len()];
         let field_magnitude = (field_index % 17) + 1;
@@ -553,40 +490,37 @@ fn axis2_record_64_fields_and_36_parameters() {
             "u8" => writeln!(
                 source,
                 "        field_{field_index}: seed +% {field_magnitude}u8,"
-            )
-            .unwrap(),
-            "i8" => writeln!(source, "        field_{field_index}: -{field_magnitude}i8,").unwrap(),
+            ),
+            "i8" => writeln!(source, "        field_{field_index}: -{field_magnitude}i8,"),
             _ => writeln!(
                 source,
                 "        field_{field_index}: {field_magnitude}{field_type},"
-            )
-            .unwrap(),
+            ),
         }
+        .unwrap();
     }
-    writeln!(source, "    }}\n}}").unwrap();
-
-    writeln!(source, "machine bump_wide(record: @mutable WideRecord) {{").unwrap();
-    writeln!(source, "    record.field_0 = record.field_0 +% 1u8;").unwrap();
-    writeln!(source, "    record.field_31 = record.field_31 +% 2u13;").unwrap();
-    writeln!(source, "    record.field_63 = record.field_63 +% 3u13;").unwrap();
-    writeln!(source, "}}").unwrap();
-
-    writeln!(source, "machine sum_wide(record: WideRecord) -> u64 {{").unwrap();
-    writeln!(source, "    mutable acc: u64 = 0u64;").unwrap();
+    writeln!(
+        source,
+        "    }}\n}}\n\
+         machine bump_wide(record: @mutable WideRecord) {{\n\
+         \x20   record.field_0 = record.field_0 +% 1u8;\n\
+         \x20   record.field_31 = record.field_31 +% 2u13;\n\
+         \x20   record.field_63 = record.field_63 +% 3u13;\n\
+         }}\n\
+         machine sum_wide(record: WideRecord) -> u64 {{\n\
+         \x20   mutable acc: u64 = 0u64;"
+    )
+    .unwrap();
     for field_index in 0..64usize {
         let field_type = field_types[field_index % field_types.len()];
         if field_type.starts_with('i') {
             writeln!(
                 source,
-                "    let t_{field_index}: i64 = record.field_{field_index} as i64;"
+                "    let t_{field_index}: i64 = record.field_{field_index} as i64;\n\
+                 \x20   let p_{field_index}: u64 = match t_{field_index} < 0i64 {{ true -> (0i64 - t_{field_index}) as u64, false -> t_{field_index} as u64 }};\n\
+                 \x20   acc = acc +% p_{field_index};"
             )
             .unwrap();
-            writeln!(
-                source,
-                "    let p_{field_index}: u64 = match t_{field_index} < 0i64 {{ true -> (0i64 - t_{field_index}) as u64, false -> t_{field_index} as u64 }};"
-            )
-            .unwrap();
-            writeln!(source, "    acc = acc +% p_{field_index};").unwrap();
         } else {
             writeln!(
                 source,
@@ -600,42 +534,33 @@ fn axis2_record_64_fields_and_36_parameters() {
     let parameter_declarations: Vec<String> = (0..36usize)
         .map(|parameter_index| format!("param_{parameter_index}: u64"))
         .collect();
-    writeln!(
-        source,
-        "machine sum_36_params({}) -> u64 {{",
-        parameter_declarations.join(", ")
-    )
-    .unwrap();
     let weighted_terms: Vec<String> = (0..36usize)
         .map(|parameter_index| format!("(param_{parameter_index} *% {}u64)", parameter_index + 1))
         .collect();
-    writeln!(source, "    {}\n}}", weighted_terms.join(" +% ")).unwrap();
-
     let call_arguments: Vec<String> = (0..36usize)
         .map(|parameter_index| format!("{}u64", parameter_index + 1))
         .collect();
-    let expected_parameter_sum: u64 = (0..36u64)
-        .map(|parameter_index| (parameter_index + 1) * (parameter_index + 1))
-        .sum();
+    writeln!(
+        source,
+        "machine sum_36_params({}) -> u64 {{ {} }}",
+        parameter_declarations.join(", "),
+        weighted_terms.join(" +% ")
+    )
+    .unwrap();
 
-    let mut expected_record_sum: u64 = 0;
-    for field_index in 0..64usize {
+    let expected_parameter_sum: u64 = (1..=36u64).map(|value| value * value).sum();
+    let expected_record_sum: u64 = (0..64usize).fold(0u64, |accumulator, field_index| {
         let field_type = field_types[field_index % field_types.len()];
         let field_magnitude = ((field_index % 17) + 1) as u64;
-        let mut field_contribution = match field_type {
-            "u8" => (5u8.wrapping_add(field_magnitude as u8)) as u64,
-            "i8" => field_magnitude,
+        let contribution = match field_index {
+            0 => (5u8.wrapping_add(field_magnitude as u8)).wrapping_add(1) as u64,
+            31 => field_magnitude + 2,
+            63 => field_magnitude + 3,
+            _ if field_type == "u8" => 5u8.wrapping_add(field_magnitude as u8) as u64,
             _ => field_magnitude,
         };
-        if field_index == 0 {
-            field_contribution = ((5u8.wrapping_add(field_magnitude as u8)).wrapping_add(1)) as u64;
-        } else if field_index == 31 {
-            field_contribution += 2;
-        } else if field_index == 63 {
-            field_contribution += 3;
-        }
-        expected_record_sum = expected_record_sum.wrapping_add(field_contribution);
-    }
+        accumulator.wrapping_add(contribution)
+    });
 
     writeln!(
         source,
@@ -664,9 +589,7 @@ machine main() crashes? Trap {{
 
 #[test]
 fn axis2_nested_16_levels_and_32_variant_sum() {
-    let mut source = String::new();
-
-    writeln!(source, "data Level0 {{ leaf: u64; tag: u8; }}").unwrap();
+    let mut source = String::from("data Level0 { leaf: u64; tag: u8; }\n");
     for level_index in 1..16usize {
         writeln!(
             source,
@@ -675,11 +598,9 @@ fn axis2_nested_16_levels_and_32_variant_sum() {
         )
         .unwrap();
     }
-
-    writeln!(source, "machine build_nested(base: u64) -> Level15 {{").unwrap();
     writeln!(
         source,
-        "    let v0: Level0 = Level0 {{ leaf: base, tag: 7u8 }};"
+        "machine build_nested(base: u64) -> Level15 {{\n    let v0: Level0 = Level0 {{ leaf: base, tag: 7u8 }};"
     )
     .unwrap();
     for level_index in 1..16usize {
@@ -690,122 +611,88 @@ fn axis2_nested_16_levels_and_32_variant_sum() {
         )
         .unwrap();
     }
-    writeln!(source, "    v15\n}}").unwrap();
-
-    let mut chain = String::from("top");
-    for _ in 0..15 {
-        chain.push_str(".inner");
-    }
+    let nested_chain = format!("top{}", ".inner".repeat(15));
     writeln!(
         source,
-        "machine read_deepest(top: Level15) -> u64 {{ {chain}.leaf +% ({chain}.tag as u64) +% top.delta }}"
+        "    v15\n}}\nmachine read_deepest(top: Level15) -> u64 {{ {nested_chain}.leaf +% ({nested_chain}.tag as u64) +% top.delta }}\ndata WideSum {{"
     )
     .unwrap();
 
-    writeln!(source, "data WideSum {{").unwrap();
     for variant_index in 0..32usize {
-        if variant_index % 3 == 0 {
-            writeln!(source, "    case V{variant_index}(a: u64, b: u16);").unwrap();
-        } else if variant_index % 3 == 1 {
-            writeln!(source, "    case V{variant_index}(x: u32);").unwrap();
-        } else {
-            writeln!(source, "    case V{variant_index};").unwrap();
+        match variant_index % 3 {
+            0 => writeln!(source, "    case V{variant_index}(a: u64, b: u16);"),
+            1 => writeln!(source, "    case V{variant_index}(x: u32);"),
+            _ => writeln!(source, "    case V{variant_index};"),
         }
+        .unwrap();
     }
-    writeln!(source, "}}").unwrap();
-
-    writeln!(source, "machine make_variant(index: u64) -> WideSum {{").unwrap();
-    writeln!(source, "    match index % 32u64 {{").unwrap();
+    writeln!(
+        source,
+        "}}\nmachine make_variant(index: u64) -> WideSum {{\n    match index % 32u64 {{"
+    )
+    .unwrap();
     for variant_index in 0..31usize {
-        if variant_index % 3 == 0 {
-            writeln!(
+        match variant_index % 3 {
+            0 => writeln!(
                 source,
                 "        {variant_index}u64 -> WideSum::V{variant_index} {{ a: {variant_index}u64, b: {}u16 }},",
                 variant_index + 1
-            )
-            .unwrap();
-        } else if variant_index % 3 == 1 {
-            writeln!(
+            ),
+            1 => writeln!(
                 source,
                 "        {variant_index}u64 -> WideSum::V{variant_index} {{ x: {}u32 }},",
                 variant_index * 2
-            )
-            .unwrap();
-        } else {
-            writeln!(
+            ),
+            _ => writeln!(
                 source,
                 "        {variant_index}u64 -> WideSum::V{variant_index},"
-            )
-            .unwrap();
+            ),
         }
+        .unwrap();
     }
-    writeln!(source, "        _ -> WideSum::V31 {{ x: 62u32 }},").unwrap();
-    writeln!(source, "    }}\n}}").unwrap();
-
-    writeln!(source, "machine eval_variant(item: WideSum) -> u64 {{").unwrap();
-    writeln!(source, "    match item {{").unwrap();
-    for variant_index in 0..32usize {
-        if variant_index % 3 == 0 {
-            writeln!(
-                source,
-                "        WideSum::V{variant_index} {{ a, b }} -> a +% (b as u64),"
-            )
-            .unwrap();
-        } else if variant_index % 3 == 1 {
-            writeln!(
-                source,
-                "        WideSum::V{variant_index} {{ x }} -> x as u64,"
-            )
-            .unwrap();
-        } else {
-            writeln!(
-                source,
-                "        WideSum::V{variant_index} -> {variant_index}u64,"
-            )
-            .unwrap();
-        }
-    }
-    writeln!(source, "    }}\n}}").unwrap();
-
     writeln!(
         source,
-        r#"
-machine sum_all_variants(remaining: u64, acc: u64) -> u64
-    terminates by remaining
-{{
-    transition remaining == 0u64 {{
-        true -> acc,
-        false -> sum_all_variants_advance(remaining, acc),
-    }}
-
-    machine sum_all_variants_advance(remaining: u64, acc: u64) -> u64
-    terminates by remaining
-        requires remaining > 0u64 {{
-            let idx: u64 = remaining - 1u64;
-            let val: u64 = eval_variant(make_variant(idx));
-            sum_all_variants(idx, acc +% val)
-        }}
-}}
-"#
+        "        _ -> WideSum::V31 {{ x: 62u32 }},\n    }}\n}}\nmachine eval_variant(item: WideSum) -> u64 {{\n    match item {{"
     )
     .unwrap();
-
+    for variant_index in 0..32usize {
+        match variant_index % 3 {
+            0 => writeln!(
+                source,
+                "        WideSum::V{variant_index} {{ a, b }} -> a +% (b as u64),"
+            ),
+            1 => writeln!(
+                source,
+                "        WideSum::V{variant_index} {{ x }} -> x as u64,"
+            ),
+            _ => writeln!(
+                source,
+                "        WideSum::V{variant_index} -> {variant_index}u64,"
+            ),
+        }
+        .unwrap();
+    }
     let expected_sum: u64 = (0..32u64)
-        .map(|variant_index| {
-            if variant_index % 3 == 0 {
-                variant_index + (variant_index + 1)
-            } else if variant_index % 3 == 1 {
-                variant_index * 2
-            } else {
-                variant_index
-            }
+        .map(|variant_index| match variant_index % 3 {
+            0 => variant_index + (variant_index + 1),
+            1 => variant_index * 2,
+            _ => variant_index,
         })
         .sum();
     let expected_deep: u64 = 100 + 7 + 15;
-
     writeln!(
         source,
-        r#"
+        r#"    }}
+}}
+machine sum_all_variants(remaining: u64, acc: u64) -> u64 terminates by remaining {{
+    transition remaining == 0u64 {{ true -> acc, false -> sum_all_variants_advance(remaining, acc), }}
+    machine sum_all_variants_advance(remaining: u64, acc: u64) -> u64
+    terminates by remaining requires remaining > 0u64 {{
+        let idx: u64 = remaining - 1u64;
+        let val: u64 = eval_variant(make_variant(idx));
+        sum_all_variants(idx, acc +% val)
+    }}
+}}
 machine main() crashes? Trap {{
     let nested: Level15 = build_nested(100u64);
     let deep_val: u64 = read_deepest(nested);
@@ -828,67 +715,25 @@ machine main() crashes? Trap {{
 
 #[test]
 fn axis2_cfg_220_blocks_diamond_and_mutual_recursion_ranked() {
-    let mut source = String::new();
-
-    writeln!(source, "machine deep_diamonds(seed: u64) -> u64 {{").unwrap();
-    writeln!(source, "    mutable state: u64 = seed;").unwrap();
-    for step in 0..115usize {
-        let bit = (step % 7) as u64;
-        let add_t = (step * 3 + 1) as u64;
-        let add_f = (step * 5 + 2) as u64;
-        writeln!(
-            source,
-            "    state = match ((state >>% {bit}u64) & 1u64) == 0u64 {{ true -> state +% {add_t}u64, false -> state ^ {add_f}u64 }};"
-        )
-        .unwrap();
-    }
-    writeln!(source, "    state\n}}").unwrap();
-
+    let mut source =
+        String::from("machine deep_diamonds(seed: u64) -> u64 {\n    mutable state: u64 = seed;\n");
     let mut expected_diamond: u64 = 42;
     for step in 0..115usize {
         let bit = (step % 7) as u64;
-        let add_t = (step * 3 + 1) as u64;
-        let add_f = (step * 5 + 2) as u64;
+        let add_true = (step * 3 + 1) as u64;
+        let add_false = (step * 5 + 2) as u64;
+        writeln!(
+            source,
+            "    state = match ((state >>% {bit}u64) & 1u64) == 0u64 {{ true -> state +% {add_true}u64, false -> state ^ {add_false}u64 }};"
+        )
+        .unwrap();
         if ((expected_diamond >> bit) & 1) == 0 {
-            expected_diamond = expected_diamond.wrapping_add(add_t);
+            expected_diamond = expected_diamond.wrapping_add(add_true);
         } else {
-            expected_diamond ^= add_f;
+            expected_diamond ^= add_false;
         }
     }
-
-    // 3-way mutually recursive machines with ranking measures
-    writeln!(
-        source,
-        r#"
-machine tri_a(remaining: u64, acc: u64) -> u64
-    terminates by remaining
-{{
-    transition remaining == 0u64 {{
-        true -> acc,
-        false -> tri_b(remaining - 1u64, acc +% remaining),
-    }}
-}}
-
-machine tri_b(remaining: u64, acc: u64) -> u64
-    terminates by remaining
-{{
-    transition remaining == 0u64 {{
-        true -> acc +% 1000u64,
-        false -> tri_c(remaining - 1u64, acc +% (remaining *% 2u64)),
-    }}
-}}
-
-machine tri_c(remaining: u64, acc: u64) -> u64
-    terminates by remaining
-{{
-    transition remaining == 0u64 {{
-        true -> acc +% 2000u64,
-        false -> tri_a(remaining - 1u64, acc +% (remaining *% 3u64)),
-    }}
-}}
-"#
-    )
-    .unwrap();
+    writeln!(source, "    state\n}}").unwrap();
 
     let mut remaining_calls = 25u64;
     let mut accumulator = 0u64;
@@ -901,18 +746,24 @@ machine tri_c(remaining: u64, acc: u64) -> u64
                 _ => accumulator.wrapping_add(2000),
             };
         }
-        match phase {
-            0 => accumulator = accumulator.wrapping_add(remaining_calls),
-            1 => accumulator = accumulator.wrapping_add(remaining_calls.wrapping_mul(2)),
-            _ => accumulator = accumulator.wrapping_add(remaining_calls.wrapping_mul(3)),
-        }
+        accumulator = accumulator.wrapping_add(remaining_calls.wrapping_mul(u64::from(phase) + 1));
         remaining_calls -= 1;
         phase = (phase + 1) % 3;
     };
 
+    // 3-way mutually recursive machines with ranking measures
     writeln!(
         source,
         r#"
+machine tri_a(remaining: u64, acc: u64) -> u64 terminates by remaining {{
+    transition remaining == 0u64 {{ true -> acc, false -> tri_b(remaining - 1u64, acc +% remaining), }}
+}}
+machine tri_b(remaining: u64, acc: u64) -> u64 terminates by remaining {{
+    transition remaining == 0u64 {{ true -> acc +% 1000u64, false -> tri_c(remaining - 1u64, acc +% (remaining *% 2u64)), }}
+}}
+machine tri_c(remaining: u64, acc: u64) -> u64 terminates by remaining {{
+    transition remaining == 0u64 {{ true -> acc +% 2000u64, false -> tri_a(remaining - 1u64, acc +% (remaining *% 3u64)), }}
+}}
 machine main() crashes? Trap {{
     let d: u64 = deep_diamonds(42u64);
     let m: u64 = tri_a(25u64, 0u64);
@@ -934,246 +785,135 @@ machine main() crashes? Trap {{
 
 #[test]
 fn axis3_multi_package_diamond_permutations_audit_and_saved_psi_roundtrip() {
+    let host_target = project::host_target_name();
+    let shared_manifest = build_manifest::package_manifest("shared", "", "");
+    let branch_manifest = |package_name: &str| {
+        build_manifest::package_manifest(
+            package_name,
+            "use {omega}/build/dependency.omg;",
+            "    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../shared\" }));",
+        )
+    };
+    let left_manifest = branch_manifest("left");
+    let right_manifest = branch_manifest("right");
+
     for reverse_order in [false, true] {
-        let label = if reverse_order { "rev" } else { "fwd" };
+        let order_label = if reverse_order { "rev" } else { "fwd" };
         let workspace =
-            TemporaryDirectory::create(&format!("torture-diamond-{label}"), false).unwrap();
-        let root = workspace.path();
+            TemporaryDirectory::create(&format!("torture-diamond-{order_label}"), false).unwrap();
+        let root_directory = workspace.path();
 
-        let shared_directory = root.join("shared");
-        let left_directory = root.join("left");
-        let right_directory = root.join("right");
-        let application_directory = root.join("app");
-        for package_directory in [
-            &shared_directory,
-            &left_directory,
-            &right_directory,
-            &application_directory,
-        ] {
-            std::fs::create_dir_all(package_directory).unwrap();
-        }
-
-        std::fs::write(
-            shared_directory.join("build.omg"),
-            r#"
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Package { name: "shared" };
-}
-"#,
-        )
-        .unwrap();
-        let shared_main = if !reverse_order {
-            r#"
-public data Token { value: u64; tag: u16; }
-public boundary trait LeftService {
-    machine combine_left(token: Token) -> u64 reaches none;
-}
-public boundary trait RightService {
-    machine combine_right(token: Token) -> u64 reaches none;
-}
-public machine make_token(value: u64, tag: u16) -> Token reaches none {
-    Token { value: value, tag: tag }
-}
-"#
+        let shared_declarations = [
+            "public data Token { value: u64; tag: u16; }",
+            "public boundary trait LeftService { machine combine_left(token: Token) -> u64 reaches none; }",
+            "public boundary trait RightService { machine combine_right(token: Token) -> u64 reaches none; }",
+            "public machine make_token(value: u64, tag: u16) -> Token reaches none { Token { value: value, tag: tag } }",
+        ];
+        let shared_main = if reverse_order {
+            shared_declarations
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n")
         } else {
-            r#"
-public machine make_token(value: u64, tag: u16) -> Token reaches none {
-    Token { value: value, tag: tag }
-}
-public boundary trait RightService {
-    machine combine_right(token: Token) -> u64 reaches none;
-}
-public boundary trait LeftService {
-    machine combine_left(token: Token) -> u64 reaches none;
-}
-public data Token { value: u64; tag: u16; }
-"#
+            shared_declarations.join("\n")
         };
-        std::fs::write(shared_directory.join("main.omg"), shared_main).unwrap();
 
-        std::fs::write(
-            left_directory.join("build.omg"),
-            r#"
-use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Package { name: "left" };
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../shared" }),
-    );
-}
-"#,
-        )
-        .unwrap();
-        std::fs::write(
-            left_directory.join("main.omg"),
-            r#"
-use {shared}/main.omg as shared;
+        let left_main = r#"use {shared}/main.omg as shared;
 public LeftCombiner satisfies |shared|::LeftService {
-    machine combine_left(token: |shared|::Token) -> u64 reaches none {
-        token.value +% (token.tag as u64) +% 10u64
-    }
+    machine combine_left(token: |shared|::Token) -> u64 reaches none { token.value +% (token.tag as u64) +% 10u64 }
 }
 public machine compute_left(seed: u64) -> u64 reaches |shared|::LeftService {
     let tok: |shared|::Token = |shared|::make_token(seed, 3u16);
     |shared|::LeftService::combine_left(tok)
 }
-"#,
-        )
-        .unwrap();
-
-        std::fs::write(
-            right_directory.join("build.omg"),
-            r#"
-use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Package { name: "right" };
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../shared" }),
-    );
-}
-"#,
-        )
-        .unwrap();
-        std::fs::write(
-            right_directory.join("main.omg"),
-            r#"
-use {shared}/main.omg as shared;
+"#;
+        let right_main = r#"use {shared}/main.omg as shared;
 public RightCombiner satisfies |shared|::RightService {
-    machine combine_right(token: |shared|::Token) -> u64 reaches none {
-        (token.value *% 2u64) +% (token.tag as u64) +% 20u64
-    }
+    machine combine_right(token: |shared|::Token) -> u64 reaches none { (token.value *% 2u64) +% (token.tag as u64) +% 20u64 }
 }
 public machine compute_right(seed: u64) -> u64 reaches |shared|::RightService {
     let tok: |shared|::Token = |shared|::make_token(seed, 5u16);
     |shared|::RightService::combine_right(tok)
 }
-"#,
-        )
-        .unwrap();
-
-        let host_target = if cfg!(target_os = "windows") {
-            if cfg!(target_arch = "aarch64") {
-                "windows_arm64"
-            } else {
-                "windows_x86_64"
-            }
-        } else if cfg!(target_os = "macos") {
-            if cfg!(target_arch = "aarch64") {
-                "macos_arm64"
-            } else {
-                "macos_x86_64"
-            }
-        } else if cfg!(target_arch = "aarch64") {
-            "linux_arm64"
-        } else {
-            "linux_x86_64"
-        };
-        let application_build = if !reverse_order {
+"#;
+        let mut import_lines = [
+            "use {shared}/main.omg as shared;",
+            "use {left}/main.omg as left;",
+            "use {right}/main.omg as right;",
+        ];
+        let mut service_lines = [
+            "    let allowed_left: [BoundaryServiceReference; 1] = [Build::service::<|shared|::LeftService>(builder)];",
+            "    let allowed_right: [BoundaryServiceReference; 1] = [Build::service::<|shared|::RightService>(builder)];",
+        ];
+        let mut dependency_lines = [
+            "    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../shared\" }));",
+            "    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../left\" }), @allowed_left[..]);",
+            "    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../right\" }), @allowed_right[..]);",
+        ];
+        let mut provider_lines = [
             format!(
-                r#"
-use main.omg as app;
-use {{omega}}/build/dependency.omg;
-use {{shared}}/main.omg as shared;
-use {{left}}/main.omg as left;
-use {{right}}/main.omg as right;
-machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "diamond_app" }};
-    let allowed_left: [BoundaryServiceReference; 1] = [Build::service::<|shared|::LeftService>(builder)];
-    let allowed_right: [BoundaryServiceReference; 1] = [Build::service::<|shared|::RightService>(builder)];
-    _ = |dependency|::add(
-        builder,
-        |dependency|::from_source(Source::Path {{ location: "../shared" }}),
-    );
-    _ = |dependency|::add(
-        builder,
-        |dependency|::from_source(Source::Path {{ location: "../left" }}),
-        @allowed_left[..],
-    );
-    _ = |dependency|::add(
-        builder,
-        |dependency|::from_source(Source::Path {{ location: "../right" }}),
-        @allowed_right[..],
-    );
-    Build::select_provider::<|shared|::LeftService, |left|::LeftCombiner>(builder, {host_target});
-    Build::select_provider::<|shared|::RightService, |right|::RightCombiner>(builder, {host_target});
-    Build::bind(builder, {host_target}::ProgramEntry, |app|::main);
-}}
-"#
-            )
-        } else {
+                "    Build::select_provider::<|shared|::LeftService, |left|::LeftCombiner>(builder, {host_target});"
+            ),
             format!(
-                r#"
-use main.omg as app;
-use {{omega}}/build/dependency.omg;
-use {{right}}/main.omg as right;
-use {{left}}/main.omg as left;
-use {{shared}}/main.omg as shared;
-machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "diamond_app" }};
-    let allowed_right: [BoundaryServiceReference; 1] = [Build::service::<|shared|::RightService>(builder)];
-    let allowed_left: [BoundaryServiceReference; 1] = [Build::service::<|shared|::LeftService>(builder)];
-    _ = |dependency|::add(
-        builder,
-        |dependency|::from_source(Source::Path {{ location: "../right" }}),
-        @allowed_right[..],
-    );
-    _ = |dependency|::add(
-        builder,
-        |dependency|::from_source(Source::Path {{ location: "../left" }}),
-        @allowed_left[..],
-    );
-    _ = |dependency|::add(
-        builder,
-        |dependency|::from_source(Source::Path {{ location: "../shared" }}),
-    );
-    Build::select_provider::<|shared|::RightService, |right|::RightCombiner>(builder, {host_target});
-    Build::select_provider::<|shared|::LeftService, |left|::LeftCombiner>(builder, {host_target});
-    Build::bind(builder, {host_target}::ProgramEntry, |app|::main);
-}}
-"#
-            )
-        };
-        std::fs::write(application_directory.join("build.omg"), application_build).unwrap();
-
-        let application_main = if !reverse_order {
-            r#"
-use {left}/main.omg as left;
+                "    Build::select_provider::<|shared|::RightService, |right|::RightCombiner>(builder, {host_target});"
+            ),
+        ];
+        if reverse_order {
+            import_lines.reverse();
+            service_lines.reverse();
+            dependency_lines.reverse();
+            provider_lines.reverse();
+        }
+        let app_manifest = format!(
+            "use main.omg as app;\nuse {{omega}}/build/dependency.omg;\n{}\n\
+             machine build(builder: @mutable BuildPlan) {{\n\
+             \x20   builder.product = BuildProduct::Application {{ name: \"diamond_app\" }};\n\
+             {}\n{}\n{}\n\
+             \x20   Build::bind(builder, {host_target}::ProgramEntry, |app|::main);\n\
+             }}\n",
+            import_lines.join("\n"),
+            service_lines.join("\n"),
+            dependency_lines.join("\n"),
+            provider_lines.join("\n"),
+        );
+        let app_main = if !reverse_order {
+            r#"use {left}/main.omg as left;
 use {right}/main.omg as right;
 use {shared}/main.omg as shared;
 machine main() crashes? Trap reaches |shared|::LeftService, |shared|::RightService {
     let l: u64 = |left|::compute_left(7u64);
     let r: u64 = |right|::compute_right(7u64);
-    transition l == 20u64 && r == 39u64 {
-        true -> {},
-        false -> { crash Trap; },
-    }
+    transition l == 20u64 && r == 39u64 { true -> {}, false -> { crash Trap; }, }
 }
 "#
         } else {
-            r#"
-use {right}/main.omg as right;
+            r#"use {right}/main.omg as right;
 use {left}/main.omg as left;
 use {shared}/main.omg as shared;
 machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftService {
     let r: u64 = |right|::compute_right(7u64);
     let l: u64 = |left|::compute_left(7u64);
-    transition l == 20u64 && r == 39u64 {
-        true -> {},
-        false -> { crash Trap; },
-    }
+    transition l == 20u64 && r == 39u64 { true -> {}, false -> { crash Trap; }, }
 }
 "#
         };
-        std::fs::write(application_directory.join("main.omg"), application_main).unwrap();
+        project::write(
+            root_directory,
+            &[
+                ("shared/build.omg", &shared_manifest),
+                ("shared/main.omg", &shared_main),
+                ("left/build.omg", &left_manifest),
+                ("left/main.omg", left_main),
+                ("right/build.omg", &right_manifest),
+                ("right/main.omg", right_main),
+                ("app/build.omg", &app_manifest),
+                ("app/main.omg", app_main),
+            ],
+        );
 
-        for (package_name, dependency_directory) in [
-            ("shared", &shared_directory),
-            ("left", &left_directory),
-            ("right", &right_directory),
-        ] {
-            let audit = omega_command(dependency_directory)
+        for package_name in ["shared", "left", "right"] {
+            let audit_output = omega_with_library(&root_directory.join(package_name))
                 .args([
                     "packages",
                     "audit",
@@ -1185,46 +925,38 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
                 .output()
                 .expect("omega packages audit runs");
             assert!(
-                matches!(audit.status.code(), Some(0 | 3)),
-                "[{label}/{package_name}] packages audit failed:\n{}",
-                combined_output(&audit)
+                matches!(audit_output.status.code(), Some(0 | 3)),
+                "[{order_label}/{package_name}] packages audit failed:\n{}",
+                format_output_report(&audit_output)
             );
-            let stdout = String::from_utf8_lossy(&audit.stdout);
+            let stdout = String::from_utf8_lossy(&audit_output.stdout);
             assert!(
                 stdout.contains("fresh-analysis complete"),
-                "[{label}/{package_name}] unexpected audit report:\n{stdout}"
+                "[{order_label}/{package_name}] unexpected audit report:\n{stdout}"
             );
         }
 
-        let psi_run = omega_command(&application_directory)
-            .args(["run", "build.omg"])
-            .output()
-            .expect("omega run diamond app");
-        assert!(
-            psi_run.status.success(),
-            "[{label}] diamond Psi run failed:\n{}",
-            combined_output(&psi_run)
-        );
-        assert!(
-            psi_run.stdout.is_empty() && psi_run.stderr.is_empty(),
-            "[{label}] unexpected diamond Psi output:\n{}",
-            combined_output(&psi_run)
+        let app_directory = root_directory.join("app");
+        assert_silent_omega_succeeds(
+            &app_directory,
+            &["run", "build.omg"],
+            &format!("[{order_label}] diamond Psi run"),
         );
 
-        let mut build_command = omega_command(&application_directory);
+        let mut build_command = omega_with_library(&app_directory);
         build_command.args(["build", "--every-validator", "build.omg"]);
-        let built = project::build_and_run_command(&mut build_command);
+        let built_program = project::build_and_run_command(&mut build_command);
         assert!(
-            built.compiler.status.success(),
-            "[{label}] diamond native build failed:\n{}",
-            combined_output(&built.compiler)
+            built_program.compiler.status.success(),
+            "[{order_label}] diamond native build failed:\n{}",
+            format_output_report(&built_program.compiler)
         );
         assert!(
-            built.execution.unwrap().status.success(),
-            "[{label}] diamond native execution failed"
+            built_program.execution.unwrap().status.success(),
+            "[{order_label}] diamond native execution failed"
         );
 
-        let emit = omega_command(&application_directory)
+        let emit_output = omega_with_library(&app_directory)
             .args([
                 "--emit-psi",
                 "product.psi",
@@ -1235,59 +967,55 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
             .output()
             .expect("omega --emit-psi");
         assert!(
-            emit.status.success(),
-            "[{label}] --emit-psi failed:\n{}",
-            combined_output(&emit)
+            emit_output.status.success(),
+            "[{order_label}] --emit-psi failed:\n{}",
+            format_output_report(&emit_output)
         );
-        let emit_stdout = String::from_utf8_lossy(&emit.stdout);
-        let manifest = emit_stdout
+        let emit_stdout = String::from_utf8_lossy(&emit_output.stdout);
+        let manifest_identity = emit_stdout
             .lines()
             .find_map(|line| line.strip_prefix("Psi manifest "))
-            .unwrap_or_else(|| panic!("[{label}] missing Psi manifest line:\n{emit_stdout}"))
+            .unwrap_or_else(|| panic!("[{order_label}] missing Psi manifest line:\n{emit_stdout}"))
             .to_string();
 
-        let inspect = omega_command(&application_directory)
+        let inspect_output = omega_with_library(&app_directory)
             .args(["psi", "inspect", "--artifact", "product.psi"])
             .output()
             .expect("omega psi inspect --artifact");
         assert!(
-            inspect.status.success(),
-            "[{label}] psi inspect --artifact failed:\n{}",
-            combined_output(&inspect)
+            inspect_output.status.success(),
+            "[{order_label}] psi inspect --artifact failed:\n{}",
+            format_output_report(&inspect_output)
         );
 
-        let reopen_psi = omega_command(&application_directory)
-            .args(["run", "--trusted-artifact", &manifest, "product.psi"])
-            .output()
-            .expect("omega run --trusted-artifact");
-        assert!(
-            reopen_psi.status.success(),
-            "[{label}] run --trusted-artifact failed:\n{}",
-            combined_output(&reopen_psi)
-        );
-        assert!(
-            reopen_psi.stdout.is_empty() && reopen_psi.stderr.is_empty(),
-            "[{label}] unexpected reopened Psi output:\n{}",
-            combined_output(&reopen_psi)
+        assert_silent_omega_succeeds(
+            &app_directory,
+            &[
+                "run",
+                "--trusted-artifact",
+                &manifest_identity,
+                "product.psi",
+            ],
+            &format!("[{order_label}] run --trusted-artifact"),
         );
 
-        let mut reopen_native_command = omega_command(&application_directory);
+        let mut reopen_native_command = omega_with_library(&app_directory);
         reopen_native_command.args([
             "--trusted-artifact",
-            &manifest,
+            &manifest_identity,
             "--target",
             host_target,
             "product.psi",
         ]);
-        let reopen_built = project::build_and_run_command(&mut reopen_native_command);
+        let reopened_program = project::build_and_run_command(&mut reopen_native_command);
         assert!(
-            reopen_built.compiler.status.success(),
-            "[{label}] native --trusted-artifact reopen failed:\n{}",
-            combined_output(&reopen_built.compiler)
+            reopened_program.compiler.status.success(),
+            "[{order_label}] native --trusted-artifact reopen failed:\n{}",
+            format_output_report(&reopened_program.compiler)
         );
         assert!(
-            reopen_built.execution.unwrap().status.success(),
-            "[{label}] reopened native binary execution failed"
+            reopened_program.execution.unwrap().status.success(),
+            "[{order_label}] reopened native binary execution failed"
         );
     }
 }
@@ -1298,7 +1026,7 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
 
 #[test]
 fn axis4_negative_soundness_torture() {
-    let negative_cases: &[(&str, &str, &str)] = &[
+    for (case_name, source, expected_fragment) in [
         (
             "unproved-u8-overflow",
             "machine add(a: u8, b: u8) -> u8 { a + b }\nmachine main() { _ = add(200u8, 100u8); }",
@@ -1374,10 +1102,8 @@ fn axis4_negative_soundness_torture() {
             "boundary trait AuditLog { machine ping() reaches none; }\nmachine privileged() reaches AuditLog {}\nmachine restricted() reaches none { privileged(); }\nmachine main() { restricted(); }",
             "reach",
         ),
-    ];
-
-    for (name, source, expected_fragment) in negative_cases {
-        assert_sound_rejection(name, source, expected_fragment);
+    ] {
+        assert_sound_rejection(case_name, source, expected_fragment);
     }
 }
 
@@ -1394,10 +1120,7 @@ machine narrow_mix(a: u1, b: u7, c: u13, d: u31, e: u63, f: i7, g: i13, h: i31, 
     let y2: i31 = (h +% 1i31) +| (y1 as i31);
     let y3: i63 = (k -% 1i63) +% (y2 as i63);
     let ok: bool8 = y3 == y3;
-    transition ok {
-        true -> x4 as u64,
-        false -> 0u64,
-    }
+    transition ok { true -> x4 as u64, false -> 0u64, }
 }
 "#,
     );
@@ -1413,60 +1136,53 @@ machine narrow_mix(a: u1, b: u7, c: u13, d: u31, e: u63, f: i7, g: i13, h: i31, 
         .collect();
     writeln!(
         source,
-        "machine wide_call({}) -> u64 {{ {} }}",
+        "machine wide_call({}) -> u64 {{ {} }}\n\
+         machine main() crashes? Trap {{\n\
+         \x20   let a: u64 = narrow_mix(1u1, 127u7, 8191u13, 2147483647u31, 9223372036854775807u63, -64i7, -4096i13, -1073741824i31, -4611686018427387904i63);\n\
+         \x20   let b: u64 = wide_call({});\n\
+         \x20   transition a == a && b == 630u64 {{ true -> {{}}, false -> {{ crash Trap; }}, }}\n\
+         }}\n",
         parameter_declarations.join(", "),
-        parameter_references.join(" +% ")
-    )
-    .unwrap();
-    writeln!(
-        source,
-        r#"
-machine main() crashes? Trap {{
-    let a: u64 = narrow_mix(1u1, 127u7, 8191u13, 2147483647u31, 9223372036854775807u63, -64i7, -4096i13, -1073741824i31, -4611686018427387904i63);
-    let b: u64 = wide_call({});
-    transition a == a && b == 630u64 {{
-        true -> {{}},
-        false -> {{ crash Trap; }},
-    }}
-}}
-"#,
+        parameter_references.join(" +% "),
         call_arguments.join(", ")
     )
     .unwrap();
 
-    let directory = project::stage("torture-cross-target", &[("main.omg", &source)]);
-    for target in [
+    let scratch_directory = project::stage("torture-cross-target", &[("main.omg", &source)]);
+    for target_name in [
         "linux_x86_64",
         "linux_arm64",
         "macos_arm64",
         "windows_x86_64",
         "windows_arm64",
     ] {
-        let output_directory = directory.path().join(format!("out-{target}"));
-        let report_file = directory.path().join(format!("report-{target}.txt"));
-        let output = omega_command(directory.path())
+        let output_directory = scratch_directory.path().join(format!("out-{target_name}"));
+        let report_path = scratch_directory
+            .path()
+            .join(format!("report-{target_name}.txt"));
+        let output = omega_with_library(scratch_directory.path())
             .args([
                 "build",
                 "--every-validator",
                 "--target",
-                target,
+                target_name,
                 "--build-dir",
                 output_directory.to_str().unwrap(),
                 "--report-file",
-                report_file.to_str().unwrap(),
+                report_path.to_str().unwrap(),
                 "main.omg",
             ])
             .output()
             .expect("omega cross-target build runs");
         assert!(
             output.status.success(),
-            "[cross-target/{target}] build with --every-validator failed:\n{}",
-            combined_output(&output)
+            "[cross-target/{target_name}] build with --every-validator failed:\n{}",
+            format_output_report(&output)
         );
-        let report = std::fs::read_to_string(&report_file).unwrap_or_default();
+        let report = std::fs::read_to_string(&report_path).unwrap_or_default();
         assert!(
             !report.contains("failed"),
-            "[cross-target/{target}] validator failure in report:\n{report}"
+            "[cross-target/{target_name}] validator failure in report:\n{report}"
         );
     }
 }

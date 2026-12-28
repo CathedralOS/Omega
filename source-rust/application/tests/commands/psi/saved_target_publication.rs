@@ -1,278 +1,271 @@
 // We verify multi-target saved Psi publication: isolated per-target output failures,
 // source-free consumption across all hosted targets, macOS foreign-import agreement,
 // and saved case predicates.
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../../support/project.rs"]
 mod project;
 
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fs;
+use std::path::{Path, PathBuf};
+
+fn extract_psi_manifest(report: &str) -> String {
+    report
+        .lines()
+        .find_map(|line| line.strip_prefix("Psi manifest "))
+        .unwrap_or_else(|| panic!("missing Psi manifest line in:\n{report}"))
+        .to_owned()
+}
+
+fn emit_psi_for_targets(
+    producer_directory: &Path,
+    artifact_path: &Path,
+    targets: &[&str],
+) -> String {
+    let artifact_text = artifact_path.to_str().unwrap();
+    let mut arguments = vec!["--emit-psi", artifact_text];
+    for target_name in targets {
+        arguments.extend(["--target", *target_name]);
+    }
+    arguments.push("build.omg");
+    let output = project::omega(producer_directory, &arguments);
+    assert!(
+        output.status.success(),
+        "{}",
+        project::combined_output(&output)
+    );
+    extract_psi_manifest(&String::from_utf8(output.stdout).unwrap())
+}
+
+fn assert_published_executables(root_directory: &Path, report: &str, expected: &[(&str, &[u8])]) {
+    let executables: Vec<PathBuf> = report
+        .lines()
+        .filter_map(|line| line.strip_prefix("executable "))
+        .map(PathBuf::from)
+        .collect();
+    assert_eq!(executables.len(), expected.len(), "{report}");
+    for (executable_path, (relative_path, expected_magic)) in executables.iter().zip(expected) {
+        assert!(
+            fs::read(executable_path)
+                .unwrap()
+                .starts_with(expected_magic),
+            "{relative_path}"
+        );
+        assert_eq!(
+            executable_path.canonicalize().unwrap(),
+            root_directory.join(relative_path).canonicalize().unwrap()
+        );
+    }
+}
 
 // The callback writes a record through a slice. Its public frame is opaque
 // even though the generic wrapper owns the buffer locally.
 #[test]
 fn saved_callback_keeps_the_selected_write_ceiling() {
     let source = include_str!("../../fixtures/callables/run/opaque_callback_local/main.omg");
-    let scratch = project::stage("saved-callback-frame", &[("main.omg", source)]);
-    let root = scratch.path();
-    let issued = project::omega(root, &["--emit-psi", "program.psi", "main.omg"]);
-    assert!(issued.status.success(), "{issued:?}");
-    fs::remove_file(root.join("main.omg")).unwrap();
-    let reopened = project::omega(root, &["run", "program.psi"]);
-    assert!(reopened.status.success(), "{reopened:?}");
-    assert!(reopened.stdout.is_empty(), "{reopened:?}");
+    let scratch_directory = project::stage("saved-callback-frame", &[("main.omg", source)]);
+    let root_directory = scratch_directory.path();
+    project::assert_omega_succeeds(root_directory, &["--emit-psi", "program.psi", "main.omg"]);
+    fs::remove_file(root_directory.join("main.omg")).unwrap();
+    let reopened = project::omega(root_directory, &["run", "program.psi"]);
+    assert!(
+        reopened.status.success() && reopened.stdout.is_empty(),
+        "{reopened:?}"
+    );
 }
 
 #[test]
 fn a_failed_target_preserves_earlier_and_later_publications() {
-    let project = TemporaryDirectory::create("saved-target-publication", false).unwrap();
-    let root = project.path();
-    let run = |command_arguments: &[&str]| {
-        let mut command_arguments = command_arguments.to_vec();
-        for target in ["linux_arm64", "linux_x86_64", "windows_x86_64"] {
-            command_arguments.extend(["--target", target]);
-        }
-        project::omega(root, &command_arguments)
-    };
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/calls/run/scalar_contract_route_exit");
-    for file in ["main.omg", "build.omg"] {
-        fs::copy(fixture.join(file), root.join(file)).unwrap();
+    let scratch_directory = TemporaryDirectory::create("saved-target-publication", false).unwrap();
+    let root_directory = scratch_directory.path();
+    let fixture_directory =
+        project::workspace_fixture_directory("calls/run/scalar_contract_route_exit");
+    for file_name in ["main.omg", "build.omg"] {
+        fs::copy(
+            fixture_directory.join(file_name),
+            root_directory.join(file_name),
+        )
+        .unwrap();
     }
 
-    let issued = run(&["--emit-psi", "product.psi", "build.omg"]);
-    assert!(issued.status.success(), "{issued:?}");
-    let report = String::from_utf8(issued.stdout).unwrap();
-    let manifest = report
-        .lines()
-        .find_map(|line| line.strip_prefix("Psi manifest "))
-        .unwrap();
+    let targets = ["linux_arm64", "linux_x86_64", "windows_x86_64"];
+    let manifest = emit_psi_for_targets(
+        root_directory,
+        &root_directory.join("product.psi"),
+        &targets,
+    );
 
-    fs::create_dir(root.join("out")).unwrap();
-    fs::write(root.join("out/linux_x86_64"), b"occupied").unwrap();
-    let batch = run(&[
+    fs::create_dir(root_directory.join("out")).unwrap();
+    fs::write(root_directory.join("out/linux_x86_64"), b"occupied").unwrap();
+    let mut batch_arguments = vec![
         "--trusted-artifact",
-        manifest,
+        manifest.as_str(),
         "--build-dir",
         "out",
-        "product.psi",
-    ]);
+    ];
+    for target_name in targets {
+        batch_arguments.extend(["--target", target_name]);
+    }
+    batch_arguments.push("product.psi");
+    let batch = project::omega(root_directory, &batch_arguments);
     assert_eq!(batch.status.code(), Some(1), "{batch:?}");
     let errors = String::from_utf8(batch.stderr).unwrap();
     assert!(errors.contains("target linux_x86_64 failed"), "{errors}");
     assert_eq!(
-        fs::read(root.join("out/linux_x86_64")).unwrap(),
+        fs::read(root_directory.join("out/linux_x86_64")).unwrap(),
         b"occupied"
     );
 
     let report = String::from_utf8(batch.stdout).unwrap();
-    let executables: Vec<_> = report
-        .lines()
-        .filter_map(|line| line.strip_prefix("executable "))
-        .map(std::path::PathBuf::from)
-        .collect();
-    assert_eq!(executables.len(), 2, "{report}");
-    for (executable, (file, signature)) in executables.iter().zip([
-        ("out/linux_arm64/omega-program", b"\x7fELF".as_slice()),
-        ("out/windows_x86_64/omega-program.exe", b"MZ".as_slice()),
-    ]) {
-        assert!(
-            fs::read(executable).unwrap().starts_with(signature),
-            "{file}"
-        );
-        assert_eq!(
-            executable.canonicalize().unwrap(),
-            root.join(file).canonicalize().unwrap()
-        );
-    }
+    assert_published_executables(
+        root_directory,
+        &report,
+        &[
+            ("out/linux_arm64/omega-program", b"\x7fELF"),
+            ("out/windows_x86_64/omega-program.exe", b"MZ"),
+        ],
+    );
 }
 
 #[test]
 fn saved_psi_consumes_after_producer_exits_across_all_hosted_targets() {
     let workspace = TemporaryDirectory::create("saved-psi-after-producer-exit", false).unwrap();
-    let producer = workspace.path().join("producer");
-    let consumer = workspace.path().join("consumer");
-    fs::create_dir_all(&producer).unwrap();
-    fs::create_dir_all(&consumer).unwrap();
-
-    fs::write(
-        producer.join("main.omg"),
-        "machine main() crashes? Trap {\n    let value: i64 = 19 + 23;\n    transition value == 42 {\n        true -> ok(),\n        false -> bad(),\n    }\n    machine ok() {}\n    machine bad() crashes Trap { crash Trap; }\n}\n",
-    )
-    .unwrap();
-    fs::write(
-        producer.join("build.omg"),
-        "use main.omg as app;\n\
-         machine build(builder: @mutable BuildPlan) {\n\
-             builder.product = BuildProduct::Application { name: \"saved_after_exit\" };\n\
-             Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n\
-             Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);\n\
-             Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);\n\
-             Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);\n\
-             Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);\n\
-             Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);\n\
-         }\n",
-    )
-    .unwrap();
-
-    let all_targets = [
-        "linux_x86_64",
-        "linux_arm64",
-        "macos_arm64",
-        "macos_x86_64",
-        "windows_x86_64",
-        "windows_arm64",
-    ];
-    let saved_path = consumer.join("product.psi");
-    let mut emit_arguments = vec!["--emit-psi", saved_path.to_str().unwrap()];
-    for target in all_targets {
-        emit_arguments.extend(["--target", target]);
-    }
-    emit_arguments.push("build.omg");
-    let issued = project::omega(&producer, &emit_arguments);
-    assert!(
-        issued.status.success(),
-        "{}",
-        String::from_utf8_lossy(&issued.stderr)
-    );
-    let manifest = String::from_utf8(issued.stdout)
-        .unwrap()
-        .lines()
-        .find_map(|line| line.strip_prefix("Psi manifest "))
-        .expect("emit-psi reports manifest identity")
-        .to_owned();
-
-    // Remove the entire producer tree after the producer process has exited.
-    fs::remove_dir_all(&producer).unwrap();
-    assert!(!producer.exists());
-
-    // Inspect the saved artifact without any source tree.
-    let inspected = project::omega(&consumer, &["psi", "inspect", "--artifact", "product.psi"]);
-    assert!(
-        inspected.status.success(),
-        "{}",
-        String::from_utf8_lossy(&inspected.stderr)
-    );
-    let inspect_output = String::from_utf8(inspected.stdout).unwrap();
-    assert!(
-        inspect_output.contains("psi program_fingerprint="),
-        "{inspect_output}"
+    let producer_directory = workspace.path().join("producer");
+    let consumer_directory = workspace.path().join("consumer");
+    fs::create_dir_all(&consumer_directory).unwrap();
+    project::write(
+        &producer_directory,
+        &[
+            (
+                "main.omg",
+                &build_manifest::trap_check_program(
+                    "",
+                    "",
+                    "    let value: i64 = 19 + 23;",
+                    "value == 42",
+                ),
+            ),
+            (
+                "build.omg",
+                &build_manifest::hosted_application_manifest(
+                    "saved_after_exit",
+                    "|app|::main",
+                    build_manifest::ALL_HOSTED_TARGETS,
+                    &[],
+                    &[],
+                    &[],
+                    "",
+                ),
+            ),
+        ],
     );
 
-    // Interpret both contained (untrusted) and trusted saved Psi.
-    for command_arguments in [
-        vec!["run", "product.psi"],
-        vec!["run", "--trusted-artifact", &manifest, "product.psi"],
+    let manifest = emit_psi_for_targets(
+        &producer_directory,
+        &consumer_directory.join("product.psi"),
+        build_manifest::ALL_HOSTED_TARGETS,
+    );
+
+    fs::remove_dir_all(&producer_directory).unwrap();
+    assert!(!producer_directory.exists());
+
+    let inspect_report = project::assert_omega_succeeds(
+        &consumer_directory,
+        &["psi", "inspect", "--artifact", "product.psi"],
+    );
+    assert!(
+        inspect_report.contains("psi program_fingerprint="),
+        "{inspect_report}"
+    );
+
+    for run_arguments in [
+        &["run", "product.psi"][..],
+        &["run", "--trusted-artifact", &manifest, "product.psi"][..],
     ] {
-        let ran = project::omega(&consumer, &command_arguments);
-        let stderr = String::from_utf8_lossy(&ran.stderr);
-        assert!(ran.status.success(), "{command_arguments:?}: {stderr}");
-        assert!(stderr.is_empty(), "{command_arguments:?}: {stderr}");
-    }
-
-    // Compile the saved Psi to every hosted target in one consumer invocation.
-    let mut compile_arguments = vec!["--trusted-artifact", &manifest, "--build-dir", "out"];
-    for target in all_targets {
-        compile_arguments.extend(["--target", target]);
-    }
-    compile_arguments.push("product.psi");
-    let built = project::omega(&consumer, &compile_arguments);
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let report = String::from_utf8(built.stdout).unwrap();
-    let executables: Vec<_> = report
-        .lines()
-        .filter_map(|line| line.strip_prefix("executable "))
-        .map(std::path::PathBuf::from)
-        .collect();
-    assert_eq!(executables.len(), all_targets.len(), "{report}");
-    let expected = [
-        ("out/linux_arm64/omega-program", b"\x7fELF".as_slice()),
-        ("out/linux_x86_64/omega-program", b"\x7fELF".as_slice()),
-        (
-            "out/macos_arm64/omega-program",
-            b"\xcf\xfa\xed\xfe".as_slice(),
-        ),
-        (
-            "out/macos_x86_64/omega-program",
-            b"\xcf\xfa\xed\xfe".as_slice(),
-        ),
-        ("out/windows_x86_64/omega-program.exe", b"MZ".as_slice()),
-        ("out/windows_arm64/omega-program.exe", b"MZ".as_slice()),
-    ];
-    for (executable, (relative, magic)) in executables.iter().zip(expected) {
-        let bytes = fs::read(executable).unwrap();
-        assert!(bytes.starts_with(magic), "{relative}");
-        assert_eq!(
-            executable.canonicalize().unwrap(),
-            consumer.join(relative).canonicalize().unwrap()
+        let ran = project::omega(&consumer_directory, run_arguments);
+        assert!(
+            ran.status.success() && ran.stderr.is_empty(),
+            "{run_arguments:?}: {}",
+            project::combined_output(&ran)
         );
     }
 
-    // Execute the host's native binary and confirm agreement with Psi.
-    if let Some(host) = target::TargetProfile::host_if_supported() {
+    let mut compile_arguments = vec!["--trusted-artifact", &manifest, "--build-dir", "out"];
+    for target_name in build_manifest::ALL_HOSTED_TARGETS {
+        compile_arguments.extend(["--target", *target_name]);
+    }
+    compile_arguments.push("product.psi");
+    let built = project::omega(&consumer_directory, &compile_arguments);
+    assert!(
+        built.status.success(),
+        "{}",
+        project::combined_output(&built)
+    );
+    let report = String::from_utf8(built.stdout).unwrap();
+    assert_published_executables(
+        &consumer_directory,
+        &report,
+        &[
+            ("out/linux_arm64/omega-program", b"\x7fELF"),
+            ("out/linux_x86_64/omega-program", b"\x7fELF"),
+            ("out/macos_arm64/omega-program", b"\xcf\xfa\xed\xfe"),
+            ("out/macos_x86_64/omega-program", b"\xcf\xfa\xed\xfe"),
+            ("out/windows_x86_64/omega-program.exe", b"MZ"),
+            ("out/windows_arm64/omega-program.exe", b"MZ"),
+        ],
+    );
+
+    if let Some(host_profile) = target::TargetProfile::host_if_supported() {
         let binary_name = if cfg!(windows) {
             "omega-program.exe"
         } else {
             "omega-program"
         };
-        let host_binary = consumer
+        let host_binary = consumer_directory
             .join("out")
-            .join(host.target_name())
+            .join(host_profile.target_name())
             .join(binary_name);
-        let native = std::process::Command::new(&host_binary)
-            .current_dir(&consumer)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
-        assert!(
-            native.status.success(),
-            "native exit {:?}, stderr={}",
-            native.status.code(),
-            String::from_utf8_lossy(&native.stderr)
-        );
+        project::assert_executable_exit(&host_binary, 0, "saved Psi host native execution");
     }
 
-    // Negative controls: CLI usage errors (64) and consumer admission refusals (1).
     for usage_arguments in [
-        vec!["build", "--trusted-artifact", &manifest, "product.psi"],
-        vec![
+        &["build", "--trusted-artifact", &manifest, "product.psi"][..],
+        &[
             "--trusted-artifact",
             &manifest,
             "--allow",
             "Network",
             "product.psi",
-        ],
-        vec!["run", "--build-input", "main.omg", "product.psi"],
+        ][..],
+        &["run", "--build-input", "main.omg", "product.psi"][..],
     ] {
-        let rejected = project::omega(&consumer, &usage_arguments);
+        let rejected = project::omega(&consumer_directory, usage_arguments);
         assert_eq!(
             rejected.status.code(),
             Some(64),
             "{usage_arguments:?}: {}",
-            String::from_utf8_lossy(&rejected.stderr)
+            project::combined_output(&rejected)
         );
     }
 
     let wrong_manifest = "0".repeat(64);
     for refusal_arguments in [
-        vec!["--trusted-artifact", &wrong_manifest, "product.psi"],
-        vec![
+        &["--trusted-artifact", &wrong_manifest, "product.psi"][..],
+        &[
             "--trusted-artifact",
             &manifest,
             "--max-psi-input-bytes",
             "8",
             "product.psi",
-        ],
+        ][..],
     ] {
-        let refused = project::omega(&consumer, &refusal_arguments);
+        let refused = project::omega(&consumer_directory, refusal_arguments);
         assert_eq!(
             refused.status.code(),
             Some(1),
             "{refusal_arguments:?}: {}",
-            String::from_utf8_lossy(&refused.stderr)
+            project::combined_output(&refused)
         );
     }
 }
@@ -283,11 +276,7 @@ fn saved_psi_consumes_after_producer_exits_across_all_hosted_targets() {
 ))]
 #[test]
 fn macos_host_consumes_saved_psi_with_foreign_imports_and_agrees_natively() {
-    let target_name = if cfg!(target_arch = "x86_64") {
-        "macos_x86_64"
-    } else {
-        "macos_arm64"
-    };
+    let target_name = project::host_target_name();
     let expected_cpu_type: [u8; 4] = if cfg!(target_arch = "x86_64") {
         0x0100_0007u32.to_le_bytes()
     } else {
@@ -295,14 +284,15 @@ fn macos_host_consumes_saved_psi_with_foreign_imports_and_agrees_natively() {
     };
 
     let workspace = TemporaryDirectory::create("macos-saved-psi-foreign", false).unwrap();
-    let producer = workspace.path().join("producer");
-    let consumer = workspace.path().join("consumer");
-    fs::create_dir_all(&producer).unwrap();
-    fs::create_dir_all(&consumer).unwrap();
-
-    fs::write(
-        producer.join("main.omg"),
-        r#"use {omega}/language/core/authority/process_authority.omg;
+    let producer_directory = workspace.path().join("producer");
+    let consumer_directory = workspace.path().join("consumer");
+    fs::create_dir_all(&consumer_directory).unwrap();
+    project::write(
+        &producer_directory,
+        &[
+            (
+                "main.omg",
+                r#"use {omega}/language/core/authority/process_authority.omg;
 
 public data Transform [copy] { a: f64; b: f64; c: f64; d: f64; tx: f64; ty: f64; }
 
@@ -343,12 +333,11 @@ machine main() reaches AffineTransforms + |process_authority|::StandardOutput cr
     machine failed() crashes Trap { crash Trap; }
 }
 "#,
-    )
-    .unwrap();
-    fs::write(
-        producer.join("build.omg"),
-        format!(
-            r#"use main.omg as app;
+            ),
+            (
+                "build.omg",
+                &format!(
+                    r#"use main.omg as app;
 use {{omega}}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {{
@@ -366,36 +355,18 @@ machine build(builder: @mutable BuildPlan) {{
         }} }});
 }}
 "#
-        ),
-    )
-    .unwrap();
-
-    let saved_path = consumer.join("product.psi");
-    let issued = project::omega(
-        &producer,
-        &[
-            "--emit-psi",
-            saved_path.to_str().unwrap(),
-            "--target",
-            target_name,
-            "build.omg",
+                ),
+            ),
         ],
     );
-    assert!(
-        issued.status.success(),
-        "{}",
-        String::from_utf8_lossy(&issued.stderr)
-    );
-    let manifest = String::from_utf8(issued.stdout)
-        .unwrap()
-        .lines()
-        .find_map(|line| line.strip_prefix("Psi manifest "))
-        .expect("emit-psi reports manifest identity")
-        .to_owned();
 
-    // Record the host's reviewed native bindings in a lock file before removing the producer tree.
-    let review = project::omega(
-        &producer,
+    let manifest = emit_psi_for_targets(
+        &producer_directory,
+        &consumer_directory.join("product.psi"),
+        &[target_name],
+    );
+    project::assert_omega_succeeds(
+        &producer_directory,
         &[
             "packages",
             "update",
@@ -411,36 +382,28 @@ machine build(builder: @mutable BuildPlan) {{
             "--dangerously-accept-all",
         ],
     );
-    assert!(
-        review.status.success(),
-        "packages update failed: {}",
-        String::from_utf8_lossy(&review.stderr)
-    );
-    let lock = workspace.path().join("approved.lock");
-    fs::rename(producer.join("omega.lock"), &lock).unwrap();
-    let approval = {
-        wire::crypto::blake3::hash(&fs::read(&lock).unwrap())
-            .to_hex()
-            .to_string()
-    };
+    let lock_path = workspace.path().join("approved.lock");
+    fs::rename(producer_directory.join("omega.lock"), &lock_path).unwrap();
+    let approval_digest = wire::crypto::blake3::hash(&fs::read(&lock_path).unwrap())
+        .to_hex()
+        .to_string();
 
-    // Remove producer source tree after the producer exits.
-    fs::remove_dir_all(&producer).unwrap();
-    assert!(!producer.exists());
+    fs::remove_dir_all(&producer_directory).unwrap();
+    assert!(!producer_directory.exists());
 
+    let absent_sdk = consumer_directory.join("absent-sdk");
     let consumer_omega = |arguments: &[&str]| {
-        std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
-            .env("OMEGA_LIBRARY_ROOT", consumer.join("absent-sdk"))
-            .env("OMEGA_HOST_PACKAGE_LOCK", &lock)
-            .env("OMEGA_HOST_PACKAGE_LOCK_BLAKE3", &approval)
-            .args(arguments)
-            .current_dir(&consumer)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap()
+        project::omega_with_env(
+            &consumer_directory,
+            arguments,
+            &[
+                ("OMEGA_LIBRARY_ROOT", absent_sdk.to_str().unwrap()),
+                ("OMEGA_HOST_PACKAGE_LOCK", lock_path.to_str().unwrap()),
+                ("OMEGA_HOST_PACKAGE_LOCK_BLAKE3", &approval_digest),
+            ],
+        )
     };
 
-    // Untrusted native compilation from saved Psi must be refused.
     let untrusted = consumer_omega(&[
         "--target",
         target_name,
@@ -448,44 +411,31 @@ machine build(builder: @mutable BuildPlan) {{
         "untrusted_out",
         "product.psi",
     ]);
-    assert!(!untrusted.status.success(), "{untrusted:?}");
-    assert!(
-        String::from_utf8_lossy(&untrusted.stderr).contains("requires --trusted-artifact"),
-        "{}",
-        String::from_utf8_lossy(&untrusted.stderr)
+    project::assert_output_refused(
+        &untrusted,
+        &["requires --trusted-artifact"],
+        "untrusted native",
     );
-    assert!(!consumer.join("untrusted_out").exists());
+    assert!(!consumer_directory.join("untrusted_out").exists());
 
-    // Contained (untrusted) and trusted Psi runs both execute the reviewed CoreGraphics
-    // and libSystem imports with identical stdout and exit status.
-    for command_arguments in [
-        vec!["run", "--target", target_name, "product.psi"],
-        vec![
+    for run_arguments in [
+        &["run", "--target", target_name, "product.psi"][..],
+        &[
             "run",
             "--trusted-artifact",
             &manifest,
             "--target",
             target_name,
             "product.psi",
-        ],
+        ][..],
     ] {
-        let psi = consumer_omega(&command_arguments);
-        let psi_stderr = String::from_utf8_lossy(&psi.stderr);
+        let psi = consumer_omega(run_arguments);
         assert!(
-            psi.status.success(),
-            "{command_arguments:?} failed: {psi_stderr}"
-        );
-        assert_eq!(
-            psi.stdout, b"OK\n",
-            "{command_arguments:?} unexpected Psi stdout"
-        );
-        assert!(
-            psi_stderr.is_empty(),
-            "{command_arguments:?} unexpected Psi stderr: {psi_stderr}"
+            psi.status.success() && psi.stdout == b"OK\n" && psi.stderr.is_empty(),
+            "{run_arguments:?}: {psi:?}"
         );
     }
 
-    // Trusted native compilation from saved Psi emits a Mach-O binary for this host.
     let built = consumer_omega(&[
         "--trusted-artifact",
         &manifest,
@@ -497,118 +447,95 @@ machine build(builder: @mutable BuildPlan) {{
     ]);
     assert!(
         built.status.success(),
-        "native build from saved Psi failed: {}",
-        String::from_utf8_lossy(&built.stderr)
+        "{}",
+        project::combined_output(&built)
     );
     let report = String::from_utf8(built.stdout).unwrap();
-    let executable = report
+    let executable_path = report
         .lines()
         .find_map(|line| line.strip_prefix("executable "))
-        .map(std::path::PathBuf::from)
+        .map(PathBuf::from)
         .unwrap_or_else(|| panic!("missing executable line in report:\n{report}"));
-    let bytes = fs::read(&executable).unwrap();
-    assert!(
-        bytes.starts_with(b"\xcf\xfa\xed\xfe"),
-        "expected Mach-O 64-bit magic"
-    );
-    assert_eq!(
-        &bytes[4..8],
-        &expected_cpu_type,
-        "expected Mach-O CPU type for {target_name}"
-    );
+    let executable_bytes = fs::read(&executable_path).unwrap();
+    assert!(executable_bytes.starts_with(b"\xcf\xfa\xed\xfe"));
+    assert_eq!(&executable_bytes[4..8], &expected_cpu_type);
 
-    // Execute the emitted native binary and verify exact native/Psi agreement.
-    let native = std::process::Command::new(&executable)
-        .current_dir(&consumer)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .unwrap();
-    assert!(
-        native.status.success(),
-        "native exit {:?}, stderr={}",
-        native.status.code(),
-        String::from_utf8_lossy(&native.stderr)
-    );
-    assert_eq!(native.stdout, b"OK\n", "native/Psi stdout diverged");
-    assert!(
-        native.stderr.is_empty(),
-        "unexpected native stderr: {}",
-        String::from_utf8_lossy(&native.stderr)
-    );
+    let native = project::assert_executable_exit(&executable_path, 0, "macOS saved Psi native");
+    assert_eq!(native.stdout, b"OK\n");
+    assert!(native.stderr.is_empty());
 }
 
 #[test]
 fn saved_case_predicate_survives_separate_consumption() {
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../samples/spec/verification/saved_case_predicate");
-    let consumer = TemporaryDirectory::create("saved-case-consumer", false).unwrap();
-    let publish = |case: &str, name: &str| {
-        let producer = TemporaryDirectory::create("saved-case-producer", false).unwrap();
-        for file in ["build.omg", "main.omg"] {
-            fs::copy(fixture.join(case).join(file), producer.path().join(file)).unwrap();
+    let fixture_directory =
+        project::repository_root().join("samples/spec/verification/saved_case_predicate");
+    let consumer_directory = TemporaryDirectory::create("saved-case-consumer", false).unwrap();
+    let publish = |case_name: &str, artifact_name: &str| {
+        let producer_directory = TemporaryDirectory::create("saved-case-producer", false).unwrap();
+        for file_name in ["build.omg", "main.omg"] {
+            fs::copy(
+                fixture_directory.join(case_name).join(file_name),
+                producer_directory.path().join(file_name),
+            )
+            .unwrap();
         }
-        let artifact = consumer.path().join(name);
+        let artifact_path = consumer_directory.path().join(artifact_name);
         let result = project::omega(
-            producer.path(),
+            producer_directory.path(),
             &[
                 "--emit-psi",
-                artifact.to_str().unwrap(),
+                artifact_path.to_str().unwrap(),
                 "--target",
                 "linux_x86_64",
                 "build.omg",
             ],
         );
-        let source = producer.path().to_owned();
-        drop(producer);
-        assert!(!source.exists());
+        let producer_path = producer_directory.path().to_owned();
+        drop(producer_directory);
+        assert!(!producer_path.exists());
         result
     };
 
     let positive = publish("local", "product.psi");
     assert!(positive.status.success(), "{positive:?}");
-    let report = String::from_utf8(positive.stdout).unwrap();
-    let manifest = report
-        .lines()
-        .find_map(|line| line.strip_prefix("Psi manifest "))
-        .unwrap();
-    for trust in [&[][..], &["--trusted-artifact", manifest][..]] {
-        let run = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
-            .current_dir(consumer.path())
-            .env("OMEGA_LIBRARY_ROOT", consumer.path().join("absent-library"))
-            .arg("run")
-            .args(trust)
-            .args(["--target", "linux_x86_64", "product.psi"])
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
+    let manifest = extract_psi_manifest(&String::from_utf8(positive.stdout).unwrap());
+    let absent_library = consumer_directory.path().join("absent-library");
+    for trust_arguments in [&[][..], &["--trusted-artifact", manifest.as_str()][..]] {
+        let mut run_arguments = vec!["run"];
+        run_arguments.extend_from_slice(trust_arguments);
+        run_arguments.extend(["--target", "linux_x86_64", "product.psi"]);
+        let ran = project::omega_with_env(
+            consumer_directory.path(),
+            &run_arguments,
+            &[("OMEGA_LIBRARY_ROOT", absent_library.to_str().unwrap())],
+        );
         assert!(
-            run.status.success() && run.stdout.is_empty() && run.stderr.is_empty(),
-            "{run:?}"
+            ran.status.success() && ran.stdout.is_empty() && ran.stderr.is_empty(),
+            "{ran:?}"
         );
     }
 
     let negative = publish("invalid_local", "invalid.psi");
-    let errors = String::from_utf8_lossy(&negative.stderr);
-    assert!(!negative.status.success(), "{negative:?}");
-    assert!(
-        errors.contains("cannot prove selected case for payload access"),
-        "{errors}"
+    let errors = project::assert_output_refused(
+        &negative,
+        &["cannot prove selected case for payload access"],
+        "invalid saved case predicate",
     );
-    // The reported span must point at the payload read in the maintained twin.
-    let twin = fs::read_to_string(fixture.join("invalid_local/main.omg")).unwrap();
-    let (line, column) = twin
+    let twin_source = fs::read_to_string(fixture_directory.join("invalid_local/main.omg")).unwrap();
+    let (line_number, column_number) = twin_source
         .lines()
         .enumerate()
-        .find_map(|(line, text)| {
-            text.find("choice.amount")
-                .map(|start| (line + 1, start + "choice.".len() + 1))
+        .find_map(|(line_index, line_text)| {
+            line_text
+                .find("choice.amount")
+                .map(|start| (line_index + 1, start + "choice.".len() + 1))
         })
         .unwrap();
     assert!(
         errors
             .lines()
-            .any(|message| message.ends_with(&format!("main.omg:{line}:{column}"))),
+            .any(|message| message.ends_with(&format!("main.omg:{line_number}:{column_number}"))),
         "{errors}"
     );
-    assert!(!consumer.path().join("invalid.psi").exists());
+    assert!(!consumer_directory.path().join("invalid.psi").exists());
 }

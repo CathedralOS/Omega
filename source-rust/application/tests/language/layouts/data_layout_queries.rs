@@ -4,57 +4,185 @@
 
 #[path = "../../support/declared_exit.rs"]
 mod declared_exit;
-use declared_exit::project;
 #[path = "../../support/mod.rs"]
 mod support;
 
+use declared_exit::project;
 use std::path::{Path, PathBuf};
-use std::process::Output;
 
-fn fixture(path: &str) -> PathBuf {
-    support::repository_root().join(path)
+fn fixture(relative_path: &str) -> PathBuf {
+    support::repository_root().join(relative_path)
 }
 
-fn check(directory: &Path, entry: &str) -> (Output, String) {
-    let output = project::omega(directory, &["--check", entry]);
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
+fn assert_staged_main_exits_zero(prefix: &str, source: &str) {
+    let scratch = project::stage(
+        prefix,
+        &[("main.omg", source), ("expected_native_exit.txt", "0")],
     );
-    (output, report)
+    declared_exit::assert_declared_exit(scratch.path(), "main.omg");
+}
+
+fn assert_staged_tagged_exits_zero(prefix: &str, source: &str) {
+    let scratch = project::stage(
+        prefix,
+        &[
+            ("main.omg", source),
+            ("build.omg", TAGGED_BUILD),
+            ("expected_native_exit.txt", "0\n"),
+        ],
+    );
+    declared_exit::assert_declared_exit(scratch.path(), "build.omg");
+}
+
+fn assert_staged_main_refused(prefix: &str, source: &str, expected_fragments: &[&str]) {
+    project::stage_and_assert_omega_refused(
+        prefix,
+        &[("main.omg", source)],
+        &["--check", "main.omg"],
+        expected_fragments,
+    );
+}
+
+fn check_reading(source: &str) -> (std::process::Output, String) {
+    let scratch = project::stage(
+        "tagged-reading",
+        &[("main.omg", source), ("build.omg", TAGGED_BUILD)],
+    );
+    project::run_combined(scratch.path(), &["--check", "build.omg"])
+}
+
+fn assert_reading_refused(source: &str, expected_fragment: &str) {
+    let (output, _) = check_reading(source);
+    project::assert_output_refused(&output, &[expected_fragment], "tagged-reading --check");
+}
+
+fn emit_and_decode_psi(
+    project_directory: &Path,
+    output_path: &Path,
+    target_name: &str,
+) -> terminal_codec::CanonicalTerminalArtifact {
+    project::assert_omega_succeeds(
+        project_directory,
+        &[
+            "--emit-psi",
+            output_path.to_str().unwrap(),
+            "--target",
+            target_name,
+            "build.omg",
+        ],
+    );
+    terminal_codec::CanonicalTerminalArtifact::from_bytes(&std::fs::read(output_path).unwrap())
+        .unwrap()
+}
+
+fn compile_and_execute_retained_code_layout(
+    sample_relative_path: &str,
+    scratch_prefix: &str,
+    run_published_native: bool,
+) -> PathBuf {
+    let sample_directory = fixture(sample_relative_path);
+    let target_profile = target::TargetProfile::from_omega_target_name(None).unwrap();
+    let scratch_directory = project::stage(scratch_prefix, &[]);
+    let planned_product = package_manager::project::open_product(
+        &sample_directory.join("build.omg"),
+        target_profile,
+        false,
+        scratch_directory.path(),
+        None,
+    )
+    .unwrap_or_else(|error| panic!("open {sample_relative_path} product: {error:?}"));
+    let stage = planned_product.product_stage(&[target_profile]).unwrap();
+    let program = stage.program(target_profile, Vec::new()).unwrap();
+    let compiler::Artifact::Native(native_report) = compiler::compile(
+        compiler::CompileRequest::Native {
+            program,
+            entry_memory: &[],
+        },
+        Default::default(),
+    )
+    .unwrap_or_else(|error| panic!("native compilation of {sample_relative_path}: {error:?}"))
+    .artifact
+    else {
+        panic!("expected native artifact");
+    };
+    let retained_native = native_report
+        .retained_native_artifact()
+        .expect("retained native artifact");
+    let root_layouts = retained_native
+        .inspect_root_code_layouts()
+        .expect("validated root code layouts");
+    assert!(
+        !root_layouts.is_empty(),
+        "{sample_relative_path} must retain attributed native regions"
+    );
+    let psi_outcome = terminal_runtime::retained_image::execute(
+        terminal_runtime::TerminalRuntimeRequest {
+            entry: None,
+            filesystem: Default::default(),
+            native_services: terminal_runtime::TerminalNativeServiceDelegation::Unprovided,
+            native_provider: None,
+            artifact: retained_native.psi_artifact(),
+            target: Some(target_profile.target_name()),
+            provisions: native_report
+                .runtime_provisions()
+                .map(|runtime| runtime.execution()),
+            provider_proposal: None,
+            x86_flags: terminal_runtime::capture_host_x86_flags(target_profile.target_name())
+                .unwrap(),
+            cpu_features: None,
+            memory_ordering:
+                terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(
+                    target_profile.target_name(),
+                ),
+            work_budget: 100_000,
+            domain_exit: terminal_runtime::TerminalDomainExitDelegation::IsolatedContainingDomain,
+            output_limits: None,
+            standard_input: None,
+            clock: None,
+            program_launch: Default::default(),
+            guest_arguments: Vec::new(),
+            containment: None,
+        },
+        Some(retained_native),
+    )
+    .unwrap_or_else(|error| {
+        panic!("retained-image Psi execution of {sample_relative_path}: {error:?}")
+    });
+    assert!(
+        matches!(
+            psi_outcome.status,
+            terminal_runtime::TerminalExecutionStatus::Complete(_)
+        ),
+        "retained-image Psi execution must return normally: {:?}",
+        psi_outcome.status
+    );
+    if run_published_native {
+        let published = native_report
+            .publish(
+                &sample_directory.join("build.omg"),
+                scratch_directory.path(),
+            )
+            .expect("publish native executable");
+        let executable_path = published
+            .checked_native_executable_path()
+            .expect("native executable path");
+        project::assert_executable_exit(executable_path, 0, "code_layout native execution");
+    }
+    sample_directory
 }
 
 #[test]
 fn layout_queries_observe_the_selected_c_layout_in_native_and_psi() {
-    let project =
+    let project_directory =
         fixture("source-rust/application/tests/fixtures/layouts/run/c_layout_size_alignment_query");
-    declared_exit::assert_declared_exit(&project, "main.omg");
+    declared_exit::assert_declared_exit(&project_directory, "main.omg");
 
-    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "saved-c-layout-query",
-        false,
-    )
-    .unwrap();
-    let saved = scratch.path().join("query.psi");
-    let output = project::omega(
-        &project,
-        &[
-            "--emit-psi",
-            saved.to_str().unwrap(),
-            "--target",
-            "linux_x86_64",
-            "build.omg",
-        ],
+    let scratch_directory = project::stage("saved-c-layout-query", &[]);
+    let _reconstructed = emit_and_decode_psi(
+        &project_directory,
+        &scratch_directory.path().join("query.psi"),
+        "linux_x86_64",
     );
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let artifact = std::fs::read(saved).unwrap();
-    let _reconstructed = terminal_codec::CanonicalTerminalArtifact::from_bytes(&artifact)
-        .expect("the saved schema reconstructs the target's address field geometry");
 }
 
 const TAGGED_READING: &str = include_str!(concat!(
@@ -65,6 +193,14 @@ const TAGGED_BUILD: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/layouts/run/tagged_reading/build.omg"
 ));
+const UNTAGGED_READING: &str = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
+
+fn untagged_reading_policy() -> &'static str {
+    UNTAGGED_READING
+        .split_once("public machine main()")
+        .unwrap()
+        .0
+}
 
 #[test]
 fn tagged_generic_policies_write_distinct_physical_tags_for_the_same_case() {
@@ -93,64 +229,23 @@ public machine main() crashes? Trap {{
 }}
 "#
     );
-    let project = project::stage(
-        "tagged-generic-policies",
-        &[
-            ("main.omg", &source),
-            ("build.omg", TAGGED_BUILD),
-            (
-                "expected_native_exit.txt",
-                "0
-",
-            ),
-        ],
-    );
-    declared_exit::assert_declared_exit(project.path(), "build.omg");
-}
-
-fn check_reading(source: &str) -> (Output, String) {
-    let project = project::stage(
-        "tagged-reading",
-        &[("main.omg", source), ("build.omg", TAGGED_BUILD)],
-    );
-    check(project.path(), "build.omg")
-}
-
-fn assert_reading_refused(source: &str, expected: &str) {
-    let (output, report) = check_reading(source);
-    assert!(
-        !output.status.success() && report.contains(expected),
-        "{report}"
-    );
+    assert_staged_tagged_exits_zero("tagged-generic-policies", &source);
 }
 
 #[test]
 fn tagged_storage_preserves_cases_and_overlapping_payloads_in_saved_psi() {
-    let program = fixture("source-rust/application/tests/fixtures/layouts/run/tagged_reading");
-    declared_exit::assert_declared_exit(&program, "build.omg");
+    let program_directory =
+        fixture("source-rust/application/tests/fixtures/layouts/run/tagged_reading");
+    declared_exit::assert_declared_exit(&program_directory, "build.omg");
 
-    let consumer = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "saved-tagged-reading",
-        false,
-    )
-    .unwrap();
-    let file = consumer.path().join("reading.psi");
-    let target = target::TargetProfile::host().target_name();
-    let emitted = project::omega(
-        &program,
-        &[
-            "--emit-psi",
-            file.to_str().unwrap(),
-            "--target",
-            target,
-            "build.omg",
-        ],
-    );
-    assert!(emitted.status.success(), "{emitted:?}");
-    let bytes = std::fs::read(&file).unwrap();
-    let saved =
-        std::sync::Arc::new(terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap());
-    let module = saved.semantic_module();
+    let consumer_directory = project::stage("saved-tagged-reading", &[]);
+    let target_name = target::TargetProfile::host().target_name();
+    let saved_artifact = std::sync::Arc::new(emit_and_decode_psi(
+        &program_directory,
+        &consumer_directory.path().join("reading.psi"),
+        target_name,
+    ));
+    let module = saved_artifact.semantic_module();
     let mut layouts = module
         .layouts
         .target_layout_applications
@@ -158,7 +253,7 @@ fn tagged_storage_preserves_cases_and_overlapping_payloads_in_saved_psi() {
         .flat_map(|application| {
             application.realizations.iter().filter_map(move |layout| {
                 let tags = layout.tagged.as_ref()?;
-                (layout.target.as_ref() == target).then_some((application, layout, tags))
+                (layout.target.as_ref() == target_name).then_some((application, layout, tags))
             })
         });
     let (application, layout, tags) = layouts.next().expect("Reading has a saved layout");
@@ -196,10 +291,15 @@ fn tagged_storage_preserves_cases_and_overlapping_payloads_in_saved_psi() {
     assert_eq!(geometry.case_for_tag(42), Some(0));
     assert_eq!(geometry.case_for_tag(0), None);
 
-    assert_returned_error(saved.clone(), error, temperature);
-    let ran = project::omega(consumer.path(), &["run", "--target", target, "reading.psi"]);
-    let stderr = String::from_utf8_lossy(&ran.stderr);
-    assert!(ran.status.success() && stderr.is_empty(), "{ran:?}");
+    assert_returned_error(saved_artifact.clone(), error, temperature);
+    let run_output = project::omega(
+        consumer_directory.path(),
+        &["run", "--target", target_name, "reading.psi"],
+    );
+    assert!(
+        run_output.status.success() && run_output.stderr.is_empty(),
+        "{run_output:?}"
+    );
 }
 
 fn assert_returned_error(
@@ -227,23 +327,25 @@ fn assert_returned_error(
         })
         .expect("emitted returned_error machine")
         .id;
-    let host = psi_authorization::HostProducerTrust::accept("tagged result test");
-    let authorized = psi_authorization::authorize_terminal_artifact(saved, Some(&host)).unwrap();
-    let program = terminal_interpreter::TerminalProgram::admit(&authorized);
-    let target = target::TargetProfile::host();
-    let artifact = authorized.artifact().view();
-    let machines = psi_target_layouts::terminal_target_context(artifact, target.target_name());
-    let layouts = psi_target_layouts::admit_target_layouts(
-        artifact,
-        &machines,
-        &target.layout_target_facts().unwrap(),
+    let host_trust = psi_authorization::HostProducerTrust::accept("tagged result test");
+    let authorized =
+        psi_authorization::authorize_terminal_artifact(saved, Some(&host_trust)).unwrap();
+    let terminal_program = terminal_interpreter::TerminalProgram::admit(&authorized);
+    let target_profile = target::TargetProfile::host();
+    let artifact_view = authorized.artifact().view();
+    let target_machines =
+        psi_target_layouts::terminal_target_context(artifact_view, target_profile.target_name());
+    let target_layouts = psi_target_layouts::admit_target_layouts(
+        artifact_view,
+        &target_machines,
+        &target_profile.layout_target_facts().unwrap(),
     )
     .unwrap();
-    let installation = program
+    let installation = terminal_program
         .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
             entry: Some(terminal_psi::TargetMachineCallable::Machine(entry)),
-            target_machines: Some(&machines),
-            target_layouts: Some(&layouts),
+            target_machines: Some(&target_machines),
+            target_layouts: Some(&target_layouts),
             native_code_layouts: None,
             x86_flags: None,
             memory_ordering: None,
@@ -252,7 +354,7 @@ fn assert_returned_error(
             external_completions: &[],
         })
         .unwrap();
-    let mut instance = program
+    let mut instance = terminal_program
         .instantiate(terminal_interpreter::TerminalInstantiation {
             installation: Some(&installation),
             ..Default::default()
@@ -272,14 +374,16 @@ fn assert_returned_error(
         instance.observe_storage(Result, &[]).unwrap(),
         Storage(Contents::Case(error.record_case))
     );
-    let payload = |case: &terminal_psi::TargetSumCase| {
+    let payload_path = |case: &terminal_psi::TargetSumCase| {
         [
             Segment::Case(case.record_case),
             Segment::Field(case.fields[0].record_field),
         ]
     };
     assert!(matches!(
-        instance.observe_storage(Result, &payload(error)).unwrap(),
+        instance
+            .observe_storage(Result, &payload_path(error))
+            .unwrap(),
         Storage(Contents::Scalar {
             value: TerminalScalarValue::Integer {
                 value: IntegerValue::Unsigned(255),
@@ -290,7 +394,7 @@ fn assert_returned_error(
     ));
     assert_eq!(
         instance
-            .observe_storage(Result, &payload(temperature))
+            .observe_storage(Result, &payload_path(temperature))
             .unwrap_err(),
         terminal_interpreter::TerminalStorageObservationError::UnknownPath
     );
@@ -298,7 +402,7 @@ fn assert_returned_error(
 
 #[test]
 fn tagged_layouts_refuse_invalid_placements_and_unproved_payload_access() {
-    let inputs = [
+    for (before, after, expected) in [
         ("value: 42", "value: 7", "layout cases share a tag value"),
         (
             "value: 42",
@@ -324,8 +428,7 @@ fn tagged_layouts_refuse_invalid_placements_and_unproved_payload_access() {
              let temperature_bytes: @[u8; 2] = decoded as @[u8; 2];",
             "reference view requires target validity not established by its source bits",
         ),
-    ];
-    for (before, after, expected) in inputs {
+    ] {
         let twin = TAGGED_READING.replacen(before, after, 1);
         assert_ne!(twin, TAGGED_READING);
         assert_reading_refused(&twin, expected);
@@ -345,14 +448,16 @@ fn tagged_raw_views_require_every_case_to_initialize_the_observed_bytes() {
     let (policy, _) = TAGGED_READING
         .split_once("machine observed_degrees")
         .unwrap();
-    let policy = policy.replace(
-        "#9 case DeviceError(#1 code: u8);",
-        "#9 case DeviceError(#1 code: u8, #2 detail: u8);",
-    ).replace(
-        "|layout|::LayoutPlan { entries: entries, entry_count: 4, size_fixed: 2",
-        "entries[4] = |layout|::FieldEntry { key: schema.cases[1].payload_fields[1].key, representation: |layout|::FieldPlan::At { offset: 2 } };
+    let policy = policy
+        .replace(
+            "#9 case DeviceError(#1 code: u8);",
+            "#9 case DeviceError(#1 code: u8, #2 detail: u8);",
+        )
+        .replace(
+            "|layout|::LayoutPlan { entries: entries, entry_count: 4, size_fixed: 2",
+            "entries[4] = |layout|::FieldEntry { key: schema.cases[1].payload_fields[1].key, representation: |layout|::FieldPlan::At { offset: 2 } };
         |layout|::LayoutPlan { entries: entries, entry_count: 5, size_fixed: 3",
-    );
+        );
     let program = format!(
         "{policy}
 public machine main() crashes? Trap {{
@@ -369,8 +474,7 @@ public machine main() crashes? Trap {{
     // DeviceError writes detail to byte two. Temperature has no field there.
     let with_view = program.replace(
         "match size_of",
-        "let bytes: @[u8; 3] = @value as @[u8; 3];
-            match bytes[2] == 0u8 && size_of",
+        "let bytes: @[u8; 3] = @value as @[u8; 3];\n            match bytes[2] == 0u8 && size_of",
     );
     assert_ne!(with_view, program);
     assert_reading_refused(
@@ -381,7 +485,11 @@ public machine main() crashes? Trap {{
 
 #[test]
 fn tagged_storage_requires_the_constructor_of_its_exact_semantic_application() {
-    let wrong_declaration = TAGGED_READING.replace("public data Reading", "data OtherReading [copy] { #9 case DeviceError(#1 code: u8); #3 case Temperature(#1 degrees: i8); }\npublic data Reading")
+    let wrong_declaration = TAGGED_READING
+        .replace(
+            "public data Reading",
+            "data OtherReading [copy] { #9 case DeviceError(#1 code: u8); #3 case Temperature(#1 degrees: i8); }\npublic data Reading",
+        )
         .replace("= Reading::Temperature {", "= OtherReading::Temperature {");
     assert_reading_refused(
         &wrong_declaration,
@@ -408,34 +516,34 @@ fn tagged_storage_requires_the_constructor_of_its_exact_semantic_application() {
 
 #[test]
 fn a_layout_query_of_a_record_the_policy_cannot_lay_out_is_refused() {
-    let project = fixture(
+    let project_directory = fixture(
         "source-rust/application/tests/fixtures/layouts/fail/c_layout_unsupported_size_query",
     );
-    let (output, report) = check(&project, "main.omg");
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("layout policy for `Nested`")
-            && report.contains("entry_count 65 is outside 0..=64"),
-        "{report}"
+    project::assert_omega_refused(
+        &project_directory,
+        &["--check", "main.omg"],
+        &[
+            "layout policy for `Nested`",
+            "entry_count 65 is outside 0..=64",
+        ],
     );
 }
 
 #[test]
 fn a_call_returns_the_borrowed_locations_alignment_in_native_and_psi() {
-    let project =
+    let project_directory =
         fixture("source-rust/application/tests/fixtures/layouts/run/borrowed_alignment_contract");
-    declared_exit::assert_declared_exit(&project, "build.omg");
+    declared_exit::assert_declared_exit(&project_directory, "build.omg");
 }
 
 #[test]
 fn a_literal_cannot_stand_in_for_a_borrowed_locations_alignment() {
-    let project =
+    let project_directory =
         fixture("source-rust/application/tests/fixtures/layouts/fail/borrowed_alignment_contract");
-    let (output, report) = check(&project, "build.omg");
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("cannot prove ensures contract for exit from alignment"),
-        "{report}"
+    project::assert_omega_refused(
+        &project_directory,
+        &["--check", "build.omg"],
+        &["cannot prove ensures contract for exit from alignment"],
     );
 }
 
@@ -451,23 +559,18 @@ machine main() crashes? Trap {
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }"#;
-    let fixture = project::stage(
+    let scratch = project::stage(
         "stored-field-layout-guard",
         &[("main.omg", source), ("expected_native_exit.txt", "0")],
     );
-    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+    declared_exit::assert_declared_exit(scratch.path(), "main.omg");
 
     let overwritten = source.replace(
         "cell.field = 3u16;",
         "cell.field = 3u16;\n    cell.field = 4u16;",
     );
-    project::write(fixture.path(), &[("main.omg", &overwritten)]);
-    let run = project::omega(fixture.path(), &["run", "main.omg"]);
-    let report = String::from_utf8_lossy(&run.stderr);
-    assert!(
-        !run.status.success() && report.contains("Psi crash: Trap"),
-        "{report}"
-    );
+    project::write(scratch.path(), &[("main.omg", &overwritten)]);
+    project::assert_omega_refused(scratch.path(), &["run", "main.omg"], &["Psi crash: Trap"]);
 }
 
 #[test]
@@ -485,11 +588,7 @@ machine main() crashes? Trap {
         true -> {}, false -> { crash Trap; },
     };
 }";
-    let fixture = project::stage(
-        "indexed-integer-layout-queries",
-        &[("main.omg", source), ("expected_native_exit.txt", "0")],
-    );
-    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+    assert_staged_main_exits_zero("indexed-integer-layout-queries", source);
 }
 
 #[test]
@@ -508,11 +607,7 @@ machine main() crashes? Trap {
         true -> {}, false -> { crash Trap; },
     };
 }";
-    let fixture = project::stage(
-        "layout-queries-at-supplied-widths",
-        &[("main.omg", source), ("expected_native_exit.txt", "0")],
-    );
-    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+    assert_staged_main_exits_zero("layout-queries-at-supplied-widths", source);
 }
 
 #[test]
@@ -525,19 +620,12 @@ machine main() crashes? Trap {
         true -> {}, false -> { crash Trap; },
     };
 }";
-    let fixture = project::stage(
-        "named-integer-width-in-type-selections",
-        &[("main.omg", source), ("expected_native_exit.txt", "0")],
-    );
-    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+    assert_staged_main_exits_zero("named-integer-width-in-type-selections", source);
     for declaration in ["u32 = 13u32", "bool8 = true"] {
-        let wrong = source.replace("u64 = 13u64", declaration);
-        let fixture = project::stage("invalid-width", &[("main.omg", &wrong)]);
-        let (output, report) = check(fixture.path(), "main.omg");
-        assert!(!output.status.success(), "{report}");
-        assert!(
-            report.contains("an integer width requires a value of type u64"),
-            "{report}"
+        assert_staged_main_refused(
+            "invalid-width",
+            &source.replace("u64 = 13u64", declaration),
+            &["an integer width requires a value of type u64"],
         );
     }
 }
@@ -548,14 +636,10 @@ fn uncalled_layout_queries_still_require_positive_widths() {
         "{ size_of::<u<Bits>>() }",
         "requires size_of::<i<Bits>>() > 0u64 { 1u64 }",
     ] {
-        let source =
-            format!("machine extent<const Bits: u64>() -> u64 {body}\nmachine main() {{}}");
-        let fixture = project::stage("layout-query-width-formation", &[("main.omg", &source)]);
-        let (output, report) = check(fixture.path(), "main.omg");
-        assert!(!output.status.success(), "{report}");
-        assert!(
-            report.contains("positive") && report.contains("Bits"),
-            "{report}"
+        assert_staged_main_refused(
+            "layout-query-width-formation",
+            &format!("machine extent<const Bits: u64>() -> u64 {body}\nmachine main() {{}}"),
+            &["positive", "Bits"],
         );
     }
 }
@@ -575,27 +659,18 @@ machine main() crashes? Trap {
         true -> {}, false -> { crash Trap; },
     };
 }";
-    let fixture = project::stage(
-        "computed-width-layout",
-        &[("main.omg", source), ("expected_native_exit.txt", "0")],
-    );
-    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+    assert_staged_main_exits_zero("computed-width-layout", source);
 }
 
 #[test]
 fn explicit_integer_widths_must_have_the_receiving_carrier() {
     for width in ["13u32", "13i64"] {
-        let source = format!(
-            "data Cell {{ value: u<{width}>; }}
-machine read(cell: Cell) -> u13 {{ cell.value }}
-machine main() {{}}"
-        );
-        let fixture = project::stage("numeric-input", &[("main.omg", &source)]);
-        let (output, report) = check(fixture.path(), "main.omg");
-        assert!(!output.status.success(), "{report}");
-        assert!(
-            report.contains("const argument for `width` of `u` must be a `u64`"),
-            "{report}"
+        assert_staged_main_refused(
+            "numeric-input",
+            &format!(
+                "data Cell {{ value: u<{width}>; }}\nmachine read(cell: Cell) -> u13 {{ cell.value }}\nmachine main() {{}}"
+            ),
+            &["const argument for `width` of `u` must be a `u64`"],
         );
     }
 }
@@ -660,16 +735,9 @@ machine main() crashes? Trap {
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }"#;
-    let fixture = project::stage(
-        "layout-bounds-arithmetic-scalar-generic",
-        &[("main.omg", source), ("expected_native_exit.txt", "0")],
-    );
-    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+    assert_staged_main_exits_zero("layout-bounds-arithmetic-scalar-generic", source);
 
-    // Negative twins: unproved overflow, underflow, division by zero-sized type,
-    // unbounded open generic arithmetic, and installation-violating generic
-    // layout requirements must all reject.
-    for (name, bad_source, expected_fragment) in [
+    for (case_name, bad_source, expected_fragment) in [
         (
             "scalar-underflow",
             "machine main() { let x: u64 = size_of::<u8>() - 2u64; }",
@@ -677,47 +745,31 @@ machine main() crashes? Trap {
         ),
         (
             "concrete-overflow",
-            "data Row { tag: u8; count: u64; }
-machine bad() -> u64 { size_of::<Row>() + 18446744073709551615u64 }
-machine main() { let x: u64 = bad(); }",
+            "data Row { tag: u8; count: u64; }\nmachine bad() -> u64 { size_of::<Row>() + 18446744073709551615u64 }\nmachine main() { let x: u64 = bad(); }",
             "lie outside",
         ),
         (
             "unbounded-runtime-mul",
-            "data Row { tag: u8; count: u64; }
-public machine bad(n: u64) -> u64 { n * size_of::<Row>() }
-machine main() { let x: u64 = bad(1u64); }",
+            "data Row { tag: u8; count: u64; }\npublic machine bad(n: u64) -> u64 { n * size_of::<Row>() }\nmachine main() { let x: u64 = bad(1u64); }",
             "lie outside",
         ),
         (
             "zst-division",
-            "data Empty {}
-machine bad(x: u64) -> u64 { x / size_of::<Empty>() }
-machine main() { let y: u64 = bad(8u64); }",
+            "data Empty {}\nmachine bad(x: u64) -> u64 { x / size_of::<Empty>() }\nmachine main() { let y: u64 = bad(8u64); }",
             "bounds [0, 0] lie outside [1,",
         ),
         (
             "open-generic-overflow",
-            "data Row { tag: u8; count: u64; }
-machine bad<T>() -> u64 { size_of::<T>() + 18446744073709551615u64 }
-machine main() { let x: u64 = bad::<Row>(); }",
+            "data Row { tag: u8; count: u64; }\nmachine bad<T>() -> u64 { size_of::<T>() + 18446744073709551615u64 }\nmachine main() { let x: u64 = bad::<Row>(); }",
             "may overflow",
         ),
         (
             "generic-call-violating-layout-contract",
-            "data Big { bytes: [u8; 2048]; }
-machine small<T>() -> u64 requires size_of::<T>() <= 1024u64 { size_of::<T>() + 1u64 }
-machine main() { let x: u64 = small::<Big>(); }",
+            "data Big { bytes: [u8; 2048]; }\nmachine small<T>() -> u64 requires size_of::<T>() <= 1024u64 { size_of::<T>() + 1u64 }\nmachine main() { let x: u64 = small::<Big>(); }",
             "scalar predicate is false",
         ),
     ] {
-        let negative = project::stage(name, &[("main.omg", bad_source)]);
-        let (output, report) = check(negative.path(), "main.omg");
-        assert!(!output.status.success(), "{name} should fail: {report}");
-        assert!(
-            report.contains(expected_fragment),
-            "{name} expected `{expected_fragment}` in: {report}"
-        );
+        assert_staged_main_refused(case_name, bad_source, &[expected_fragment]);
     }
 }
 
@@ -741,238 +793,58 @@ machine main() crashes? Trap {
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }"#;
-    let fixture = project::stage(
-        "align-of-view-bounds-arithmetic",
-        &[("main.omg", source), ("expected_native_exit.txt", "0")],
-    );
-    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+    assert_staged_main_exits_zero("align-of-view-bounds-arithmetic", source);
 
-    // Negative twins: unguarded public slice, empty slice call, unproved public
-    // alignment underflow, and invalid literal operand.
-    for (name, bad_source) in [
+    for (case_name, bad_source) in [
         (
             "view-align-unguarded-public-slice",
             "public machine bad(view: @[u64]) -> u64 { align_of(view) }",
         ),
         (
             "view-align-empty-slice",
-            "machine bad(view: @[u64]) -> u64 { align_of(view) }
-machine main() { let a: [u64; 1] = [1u64]; let x: u64 = bad(@a[0..0]); }",
+            "machine bad(view: @[u64]) -> u64 { align_of(view) }\nmachine main() { let a: [u64; 1] = [1u64]; let x: u64 = bad(@a[0..0]); }",
         ),
         (
             "view-align-unproved-sub-2",
-            "public machine bad(view: @[u64]) -> u64 requires view.length > 0u64 {
-    align_of(view) - 2u64
-}",
+            "public machine bad(view: @[u64]) -> u64 requires view.length > 0u64 { align_of(view) - 2u64 }",
         ),
         (
             "view-align-invalid-literal",
             "machine main() { let x: u64 = align_of(7u64); }",
         ),
     ] {
-        let negative = project::stage(name, &[("main.omg", bad_source)]);
-        let (output, report) = check(negative.path(), "main.omg");
-        assert!(!output.status.success(), "{name} should fail: {report}");
+        assert_staged_main_refused(case_name, bad_source, &[]);
     }
 }
 
 #[test]
 fn code_layout_selected_machine_agrees_native_and_retained_psi() {
-    let positive = fixture("samples/spec/layouts/selected_native_code_layout/local");
-    let profile = target::TargetProfile::from_omega_target_name(None).unwrap();
-    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let positive_directory = compile_and_execute_retained_code_layout(
+        "samples/spec/layouts/selected_native_code_layout/local",
         "code-layout-native-psi",
-        false,
-    )
-    .unwrap();
-    let planned = package_manager::project::open_product(
-        &positive.join("build.omg"),
-        profile,
-        false,
-        scratch.path(),
-        None,
-    )
-    .expect("open selected_native_code_layout/local product");
-    let stage = planned.product_stage(&[profile]).unwrap();
-    let program = stage.program(profile, Vec::new()).unwrap();
-    let compiler::Artifact::Native(report) = compiler::compile(
-        compiler::CompileRequest::Native {
-            program,
-            entry_memory: &[],
-        },
-        Default::default(),
-    )
-    .expect("native compilation of code_layout::<selected<u64, 7>>()")
-    .artifact
-    else {
-        panic!("expected native artifact");
-    };
-    let native = report
-        .retained_native_artifact()
-        .expect("retained native artifact");
-    let layouts = native
-        .inspect_root_code_layouts()
-        .expect("validated root code layouts");
-    assert!(
-        !layouts.is_empty(),
-        "code_layout::<selected<u64, 7>>() must retain attributed native regions"
-    );
-    let psi = terminal_runtime::retained_image::execute(
-        terminal_runtime::TerminalRuntimeRequest {
-            entry: None,
-            filesystem: Default::default(),
-            native_services: terminal_runtime::TerminalNativeServiceDelegation::Unprovided,
-            native_provider: None,
-            artifact: native.psi_artifact(),
-            target: Some(profile.target_name()),
-            provisions: report
-                .runtime_provisions()
-                .map(|runtime| runtime.execution()),
-            provider_proposal: None,
-            x86_flags: terminal_runtime::capture_host_x86_flags(profile.target_name()).unwrap(),
-            cpu_features: None,
-            memory_ordering:
-                terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(
-                    profile.target_name(),
-                ),
-            work_budget: 100_000,
-            domain_exit: terminal_runtime::TerminalDomainExitDelegation::IsolatedContainingDomain,
-            output_limits: None,
-            standard_input: None,
-            clock: None,
-            program_launch: Default::default(),
-            guest_arguments: Vec::new(),
-            containment: None,
-        },
-        Some(native),
-    )
-    .expect("retained-image Psi execution of code_layout::<selected<u64, 7>>()");
-    assert!(
-        matches!(
-            psi.status,
-            terminal_runtime::TerminalExecutionStatus::Complete(_)
-        ),
-        "retained-image Psi execution must return normally: {:?}",
-        psi.status
+        true,
     );
 
-    let published = report
-        .publish(&positive.join("build.omg"), scratch.path())
-        .expect("publish native executable");
-    let executable = published
-        .checked_native_executable_path()
-        .expect("native executable path");
-    let native_run = std::process::Command::new(executable)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .expect("launch native executable");
-    assert!(
-        native_run.status.success(),
-        "native execution failed: status={} stderr={}",
-        native_run.status,
-        String::from_utf8_lossy(&native_run.stderr)
+    project::assert_omega_refused(
+        &positive_directory,
+        &["run", "build.omg"],
+        &["NativeCodeLayout"],
     );
-
-    let pure_psi = project::omega(&positive, &["run", "build.omg"]);
-    let pure_report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&pure_psi.stdout),
-        String::from_utf8_lossy(&pure_psi.stderr),
-    );
-    assert!(
-        !pure_psi.status.success() && pure_report.contains("NativeCodeLayout"),
-        "pure Psi interpretation must refuse code_layout without a native image: {pure_report}"
-    );
-
-    let negative = fixture("samples/spec/layouts/selected_native_code_layout/invalid_local");
-    let (negative_output, negative_report) = check(&negative, "build.omg");
-    assert!(
-        !negative_output.status.success()
-            && negative_report.contains(
-                "late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation"
-            ),
-        "compile-time constant code_layout must refuse with spec reason: {negative_report}"
+    project::assert_omega_refused(
+        &fixture("samples/spec/layouts/selected_native_code_layout/invalid_local"),
+        &["--check", "build.omg"],
+        &[
+            "late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation",
+        ],
     );
 }
 
 #[test]
 fn code_layout_target_body_agrees_native_and_retained_psi() {
-    let positive = fixture("samples/spec/layouts/selected_native_code_layout/target_body");
-    let profile = target::TargetProfile::from_omega_target_name(None).unwrap();
-    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let _ = compile_and_execute_retained_code_layout(
+        "samples/spec/layouts/selected_native_code_layout/target_body",
         "code-layout-target-body-psi",
         false,
-    )
-    .unwrap();
-    let planned = package_manager::project::open_product(
-        &positive.join("build.omg"),
-        profile,
-        false,
-        scratch.path(),
-        None,
-    )
-    .expect("open selected_native_code_layout/target_body product");
-    let stage = planned.product_stage(&[profile]).unwrap();
-    let program = stage.program(profile, Vec::new()).unwrap();
-    let compiler::Artifact::Native(report) = compiler::compile(
-        compiler::CompileRequest::Native {
-            program,
-            entry_memory: &[],
-        },
-        Default::default(),
-    )
-    .expect("native compilation of target_body")
-    .artifact
-    else {
-        panic!("expected native artifact");
-    };
-    let native = report
-        .retained_native_artifact()
-        .expect("retained native artifact");
-    let layouts = native
-        .inspect_root_code_layouts()
-        .expect("validated target_body root code layouts");
-    assert!(
-        !layouts.is_empty(),
-        "target_body must retain attributed native regions"
-    );
-    let psi = terminal_runtime::retained_image::execute(
-        terminal_runtime::TerminalRuntimeRequest {
-            entry: None,
-            filesystem: Default::default(),
-            native_services: terminal_runtime::TerminalNativeServiceDelegation::Unprovided,
-            native_provider: None,
-            artifact: native.psi_artifact(),
-            target: Some(profile.target_name()),
-            provisions: report
-                .runtime_provisions()
-                .map(|runtime| runtime.execution()),
-            provider_proposal: None,
-            x86_flags: terminal_runtime::capture_host_x86_flags(profile.target_name()).unwrap(),
-            cpu_features: None,
-            memory_ordering:
-                terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(
-                    profile.target_name(),
-                ),
-            work_budget: 100_000,
-            domain_exit: terminal_runtime::TerminalDomainExitDelegation::IsolatedContainingDomain,
-            output_limits: None,
-            standard_input: None,
-            clock: None,
-            program_launch: Default::default(),
-            guest_arguments: Vec::new(),
-            containment: None,
-        },
-        Some(native),
-    )
-    .expect("retained-image Psi execution of target_body");
-    assert!(
-        matches!(
-            psi.status,
-            terminal_runtime::TerminalExecutionStatus::Complete(_)
-        ),
-        "retained-image Psi execution must return normally: {:?}",
-        psi.status
     );
 }
 
@@ -991,13 +863,9 @@ machine main() crashes? Trap {
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }"#;
-    let fixture = project::stage(
-        "address-of-selected-machine",
-        &[("main.omg", source), ("expected_native_exit.txt", "0")],
-    );
-    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+    assert_staged_main_exits_zero("address-of-selected-machine", source);
 
-    for (name, bad_source, expected) in [
+    for (case_name, bad_source, expected_fragment) in [
         (
             "address-of-data-type",
             "data Boxed { value: u64; }\nmachine main() { _ = address_of::<Boxed>(); }",
@@ -1009,53 +877,41 @@ machine main() crashes? Trap {
             "address exposure cannot determine a portable compile-time constant",
         ),
     ] {
-        let negative = project::stage(name, &[("main.omg", bad_source)]);
-        let (output, report) = check(negative.path(), "main.omg");
-        assert!(
-            !output.status.success() && report.contains(expected),
-            "{name} expected `{expected}` in: {report}"
-        );
+        assert_staged_main_refused(case_name, bad_source, &[expected_fragment]);
     }
 }
 
 #[test]
 fn untagged_integer_views_observe_each_others_writes() {
-    let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
-    let program = project::stage(
+    let program_directory = project::stage(
         "untagged-reading",
         &[
-            ("main.omg", source),
+            ("main.omg", UNTAGGED_READING),
             ("build.omg", TAGGED_BUILD),
             ("expected_native_exit.txt", "0"),
         ],
     );
-    declared_exit::assert_declared_exit(program.path(), "build.omg");
-    let target = target::TargetProfile::host().target_name();
-    let file = program.path().join("reading.psi");
-    let emitted = project::omega(
-        program.path(),
-        &[
-            "--emit-psi",
-            file.to_str().unwrap(),
-            "--target",
-            target,
-            "build.omg",
-        ],
+    declared_exit::assert_declared_exit(program_directory.path(), "build.omg");
+    let target_name = target::TargetProfile::host().target_name();
+    let artifact = emit_and_decode_psi(
+        program_directory.path(),
+        &program_directory.path().join("reading.psi"),
+        target_name,
     );
-    assert!(emitted.status.success(), "{emitted:?}");
-    let run = project::omega(program.path(), &["run", "--target", target, "reading.psi"]);
-    let (command_succeeded, stderr) = project::status(&run);
-    assert!(command_succeeded && stderr.is_empty(), "{run:?}");
+    let run_output = project::omega(
+        program_directory.path(),
+        &["run", "--target", target_name, "reading.psi"],
+    );
+    let (succeeded, stderr) = project::status(&run_output);
+    assert!(succeeded && stderr.is_empty(), "{run_output:?}");
 
-    let bytes = std::fs::read(file).unwrap();
-    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
     let mut module = artifact.semantic_module().clone();
     let layout = module
         .layouts
         .target_layout_applications
         .iter_mut()
         .flat_map(|application| &mut application.realizations)
-        .find(|layout| layout.target.as_ref() == target && !layout.overlay_members.is_empty())
+        .find(|layout| layout.target.as_ref() == target_name && !layout.overlay_members.is_empty())
         .unwrap();
     let [first, second] = layout.overlay_members.as_mut_slice() else {
         panic!("two overlay members")
@@ -1070,8 +926,7 @@ fn untagged_integer_views_observe_each_others_writes() {
 
 #[test]
 fn zeroed_array_elements_share_bits_within_each_element() {
-    let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
-    let program = source
+    let program = UNTAGGED_READING
         .replace(
             "mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;",
             "mutable readings: [|layout|::LayoutStorage<Reading, ReadingLayout>; 2];",
@@ -1081,15 +936,7 @@ fn zeroed_array_elements_share_bits_within_each_element() {
             "transition cold &&",
             "transition readings[0].code == 0u8 && cold &&",
         );
-    let project = project::stage(
-        "zeroed-array-overlay",
-        &[
-            ("main.omg", &program),
-            ("build.omg", TAGGED_BUILD),
-            ("expected_native_exit.txt", "0"),
-        ],
-    );
-    declared_exit::assert_declared_exit(project.path(), "build.omg");
+    assert_staged_tagged_exits_zero("zeroed-array-overlay", &program);
 }
 
 fn separate_reading_fields(source: &str) -> String {
@@ -1103,22 +950,19 @@ fn separate_reading_fields(source: &str) -> String {
 
 #[test]
 fn overlay_writes_invalidate_facts_only_on_intersecting_fields() {
-    let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
-    let (policy, _) = source.split_once("public machine main()").unwrap();
-    let program = [
-        policy,
-        r"public machine main() crashes? Trap {
+    let program = format!(
+        "{policy}public machine main() crashes? Trap {{
     mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;
     reading.code = 1u8;
     reading.temperature = -1i8;
     let diff: u8 = 7u8 - reading.code;
-    transition diff == 6u8 { true -> done(), false -> bad(), }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
-}
+    transition diff == 6u8 {{ true -> done(), false -> bad(), }}
+    machine done() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}
 ",
-    ]
-    .concat();
+        policy = untagged_reading_policy()
+    );
     assert_reading_refused(&program, "the operands are not provably in range");
     let (accepted, report) = check_reading(&separate_reading_fields(&program));
     assert!(accepted.status.success(), "{report}");
@@ -1126,10 +970,8 @@ fn overlay_writes_invalidate_facts_only_on_intersecting_fields() {
 
 #[test]
 fn exclusive_overlay_borrows_depend_on_the_occupied_bits() {
-    let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
-    let (policy, _) = source.split_once("public machine main()").unwrap();
     let siblings = format!(
-        r#"{policy}
+        "{policy}
 machine set_both(code: @mutable u8, temperature: @mutable i8) {{
     $code = 8u8;
     $temperature = 3i8;
@@ -1137,56 +979,36 @@ machine set_both(code: @mutable u8, temperature: @mutable i8) {{
 public machine main() crashes? Trap {{
     mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;
     set_both(@mutable reading.code, @mutable reading.temperature);
-    transition reading.code == 8u8 && reading.temperature == 3i8 {{
-        true -> done(), false -> bad(),
-    }}
+    transition reading.code == 8u8 && reading.temperature == 3i8 {{ true -> done(), false -> bad(), }}
     machine done() {{}}
     machine bad() crashes Trap {{ crash Trap; }}
 }}
-"#
+",
+        policy = untagged_reading_policy()
     );
     assert_reading_refused(&siblings, "conflicting loans");
-
-    let separate = separate_reading_fields(&siblings);
-    let project = project::stage(
+    assert_staged_tagged_exits_zero(
         "disjoint-overlay-borrows",
-        &[
-            ("main.omg", &separate),
-            ("build.omg", TAGGED_BUILD),
-            ("expected_native_exit.txt", "0"),
-        ],
+        &separate_reading_fields(&siblings),
     );
-    declared_exit::assert_declared_exit(project.path(), "build.omg");
 }
 
 #[test]
 fn overlay_construction_requires_values_that_share_one_representation() {
-    let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
-    let (policy, _) = source.split_once("public machine main()").unwrap();
     let compatible = format!(
-        r#"{policy}
+        "{policy}
 public machine main() crashes? Trap {{
     let reading: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading {{ code: 3u8, temperature: 3i8 }};
-    transition reading.code == 3u8 && reading.temperature == 3i8 {{
-        true -> done(), false -> bad(),
-    }}
+    transition reading.code == 3u8 && reading.temperature == 3i8 {{ true -> done(), false -> bad(), }}
     machine done() {{}}
     machine bad() crashes Trap {{ crash Trap; }}
 }}
-"#
+",
+        policy = untagged_reading_policy()
     );
-    let incompatible = compatible.replace("temperature: 3i8", "temperature: 4i8");
     assert_reading_refused(
-        &incompatible,
+        &compatible.replace("temperature: 3i8", "temperature: 4i8"),
         "overlay field values disagree on shared bits",
     );
-    let project = project::stage(
-        "compatible-overlay-construction",
-        &[
-            ("main.omg", &compatible),
-            ("build.omg", TAGGED_BUILD),
-            ("expected_native_exit.txt", "0"),
-        ],
-    );
-    declared_exit::assert_declared_exit(project.path(), "build.omg");
+    assert_staged_tagged_exits_zero("compatible-overlay-construction", &compatible);
 }

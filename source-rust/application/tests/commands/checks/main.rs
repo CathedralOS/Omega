@@ -10,6 +10,8 @@
 //
 // Shared fixtures live under `tests/fixtures/` and `source-rust/application/tests/fixtures/`.
 
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../../support/project.rs"]
 mod project;
 #[path = "../../support/mod.rs"]

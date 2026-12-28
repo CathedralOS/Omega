@@ -4,8 +4,10 @@
 // configuration views, computed const arguments, constant settlement, entry
 // preconditions, prelude operation calls, static arguments, CPU feature
 // policies, named build entries, product boundaries, profiles, and staged build
-// entries, all sharing the `support/project.rs` staging harness.
+// entries, all sharing the `support/project.rs` and `support/build_manifest.rs` helpers.
 
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../../support/project.rs"]
 mod project;
 

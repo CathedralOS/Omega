@@ -1,7 +1,7 @@
 // We verify that forwarding raw `address` values through helpers preserves the
 // originating storage's backing lifetime and refuses borrows after the owner
 // returns.
-use super::{Program, READ, report};
+use super::{Program, READ};
 
 const FORWARDERS: &str = r#"
 machine forward(value: address) -> address { value }
@@ -15,8 +15,7 @@ machine choose(flag: bool8, left: address, right: address) -> address {
 fn source_result(formation: &str) -> Program {
     Program::new(
         &format!(
-            r#"
-{FORWARDERS}
+            "{FORWARDERS}
 machine expose<'a>(incoming: address, flag: bool8) -> @'a u8 {{
     let local: u8 = 3u8;
     let address: address = {formation};
@@ -28,7 +27,7 @@ machine main() crashes? Trap {{
     transition $value == 17u8 {{ true -> done(), _ -> wrong() }}
     machine done() {{}}
     machine wrong() crashes? Trap {{ crash Trap; }}
-}}"#
+}}"
         ),
         &[READ],
     )
@@ -41,22 +40,16 @@ fn an_address_returning_helper_preserves_the_callers_backing_lifetime() {
         "again(address_of(@local))",
         "choose(flag, again(incoming), forward(address_of(@local)))",
     ] {
-        let refused = source_result(formation).check();
-        let message = report(&refused);
-        assert!(
-            !refused.status.success() && message.contains("outlive its local backing"),
-            "{formation}: {message}"
-        );
+        source_result(formation).assert_check_refused(&["outlive its local backing"]);
     }
     source_result("second(address_of(@local), again(incoming))").assert_native_returns();
 }
 
 #[test]
 fn a_helper_returning_a_reference_slots_address_preserves_its_exact_referent() {
-    let program = Program::new(
+    Program::new(
         &format!(
-            r#"
-{FORWARDERS}
+            "{FORWARDERS}
 machine read<'a>(input: @'a u8) -> u8 {{
     let stored: @'a u8 = input;
     let address: address = again(address_of(@stored));
@@ -69,11 +62,11 @@ machine main() crashes? Trap {{
     match read(@owned) == 19u8 {{ true -> done(), _ -> wrong() }};
     machine done() {{}}
     machine wrong() crashes? Trap {{ crash Trap; }}
-}}"#
+}}"
         ),
         &[READ],
-    );
-    program.assert_native_returns();
+    )
+    .assert_native_returns();
 }
 
 #[test]
@@ -92,51 +85,30 @@ machine main() crashes? Trap {
     transition $result == 17u8 && caller.left == 13u8 { true -> {}, _ -> wrong() }
     machine wrong() crashes? Trap { crash Trap; }
 }"#;
-    let refused = Program::new(&body.replace("ARG", "@local"), &[READ]).check();
-    let diagnostic = report(&refused);
-    assert!(
-        !refused.status.success() && diagnostic.contains("outlive its local backing"),
-        "{diagnostic}"
-    );
+    Program::new(&body.replace("ARG", "@local"), &[READ])
+        .assert_check_refused(&["outlive its local backing"]);
     Program::new(&body.replace("ARG", "incoming"), &[READ]).assert_native_returns();
 }
 
 #[test]
 fn a_native_borrow_cannot_be_formed_after_its_address_owners_return() {
-    let program = Program::new(
+    let diagnostic = Program::new(
         r#"
-machine local_address() -> address {
-    let local: u8 = 13u8;
-    address_of(@local)
-}
+machine local_address() -> address { let local: u8 = 13u8; address_of(@local) }
 machine forward() -> address { local_address() }
-machine main() {
-    let local: @u8 = |native|::borrow_at::<u8>(forward());
-}
+machine main() { let local: @u8 = |native|::borrow_at::<u8>(forward()); }
 "#,
         &[READ],
-    );
-    let refused = program.check();
-    let diagnostic = report(&refused);
-    assert!(
-        !refused.status.success()
-            && diagnostic.contains("already returned")
-            && !diagnostic.contains("not supported yet"),
-        "{diagnostic}"
-    );
+    )
+    .assert_check_refused(&["already returned"]);
+    assert!(!diagnostic.contains("not supported yet"), "{diagnostic}");
 }
 
 #[test]
 fn a_caller_must_supply_live_storage_to_the_parameter_a_helper_borrows() {
     let source = r#"
-machine local_address() -> address {
-    let local: u8 = 7u8;
-    address_of(@local)
-}
-machine read(location: address) -> u8 {
-    let byte: @u8 = |native|::borrow_at::<u8>(location);
-    $byte
-}
+machine local_address() -> address { let local: u8 = 7u8; address_of(@local) }
+machine read(location: address) -> u8 { let byte: @u8 = |native|::borrow_at::<u8>(location); $byte }
 machine relay(ignored: address, selected: address) -> u8 { read(selected) }
 machine optional(needed: bool8, location: address) -> u8 {
     transition needed { true -> read(location), false -> 31u8 }
@@ -149,18 +121,12 @@ machine main() crashes? Trap {
     transition left == 31u8 && right == 31u8 { true -> {}, _ -> wrong() }
     machine wrong() crashes? Trap { crash Trap; }
 }"#;
-    let refused = Program::new(
+    let diagnostic = Program::new(
         &source.replace("ARGUMENTS", "address_of(@live), past"),
         &[READ],
     )
-    .check();
-    let diagnostic = report(&refused);
-    assert!(
-        !refused.status.success()
-            && diagnostic.contains("already returned")
-            && !diagnostic.contains("not supported yet"),
-        "{diagnostic}"
-    );
+    .assert_check_refused(&["already returned"]);
+    assert!(!diagnostic.contains("not supported yet"), "{diagnostic}");
     Program::new(
         &source.replace("ARGUMENTS", "past, address_of(@live)"),
         &[READ],
@@ -172,9 +138,7 @@ machine main() crashes? Trap {
 fn an_address_into_an_inline_array_keeps_its_owners_lifetime() {
     let source = r#"
 machine make_bytes() -> [u8; 2] { [4u8, 7u8] }
-machine find(input: @[u8; 2], i: u64) -> address requires i < 2u64 {
-    address_of(@input[i])
-}
+machine find(input: @[u8; 2], i: u64) -> address requires i < 2u64 { address_of(@input[i]) }
 machine locate(input: @[u8; 2], i: u64) -> address requires i < 2u64 {
     let owned: [u8; 2] = [4u8, 7u8];
     let produced: [u8; 2] = make_bytes();
@@ -192,12 +156,8 @@ machine main() crashes? Trap {
         "address_of(@owned[i])",
         "find(@owned, i)",
     ] {
-        let refused = Program::new(&source.replace("LOCATION", location), &[READ]).check();
-        let diagnostic = report(&refused);
-        assert!(
-            !refused.status.success() && diagnostic.contains("already returned"),
-            "{location}: {diagnostic}"
-        );
+        Program::new(&source.replace("LOCATION", location), &[READ])
+            .assert_check_refused(&["already returned"]);
     }
     Program::new(&source.replace("LOCATION", "find(input, i)"), &[READ]).assert_native_returns();
 }

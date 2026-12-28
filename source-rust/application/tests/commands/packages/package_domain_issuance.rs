@@ -1,9 +1,8 @@
 // We verify that package audit reports each reviewed domain's effective issuance
 // and uses, flags unrestricted boundary issuance as an advisory finding, and
 // highlights restricted-to-unrestricted regressions.
-use super::project;
+use super::{assert_audit_with_code, package_manifest, project};
 
-use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fs;
 
 fn domain_block<'a>(report: &'a str, domain_path: &str) -> &'a str {
@@ -24,19 +23,20 @@ fn domain_block<'a>(report: &'a str, domain_path: &str) -> &'a str {
 
 #[test]
 fn review_lists_domain_issuance_and_uses_including_reaches_none_parameter_only() {
-    let directory = TemporaryDirectory::create("review-domain-uses-and-issuance", false).unwrap();
-    fs::write(
-        directory.path().join("build.omg"),
-        r#"use main.omg as app;
+    let scratch_directory = project::stage(
+        "review-domain-uses-and-issuance",
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "tickets" };
     Build::select_provider::<|app|::Gate, |app|::LocalGate>(builder, linux_x86_64);
 }"#,
-    )
-    .unwrap();
-    fs::write(
-        directory.path().join("main.omg"),
-        r#"use {omega}/language/core/memory/layout.omg as layout;
+            ),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/memory/layout.omg as layout;
 use {omega}/language/core/types/reflect.omg as reflect;
 
 public data Ticket [copy] { number: u64; }
@@ -81,20 +81,11 @@ reaches none {
     n
 }
 "#,
-    )
-    .unwrap();
+            ),
+        ],
+    );
 
-    let output = project::omega(
-        directory.path(),
-        &["packages", "audit", "--offline", "--target", "linux_x86_64"],
-    );
-    let report = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "audit must succeed without flagging predicate-proved unrestricted domain as an error:\n{report}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let report = assert_audit_with_code(scratch_directory.path(), "linux_x86_64", &[], 0);
 
     // 1. Domain used ONLY in a parameter type of a `reaches none` machine appears
     //    with its restricted issuance and its parameter use.
@@ -153,15 +144,6 @@ reaches none {
 
 #[test]
 fn review_highlights_restricted_to_unrestricted_domain_issuance_change() {
-    let directory = TemporaryDirectory::create("review-domain-issuance-regression", false).unwrap();
-    fs::write(
-        directory.path().join("build.omg"),
-        r#"machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Package { name: "tickets" };
-}"#,
-    )
-    .unwrap();
-
     let restricted_issuance_source = r#"use {omega}/language/core/memory/layout.omg as layout;
 use {omega}/language/core/types/reflect.omg as reflect;
 
@@ -173,15 +155,17 @@ public domain Ticket::Alias = Ticket::Stamped;
 machine stamp() -> Ticket in Stamped { (Ticket { number: 7 }) as +Stamped }
 public machine read_ticket(t: Ticket in Stamped) -> u64 reaches none { t.number }
 "#;
-    fs::write(
-        directory.path().join("main.omg"),
-        restricted_issuance_source,
-    )
-    .unwrap();
+    let scratch_directory = project::stage(
+        "review-domain-issuance-regression",
+        &[
+            ("build.omg", &package_manifest("tickets")),
+            ("main.omg", restricted_issuance_source),
+        ],
+    );
 
     // Lock v1 with restricted issuance.
     let (accepted, diagnostic) = project::status(&project::omega(
-        directory.path(),
+        scratch_directory.path(),
         &[
             "packages",
             "update",
@@ -191,8 +175,8 @@ public machine read_ticket(t: Ticket in Stamped) -> u64 reaches none { t.number 
         ],
     ));
     assert!(accepted, "locking v1 failed: {diagnostic}");
-    let lock = fs::read_to_string(directory.path().join("omega.lock")).unwrap();
-    assert!(lock.contains("row domain_issuance"), "{lock}");
+    let lock_text = fs::read_to_string(scratch_directory.path().join("omega.lock")).unwrap();
+    assert!(lock_text.contains("row domain_issuance"), "{lock_text}");
 
     // Change v2 so Ticket::Stamped becomes unrestricted (and so do its child and alias).
     let unrestricted_issuance_source = r#"use {omega}/language/core/memory/layout.omg as layout;
@@ -215,22 +199,12 @@ machine stamp() -> Ticket in Stamped { (Ticket { number: 7 }) as +Stamped }
 public machine read_ticket(t: Ticket in Stamped) -> u64 reaches none { t.number }
 "#;
     fs::write(
-        directory.path().join("main.omg"),
+        scratch_directory.path().join("main.omg"),
         unrestricted_issuance_source,
     )
     .unwrap();
 
-    let output = project::omega(
-        directory.path(),
-        &["packages", "audit", "--offline", "--target", "linux_x86_64"],
-    );
-    let report = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "audit after restricted-to-unrestricted change must succeed as a finding:\n{report}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let report = assert_audit_with_code(scratch_directory.path(), "linux_x86_64", &[], 0);
     assert!(report.contains("audit-recommended true"), "{report}");
 
     for domain_path in [

@@ -21,146 +21,81 @@
 // 2. Three-way bit-exact stdout & exit-code agreement:
 //      Psi (unoptimized reference) == Native(disable_all) == Native(full-opt)
 
-use compiler::stage_validators::StageValidatorRequest;
-use omega::build::{ProjectBuildRequest, build_project};
 use optimization_selections::Optimization;
 use package_compilation::optimization_requests::OptimizationRollback;
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fmt::Write as _;
-use std::path::Path;
-use std::process::{Command, Stdio};
 use target::TargetProfile;
 
 mod integer_strength_reduction;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod million_tail_transfers;
+#[path = "../../support/optimization_harness.rs"]
+mod optimization_harness;
 #[path = "../../support/project.rs"]
 mod project;
 mod seeded;
 
+use optimization_harness::{
+    OptimizationProfile, SplitMix64 as SeededGenerator, composable_optimization_rules,
+};
+
 const SEEDS_PER_FAMILY: usize = 12;
-
-/// Deterministic SplitMix64 generator so every generated program is 100%
-/// reproducible across runs, hosts, and CI.
-struct SeededGenerator {
-    state: u64,
-}
-
-impl SeededGenerator {
-    fn new(family_tag: u64, seed_index: usize) -> Self {
-        let initial = family_tag.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(
-            (seed_index as u64)
-                .wrapping_add(1)
-                .wrapping_mul(0xBF58_476D_1CE4_E5B9),
-        );
-        Self { state: initial }
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut mixed = self.state;
-        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        mixed ^ (mixed >> 31)
-    }
-
-    fn range_u64(&mut self, low: u64, high_inclusive: u64) -> u64 {
-        debug_assert!(low <= high_inclusive);
-        let span = high_inclusive - low + 1;
-        low + (self.next_u64() % span)
-    }
-
-    fn range_i32(&mut self, low: i32, high_inclusive: i32) -> i32 {
-        debug_assert!(low <= high_inclusive);
-        let span = (high_inclusive as i64 - low as i64 + 1) as u64;
-        (low as i64 + (self.next_u64() % span) as i64) as i32
-    }
-
-    fn odd_u64(&mut self, low: u64, high_inclusive: u64) -> u64 {
-        self.range_u64(low, high_inclusive) | 1
-    }
-}
 
 const PRELUDE_HELPERS: &[(&str, &str)] = &[
     (
         "mix_digest",
-        r#"machine mix_digest(acc: u64, sample: u64) -> u64 {
-    let wrapped_acc: u64 in |numeric_policy|::Wrapping = acc as + |numeric_policy|::Wrapping;
-    let wrapped_sample: u64 in |numeric_policy|::Wrapping = sample as + |numeric_policy|::Wrapping;
-    let step_one: u64 in |numeric_policy|::Wrapping = (wrapped_acc ^ wrapped_sample) * 0x9e3779b97f4a7c15u64;
-    let step_two: u64 in |numeric_policy|::Wrapping = (step_one ^ (step_one >> 29u64)) * 0xbf58476d1ce4e5b9u64;
-    let finished: u64 in |numeric_policy|::Wrapping = step_two ^ (step_two >> 31u64);
-    finished as - |numeric_policy|::Wrapping
-}
-"#,
+        "machine mix_digest(acc: u64, sample: u64) -> u64 {\n\
+             let wrapped_acc: u64 in |numeric_policy|::Wrapping = acc as + |numeric_policy|::Wrapping;\n\
+             let wrapped_sample: u64 in |numeric_policy|::Wrapping = sample as + |numeric_policy|::Wrapping;\n\
+             let step_one: u64 in |numeric_policy|::Wrapping = (wrapped_acc ^ wrapped_sample) * 0x9e3779b97f4a7c15u64;\n\
+             let step_two: u64 in |numeric_policy|::Wrapping = (step_one ^ (step_one >> 29u64)) * 0xbf58476d1ce4e5b9u64;\n\
+             let finished: u64 in |numeric_policy|::Wrapping = step_two ^ (step_two >> 31u64);\n\
+             finished as - |numeric_policy|::Wrapping\n\
+         }\n",
     ),
     (
         "bits_i64_to_u64",
-        r#"machine bits_i64_to_u64(value: i64) -> u64 {
-    let bits: @u64 = @value as @u64;
-    $bits
-}
-"#,
+        "machine bits_i64_to_u64(value: i64) -> u64 { let bits: @u64 = @value as @u64; $bits }\n",
     ),
     (
         "bits_f64_to_u64",
-        r#"machine bits_f64_to_u64(value: f64) -> u64 {
-    let bits: @u64 = @value as @u64;
-    $bits
-}
-"#,
+        "machine bits_f64_to_u64(value: f64) -> u64 { let bits: @u64 = @value as @u64; $bits }\n",
     ),
     (
         "bits_u8_to_i8",
-        r#"machine bits_u8_to_i8(bits: u8) -> i8 {
-    let value: @i8 = @bits as @i8;
-    $value
-}
-"#,
+        "machine bits_u8_to_i8(bits: u8) -> i8 { let value: @i8 = @bits as @i8; $value }\n",
     ),
     (
         "bits_u16_to_i16",
-        r#"machine bits_u16_to_i16(bits: u16) -> i16 {
-    let value: @i16 = @bits as @i16;
-    $value
-}
-"#,
+        "machine bits_u16_to_i16(bits: u16) -> i16 { let value: @i16 = @bits as @i16; $value }\n",
     ),
     (
         "bits_u32_to_i32",
-        r#"machine bits_u32_to_i32(bits: u32) -> i32 {
-    let value: @i32 = @bits as @i32;
-    $value
-}
-"#,
+        "machine bits_u32_to_i32(bits: u32) -> i32 { let value: @i32 = @bits as @i32; $value }\n",
     ),
     (
         "wrap_add_u64",
-        r#"machine wrap_add_u64(left: u64, right: u64) -> u64 {
-    let wl: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
-    let wr: u64 in |numeric_policy|::Wrapping = right as + |numeric_policy|::Wrapping;
-    (wl + wr) as - |numeric_policy|::Wrapping
-}
-"#,
+        "machine wrap_add_u64(left: u64, right: u64) -> u64 {\n\
+             let wl: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;\n\
+             let wr: u64 in |numeric_policy|::Wrapping = right as + |numeric_policy|::Wrapping;\n\
+             (wl + wr) as - |numeric_policy|::Wrapping\n\
+         }\n",
     ),
     (
         "wrap_shl_u64",
-        r#"machine wrap_shl_u64(value: u64, shift: u64) -> u64
-    requires shift < 64u64
-{
-    let wv: u64 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;
-    let ws: u64 in |numeric_policy|::Wrapping = shift as + |numeric_policy|::Wrapping;
-    (wv << ws) as - |numeric_policy|::Wrapping
-}
-"#,
+        "machine wrap_shl_u64(value: u64, shift: u64) -> u64 requires shift < 64u64 {\n\
+             let wv: u64 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;\n\
+             let ws: u64 in |numeric_policy|::Wrapping = shift as + |numeric_policy|::Wrapping;\n\
+             (wv << ws) as - |numeric_policy|::Wrapping\n\
+         }\n",
     ),
 ];
 
 fn render_program_prelude(body: &str) -> String {
     let mut helper_definitions = String::new();
     for (name, definition) in PRELUDE_HELPERS {
-        let call_pattern = format!("{name}(");
-        if body.contains(&call_pattern) {
+        if body.contains(&format!("{name}(")) {
             helper_definitions.push_str(definition);
             helper_definitions.push('\n');
         }
@@ -203,95 +138,6 @@ const HEX_OUTPUT: &str = r#"machine emit_hex_u64(value: u64) reaches |process_au
 }
 "#;
 
-/// Optimization profile selected for a seed so that across each family's 12
-/// seeds, EVERY composable optimization rule across all 7 compiler phases is
-/// thoroughly exercised:
-/// - `FullPipeline` (`seed % 3 == 0`): Psi + TargetOperations + structural
-///   SelectedLowering (AEGraph, inlining, SIMD, reduction reassociation,
-///   pressure-aware scheduling, scalar cleanup) + AllocationRecovery +
-///   PostAllocationMachine + FunctionRelativeLayout.
-/// - `SelectedIncomingSlice` (`seed % 3 == 1`): Psi + TargetOperations +
-///   complete SelectedLowering (including all 25 `SelectedIncoming*` fixed-point
-///   rewrites + AEGraph + inlining + SIMD + scalar cleanup).
-/// - `PreAllocationSlice` (`seed % 3 == 2`): Psi + TargetOperations +
-///   complete PreAllocation (copy/extension/compare removal, address folding,
-///   constant boolean/branch folding, copied call operand fold, stored-load
-///   forwarding).
-#[derive(Clone, Copy)]
-enum OptimizationProfile {
-    FullPipeline,
-    SelectedIncomingSlice,
-    PreAllocationSlice,
-}
-
-fn is_structural_selected_lowering(optimization: Optimization) -> bool {
-    matches!(
-        optimization,
-        Optimization::SelectedAcyclicCallInlining
-            | Optimization::SelectedPackedVectorPromotion
-            | Optimization::SelectedReductionReassociation
-            | Optimization::SelectedLoopOptimization
-            | Optimization::SelectedPressureAwareScheduling
-            | Optimization::SelectedBoundedExactExtraction
-            | Optimization::SelectedPlacementRevisiting
-            | Optimization::SelectedExtendedSearchBudget
-            | Optimization::SelectedRegionLookback
-            | Optimization::SelectedScalarCleanup
-    )
-}
-
-fn composable_optimization_rules(
-    host: TargetProfile,
-    profile: OptimizationProfile,
-) -> Vec<Optimization> {
-    use optimization_selections::OptimizationExecutionPhase;
-    let is_x86_64 = matches!(
-        host,
-        TargetProfile::LinuxX64 | TargetProfile::MacosX64 | TargetProfile::WindowsX64
-    );
-    Optimization::ALL
-        .into_iter()
-        .filter(|optimization| {
-            let phase = optimization.execution_phase();
-            let phase_allowed = match profile {
-                OptimizationProfile::FullPipeline => match phase {
-                    OptimizationExecutionPhase::SelectedLowering => {
-                        is_structural_selected_lowering(*optimization)
-                    }
-                    OptimizationExecutionPhase::PreAllocation => false,
-                    _ => true,
-                },
-                OptimizationProfile::SelectedIncomingSlice => matches!(
-                    phase,
-                    OptimizationExecutionPhase::Psi
-                        | OptimizationExecutionPhase::TargetOperations
-                        | OptimizationExecutionPhase::SelectedLowering
-                ),
-                OptimizationProfile::PreAllocationSlice => matches!(
-                    phase,
-                    OptimizationExecutionPhase::Psi
-                        | OptimizationExecutionPhase::TargetOperations
-                        | OptimizationExecutionPhase::PreAllocation
-                ),
-            };
-            if !phase_allowed {
-                return false;
-            }
-            match optimization {
-                Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranch
-                | Optimization::ActiveResidentImmediateU64MultiUseRematerialization
-                | Optimization::WasmPostLoweringOptimizations => false,
-                Optimization::X86RelaxConditionalBranchesToRel8
-                | Optimization::X86SelectXorZeroI64Materialization
-                | Optimization::X86ScaledIndexedLoad
-                | Optimization::X86ThreadDirectBranches
-                | Optimization::X86ElideFallthroughJumps => is_x86_64,
-                _ => true,
-            }
-        })
-        .collect()
-}
-
 fn host_out_stream_binding(host: TargetProfile) -> &'static str {
     match host {
         TargetProfile::WindowsX64 | TargetProfile::WindowsArm64 => {
@@ -306,88 +152,68 @@ fn host_out_stream_binding(host: TargetProfile) -> &'static str {
     }
 }
 
-fn render_build_file(name: &str, host: TargetProfile, optimizations: &[Optimization]) -> String {
+fn render_build_file(
+    product_name: &str,
+    host: TargetProfile,
+    optimizations: &[Optimization],
+) -> String {
     let target_name = host.target_name();
-    let system = match host {
-        TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => {
-            r#"use {omega}/build/dependency.omg;
-"#
-        }
-        _ => "",
-    };
-    let system_setup = match host {
-        TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => {
-            r#"
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let allowed: [BoundaryServiceReference; 0] = [];
-    _ = |dependency|::add(builder, system, @allowed[..]);"#
-        }
-        _ => "",
+    let (system_use, system_setup) = match host {
+        TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => (
+            "use {omega}/build/dependency.omg;\n",
+            "\n    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: \"system\" });\n\
+                 let allowed: [BoundaryServiceReference; 0] = [];\n\
+                 _ = |dependency|::add(builder, system, @allowed[..]);",
+        ),
+        _ => ("", ""),
     };
     let binding = host_out_stream_binding(host);
-    let mut text = format!(
+    let opt_lines = optimization_harness::enable_optimization_statements(optimizations);
+    format!(
         "use {{omega}}/language/core/process/external_binding.omg as native;\n\
-         {system}\
+         {system_use}\
          use main.omg as app;\n\n\
          machine build(builder: @mutable BuildPlan) {{\n\
-             builder.product = BuildProduct::Application {{ name: \"{name}\" }};{system_setup}\n\
+             builder.product = BuildProduct::Application {{ name: \"{product_name}\" }};{system_setup}\n\
              Build::bind(builder, {target_name}::ProgramEntry, |app|::main);\n\
-             Build::bind_native::<|app|::OutStream::write>(builder, {target_name}, {binding});\n"
-    );
-    for optimization in optimizations {
-        let _ = writeln!(
-            text,
-            "    Optimizations::enable(@mutable builder.optimizations, Optimization::{});",
-            optimization.build_case_name()
-        );
-    }
-    text.push_str("}\n");
-    text
+             Build::bind_native::<|app|::OutStream::write>(builder, {target_name}, {binding});\n\
+         {opt_lines}}}\n"
+    )
 }
 
 fn verify_three_way(family: &str, seed_index: usize, main_source: &str, expected: Option<&str>) {
     let host = TargetProfile::host();
     let case_name = format!("{family}_{seed_index:02}");
-    let scratch = TemporaryDirectory::create(&format!("diff-opt-{case_name}"), false)
-        .expect("create scratch directory");
-    let root = scratch.path();
-
-    let profile = match seed_index % 3 {
-        0 => OptimizationProfile::FullPipeline,
-        1 => OptimizationProfile::SelectedIncomingSlice,
-        _ => OptimizationProfile::PreAllocationSlice,
-    };
-    let profile_optimizations = composable_optimization_rules(host, profile);
-    let build_unoptimized = render_build_file(&case_name, host, &[]);
-    let build_optimized = render_build_file(&case_name, host, &profile_optimizations);
-
-    let main_source = format!(
+    let full_opts =
+        composable_optimization_rules(host, OptimizationProfile::from_index(seed_index));
+    let build_noopt = render_build_file(&case_name, host, &[]);
+    let build_fullopt = render_build_file(&case_name, host, &full_opts);
+    let full_main_source = format!(
         "{}\n{}\n{main_source}",
         output_declaration(host),
         render_program_prelude(main_source)
     );
-    std::fs::write(root.join("main.omg"), &main_source).expect("write main.omg");
-    std::fs::write(root.join("build_noopt.omg"), &build_unoptimized)
-        .expect("write build_noopt.omg");
-    std::fs::write(root.join("build_fullopt.omg"), &build_optimized)
-        .expect("write build_fullopt.omg");
-
-    let library_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
+    let scratch = project::stage(
+        &format!("diff-opt-{case_name}"),
+        &[
+            ("main.omg", &full_main_source),
+            ("build_noopt.omg", &build_noopt),
+            ("build_fullopt.omg", &build_fullopt),
+        ],
+    );
+    let root = scratch.path();
 
     // Leg 1: Unoptimized Psi reference execution via `omega run`.
-    let psi_output = Command::new(env!("CARGO_BIN_EXE_omega"))
+    let psi_output = project::omega_command(root)
         .args(["run", "build_noopt.omg"])
-        .current_dir(root)
-        .env("OMEGA_LIBRARY_ROOT", &library_root)
-        .stdin(Stdio::null())
+        .env("OMEGA_LIBRARY_ROOT", project::library_root_directory())
         .output()
         .expect("run omega Psi");
     assert!(
         psi_output.status.success(),
-        "[{case_name}] Psi execution failed (status={:?}):\nstderr:\n{}\nstdout:\n{}\nsource:\n{main_source}",
+        "[{case_name}] Psi execution failed (status={:?}):\n{}\nsource:\n{full_main_source}",
         psi_output.status.code(),
-        String::from_utf8_lossy(&psi_output.stderr),
-        String::from_utf8_lossy(&psi_output.stdout),
+        project::combined_output(&psi_output),
     );
     assert!(
         psi_output.stderr.is_empty(),
@@ -400,96 +226,40 @@ fn verify_three_way(family: &str, seed_index: usize, main_source: &str, expected
     } else {
         assert!(
             psi_stdout.trim().len() == 16,
-            "[{case_name}] expected 16-hex-digit Psi digest, got {psi_stdout:?}\nsource:\n{main_source}"
+            "[{case_name}] expected 16-hex-digit Psi digest, got {psi_stdout:?}\nsource:\n{full_main_source}"
         );
     }
 
-    let every_validator = StageValidatorRequest::from_exact_names(std::iter::empty::<&str>(), true)
-        .expect("every-validator request");
-
-    // Leg 2: Native(disable_all) + --every-validator.
-    let unoptimized_directory = root.join("out_noopt");
-    let mut unoptimized_request = ProjectBuildRequest::new(root.join("build_fullopt.omg"))
-        .staged_build(true)
-        .target(host)
-        .build_dir(&unoptimized_directory);
-    unoptimized_request.optimization_rollback = OptimizationRollback::disable_all();
-    unoptimized_request.stage_validators = every_validator.clone();
-    let unoptimized_built = build_project(&unoptimized_request).unwrap_or_else(|failure| {
-        panic!(
-            "[{case_name}] Native(disable_all) + --every-validator build failed:\n{failure}\nsource:\n{main_source}"
-        )
-    });
-    let unoptimized_executable = unoptimized_built
-        .single_target()
-        .and_then(|target| target.executable_path.as_deref())
-        .expect("no-opt native executable");
-    let unoptimized_run = Command::new(unoptimized_executable)
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .output()
-        .expect("execute no-opt native binary");
-    assert!(
-        unoptimized_run.status.success(),
-        "[{case_name}] Native(disable_all) crashed/exited {:?}:\nstderr:\n{}\nsource:\n{main_source}",
-        unoptimized_run.status.code(),
-        String::from_utf8_lossy(&unoptimized_run.stderr),
-    );
-    let unoptimized_stdout =
-        String::from_utf8(unoptimized_run.stdout.clone()).expect("Native(disable_all) stdout utf8");
-    assert!(
-        unoptimized_run.stderr.is_empty(),
-        "[{case_name}] Native(disable_all) wrote unexpected stderr: {}",
-        String::from_utf8_lossy(&unoptimized_run.stderr)
-    );
-
-    // Leg 3: Native(full-opt) + --every-validator.
-    let optimized_directory = root.join("out_fullopt");
-    let mut optimized_request = ProjectBuildRequest::new(root.join("build_fullopt.omg"))
-        .staged_build(true)
-        .target(host)
-        .build_dir(&optimized_directory);
-    optimized_request.stage_validators = every_validator;
-    let optimized_built = build_project(&optimized_request).unwrap_or_else(|failure| {
-        panic!(
-            "[{case_name}] Native(full-opt) + --every-validator build failed:\n{failure}\nsource:\n{main_source}"
-        )
-    });
-    let optimized_executable = optimized_built
-        .single_target()
-        .and_then(|target| target.executable_path.as_deref())
-        .expect("full-opt native executable");
-    let optimized_run = Command::new(optimized_executable)
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .output()
-        .expect("execute full-opt native binary");
-    assert!(
-        optimized_run.status.success(),
-        "[{case_name}] Native(full-opt) crashed/exited {:?}:\nstderr:\n{}\nsource:\n{main_source}",
-        optimized_run.status.code(),
-        String::from_utf8_lossy(&optimized_run.stderr),
-    );
-    let optimized_stdout =
-        String::from_utf8(optimized_run.stdout.clone()).expect("Native(full-opt) stdout utf8");
-    assert!(
-        optimized_run.stderr.is_empty(),
-        "[{case_name}] Native(full-opt) wrote unexpected stderr: {}",
-        String::from_utf8_lossy(&optimized_run.stderr)
-    );
-
-    if let Some(trace) = expected {
-        assert_case_trace("Native(disable_all)", trace, &unoptimized_stdout);
-        assert_case_trace("Native(full-opt)", trace, &optimized_stdout);
+    // Leg 2 & Leg 3: Native(disable_all) and Native(full-opt) with `--every-validator`.
+    for (leg_label, out_subdir, rollback) in [
+        (
+            "Native(disable_all)",
+            "out_noopt",
+            Some(OptimizationRollback::disable_all()),
+        ),
+        ("Native(full-opt)", "out_fullopt", None),
+    ] {
+        let executable_path = optimization_harness::build_with_every_validator(
+            &root.join("build_fullopt.omg"),
+            host,
+            &root.join(out_subdir),
+            rollback,
+            &format!("[{case_name}] {leg_label} + --every-validator\nsource:\n{full_main_source}"),
+        );
+        let native_stdout = optimization_harness::run_executable_capture_stdout(
+            &executable_path,
+            root,
+            &format!("[{case_name}] {leg_label}"),
+            true,
+        );
+        if let Some(trace) = expected {
+            assert_case_trace(leg_label, trace, &native_stdout);
+        }
+        assert_eq!(
+            psi_stdout, native_stdout,
+            "[{case_name}] MISMATCH Psi vs {leg_label}!\nPsi: {psi_stdout:?}\n{leg_label}: {native_stdout:?}\nsource:\n{full_main_source}"
+        );
     }
-    assert_eq!(
-        psi_stdout, unoptimized_stdout,
-        "[{case_name}] MISMATCH Psi vs Native(disable_all)!\nPsi:                 {psi_stdout:?}\nNative(disable_all): {unoptimized_stdout:?}\nNative(full-opt):    {optimized_stdout:?}\nsource:\n{main_source}"
-    );
-    assert_eq!(
-        psi_stdout, optimized_stdout,
-        "[{case_name}] MISOPTIMIZATION Psi vs Native(full-opt)!\nPsi:                 {psi_stdout:?}\nNative(disable_all): {unoptimized_stdout:?}\nNative(full-opt):    {optimized_stdout:?}\nsource:\n{main_source}"
-    );
 }
 
 // ---------------------------------------------------------------------------

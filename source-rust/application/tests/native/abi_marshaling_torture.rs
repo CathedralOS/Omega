@@ -19,73 +19,39 @@
 //! status, plus cross-target `--every-validator` compilation across all six
 //! hosted targets.
 
+#[path = "../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../support/project.rs"]
 mod project;
 
-const HOSTED_TARGETS: &[&str] = &[
-    "macos_x86_64",
-    "linux_x86_64",
-    "macos_arm64",
-    "linux_arm64",
-    "windows_x86_64",
-    "windows_arm64",
+const FULL_OPTIMIZATION_PASSES: &[&str] = &[
+    "ControlFlowCleanup",
+    "SparseConditionalConstantPropagation",
+    "CopyPropagation",
+    "GlobalValueNumbering",
+    "DeadPureScalarElimination",
+    "ProofCheckElision",
+    "SelectedAcyclicCallInlining",
+    "SelectedPackedVectorPromotion",
 ];
 
-fn host_target_name() -> &'static str {
-    if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-        "macos_x86_64"
-    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        "macos_arm64"
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        "linux_x86_64"
-    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-        "linux_arm64"
-    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-        "windows_x86_64"
-    } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
-        "windows_arm64"
-    } else {
-        panic!("unsupported host platform for native execution");
-    }
-}
-
 fn build_plan_source(product_name: &str, disable_optimizations: bool) -> String {
-    let optimization_lines = if disable_optimizations {
-        "    Optimizations::disable_all(@mutable builder.optimizations);\n"
-    } else {
-        "    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);\n\
-         \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);\n\
-         \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);\n\
-         \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);\n\
-         \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);\n\
-         \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);\n\
-         \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);\n\
-         \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);\n"
-    };
-    format!(
-        r#"use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/process/process_exit.omg;
-use {{omega}}/language/core/authority/process_authority.omg;
-use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "{product_name}" }};
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled {{ name: "hardware" }}));
-    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled {{ name: "system" }});
-    let services: [BoundaryServiceReference; 3] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, sys, @services[..]);
-{optimization_lines}    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-}}
-"#
+    build_manifest::system_services_application_manifest(
+        product_name,
+        "|app|::main",
+        build_manifest::ALL_HOSTED_TARGETS,
+        &["hardware"],
+        if disable_optimizations {
+            &[]
+        } else {
+            FULL_OPTIMIZATION_PASSES
+        },
+        &[],
+        if disable_optimizations {
+            "    Optimizations::disable_all(@mutable builder.optimizations);\n"
+        } else {
+            ""
+        },
     )
 }
 
@@ -125,100 +91,16 @@ terminates? reaches |process_authority|::StandardOutput {
 }
 "#;
 
-fn run_torture_program(name: &str, main_source: &str) {
-    let build_source = build_plan_source(name, false);
-    let build_disabled_source = build_plan_source(name, true);
-    let scratch = project::stage(
-        name,
-        &[
-            ("build.omg", &build_source),
-            ("build_disabled.omg", &build_disabled_source),
-            ("main.omg", main_source),
-        ],
+fn run_torture_program(case_label: &str, main_source: &str) {
+    project::assert_psi_and_dual_opt_native_agree(
+        case_label,
+        &build_plan_source(case_label, false),
+        &build_plan_source(case_label, true),
+        main_source,
+        None,
+        true,
+        build_manifest::ALL_HOSTED_TARGETS,
     );
-
-    // 1. Psi reference execution.
-    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
-    assert!(
-        psi.status.success(),
-        "{name}: Psi run failed (status {:?}):\nstderr:\n{}\nstdout:\n{}",
-        psi.status.code(),
-        String::from_utf8_lossy(&psi.stderr),
-        String::from_utf8_lossy(&psi.stdout),
-    );
-    let psi_stdout = String::from_utf8(psi.stdout.clone()).expect("UTF-8 Psi stdout");
-    assert!(
-        !psi_stdout.trim().is_empty(),
-        "{name}: Psi produced empty stdout"
-    );
-
-    // 2. Host native execution under BOTH `Optimizations::disable_all` and full
-    //    optimizations with `--every-validator`, asserting bit-exact Native == Psi.
-    let host = host_target_name();
-    for (mode_label, manifest) in [
-        ("disable-all", "build_disabled.omg"),
-        ("full-opt", "build.omg"),
-    ] {
-        let arguments = ["--every-validator", "--target", host, manifest];
-        let built = project::build_and_run_command(
-            std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
-                .arg("build")
-                .args(arguments)
-                .current_dir(scratch.path())
-                .stdin(std::process::Stdio::null()),
-        );
-        assert!(
-            built.compiler.status.success(),
-            "{name} ({host} {mode_label}): build failed:\n{}",
-            String::from_utf8_lossy(&built.compiler.stderr),
-        );
-        let execution = built
-            .execution
-            .expect("built host executable must be executed");
-        let native_stdout =
-            String::from_utf8(execution.stdout.clone()).expect("UTF-8 native stdout");
-        assert!(
-            execution.status.success(),
-            "{name} ({host} {mode_label}): native execution failed (status {:?}):\nstderr:\n{}\nnative stdout:\n{}\npsi stdout:\n{}",
-            execution.status.code(),
-            String::from_utf8_lossy(&execution.stderr),
-            native_stdout,
-            psi_stdout,
-        );
-        assert_eq!(
-            native_stdout, psi_stdout,
-            "{name} ({host} {mode_label}): Native != Psi bit-exact mismatch!"
-        );
-    }
-
-    // 3. Cross-target compile verification with `--every-validator` under both
-    //    `Optimizations::disable_all` and full optimizations across every other hosted target.
-    for &target in HOSTED_TARGETS {
-        if target == host {
-            continue;
-        }
-        for (mode_label, manifest) in [
-            ("disable-all", "build_disabled.omg"),
-            ("full-opt", "build.omg"),
-        ] {
-            let output_directory = format!("out-{target}-{mode_label}");
-            let arguments = [
-                "build",
-                "--every-validator",
-                "--target",
-                target,
-                "--build-dir",
-                &output_directory,
-                manifest,
-            ];
-            let output = project::omega(scratch.path(), &arguments);
-            let (command_succeeded, stderr) = project::status(&output);
-            assert!(
-                command_succeeded,
-                "{name} ({target} {mode_label}): cross-target build failed:\n{stderr}"
-            );
-        }
-    }
 }
 
 fn generate_boundary_sizes_source() -> String {
@@ -339,59 +221,22 @@ machine pair_s{size}(depth: u64, left: Size{size}, salt: u64, right: Size{size})
         ));
     }
 
+    for (size, ping_step, pong_leaf_step, pong_step) in
+        [(17usize, 7u8, 3u8, 11u8), (33, 5, 9, 13), (16, 5, 9, 13)]
+    {
+        source.push_str(&format!(
+            "machine ping_s{size}(depth: u64, tag: u8, s: Size{size}) -> Size{size} terminates? {{\n\
+                 let mid: Size{size} = leaf_s{size}(0u64, tag, s);\n\
+                 transition depth == 0u64 {{ true -> mid, false -> pong_s{size}(depth - 1u64, tag +% {ping_step}u8, mid) }}\n\
+             }}\n\
+             machine pong_s{size}(depth: u64, tag: u8, s: Size{size}) -> Size{size} terminates? {{\n\
+                 let mid: Size{size} = leaf_s{size}(0u64, tag +% {pong_leaf_step}u8, s);\n\
+                 transition depth == 0u64 {{ true -> mid, false -> ping_s{size}(depth - 1u64, tag +% {pong_step}u8, mid) }}\n\
+             }}\n"
+        ));
+    }
     source.push_str(
-        r#"
-machine ping_s17(depth: u64, tag: u8, s: Size17) -> Size17 terminates? {
-    let mid: Size17 = leaf_s17(0u64, tag, s);
-    transition depth == 0u64 {
-        true -> mid,
-        false -> pong_s17(depth - 1u64, tag +% 7u8, mid)
-    }
-}
-
-machine pong_s17(depth: u64, tag: u8, s: Size17) -> Size17 terminates? {
-    let mid: Size17 = leaf_s17(0u64, tag +% 3u8, s);
-    transition depth == 0u64 {
-        true -> mid,
-        false -> ping_s17(depth - 1u64, tag +% 11u8, mid)
-    }
-}
-
-machine ping_s33(depth: u64, tag: u8, s: Size33) -> Size33 terminates? {
-    let mid: Size33 = leaf_s33(0u64, tag, s);
-    transition depth == 0u64 {
-        true -> mid,
-        false -> pong_s33(depth - 1u64, tag +% 5u8, mid)
-    }
-}
-
-machine pong_s33(depth: u64, tag: u8, s: Size33) -> Size33 terminates? {
-    let mid: Size33 = leaf_s33(0u64, tag +% 9u8, s);
-    transition depth == 0u64 {
-        true -> mid,
-        false -> ping_s33(depth - 1u64, tag +% 13u8, mid)
-    }
-}
-
-machine ping_s16(depth: u64, tag: u8, s: Size16) -> Size16 terminates? {
-    let mid: Size16 = leaf_s16(0u64, tag, s);
-    transition depth == 0u64 {
-        true -> mid,
-        false -> pong_s16(depth - 1u64, tag +% 5u8, mid)
-    }
-}
-
-machine pong_s16(depth: u64, tag: u8, s: Size16) -> Size16 terminates? {
-    let mid: Size16 = leaf_s16(0u64, tag +% 9u8, s);
-    transition depth == 0u64 {
-        true -> mid,
-        false -> ping_s16(depth - 1u64, tag +% 13u8, mid)
-    }
-}
-
-public machine main()
-terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
-"#,
+        "public machine main()\nterminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {\n",
     );
 
     for (size_index, &size) in sizes.iter().enumerate() {

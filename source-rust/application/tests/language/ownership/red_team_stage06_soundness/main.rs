@@ -9,9 +9,8 @@
 // escapes, ZERO ICEs/panics, and ZERO accidental parser/syntax typos), and
 // every legal disjoint twin MUST compile and agree across Psi and native.
 
-#[path = "../../../support/mod.rs"]
-pub(crate) mod support;
-
+#[path = "../../../support/build_manifest.rs"]
+pub(crate) mod build_manifest;
 #[path = "../../../support/program.rs"]
 pub(crate) mod program;
 
@@ -22,7 +21,7 @@ mod integer_overflow;
 mod moves;
 mod stale_bounds;
 
-use std::process::{Command, Output, Stdio};
+use std::process::Output;
 
 fn assert_rejection_is_sound(case_name: &str, output: &Output, report: &str) {
     assert_ne!(
@@ -56,7 +55,7 @@ fn assert_rejection_is_sound(case_name: &str, output: &Output, report: &str) {
     ] {
         assert!(
             !report.contains(syntax_bug),
-            "TEST SYNTAX BUG [{case_name}]: evil program failed to parse (`{syntax_bug}`) instead of reaching semantic/Stage-06 checking:\n{report}"
+            "TEST SYNTAX BUG [{case_name}]: failed to parse (`{syntax_bug}`) before Stage 06:\n{report}"
         );
     }
 }
@@ -66,34 +65,42 @@ pub(crate) fn assert_evil_rejected(case_name: &str, source: &str) {
     assert_rejection_is_sound(case_name, &output, &report);
 }
 
+pub(crate) fn assert_all_evil_rejected(cases: &[(&str, &str)]) {
+    for &(case_name, source) in cases {
+        assert_evil_rejected(case_name, source);
+    }
+}
+
+pub(crate) fn assert_all_evil_with_prelude(prelude: &str, cases: &[(&str, &str)]) {
+    for &(case_name, body) in cases {
+        let source = format!("{prelude}\n{body}");
+        assert_evil_rejected(case_name, &source);
+    }
+}
+
 pub(crate) fn assert_evil_project_rejected(
     case_name: &str,
     files: &[(&str, &str)],
     arguments: &[&str],
     inputs: &[&str],
 ) {
-    let scratch = program::project::stage("omega-red-team", files);
-    let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(arguments)
-        .args(inputs)
-        .current_dir(scratch.path())
-        .env(
-            "OMEGA_LIBRARY_ROOT",
-            support::repository_root().join("source/library"),
-        )
-        .stdin(Stdio::null())
-        .output()
-        .expect("omega must execute");
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    let scratch_directory = program::project::stage("omega-red-team", files);
+    let library_root = program::project::library_root_directory();
+    let mut full_arguments = arguments.to_vec();
+    full_arguments.extend_from_slice(inputs);
+    let output = program::project::omega_with_env(
+        scratch_directory.path(),
+        &full_arguments,
+        &[("OMEGA_LIBRARY_ROOT", library_root.to_str().unwrap())],
     );
+    let report = program::project::combined_output(&output);
     assert_rejection_is_sound(case_name, &output, &report);
 }
 
-pub(crate) fn assert_legal_twin(_case_name: &str, source: &str) {
-    program::assert_silent_return(source);
+pub(crate) fn assert_all_legal_twins(cases: &[(&str, &str)]) {
+    for &(_case_name, source) in cases {
+        program::assert_silent_return(source);
+    }
 }
 
 pub(crate) fn host_profile() -> &'static str {

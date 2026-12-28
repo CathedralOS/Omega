@@ -4,6 +4,70 @@
 
 use super::program;
 
+const PHYSICAL_REGION_HEADER: &str = "data PhysicalRam {}\ndata Unmapped {}\ndata UnknownFill {}\ndata Region<AddressSpace, Access, Fill, base: address, length: u64> [linear, erased] {}";
+
+fn assert_inspect_refused(
+    source: &str,
+    machine_name: &str,
+    expected_fragment: Option<&str>,
+    context: &str,
+) {
+    let (output, report) = program::invoke(source, &["psi", "inspect", "--machine", machine_name]);
+    assert!(!output.status.success(), "{context}: {report}");
+    if let Some(fragment) = expected_fragment {
+        assert!(
+            report.contains(fragment),
+            "{context}: expected `{fragment}`, got: {report}"
+        );
+    }
+}
+
+fn assert_boundary_requires_checked_result(
+    source: &str,
+    artifact_tag: &str,
+    machine_name: &str,
+    boundary_identity: &str,
+    expected_checked_result: bool,
+    context: &str,
+) {
+    let artifact_path = std::env::temp_dir().join(format!(
+        "omega-erased-issuance-{artifact_tag}-{}.psi",
+        std::process::id()
+    ));
+    let artifact_path_string = artifact_path.to_string_lossy().into_owned();
+    let (output, report) = program::invoke(
+        source,
+        &[
+            "psi",
+            "inspect",
+            "--machine",
+            machine_name,
+            "--output",
+            &artifact_path_string,
+        ],
+    );
+    assert!(output.status.success(), "{context}: {report}");
+    let artifact_bytes = std::fs::read(&artifact_path).expect("read inspected Psi artifact");
+    let _ = std::fs::remove_file(&artifact_path);
+    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&artifact_bytes)
+        .expect("inspected Psi artifact must decode and validate");
+    let semantic_module = artifact.semantic_module();
+    let boundary = semantic_module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .find(|entry| semantic_module.identities.text(entry.identity) == Some(boundary_identity))
+        .unwrap_or_else(|| panic!("{boundary_identity} boundary must be published"));
+    assert_eq!(
+        boundary.requires_checked_result(
+            &semantic_module.types.structural_domains,
+            &semantic_module.types.scalar_qualifications.domains,
+        ),
+        expected_checked_result,
+        "{context}"
+    );
+}
+
 #[test]
 fn erased_linear_data_enforces_zero_runtime_fields_and_linearity() {
     let valid = r#"
@@ -12,10 +76,7 @@ data ReadWrite {}
 data UnknownFill {}
 data Region<AddressSpace, Access, Fill, base: address, length: u64> [linear, erased] {}
 
-machine consume(region: Region<SpaceA, ReadWrite, UnknownFill, 4096, 64>) {
-    let {} = region;
-}
-
+machine consume(region: Region<SpaceA, ReadWrite, UnknownFill, 4096, 64>) { let {} = region; }
 machine main() {
     let region: Region<SpaceA, ReadWrite, UnknownFill, 4096, 64> = Region {};
     consume(region);
@@ -23,165 +84,93 @@ machine main() {
 "#;
     program::assert_silent_return(valid);
 
-    let dropped_linear = valid.replace("consume(region);", "");
-    let (output, report) =
-        program::invoke(&dropped_linear, &["psi", "inspect", "--machine", "main"]);
-    assert!(
-        !output.status.success(),
-        "dropping linear erased Region must fail: {report}"
+    assert_inspect_refused(
+        &valid.replace("consume(region);", ""),
+        "main",
+        None,
+        "dropping linear erased Region must fail",
     );
-
-    let runtime_field_in_erased = r#"
-data BadErased [linear, erased] {
-    payload: u64;
-}
-machine main() {}
-"#;
-    let (output, report) = program::invoke(
-        runtime_field_in_erased,
-        &["psi", "inspect", "--machine", "main"],
+    assert_inspect_refused(
+        "data BadErased [linear, erased] { payload: u64; }\nmachine main() {}",
+        "main",
+        Some("cannot contain runtime fields"),
+        "erased runtime-field refusal",
     );
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("cannot contain runtime fields"),
-        "expected erased runtime-field refusal, got: {report}"
-    );
-
-    let duplicate_erased = r#"
-data DupErased [erased, erased] {}
-machine main() {}
-"#;
-    let (output, report) =
-        program::invoke(duplicate_erased, &["psi", "inspect", "--machine", "main"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("duplicate type property `erased`"),
-        "expected duplicate erased refusal, got: {report}"
+    assert_inspect_refused(
+        "data DupErased [erased, erased] {}\nmachine main() {}",
+        "main",
+        Some("duplicate type property `erased`"),
+        "duplicate erased refusal",
     );
 }
 
 #[test]
 fn erased_structural_fields_bind_sibling_value_indices_and_reject_mismatches() {
-    let valid = r#"
-data PhysicalRam {}
-data Unmapped {}
-data UnknownFill {}
-data Region<AddressSpace, Access, Fill, base: address, length: u64> [linear, erased] {}
-
-data PhysicalFrame [linear] {
+    let valid = format!(
+        "{PHYSICAL_REGION_HEADER}
+data PhysicalFrame [linear] {{
     base: address;
     region [erased]: Region<PhysicalRam, Unmapped, UnknownFill, base, 4096>;
-}
-
-data ExtentWrapper [linear] {
+}}
+data ExtentWrapper [linear] {{
     base: address;
     length: u64;
     region [erased]: Region<PhysicalRam, Unmapped, UnknownFill, base, length>;
-}
-
-machine check_frame(frame: PhysicalFrame) -> address
-    ensures result == frame.base
-{
-    let { base, region } = frame;
-    let {} = region;
+}}
+machine check_frame(frame: PhysicalFrame) -> address ensures result == frame.base {{
+    let {{ base, region }} = frame;
+    let {{}} = region;
     base
-}
-
-machine check_wrapper(wrapper: ExtentWrapper) -> u64
-    ensures result == wrapper.length
-{
-    let { base, length, region } = wrapper;
-    let {} = region;
+}}
+machine check_wrapper(wrapper: ExtentWrapper) -> u64 ensures result == wrapper.length {{
+    let {{ base, length, region }} = wrapper;
+    let {{}} = region;
     length
-}
-
-machine main() {
+}}
+machine main() {{
     let addr: address = 8192;
-    let frame_region: Region<PhysicalRam, Unmapped, UnknownFill, addr, 4096> = Region {};
-    let frame: PhysicalFrame = PhysicalFrame { base: addr, region: frame_region };
+    let frame_region: Region<PhysicalRam, Unmapped, UnknownFill, addr, 4096> = Region {{}};
+    let frame: PhysicalFrame = PhysicalFrame {{ base: addr, region: frame_region }};
     let observed_base: address = check_frame(frame);
-
-    let wrap_region: Region<PhysicalRam, Unmapped, UnknownFill, observed_base, 128> = Region {};
-    let wrapper: ExtentWrapper = ExtentWrapper {
-        base: observed_base,
-        length: 128,
-        region: wrap_region,
-    };
+    let wrap_region: Region<PhysicalRam, Unmapped, UnknownFill, observed_base, 128> = Region {{}};
+    let wrapper: ExtentWrapper = ExtentWrapper {{ base: observed_base, length: 128, region: wrap_region }};
     let observed_len: u64 = check_wrapper(wrapper);
-    transition observed_len == 128 {
-        true -> ok(),
-        false -> ok(),
+    transition observed_len == 128 {{ true -> ok(), false -> ok(), }}
+    machine ok() {{}}
+}}"
+    );
+    program::assert_silent_return(&valid);
+
+    // Negative twin 1-3: copy holding linear erased, wrong sibling index type, mismatched base index.
+    for (body, context) in [
+        (
+            "data BadCopy [copy] { base: address; region [erased]: Region<PhysicalRam, Unmapped, UnknownFill, base, 4096>; }\nmachine main() {}",
+            "copy struct containing linear erased Region must fail",
+        ),
+        (
+            "data BadFrame [linear] { base: u64; region [erased]: Region<PhysicalRam, Unmapped, UnknownFill, base, 4096>; }\nmachine main() {}",
+            "wrong sibling field type for value index must fail",
+        ),
+        (
+            "data PhysicalFrame [linear] { base: address; region [erased]: Region<PhysicalRam, Unmapped, UnknownFill, base, 4096>; }\n\
+             machine main() {\n\
+                 let first: address = 4096;\n\
+                 let second: address = 8192;\n\
+                 let region: Region<PhysicalRam, Unmapped, UnknownFill, first, 4096> = Region {};\n\
+                 let frame: PhysicalFrame = PhysicalFrame { base: second, region: region };\n\
+                 let { base, region as out_region } = frame;\n\
+                 let {} = out_region;\n\
+             }",
+            "mismatched sibling base index must fail construction",
+        ),
+    ] {
+        assert_inspect_refused(
+            &format!("{PHYSICAL_REGION_HEADER}\n{body}"),
+            "main",
+            None,
+            context,
+        );
     }
-    machine ok() {}
-}
-"#;
-    program::assert_silent_return(valid);
-
-    // Negative twin 1: `[copy]` struct cannot contain a `[linear, erased]` field.
-    let copy_holding_linear_erased = r#"
-data PhysicalRam {}
-data Unmapped {}
-data UnknownFill {}
-data Region<AddressSpace, Access, Fill, base: address, length: u64> [linear, erased] {}
-data BadCopy [copy] {
-    base: address;
-    region [erased]: Region<PhysicalRam, Unmapped, UnknownFill, base, 4096>;
-}
-machine main() {}
-"#;
-    let (output, report) = program::invoke(
-        copy_holding_linear_erased,
-        &["psi", "inspect", "--machine", "main"],
-    );
-    assert!(
-        !output.status.success(),
-        "copy struct containing linear erased Region must fail: {report}"
-    );
-
-    // Negative twin 2: sibling field with wrong type (`u64` instead of `address`) must reject.
-    let wrong_sibling_type = r#"
-data PhysicalRam {}
-data Unmapped {}
-data UnknownFill {}
-data Region<AddressSpace, Access, Fill, base: address, length: u64> [linear, erased] {}
-data BadFrame [linear] {
-    base: u64;
-    region [erased]: Region<PhysicalRam, Unmapped, UnknownFill, base, 4096>;
-}
-machine main() {}
-"#;
-    let (output, report) =
-        program::invoke(wrong_sibling_type, &["psi", "inspect", "--machine", "main"]);
-    assert!(
-        !output.status.success(),
-        "wrong sibling field type for value index must fail: {report}"
-    );
-
-    // Negative twin 3: mismatched runtime `base` vs `region`'s `base` index must reject at construction.
-    let mismatched_base = r#"
-data PhysicalRam {}
-data Unmapped {}
-data UnknownFill {}
-data Region<AddressSpace, Access, Fill, base: address, length: u64> [linear, erased] {}
-data PhysicalFrame [linear] {
-    base: address;
-    region [erased]: Region<PhysicalRam, Unmapped, UnknownFill, base, 4096>;
-}
-machine main() {
-    let first: address = 4096;
-    let second: address = 8192;
-    let region: Region<PhysicalRam, Unmapped, UnknownFill, first, 4096> = Region {};
-    let frame: PhysicalFrame = PhysicalFrame { base: second, region: region };
-    let { base, region as out_region } = frame;
-    let {} = out_region;
-}
-"#;
-    let (output, report) =
-        program::invoke(mismatched_base, &["psi", "inspect", "--machine", "main"]);
-    assert!(
-        !output.status.success(),
-        "mismatched sibling base index must fail construction: {report}"
-    );
 }
 
 #[test]
@@ -197,7 +186,6 @@ data SpaceA {}
 data SpaceB {}
 data ReadWrite {}
 data UnknownFill {}
-
 data Region<AddressSpace, Access, Fill, base: address, length: u64> [linear, erased] {}
 
 domain<AddressSpace, Access, Fill, base: address, length: u64>
@@ -225,12 +213,12 @@ boundary trait Roots {
         reaches none;
 }
 "#;
-
-    let same_space = format!(
-        r#"{prelude}
-machine retain_same_space(
+    let interval_join_program = |machine_name: &str, right_space: &str| {
+        format!(
+            "{prelude}
+machine {machine_name}(
     left: Region<SpaceA, ReadWrite, UnknownFill, 4096, 64> in Backed,
-    right: Region<SpaceA, ReadWrite, UnknownFill, 4160, 64> in Backed
+    right: Region<{right_space}, ReadWrite, UnknownFill, 4160, 64> in Backed
 ) -> Region<SpaceA, ReadWrite, UnknownFill, 4096, 128> in Backed
     ensures |proof|::Identity::<|measure|::IntervalSet<SpaceA>>(
         separate(Backed::measure(old(@left)), Backed::measure(old(@right))),
@@ -242,10 +230,11 @@ machine retain_same_space(
     let joined: Region<SpaceA, ReadWrite, UnknownFill, 4096, 128> = Region {{}};
     joined as +Backed
 }}
+machine main() {{}}"
+        )
+    };
 
-machine main() {{}}
-"#
-    );
+    let same_space = interval_join_program("retain_same_space", "SpaceA");
     let (output, report) = program::invoke(
         &same_space,
         &["psi", "inspect", "--machine", "retain_same_space"],
@@ -256,31 +245,11 @@ machine main() {{}}
     );
 
     // Negative twin: mixing SpaceA and SpaceB in `separate(...)` must reject.
-    let cross_space = format!(
-        r#"{prelude}
-machine mix_spaces(
-    left: Region<SpaceA, ReadWrite, UnknownFill, 4096, 64> in Backed,
-    right: Region<SpaceB, ReadWrite, UnknownFill, 4160, 64> in Backed
-) -> Region<SpaceA, ReadWrite, UnknownFill, 4096, 128> in Backed
-    ensures |proof|::Identity::<|measure|::IntervalSet<SpaceA>>(
-        separate(Backed::measure(old(@left)), Backed::measure(old(@right))),
-        Backed::measure(@result)
-    )
-{{
-    let {{}} = left;
-    let {{}} = right;
-    let joined: Region<SpaceA, ReadWrite, UnknownFill, 4096, 128> = Region {{}};
-    joined as +Backed
-}}
-
-machine main() {{}}
-"#
-    );
-    let (output, report) =
-        program::invoke(&cross_space, &["psi", "inspect", "--machine", "mix_spaces"]);
-    assert!(
-        !output.status.success(),
-        "cross-space separate(SpaceA, SpaceB) must reject: {report}"
+    assert_inspect_refused(
+        &interval_join_program("mix_spaces", "SpaceB"),
+        "mix_spaces",
+        None,
+        "cross-space separate(SpaceA, SpaceB) must reject",
     );
 }
 
@@ -296,7 +265,6 @@ data Virtual {}
 data ReadWrite {}
 data ZeroFilled {}
 data Ticket [linear] { id: u64; }
-
 data Region<AddressSpace, Access, Fill, base: address, length: u64> [linear, erased] {}
 
 domain<AddressSpace, Access, Fill, base: address, length: u64>
@@ -324,26 +292,22 @@ data AcquiredRegion [linear] {
     region [erased]: Region<Virtual, ReadWrite, ZeroFilled, base, length> in Backed & Vacant;
     ticket: Ticket;
 }
-
 data BackingOutcome {
     case Acquired(mapping: AcquiredRegion);
     case Failed(code: u64);
 }
-
 boundary trait BackingAcquisition {
     machine acquire(length: u64) -> BackingOutcome reaches none;
     machine release<base: address, length: u64>(
         region: Region<Virtual, ReadWrite, ZeroFilled, base, length> in Backed & Vacant
     ) reaches none;
 }
-
 boundary trait UnauthorizedAcquisition {
     machine acquire(length: u64) -> BackingOutcome reaches none;
 }
 "#;
-
     let authorized = format!(
-        r#"{prelude}
+        "{prelude}
 machine use_authorized(size: u64) -> u64 {{
     let outcome: u64 = match BackingAcquisition::acquire(size) {{
         BackingOutcome::Acquired {{ mapping }} -> consume(mapping),
@@ -357,177 +321,77 @@ machine use_authorized(size: u64) -> u64 {{
         length
     }}
 }}
-
-machine main() {{}}
-"#
+machine main() {{}}"
     );
-    let authorized_artifact = std::env::temp_dir().join(format!(
-        "omega-erased-issuance-auth-{}.psi",
-        std::process::id()
-    ));
-    let authorized_artifact_text = authorized_artifact.to_string_lossy().into_owned();
-    let (output, report) = program::invoke(
+    assert_boundary_requires_checked_result(
         &authorized,
-        &[
-            "psi",
-            "inspect",
-            "--machine",
-            "use_authorized",
-            "--output",
-            &authorized_artifact_text,
-        ],
-    );
-    assert!(
-        output.status.success(),
-        "authorized [erased]-field case-payload boundary issuance must pass: {report}"
-    );
-    let auth_bytes = std::fs::read(&authorized_artifact).expect("read authorized Psi artifact");
-    let _ = std::fs::remove_file(&authorized_artifact);
-    let auth_artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&auth_bytes)
-        .expect("authorized Psi artifact must decode and validate");
-    let auth_module = auth_artifact.semantic_module();
-    let auth_boundary = auth_module
-        .interfaces
-        .boundary_machines
-        .iter()
-        .find(|boundary| {
-            auth_module.identities.text(boundary.identity) == Some("BackingAcquisition::acquire")
-        })
-        .expect("BackingAcquisition::acquire boundary must be published");
-    assert!(
-        !auth_boundary.requires_checked_result(
-            &auth_module.types.structural_domains,
-            &auth_module.types.scalar_qualifications.domains,
-        ),
-        "authorized issuer BackingAcquisition::acquire must NOT require a checked provider body to issue Backed & Vacant in [erased] case payload"
+        "auth",
+        "use_authorized",
+        "BackingAcquisition::acquire",
+        false,
+        "authorized issuer BackingAcquisition::acquire must NOT require a checked provider body to issue Backed & Vacant in [erased] case payload",
     );
 
-    // Negative twin 1: calling UnauthorizedAcquisition::acquire may only be
-    // satisfied by a checked provider that already holds valid Backed & Vacant;
-    // it MUST require a checked result so opaque/foreign providers are refused.
+    // Negative twin 1: UnauthorizedAcquisition::acquire MUST require a checked result.
     let unauthorized = authorized.replace(
         "BackingAcquisition::acquire(size)",
         "UnauthorizedAcquisition::acquire(size)",
     );
-    let unauthorized_artifact_path = std::env::temp_dir().join(format!(
-        "omega-erased-issuance-unauth-{}.psi",
-        std::process::id()
-    ));
-    let unauthorized_artifact_text = unauthorized_artifact_path.to_string_lossy().into_owned();
-    let (output, report) = program::invoke(
+    assert_boundary_requires_checked_result(
         &unauthorized,
-        &[
-            "psi",
-            "inspect",
-            "--machine",
-            "use_authorized",
-            "--output",
-            &unauthorized_artifact_text,
-        ],
+        "unauth",
+        "use_authorized",
+        "UnauthorizedAcquisition::acquire",
+        true,
+        "unauthorized boundary UnauthorizedAcquisition::acquire MUST require a checked provider body and reject foreign/opaque issuance of Backed & Vacant",
     );
-    assert!(
-        output.status.success(),
-        "calling wrapper boundary UnauthorizedAcquisition::acquire should emit checked-result boundary: {report}"
-    );
-    let unauthorized_bytes =
-        std::fs::read(&unauthorized_artifact_path).expect("read unauthorized Psi artifact");
-    let _ = std::fs::remove_file(&unauthorized_artifact_path);
-    let unauthorized_artifact =
-        terminal_codec::CanonicalTerminalArtifact::from_bytes(&unauthorized_bytes)
-            .expect("unauthorized Psi artifact must decode");
-    let unauthorized_module = unauthorized_artifact.semantic_module();
-    let unauthorized_boundary = unauthorized_module
-        .interfaces
-        .boundary_machines
-        .iter()
-        .find(|boundary| {
-            unauthorized_module.identities.text(boundary.identity)
-                == Some("UnauthorizedAcquisition::acquire")
-        })
-        .expect("UnauthorizedAcquisition::acquire boundary must be published");
-    assert!(
-        unauthorized_boundary.requires_checked_result(
-            &unauthorized_module.types.structural_domains,
-            &unauthorized_module.types.scalar_qualifications.domains,
+
+    // Negative twins 2 & 4: forging Backed & Vacant inside a checked provider or regular machine rejects.
+    let forge_program = |machine_name: &str, satisfies_clause: &str| {
+        format!(
+            "{prelude}
+machine {machine_name}(length: u64) -> BackingOutcome {satisfies_clause} {{
+    let base: address = 4096u64 as address;
+    let raw: Region<Virtual, ReadWrite, ZeroFilled, base, length> = Region {{}};
+    let backed: Region<Virtual, ReadWrite, ZeroFilled, base, length> in Backed = raw as +Backed;
+    let vacant: Region<Virtual, ReadWrite, ZeroFilled, base, length> in Backed & Vacant = backed as +Vacant;
+    BackingOutcome::Acquired {{
+        mapping: AcquiredRegion {{
+            base: base,
+            length: length,
+            region: move vacant,
+            ticket: Ticket {{ id: 1u64 }},
+        }},
+    }}
+}}
+machine main() {{}}"
+        )
+    };
+    assert_inspect_refused(
+        &forge_program(
+            "forge_unauth",
+            "satisfies UnauthorizedAcquisition::acquire reaches none",
         ),
-        "unauthorized boundary UnauthorizedAcquisition::acquire MUST require a checked provider body and reject foreign/opaque issuance of Backed & Vacant"
+        "forge_unauth",
+        None,
+        "checked provider for UnauthorizedAcquisition::acquire must not forge Backed & Vacant",
     );
 
-    // Negative twin 2: a checked provider implementing UnauthorizedAcquisition::acquire
-    // cannot forge Backed & Vacant into the [erased] field either.
-    let forged_provider = format!(
-        r#"{prelude}
-machine forge_unauth(length: u64) -> BackingOutcome
-    satisfies UnauthorizedAcquisition::acquire
-    reaches none
-{{
-    let base: address = 4096u64 as address;
-    let raw: Region<Virtual, ReadWrite, ZeroFilled, base, length> = Region {{}};
-    let backed: Region<Virtual, ReadWrite, ZeroFilled, base, length> in Backed = raw as +Backed;
-    let vacant: Region<Virtual, ReadWrite, ZeroFilled, base, length> in Backed & Vacant =
-        backed as +Vacant;
-    BackingOutcome::Acquired {{
-        mapping: AcquiredRegion {{
-            base: base,
-            length: length,
-            region: move vacant,
-            ticket: Ticket {{ id: 1u64 }},
-        }},
-    }}
-}}
-
-machine main() {{}}
-"#
-    );
-    let (output, report) = program::invoke(
-        &forged_provider,
-        &["psi", "inspect", "--machine", "forge_unauth"],
-    );
-    assert!(
-        !output.status.success(),
-        "checked provider for UnauthorizedAcquisition::acquire must not forge Backed & Vacant: {report}"
+    // Negative twin 3: dropping Backed & Vacant by raw destructuring rejects.
+    assert_inspect_refused(
+        &authorized.replace(
+            "BackingAcquisition::release::<base, length>(move region);",
+            "let {} = region;",
+        ),
+        "use_authorized",
+        None,
+        "raw destructuring of Backed & Vacant [erased] field must reject",
     );
 
-    // Negative twin 3: dropping Backed & Vacant by raw destructuring instead of
-    // passing it to an authorized release boundary must reject.
-    let illegal_drop = authorized.replace(
-        "BackingAcquisition::release::<base, length>(move region);",
-        "let {} = region;",
-    );
-    let (output, report) = program::invoke(
-        &illegal_drop,
-        &["psi", "inspect", "--machine", "use_authorized"],
-    );
-    assert!(
-        !output.status.success(),
-        "raw destructuring of Backed & Vacant [erased] field must reject: {report}"
-    );
-
-    // Negative twin 4: forging Backed in a regular machine must reject.
-    let forged = format!(
-        r#"{prelude}
-machine forge(length: u64) -> BackingOutcome {{
-    let base: address = 4096u64 as address;
-    let raw: Region<Virtual, ReadWrite, ZeroFilled, base, length> = Region {{}};
-    let backed: Region<Virtual, ReadWrite, ZeroFilled, base, length> in Backed = raw as +Backed;
-    let vacant: Region<Virtual, ReadWrite, ZeroFilled, base, length> in Backed & Vacant =
-        backed as +Vacant;
-    BackingOutcome::Acquired {{
-        mapping: AcquiredRegion {{
-            base: base,
-            length: length,
-            region: move vacant,
-            ticket: Ticket {{ id: 1u64 }},
-        }},
-    }}
-}}
-
-machine main() {{}}
-"#
-    );
-    let (output, report) = program::invoke(&forged, &["psi", "inspect", "--machine", "forge"]);
-    assert!(
-        !output.status.success(),
-        "forging Backed & Vacant outside authorized boundary must reject: {report}"
+    assert_inspect_refused(
+        &forge_program("forge", ""),
+        "forge",
+        None,
+        "forging Backed & Vacant outside authorized boundary must reject",
     );
 }

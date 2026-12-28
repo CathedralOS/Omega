@@ -1,44 +1,44 @@
 // We test package audit classification of exposed core services, unsafe borrow origins,
 // native image load versus foreign execution, root-marked critical services, and project isolation.
-use super::support;
+use super::{
+    assert_audit_with_code, assert_omega_with_library_fails, assert_omega_with_library_succeeds,
+    package_manifest, project, run_omega_with_library,
+};
 
-use platform_custody::temporary_directory::TemporaryDirectory;
-use std::{fs, process::Command};
+use std::fs;
+use std::path::Path;
 
 #[test]
 fn review_classifies_exposed_core_services_by_identity_and_preserves_root_registrations() {
-    let project = TemporaryDirectory::create("overlapping-service-audits", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"use {omega}/language/core/authority/process_authority.omg as process;
+    let scratch_directory = project::stage(
+        "overlapping-service-audits",
+        &[
+            (
+                "build.omg",
+                r#"use {omega}/language/core/authority/process_authority.omg as process;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "service_audit" };
     Build::audit_service::<|process|::StandardOutput>(builder);
     Build::audit_service::<|process|::StandardOutput>(builder);
     Build::audit_service::<|process|::StandardInput>(builder);
 }"#,
-    )
-    .unwrap();
-    fs::write(
-        project.path().join("main.omg"),
-        r#"use {omega}/language/core/authority/process_authority.omg as process;
+            ),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/authority/network_authority.omg as net;
 boundary trait PacketWriter: |net|::NetworkSend {}
 boundary trait Network {}
 public machine send_ceiling() reaches PacketWriter {}
 public machine local_ceiling() reaches Network {}
 public machine output_ceiling() reaches |process|::StandardOutput {}"#,
-    )
-    .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["packages", "audit", "--target", "linux_x86_64", "--details"])
-        .env(
-            "OMEGA_LIBRARY_ROOT",
-            support::repository_root().join("source/library"),
-        )
-        .current_dir(project.path())
-        .output()
-        .unwrap();
+            ),
+        ],
+    );
+    let output = run_omega_with_library(
+        scratch_directory.path(),
+        &["packages", "audit", "--target", "linux_x86_64", "--details"],
+    );
     let report = String::from_utf8(output.stdout).unwrap();
     assert_eq!(
         output.status.code(),
@@ -78,15 +78,13 @@ public machine output_ceiling() reaches |process|::StandardOutput {}"#,
 
 #[test]
 fn audit_identifies_the_network_operations_exposed_by_each_public_machine() {
-    let project = TemporaryDirectory::create("review-network-operations", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"machine build(b: @mutable BuildPlan) {
-    b.product = BuildProduct::Package { name: "packet_io" };
-}"#,
-    )
-    .unwrap();
-    fs::write(project.path().join("main.omg"), r#"use {omega}/language/core/authority/network_authority.omg as network;
+    let scratch_directory = project::stage(
+        "review-network-operations",
+        &[
+            ("build.omg", &package_manifest("packet_io")),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/authority/network_authority.omg as network;
 
 public data Sender { id: u64; }
 public data Destination { ipv4: u32; port: u16; }
@@ -102,24 +100,11 @@ public machine transmit(sender: @Sender, bytes: @[u8]) {
 public machine transmit_to(peer: Destination, bytes: @[u8]) {
     DatagramTransport::send_to(peer, bytes);
 }
-public machine transfer(sender: Sender) -> Sender { sender }"#).unwrap();
-
-    let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["packages", "audit", "--target", "linux_x86_64", "--offline"])
-        .env(
-            "OMEGA_LIBRARY_ROOT",
-            support::repository_root().join("source/library"),
-        )
-        .current_dir(project.path())
-        .output()
-        .unwrap();
-    let report = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(3),
-        "{report}{}",
-        String::from_utf8_lossy(&output.stderr)
+public machine transfer(sender: Sender) -> Sender { sender }"#,
+            ),
+        ],
     );
+    let report = assert_audit_with_code(scratch_directory.path(), "linux_x86_64", &[], 3);
     for (machine, expected) in [
         ("transmit", &["Network", "NetworkSend"][..]),
         (
@@ -184,45 +169,30 @@ public machine transfer(sender: Sender) -> Sender { sender }"#).unwrap();
 
 #[test]
 fn fresh_audit_reports_each_build_and_a_version_four_lock_refuses_the_chain() {
-    let project = TemporaryDirectory::create("audit-staged-package", false).unwrap();
-    let root = project.path();
-    for (file, source) in [
-        (
-            "build.omg",
-            r#"machine build(b: @mutable BuildPlan) { b.product = BuildProduct::InterpretedBuild { entry: "prepare.omg" }; }"#,
-        ),
-        (
-            "prepare.omg",
-            r#"machine build(b: @mutable BuildPlan) { b.product = BuildProduct::InterpretedBuild { entry: "configure.omg" }; }"#,
-        ),
-        (
-            "configure.omg",
-            r#"machine build(b: @mutable BuildPlan) { b.product = BuildProduct::Package { name: "meter" }; }"#,
-        ),
-        ("main.omg", "public machine value() -> u64 { 17u64 }"),
-    ] {
-        fs::write(root.join(file), source).unwrap();
-    }
-    let command = |arguments: &[&str]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-            .current_dir(root)
-            .env(
-                "OMEGA_LIBRARY_ROOT",
-                support::repository_root().join("source/library"),
-            )
-            .arg("packages")
-            .args(arguments)
-            .args(["--target", "linux_x86_64", "--offline"])
-            .output()
-            .unwrap();
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        (output.status.code(), text)
+    let scratch_directory = project::stage(
+        "audit-staged-package",
+        &[
+            (
+                "build.omg",
+                r#"machine build(b: @mutable BuildPlan) { b.product = BuildProduct::InterpretedBuild { entry: "prepare.omg" }; }"#,
+            ),
+            (
+                "prepare.omg",
+                r#"machine build(b: @mutable BuildPlan) { b.product = BuildProduct::InterpretedBuild { entry: "configure.omg" }; }"#,
+            ),
+            ("configure.omg", &package_manifest("meter")),
+            ("main.omg", "public machine value() -> u64 { 17u64 }"),
+        ],
+    );
+    let root_directory = scratch_directory.path();
+    let run_packages = |subcommand_arguments: &[&str]| {
+        let mut arguments = vec!["packages"];
+        arguments.extend_from_slice(subcommand_arguments);
+        arguments.extend_from_slice(&["--target", "linux_x86_64", "--offline"]);
+        let output = run_omega_with_library(root_directory, &arguments);
+        (output.status.code(), project::combined_output(&output))
     };
-    let (code, report) = command(&["audit"]);
+    let (code, report) = run_packages(&["audit"]);
     assert!(matches!(code, Some(0 | 3)), "{report}");
     assert!(report.contains("fresh-analysis complete"), "{report}");
     assert!(
@@ -253,32 +223,34 @@ fn fresh_audit_reports_each_build_and_a_version_four_lock_refuses_the_chain() {
         stages[2].starts_with("final Build \"configure.omg\""),
         "{report}"
     );
-    assert!(!root.join("omega.lock").exists());
-    let (code, report) = command(&["update", "--dangerously-accept-all"]);
+    assert!(!root_directory.join("omega.lock").exists());
+
+    let (code, report) = run_packages(&["update", "--dangerously-accept-all"]);
     assert_ne!(code, Some(0), "{report}");
     assert!(
         report.contains("a version 4 package lock cannot"),
         "{report}"
     );
-    assert!(!root.join("omega.lock").exists());
+    assert!(!root_directory.join("omega.lock").exists());
 }
 
 #[test]
 fn fresh_audit_names_native_borrow_origins_and_foreign_boundaries() {
-    let project = TemporaryDirectory::create("review-unsafe-origins", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"use {omega}/language/core/memory/unsafe.omg as trust;
+    let scratch_directory = project::stage(
+        "review-unsafe-origins",
+        &[
+            (
+                "build.omg",
+                r#"use {omega}/language/core/memory/unsafe.omg as trust;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Package { name: "cell_reader" };
     Build::enable_unsafe::<|trust|::RawMemoryRead>(plan);
     Build::enable_unsafe::<|trust|::ForeignCodeExecution>(plan);
 }"#,
-    )
-    .unwrap();
-    fs::write(
-        project.path().join("main.omg"),
-        r#"use {omega}/language/core/memory/unsafe.omg as trust;
+            ),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/memory/unsafe.omg as trust;
 public boundary trait ProcessIdentity {
     machine read() -> i32 reaches |trust|::ForeignCodeExecution;
 }
@@ -294,25 +266,10 @@ machine dormant(source: address) -> u8 {
     $cell
 }
 "#,
-    )
-    .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["packages", "audit", "--offline", "--target", "linux_x86_64"])
-        .env(
-            "OMEGA_LIBRARY_ROOT",
-            support::repository_root().join("source/library"),
-        )
-        .current_dir(project.path())
-        .output()
-        .unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(3),
-        "{}{}",
-        String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&output.stdout)
+            ),
+        ],
     );
-    let report = String::from_utf8(output.stdout).unwrap();
+    let report = assert_audit_with_code(scratch_directory.path(), "linux_x86_64", &[], 3);
     for required in [
         "Build enabled RawMemoryRead",
         "Build enabled ForeignCodeExecution",
@@ -338,7 +295,7 @@ machine dormant(source: address) -> u8 {
 
 #[test]
 fn package_audit_keeps_the_unsafe_ceiling_of_each_alias() {
-    let project = super::project::stage(
+    let scratch_directory = project::stage(
         "unsafe-aliases",
         &[
             (
@@ -394,19 +351,9 @@ machine build(plan: @mutable BuildPlan) {
             ),
         ],
     );
-    let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["packages", "audit", "--target", "linux_x86_64", "--offline"])
-        .env(
-            "OMEGA_LIBRARY_ROOT",
-            support::repository_root().join("source/library"),
-        )
-        .current_dir(project.path())
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    let output = assert_omega_with_library_succeeds(
+        scratch_directory.path(),
+        &["packages", "audit", "--target", "linux_x86_64", "--offline"],
     );
     let report = String::from_utf8(output.stdout).unwrap();
     let admitted = report
@@ -463,10 +410,12 @@ machine build(plan: @mutable BuildPlan) {
 
 #[test]
 fn audit_distinguishes_native_image_load_from_foreign_code_execution_and_reports_both() {
-    let project = TemporaryDirectory::create("review-native-execution", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"use {omega}/language/core/process/external_binding.omg as native;
+    let scratch_directory = project::stage(
+        "review-native-execution",
+        &[
+            (
+                "build.omg",
+                r#"use {omega}/language/core/process/external_binding.omg as native;
 use {omega}/language/core/memory/unsafe.omg as trust;
 use main.omg as app;
 machine build(plan: @mutable BuildPlan) {
@@ -482,11 +431,10 @@ machine build(plan: @mutable BuildPlan) {
             object: "libc.so.6", symbol: "getpid", version: "GLIBC_2.2.5"
         } });
 }"#,
-    )
-    .unwrap();
-    fs::write(
-        project.path().join("main.omg"),
-        r#"use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
+            ),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
 use {omega}/language/core/memory/unsafe.omg as trust;
 
 public boundary trait ImagePlacer {
@@ -510,25 +458,10 @@ public machine load_only() -> i32 { ImagePlacer::place() }
 public machine call_foreign() -> i32 { ForeignSdk::pid() }
 public machine load_and_init() -> i32 { DynamicLibrary::open_with_init() }
 "#,
-    )
-    .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["packages", "audit", "--offline", "--target", "linux_x86_64"])
-        .env(
-            "OMEGA_LIBRARY_ROOT",
-            support::repository_root().join("source/library"),
-        )
-        .current_dir(project.path())
-        .output()
-        .unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(3),
-        "{}{}",
-        String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&output.stdout)
+            ),
+        ],
     );
-    let report = String::from_utf8(output.stdout).unwrap();
+    let report = assert_audit_with_code(scratch_directory.path(), "linux_x86_64", &[], 3);
     for required in [
         "NativeImageLoad",
         "ForeignCodeExecution",
@@ -564,94 +497,67 @@ public machine load_and_init() -> i32 { DynamicLibrary::open_with_init() }
 
 #[test]
 fn native_image_load_needs_no_unsafe_opt_in_while_foreign_call_and_retired_identity_reject() {
-    // Positive twin: NativeImageLoad alone succeeds without Build::enable_unsafe.
-    let positive = TemporaryDirectory::create("native-load-no-unsafe", false).unwrap();
-    fs::write(
-        positive.path().join("build.omg"),
-        r#"use main.omg as app;
-machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Application { name: "placer_app" };
+    let check_arguments = ["--check", "--target", "linux_x86_64", "build.omg"];
+    let placer_build = |application_name: &str| {
+        format!(
+            r#"use main.omg as app;
+machine build(plan: @mutable BuildPlan) {{
+    plan.product = BuildProduct::Application {{ name: "{application_name}" }};
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
     Build::select_provider::<|app|::ImagePlacer, |app|::CheckedPlacer>(plan, linux_x86_64);
-}"#,
-    )
-    .unwrap();
-    fs::write(
-        positive.path().join("main.omg"),
-        r#"use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
-public boundary trait ImagePlacer {
-    machine place() -> i32 reaches |native_exec|::NativeImageLoad;
-}
-public CheckedPlacer satisfies ImagePlacer {
-    machine place() -> i32 reaches |native_exec|::NativeImageLoad { 0i32 }
-}
-public machine main() reaches |native_exec|::NativeImageLoad {
-    _ = ImagePlacer::place();
-}"#,
-    )
-    .unwrap();
-    let successful_output = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["--check", "--target", "linux_x86_64", "build.omg"])
-        .env(
-            "OMEGA_LIBRARY_ROOT",
-            support::repository_root().join("source/library"),
+}}"#
         )
-        .current_dir(positive.path())
-        .output()
-        .unwrap();
-    assert!(
-        successful_output.status.success(),
-        "NativeImageLoad without enable_unsafe should pass:\n{}",
-        String::from_utf8_lossy(&successful_output.stderr)
+    };
+    let placer_main = |main_reach: &str| {
+        format!(
+            r#"use {{omega}}/language/core/authority/native_execution_authority.omg as native_exec;
+public boundary trait ImagePlacer {{
+    machine place() -> i32 reaches |native_exec|::NativeImageLoad;
+}}
+public CheckedPlacer satisfies ImagePlacer {{
+    machine place() -> i32 reaches |native_exec|::NativeImageLoad {{ 0i32 }}
+}}
+public machine main() reaches {main_reach} {{
+    _ = ImagePlacer::place();
+}}"#
+        )
+    };
+
+    // Positive twin: NativeImageLoad alone succeeds without Build::enable_unsafe.
+    let positive_directory = project::stage(
+        "native-load-no-unsafe",
+        &[
+            ("build.omg", &placer_build("placer_app")),
+            ("main.omg", &placer_main("|native_exec|::NativeImageLoad")),
+        ],
     );
+    assert_omega_with_library_succeeds(positive_directory.path(), &check_arguments);
 
     // Negative twin 1: calling NativeImageLoad under `reaches none` rejects.
-    let bad_ceiling = TemporaryDirectory::create("native-load-ceiling-reject", false).unwrap();
-    fs::write(
-        bad_ceiling.path().join("build.omg"),
-        r#"use main.omg as app;
-machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Application { name: "placer_bad_ceiling" };
-    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
-    Build::select_provider::<|app|::ImagePlacer, |app|::CheckedPlacer>(plan, linux_x86_64);
-}"#,
-    )
-    .unwrap();
-    fs::write(
-        bad_ceiling.path().join("main.omg"),
-        r#"use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
-public boundary trait ImagePlacer {
-    machine place() -> i32 reaches |native_exec|::NativeImageLoad;
-}
-public CheckedPlacer satisfies ImagePlacer {
-    machine place() -> i32 reaches |native_exec|::NativeImageLoad { 0i32 }
-}
-public machine main() reaches none {
-    _ = ImagePlacer::place();
-}"#,
-    )
-    .unwrap();
-    let ceiling_error = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["--check", "--target", "linux_x86_64", "build.omg"])
-        .env(
-            "OMEGA_LIBRARY_ROOT",
-            support::repository_root().join("source/library"),
-        )
-        .current_dir(bad_ceiling.path())
-        .output()
-        .unwrap();
-    assert!(!ceiling_error.status.success());
-    let ceiling_stderr = String::from_utf8_lossy(&ceiling_error.stderr);
+    let bad_ceiling_directory = project::stage(
+        "native-load-ceiling-reject",
+        &[
+            ("build.omg", &placer_build("placer_bad_ceiling")),
+            ("main.omg", &placer_main("none")),
+        ],
+    );
+    let (_, ceiling_report) = assert_omega_with_library_fails(
+        bad_ceiling_directory.path(),
+        &check_arguments,
+        "NativeImageLoad under reaches none",
+    );
     assert!(
-        ceiling_stderr.contains("NativeImageLoad"),
-        "expected NativeImageLoad refusal, got:\n{ceiling_stderr}"
+        ceiling_report.contains("NativeImageLoad"),
+        "expected NativeImageLoad refusal, got:\n{ceiling_report}"
     );
 
     // Negative twin 2: NativeImageLoad + ForeignCodeExecution without enable_unsafe rejects.
-    let missing_unsafe = TemporaryDirectory::create("native-load-init-no-unsafe", false).unwrap();
-    fs::write(
-        missing_unsafe.path().join("build.omg"),
-        r#"use {omega}/language/core/process/external_binding.omg as native;
+    let missing_unsafe_directory = project::stage(
+        "native-load-init-no-unsafe",
+        &[
+            (
+                "build.omg",
+                r#"use {omega}/language/core/process/external_binding.omg as native;
 use main.omg as app;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "dlopen_no_unsafe" };
@@ -661,11 +567,10 @@ machine build(plan: @mutable BuildPlan) {
             object: "libc.so.6", symbol: "getpid", version: "GLIBC_2.2.5"
         } });
 }"#,
-    )
-    .unwrap();
-    fs::write(
-        missing_unsafe.path().join("main.omg"),
-        r#"use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
+            ),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
 use {omega}/language/core/memory/unsafe.omg as trust;
 public boundary trait DynamicLibrary {
     machine open_with_init() -> i32
@@ -675,71 +580,55 @@ public boundary trait DynamicLibrary {
 public machine main() {
     _ = DynamicLibrary::open_with_init();
 }"#,
-    )
-    .unwrap();
-    let unsafe_error = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["--check", "--target", "linux_x86_64", "build.omg"])
-        .env(
-            "OMEGA_LIBRARY_ROOT",
-            support::repository_root().join("source/library"),
-        )
-        .current_dir(missing_unsafe.path())
-        .output()
-        .unwrap();
-    assert!(!unsafe_error.status.success());
-    let unsafe_stderr = String::from_utf8_lossy(&unsafe_error.stderr);
+            ),
+        ],
+    );
+    let (_, unsafe_report) = assert_omega_with_library_fails(
+        missing_unsafe_directory.path(),
+        &check_arguments,
+        "ForeignCodeExecution without enable_unsafe",
+    );
     assert!(
-        unsafe_stderr.contains("Unsafe + ForeignCodeExecution"),
-        "expected Unsafe + ForeignCodeExecution refusal, got:\n{unsafe_stderr}"
+        unsafe_report.contains("Unsafe + ForeignCodeExecution"),
+        "expected Unsafe + ForeignCodeExecution refusal, got:\n{unsafe_report}"
     );
 
     // Negative twin 3: retired NativeCodeExecution identity is rejected.
-    let retired = TemporaryDirectory::create("native-code-execution-retired", false).unwrap();
-    fs::write(
-        retired.path().join("build.omg"),
-        r#"use main.omg as app;
-machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Application { name: "retired_check" };
-    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
-}"#,
-    )
-    .unwrap();
-    fs::write(
-        retired.path().join("main.omg"),
-        r#"use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
-public machine main() reaches |native_exec|::NativeCodeExecution {}
-"#,
-    )
-    .unwrap();
-    let retired_error = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["--check", "--target", "linux_x86_64", "build.omg"])
-        .env(
-            "OMEGA_LIBRARY_ROOT",
-            support::repository_root().join("source/library"),
-        )
-        .current_dir(retired.path())
-        .output()
-        .unwrap();
-    assert!(!retired_error.status.success());
-    let retired_stderr = String::from_utf8_lossy(&retired_error.stderr);
+    let retired_directory = project::stage(
+        "native-code-execution-retired",
+        &[
+            (
+                "build.omg",
+                &super::application_manifest_with_dependencies(
+                    "retired_check",
+                    "linux_x86_64",
+                    &[],
+                ),
+            ),
+            (
+                "main.omg",
+                "use {omega}/language/core/authority/native_execution_authority.omg as native_exec;\npublic machine main() reaches |native_exec|::NativeCodeExecution {}\n",
+            ),
+        ],
+    );
+    let (_, retired_report) = assert_omega_with_library_fails(
+        retired_directory.path(),
+        &check_arguments,
+        "retired NativeCodeExecution",
+    );
     assert!(
-        retired_stderr.contains("NativeCodeExecution"),
-        "expected NativeCodeExecution unresolved error, got:\n{retired_stderr}"
+        retired_report.contains("NativeCodeExecution"),
+        "expected NativeCodeExecution unresolved error, got:\n{retired_report}"
     );
 }
 
 #[test]
 fn default_audit_highlights_apis_exposing_root_marked_critical_services_and_ignores_dependency_registrations()
  {
-    let project = super::project::stage(
+    let scratch_directory = project::stage(
         "root-marked-critical-service",
         &[
-            (
-                "hardware/build.omg",
-                r#"machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Package { name: "hardware" };
-}"#,
-            ),
+            ("hardware/build.omg", &package_manifest("hardware")),
             (
                 "hardware/main.omg",
                 r#"public boundary trait MotorControl {
@@ -752,9 +641,7 @@ public machine version() -> u64 { 7u64 }
             ),
             (
                 "main.omg",
-                r#"use {hardware}/main.omg as hw;
-public machine status() -> u64 { |hw|::read_status() }
-"#,
+                "use {hardware}/main.omg as hw;\npublic machine status() -> u64 { |hw|::read_status() }\n",
             ),
             (
                 "build.omg",
@@ -771,25 +658,9 @@ machine build(plan: @mutable BuildPlan) {
             ),
         ],
     );
-    let library = support::repository_root().join("source/library");
-    let run_audit = || {
-        Command::new(env!("CARGO_BIN_EXE_omega"))
-            .args(["packages", "audit", "--target", "linux_x86_64", "--offline"])
-            .env("OMEGA_LIBRARY_ROOT", &library)
-            .current_dir(project.path())
-            .output()
-            .unwrap()
-    };
 
     // Positive: default audit (without --details) highlights move_arm exposing root-marked MotorControl.
-    let output = run_audit();
-    let report = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(3),
-        "{report}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let report = assert_audit_with_code(scratch_directory.path(), "linux_x86_64", &[], 3);
     assert!(
         report.contains("source-changed unknown (no accepted baseline)"),
         "{report}"
@@ -819,8 +690,9 @@ machine build(plan: @mutable BuildPlan) {
     );
 
     // Accept the baseline, then widen controller::status() to reach MotorControl.
-    let accept = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args([
+    assert_omega_with_library_succeeds(
+        scratch_directory.path(),
+        &[
             "packages",
             "update",
             "--target",
@@ -831,36 +703,15 @@ machine build(plan: @mutable BuildPlan) {
             "--build-input",
             "main.omg",
             "--dangerously-accept-all",
-        ])
-        .env("OMEGA_LIBRARY_ROOT", &library)
-        .current_dir(project.path())
-        .output()
-        .unwrap();
-    assert!(
-        accept.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&accept.stdout),
-        String::from_utf8_lossy(&accept.stderr)
+        ],
     );
 
     fs::write(
-        project.path().join("main.omg"),
-        r#"use {hardware}/main.omg as hw;
-public machine status() -> u64 {
-    |hw|::move_arm();
-    |hw|::read_status()
-}
-"#,
+        scratch_directory.path().join("main.omg"),
+        "use {hardware}/main.omg as hw;\npublic machine status() -> u64 {\n    |hw|::move_arm();\n    |hw|::read_status()\n}\n",
     )
     .unwrap();
-    let widened = run_audit();
-    let widened_report = String::from_utf8(widened.stdout).unwrap();
-    assert_eq!(
-        widened.status.code(),
-        Some(3),
-        "{widened_report}\n{}",
-        String::from_utf8_lossy(&widened.stderr)
-    );
+    let widened_report = assert_audit_with_code(scratch_directory.path(), "linux_x86_64", &[], 3);
     assert!(
         widened_report.contains("requires-review true"),
         "{widened_report}"
@@ -893,36 +744,29 @@ public machine status() -> u64 {
     );
 
     // Negative twin: a dependency's own Build::audit_service cannot mark a service critical for the root.
-    fs::remove_file(project.path().join("omega.lock")).unwrap();
-    fs::write(
-        project.path().join("hardware/build.omg"),
-        r#"use main.omg as hw;
+    fs::remove_file(scratch_directory.path().join("omega.lock")).unwrap();
+    project::write(
+        scratch_directory.path(),
+        &[
+            (
+                "hardware/build.omg",
+                r#"use main.omg as hw;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Package { name: "hardware" };
     Build::audit_service::<|hw|::MotorControl>(plan);
 }"#,
-    )
-    .unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"use {omega}/build/dependency.omg as dep;
-machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Package { name: "controller" };
-    mutable d: DependencyDescription = |dep|::from_source(Source::Path { location: "hardware" });
-    |dep|::with_alias(@mutable d, "hardware");
-    _ = Build::dependency(plan, d);
-}
-"#,
-    )
-    .unwrap();
-    let unsubscribed = run_audit();
-    let unsubscribed_report = String::from_utf8(unsubscribed.stdout).unwrap();
-    assert_eq!(
-        unsubscribed.status.code(),
-        Some(0),
-        "{unsubscribed_report}\n{}",
-        String::from_utf8_lossy(&unsubscribed.stderr)
+            ),
+            (
+                "build.omg",
+                &super::package_manifest_with_dependencies(
+                    "controller",
+                    &[("hardware", "hardware")],
+                ),
+            ),
+        ],
     );
+    let unsubscribed_report =
+        assert_audit_with_code(scratch_directory.path(), "linux_x86_64", &[], 0);
     assert!(
         !unsubscribed_report.contains("ConsumerAudit"),
         "{unsubscribed_report}"
@@ -931,60 +775,47 @@ machine build(plan: @mutable BuildPlan) {
 
 #[test]
 fn package_audit_isolates_project_build_dir_and_enforces_locator_exit_codes() {
-    let project = TemporaryDirectory::create("package-audit-isolation", false).unwrap();
-    fs::write(
-        project.path().join("build.omg"),
-        r#"machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Package { name: "clean_pkg" };
-}"#,
-    )
-    .unwrap();
-    fs::write(project.path().join("main.omg"), "public machine ok() {}\n").unwrap();
+    let scratch_directory = project::stage(
+        "package-audit-isolation",
+        &[
+            ("build.omg", &package_manifest("clean_pkg")),
+            ("main.omg", "public machine ok() {}\n"),
+        ],
+    );
+    let project_path_text = scratch_directory.path().to_str().unwrap();
 
-    let project_audit = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args([
+    let project_audit = run_omega_with_library(
+        Path::new("."),
+        &[
             "packages",
             "audit",
             "--project",
-            project.path().to_str().unwrap(),
+            project_path_text,
             "--offline",
             "--target",
             "linux_x86_64",
-        ])
-        .env(
-            "OMEGA_LIBRARY_ROOT",
-            support::repository_root().join("source/library"),
-        )
-        .output()
-        .unwrap();
+        ],
+    );
     assert_eq!(
         project_audit.status.code(),
         Some(0),
-        "{}\n{}",
-        String::from_utf8_lossy(&project_audit.stdout),
-        String::from_utf8_lossy(&project_audit.stderr)
+        "{}",
+        project::combined_output(&project_audit)
     );
     assert!(
-        !project.path().join("build").exists(),
+        !scratch_directory.path().join("build").exists(),
         "read-only `omega packages audit` must not create `<project_root>/build`"
     );
 
-    let local_ok = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args([
-            "packages",
-            "audit",
-            "--kind",
-            "local",
-            project.path().to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
+    let local_ok = project::omega(
+        Path::new("."),
+        &["packages", "audit", "--kind", "local", project_path_text],
+    );
     assert_eq!(
         local_ok.status.code(),
         Some(0),
-        "{}\n{}",
-        String::from_utf8_lossy(&local_ok.stdout),
-        String::from_utf8_lossy(&local_ok.stderr)
+        "{}",
+        project::combined_output(&local_ok)
     );
     assert!(
         String::from_utf8_lossy(&local_ok.stdout).contains("source kind: local-path"),
@@ -992,43 +823,39 @@ fn package_audit_isolates_project_build_dir_and_enforces_locator_exit_codes() {
         String::from_utf8_lossy(&local_ok.stdout)
     );
 
-    for invalid in [
+    for invalid_arguments in [
         vec![
             "packages",
             "audit",
             "--kind",
             "local",
-            project.path().to_str().unwrap(),
+            project_path_text,
             "--rev",
             "main",
         ],
         vec!["packages", "audit", "--kind", "local", "file://relative"],
         vec!["packages", "audit", "--kind", "git", "not-a-valid-git-url"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-            .args(&invalid)
-            .output()
-            .unwrap();
+        let output = project::omega(Path::new("."), &invalid_arguments);
         assert_eq!(
             output.status.code(),
             Some(64),
-            "{invalid:?}: stdout={} stderr={}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+            "{invalid_arguments:?}: {}",
+            project::combined_output(&output)
         );
     }
 
-    let missing = project.path().join("does-not-exist");
-    let unavailable = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args([
+    let missing_path = scratch_directory.path().join("does-not-exist");
+    let unavailable = project::omega(
+        Path::new("."),
+        &[
             "packages",
             "audit",
             "--kind",
             "local",
-            missing.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
+            missing_path.to_str().unwrap(),
+        ],
+    );
     assert_eq!(
         unavailable.status.code(),
         Some(1),

@@ -5,77 +5,38 @@
 #[path = "../../support/declared_exit.rs"]
 mod declared_exit;
 use declared_exit::project;
-#[path = "../../support/mod.rs"]
-mod support;
 
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::path::PathBuf;
-use std::process::Output;
 
-fn fixture(tier: &str) -> PathBuf {
-    support::repository_root()
-        .join("source-rust/application/tests/fixtures/numeric")
-        .join(tier)
-        .join("policy_operators")
+const NUMERIC_POLICY_IMPORT: &str = "use {omega}/language/core/numeric/numeric_policy.omg;\n";
+
+fn policy_fixture(tier: &str) -> PathBuf {
+    project::fixture_directory(&format!("numeric/{tier}/policy_operators"))
 }
 
-fn invoke(tier: &str, arguments: &[&str]) -> (Output, String) {
-    let scratch = TemporaryDirectory::create("policy-operators", false).unwrap();
-    for name in ["main.omg", "build.omg"] {
-        std::fs::copy(fixture(tier).join(name), scratch.path().join(name)).unwrap();
-    }
-    let output = project::omega(scratch.path(), &[arguments, &["main.omg"]].concat());
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+fn assert_source_checked_refused(case_label: &str, source: &str, expected_fragments: &[&str]) {
+    let (_scratch_directory, output, report) = project::stage_and_run(
+        "policy-operators-source",
+        &[("main.omg", source)],
+        &["--check", "main.omg"],
     );
-    (output, report)
-}
-
-#[test]
-fn every_shift_policy_pair_and_total_bitwise_operation_runs_when_interpreted_and_built() {
-    declared_exit::assert_declared_exit(&fixture("run"), "main.omg");
-}
-
-#[test]
-fn a_wrapping_count_cannot_relax_an_exact_shift_requirement() {
-    let expected = std::fs::read_to_string(fixture("fail").join("expected.txt")).unwrap();
-    let (output, report) = invoke("fail", &["--check"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(report.contains(expected.trim()), "{report}");
-}
-
-#[test]
-fn boolean_casts_select_zero_or_one_after_evaluating_the_operand_once() {
-    let fixture = support::repository_root()
-        .join("source-rust/application/tests/fixtures/numeric/run/boolean_integer_cast");
-    declared_exit::assert_declared_exit(&fixture, "main.omg");
-}
-
-fn invoke_source(source: &str, arguments: &[&str]) -> (Output, String) {
-    let scratch = project::stage("policy-operators-source", &[("main.omg", source)]);
-    let output = project::omega(scratch.path(), &[arguments, &["main.omg"]].concat());
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    project::assert_output_refused(&output, expected_fragments, case_label);
+    assert!(
+        !report.contains("internal compiler error"),
+        "{case_label} hit internal compiler error: {report}"
     );
-    (output, report)
 }
 
 fn assert_source_silent_return(source: &str) {
-    let scratch = project::stage("policy-operators-run", &[("main.omg", source)]);
-    let interpreted = project::omega(scratch.path(), &["run", "main.omg"]);
-    assert!(
-        interpreted.status.success(),
-        "Psi run failed: {interpreted:?}"
-    );
+    let scratch_directory = project::stage("policy-operators-run", &[("main.omg", source)]);
+    let interpreted = project::omega(scratch_directory.path(), &["run", "main.omg"]);
+    project::assert_output_succeeds(&interpreted, "Psi run failed");
     assert!(
         interpreted.stdout.is_empty() && interpreted.stderr.is_empty(),
         "unexpected Psi output: {interpreted:?}"
     );
-    let built = project::build_and_run(scratch.path(), &["main.omg"]);
+    let built = project::build_and_run(scratch_directory.path(), &["main.omg"]);
     assert_eq!(
         built.status.code(),
         Some(0),
@@ -83,6 +44,36 @@ fn assert_source_silent_return(source: &str) {
     );
     assert_eq!(interpreted.stdout, built.stdout);
     assert_eq!(interpreted.stderr, built.stderr);
+}
+
+#[test]
+fn every_shift_policy_pair_and_total_bitwise_operation_runs_when_interpreted_and_built() {
+    declared_exit::assert_declared_exit(&policy_fixture("run"), "main.omg");
+}
+
+#[test]
+fn a_wrapping_count_cannot_relax_an_exact_shift_requirement() {
+    let fixture_directory = policy_fixture("fail");
+    let expected = std::fs::read_to_string(fixture_directory.join("expected.txt")).unwrap();
+    let scratch_directory = TemporaryDirectory::create("policy-operators", false).unwrap();
+    for file_name in ["main.omg", "build.omg"] {
+        std::fs::copy(
+            fixture_directory.join(file_name),
+            scratch_directory.path().join(file_name),
+        )
+        .unwrap();
+    }
+    project::assert_omega_refused(
+        scratch_directory.path(),
+        &["--check", "main.omg"],
+        &[expected.trim()],
+    );
+}
+
+#[test]
+fn boolean_casts_select_zero_or_one_after_evaluating_the_operand_once() {
+    let fixture_directory = project::fixture_directory("numeric/run/boolean_integer_cast");
+    declared_exit::assert_declared_exit(&fixture_directory, "main.omg");
 }
 
 #[test]
@@ -100,17 +91,19 @@ machine main() crashes? Trap {
 }
 ";
     assert_source_silent_return(SOURCE);
-    for (count, actual) in [
+    for (count_expression, expected_actual) in [
         ("1u8", "carries no domain"),
         ("1u8 as + |numeric_policy|::Trapping", "carries `Trapping`"),
     ] {
-        let invalid = SOURCE.replace("1u8 as + |numeric_policy|::Wrapping", count);
-        let (invalid, report) = invoke_source(&invalid, &["--check"]);
-        assert!(!invalid.status.success(), "{report}");
-        assert!(report.contains(actual), "{report}");
-        assert!(
-            report.contains("parameter it is passed for declares `Wrapping`"),
-            "{report}"
+        let invalid_source =
+            SOURCE.replace("1u8 as + |numeric_policy|::Wrapping", count_expression);
+        assert_source_checked_refused(
+            count_expression,
+            &invalid_source,
+            &[
+                expected_actual,
+                "parameter it is passed for declares `Wrapping`",
+            ],
         );
     }
 }
@@ -130,15 +123,15 @@ machine main() {
     };
 }
 ";
-    let (valid, report) = invoke_source(SOURCE, &["--check"]);
-    assert!(valid.status.success(), "{report}");
-
-    let invalid = SOURCE.replace("255u8", "254u8");
-    let (invalid, report) = invoke_source(&invalid, &["--check"]);
-    assert!(!invalid.status.success(), "{report}");
-    assert!(
-        report.contains("cannot prove requires clause 1 of a data type"),
-        "{report}"
+    project::stage_and_assert_omega_succeeds(
+        "policy-operators-record-invariant",
+        &[("main.omg", SOURCE)],
+        &["--check", "main.omg"],
+    );
+    assert_source_checked_refused(
+        "record_invariant_mismatch",
+        &SOURCE.replace("255u8", "254u8"),
+        &["cannot prove requires clause 1 of a data type"],
     );
 }
 
@@ -254,122 +247,96 @@ machine main() crashes? Trap {
 ",
     );
 
-    // Mixing the imported core domain with a same-named local domain has no declared `+`.
-    let (command_output, report) = invoke_source(
-        r"
-use {omega}/language/core/numeric/numeric_policy.omg;
-
-domain u32::Wrapping;
-
-machine + Wrapping::add_local(left: u32 in Wrapping, right: u32 in Wrapping) -> u32 in Wrapping {
-    (((left as -Wrapping) +% (right as -Wrapping)) +% 100u32) as +Wrapping
-}
-
-machine mixed(
-    core_value: u32 in |numeric_policy|::Wrapping,
-    local_value: u32 in Wrapping
-) -> u32 in Wrapping {
-    core_value + local_value
-}
-",
-        &["--check"],
-    );
-    assert!(!command_output.status.success(), "{report}");
-    assert!(report.contains("with no declared `+`"), "{report}");
-
-    // A same-named local domain with no `+` declaration is refused instead of falling back to core.
-    let (command_output, report) = invoke_source(
-        r"
-use {omega}/language/core/numeric/numeric_policy.omg;
-
-domain u32::Saturating;
-
-machine add_local(left: u32 in Saturating, right: u32 in Saturating) -> u32 in Saturating {
-    left + right
-}
-",
-        &["--check"],
-    );
-    assert!(!command_output.status.success(), "{report}");
-    assert!(report.contains("with no declared `+`"), "{report}");
+    // Mixing the imported core domain with a same-named local domain, or using a
+    // same-named local domain with no `+` declaration, must both be refused.
+    for (case_label, body) in [
+        (
+            "mixed_core_and_local_wrapping",
+            "domain u32::Wrapping;\n\
+             machine + Wrapping::add_local(left: u32 in Wrapping, right: u32 in Wrapping) -> u32 in Wrapping {\n\
+                 (((left as -Wrapping) +% (right as -Wrapping)) +% 100u32) as +Wrapping\n\
+             }\n\
+             machine mixed(core_value: u32 in |numeric_policy|::Wrapping, local_value: u32 in Wrapping) -> u32 in Wrapping {\n\
+                 core_value + local_value\n\
+             }\n",
+        ),
+        (
+            "local_saturating_without_add",
+            "domain u32::Saturating;\n\
+             machine add_local(left: u32 in Saturating, right: u32 in Saturating) -> u32 in Saturating { left + right }\n",
+        ),
+    ] {
+        assert_source_checked_refused(
+            case_label,
+            &format!("{NUMERIC_POLICY_IMPORT}{body}"),
+            &["with no declared `+`"],
+        );
+    }
 }
 
 #[test]
 fn invalid_imported_core_policy_uses_are_refused() {
     // Mixing two distinct imported core policies has no declared `+`.
-    let (command_output, report) = invoke_source(
-        r"
-use {omega}/language/core/numeric/numeric_policy.omg;
-
-machine mixed(
-    left: u32 in |numeric_policy|::Wrapping,
-    right: u32 in |numeric_policy|::Saturating
-) -> u32 in |numeric_policy|::Wrapping {
-    left + right
-}
-",
-        &["--check"],
+    assert_source_checked_refused(
+        "mixed_wrapping_and_saturating",
+        &format!(
+            "{NUMERIC_POLICY_IMPORT}\
+             machine mixed(left: u32 in |numeric_policy|::Wrapping, right: u32 in |numeric_policy|::Saturating) -> u32 in |numeric_policy|::Wrapping {{ left + right }}\n"
+        ),
+        &["with no declared `+`"],
     );
-    assert!(!command_output.status.success(), "{report}");
-    assert!(report.contains("with no declared `+`"), "{report}");
 
     // Non-fixed-width carriers reject as ineligible domain applications.
-    for (carrier, expected) in [
-        ("bool8", "an ineligible carrier application is rejected"),
-        ("f64", "an ineligible carrier application is rejected"),
-        ("u", "an ineligible carrier application is rejected"),
-    ] {
-        let source = format!(
-            "use {{omega}}/language/core/numeric/numeric_policy.omg;\n\
-             machine bad(value: {carrier} in |numeric_policy|::Wrapping) -> {carrier} in |numeric_policy|::Wrapping {{ value }}\n"
+    for carrier_type in ["bool8", "f64", "u"] {
+        assert_source_checked_refused(
+            carrier_type,
+            &format!(
+                "{NUMERIC_POLICY_IMPORT}\
+                 machine bad(value: {carrier_type} in |numeric_policy|::Wrapping) -> {carrier_type} in |numeric_policy|::Wrapping {{ value }}\n"
+            ),
+            &["an ineligible carrier application is rejected"],
         );
-        let (command_output, report) = invoke_source(&source, &["--check"]);
-        assert!(!command_output.status.success(), "{carrier}: {report}");
-        assert!(report.contains(expected), "{carrier}: {report}");
     }
 
     // Imported Wrapping and Saturating division still enforce a nonzero divisor.
-    for domain in ["Wrapping", "Saturating"] {
-        let source = format!(
-            "use {{omega}}/language/core/numeric/numeric_policy.omg;\n\
-             machine divide_by_zero(value: u32 in |numeric_policy|::{domain}) -> u32 in |numeric_policy|::{domain} {{\n\
-                 value / 0u32\n\
-             }}\n"
+    for domain_name in ["Wrapping", "Saturating"] {
+        assert_source_checked_refused(
+            domain_name,
+            &format!(
+                "{NUMERIC_POLICY_IMPORT}\
+                 machine divide_by_zero(value: u32 in |numeric_policy|::{domain_name}) -> u32 in |numeric_policy|::{domain_name} {{ value / 0u32 }}\n"
+            ),
+            &[],
         );
-        let (command_output, report) = invoke_source(&source, &["--check"]);
-        assert!(!command_output.status.success(), "{domain}: {report}");
     }
 }
 
 #[test]
 fn bare_policy_names_without_declaration_are_refused() {
-    for domain in ["Wrapping", "Saturating", "Trapping"] {
-        let in_type =
-            format!("machine bad(value: u32 in {domain}) -> u32 in {domain} {{ value }}\n");
-        let (command_output, report) = invoke_source(&in_type, &["--check"]);
-        assert!(
-            !command_output.status.success(),
-            "bare type constraint `{domain}` must be refused: {report}"
-        );
-
-        let in_cast = format!("machine bad() -> u32 {{ (1u32 as +{domain}) as -{domain} }}\n");
-        let (command_output, report) = invoke_source(&in_cast, &["--check"]);
-        assert!(
-            !command_output.status.success(),
-            "bare cast domain `{domain}` must be refused: {report}"
-        );
-
-        // Even when numeric_policy is imported, a bare policy spelling without
-        // its file qualifier (`|numeric_policy|::...`) has no declaration in scope.
-        let imported_but_bare = format!(
-            "use {{omega}}/language/core/numeric/numeric_policy.omg;\n\
-             machine bad(value: u32 in {domain}) -> u32 in {domain} {{ value }}\n"
-        );
-        let (command_output, report) = invoke_source(&imported_but_bare, &["--check"]);
-        assert!(
-            !command_output.status.success(),
-            "bare `{domain}` despite file import must be refused: {report}"
-        );
+    for domain_name in ["Wrapping", "Saturating", "Trapping"] {
+        for (case_label, source) in [
+            (
+                format!("bare_type_{domain_name}"),
+                format!(
+                    "machine bad(value: u32 in {domain_name}) -> u32 in {domain_name} {{ value }}\n"
+                ),
+            ),
+            (
+                format!("bare_cast_{domain_name}"),
+                format!("machine bad() -> u32 {{ (1u32 as +{domain_name}) as -{domain_name} }}\n"),
+            ),
+            // Even when numeric_policy is imported, a bare policy spelling without
+            // its file qualifier (`|numeric_policy|::...`) has no declaration in scope.
+            (
+                format!("imported_but_bare_{domain_name}"),
+                format!(
+                    "{NUMERIC_POLICY_IMPORT}\
+                     machine bad(value: u32 in {domain_name}) -> u32 in {domain_name} {{ value }}\n"
+                ),
+            ),
+        ] {
+            assert_source_checked_refused(&case_label, &source, &[]);
+        }
     }
 }
 
@@ -431,17 +398,14 @@ machine main() crashes? Trap {
     );
 
     // Negative twin: generic Wrapping and Saturating division still refuse a zero divisor on i13.
-    for domain in ["Wrapping", "Saturating"] {
-        let source = format!(
-            "use {{omega}}/language/core/numeric/numeric_policy.omg;\n\
-             machine divide_by_zero_i13(value: i13 in |numeric_policy|::{domain}) -> i13 in |numeric_policy|::{domain} {{\n\
-                 value / 0i13\n\
-             }}\n"
-        );
-        let (command_output, report) = invoke_source(&source, &["--check"]);
-        assert!(
-            !command_output.status.success(),
-            "i13 {domain} division by zero must be refused: {report}"
+    for domain_name in ["Wrapping", "Saturating"] {
+        assert_source_checked_refused(
+            &format!("i13_{domain_name}_div_zero"),
+            &format!(
+                "{NUMERIC_POLICY_IMPORT}\
+                 machine divide_by_zero_i13(value: i13 in |numeric_policy|::{domain_name}) -> i13 in |numeric_policy|::{domain_name} {{ value / 0i13 }}\n"
+            ),
+            &[],
         );
     }
 }
@@ -449,137 +413,83 @@ machine main() crashes? Trap {
 #[test]
 fn policy_domain_destinations_require_explicit_casts_without_internal_errors() {
     // Positive twin: explicit casts match plain and policy-qualified destinations.
-    let (valid, report) = invoke_source(
-        r"
-use {omega}/language/core/numeric/numeric_policy.omg;
-
-machine accept(value: i32 in |numeric_policy|::Wrapping) -> i32 {
-    value as - |numeric_policy|::Wrapping
-}
-
-machine main() crashes? Trap {
-    let wrapped: i32 in |numeric_policy|::Wrapping = 0i32 as + |numeric_policy|::Wrapping;
-    let plain: i32 = wrapped as - |numeric_policy|::Wrapping;
-    let a: i32 = accept((0 - 1) as + |numeric_policy|::Wrapping);
-    let b: i32 = accept((0i32 - 1i32) as + |numeric_policy|::Wrapping);
-    transition plain == 0i32 && a == -1i32 && b == -1i32 {
-        true -> done(),
-        false -> bad()
-    }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
-}
-",
-        &["--check"],
+    project::stage_and_assert_omega_succeeds(
+        "policy-domain-explicit-casts",
+        &[(
+            "main.omg",
+            &format!(
+                "{NUMERIC_POLICY_IMPORT}\
+                 machine accept(value: i32 in |numeric_policy|::Wrapping) -> i32 {{ value as - |numeric_policy|::Wrapping }}\n\
+                 machine main() crashes? Trap {{\n\
+                     let wrapped: i32 in |numeric_policy|::Wrapping = 0i32 as + |numeric_policy|::Wrapping;\n\
+                     let plain: i32 = wrapped as - |numeric_policy|::Wrapping;\n\
+                     let a: i32 = accept((0 - 1) as + |numeric_policy|::Wrapping);\n\
+                     let b: i32 = accept((0i32 - 1i32) as + |numeric_policy|::Wrapping);\n\
+                     transition plain == 0i32 && a == -1i32 && b == -1i32 {{ true -> done(), false -> bad() }}\n\
+                     machine done() {{}}\n\
+                     machine bad() crashes Trap {{ crash Trap; }}\n\
+                 }}\n"
+            ),
+        )],
+        &["--check", "main.omg"],
     );
-    assert!(valid.status.success(), "{report}");
 
     // Negative twins: literals, plain expressions, and policy-qualified values
     // must match destination domain sets exactly without reaching an internal error.
+    let accept_machine = "machine accept(value: i32 in |numeric_policy|::Wrapping) -> i32 { value as - |numeric_policy|::Wrapping }\n";
     let cases = [
         (
             "qualified_literal_to_plain_local",
-            r"
-use {omega}/language/core/numeric/numeric_policy.omg;
-machine main() {
-    let value: i32 = 0i32 as + |numeric_policy|::Wrapping;
-}
-",
+            "machine main() { let value: i32 = 0i32 as + |numeric_policy|::Wrapping; }\n",
             "carries `Wrapping`",
             "declares no domain",
         ),
         (
             "plain_suffixed_literal_to_policy_local",
-            r"
-use {omega}/language/core/numeric/numeric_policy.omg;
-machine main() {
-    let value: i32 in |numeric_policy|::Wrapping = 0i32;
-}
-",
+            "machine main() { let value: i32 in |numeric_policy|::Wrapping = 0i32; }\n",
             "carries no domain",
             "declares `Wrapping`",
         ),
         (
             "plain_untyped_literal_to_policy_local",
-            r"
-use {omega}/language/core/numeric/numeric_policy.omg;
-machine main() {
-    let value: i32 in |numeric_policy|::Wrapping = 0;
-}
-",
+            "machine main() { let value: i32 in |numeric_policy|::Wrapping = 0; }\n",
             "carries no domain",
             "declares `Wrapping`",
         ),
         (
             "plain_binary_expr_to_policy_parameter",
-            r"
-use {omega}/language/core/numeric/numeric_policy.omg;
-machine accept(value: i32 in |numeric_policy|::Wrapping) -> i32 {
-    value as - |numeric_policy|::Wrapping
-}
-machine main() {
-    let _x: i32 = accept(0 - 1);
-}
-",
+            &format!("{accept_machine}machine main() {{ let _x: i32 = accept(0 - 1); }}\n"),
             "carries no domain",
             "declares `Wrapping`",
         ),
         (
             "plain_suffixed_literal_to_policy_parameter",
-            r"
-use {omega}/language/core/numeric/numeric_policy.omg;
-machine accept(value: i32 in |numeric_policy|::Wrapping) -> i32 {
-    value as - |numeric_policy|::Wrapping
-}
-machine main() {
-    let _x: i32 = accept(0i32);
-}
-",
+            &format!("{accept_machine}machine main() {{ let _x: i32 = accept(0i32); }}\n"),
             "carries no domain",
             "declares `Wrapping`",
         ),
         (
             "policy_binary_expr_to_plain_return",
-            r"
-use {omega}/language/core/numeric/numeric_policy.omg;
-machine bad(a: u32) -> u32 {
-    let aw: u32 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
-    aw + 1u32
-}
-machine main() {
-    let _x: u32 = bad(1u32);
-}
-",
+            "machine bad(a: u32) -> u32 { let aw: u32 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping; aw + 1u32 }\n\
+             machine main() { let _x: u32 = bad(1u32); }\n",
             "carries `Wrapping`",
             "declares no domain",
         ),
         (
             "mismatched_policy_local_binding",
-            r"
-use {omega}/language/core/numeric/numeric_policy.omg;
-machine main() {
-    let a: i32 in |numeric_policy|::Wrapping = 0i32 as + |numeric_policy|::Wrapping;
-    let b: i32 in |numeric_policy|::Saturating = a;
-}
-",
+            "machine main() {\n\
+                 let a: i32 in |numeric_policy|::Wrapping = 0i32 as + |numeric_policy|::Wrapping;\n\
+                 let b: i32 in |numeric_policy|::Saturating = a;\n\
+             }\n",
             "carries `Wrapping`",
             "declares `Saturating`",
         ),
     ];
-
-    for (label, source, expected_actual, expected_required) in cases {
-        let (command_output, report) = invoke_source(source, &["--check"]);
-        assert!(
-            !command_output.status.success(),
-            "{label} must be refused: {report}"
-        );
-        assert!(
-            !report.contains("internal compiler error"),
-            "{label} hit internal compiler error: {report}"
-        );
-        assert!(
-            report.contains(expected_actual) && report.contains(expected_required),
-            "{label} missing expected diagnostic ({expected_actual} / {expected_required}): {report}"
+    for (case_label, body, expected_actual, expected_required) in cases {
+        assert_source_checked_refused(
+            case_label,
+            &format!("{NUMERIC_POLICY_IMPORT}{body}"),
+            &[expected_actual, expected_required],
         );
     }
 }

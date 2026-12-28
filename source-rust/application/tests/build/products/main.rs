@@ -9,6 +9,8 @@
 // they test multi-target CLI checking and multi-producer `build_project`
 // orchestration independently of the shared harness below.
 
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../../support/project.rs"]
 mod project;
 #[path = "../../support/mod.rs"]

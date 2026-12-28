@@ -11,14 +11,13 @@
 // invalid FixedLayout plans (overlap, OOB, bad align, unaligned At) and
 // out-of-bounds byte-view operations.
 
+#[path = "../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../support/project.rs"]
 mod project;
 
-use std::path::Path;
-use target::TargetProfile;
-
 fn host_build_with_console(product_name: &str) -> String {
-    let target = TargetProfile::host().target_name();
+    let host_target = project::host_target_name();
     format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
@@ -26,150 +25,53 @@ use {{omega}}/language/core/authority/process_authority.omg as streams;
 
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "{product_name}" }};
-    let allowed: [BoundaryServiceReference; 1] = [
-        Build::service::<|streams|::StandardOutput>(builder)
-    ];
-    let system_dependency: DependencyDescription = |dependency|::from_source(Source::Bundled {{
-        name: "system"
-    }});
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|streams|::StandardOutput>(builder)];
+    let system_dependency: DependencyDescription = |dependency|::from_source(Source::Bundled {{ name: "system" }});
     _ = |dependency|::add(builder, system_dependency, @allowed[..]);
-    Build::bind(builder, {target}::ProgramEntry, |app|::main);
+    Build::bind(builder, {host_target}::ProgramEntry, |app|::main);
 }}
 "#
     )
 }
 
 fn host_build_minimal(product_name: &str) -> String {
-    let target = TargetProfile::host().target_name();
-    format!(
-        r#"use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "{product_name}" }};
-    Build::bind(builder, {target}::ProgramEntry, |app|::main);
-}}
-"#
+    build_manifest::hosted_application_manifest(
+        product_name,
+        "|app|::main",
+        &[project::host_target_name()],
+        &[],
+        &[],
+        &[],
+        "",
     )
 }
 
-fn run_psi(project_directory: &Path, library_root: &Path) -> std::process::Output {
-    project::observe_command(
-        std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
-            .args(["run", "build.omg"])
-            .current_dir(project_directory)
-            .env("OMEGA_LIBRARY_ROOT", library_root),
-    )
+fn assert_psi_and_native_agree(case_label: &str, build_source: &str, main_source: &str) {
+    let build_disabled = build_manifest::insert_before_first_bind(
+        build_source,
+        "    Optimizations::disable_all(@mutable builder.optimizations);\n",
+    );
+    project::assert_psi_and_dual_opt_native_agree(
+        case_label,
+        build_source,
+        &build_disabled,
+        main_source,
+        None,
+        false,
+        &[],
+    );
 }
 
-fn build_and_run_native(
-    project_directory: &Path,
-    library_root: &Path,
-    extra_arguments: &[&str],
-    manifest: &str,
-) -> project::BuiltProgram {
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_omega"));
-    command.arg("build");
-    for argument in extra_arguments {
-        command.arg(argument);
-    }
-    command
-        .arg(manifest)
-        .current_dir(project_directory)
-        .env("OMEGA_LIBRARY_ROOT", library_root);
-    project::build_and_run_command(&mut command)
-}
-
-fn assert_psi_and_native_agree(case_name: &str, build_source: &str, main_source: &str) {
-    let library_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
-    let build_disabled = build_source.replace(
-        "    Build::bind(",
-        "    Optimizations::disable_all(@mutable builder.optimizations);\n    Build::bind(",
-    );
-    let scratch = project::stage(
-        case_name,
-        &[
-            ("build.omg", build_source),
-            ("build_disabled.omg", &build_disabled),
-            ("main.omg", main_source),
-        ],
-    );
-
-    let psi_output = run_psi(scratch.path(), &library_root);
-    assert!(
-        psi_output.status.success(),
-        "[{case_name}] Psi execution failed:\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&psi_output.stdout),
-        String::from_utf8_lossy(&psi_output.stderr)
-    );
-
-    for (label, manifest) in [
-        ("native disable_all --every-validator", "build_disabled.omg"),
-        ("native --every-validator", "build.omg"),
-    ] {
-        let built = build_and_run_native(
-            scratch.path(),
-            &library_root,
-            &["--every-validator"],
-            manifest,
-        );
-        assert!(
-            built.compiler.status.success(),
-            "[{case_name}] {label} build failed:\nstdout: {}\nstderr: {}",
-            String::from_utf8_lossy(&built.compiler.stdout),
-            String::from_utf8_lossy(&built.compiler.stderr)
-        );
-        let native_output = built
-            .execution
-            .expect("native executable must run when build succeeds");
-        assert!(
-            native_output.status.success(),
-            "[{case_name}] {label} execution failed (code {:?}):\nstdout: {}\nstderr: {}",
-            native_output.status.code(),
-            String::from_utf8_lossy(&native_output.stdout),
-            String::from_utf8_lossy(&native_output.stderr)
-        );
-        assert_eq!(
-            psi_output.status.code(),
-            native_output.status.code(),
-            "[{case_name}] {label} exit code mismatch"
-        );
-        assert_eq!(
-            String::from_utf8_lossy(&psi_output.stdout),
-            String::from_utf8_lossy(&native_output.stdout),
-            "[{case_name}] {label} stdout mismatch against Psi"
-        );
-        assert_eq!(
-            psi_output.stdout, native_output.stdout,
-            "[{case_name}] {label} raw stdout byte mismatch against Psi"
-        );
-    }
-}
-
-fn assert_refused_without_ice(case_name: &str, build_source: &str, main_source: &str) {
-    let library_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
-    let scratch = project::stage(
-        case_name,
+fn assert_refused_without_ice(case_label: &str, build_source: &str, main_source: &str) {
+    let scratch_directory = project::stage(
+        case_label,
         &[("build.omg", build_source), ("main.omg", main_source)],
     );
-    let output = project::observe_command(
-        std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
-            .args(["--check", "build.omg"])
-            .current_dir(scratch.path())
-            .env("OMEGA_LIBRARY_ROOT", &library_root),
-    );
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        !output.status.success(),
-        "[{case_name}] invalid program unexpectedly passed --check:\n{combined}"
-    );
-    let lowercase = combined.to_ascii_lowercase();
-    assert!(
-        !lowercase.contains("panicked at") && !lowercase.contains("internal compiler error"),
-        "[{case_name}] compiler panicked or ICEd on negative control:\n{combined}"
+    project::assert_check_refused_without_ice(
+        scratch_directory.path(),
+        &["--check", "build.omg"],
+        &[],
+        case_label,
     );
 }
 
@@ -977,9 +879,97 @@ public machine main()
     assert_psi_and_native_agree("zero-init-padding-torture", &build, &main_source);
 }
 
+fn generate_endian_byte_view_codecs() -> String {
+    use std::fmt::Write;
+    let mut source = String::from(
+        "machine write_u16_be(buffer: @mutable [u8], offset: u64, value: u16) requires embed(offset) + 2 <= embed(buffer.length) reaches none {\n\
+             buffer[offset] = (value / 256u16) as u8;\n\
+             buffer[offset + 1u64] = (value % 256u16) as u8;\n\
+         }\n\
+         machine read_u16_be(buffer: @[u8], offset: u64) -> u16 requires embed(offset) + 2 <= embed(buffer.length) reaches none {\n\
+             let high_byte: u16 = buffer[offset] as u16;\n\
+             let low_byte: u16 = buffer[offset + 1u64] as u16;\n\
+             high_byte * 256u16 + low_byte\n\
+         }\n",
+    );
+    for (type_name, byte_width, big_endian) in [
+        ("u32", 4usize, true),
+        ("u64", 8, true),
+        ("f32", 4, true),
+        ("f64", 8, true),
+        ("f32", 4, false),
+        ("f64", 8, false),
+    ] {
+        let suffix = if big_endian { "be" } else { "le" };
+        writeln!(
+            source,
+            "machine write_{type_name}_{suffix}(buffer: @mutable [u8], offset: u64, value: {type_name}) requires embed(offset) + {byte_width} <= embed(buffer.length) reaches none {{\n    let raw: @[u8; {byte_width}] = @value as @[u8; {byte_width}];"
+        )
+        .unwrap();
+        for index in 0..byte_width {
+            let raw_index = if big_endian {
+                byte_width - 1 - index
+            } else {
+                index
+            };
+            let dest_offset = if index == 0 {
+                "offset".to_owned()
+            } else {
+                format!("offset + {index}u64")
+            };
+            writeln!(source, "    buffer[{dest_offset}] = raw[{raw_index}];").unwrap();
+        }
+        writeln!(source, "}}").unwrap();
+    }
+    for (type_name, byte_width) in [("u32", 4usize), ("u64", 8)] {
+        let reversed_elements = (0..byte_width)
+            .rev()
+            .map(|index| {
+                if index == 0 {
+                    "buffer[offset]".to_owned()
+                } else {
+                    format!("buffer[offset + {index}u64]")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(
+            source,
+            "machine read_{type_name}_be(buffer: @[u8], offset: u64) -> {type_name} requires embed(offset) + {byte_width} <= embed(buffer.length) reaches none {{\n    let reversed: [u8; {byte_width}] = [{reversed_elements}];\n    |byte_obs|::load_{type_name}_le(@reversed[..], 0u64)\n}}"
+        )
+        .unwrap();
+    }
+    for (float_type, bits_type, byte_width, suffix, load_expr) in [
+        ("f32", "u32", 4usize, "be", "read_u32_be(buffer, offset)"),
+        ("f64", "u64", 8, "be", "read_u64_be(buffer, offset)"),
+        (
+            "f32",
+            "u32",
+            4,
+            "le",
+            "|byte_obs|::load_u32_le(buffer, offset)",
+        ),
+        (
+            "f64",
+            "u64",
+            8,
+            "le",
+            "|byte_obs|::load_u64_le(buffer, offset)",
+        ),
+    ] {
+        writeln!(
+            source,
+            "machine read_{float_type}_{suffix}(buffer: @[u8], offset: u64) -> {float_type} requires embed(offset) + {byte_width} <= embed(buffer.length) reaches none {{\n    let bits: {bits_type} = {load_expr};\n    let as_float: @{float_type} = @bits as @{float_type};\n    $as_float\n}}"
+        )
+        .unwrap();
+    }
+    source
+}
+
 #[test]
 fn endian_byte_view_codec_roundtrip_torture() {
     let build = host_build_with_console("endian_byte_view_torture");
+    let codecs = generate_endian_byte_view_codecs();
     let main_source = format!(
         r#"{PACKED_POLICY_AND_HEX_HELPERS}
 use {{omega}}/language/core/collections/byte_observation.omg as byte_obs;
@@ -996,166 +986,7 @@ data FloatPair [copy] {{
     latitude: f64;
 }}
 
-machine write_u16_be(buffer: @mutable [u8], offset: u64, value: u16)
-    requires embed(offset) + 2 <= embed(buffer.length)
-    reaches none
-{{
-    buffer[offset] = (value / 256u16) as u8;
-    buffer[offset + 1u64] = (value % 256u16) as u8;
-}}
-
-machine read_u16_be(buffer: @[u8], offset: u64) -> u16
-    requires embed(offset) + 2 <= embed(buffer.length)
-    reaches none
-{{
-    let high_byte: u16 = buffer[offset] as u16;
-    let low_byte: u16 = buffer[offset + 1u64] as u16;
-    high_byte * 256u16 + low_byte
-}}
-
-machine write_u32_be(buffer: @mutable [u8], offset: u64, value: u32)
-    requires embed(offset) + 4 <= embed(buffer.length)
-    reaches none
-{{
-    let raw: @[u8; 4] = @value as @[u8; 4];
-    buffer[offset] = raw[3];
-    buffer[offset + 1u64] = raw[2];
-    buffer[offset + 2u64] = raw[1];
-    buffer[offset + 3u64] = raw[0];
-}}
-
-machine read_u32_be(buffer: @[u8], offset: u64) -> u32
-    requires embed(offset) + 4 <= embed(buffer.length)
-    reaches none
-{{
-    let reversed: [u8; 4] = [
-        buffer[offset + 3u64],
-        buffer[offset + 2u64],
-        buffer[offset + 1u64],
-        buffer[offset]
-    ];
-    |byte_obs|::load_u32_le(@reversed[..], 0u64)
-}}
-
-machine write_u64_be(buffer: @mutable [u8], offset: u64, value: u64)
-    requires embed(offset) + 8 <= embed(buffer.length)
-    reaches none
-{{
-    let raw: @[u8; 8] = @value as @[u8; 8];
-    buffer[offset] = raw[7];
-    buffer[offset + 1u64] = raw[6];
-    buffer[offset + 2u64] = raw[5];
-    buffer[offset + 3u64] = raw[4];
-    buffer[offset + 4u64] = raw[3];
-    buffer[offset + 5u64] = raw[2];
-    buffer[offset + 6u64] = raw[1];
-    buffer[offset + 7u64] = raw[0];
-}}
-
-machine read_u64_be(buffer: @[u8], offset: u64) -> u64
-    requires embed(offset) + 8 <= embed(buffer.length)
-    reaches none
-{{
-    let reversed: [u8; 8] = [
-        buffer[offset + 7u64],
-        buffer[offset + 6u64],
-        buffer[offset + 5u64],
-        buffer[offset + 4u64],
-        buffer[offset + 3u64],
-        buffer[offset + 2u64],
-        buffer[offset + 1u64],
-        buffer[offset]
-    ];
-    |byte_obs|::load_u64_le(@reversed[..], 0u64)
-}}
-
-machine write_f32_be(buffer: @mutable [u8], offset: u64, value: f32)
-    requires embed(offset) + 4 <= embed(buffer.length)
-    reaches none
-{{
-    let raw: @[u8; 4] = @value as @[u8; 4];
-    buffer[offset] = raw[3];
-    buffer[offset + 1u64] = raw[2];
-    buffer[offset + 2u64] = raw[1];
-    buffer[offset + 3u64] = raw[0];
-}}
-
-machine read_f32_be(buffer: @[u8], offset: u64) -> f32
-    requires embed(offset) + 4 <= embed(buffer.length)
-    reaches none
-{{
-    let bits: u32 = read_u32_be(buffer, offset);
-    let as_float: @f32 = @bits as @f32;
-    $as_float
-}}
-
-machine write_f64_be(buffer: @mutable [u8], offset: u64, value: f64)
-    requires embed(offset) + 8 <= embed(buffer.length)
-    reaches none
-{{
-    let raw: @[u8; 8] = @value as @[u8; 8];
-    buffer[offset] = raw[7];
-    buffer[offset + 1u64] = raw[6];
-    buffer[offset + 2u64] = raw[5];
-    buffer[offset + 3u64] = raw[4];
-    buffer[offset + 4u64] = raw[3];
-    buffer[offset + 5u64] = raw[2];
-    buffer[offset + 6u64] = raw[1];
-    buffer[offset + 7u64] = raw[0];
-}}
-
-machine read_f64_be(buffer: @[u8], offset: u64) -> f64
-    requires embed(offset) + 8 <= embed(buffer.length)
-    reaches none
-{{
-    let bits: u64 = read_u64_be(buffer, offset);
-    let as_float: @f64 = @bits as @f64;
-    $as_float
-}}
-
-machine write_f32_le(buffer: @mutable [u8], offset: u64, value: f32)
-    requires embed(offset) + 4 <= embed(buffer.length)
-    reaches none
-{{
-    let raw: @[u8; 4] = @value as @[u8; 4];
-    buffer[offset] = raw[0];
-    buffer[offset + 1u64] = raw[1];
-    buffer[offset + 2u64] = raw[2];
-    buffer[offset + 3u64] = raw[3];
-}}
-
-machine read_f32_le(buffer: @[u8], offset: u64) -> f32
-    requires embed(offset) + 4 <= embed(buffer.length)
-    reaches none
-{{
-    let bits: u32 = |byte_obs|::load_u32_le(buffer, offset);
-    let as_float: @f32 = @bits as @f32;
-    $as_float
-}}
-
-machine write_f64_le(buffer: @mutable [u8], offset: u64, value: f64)
-    requires embed(offset) + 8 <= embed(buffer.length)
-    reaches none
-{{
-    let raw: @[u8; 8] = @value as @[u8; 8];
-    buffer[offset] = raw[0];
-    buffer[offset + 1u64] = raw[1];
-    buffer[offset + 2u64] = raw[2];
-    buffer[offset + 3u64] = raw[3];
-    buffer[offset + 4u64] = raw[4];
-    buffer[offset + 5u64] = raw[5];
-    buffer[offset + 6u64] = raw[6];
-    buffer[offset + 7u64] = raw[7];
-}}
-
-machine read_f64_le(buffer: @[u8], offset: u64) -> f64
-    requires embed(offset) + 8 <= embed(buffer.length)
-    reaches none
-{{
-    let bits: u64 = |byte_obs|::load_u64_le(buffer, offset);
-    let as_float: @f64 = @bits as @f64;
-    $as_float
-}}
+{codecs}
 
 machine encode_packet_be(header: @PackedLe<WireHeader>, floats: @FloatPair, buffer: @mutable [u8], base_offset: u64)
     requires embed(base_offset) + 27 <= embed(buffer.length)
@@ -1304,118 +1135,116 @@ public machine main()
     assert_psi_and_native_agree("endian-byte-view-torture", &build, &main_source);
 }
 
+fn layout_policy_negative_source(
+    record_decl: &str,
+    record_name: &str,
+    policy_name: &str,
+    entry_statements: &str,
+    entry_count: usize,
+    size_fixed: usize,
+    align: usize,
+    main_body: &str,
+) -> String {
+    format!(
+        "use {{omega}}/language/core/memory/layout.omg;\n\
+         {record_decl}\n\
+         {policy_name} satisfies |layout|::Layout<{record_name}> {{\n\
+             machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {{\n\
+                 mutable entries: [|layout|::FieldEntry; 64];\n\
+                 {entry_statements}\n\
+                 |layout|::LayoutPlan {{ entries: entries, entry_count: {entry_count}, size_fixed: {size_fixed}, size_is_dynamic: false, align: {align} }}\n\
+             }}\n\
+         }}\n\
+         public machine main() {{ {main_body} }}\n"
+    )
+}
+
 #[test]
 fn layout_and_byte_view_negative_controls() {
     let build = host_build_minimal("layout_negative_controls");
-
-    // 1. Overlapping fields in FixedLayout must be refused.
-    let overlapping = r#"use {omega}/language/core/memory/layout.omg;
-data Pair [copy] { first: u32; second: u32; }
-OverlapPolicy satisfies |layout|::Layout<Pair> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        mutable entries: [|layout|::FieldEntry; 64];
-        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
-        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 2 } };
-        |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 8, size_is_dynamic: false, align: 4 }
+    let cases = [
+        (
+            "neg-overlapping-fields",
+            layout_policy_negative_source(
+                "data Pair [copy] { first: u32; second: u32; }",
+                "Pair",
+                "OverlapPolicy",
+                "entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };\n\
+                 entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 2 } };",
+                2,
+                8,
+                4,
+                "let _unused: u64 = size_of::<|layout|::LayoutStorage<Pair, OverlapPolicy>>();",
+            ),
+        ),
+        (
+            "neg-unaligned-at-field",
+            layout_policy_negative_source(
+                "data Single [copy] { value: u32; }",
+                "Single",
+                "UnalignedAtPolicy",
+                "entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 1 } };",
+                1,
+                8,
+                4,
+                "let _unused: u64 = size_of::<|layout|::LayoutStorage<Single, UnalignedAtPolicy>>();",
+            ),
+        ),
+        (
+            "neg-out-of-bounds-field",
+            layout_policy_negative_source(
+                "data Single [copy] { value: u64; }",
+                "Single",
+                "TooSmallPolicy",
+                "entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 8 } };",
+                1,
+                12,
+                8,
+                "let _unused: u64 = size_of::<|layout|::LayoutStorage<Single, TooSmallPolicy>>();",
+            ),
+        ),
+        (
+            "neg-bad-alignment",
+            layout_policy_negative_source(
+                "data Single [copy] { value: u32; }",
+                "Single",
+                "BadAlignPolicy",
+                "entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };",
+                1,
+                6,
+                3,
+                "let _unused: u64 = size_of::<|layout|::LayoutStorage<Single, BadAlignPolicy>>();",
+            ),
+        ),
+        (
+            "neg-oob-load-u64-le",
+            "use {omega}/language/core/collections/byte_observation.omg as byte_obs;\n\
+             public machine main() { mutable buffer: [u8; 10]; let _bad: u64 = |byte_obs|::load_u64_le(@buffer[..], 5u64); }\n"
+                .to_owned(),
+        ),
+        (
+            "neg-padded-record-byte-recast",
+            "use {omega}/language/core/memory/c_layout.omg;\n\
+             data Padded [copy] { first: u8; wide: u64; }\n\
+             public machine main() { let record: |c_layout|::CLayout<Padded> = |c_layout|::CLayout::<Padded> { .. }; let _bad_bytes: @[u8; 16] = @record as @[u8; 16]; }\n"
+                .to_owned(),
+        ),
+        (
+            "neg-gapped-fragmented-byte-recast",
+            layout_policy_negative_source(
+                "data Single [copy] { value: u16; }",
+                "Single",
+                "GappedSinglePolicy",
+                "entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::Bits { container: 1, container_width: 8, destination_lsb: 0, source_lsb: 0, width: 8 } };\n\
+                 entries[1] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::Bits { container: 2, container_width: 8, destination_lsb: 0, source_lsb: 8, width: 8 } };",
+                2,
+                4,
+                1,
+                "let record: |layout|::LayoutStorage<Single, GappedSinglePolicy> = |layout|::LayoutStorage::<Single, GappedSinglePolicy> { .. }; let _bad_bytes: @[u8; 4] = @record as @[u8; 4];",
+            ),
+        ),
+    ];
+    for (case_label, main_source) in cases {
+        assert_refused_without_ice(case_label, &build, &main_source);
     }
-}
-public machine main() {
-    let size: u64 = size_of::<|layout|::LayoutStorage<Pair, OverlapPolicy>>();
-    let _unused: u64 = size;
-}
-"#;
-    assert_refused_without_ice("neg-overlapping-fields", &build, overlapping);
-
-    // 2. Unaligned direct `FieldPlan::At` for u32 at offset 1 must be refused.
-    let unaligned_at = r#"use {omega}/language/core/memory/layout.omg;
-data Single [copy] { value: u32; }
-UnalignedAtPolicy satisfies |layout|::Layout<Single> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        mutable entries: [|layout|::FieldEntry; 64];
-        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 1 } };
-        |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 8, size_is_dynamic: false, align: 4 }
-    }
-}
-public machine main() {
-    let size: u64 = size_of::<|layout|::LayoutStorage<Single, UnalignedAtPolicy>>();
-    let _unused: u64 = size;
-}
-"#;
-    assert_refused_without_ice("neg-unaligned-at-field", &build, unaligned_at);
-
-    // 3. Out-of-bounds field offset exceeding size_fixed must be refused.
-    let out_of_bounds_field = r#"use {omega}/language/core/memory/layout.omg;
-data Single [copy] { value: u64; }
-TooSmallPolicy satisfies |layout|::Layout<Single> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        mutable entries: [|layout|::FieldEntry; 64];
-        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 8 } };
-        |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 12, size_is_dynamic: false, align: 8 }
-    }
-}
-public machine main() {
-    let size: u64 = size_of::<|layout|::LayoutStorage<Single, TooSmallPolicy>>();
-    let _unused: u64 = size;
-}
-"#;
-    assert_refused_without_ice("neg-out-of-bounds-field", &build, out_of_bounds_field);
-
-    // 4. Non-power-of-two alignment (3) must be refused.
-    let bad_alignment = r#"use {omega}/language/core/memory/layout.omg;
-data Single [copy] { value: u32; }
-BadAlignPolicy satisfies |layout|::Layout<Single> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        mutable entries: [|layout|::FieldEntry; 64];
-        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
-        |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 6, size_is_dynamic: false, align: 3 }
-    }
-}
-public machine main() {
-    let size: u64 = size_of::<|layout|::LayoutStorage<Single, BadAlignPolicy>>();
-    let _unused: u64 = size;
-}
-"#;
-    assert_refused_without_ice("neg-bad-alignment", &build, bad_alignment);
-
-    // 5. Out-of-bounds load_u64_le must be refused at check time.
-    let out_of_bounds_load = r#"use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-public machine main() {
-    mutable buffer: [u8; 10];
-    let _bad: u64 = |byte_obs|::load_u64_le(@buffer[..], 5u64);
-}
-"#;
-    assert_refused_without_ice("neg-oob-load-u64-le", &build, out_of_bounds_load);
-
-    // 6. Viewing a padded CLayout record as raw bytes @[u8; 32] must be refused fail-closed.
-    let padded_byte_recast = r#"use {omega}/language/core/memory/c_layout.omg;
-data Padded [copy] { first: u8; wide: u64; }
-public machine main() {
-    let record: |c_layout|::CLayout<Padded> = |c_layout|::CLayout::<Padded> { .. };
-    let _bad_bytes: @[u8; 16] = @record as @[u8; 16];
-}
-"#;
-    assert_refused_without_ice("neg-padded-record-byte-recast", &build, padded_byte_recast);
-
-    // 7. Viewing a gapped fragmented FixedLayout record as raw bytes @[u8; 4] must be refused.
-    let gapped_byte_recast = r#"use {omega}/language/core/memory/layout.omg;
-data Single [copy] { value: u16; }
-GappedSinglePolicy satisfies |layout|::Layout<Single> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        mutable entries: [|layout|::FieldEntry; 64];
-        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::Bits { container: 1, container_width: 8, destination_lsb: 0, source_lsb: 0, width: 8 } };
-        entries[1] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::Bits { container: 2, container_width: 8, destination_lsb: 0, source_lsb: 8, width: 8 } };
-        |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 4, size_is_dynamic: false, align: 1 }
-    }
-}
-public machine main() {
-    let record: |layout|::LayoutStorage<Single, GappedSinglePolicy> =
-        |layout|::LayoutStorage::<Single, GappedSinglePolicy> { .. };
-    let _bad_bytes: @[u8; 4] = @record as @[u8; 4];
-}
-"#;
-    assert_refused_without_ice(
-        "neg-gapped-fragmented-byte-recast",
-        &build,
-        gapped_byte_recast,
-    );
 }
