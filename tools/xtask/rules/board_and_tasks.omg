@@ -2,14 +2,14 @@
 // `tools/ratchets/dangling_task_ids.txt` and enforces the single-line discrete
 // shape of `TASKS.md`.
 
-use bytes_core.omg as byte_helpers;
 use bootstrap_subset.omg as subset;
 use dynamic_storage.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
-use {omega}/language/core/collections/byte_observation.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
+use {xtask_shared}/text_list.omg;
 
 public machine dangling_baseline(
 ) -> @[u8]
@@ -40,45 +40,44 @@ public machine compiler_guide(
 }
 
 machine is_upper_or_digit(
-    byte: u8
+    byte_value: u8
 ) -> bool8
     reaches none
 {
-    (byte >= 65 && byte <= 90) || (byte >= 48 && byte <= 57)
+    (byte_value >= 65u8 && byte_value <= 90u8) || |byte_buffer|::is_ascii_digit(byte_value)
 }
 
 machine is_task_segment(
-    seg: @[u8]
+    segment: @[u8]
 ) -> bool8
     reaches none
 {
-    transition seg.length > 0 {
-        false -> false,
-        true -> check_seg(seg, 0, seg.length, 0)
+    transition segment.length == 0u64 {
+        true -> false,
+        false -> check_segment(segment, 0u64, 0u64)
     }
 
-    machine check_seg(
-        seg: @[u8],
-        index: u64,
-        remaining: u64,
-        upper_count: u64
+    machine check_segment(
+        source: @[u8],
+        offset: u64,
+        uppercase_count: u64
     ) -> bool8
-        requires remaining <= seg.length && index == seg.length - remaining
+        requires offset <= source.length
+        terminates by source.length - offset
         reaches none
-        terminates by remaining
     {
-        let outcome: bool8 = match remaining > 0 {
-            false -> upper_count >= 2,
-            true -> {
-                let byte: u8 = seg[index];
-                match is_upper_or_digit(byte) {
+        let outcome: bool8 = match offset >= source.length {
+            true -> uppercase_count >= 2u64,
+            false -> {
+                let byte_value: u8 = source[offset];
+                match is_upper_or_digit(byte_value) {
                     false -> false,
                     true -> {
-                        let next_upper: u64 = match byte >= 65 && byte <= 90 {
-                            true -> upper_count +| 1,
-                            false -> upper_count
+                        let next_uppercase: u64 = match byte_value >= 65u8 && byte_value <= 90u8 {
+                            true -> uppercase_count +| 1u64,
+                            false -> uppercase_count
                         };
-                        check_seg(seg, index + 1, remaining - 1, next_upper)
+                        check_segment(source, offset + 1u64, next_uppercase)
                     }
                 }
             }
@@ -92,137 +91,24 @@ machine is_valid_task_candidate(
 ) -> bool8
     reaches none
 {
-    check_segments(candidate, 0, 0)
+    check_segments(candidate, 0u64, 0u64)
 
     machine check_segments(
-        candidate: @[u8],
-        scan_position: u64,
-        seg_count: u64
+        source: @[u8],
+        offset: u64,
+        segment_count: u64
     ) -> bool8
-        requires scan_position <= candidate.length
+        requires offset <= source.length
+        terminates by source.length - offset
         reaches none
-        terminates by candidate.length - scan_position
     {
-        let dash: u64 = match |byte_helpers|::find_byte_from(candidate, 45, scan_position) {
-            |byte_helpers|::FindOutcome::Found { index } -> index,
-            |byte_helpers|::FindOutcome::NotFound -> candidate.length
-        };
-        let seg: @[u8] = @candidate[scan_position..dash];
-        let outcome: bool8 = match is_task_segment(seg) {
+        let dash_at: u64 = |byte_buffer|::find_byte_from(source, 45u8, offset);
+        let outcome: bool8 = match is_task_segment(@source[offset..dash_at]) {
             false -> false,
             true ->
-                match dash < candidate.length {
-                    true -> check_segments(candidate, dash + 1, seg_count +| 1),
-                    false -> (seg_count +| 1) >= 2
-                }
-        };
-        outcome
-    }
-}
-
-machine extract_task_ids_to_map(
-    text: @[u8],
-    prefix_path: @[u8],
-    has_prefix: bool8,
-    known_filter: @|dynamic_storage|::StringMap,
-    use_known_filter: bool8,
-    out_map: |dynamic_storage|::StringMap
-) -> |dynamic_storage|::StringMap
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |virtual_memory|::OsPageMemory
-{
-    scan_bytes(text, 0, prefix_path, has_prefix, known_filter, use_known_filter, move out_map)
-
-    machine scan_bytes(
-        text: @[u8],
-        byte_index: u64,
-        prefix_path: @[u8],
-        has_prefix: bool8,
-        known_filter: @|dynamic_storage|::StringMap,
-        use_known_filter: bool8,
-        out_map: |dynamic_storage|::StringMap
-    ) -> |dynamic_storage|::StringMap
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringMap = match byte_index < text.length {
-            false -> move out_map,
-            true -> {
-                let prev_invalid: bool8 = match byte_index > 0 {
-                    false -> false,
-                    true ->
-                        |subset|::is_ident_byte(text[byte_index - 1]) || text[byte_index - 1] == 47 || text[byte_index - 1] == 46 || text[byte_index - 1] == 45
-                };
-                match !prev_invalid && is_upper_or_digit(text[byte_index]) {
-                    false -> scan_bytes(text, byte_index + 1, prefix_path, has_prefix, known_filter, use_known_filter, move out_map),
-                    true -> {
-                        let end: u64 = consume_task_chars(text, byte_index);
-                        let candidate: @[u8] = @text[byte_index..end];
-                        let end_plus_one: u64 = end +| 1;
-                        let suffix_invalid: bool8 = (end < text.length && (|subset|::is_ident_byte(text[end]) || text[end] == 45)) || (end < text.length
-                            && end_plus_one < text.length && text[end] == 46 && (text[end_plus_one] >= 97 && text[end_plus_one] <= 122));
-                        let next_map: |dynamic_storage|::StringMap = match !suffix_invalid && is_valid_task_candidate(candidate) {
-                            false -> move out_map,
-                            true -> record_candidate(candidate, prefix_path, has_prefix, known_filter, use_known_filter, move out_map)
-                        };
-                        scan_bytes(text, end, prefix_path, has_prefix, known_filter, use_known_filter, move next_map)
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine consume_task_chars(
-        text: @[u8],
-        scan_position: u64
-    ) -> u64
-        requires scan_position <= text.length
-        ensures result >= scan_position && result <= text.length
-        reaches none
-        terminates by text.length - scan_position
-    {
-        let outcome: u64 = match scan_position < text.length {
-            false -> scan_position,
-            true ->
-                match is_upper_or_digit(text[scan_position]) || text[scan_position] == 45 {
-                    true -> consume_task_chars(text, scan_position + 1),
-                    false -> scan_position
-                }
-        };
-        outcome
-    }
-
-    machine record_candidate(
-        candidate: @[u8],
-        prefix_path: @[u8],
-        has_prefix: bool8,
-        known_filter: @|dynamic_storage|::StringMap,
-        use_known_filter: bool8,
-        out_map: |dynamic_storage|::StringMap
-    ) -> |dynamic_storage|::StringMap
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let should_skip: bool8 = match use_known_filter {
-            false -> false,
-            true ->
-                match |dynamic_storage|::string_map_lookup(known_filter, candidate) {
-                    |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
-                    |dynamic_storage|::MapLookupOutcome::NotFound -> false
-                }
-        };
-        let outcome: |dynamic_storage|::StringMap = match should_skip {
-            true -> move out_map,
-            false ->
-                match has_prefix {
-                    false -> |dynamic_storage|::string_map_set_keep(move out_map, candidate, 1),
-                    true -> insert_pair_key(move out_map, prefix_path, candidate)
+                match dash_at < source.length {
+                    true -> check_segments(source, dash_at + 1u64, segment_count +| 1u64),
+                    false -> (segment_count +| 1u64) >= 2u64
                 }
         };
         outcome
@@ -230,161 +116,221 @@ machine extract_task_ids_to_map(
 }
 
 machine insert_pair_key(
-    out_map: |dynamic_storage|::StringMap,
-    path: @[u8],
-    task: @[u8]
-) -> |dynamic_storage|::StringMap
-    crashes? Trap
+    destination: @mutable |dynamic_storage|::CountMap,
+    relative_path: @[u8],
+    task_id: @[u8]
+)
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |dynamic_storage|::StringMap = match |byte_helpers|::buffer_allocate(path.length +| task.length +| 2) {
-        |byte_helpers|::BufferCreateOutcome::Failed -> move out_map,
-        |byte_helpers|::BufferCreateOutcome::Ok { buffer as pair_storage } -> {
-            let pair0: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move pair_storage, path);
-            let pair1: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_byte_keep(move pair0, 32);
-            let pair2: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move pair1, task);
-            let next_map: |dynamic_storage|::StringMap = |dynamic_storage|::string_map_set_keep(
-                move out_map,
-                |dynamic_storage|::buffer_view(@pair2),
-                path.length
-            );
-            |byte_helpers|::buffer_release(move pair2);
-            move next_map
-        }
+    let pair_key: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(relative_path, " ", task_id);
+    |dynamic_storage|::count_map_set(destination, |byte_buffer|::buffer_as_bytes(@pair_key), relative_path.length);
+    |byte_buffer|::buffer_release(move pair_key);
+}
+
+machine consume_task_chars(
+    source: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= source.length
+    ensures result >= offset && result <= source.length
+    terminates by source.length - offset
+    reaches none
+{
+    let outcome: u64 = match offset < source.length && (is_upper_or_digit(source[offset]) || source[offset] == 45u8) {
+        true -> consume_task_chars(source, offset + 1u64),
+        false -> offset
     };
     outcome
 }
 
-public machine board_task_ids(
-    boards: @|dynamic_storage|::StringList,
-    out_ids: |dynamic_storage|::StringMap
-) -> |dynamic_storage|::StringMap
-    crashes? Trap
+machine extract_task_ids(
+    text: @[u8],
+    prefix_path: @[u8],
+    has_prefix: bool8,
+    known_filter: @|text_list|::StringSet,
+    use_known_filter: bool8,
+    out_set: @mutable |text_list|::StringSet,
+    out_pairs: @mutable |dynamic_storage|::CountMap
+)
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    scan_boards(boards, 0, move out_ids)
+    scan_bytes(text, 0u64, prefix_path, has_prefix, known_filter, use_known_filter, out_set, out_pairs);
+
+    machine scan_bytes(
+        source: @[u8],
+        byte_index: u64,
+        prefix_path: @[u8],
+        has_prefix: bool8,
+        known_filter: @|text_list|::StringSet,
+        use_known_filter: bool8,
+        out_set: @mutable |text_list|::StringSet,
+        out_pairs: @mutable |dynamic_storage|::CountMap
+    )
+        requires byte_index <= source.length
+        terminates by source.length - byte_index
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let next_index: u64 = match byte_index >= source.length {
+            true -> source.length,
+            false -> {
+                let prev_invalid: bool8 = byte_index > 0u64 && (|subset|::is_ident_byte(source[byte_index - 1u64]) || source[byte_index - 1u64] == 47u8
+                    || source[byte_index - 1u64] == 46u8 || source[byte_index - 1u64] == 45u8);
+                match !prev_invalid && is_upper_or_digit(source[byte_index]) {
+                    false -> byte_index + 1u64,
+                    true -> {
+                        let candidate_end: u64 = consume_task_chars(source, byte_index);
+                        let candidate: @[u8] = @source[byte_index..candidate_end];
+                        let suffix_invalid: bool8 = (candidate_end < source.length && (|subset|::is_ident_byte(source[candidate_end]) || source[candidate_end] == 45u8))
+                            || (candidate_end < source.length && (candidate_end +| 1u64) < source.length && source[candidate_end] == 46u8 && source[candidate_end +| 1u64] >= 97u8
+                            && source[candidate_end +| 1u64] <= 122u8);
+                        match !suffix_invalid && is_valid_task_candidate(candidate) {
+                            false -> {},
+                            true -> {
+                                let should_skip: bool8 = use_known_filter && |text_list|::string_set_contains(known_filter, candidate);
+                                match should_skip {
+                                    true -> {},
+                                    false ->
+                                        match has_prefix {
+                                            false -> {
+                                                _ = |text_list|::string_set_insert(out_set, candidate);
+                                            },
+                                            true -> insert_pair_key(out_pairs, prefix_path, candidate)
+                                        }
+                                };
+                            }
+                        };
+                        candidate_end
+                    }
+                }
+            }
+        };
+        transition byte_index >= source.length || next_index <= byte_index || next_index > source.length {
+            true -> {},
+            false -> scan_bytes(source, next_index, prefix_path, has_prefix, known_filter, use_known_filter, out_set, out_pairs)
+        }
+    }
+}
+
+public machine board_task_ids(
+    boards: @|text_list|::TextList,
+    out_ids: @mutable |text_list|::StringSet
+)
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_filter: |text_list|::StringSet = |text_list|::string_set_create();
+    mutable unused_pairs: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+    scan_boards(boards, 0u64, @empty_filter, out_ids, @mutable unused_pairs);
+    |dynamic_storage|::count_map_release(move unused_pairs);
+    |text_list|::string_set_release(move empty_filter);
 
     machine scan_boards(
-        boards: @|dynamic_storage|::StringList,
+        boards: @|text_list|::TextList,
         board_index: u64,
-        ids: |dynamic_storage|::StringMap
-    ) -> |dynamic_storage|::StringMap
-        crashes? Trap
+        empty_filter: @|text_list|::StringSet,
+        out_ids: @mutable |text_list|::StringSet,
+        unused_pairs: @mutable |dynamic_storage|::CountMap
+    )
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringMap = match board_index < boards.count {
-            false -> move ids,
-            true -> {
-                let text: @[u8] = |dynamic_storage|::string_list_item(boards, board_index);
-                let next_ids: |dynamic_storage|::StringMap = scan_board_lines(text, 0, move ids);
-                scan_boards(boards, board_index + 1, move next_ids)
-            }
+        let total_boards: u64 = |text_list|::text_list_count(boards);
+        match board_index >= total_boards {
+            true -> {},
+            false -> scan_board_lines(|text_list|::text_list_at(boards, board_index), 0u64, empty_filter, out_ids, unused_pairs)
         };
-        outcome
+        transition board_index >= total_boards {
+            true -> {},
+            false -> scan_boards(boards, board_index + 1u64, empty_filter, out_ids, unused_pairs)
+        }
     }
 
     machine scan_board_lines(
         text: @[u8],
         offset: u64,
-        ids: |dynamic_storage|::StringMap
-    ) -> |dynamic_storage|::StringMap
-        crashes? Trap
+        empty_filter: @|text_list|::StringSet,
+        out_ids: @mutable |text_list|::StringSet,
+        unused_pairs: @mutable |dynamic_storage|::CountMap
+    )
+        requires offset <= text.length
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringMap = match offset < text.length {
-            false -> move ids,
+        let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(text, offset);
+        match split.has_line {
+            false -> {},
             true -> {
-                let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(text, offset);
-                match split.has_line {
-                    false -> move ids,
-                    true -> {
-                        let line: @[u8] = @text[split.line_start..split.line_end];
-                        let next_ids: |dynamic_storage|::StringMap = match |byte_helpers|::starts_with(line, "- **") {
-                            false -> move ids,
-                            true -> parse_board_line(@line[4..line.length], move ids)
-                        };
-                        scan_board_lines(text, split.next_offset, move next_ids)
-                    }
-                }
+                let line: @[u8] = @text[split.line_start..split.line_end];
+                match line.length >= 4u64 && |byte_buffer|::bytes_starts_with(line, "- **") {
+                    false -> {},
+                    true -> parse_board_line(@line[4..line.length], empty_filter, out_ids, unused_pairs)
+                };
             }
         };
-        outcome
+        transition !split.has_line || split.next_offset <= offset {
+            true -> {},
+            false -> scan_board_lines(text, split.next_offset, empty_filter, out_ids, unused_pairs)
+        }
     }
 
     machine parse_board_line(
         rest: @[u8],
-        ids: |dynamic_storage|::StringMap
-    ) -> |dynamic_storage|::StringMap
-        crashes? Trap
+        empty_filter: @|text_list|::StringSet,
+        out_ids: @mutable |text_list|::StringSet,
+        unused_pairs: @mutable |dynamic_storage|::CountMap
+    )
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringMap = match |byte_helpers|::find_subslice_from(rest, ".**", 0) {
-            |byte_helpers|::FindOutcome::NotFound -> move ids,
-            |byte_helpers|::FindOutcome::Found { index as dot_end } -> {
+        let dot_end: u64 = |byte_buffer|::find_bytes(rest, ".**");
+        match dot_end >= rest.length || rest.length < 3u64 || dot_end > rest.length - 3u64 {
+            true -> {},
+            false -> {
                 let id: @[u8] = @rest[0..dot_end];
-                let has_dash: bool8 = match |byte_helpers|::find_byte_from(id, 45, 0) {
-                    |byte_helpers|::FindOutcome::Found { index as _ } -> true,
-                    |byte_helpers|::FindOutcome::NotFound -> false
-                };
-                let valid: bool8 = id.length > 0 && (id[0] >= 65 && id[0] <= 90) && has_dash && all_id_chars(id, 0, id.length);
+                let has_dash: bool8 = |byte_buffer|::find_byte(id, 45u8) < id.length;
+                let valid: bool8 = id.length > 0u64 && id[0] >= 65u8 && id[0] <= 90u8 && has_dash && all_id_chars(id, 0u64);
                 match valid {
-                    false -> move ids,
+                    false -> {},
                     true -> {
-                        let ids_with_main: |dynamic_storage|::StringMap = |dynamic_storage|::string_map_set_keep(move ids, id, 1);
-                        let after: @[u8] = |byte_helpers|::trim_ascii_whitespace(@rest[(dot_end + 3)..rest.length]);
-                        match after.length > 0 && after[0] == 40 {
-                            false -> move ids_with_main,
-                            true ->
-                                match |byte_helpers|::find_byte_from(after, 41, 0) {
-                                    |byte_helpers|::FindOutcome::NotFound -> move ids_with_main,
-                                    |byte_helpers|::FindOutcome::Found { index as right_paren_offset } ->
-                                        match |dynamic_storage|::string_map_new() {
-                                            |dynamic_storage|::StringMapOutcome::Failed -> move ids_with_main,
-                                            |dynamic_storage|::StringMapOutcome::Ok { map as dummy_filter } -> {
-                                                let updated_ids: |dynamic_storage|::StringMap = extract_task_ids_to_map(
-                                                    @after[0..(right_paren_offset + 1)],
-                                                    "",
-                                                    false,
-                                                    @dummy_filter,
-                                                    false,
-                                                    move ids_with_main
-                                                );
-                                                |dynamic_storage|::string_map_release(move dummy_filter);
-                                                move updated_ids
-                                            }
-                                        }
-                                }
-                        }
+                        _ = |text_list|::string_set_insert(out_ids, id);
+                        let after: @[u8] = |byte_buffer|::trim_ascii_bytes(@rest[(dot_end + 3u64)..rest.length]);
+                        match after.length > 0u64 && after[0] == 40u8 {
+                            false -> {},
+                            true -> {
+                                let right_paren: u64 = |byte_buffer|::find_byte(after, 41u8);
+                                match right_paren < after.length {
+                                    true -> extract_task_ids(@after[0..(right_paren + 1u64)], "", false, empty_filter, false, out_ids, unused_pairs),
+                                    false -> {}
+                                };
+                            }
+                        };
                     }
-                }
+                };
             }
         };
-        outcome
     }
 
     machine all_id_chars(
-        id: @[u8],
-        index: u64,
-        remaining: u64
+        source: @[u8],
+        offset: u64
     ) -> bool8
-        requires remaining <= id.length && index == id.length - remaining
+        requires offset <= source.length
+        terminates by source.length - offset
         reaches none
-        terminates by remaining
     {
-        let outcome: bool8 = match remaining > 0 {
-            false -> true,
-            true ->
-                match is_upper_or_digit(id[index]) || id[index] == 45 {
-                    true -> all_id_chars(id, index + 1, remaining - 1),
+        let outcome: bool8 = match offset >= source.length {
+            true -> true,
+            false ->
+                match is_upper_or_digit(source[offset]) || source[offset] == 45u8 {
+                    true -> all_id_chars(source, offset + 1u64),
                     false -> false
                 }
         };
@@ -393,859 +339,553 @@ public machine board_task_ids(
 }
 
 public data CitingDocsOutcome {
-    case Ok(rel_paths: |dynamic_storage|::StringList, contents: |dynamic_storage|::StringList);
-    case Failed(error_message: |byte_helpers|::DynamicBytes);
-}
-
-data FactsGatherOutcome {
-    case Ok(paths: |dynamic_storage|::StringList);
-    case Failed(paths: |dynamic_storage|::StringList);
+    case Ok(rel_paths: |text_list|::TextList, contents: |text_list|::TextList);
+    case Failed(error_message: |byte_buffer|::ByteBuffer);
 }
 
 public machine citing_documents(
-    repo_root: @[u8]
+    repository_root: @[u8]
 ) -> CitingDocsOutcome
     blocks?
-    crashes? Trap
     crashes? Abort
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    let outcome: CitingDocsOutcome = match |dynamic_storage|::string_list_new() {
-        |dynamic_storage|::StringListOutcome::Failed -> alloc_fail("out of memory"),
-        |dynamic_storage|::StringListOutcome::Ok { list as abs_paths } ->
-            match |dynamic_storage|::string_list_new() {
-                |dynamic_storage|::StringListOutcome::Failed -> {
-                    |dynamic_storage|::string_list_release(move abs_paths);
-                    alloc_fail("out of memory")
+    mutable abs_paths: |text_list|::TextList = |text_list|::text_list_create();
+    mutable walk_errors: |text_list|::TextList = |text_list|::text_list_create();
+    append_joined_path(repository_root, "AGENTS.md", @mutable abs_paths);
+    append_joined_path(repository_root, compiler_guide(), @mutable abs_paths);
+    blocks? collect_markdown_directory(repository_root, ".agents/skills", @mutable abs_paths, @mutable walk_errors);
+    let outcome: CitingDocsOutcome = match |text_list|::text_list_count(@walk_errors) > 0u64 {
+        true -> {
+            let error_message: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(@walk_errors, 0u64));
+            |text_list|::text_list_release(move abs_paths);
+            |text_list|::text_list_release(move walk_errors);
+            CitingDocsOutcome::Failed { error_message: move error_message }
+        },
+        false -> {
+            blocks? collect_markdown_directory(repository_root, "wiki/spec", @mutable abs_paths, @mutable walk_errors);
+            match |text_list|::text_list_count(@walk_errors) > 0u64 {
+                true -> {
+                    let error_message: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(@walk_errors, 0u64));
+                    |text_list|::text_list_release(move abs_paths);
+                    |text_list|::text_list_release(move walk_errors);
+                    CitingDocsOutcome::Failed { error_message: move error_message }
                 },
-                |dynamic_storage|::StringListOutcome::Ok { list as walk_errs } -> blocks? collect_all_citing(repo_root, move abs_paths, move walk_errs)
+                false -> {
+                    |text_list|::text_list_release(move walk_errors);
+                    let facts_dir: |byte_buffer|::ByteBuffer = |host_io|::path_join(repository_root, facts_root());
+                    let facts_ok: bool8 = blocks? collect_two_level_readmes(|byte_buffer|::buffer_as_bytes(@facts_dir), @mutable abs_paths);
+                    |byte_buffer|::buffer_release(move facts_dir);
+                    match facts_ok {
+                        false -> {
+                            |text_list|::text_list_release(move abs_paths);
+                            CitingDocsOutcome::Failed {
+                                error_message: |byte_buffer|::buffer_from_bytes("samples/spec/: cannot read fact folders")
+                            }
+                        },
+                        true -> {
+                            let loaded: CitingDocsOutcome = blocks? read_all_documents(repository_root, @abs_paths);
+                            |text_list|::text_list_release(move abs_paths);
+                            move loaded
+                        }
+                    }
+                }
             }
+        }
     };
-    outcome
+    move outcome
 
-    machine alloc_fail(
-        message_buffer: @[u8]
-    ) -> CitingDocsOutcome
-        crashes? Trap
+    machine append_joined_path(
+        base_directory: @[u8],
+        relative_path: @[u8],
+        destination: @mutable |text_list|::TextList
+    )
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: CitingDocsOutcome = match |byte_helpers|::buffer_allocate(message_buffer.length +| 32) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> crash_mem(),
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
-                let final_storage: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move output_storage, message_buffer);
-                CitingDocsOutcome::Failed { error_message: move final_storage }
-            }
-        };
-        outcome
+        let joined: |byte_buffer|::ByteBuffer = |host_io|::path_join(base_directory, relative_path);
+        |text_list|::text_list_append(destination, |byte_buffer|::buffer_as_bytes(@joined));
+        |byte_buffer|::buffer_release(move joined);
     }
 
-    machine crash_mem(
-    ) -> CitingDocsOutcome
-        crashes? Trap
-        reaches none
-    {
-        crash Trap;
-    }
-
-    machine push_rel_file(
-        repo_root: @[u8],
-        rel: @[u8],
-        paths: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(repo_root.length +| rel.length +| 4) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> move paths,
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } ->
-                match |dynamic_storage|::path_join_posix(move output_storage, repo_root, rel) {
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> {
-                        |byte_helpers|::buffer_release(move failed_item);
-                        move paths
-                    },
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                        let next_paths: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move paths, @ready) {
-                            |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                            |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
-                        };
-                        |byte_helpers|::buffer_release(move ready);
-                        move next_paths
-                    }
-                }
-        };
-        outcome
-    }
-
-    machine collect_dir_md(
-        repo_root: @[u8],
-        rel_dir: @[u8],
-        paths: |dynamic_storage|::StringList,
-        error_list: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::CollectFilesOutcome
+    machine collect_markdown_directory(
+        repository_root: @[u8],
+        relative_directory: @[u8],
+        paths: @mutable |text_list|::TextList,
+        errors: @mutable |text_list|::TextList
+    )
         blocks?
-        crashes? Trap
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::CollectFilesOutcome = match |byte_helpers|::buffer_allocate(repo_root.length +| rel_dir.length +| 4) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> |dynamic_storage|::CollectFilesOutcome::Failed { files: move paths, errors: move error_list },
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } ->
-                match |dynamic_storage|::path_join_posix(move output_storage, repo_root, rel_dir) {
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> {
-                        |byte_helpers|::buffer_release(move failed_item);
-                        |dynamic_storage|::CollectFilesOutcome::Failed { files: move paths, errors: move error_list }
-                    },
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                        let call_outcome: |dynamic_storage|::CollectFilesOutcome = blocks? |dynamic_storage|::collect_files_tree(
-                            |dynamic_storage|::buffer_view(@ready),
-                            repo_root,
-                            ".md",
-                            true,
-                            move paths,
-                            move error_list
-                        );
-                        |byte_helpers|::buffer_release(move ready);
-                        move call_outcome
-                    }
-                }
-        };
-        outcome
-    }
-
-    machine collect_all_citing(
-        repo_root: @[u8],
-        abs_paths: |dynamic_storage|::StringList,
-        walk_errs: |dynamic_storage|::StringList
-    ) -> CitingDocsOutcome
-        blocks?
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    {
-        let part_one: |dynamic_storage|::StringList = push_rel_file(repo_root, "AGENTS.md", move abs_paths);
-        let part_two: |dynamic_storage|::StringList = push_rel_file(repo_root, compiler_guide(), move part_one);
-        let outcome: CitingDocsOutcome = match blocks? collect_dir_md(repo_root, ".agents/skills", move part_two, move walk_errs) {
-            |dynamic_storage|::CollectFilesOutcome::Failed { files as f_p, errors as f_e } -> {
-                |dynamic_storage|::string_list_release(move f_p);
-                |dynamic_storage|::string_list_release(move f_e);
-                alloc_fail("cannot read .agents/skills")
-            },
-            |dynamic_storage|::CollectFilesOutcome::Ok { files as part_three, errors as error_piece_three } ->
-                match error_piece_three.count > 0 {
-                    true -> {
-                        let failure_message: @[u8] = |dynamic_storage|::string_list_item(@error_piece_three, 0);
-                        let call_outcome: CitingDocsOutcome = alloc_fail(failure_message);
-                        |dynamic_storage|::string_list_release(move part_three);
-                        |dynamic_storage|::string_list_release(move error_piece_three);
-                        move call_outcome
-                    },
-                    false ->
-                        match blocks? collect_dir_md(repo_root, "wiki/spec", move part_three, move error_piece_three) {
-                            |dynamic_storage|::CollectFilesOutcome::Failed { files as f_p, errors as f_e } -> {
-                                |dynamic_storage|::string_list_release(move f_p);
-                                |dynamic_storage|::string_list_release(move f_e);
-                                alloc_fail("cannot read wiki/spec")
-                            },
-                            |dynamic_storage|::CollectFilesOutcome::Ok { files as part_four, errors as error_piece_four } ->
-                                match error_piece_four.count > 0 {
-                                    true -> {
-                                        let failure_message: @[u8] = |dynamic_storage|::string_list_item(@error_piece_four, 0);
-                                        let call_outcome: CitingDocsOutcome = alloc_fail(failure_message);
-                                        |dynamic_storage|::string_list_release(move part_four);
-                                        |dynamic_storage|::string_list_release(move error_piece_four);
-                                        move call_outcome
-                                    },
-                                    false -> {
-                                        |dynamic_storage|::string_list_release(move error_piece_four);
-                                        blocks? collect_facts_readmes(repo_root, move part_four)
-                                    }
-                                }
-                        }
-                }
-        };
-        outcome
-    }
-
-    machine collect_facts_readmes(
-        repo_root: @[u8],
-        paths: |dynamic_storage|::StringList
-    ) -> CitingDocsOutcome
-        blocks?
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    {
-        let outcome: CitingDocsOutcome = match |byte_helpers|::buffer_allocate(repo_root.length +| facts_root().length +| 4) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> {
-                |dynamic_storage|::string_list_release(move paths);
-                alloc_fail("out of memory")
-            },
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } ->
-                match |dynamic_storage|::path_join_posix(move output_storage, repo_root, facts_root()) {
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> {
-                        |byte_helpers|::buffer_release(move failed_item);
-                        |dynamic_storage|::string_list_release(move paths);
-                        alloc_fail("out of memory")
-                    },
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as facts_dir } -> {
-                        let gather_outcome: FactsGatherOutcome = blocks? list_subdirs_two_levels(|dynamic_storage|::buffer_view(@facts_dir), move paths);
-                        |byte_helpers|::buffer_release(move facts_dir);
-                        match gather_outcome {
-                            FactsGatherOutcome::Failed { paths as f_paths } -> {
-                                |dynamic_storage|::string_list_release(move f_paths);
-                                alloc_fail("samples/spec/: cannot read fact folders")
-                            },
-                            FactsGatherOutcome::Ok { paths as all_paths } -> {
-                                let loaded: CitingDocsOutcome = blocks? read_all_documents(repo_root, @all_paths);
-                                |dynamic_storage|::string_list_release(move all_paths);
-                                move loaded
-                            }
-                        }
-                    }
-                }
-        };
-        outcome
-    }
-
-    machine list_subdirs_two_levels(
-        facts_dir: @[u8],
-        paths: |dynamic_storage|::StringList
-    ) -> FactsGatherOutcome
-        blocks?
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    {
-        let outcome: FactsGatherOutcome = match |dynamic_storage|::string_list_new() {
-            |dynamic_storage|::StringListOutcome::Failed -> FactsGatherOutcome::Failed { paths: move paths },
-            |dynamic_storage|::StringListOutcome::Ok { list as level1_dirs } -> {
-                let level1_outcome: FactsGatherOutcome = blocks? collect_child_dirs(facts_dir, move level1_dirs);
-                match level1_outcome {
-                    FactsGatherOutcome::Failed { paths as f_dirs } -> {
-                        |dynamic_storage|::string_list_release(move f_dirs);
-                        FactsGatherOutcome::Failed { paths: move paths }
-                    },
-                    FactsGatherOutcome::Ok { paths as dirs1 } -> {
-                        let call_outcome: FactsGatherOutcome = blocks? scan_level1(@dirs1, 0, move paths);
-                        |dynamic_storage|::string_list_release(move dirs1);
-                        move call_outcome
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine scan_level1(
-        dirs1: @|dynamic_storage|::StringList,
-        entry_slot_index: u64,
-        paths: |dynamic_storage|::StringList
-    ) -> FactsGatherOutcome
-        blocks?
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    {
-        let outcome: FactsGatherOutcome = match entry_slot_index < dirs1.count {
-            false -> FactsGatherOutcome::Ok { paths: move paths },
-            true -> {
-                let entry_path: @[u8] = |dynamic_storage|::string_list_item(dirs1, entry_slot_index);
-                let p_with_readme: |dynamic_storage|::StringList = blocks? maybe_push_readme(entry_path, move paths);
-                match |dynamic_storage|::string_list_new() {
-                    |dynamic_storage|::StringListOutcome::Failed -> FactsGatherOutcome::Failed { paths: move p_with_readme },
-                    |dynamic_storage|::StringListOutcome::Ok { list as level2_dirs } ->
-                        match blocks? collect_child_dirs(entry_path, move level2_dirs) {
-                            FactsGatherOutcome::Failed { paths as f_l2 } -> {
-                                |dynamic_storage|::string_list_release(move f_l2);
-                                FactsGatherOutcome::Failed { paths: move p_with_readme }
-                            },
-                            FactsGatherOutcome::Ok { paths as dirs2 } -> {
-                                let next_p: |dynamic_storage|::StringList = blocks? push_child_readmes(@dirs2, 0, move p_with_readme);
-                                |dynamic_storage|::string_list_release(move dirs2);
-                                blocks? scan_level1(dirs1, entry_slot_index + 1, move next_p)
-                            }
-                        }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine push_child_readmes(
-        dirs2: @|dynamic_storage|::StringList,
-        entry_slot_index: u64,
-        paths: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        blocks?
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringList = match entry_slot_index < dirs2.count {
-            false -> move paths,
-            true -> {
-                let child_dir: @[u8] = |dynamic_storage|::string_list_item(dirs2, entry_slot_index);
-                let next_p: |dynamic_storage|::StringList = blocks? maybe_push_readme(child_dir, move paths);
-                blocks? push_child_readmes(dirs2, entry_slot_index + 1, move next_p)
-            }
-        };
-        outcome
-    }
-
-    machine maybe_push_readme(
-        dir_path: @[u8],
-        paths: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        blocks?
-        crashes? Trap
-        crashes? Abort
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(dir_path.length +| 16) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> move paths,
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } ->
-                match |dynamic_storage|::path_join_posix(move output_storage, dir_path, "README.md") {
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> {
-                        |byte_helpers|::buffer_release(move failed_item);
-                        move paths
-                    },
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> {
-                        let candidate: @[u8] = |dynamic_storage|::buffer_view(@joined);
-                        let is_file: bool8 = blocks? |dynamic_storage|::is_regular_file_checked(candidate);
-                        let next_p: |dynamic_storage|::StringList = match is_file {
-                            false -> move paths,
-                            true -> |dynamic_storage|::string_list_push_keep(move paths, candidate)
-                        };
-                        |byte_helpers|::buffer_release(move joined);
-                        move next_p
-                    }
-                }
-        };
-        outcome
+        let directory_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(repository_root, relative_directory);
+        blocks? |dynamic_storage|::collect_files_tree(|byte_buffer|::buffer_as_bytes(@directory_path), repository_root, ".md", true, paths, errors);
+        |byte_buffer|::buffer_release(move directory_path);
     }
 
     machine collect_child_dirs(
-        parent_dir: @[u8],
-        out_dirs: |dynamic_storage|::StringList
-    ) -> FactsGatherOutcome
+        parent_directory: @[u8],
+        out_directories: @mutable |text_list|::TextList
+    ) -> bool8
         blocks?
-        crashes? Trap
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        let outcome: FactsGatherOutcome = match |byte_observation|::no_nul(parent_dir) {
-            false -> FactsGatherOutcome::Failed { paths: move out_dirs },
-            true ->
-                match blocks? |dynamic_storage|::open_dir_checked(parent_dir) {
-                    |filesystem|::OpenDirResult::Error { kind as _ } -> FactsGatherOutcome::Failed { paths: move out_dirs },
-                    |filesystem|::OpenDirResult::Ok { directory } -> {
-                        mutable cursor: |filesystem|::ReadDir = move directory;
-                        let call_outcome: FactsGatherOutcome = blocks? read_subdirs(parent_dir, @mutable cursor, move out_dirs);
-                        _ = blocks? |filesystem|::Filesystem::close_dir(move cursor);
-                        move call_outcome
-                    }
-                }
-        };
-        outcome
-    }
-
-    machine read_subdirs(
-        parent_dir: @[u8],
-        cursor: @mutable |filesystem|::ReadDir,
-        out_dirs: |dynamic_storage|::StringList
-    ) -> FactsGatherOutcome
-        blocks?
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    {
-        let outcome: FactsGatherOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(cursor) {
-            |filesystem|::DirEntryResult::Error { kind as _ } -> FactsGatherOutcome::Failed { paths: move out_dirs },
-            |filesystem|::DirEntryResult::End -> FactsGatherOutcome::Ok { paths: move out_dirs },
-            |filesystem|::DirEntryResult::Ok { entry } -> {
-                let entry_length: u64 = |byte_helpers|::min_u64(entry.name_len, entry.name.length);
-                let name: @[u8] = @entry.name[0..entry_length];
-                match |byte_helpers|::slice_equal(name, ".") || |byte_helpers|::slice_equal(name, "..") {
-                    true -> blocks? read_subdirs(parent_dir, cursor, move out_dirs),
-                    false ->
-                        match |byte_helpers|::buffer_allocate(parent_dir.length +| name.length +| 4) {
-                            |byte_helpers|::BufferCreateOutcome::Failed -> FactsGatherOutcome::Failed { paths: move out_dirs },
-                            |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } ->
-                                match |dynamic_storage|::path_join_posix(move output_storage, parent_dir, name) {
-                                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> {
-                                        |byte_helpers|::buffer_release(move failed_item);
-                                        FactsGatherOutcome::Failed { paths: move out_dirs }
-                                    },
-                                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> {
-                                        let full: @[u8] = |dynamic_storage|::buffer_view(@joined);
-                                        let is_dir: bool8 = match entry.is_dir {
-                                            true -> true,
-                                            false ->
-                                                match entry.is_file {
-                                                    true -> false,
-                                                    false -> blocks? |dynamic_storage|::is_directory_checked(full)
-                                                }
-                                        };
-                                        let next_dirs: |dynamic_storage|::StringList = match is_dir {
-                                            false -> move out_dirs,
-                                            true -> |dynamic_storage|::string_list_push_keep(move out_dirs, full)
-                                        };
-                                        |byte_helpers|::buffer_release(move joined);
-                                        blocks? read_subdirs(parent_dir, cursor, move next_dirs)
-                                    }
-                                }
-                        }
-                }
+        let outcome: bool8 = match blocks? |dynamic_storage|::open_dir_checked(parent_directory) {
+            |filesystem|::OpenDirResult::Error { kind as _ } -> false,
+            |filesystem|::OpenDirResult::Ok { directory } -> {
+                mutable cursor: |filesystem|::ReadDir = move directory;
+                let ok: bool8 = blocks? drain_subdirs(parent_directory, @mutable cursor, out_directories);
+                _ = blocks? |filesystem|::Filesystem::close_dir(move cursor);
+                ok
             }
         };
         outcome
+
+        machine drain_subdirs(
+            parent: @[u8],
+            cursor: @mutable |filesystem|::ReadDir,
+            destination: @mutable |text_list|::TextList
+        ) -> bool8
+            blocks?
+            crashes? Abort
+            terminates?
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        {
+            let status: u8 = match blocks? |filesystem|::Filesystem::read_dir_next(cursor) {
+                |filesystem|::DirEntryResult::Error { kind as _ } -> 2u8,
+                |filesystem|::DirEntryResult::End -> 1u8,
+                |filesystem|::DirEntryResult::Ok { entry } -> {
+                    let entry_name: @[u8] = @entry.name[0..|byte_buffer|::min_u64(entry.name_len, entry.name.length)];
+                    match |byte_buffer|::bytes_equal(entry_name, ".") || |byte_buffer|::bytes_equal(entry_name, "..") {
+                        true -> {},
+                        false -> {
+                            let child_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(parent, entry_name);
+                            let is_directory: bool8 = match entry.is_dir {
+                                true -> true,
+                                false ->
+                                    match entry.is_file {
+                                        true -> false,
+                                        false -> blocks? |dynamic_storage|::path_is_dir(|byte_buffer|::buffer_as_bytes(@child_path))
+                                    }
+                            };
+                            match is_directory {
+                                true -> |text_list|::text_list_append(destination, |byte_buffer|::buffer_as_bytes(@child_path)),
+                                false -> {}
+                            };
+                            |byte_buffer|::buffer_release(move child_path);
+                        }
+                    };
+                    0u8
+                }
+            };
+            transition status {
+                1u8 -> true,
+                2u8 -> false,
+                _ -> blocks? drain_subdirs(parent, cursor, destination)
+            }
+        }
+    }
+
+    machine maybe_push_readme(
+        directory_path: @[u8],
+        paths: @mutable |text_list|::TextList
+    )
+        blocks?
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let readme_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(directory_path, "README.md");
+        match blocks? |dynamic_storage|::path_is_regular_file(|byte_buffer|::buffer_as_bytes(@readme_path)) {
+            true -> |text_list|::text_list_append(paths, |byte_buffer|::buffer_as_bytes(@readme_path)),
+            false -> {}
+        };
+        |byte_buffer|::buffer_release(move readme_path);
+    }
+
+    machine collect_two_level_readmes(
+        facts_directory: @[u8],
+        paths: @mutable |text_list|::TextList
+    ) -> bool8
+        blocks?
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        mutable level_one: |text_list|::TextList = |text_list|::text_list_create();
+        let ok: bool8 = blocks? collect_child_dirs(facts_directory, @mutable level_one) && blocks? scan_level_one(@level_one, 0u64, paths);
+        |text_list|::text_list_release(move level_one);
+        ok
+
+        machine scan_level_one(
+            directories: @|text_list|::TextList,
+            index: u64,
+            paths: @mutable |text_list|::TextList
+        ) -> bool8
+            blocks?
+            crashes? Abort
+            terminates?
+            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        {
+            let total_directories: u64 = |text_list|::text_list_count(directories);
+            let outcome: bool8 = match index >= total_directories {
+                true -> true,
+                false -> {
+                    let current_dir: @[u8] = |text_list|::text_list_at(directories, index);
+                    blocks? maybe_push_readme(current_dir, paths);
+                    mutable level_two: |text_list|::TextList = |text_list|::text_list_create();
+                    let child_ok: bool8 = blocks? collect_child_dirs(current_dir, @mutable level_two);
+                    match child_ok {
+                        true -> blocks? push_child_readmes(@level_two, 0u64, paths),
+                        false -> {}
+                    };
+                    |text_list|::text_list_release(move level_two);
+                    match child_ok {
+                        false -> false,
+                        true -> blocks? scan_level_one(directories, index + 1u64, paths)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine push_child_readmes(
+            directories: @|text_list|::TextList,
+            index: u64,
+            paths: @mutable |text_list|::TextList
+        )
+            blocks?
+            crashes? Abort
+            terminates?
+            reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        {
+            let total_directories: u64 = |text_list|::text_list_count(directories);
+            match index >= total_directories {
+                true -> {},
+                false -> blocks? maybe_push_readme(|text_list|::text_list_at(directories, index), paths)
+            };
+            transition index >= total_directories {
+                true -> {},
+                false -> blocks? push_child_readmes(directories, index + 1u64, paths)
+            }
+        }
     }
 
     machine read_all_documents(
-        repo_root: @[u8],
-        abs_paths: @|dynamic_storage|::StringList
+        repository_root: @[u8],
+        abs_paths: @|text_list|::TextList
     ) -> CitingDocsOutcome
         blocks?
-        crashes? Trap
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        let outcome: CitingDocsOutcome = match |dynamic_storage|::string_list_new() {
-            |dynamic_storage|::StringListOutcome::Failed -> alloc_fail("out of memory"),
-            |dynamic_storage|::StringListOutcome::Ok { list as rels } ->
-                match |dynamic_storage|::string_list_new() {
-                    |dynamic_storage|::StringListOutcome::Failed -> {
-                        |dynamic_storage|::string_list_release(move rels);
-                        alloc_fail("out of memory")
-                    },
-                    |dynamic_storage|::StringListOutcome::Ok { list as docs } -> blocks? read_doc_step(repo_root, abs_paths, 0, move rels, move docs)
-                }
-        };
-        outcome
-    }
+        mutable relative_paths: |text_list|::TextList = |text_list|::text_list_create();
+        mutable contents: |text_list|::TextList = |text_list|::text_list_create();
+        blocks? read_step(repository_root, abs_paths, 0u64, move relative_paths, move contents)
 
-    machine read_doc_step(
-        repo_root: @[u8],
-        abs_paths: @|dynamic_storage|::StringList,
-        entry_slot_index: u64,
-        rels: |dynamic_storage|::StringList,
-        docs: |dynamic_storage|::StringList
-    ) -> CitingDocsOutcome
-        blocks?
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    {
-        let outcome: CitingDocsOutcome = match entry_slot_index < abs_paths.count {
-            false -> CitingDocsOutcome::Ok { rel_paths: move rels, contents: move docs },
-            true -> {
-                let abs_path: @[u8] = |dynamic_storage|::string_list_item(abs_paths, entry_slot_index);
-                let rel_span: |byte_helpers|::ByteSpan = |dynamic_storage|::strip_repo_prefix_span(repo_root, abs_path);
-                let rel_path: @[u8] = @abs_path[rel_span.start..rel_span.end_offset];
-                match |byte_helpers|::buffer_allocate(4096) {
-                    |byte_helpers|::BufferCreateOutcome::Failed -> {
-                        |dynamic_storage|::string_list_release(move rels);
-                        |dynamic_storage|::string_list_release(move docs);
-                        alloc_fail("out of memory")
-                    },
-                    |byte_helpers|::BufferCreateOutcome::Ok { buffer as source_file_storage } ->
-                        match blocks? |dynamic_storage|::read_entire_file_exact(abs_path, move source_file_storage) {
-                            |dynamic_storage|::FileReadOutcome::Failed { buffer as failed_item } -> {
-                                |byte_helpers|::buffer_release(move failed_item);
-                                |dynamic_storage|::string_list_release(move rels);
-                                |dynamic_storage|::string_list_release(move docs);
-                                alloc_fail(abs_path)
-                            },
-                            |dynamic_storage|::FileReadOutcome::Ok { buffer as text_storage } -> {
-                                match |byte_observation|::valid_utf8(|dynamic_storage|::buffer_view(@text_storage)) {
-                                    false -> {
-                                        |byte_helpers|::buffer_release(move text_storage);
-                                        |dynamic_storage|::string_list_release(move rels);
-                                        |dynamic_storage|::string_list_release(move docs);
-                                        alloc_fail(abs_path)
-                                    },
-                                    true ->
-                                        match |dynamic_storage|::string_list_push(move rels, rel_path) {
-                                            |dynamic_storage|::StringListPushOutcome::Failed { list as failed_rels } -> {
-                                                |byte_helpers|::buffer_release(move text_storage);
-                                                |dynamic_storage|::string_list_release(move failed_rels);
-                                                |dynamic_storage|::string_list_release(move docs);
-                                                alloc_fail("out of memory")
-                                            },
-                                            |dynamic_storage|::StringListPushOutcome::Ok { list as next_rels } ->
-                                                match |dynamic_storage|::string_list_push_buffer(move docs, @text_storage) {
-                                                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_docs } -> {
-                                                        |byte_helpers|::buffer_release(move text_storage);
-                                                        |dynamic_storage|::string_list_release(move next_rels);
-                                                        |dynamic_storage|::string_list_release(move failed_docs);
-                                                        alloc_fail("out of memory")
-                                                    },
-                                                    |dynamic_storage|::StringListPushOutcome::Ok { list as next_docs } -> {
-                                                        |byte_helpers|::buffer_release(move text_storage);
-                                                        blocks? read_doc_step(repo_root, abs_paths, entry_slot_index + 1, move next_rels, move next_docs)
-                                                    }
-                                                }
-                                        }
-                                }
-                            }
+        machine read_step(
+            repository_root: @[u8],
+            abs_paths: @|text_list|::TextList,
+            index: u64,
+            rel_paths: |text_list|::TextList,
+            docs: |text_list|::TextList
+        ) -> CitingDocsOutcome
+            blocks?
+            crashes? Abort
+            terminates?
+            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        {
+            let total_paths: u64 = |text_list|::text_list_count(abs_paths);
+            let outcome: CitingDocsOutcome = match index >= total_paths {
+                true -> CitingDocsOutcome::Ok { rel_paths: move rel_paths, contents: move docs },
+                false -> {
+                    let abs_path: @[u8] = |text_list|::text_list_at(abs_paths, index);
+                    match blocks? |dynamic_storage|::read_utf8_file(abs_path) {
+                        |host_io|::FileReadOutcome::Missing -> {
+                            |text_list|::text_list_release(move rel_paths);
+                            |text_list|::text_list_release(move docs);
+                            CitingDocsOutcome::Failed { error_message: |byte_buffer|::buffer_from_bytes(abs_path) }
+                        },
+                        |host_io|::FileReadOutcome::Failed { kind as _ } -> {
+                            |text_list|::text_list_release(move rel_paths);
+                            |text_list|::text_list_release(move docs);
+                            CitingDocsOutcome::Failed { error_message: |byte_buffer|::buffer_from_bytes(abs_path) }
+                        },
+                        |host_io|::FileReadOutcome::Ok { contents as loaded } -> {
+                            let next_rels: |text_list|::TextList = |text_list|::text_list_push(
+                                move rel_paths,
+                                |dynamic_storage|::strip_repo_prefix(repository_root, abs_path)
+                            );
+                            let next_docs: |text_list|::TextList = |text_list|::text_list_push(move docs, |byte_buffer|::buffer_as_bytes(@loaded));
+                            |byte_buffer|::buffer_release(move loaded);
+                            blocks? read_step(repository_root, abs_paths, index + 1u64, move next_rels, move next_docs)
                         }
+                    }
                 }
-            }
-        };
-        outcome
+            };
+            move outcome
+        }
     }
 }
 
 public machine dangling_task_ids(
-    rel_paths: @|dynamic_storage|::StringList,
-    contents: @|dynamic_storage|::StringList,
-    known: @|dynamic_storage|::StringMap,
-    out_dangling: |dynamic_storage|::StringMap
-) -> |dynamic_storage|::StringMap
-    crashes? Trap
+    rel_paths: @|text_list|::TextList,
+    contents: @|text_list|::TextList,
+    known: @|text_list|::StringSet,
+    out_dangling: @mutable |dynamic_storage|::CountMap
+)
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    scan_docs(rel_paths, contents, 0, known, move out_dangling)
+    mutable unused_set: |text_list|::StringSet = |text_list|::string_set_create();
+    scan_docs(rel_paths, contents, 0u64, known, @mutable unused_set, out_dangling);
+    |text_list|::string_set_release(move unused_set);
 
     machine scan_docs(
-        rel_paths: @|dynamic_storage|::StringList,
-        contents: @|dynamic_storage|::StringList,
+        rel_paths: @|text_list|::TextList,
+        contents: @|text_list|::TextList,
         doc_index: u64,
-        known: @|dynamic_storage|::StringMap,
-        out_map: |dynamic_storage|::StringMap
-    ) -> |dynamic_storage|::StringMap
-        crashes? Trap
+        known: @|text_list|::StringSet,
+        unused_set: @mutable |text_list|::StringSet,
+        out_dangling: @mutable |dynamic_storage|::CountMap
+    )
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringMap = match doc_index < rel_paths.count && doc_index < contents.count {
-            false -> move out_map,
-            true -> {
-                let rel_text_view: @[u8] = |pages|::as_slice::<u8>(@rel_paths.text.run);
-                let con_text_view: @[u8] = |pages|::as_slice::<u8>(@contents.text.run);
-                let rel_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(rel_paths, doc_index, rel_text_view.length);
-                let rel: @[u8] = @rel_text_view[rel_span.start..rel_span.end_offset];
-                let text_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(contents, doc_index, con_text_view.length);
-                let text: @[u8] = @con_text_view[text_span.start..text_span.end_offset];
-                let next_map: |dynamic_storage|::StringMap = extract_task_ids_to_map(text, rel, true, known, true, move out_map);
-                scan_docs(rel_paths, contents, doc_index + 1, known, move next_map)
-            }
+        let total_docs: u64 = |byte_buffer|::min_u64(|text_list|::text_list_count(rel_paths), |text_list|::text_list_count(contents));
+        match doc_index >= total_docs {
+            true -> {},
+            false ->
+                extract_task_ids(
+                    |text_list|::text_list_at(contents, doc_index),
+                    |text_list|::text_list_at(rel_paths, doc_index),
+                    true,
+                    known,
+                    true,
+                    unused_set,
+                    out_dangling
+                )
         };
-        outcome
+        transition doc_index >= total_docs {
+            true -> {},
+            false -> scan_docs(rel_paths, contents, doc_index + 1u64, known, unused_set, out_dangling)
+        }
     }
 }
 
 public machine read_dangling_baseline(
     text: @[u8],
-    out_map: |dynamic_storage|::StringMap
-) -> |dynamic_storage|::StringMap
-    crashes? Trap
+    out_map: @mutable |dynamic_storage|::CountMap
+)
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    scan_lines(text, 0, move out_map)
+    scan_lines(text, 0u64, out_map);
+
+    machine find_whitespace(
+        source: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= source.length
+        ensures result >= offset && result <= source.length
+        terminates by source.length - offset
+        reaches none
+    {
+        let outcome: u64 = match offset < source.length && !|byte_buffer|::is_ascii_whitespace(source[offset]) {
+            true -> find_whitespace(source, offset + 1u64),
+            false -> offset
+        };
+        outcome
+    }
 
     machine scan_lines(
-        text: @[u8],
+        source: @[u8],
         offset: u64,
-        out_map: |dynamic_storage|::StringMap
-    ) -> |dynamic_storage|::StringMap
-        crashes? Trap
+        destination: @mutable |dynamic_storage|::CountMap
+    )
+        requires offset <= source.length
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringMap = match offset < text.length {
-            false -> move out_map,
+        let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(source, offset);
+        match split.has_line {
+            false -> {},
             true -> {
-                let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(text, offset);
-                match split.has_line {
-                    false -> move out_map,
-                    true -> {
-                        let trimmed: @[u8] = |byte_helpers|::trim_ascii_whitespace(@text[split.line_start..split.line_end]);
-                        let next_map: |dynamic_storage|::StringMap = match trimmed.length == 0 || trimmed[0] == 35 {
-                            true -> move out_map,
-                            false -> parse_baseline_pair(trimmed, move out_map)
+                let trimmed: @[u8] = |byte_buffer|::trim_ascii_bytes(@source[split.line_start..split.line_end]);
+                match trimmed.length == 0u64 || trimmed[0] == 35u8 {
+                    true -> {},
+                    false -> {
+                        let first_end: u64 = find_whitespace(trimmed, 0u64);
+                        let second_start: u64 = |byte_buffer|::skip_ascii_whitespace(trimmed, first_end);
+                        let second_end: u64 = find_whitespace(trimmed, second_start);
+                        let path_part: @[u8] = @trimmed[0..first_end];
+                        let task_part: @[u8] = @trimmed[second_start..second_end];
+                        match path_part.length > 0u64 && task_part.length > 0u64 {
+                            true -> insert_pair_key(destination, path_part, task_part),
+                            false -> {}
                         };
-                        scan_lines(text, split.next_offset, move next_map)
                     }
-                }
+                };
             }
         };
-        outcome
-    }
-
-    machine parse_baseline_pair(
-        trimmed: @[u8],
-        out_map: |dynamic_storage|::StringMap
-    ) -> |dynamic_storage|::StringMap
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-        terminates?
-    {
-        let p1_end: u64 = find_ws(trimmed, 0);
-        let path: @[u8] = @trimmed[0..p1_end];
-        let p2_start: u64 = skip_ws(trimmed, p1_end);
-        let p2_end: u64 = find_ws(trimmed, p2_start);
-        let task: @[u8] = @trimmed[p2_start..p2_end];
-        transition path.length > 0 && task.length > 0 {
-            false -> move out_map,
-            true -> insert_pair_key(move out_map, path, task)
+        transition !split.has_line || split.next_offset <= offset {
+            true -> {},
+            false -> scan_lines(source, split.next_offset, destination)
         }
-    }
-
-    machine find_ws(
-        text: @[u8],
-        scan_position: u64
-    ) -> u64
-        requires scan_position <= text.length
-        ensures result >= scan_position && result <= text.length
-        reaches none
-        terminates by text.length - scan_position
-    {
-        let outcome: u64 = match scan_position < text.length {
-            false -> scan_position,
-            true ->
-                match |byte_helpers|::is_ascii_whitespace(text[scan_position]) {
-                    true -> scan_position,
-                    false -> find_ws(text, scan_position + 1)
-                }
-        };
-        outcome
-    }
-
-    machine skip_ws(
-        text: @[u8],
-        scan_position: u64
-    ) -> u64
-        requires scan_position <= text.length
-        ensures result >= scan_position && result <= text.length
-        reaches none
-        terminates by text.length - scan_position
-    {
-        let outcome: u64 = match scan_position < text.length {
-            false -> scan_position,
-            true ->
-                match |byte_helpers|::is_ascii_whitespace(text[scan_position]) {
-                    true -> skip_ws(text, scan_position + 1),
-                    false -> scan_position
-                }
-        };
-        outcome
     }
 }
 
 public machine dangling_task_violations(
-    dangling: @|dynamic_storage|::StringMap,
-    baseline: @|dynamic_storage|::StringMap,
-    violations: |dynamic_storage|::StringList
-) -> |dynamic_storage|::StringList
-    crashes? Trap
+    dangling: @|dynamic_storage|::CountMap,
+    baseline: @|dynamic_storage|::CountMap,
+    violations: @mutable |text_list|::TextList
+)
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_map_sorted_indices(dangling) {
-        |dynamic_storage|::SortedIndicesOutcome::Failed { indices as d_dropped } -> {
-            |dynamic_storage|::u64_list_release(move d_dropped);
-            move violations
-        },
-        |dynamic_storage|::SortedIndicesOutcome::Ok { indices as d_sorted } -> {
-            let violations_step_one: |dynamic_storage|::StringList = check_dangling(dangling, baseline, @d_sorted, 0, move violations);
-            |dynamic_storage|::u64_list_release(move d_sorted);
-            match |dynamic_storage|::string_map_sorted_indices(baseline) {
-                |dynamic_storage|::SortedIndicesOutcome::Failed { indices as b_dropped } -> {
-                    |dynamic_storage|::u64_list_release(move b_dropped);
-                    move violations_step_one
-                },
-                |dynamic_storage|::SortedIndicesOutcome::Ok { indices as b_sorted } -> {
-                    let violations_step_two: |dynamic_storage|::StringList = check_resolved(dangling, baseline, @b_sorted, 0, 0, 0, move violations_step_one);
-                    |dynamic_storage|::u64_list_release(move b_sorted);
-                    move violations_step_two
-                }
-            }
+    let sorted_dangling: |text_list|::TextList = |dynamic_storage|::count_map_sorted_keys(dangling);
+    check_dangling(dangling, baseline, @sorted_dangling, 0u64, violations);
+    |text_list|::text_list_release(move sorted_dangling);
+
+    let sorted_baseline: |text_list|::TextList = |dynamic_storage|::count_map_sorted_keys(baseline);
+    check_resolved(dangling, baseline, @sorted_baseline, 0u64, 0u64, 0u64, violations);
+    |text_list|::text_list_release(move sorted_baseline);
+
+    machine pair_path<'view>(
+        pair_key: @'view [u8],
+        path_length: u64
+    ) -> @'view [u8]
+        reaches none
+    {
+        transition path_length <= pair_key.length {
+            true -> @pair_key[0..path_length],
+            false -> @pair_key[0..0]
         }
-    };
-    outcome
+    }
+
+    machine pair_task<'view>(
+        pair_key: @'view [u8],
+        path_length: u64
+    ) -> @'view [u8]
+        reaches none
+    {
+        let task_start: u64 = path_length +| 1u64;
+        transition path_length < pair_key.length && task_start <= pair_key.length {
+            true -> @pair_key[task_start..pair_key.length],
+            false -> @pair_key[0..0]
+        }
+    }
 
     machine check_dangling(
-        dangling: @|dynamic_storage|::StringMap,
-        baseline: @|dynamic_storage|::StringMap,
-        sorted: @|dynamic_storage|::U64List,
-        scan_position: u64,
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
+        dangling: @|dynamic_storage|::CountMap,
+        baseline: @|dynamic_storage|::CountMap,
+        sorted_keys: @|text_list|::TextList,
+        position: u64,
+        violations: @mutable |text_list|::TextList
+    )
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringList = match scan_position < sorted.count {
-            false -> move violations,
-            true -> {
-                let map_entry_index: u64 = |dynamic_storage|::u64_list_get(sorted, scan_position);
-                let pair_key: @[u8] = |dynamic_storage|::string_map_key(dangling, map_entry_index);
-                let path_length: u64 = |dynamic_storage|::string_map_value(dangling, map_entry_index);
-                let path: @[u8] = match path_length <= pair_key.length {
-                    true -> @pair_key[0..path_length],
-                    false -> @pair_key[0..0]
+        let total_keys: u64 = |text_list|::text_list_count(sorted_keys);
+        match position >= total_keys {
+            true -> {},
+            false -> {
+                let pair_key: @[u8] = |text_list|::text_list_at(sorted_keys, position);
+                let path_length: u64 = match |dynamic_storage|::count_map_lookup(dangling, pair_key) {
+                    |dynamic_storage|::CountLookup::Found { value } -> value,
+                    |dynamic_storage|::CountLookup::Missing -> 0u64
                 };
-                let task_start: u64 = path_length +| 1;
-                let task: @[u8] = match path_length < pair_key.length && task_start <= pair_key.length {
-                    true -> @pair_key[task_start..pair_key.length],
-                    false -> @pair_key[0..0]
+                let relative_path: @[u8] = pair_path(pair_key, path_length);
+                let task_id: @[u8] = pair_task(pair_key, path_length);
+                let in_baseline: bool8 = |dynamic_storage|::count_map_contains(baseline, pair_key);
+                match !in_baseline || !|byte_buffer|::bytes_starts_with(relative_path, facts_root()) {
+                    false -> {},
+                    true -> {
+                        let message: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join4(
+                            relative_path,
+                            ": cites ",
+                            task_id,
+                            ", which is on no board (TASKS.md, TASKS_OPTIMIZER.md, TASKS_BOOTSTRAP.md, OWNER_QUESTIONS.md). Repoint it to the item that owns the work now (git log -S finds where it went), or delete it when the work is done"
+                        );
+                        |text_list|::text_list_append(violations, |byte_buffer|::buffer_as_bytes(@message));
+                        |byte_buffer|::buffer_release(move message);
+                    }
                 };
-                let in_baseline: bool8 = match |dynamic_storage|::string_map_lookup(baseline, pair_key) {
-                    |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
-                    |dynamic_storage|::MapLookupOutcome::NotFound -> false
-                };
-                let next_v: |dynamic_storage|::StringList = match !in_baseline || !|byte_helpers|::starts_with(path, facts_root()) {
-                    false -> move violations,
-                    true -> emit_dangling_violation(path, task, move violations)
-                };
-                check_dangling(dangling, baseline, sorted, scan_position + 1, move next_v)
             }
         };
-        outcome
-    }
-
-    machine emit_dangling_violation(
-        path: @[u8],
-        task: @[u8],
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(path.length +| task.length +| 256) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move output_storage, path);
-                let message_step_one: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_zero, ": cites ");
-                let message_step_two: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_one, task);
-                let message_step_three: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(
-                    move message_step_two,
-                    ", which is on no board (TASKS.md, TASKS_OPTIMIZER.md, TASKS_BOOTSTRAP.md, OWNER_QUESTIONS.md). Repoint it to the item that owns the work now (git log -S finds where it went), or delete it when the work is done"
-                );
-                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_three) {
-                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
-                };
-                |byte_helpers|::buffer_release(move message_step_three);
-                move next_v
-            }
-        };
-        outcome
+        transition position >= total_keys {
+            true -> {},
+            false -> check_dangling(dangling, baseline, sorted_keys, position + 1u64, violations)
+        }
     }
 
     machine check_resolved(
-        dangling: @|dynamic_storage|::StringMap,
-        baseline: @|dynamic_storage|::StringMap,
-        sorted: @|dynamic_storage|::U64List,
-        scan_position: u64,
+        dangling: @|dynamic_storage|::CountMap,
+        baseline: @|dynamic_storage|::CountMap,
+        sorted_baseline: @|text_list|::TextList,
+        position: u64,
         resolved_count: u64,
-        first_entry_index: u64,
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
+        first_resolved_position: u64,
+        violations: @mutable |text_list|::TextList
+    )
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringList = match scan_position < sorted.count {
-            false ->
-                match resolved_count > 0 {
-                    false -> move violations,
-                    true -> emit_resolved_violation(baseline, resolved_count, first_entry_index, move violations)
-                },
+        let total_keys: u64 = |text_list|::text_list_count(sorted_baseline);
+        let finished: bool8 = position >= total_keys;
+        let next_resolved_count: u64 = match finished {
             true -> {
-                let map_entry_index: u64 = |dynamic_storage|::u64_list_get(sorted, scan_position);
-                let pair_key: @[u8] = |dynamic_storage|::string_map_key(baseline, map_entry_index);
-                let still_dangling: bool8 = match |dynamic_storage|::string_map_lookup(dangling, pair_key) {
-                    |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
-                    |dynamic_storage|::MapLookupOutcome::NotFound -> false
-                };
-                match still_dangling {
-                    true -> check_resolved(dangling, baseline, sorted, scan_position + 1, resolved_count, first_entry_index, move violations),
+                match resolved_count == 0u64 {
+                    true -> {},
                     false -> {
-                        let next_first_index: u64 = match resolved_count == 0 {
-                            true -> map_entry_index,
-                            false -> first_entry_index
+                        let first_key: @[u8] = |text_list|::text_list_at(sorted_baseline, first_resolved_position);
+                        let path_length: u64 = match |dynamic_storage|::count_map_lookup(baseline, first_key) {
+                            |dynamic_storage|::CountLookup::Found { value } -> value,
+                            |dynamic_storage|::CountLookup::Missing -> 0u64
                         };
-                        check_resolved(dangling, baseline, sorted, scan_position + 1, resolved_count +| 1, next_first_index, move violations)
+                        mutable message: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2(dangling_baseline(), ": ");
+                        |byte_buffer|::buffer_append_u64(@mutable message, resolved_count);
+                        |byte_buffer|::buffer_append_bytes(@mutable message, " entries no longer dangle (");
+                        |byte_buffer|::buffer_append_bytes(@mutable message, pair_path(first_key, path_length));
+                        |byte_buffer|::buffer_append_byte(@mutable message, 32u8);
+                        |byte_buffer|::buffer_append_bytes(@mutable message, pair_task(first_key, path_length));
+                        |byte_buffer|::buffer_append_bytes(
+                            @mutable message,
+                            " first). Lower the baseline: ./target/release/xtask check-rules --update-dangling-task-ids"
+                        );
+                        |text_list|::text_list_append(violations, |byte_buffer|::buffer_as_bytes(@message));
+                        |byte_buffer|::buffer_release(move message);
                     }
+                };
+                resolved_count
+            },
+            false -> {
+                let pair_key: @[u8] = |text_list|::text_list_at(sorted_baseline, position);
+                match |dynamic_storage|::count_map_contains(dangling, pair_key) {
+                    true -> resolved_count,
+                    false -> resolved_count +| 1u64
                 }
             }
         };
-        outcome
-    }
-
-    machine emit_resolved_violation(
-        baseline: @|dynamic_storage|::StringMap,
-        resolved_count: u64,
-        first_entry_index: u64,
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let pair_key: @[u8] = |dynamic_storage|::string_map_key(baseline, first_entry_index);
-        let path_length: u64 = |dynamic_storage|::string_map_value(baseline, first_entry_index);
-        let first_path: @[u8] = match path_length <= pair_key.length {
-            true -> @pair_key[0..path_length],
-            false -> @pair_key[0..0]
+        let next_first: u64 = match !finished && next_resolved_count > resolved_count && resolved_count == 0u64 {
+            true -> position,
+            false -> first_resolved_position
         };
-        let task_start: u64 = path_length +| 1;
-        let first_task: @[u8] = match path_length < pair_key.length && task_start <= pair_key.length {
-            true -> @pair_key[task_start..pair_key.length],
-            false -> @pair_key[0..0]
-        };
-        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(first_path.length +| first_task.length +| 160) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move output_storage, dangling_baseline());
-                let message_step_one: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_zero, ": ");
-                let message_step_two: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_u64_keep(move message_step_one, resolved_count);
-                let message_step_three: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(
-                    move message_step_two,
-                    " entries no longer dangle ("
-                );
-                let message_step_four: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_three, first_path);
-                let message_step_five: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_four, " ");
-                let message_step_six: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_five, first_task);
-                let message_step_seven: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(
-                    move message_step_six,
-                    " first). Lower the baseline: ./target/release/xtask check-rules --update-dangling-task-ids"
-                );
-                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_seven) {
-                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
-                };
-                |byte_helpers|::buffer_release(move message_step_seven);
-                move next_v
-            }
-        };
-        outcome
+        transition finished {
+            true -> {},
+            false -> check_resolved(dangling, baseline, sorted_baseline, position + 1u64, next_resolved_count, next_first, violations)
+        }
     }
 }
 
@@ -1254,61 +894,45 @@ machine is_tasks_item_line(
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match |byte_helpers|::starts_with(line, "## ") {
-        true -> line.length > 3 && !|byte_helpers|::is_ascii_whitespace(line[3]),
-        false ->
-            match |byte_helpers|::starts_with(line, "<a id=\"") && |byte_helpers|::ends_with(line, "\"></a>") && line.length >= 14 {
-                true -> {
-                    let id: @[u8] = @line[7..(line.length - 6)];
-                    id.length > 0 && all_lower_digit_dash(id, 0, id.length)
-                },
-                false ->
-                    match |byte_helpers|::starts_with(line, "  - ") {
-                        true -> line.length > 4 && !|byte_helpers|::is_ascii_whitespace(line[4]),
-                        false ->
-                            match |byte_helpers|::starts_with(line, "  Acceptance: ") {
-                                true -> line.length > 14 && !|byte_helpers|::is_ascii_whitespace(line[14]),
-                                false ->
-                                    match |byte_helpers|::starts_with(line, "- **") {
-                                        false -> false,
-                                        true -> {
-                                            let rest: @[u8] = @line[4..line.length];
-                                            match |byte_helpers|::find_subslice_from(rest, ".** ", 0) {
-                                                |byte_helpers|::FindOutcome::NotFound -> false,
-                                                |byte_helpers|::FindOutcome::Found { index as sep } -> {
-                                                    let id: @[u8] = @rest[0..sep];
-                                                    let after: @[u8] = @rest[(sep + 4)..rest.length];
-                                                    let has_dash: bool8 = match |byte_helpers|::find_byte_from(id, 45, 0) {
-                                                        |byte_helpers|::FindOutcome::Found { index as _ } -> true,
-                                                        |byte_helpers|::FindOutcome::NotFound -> false
-                                                    };
-                                                    id.length > 0 && (id[0] >= 65 && id[0] <= 90) && has_dash && all_upper_digit_dash(id, 0, id.length)
-                                                        && after.length > 0 && !|byte_helpers|::is_ascii_whitespace(after[0])
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
-                    }
+    let outcome: bool8 = match {
+        |byte_buffer|::bytes_starts_with(line, "## ") -> line.length > 3u64 && !|byte_buffer|::is_ascii_whitespace(line[3]),
+        |byte_buffer|::bytes_starts_with(line, "<a id=\"") && |byte_buffer|::bytes_ends_with(line, "\"></a>") && line.length >= 14u64 -> {
+            let anchor_id: @[u8] = @line[7..(line.length - 6u64)];
+            anchor_id.length > 0u64 && all_lower_digit_dash(anchor_id, 0u64)
+        },
+        |byte_buffer|::bytes_starts_with(line, "  - ") -> line.length > 4u64 && !|byte_buffer|::is_ascii_whitespace(line[4]),
+        |byte_buffer|::bytes_starts_with(line, "  Acceptance: ") -> line.length > 14u64 && !|byte_buffer|::is_ascii_whitespace(line[14]),
+        line.length >= 4u64 && |byte_buffer|::bytes_starts_with(line, "- **") -> {
+            let rest: @[u8] = @line[4..line.length];
+            let sep_at: u64 = |byte_buffer|::find_bytes(rest, ".** ");
+            match sep_at >= rest.length || rest.length < 4u64 || sep_at > rest.length - 4u64 {
+                true -> false,
+                false -> {
+                    let task_id: @[u8] = @rest[0..sep_at];
+                    let after: @[u8] = @rest[(sep_at + 4u64)..rest.length];
+                    task_id.length > 0u64 && task_id[0] >= 65u8 && task_id[0] <= 90u8 && |byte_buffer|::find_byte(task_id, 45u8) < task_id.length
+                        && all_upper_digit_dash(task_id, 0u64) && after.length > 0u64 && !|byte_buffer|::is_ascii_whitespace(after[0])
+                }
             }
+        },
+        _ -> false
     };
     outcome
 
     machine all_lower_digit_dash(
-        slice: @[u8],
-        index: u64,
-        remaining: u64
+        source: @[u8],
+        offset: u64
     ) -> bool8
-        requires remaining <= slice.length && index == slice.length - remaining
+        requires offset <= source.length
+        terminates by source.length - offset
         reaches none
-        terminates by remaining
     {
-        let outcome: bool8 = match remaining > 0 {
-            false -> true,
-            true -> {
-                let current_byte: u8 = slice[index];
-                match (current_byte >= 97 && current_byte <= 122) || (current_byte >= 48 && current_byte <= 57) || current_byte == 45 {
-                    true -> all_lower_digit_dash(slice, index + 1, remaining - 1),
+        let outcome: bool8 = match offset >= source.length {
+            true -> true,
+            false -> {
+                let byte_value: u8 = source[offset];
+                match (byte_value >= 97u8 && byte_value <= 122u8) || |byte_buffer|::is_ascii_digit(byte_value) || byte_value == 45u8 {
+                    true -> all_lower_digit_dash(source, offset + 1u64),
                     false -> false
                 }
             }
@@ -1317,19 +941,18 @@ machine is_tasks_item_line(
     }
 
     machine all_upper_digit_dash(
-        slice: @[u8],
-        index: u64,
-        remaining: u64
+        source: @[u8],
+        offset: u64
     ) -> bool8
-        requires remaining <= slice.length && index == slice.length - remaining
+        requires offset <= source.length
+        terminates by source.length - offset
         reaches none
-        terminates by remaining
     {
-        let outcome: bool8 = match remaining > 0 {
-            false -> true,
-            true ->
-                match is_upper_or_digit(slice[index]) || slice[index] == 45 {
-                    true -> all_upper_digit_dash(slice, index + 1, remaining - 1),
+        let outcome: bool8 = match offset >= source.length {
+            true -> true,
+            false ->
+                match is_upper_or_digit(source[offset]) || source[offset] == 45u8 {
+                    true -> all_upper_digit_dash(source, offset + 1u64),
                     false -> false
                 }
         };
@@ -1339,16 +962,24 @@ machine is_tasks_item_line(
 
 public machine tasks_board_violations(
     head_text: @[u8],
-    violations: |dynamic_storage|::StringList
-) -> |dynamic_storage|::StringList
-    crashes? Trap
+    violations: @mutable |text_list|::TextList
+)
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    transition head_text.length == 0 {
-        true -> move violations,
-        false -> scan_lines(head_text, 0, 1, false, move violations)
+    match head_text.length == 0u64 {
+        true -> {},
+        false -> scan_lines(head_text, 0u64, 1u64, false, violations)
+    };
+
+    machine starts_with_landed_ci(
+        line: @[u8]
+    ) -> bool8
+        reaches none
+    {
+        line.length >= 7u64 && (line[0] == 108u8 || line[0] == 76u8) && (line[1] == 97u8 || line[1] == 65u8) && (line[2] == 110u8 || line[2] == 78u8)
+            && (line[3] == 100u8 || line[3] == 68u8) && (line[4] == 101u8 || line[4] == 69u8) && (line[5] == 100u8 || line[5] == 68u8) && line[6] == 58u8
     }
 
     machine scan_lines(
@@ -1356,138 +987,63 @@ public machine tasks_board_violations(
         offset: u64,
         line_number: u64,
         in_items: bool8,
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
+        violations: @mutable |text_list|::TextList
+    )
+        requires offset <= text.length
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringList = match offset < text.length {
-            false -> move violations,
+        let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(text, offset);
+        let next_in_items: bool8 = match split.has_line {
+            false -> in_items,
             true -> {
-                let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(text, offset);
-                match split.has_line {
-                    false -> move violations,
-                    true -> {
-                        let line: @[u8] = @text[split.line_start..split.line_end];
-                        let next_in_items: bool8 = in_items || |byte_helpers|::slice_equal(line, "## Priority (human-set only)");
-                        let trimmed_span: |byte_helpers|::ByteSpan = |byte_helpers|::trim_ascii_span(line);
-                        let trimmed: @[u8] = @line[trimmed_span.start..trimmed_span.end_offset];
-                        match trimmed.length == 0 {
-                            true -> scan_lines(text, split.next_offset, line_number +| 1, next_in_items, move violations),
-                            false -> {
-                                let starts_ws: bool8 = line.length > 0 && (line[0] == 32 || line[0] == 9);
-                                let violations_step_one: |dynamic_storage|::StringList = match starts_ws && !|byte_helpers|::starts_with(line, "  - ")
-                                        && !|byte_helpers|::starts_with(line, "  Acceptance: ") {
+                let line: @[u8] = @text[split.line_start..split.line_end];
+                let updated_in_items: bool8 = in_items || |byte_buffer|::bytes_equal(line, "## Priority (human-set only)");
+                let trimmed: @[u8] = |byte_buffer|::trim_ascii_bytes(line);
+                match trimmed.length == 0u64 {
+                    true -> {},
+                    false -> {
+                        let starts_ws: bool8 = line.length > 0u64 && (line[0] == 32u8 || line[0] == 9u8);
+                        match starts_ws && !|byte_buffer|::bytes_starts_with(line, "  - ") && !|byte_buffer|::bytes_starts_with(line, "  Acceptance: ") {
+                            true ->
+                                |dynamic_storage|::append_path_line_violation(
+                                    violations,
+                                    tasks_board(),
+                                    line_number,
+                                    "wrapped continuation or over-indented line; write each bullet and Acceptance gate on a single discrete line"
+                                ),
+                            false ->
+                                match updated_in_items && !is_tasks_item_line(line) {
                                     true ->
-                                        emit_line_violation(
+                                        |dynamic_storage|::append_path_line_violation(
+                                            violations,
+                                            tasks_board(),
                                             line_number,
-                                            "wrapped continuation or over-indented line; write each bullet and Acceptance gate on a single discrete line",
-                                            move violations
+                                            "unexpected line in item section; use only `## Section`, `- **ITEM.** ...`, `  - ...`, or `  Acceptance: ...`"
                                         ),
-                                    false ->
-                                        match next_in_items && !is_tasks_item_line(line) {
-                                            true ->
-                                                emit_line_violation(
-                                                    line_number,
-                                                    "unexpected line in item section; use only `## Section`, `- **ITEM.** ...`, `  - ...`, or `  Acceptance: ...`",
-                                                    move violations
-                                                ),
-                                            false -> move violations
-                                        }
-                                };
-                                let lead_span: |byte_helpers|::ByteSpan = trim_leading_ws_span(line);
-                                let violations_step_two: |dynamic_storage|::StringList = match starts_with_landed_ci(@line[lead_span.start..lead_span.end_offset]) {
-                                    true ->
-                                        emit_line_violation(
-                                            line_number,
-                                            "status-history phrase 'Landed:'; delete completed clauses outright instead of recording status prose",
-                                            move violations_step_one
-                                        ),
-                                    false -> move violations_step_one
-                                };
-                                scan_lines(text, split.next_offset, line_number +| 1, next_in_items, move violations_step_two)
-                            }
-                        }
+                                    false -> {}
+                                }
+                        };
+                        let leading_end: u64 = |byte_buffer|::skip_ascii_whitespace(line, 0u64);
+                        match starts_with_landed_ci(@line[leading_end..line.length]) {
+                            true ->
+                                |dynamic_storage|::append_path_line_violation(
+                                    violations,
+                                    tasks_board(),
+                                    line_number,
+                                    "status-history phrase 'Landed:'; delete completed clauses outright instead of recording status prose"
+                                ),
+                            false -> {}
+                        };
                     }
-                }
+                };
+                updated_in_items
             }
         };
-        outcome
-    }
-
-    machine trim_leading_ws_span(
-        line: @[u8]
-    ) -> |byte_helpers|::ByteSpan
-        reaches none
-        ensures result.start <= result.end_offset && result.end_offset <= line.length
-    {
-        let start: u64 = skip(line, 0);
-        |byte_helpers|::ByteSpan { start: start, end_offset: line.length }
-
-        machine skip(
-            line: @[u8],
-            scan_position: u64
-        ) -> u64
-            requires scan_position <= line.length
-            ensures result >= scan_position && result <= line.length
-            reaches none
-            terminates by line.length - scan_position
-        {
-            let outcome: u64 = match scan_position < line.length {
-                false -> scan_position,
-                true ->
-                    match |byte_helpers|::is_ascii_whitespace(line[scan_position]) {
-                        true -> skip(line, scan_position + 1),
-                        false -> scan_position
-                    }
-            };
-            outcome
+        transition !split.has_line || split.next_offset <= offset {
+            true -> {},
+            false -> scan_lines(text, split.next_offset, line_number +| 1u64, next_in_items, violations)
         }
-    }
-
-    machine starts_with_landed_ci(
-        line: @[u8]
-    ) -> bool8
-        reaches none
-    {
-        transition line.length < 7 {
-            true -> false,
-            false ->
-                (line[0] == 108 || line[0] == 76) && (line[1] == 97 || line[1] == 65) && (line[2] == 110 || line[2] == 78) && (line[3] == 100 || line[3] == 68)
-                    && (line[4] == 101 || line[4] == 69) && (line[5] == 100 || line[5] == 68) && line[6] == 58
-        }
-    }
-
-    machine emit_line_violation(
-        line_number: u64,
-        detail: @[u8],
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(tasks_board().length +| detail.length +| 32) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move output_storage, tasks_board()) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
-                let message_step_one: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_byte_keep(move message_step_zero, 58);
-                let message_step_two: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_u64_keep(move message_step_one, line_number);
-                let message_step_three: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_two, ": ");
-                let message_step_four: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_three, detail);
-                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_four) {
-                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
-                };
-                |byte_helpers|::buffer_release(move message_step_four);
-                move next_v
-            }
-        };
-        outcome
     }
 }

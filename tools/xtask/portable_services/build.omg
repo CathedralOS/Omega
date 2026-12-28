@@ -25,8 +25,19 @@ machine build(
         Build::service::<|filesystem_authority|::FilesystemNamespaceMutation>(builder),
         Build::service::<|filesystem_authority|::DirectoryEnumeration>(builder)
     ];
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    _ = |dependency|::add(builder, system, @allowed[..]);
+    let system_dependency: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dependency, @allowed[..]);
+
+    let shared_allowed: [BoundaryServiceReference; 6] = [
+        Build::service::<|virtual_memory|::OsPageMemory>(builder),
+        Build::service::<|filesystem_authority|::FilesystemContentRead>(builder),
+        Build::service::<|filesystem_authority|::FilesystemContentWrite>(builder),
+        Build::service::<|filesystem_authority|::FilesystemMetadataQuery>(builder),
+        Build::service::<|filesystem_authority|::FilesystemMetadataMutation>(builder),
+        Build::service::<|filesystem_authority|::FilesystemNamespaceMutation>(builder)
+    ];
+    let shared_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../shared" });
+    _ = |dependency|::add(builder, shared_dependency, @shared_allowed[..]);
 
     let rules_allowed: [BoundaryServiceReference; 8] = [
         Build::service::<|process_authority|::ProcessArguments>(builder),
@@ -38,8 +49,8 @@ machine build(
         Build::service::<|filesystem_authority|::FilesystemNamespaceMutation>(builder),
         Build::service::<|filesystem_authority|::DirectoryEnumeration>(builder)
     ];
-    let rules_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../rules" });
-    _ = |dependency|::add(builder, rules_dep, @rules_allowed[..]);
+    let rules_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../rules" });
+    _ = |dependency|::add(builder, rules_dependency, @rules_allowed[..]);
 
     _ = builder.tests.group::<|suite|::MemorySuite::run>();
     let host_group: TestGroup = builder.tests.group::<|suite|::HostSuite::run>();

@@ -1,181 +1,120 @@
 // Repository admission rules (`xtask check-rules`).
 // Mirrors `tools/xtask/src/rules/mod.rs`.
 
-use bytes_core.omg as byte_helpers;
+use alpha_application.omg;
 use board_and_tasks.omg as board;
 use bootstrap_subset.omg as subset;
 use cli_flags.omg;
-use alpha_application.omg;
 use commit_metadata.omg;
 use diff_hygiene.omg as hygiene;
 use dynamic_storage.omg;
 use ratchets.omg as ratchet;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/collections/byte_observation.omg;
-use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
-use {system}/console/console.omg as stdout_api;
-use {system}/console/stderr.omg as stderr_api;
-use {system}/time/time_host.omg as clock_api;
+use {system}/console/console.omg as stdout_console;
+use {system}/console/stderr.omg as stderr_console;
+use {system}/time/time_host.omg as clock_host;
 use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
+use {xtask_shared}/process.omg;
+use {xtask_shared}/text_list.omg;
 
 public data GitTextOutcome {
-    case Ok(buffer: |byte_helpers|::DynamicBytes);
-    case Failed(error_message: |byte_helpers|::DynamicBytes);
+    case Ok(buffer: |byte_buffer|::ByteBuffer);
+    case Failed(error_message: |byte_buffer|::ByteBuffer);
 }
 
 public data ChangedPathsOutcome {
-    case Ok(statuses: |byte_helpers|::DynamicBytes, paths: |dynamic_storage|::StringList);
-    case Failed(error_message: |byte_helpers|::DynamicBytes);
+    case Ok(statuses: |byte_buffer|::ByteBuffer, paths: |text_list|::TextList);
+    case Failed(error_message: |byte_buffer|::ByteBuffer);
 }
 
 public data RenamedPathsOutcome {
-    case Ok(new_keys: |dynamic_storage|::StringMap, old_list: |dynamic_storage|::StringList);
-    case Failed(error_message: |byte_helpers|::DynamicBytes);
+    case Ok(renames: |text_list|::StringMap);
+    case Failed(error_message: |byte_buffer|::ByteBuffer);
 }
 
 public data AnticheatOutcome {
-    case Ok(violations: |dynamic_storage|::StringList);
-    case Failed(violations: |dynamic_storage|::StringList, error_message: |byte_helpers|::DynamicBytes);
+    case Ok;
+    case Failed(error_message: |byte_buffer|::ByteBuffer);
 }
 
-data LoadBoardsOutcome {
-    case Ok(list: |dynamic_storage|::StringList);
-    case Failed(list: |dynamic_storage|::StringList, error_message: |byte_helpers|::DynamicBytes);
-}
-
-data DanglingRowsResult [linear] {
-    text: |byte_helpers|::DynamicBytes;
-    written_count: u64;
-}
-
-data DanglingCheckOutcome {
-    case Ok(violations: |dynamic_storage|::StringList, baseline_text: |byte_helpers|::DynamicBytes);
-    case Failed(violations: |dynamic_storage|::StringList, error_message: |byte_helpers|::DynamicBytes);
-}
-
-data FinalCheckOutcome {
-    case Ok(violations: |dynamic_storage|::StringList);
-    case Failed(violations: |dynamic_storage|::StringList, error_message: |byte_helpers|::DynamicBytes);
-}
-
-machine make_error_bytes(
-    part1: @[u8],
-    part2: @[u8],
-    part3: @[u8]
-) -> |byte_helpers|::DynamicBytes
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_allocate(part1.length +| part2.length +| part3.length +| 32) {
-        |byte_helpers|::BufferCreateOutcome::Failed -> crash_alloc(),
-        |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
-            let message_step_zero: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move buffer_step_zero, part1);
-            let message_step_one: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_zero, part2);
-            |dynamic_storage|::append_bytes_keep(move message_step_one, part3)
-        }
-    };
-    outcome
-
-    machine crash_alloc(
-    ) -> |byte_helpers|::DynamicBytes
-        crashes? Trap
-        reaches none
-    {
-        crash Trap;
-    }
+data CheckRulesOptions [copy] {
+    has_base: bool8;
+    base_index: u64;
+    has_title: bool8;
+    title_index: u64;
+    has_body_file: bool8;
+    body_file_index: u64;
+    update_flags_mask: u64;
+    update_dangling: bool8;
 }
 
 machine run_git_checked(
-    repo_root: @[u8],
-    git_args: @[@[u8]]
+    repository_root: @[u8],
+    git_arguments: @[@[u8]]
 ) -> GitTextOutcome
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: GitTextOutcome = match |byte_helpers|::buffer_allocate(4096) {
-        |byte_helpers|::BufferCreateOutcome::Failed -> GitTextOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") },
-        |byte_helpers|::BufferCreateOutcome::Ok { buffer as out_b } ->
-            match |byte_helpers|::buffer_allocate(4096) {
-                |byte_helpers|::BufferCreateOutcome::Failed -> {
-                    |byte_helpers|::buffer_release(move out_b);
-                    GitTextOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") }
-                },
-                |byte_helpers|::BufferCreateOutcome::Ok { buffer as error_buffer } -> {
-                    let call_outcome: |dynamic_storage|::UnlimitedCommandResult = blocks? |dynamic_storage|::run_git_unlimited(
-                        repo_root,
-                        git_args,
-                        move out_b,
-                        move error_buffer
-                    );
-                    let succeeded: bool8 = call_outcome.succeeded;
-                    let |dynamic_storage|::UnlimitedCommandResult {
-                        succeeded as _,
-                        spawn_failed as _,
-                        exit_code as _,
-                        stdout,
-                        stderr
-                    } = move call_outcome;
-                    match succeeded {
-                        true -> {
-                            |byte_helpers|::buffer_release(move stderr);
-                            GitTextOutcome::Ok { buffer: move stdout }
-                        },
-                        false -> {
-                            |byte_helpers|::buffer_release(move stdout);
-                            let stderr_slice: @[u8] = |dynamic_storage|::buffer_view(@stderr);
-                            let failure_span: |byte_helpers|::ByteSpan = |byte_helpers|::trim_ascii_span(stderr_slice);
-                            let error_trimmed: @[u8] = @stderr_slice[failure_span.start..failure_span.end_offset];
-                            match error_trimmed.length > 0 {
-                                true -> GitTextOutcome::Failed { error_message: move stderr },
-                                false -> {
-                                    |byte_helpers|::buffer_release(move stderr);
-                                    GitTextOutcome::Failed {
-                                        error_message: make_error_bytes("git command failed", "", "")
-                                    }
-                                }
-                            }
-                        }
+    let captured: |process|::CommandResult = blocks? |dynamic_storage|::run_git_captured(repository_root, git_arguments);
+    let succeeded: bool8 = |process|::command_result_succeeded(@captured);
+    let |process|::CommandResult {
+        spawned as _,
+        timed_out as _,
+        exited as _,
+        signaled as _,
+        exit_code as _,
+        stdout_bytes,
+        stderr_bytes
+    } = move captured;
+    let outcome: GitTextOutcome = match succeeded {
+        true -> {
+            |byte_buffer|::buffer_release(move stderr_bytes);
+            GitTextOutcome::Ok { buffer: move stdout_bytes }
+        },
+        false -> {
+            |byte_buffer|::buffer_release(move stdout_bytes);
+            let trimmed_error: @[u8] = |byte_buffer|::trim_ascii_bytes(|byte_buffer|::buffer_as_bytes(@stderr_bytes));
+            match trimmed_error.length > 0u64 {
+                true -> GitTextOutcome::Failed { error_message: move stderr_bytes },
+                false -> {
+                    |byte_buffer|::buffer_release(move stderr_bytes);
+                    GitTextOutcome::Failed {
+                        error_message: |byte_buffer|::buffer_from_bytes("git command failed")
                     }
                 }
             }
+        }
     };
-    outcome
+    move outcome
 }
 
 public machine show_git_file(
-    repo_root: @[u8],
-    rev: @[u8],
-    path: @[u8]
+    repository_root: @[u8],
+    revision: @[u8],
+    relative_path: @[u8]
 ) -> GitTextOutcome
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: GitTextOutcome = match |byte_helpers|::buffer_allocate(rev.length +| path.length +| 4) {
-        |byte_helpers|::BufferCreateOutcome::Failed -> GitTextOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") },
-        |byte_helpers|::BufferCreateOutcome::Ok { buffer as spec_b } -> {
-            let spec0: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move spec_b, rev);
-            let spec1: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_byte_keep(move spec0, 58);
-            let spec: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move spec1, path);
-            let args: [@[u8]; 2] = ["show", |dynamic_storage|::buffer_view(@spec)];
-            let call_outcome: GitTextOutcome = blocks? run_git_checked(repo_root, @args[..]);
-            |byte_helpers|::buffer_release(move spec);
-            move call_outcome
-        }
-    };
-    outcome
+    let revision_spec: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(revision, ":", relative_path);
+    let git_arguments: [@[u8]; 2] = ["show", |byte_buffer|::buffer_as_bytes(@revision_spec)];
+    let outcome: GitTextOutcome = blocks? run_git_checked(repository_root, @git_arguments[..]);
+    |byte_buffer|::buffer_release(move revision_spec);
+    move outcome
 }
 
 public machine pr_diff_base(
-    repo_root: @[u8],
+    repository_root: @[u8],
     has_requested: bool8,
     requested: @[u8]
 ) -> GitTextOutcome
@@ -183,472 +122,329 @@ public machine pr_diff_base(
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let target_ref: @[u8] = match has_requested {
         true -> requested,
         false -> "origin/main"
     };
-    let args: [@[u8]; 4] = ["merge-base", "--all", target_ref, "HEAD"];
-    let outcome: GitTextOutcome = match blocks? run_git_checked(repo_root, @args[..]) {
+    let git_arguments: [@[u8]; 4] = ["merge-base", "--all", target_ref, "HEAD"];
+    let outcome: GitTextOutcome = match blocks? run_git_checked(repository_root, @git_arguments[..]) {
         GitTextOutcome::Failed { error_message } -> GitTextOutcome::Failed { error_message: move error_message },
-        GitTextOutcome::Ok { buffer as bases_view } -> {
-            let text: @[u8] = |dynamic_storage|::buffer_view(@bases_view);
-            let call_outcome: GitTextOutcome = extract_single_base(text, target_ref);
-            |byte_helpers|::buffer_release(move bases_view);
-            move call_outcome
-        }
-    };
-    outcome
-
-    machine extract_single_base(
-        text: @[u8],
-        target_ref: @[u8]
-    ) -> GitTextOutcome
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: GitTextOutcome = match |dynamic_storage|::string_list_new() {
-            |dynamic_storage|::StringListOutcome::Failed -> GitTextOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") },
-            |dynamic_storage|::StringListOutcome::Ok { list as bases } -> {
-                let filled: |dynamic_storage|::StringList = collect_nonempty_lines(text, 0, move bases);
-                match filled.count == 1 {
-                    true -> {
-                        let call_outcome: GitTextOutcome = build_ok_from_first(@filled);
-                        |dynamic_storage|::string_list_release(move filled);
-                        move call_outcome
-                    },
-                    false -> {
-                        let bad_count: u64 = filled.count;
-                        |dynamic_storage|::string_list_release(move filled);
-                        build_ambiguous_base_error(target_ref, bad_count)
-                    }
+        GitTextOutcome::Ok { buffer as merge_bases_output } -> {
+            mutable bases: |text_list|::TextList = |text_list|::text_list_create();
+            collect_nonempty_lines(|byte_buffer|::buffer_as_bytes(@merge_bases_output), 0u64, @mutable bases);
+            |byte_buffer|::buffer_release(move merge_bases_output);
+            let base_count: u64 = |text_list|::text_list_count(@bases);
+            match base_count == 1u64 {
+                true -> {
+                    let chosen: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(@bases, 0u64));
+                    |text_list|::text_list_release(move bases);
+                    GitTextOutcome::Ok { buffer: move chosen }
+                },
+                false -> {
+                    |text_list|::text_list_release(move bases);
+                    mutable message: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3("expected one PR merge base for ", target_ref, " and HEAD, found ");
+                    |byte_buffer|::buffer_append_u64(@mutable message, base_count);
+                    |byte_buffer|::buffer_append_bytes(@mutable message, "; fetch the needed history or name an ancestor commit with --base");
+                    GitTextOutcome::Failed { error_message: move message }
                 }
             }
-        };
-        outcome
-    }
-
-    machine build_ok_from_first(
-        filled: @|dynamic_storage|::StringList
-    ) -> GitTextOutcome
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let base_line: @[u8] = |dynamic_storage|::string_list_item(filled, 0);
-        let outcome: GitTextOutcome = match |byte_helpers|::buffer_allocate(base_line.length +| 1) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> GitTextOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") },
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as out_b } ->
-                match |byte_helpers|::buffer_append_bytes(move out_b, base_line) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> GitTextOutcome::Ok { buffer: move ok },
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> {
-                        |byte_helpers|::buffer_release(move failed_item);
-                        GitTextOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") }
-                    }
-                }
-        };
-        outcome
-    }
+        }
+    };
+    move outcome
 
     machine collect_nonempty_lines(
         text: @[u8],
         offset: u64,
-        list: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
+        destination: @mutable |text_list|::TextList
+    )
+        requires offset <= text.length
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringList = match offset < text.length {
-            false -> move list,
+        let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(text, offset);
+        match split.has_line {
+            false -> {},
             true -> {
-                let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(text, offset);
-                match split.has_line {
-                    false -> move list,
-                    true -> {
-                        let line: @[u8] = |byte_helpers|::trim_ascii_whitespace(@text[split.line_start..split.line_end]);
-                        let next_list: |dynamic_storage|::StringList = match line.length > 0 {
-                            false -> move list,
-                            true -> |dynamic_storage|::string_list_push_keep(move list, line)
-                        };
-                        collect_nonempty_lines(text, split.next_offset, move next_list)
-                    }
-                }
+                let trimmed: @[u8] = |byte_buffer|::trim_ascii_bytes(@text[split.line_start..split.line_end]);
+                match trimmed.length > 0u64 {
+                    true -> |text_list|::text_list_append(destination, trimmed),
+                    false -> {}
+                };
             }
         };
-        outcome
-    }
-
-    machine build_ambiguous_base_error(
-        target_ref: @[u8],
-        count: u64
-    ) -> GitTextOutcome
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: GitTextOutcome = match |byte_helpers|::buffer_allocate(target_ref.length +| 160) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> GitTextOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") },
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(
-                    move buffer_step_zero,
-                    "expected one PR merge base for "
-                );
-                let message_step_one: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_zero, target_ref);
-                let message_step_two: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_one, " and HEAD, found ");
-                let message_step_three: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_u64_keep(move message_step_two, count);
-                let message_step_four: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(
-                    move message_step_three,
-                    "; fetch the needed history or name an ancestor commit with --base"
-                );
-                GitTextOutcome::Failed { error_message: move message_step_four }
-            }
-        };
-        outcome
+        transition !split.has_line {
+            true -> {},
+            false -> collect_nonempty_lines(text, split.next_offset, destination)
+        }
     }
 }
 
 public machine changed_paths(
-    repo_root: @[u8],
-    base: @[u8]
+    repository_root: @[u8],
+    base_revision: @[u8]
 ) -> ChangedPathsOutcome
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let args: [@[u8]; 5] = ["diff", "--name-status", "--no-renames", base, "HEAD"];
-    let outcome: ChangedPathsOutcome = match blocks? run_git_checked(repo_root, @args[..]) {
+    let git_arguments: [@[u8]; 5] = ["diff", "--name-status", "--no-renames", base_revision, "HEAD"];
+    let outcome: ChangedPathsOutcome = match blocks? run_git_checked(repository_root, @git_arguments[..]) {
         GitTextOutcome::Failed { error_message } -> ChangedPathsOutcome::Failed { error_message: move error_message },
-        GitTextOutcome::Ok { buffer as diff_view } -> {
-            let call_outcome: ChangedPathsOutcome = parse_name_status(|dynamic_storage|::buffer_view(@diff_view));
-            |byte_helpers|::buffer_release(move diff_view);
-            move call_outcome
+        GitTextOutcome::Ok { buffer as diff_output } -> {
+            mutable statuses: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(256u64);
+            mutable paths: |text_list|::TextList = |text_list|::text_list_create();
+            let parse_error: |byte_buffer|::ByteBuffer = parse_lines(|byte_buffer|::buffer_as_bytes(@diff_output), 0u64, @mutable statuses, @mutable paths);
+            |byte_buffer|::buffer_release(move diff_output);
+            match |byte_buffer|::buffer_is_empty(@parse_error) {
+                true -> {
+                    |byte_buffer|::buffer_release(move parse_error);
+                    ChangedPathsOutcome::Ok { statuses: move statuses, paths: move paths }
+                },
+                false -> {
+                    |byte_buffer|::buffer_release(move statuses);
+                    |text_list|::text_list_release(move paths);
+                    ChangedPathsOutcome::Failed { error_message: move parse_error }
+                }
+            }
         }
     };
-    outcome
-
-    machine parse_name_status(
-        source_bytes: @[u8]
-    ) -> ChangedPathsOutcome
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: ChangedPathsOutcome = match |byte_helpers|::buffer_allocate(4096) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> ChangedPathsOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") },
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as statuses } ->
-                match |dynamic_storage|::string_list_new() {
-                    |dynamic_storage|::StringListOutcome::Failed -> {
-                        |byte_helpers|::buffer_release(move statuses);
-                        ChangedPathsOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") }
-                    },
-                    |dynamic_storage|::StringListOutcome::Ok { list as paths } -> parse_lines(source_bytes, 0, move statuses, move paths)
-                }
-        };
-        outcome
-    }
+    move outcome
 
     machine parse_lines(
-        source_bytes: @[u8],
+        source: @[u8],
         offset: u64,
-        statuses: |byte_helpers|::DynamicBytes,
-        paths: |dynamic_storage|::StringList
-    ) -> ChangedPathsOutcome
-        crashes? Trap
+        statuses: @mutable |byte_buffer|::ByteBuffer,
+        paths: @mutable |text_list|::TextList
+    ) -> |byte_buffer|::ByteBuffer
+        requires offset <= source.length
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: ChangedPathsOutcome = match offset < source_bytes.length {
-            false -> ChangedPathsOutcome::Ok { statuses: move statuses, paths: move paths },
+        let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(source, offset);
+        let outcome: |byte_buffer|::ByteBuffer = match split.has_line {
+            false -> |byte_buffer|::buffer_create(0u64),
             true -> {
-                let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(source_bytes, offset);
-                match split.has_line {
-                    false -> ChangedPathsOutcome::Ok { statuses: move statuses, paths: move paths },
-                    true -> {
-                        let line: @[u8] = @source_bytes[split.line_start..split.line_end];
-                        match |byte_helpers|::find_byte_from(line, 9, 0) {
-                            |byte_helpers|::FindOutcome::NotFound -> {
-                                |byte_helpers|::buffer_release(move statuses);
-                                |dynamic_storage|::string_list_release(move paths);
-                                ChangedPathsOutcome::Failed {
-                                    error_message: make_error_bytes("invalid git diff entry: ", line, "")
-                                }
-                            },
-                            |byte_helpers|::FindOutcome::Found { index as tab } -> {
-                                let after_tab: u64 = tab +| 1;
-                                match tab == 0 || line.length == 0 || tab >= line.length || after_tab > line.length {
-                                    true -> {
-                                        |byte_helpers|::buffer_release(move statuses);
-                                        |dynamic_storage|::string_list_release(move paths);
-                                        ChangedPathsOutcome::Failed {
-                                            error_message: make_error_bytes("missing git diff status", "", "")
-                                        }
-                                    },
-                                    false -> {
-                                        let next_statuses: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_byte_keep(move statuses, line[0]);
-                                        let path: @[u8] = @line[after_tab..line.length];
-                                        let next_paths: |dynamic_storage|::StringList = |dynamic_storage|::string_list_push_keep(move paths, path);
-                                        parse_lines(source_bytes, split.next_offset, move next_statuses, move next_paths)
-                                    }
-                                }
-                            }
-                        }
+                let line_error: |byte_buffer|::ByteBuffer = parse_status_line(@source[split.line_start..split.line_end], statuses, paths);
+                match !|byte_buffer|::buffer_is_empty(@line_error) {
+                    true -> move line_error,
+                    false -> {
+                        |byte_buffer|::buffer_release(move line_error);
+                        parse_lines(source, split.next_offset, statuses, paths)
                     }
                 }
             }
         };
-        outcome
+        move outcome
+    }
+
+    machine parse_status_line(
+        line: @[u8],
+        statuses: @mutable |byte_buffer|::ByteBuffer,
+        paths: @mutable |text_list|::TextList
+    ) -> |byte_buffer|::ByteBuffer
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let tab_offset: u64 = |byte_buffer|::find_byte(line, 9u8);
+        let outcome: |byte_buffer|::ByteBuffer = match tab_offset >= line.length {
+            true -> |byte_buffer|::buffer_join2("invalid git diff entry: ", line),
+            false ->
+                match tab_offset == 0u64 {
+                    true -> |byte_buffer|::buffer_from_bytes("missing git diff status"),
+                    false -> {
+                        |byte_buffer|::buffer_append_byte(statuses, line[0]);
+                        |text_list|::text_list_append(paths, @line[(tab_offset + 1u64)..line.length]);
+                        |byte_buffer|::buffer_create(0u64)
+                    }
+                }
+        };
+        move outcome
     }
 }
 
 public machine renamed_paths(
-    repo_root: @[u8],
-    base: @[u8]
+    repository_root: @[u8],
+    base_revision: @[u8]
 ) -> RenamedPathsOutcome
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let args: [@[u8]; 5] = ["diff", "--name-status", "-M", base, "HEAD"];
-    let outcome: RenamedPathsOutcome = match blocks? run_git_checked(repo_root, @args[..]) {
+    let git_arguments: [@[u8]; 5] = ["diff", "--name-status", "-M", base_revision, "HEAD"];
+    let outcome: RenamedPathsOutcome = match blocks? run_git_checked(repository_root, @git_arguments[..]) {
         GitTextOutcome::Failed { error_message } -> RenamedPathsOutcome::Failed { error_message: move error_message },
-        GitTextOutcome::Ok { buffer as diff_view } -> {
-            let call_outcome: RenamedPathsOutcome = parse_renames(|dynamic_storage|::buffer_view(@diff_view));
-            |byte_helpers|::buffer_release(move diff_view);
-            move call_outcome
+        GitTextOutcome::Ok { buffer as diff_output } -> {
+            mutable renames: |text_list|::StringMap = |text_list|::string_map_create();
+            parse_lines(|byte_buffer|::buffer_as_bytes(@diff_output), 0u64, @mutable renames);
+            |byte_buffer|::buffer_release(move diff_output);
+            RenamedPathsOutcome::Ok { renames: move renames }
         }
     };
-    outcome
-
-    machine parse_renames(
-        source_bytes: @[u8]
-    ) -> RenamedPathsOutcome
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: RenamedPathsOutcome = match |dynamic_storage|::string_map_new() {
-            |dynamic_storage|::StringMapOutcome::Failed -> RenamedPathsOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") },
-            |dynamic_storage|::StringMapOutcome::Ok { map as new_keys } ->
-                match |dynamic_storage|::string_list_new() {
-                    |dynamic_storage|::StringListOutcome::Failed -> {
-                        |dynamic_storage|::string_map_release(move new_keys);
-                        RenamedPathsOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") }
-                    },
-                    |dynamic_storage|::StringListOutcome::Ok { list as old_list } -> parse_lines(source_bytes, 0, move new_keys, move old_list)
-                }
-        };
-        outcome
-    }
+    move outcome
 
     machine parse_lines(
-        source_bytes: @[u8],
+        source: @[u8],
         offset: u64,
-        new_keys: |dynamic_storage|::StringMap,
-        old_list: |dynamic_storage|::StringList
-    ) -> RenamedPathsOutcome
-        crashes? Trap
+        renames: @mutable |text_list|::StringMap
+    )
+        requires offset <= source.length
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: RenamedPathsOutcome = match offset < source_bytes.length {
-            false -> RenamedPathsOutcome::Ok { new_keys: move new_keys, old_list: move old_list },
+        let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(source, offset);
+        match split.has_line {
+            false -> {},
+            true -> parse_rename_line(@source[split.line_start..split.line_end], renames)
+        };
+        transition !split.has_line {
+            true -> {},
+            false -> parse_lines(source, split.next_offset, renames)
+        }
+    }
+
+    machine parse_rename_line(
+        line: @[u8],
+        renames: @mutable |text_list|::StringMap
+    )
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match line.length > 0u64 && line[0] == 82u8 {
+            false -> {},
             true -> {
-                let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(source_bytes, offset);
-                match split.has_line {
-                    false -> RenamedPathsOutcome::Ok { new_keys: move new_keys, old_list: move old_list },
+                let first_tab: u64 = |byte_buffer|::find_byte(line, 9u8);
+                match first_tab < line.length {
+                    false -> {},
                     true -> {
-                        let line: @[u8] = @source_bytes[split.line_start..split.line_end];
-                        match line.length > 0 && line[0] == 82 {
-                            false -> parse_lines(source_bytes, split.next_offset, move new_keys, move old_list),
-                            true ->
-                                match |byte_helpers|::find_byte_from(line, 9, 0) {
-                                    |byte_helpers|::FindOutcome::NotFound -> parse_lines(source_bytes, split.next_offset, move new_keys, move old_list),
-                                    |byte_helpers|::FindOutcome::Found { index as first_tab_index } ->
-                                        match |byte_helpers|::find_byte_from(line, 9, first_tab_index + 1) {
-                                            |byte_helpers|::FindOutcome::NotFound -> parse_lines(source_bytes, split.next_offset, move new_keys, move old_list),
-                                            |byte_helpers|::FindOutcome::Found { index as second_tab_index } -> {
-                                                let old_path: @[u8] = @line[(first_tab_index + 1)..second_tab_index];
-                                                let third_tab_index: u64 = match |byte_helpers|::find_byte_from(line, 9, second_tab_index + 1) {
-                                                    |byte_helpers|::FindOutcome::Found { index } -> index,
-                                                    |byte_helpers|::FindOutcome::NotFound -> line.length
-                                                };
-                                                let new_path: @[u8] = @line[(second_tab_index + 1)..third_tab_index];
-                                                let old_index: u64 = old_list.count;
-                                                let next_old: |dynamic_storage|::StringList = |dynamic_storage|::string_list_push_keep(move old_list, old_path);
-                                                let next_keys: |dynamic_storage|::StringMap = match |dynamic_storage|::string_map_insert_or_set(
-                                                        move new_keys,
-                                                        new_path,
-                                                        old_index
-                                                    ) {
-                                                    |dynamic_storage|::MapInsertOutcome::Inserted { map as updated_map_entry, entry_index as _ } ->
-                                                        move updated_map_entry,
-                                                    |dynamic_storage|::MapInsertOutcome::Updated { map as updated_map_entry, entry_index as _, previous as _ } ->
-                                                        move updated_map_entry,
-                                                    |dynamic_storage|::MapInsertOutcome::Failed { map as updated_map_entry } -> move updated_map_entry
-                                                };
-                                                parse_lines(source_bytes, split.next_offset, move next_keys, move next_old)
-                                            }
-                                        }
-                                }
-                        }
+                        let second_tab: u64 = |byte_buffer|::find_byte_from(line, 9u8, first_tab + 1u64);
+                        match second_tab < line.length {
+                            false -> {},
+                            true -> {
+                                let old_path: @[u8] = @line[(first_tab + 1u64)..second_tab];
+                                let third_tab: u64 = |byte_buffer|::find_byte_from(line, 9u8, second_tab + 1u64);
+                                let new_path: @[u8] = @line[(second_tab + 1u64)..third_tab];
+                                |text_list|::string_map_set(renames, new_path, old_path);
+                            }
+                        };
                     }
-                }
+                };
             }
         };
-        outcome
     }
 }
 
 public machine rust_unified_diff(
-    repo_root: @[u8],
-    base: @[u8]
+    repository_root: @[u8],
+    base_revision: @[u8]
 ) -> GitTextOutcome
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let args: [@[u8]; 7] = ["diff", "-U0", "--no-color", base, "HEAD", "--", "*.rs"];
-    blocks? run_git_checked(repo_root, @args[..])
+    let git_arguments: [@[u8]; 7] = [
+        "diff",
+        "-U0",
+        "--no-color",
+        base_revision,
+        "HEAD",
+        "--",
+        "*.rs"
+    ];
+    blocks? run_git_checked(repository_root, @git_arguments[..])
 }
 
 public machine scan_rust_anticheat(
-    repo_root: @[u8],
-    base: @[u8],
-    violations: |dynamic_storage|::StringList
+    repository_root: @[u8],
+    base_revision: @[u8],
+    violations: @mutable |text_list|::TextList
 ) -> AnticheatOutcome
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: AnticheatOutcome = match blocks? rust_unified_diff(repo_root, base) {
-        GitTextOutcome::Failed { error_message } -> AnticheatOutcome::Failed {
-                violations: move violations,
-                error_message: move error_message
-            },
-        GitTextOutcome::Ok { buffer as unified } -> {
-            let unified_view: @[u8] = |pages|::as_slice::<u8>(@unified.run);
-            let next_v: |dynamic_storage|::StringList = blocks? |hygiene|::diff_anticheat_violations(
-                true,
-                repo_root,
-                @unified_view[0..|byte_helpers|::min_u64(unified.length, unified_view.length)],
-                move violations
-            );
-            |byte_helpers|::buffer_release(move unified);
-            AnticheatOutcome::Ok { violations: move next_v }
+    let outcome: AnticheatOutcome = match blocks? rust_unified_diff(repository_root, base_revision) {
+        GitTextOutcome::Failed { error_message } -> AnticheatOutcome::Failed { error_message: move error_message },
+        GitTextOutcome::Ok { buffer as unified_diff } -> {
+            blocks? |hygiene|::diff_anticheat_violations(true, repository_root, |byte_buffer|::buffer_as_bytes(@unified_diff), violations);
+            |byte_buffer|::buffer_release(move unified_diff);
+            AnticheatOutcome::Ok
         }
     };
-    outcome
+    move outcome
 }
 
 machine print_error_line(
     prefix: @[u8],
-    message_buffer: @[u8]
+    message: @[u8]
 )
     blocks?
     reaches |process_authority|::StandardError
 {
-    |stderr_api|::ErrorConsole::write(prefix);
-    |stderr_api|::ErrorConsole::write_line(message_buffer);
+    |stderr_console|::ErrorConsole::write(prefix);
+    |stderr_console|::ErrorConsole::write_line(message);
 }
 
-machine read_repo_file_text(
-    repo_root: @[u8],
-    rel: @[u8]
+machine read_repository_utf8(
+    repository_root: @[u8],
+    relative_path: @[u8]
 ) -> GitTextOutcome
     blocks?
-    crashes? Trap
     crashes? Abort
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    let outcome: GitTextOutcome = match |byte_helpers|::buffer_allocate(repo_root.length +| rel.length +| 4) {
-        |byte_helpers|::BufferCreateOutcome::Failed -> GitTextOutcome::Failed { error_message: make_error_bytes(rel, ": out of memory", "") },
-        |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } ->
-            match |dynamic_storage|::path_join_posix(move buffer_step_zero, repo_root, rel) {
-                |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> {
-                    |byte_helpers|::buffer_release(move failed_item);
-                    GitTextOutcome::Failed { error_message: make_error_bytes(rel, ": out of memory", "") }
-                },
-                |byte_helpers|::BufferAppendOutcome::Ok { buffer as path_storage } ->
-                    match |byte_helpers|::buffer_allocate(4096) {
-                        |byte_helpers|::BufferCreateOutcome::Failed -> {
-                            |byte_helpers|::buffer_release(move path_storage);
-                            GitTextOutcome::Failed { error_message: make_error_bytes(rel, ": out of memory", "") }
-                        },
-                        |byte_helpers|::BufferCreateOutcome::Ok { buffer as text_storage } -> {
-                            let call_outcome: |dynamic_storage|::FileReadOutcome = blocks? |dynamic_storage|::read_entire_file_exact(
-                                |dynamic_storage|::buffer_view(@path_storage),
-                                move text_storage
-                            );
-                            |byte_helpers|::buffer_release(move path_storage);
-                            match call_outcome {
-                                |dynamic_storage|::FileReadOutcome::Failed { buffer as failed_item } -> {
-                                    |byte_helpers|::buffer_release(move failed_item);
-                                    GitTextOutcome::Failed {
-                                        error_message: make_error_bytes(rel, ": cannot read file", "")
-                                    }
-                                },
-                                |dynamic_storage|::FileReadOutcome::Ok { buffer as ready } -> {
-                                    match |byte_observation|::valid_utf8(|dynamic_storage|::buffer_view(@ready)) {
-                                        true -> GitTextOutcome::Ok { buffer: move ready },
-                                        false -> {
-                                            |byte_helpers|::buffer_release(move ready);
-                                            GitTextOutcome::Failed { error_message: make_error_bytes(rel, ": invalid UTF-8", "") }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+    let full_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(repository_root, relative_path);
+    let read_result: |host_io|::FileReadOutcome = blocks? |dynamic_storage|::read_file_bytes(|byte_buffer|::buffer_as_bytes(@full_path));
+    |byte_buffer|::buffer_release(move full_path);
+    let outcome: GitTextOutcome = match move read_result {
+        |host_io|::FileReadOutcome::Missing -> GitTextOutcome::Failed {
+                error_message: |byte_buffer|::buffer_join2(relative_path, ": cannot read file")
+            },
+        |host_io|::FileReadOutcome::Failed { kind as _ } ->
+            GitTextOutcome::Failed {
+                error_message: |byte_buffer|::buffer_join2(relative_path, ": cannot read file")
+            },
+        |host_io|::FileReadOutcome::Ok { contents } ->
+            match |dynamic_storage|::is_valid_utf8(|byte_buffer|::buffer_as_bytes(@contents)) {
+                true -> GitTextOutcome::Ok { buffer: move contents },
+                false -> {
+                    |byte_buffer|::buffer_release(move contents);
+                    GitTextOutcome::Failed {
+                        error_message: |byte_buffer|::buffer_join2(relative_path, ": invalid UTF-8")
                     }
+                }
             }
     };
-    outcome
+    move outcome
 }
 
-machine write_repo_file_text(
-    repo_root: @[u8],
-    rel: @[u8],
+machine write_repository_file(
+    repository_root: @[u8],
+    relative_path: @[u8],
     content: @[u8]
 ) -> bool8
     blocks?
-    crashes? Trap
     crashes? Abort
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match |byte_helpers|::buffer_allocate(repo_root.length +| rel.length +| 4) {
-        |byte_helpers|::BufferCreateOutcome::Failed -> false,
-        |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } ->
-            match |dynamic_storage|::path_join_posix(move buffer_step_zero, repo_root, rel) {
-                |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> {
-                    |byte_helpers|::buffer_release(move failed_item);
-                    false
-                },
-                |byte_helpers|::BufferAppendOutcome::Ok { buffer as path_storage } -> {
-                    let ok: bool8 = blocks? |dynamic_storage|::write_entire_file(|dynamic_storage|::buffer_view(@path_storage), content);
-                    |byte_helpers|::buffer_release(move path_storage);
-                    ok
-                }
-            }
-    };
-    outcome
+    let full_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(repository_root, relative_path);
+    let wrote: bool8 = blocks? |dynamic_storage|::write_file_bytes(|byte_buffer|::buffer_as_bytes(@full_path), content);
+    |byte_buffer|::buffer_release(move full_path);
+    wrote
 }
 
 public machine run_cli_from_list(
@@ -659,181 +455,112 @@ public machine run_cli_from_list(
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    blocks? parse_args_list(arguments, start_index, false, 0, false, 0, false, 0, 0, false)
+    mutable options: CheckRulesOptions = CheckRulesOptions { .. };
+    blocks? parse_arguments(arguments, start_index, @mutable options)
 
-    machine parse_args_list(
-        arguments: @|dynamic_storage|::StringList,
+    machine parse_arguments(
+        argument_list: @|dynamic_storage|::StringList,
         position: u64,
-        has_base: bool8,
-        base_index: u64,
-        has_title: bool8,
-        title_index: u64,
-        has_body_file: bool8,
-        body_file_index: u64,
-        update_flags_mask: u64,
-        update_dangling: bool8
+        parsed: @mutable CheckRulesOptions
     ) -> i32
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+        reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let outcome: i32 = match position < arguments.count {
-            false ->
+        let total_arguments: u64 = |dynamic_storage|::string_list_count(argument_list);
+        let outcome: i32 = match position >= total_arguments {
+            true ->
                 blocks? execute_check_rules(
-                    arguments,
-                    has_base,
-                    base_index,
-                    has_title,
-                    title_index,
-                    has_body_file,
-                    body_file_index,
-                    update_flags_mask,
-                    update_dangling
+                    argument_list,
+                    CheckRulesOptions {
+                        has_base: parsed.has_base,
+                        base_index: parsed.base_index,
+                        has_title: parsed.has_title,
+                        title_index: parsed.title_index,
+                        has_body_file: parsed.has_body_file,
+                        body_file_index: parsed.body_file_index,
+                        update_flags_mask: parsed.update_flags_mask,
+                        update_dangling: parsed.update_dangling
+                    }
                 ),
-            true -> {
-                let current_arg: @[u8] = |dynamic_storage|::string_list_item(arguments, position);
-                match |byte_helpers|::slice_equal(current_arg, "--base") {
+            false -> {
+                let current: @[u8] = |dynamic_storage|::string_list_item(argument_list, position);
+                match |byte_buffer|::bytes_equal(current, "--base") {
                     true ->
-                        match (position + 1) < arguments.count {
-                            true ->
-                                blocks? parse_args_list(
-                                    arguments,
-                                    position + 2,
-                                    true,
-                                    position + 1,
-                                    has_title,
-                                    title_index,
-                                    has_body_file,
-                                    body_file_index,
-                                    update_flags_mask,
-                                    update_dangling
-                                ),
-                            false ->
-                                blocks? parse_args_list(
-                                    arguments,
-                                    position + 1,
-                                    false,
-                                    0,
-                                    has_title,
-                                    title_index,
-                                    has_body_file,
-                                    body_file_index,
-                                    update_flags_mask,
-                                    update_dangling
-                                )
+                        match (position + 1u64) < total_arguments {
+                            true -> {
+                                parsed.has_base = true;
+                                parsed.base_index = position + 1u64;
+                                blocks? parse_arguments(argument_list, position + 2u64, parsed)
+                            },
+                            false -> {
+                                parsed.has_base = false;
+                                parsed.base_index = 0u64;
+                                blocks? parse_arguments(argument_list, position + 1u64, parsed)
+                            }
                         },
                     false ->
-                        match |byte_helpers|::slice_equal(current_arg, "--title") {
+                        match |byte_buffer|::bytes_equal(current, "--title") {
                             true ->
-                                match (position + 1) < arguments.count {
-                                    true ->
-                                        blocks? parse_args_list(
-                                            arguments,
-                                            position + 2,
-                                            has_base,
-                                            base_index,
-                                            true,
-                                            position + 1,
-                                            has_body_file,
-                                            body_file_index,
-                                            update_flags_mask,
-                                            update_dangling
-                                        ),
-                                    false ->
-                                        blocks? parse_args_list(
-                                            arguments,
-                                            position + 1,
-                                            has_base,
-                                            base_index,
-                                            false,
-                                            0,
-                                            has_body_file,
-                                            body_file_index,
-                                            update_flags_mask,
-                                            update_dangling
-                                        )
+                                match (position + 1u64) < total_arguments {
+                                    true -> {
+                                        parsed.has_title = true;
+                                        parsed.title_index = position + 1u64;
+                                        blocks? parse_arguments(argument_list, position + 2u64, parsed)
+                                    },
+                                    false -> {
+                                        parsed.has_title = false;
+                                        parsed.title_index = 0u64;
+                                        blocks? parse_arguments(argument_list, position + 1u64, parsed)
+                                    }
                                 },
                             false ->
-                                match |byte_helpers|::slice_equal(current_arg, "--body-file") {
+                                match |byte_buffer|::bytes_equal(current, "--body-file") {
                                     true ->
-                                        match (position + 1) < arguments.count {
-                                            true ->
-                                                blocks? parse_args_list(
-                                                    arguments,
-                                                    position + 2,
-                                                    has_base,
-                                                    base_index,
-                                                    has_title,
-                                                    title_index,
-                                                    true,
-                                                    position + 1,
-                                                    update_flags_mask,
-                                                    update_dangling
-                                                ),
-                                            false ->
-                                                blocks? parse_args_list(
-                                                    arguments,
-                                                    position + 1,
-                                                    has_base,
-                                                    base_index,
-                                                    has_title,
-                                                    title_index,
-                                                    false,
-                                                    0,
-                                                    update_flags_mask,
-                                                    update_dangling
-                                                )
+                                        match (position + 1u64) < total_arguments {
+                                            true -> {
+                                                parsed.has_body_file = true;
+                                                parsed.body_file_index = position + 1u64;
+                                                blocks? parse_arguments(argument_list, position + 2u64, parsed)
+                                            },
+                                            false -> {
+                                                parsed.has_body_file = false;
+                                                parsed.body_file_index = 0u64;
+                                                blocks? parse_arguments(argument_list, position + 1u64, parsed)
+                                            }
                                         },
                                     false ->
-                                        match |byte_helpers|::slice_equal(current_arg, "--update-dangling-task-ids") {
-                                            true ->
-                                                blocks? parse_args_list(
-                                                    arguments,
-                                                    position + 1,
-                                                    has_base,
-                                                    base_index,
-                                                    has_title,
-                                                    title_index,
-                                                    has_body_file,
-                                                    body_file_index,
-                                                    update_flags_mask,
-                                                    true
-                                                ),
+                                        match |byte_buffer|::bytes_equal(current, "--update-dangling-task-ids") {
+                                            true -> {
+                                                parsed.update_dangling = true;
+                                                blocks? parse_arguments(argument_list, position + 1u64, parsed)
+                                            },
                                             false ->
-                                                match |byte_helpers|::slice_equal(current_arg, "-h") || |byte_helpers|::slice_equal(current_arg, "--help") {
+                                                match |byte_buffer|::bytes_equal(current, "-h") || |byte_buffer|::bytes_equal(current, "--help") {
                                                     true -> {
-                                                        |stdout_api|::Console::write_line("usage: ./target/release/xtask check-rules [--base <rev>] [--title <title>] [--body-file <path>]");
-                                                        0
+                                                        |stdout_console|::Console::write_line("usage: ./target/release/xtask check-rules [--base <rev>] [--title <title>] [--body-file <path>]");
+                                                        0i32
                                                     },
                                                     false -> {
-                                                        let flag: @[u8] = match |byte_helpers|::starts_with(current_arg, "--") {
-                                                            true -> @current_arg[2..current_arg.length],
-                                                            false -> @current_arg[0..0]
+                                                        let flag_name: @[u8] = match current.length >= 2u64 && |byte_buffer|::bytes_starts_with(current, "--") {
+                                                            true -> @current[2..current.length],
+                                                            false -> @current[0..0]
                                                         };
-                                                        let ratchet_position: u64 = |ratchet|::find_ratchet_flag_index(flag);
-                                                        match ratchet_position < |ratchet|::RATCHET_COUNT {
-                                                            true ->
-                                                                blocks? parse_args_list(
-                                                                    arguments,
-                                                                    position + 1,
-                                                                    has_base,
-                                                                    base_index,
-                                                                    has_title,
-                                                                    title_index,
-                                                                    has_body_file,
-                                                                    body_file_index,
-                                                                    update_flags_mask | (1u64 << ratchet_position),
-                                                                    update_dangling
-                                                                ),
+                                                        let ratchet_index: u64 = |ratchet|::find_ratchet_flag_index(flag_name);
+                                                        match ratchet_index < |ratchet|::RATCHET_COUNT {
+                                                            true -> {
+                                                                parsed.update_flags_mask = parsed.update_flags_mask | (1u64 << ratchet_index);
+                                                                blocks? parse_arguments(argument_list, position + 1u64, parsed)
+                                                            },
                                                             false -> {
-                                                                |stderr_api|::ErrorConsole::write("check-rules: unknown argument `");
-                                                                |stderr_api|::ErrorConsole::write(current_arg);
-                                                                |stderr_api|::ErrorConsole::write_line("`");
-                                                                2
+                                                                |stderr_console|::ErrorConsole::write("check-rules: unknown argument `");
+                                                                |stderr_console|::ErrorConsole::write(current);
+                                                                |stderr_console|::ErrorConsole::write_line("`");
+                                                                2i32
                                                             }
                                                         }
                                                     }
@@ -849,160 +576,83 @@ public machine run_cli_from_list(
 }
 
 public machine run_cli(
-    args: @[@[u8]]
+    arguments: @[@[u8]]
 ) -> i32
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: i32 = match |dynamic_storage|::string_list_new() {
-        |dynamic_storage|::StringListOutcome::Failed -> {
-            |stderr_api|::ErrorConsole::write_line("check_rules: out of memory allocating argument list");
-            1
-        },
-        |dynamic_storage|::StringListOutcome::Ok { list as initial_list } -> {
-            let populated: |dynamic_storage|::StringList = push_slices(args, 0, move initial_list);
-            let exit_code: i32 = blocks? run_cli_from_list(@populated, 0);
-            |dynamic_storage|::string_list_release(move populated);
-            exit_code
-        }
-    };
-    outcome
+    mutable entries: |text_list|::TextList = |text_list|::text_list_create();
+    copy_arguments(arguments, 0u64, @mutable entries);
+    let wrapped: |dynamic_storage|::StringList = |dynamic_storage|::StringList { entries: move entries };
+    let exit_code: i32 = blocks? run_cli_from_list(@wrapped, 0u64);
+    |dynamic_storage|::string_list_release(move wrapped);
+    exit_code
 
-    machine push_slices(
-        args: @[@[u8]],
-        position: u64,
-        list: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
+    machine copy_arguments(
+        source: @[@[u8]],
+        entry_index: u64,
+        destination: @mutable |text_list|::TextList
+    )
+        requires entry_index <= source.length
+        terminates by source.length - entry_index
         crashes? Abort
-        terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringList = match position < args.length {
-            false -> move list,
-            true -> {
-                let next_list: |dynamic_storage|::StringList = |dynamic_storage|::string_list_push_keep(move list, args[position]);
-                push_slices(args, position + 1, move next_list)
-            }
+        match entry_index >= source.length {
+            true -> {},
+            false -> |text_list|::text_list_append(destination, source[entry_index])
         };
-        outcome
+        transition entry_index >= source.length {
+            true -> {},
+            false -> copy_arguments(source, entry_index + 1u64, destination)
+        }
     }
 }
 
 machine execute_check_rules(
     arguments: @|dynamic_storage|::StringList,
-    has_base: bool8,
-    base_index: u64,
-    has_title: bool8,
-    title_index: u64,
-    has_body_file: bool8,
-    body_file_index: u64,
-    update_flags_mask: u64,
-    update_dangling: bool8
+    options: CheckRulesOptions
 ) -> i32
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: i32 = match |byte_helpers|::buffer_allocate(128) {
-        |byte_helpers|::BufferCreateOutcome::Failed -> {
-            |stderr_api|::ErrorConsole::write_line("xtask: out of memory allocating repository path buffer");
-            1
+    let outcome: i32 = match blocks? |dynamic_storage|::discover_workspace_root() {
+        |dynamic_storage|::WorkspaceDiscoveryOutcome::NotFound -> {
+            |stderr_console|::ErrorConsole::write_line("xtask: could not locate Omega repository root");
+            1i32
         },
-        |byte_helpers|::BufferCreateOutcome::Ok { buffer as root_storage } ->
-            match blocks? |byte_helpers|::discover_current_repository(move root_storage) {
-                |byte_helpers|::RepoDiscoverOutcome::NotFound { root_buffer as not_found_storage } -> {
-                    |byte_helpers|::buffer_release(move not_found_storage);
-                    |stderr_api|::ErrorConsole::write_line("xtask: could not locate Omega repository root");
-                    1
-                },
-                |byte_helpers|::RepoDiscoverOutcome::GitCheckoutNotWorkspace { root_buffer as git_root } -> {
-                    |stderr_api|::ErrorConsole::write("xtask: Git checkout ");
-                    |stderr_api|::ErrorConsole::write(|dynamic_storage|::buffer_view(@git_root));
-                    |stderr_api|::ErrorConsole::write_line(" is not an Omega workspace");
-                    |byte_helpers|::buffer_release(move git_root);
-                    1
-                },
-                |byte_helpers|::RepoDiscoverOutcome::Found { root_buffer as root_view } -> {
-                    let root_norm: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_allocate(root_view.length +| 1) {
-                        |byte_helpers|::BufferCreateOutcome::Failed -> move root_view,
-                        |byte_helpers|::BufferCreateOutcome::Ok { buffer as norm_b } -> {
-                            let normalized: |byte_helpers|::DynamicBytes = match |dynamic_storage|::normalize_slashes_to_buffer(
-                                    move norm_b,
-                                    |dynamic_storage|::buffer_view(@root_view)
-                                ) {
-                                |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                                |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                            };
-                            |byte_helpers|::buffer_release(move root_view);
-                            move normalized
-                        }
-                    };
-                    let repo_root: @[u8] = |dynamic_storage|::buffer_view(@root_norm);
-                    let code: i32 = blocks? run_with_repo_root(
-                        repo_root,
-                        arguments,
-                        has_base,
-                        base_index,
-                        has_title,
-                        title_index,
-                        has_body_file,
-                        body_file_index,
-                        update_flags_mask,
-                        update_dangling
-                    );
-                    |byte_helpers|::buffer_release(move root_norm);
-                    code
-                }
-            }
+        |dynamic_storage|::WorkspaceDiscoveryOutcome::GitCheckoutNotWorkspace { root_path } -> {
+            |stderr_console|::ErrorConsole::write("xtask: Git checkout ");
+            |stderr_console|::ErrorConsole::write(|byte_buffer|::buffer_as_bytes(@root_path));
+            |stderr_console|::ErrorConsole::write_line(" is not an Omega workspace");
+            |byte_buffer|::buffer_release(move root_path);
+            1i32
+        },
+        |dynamic_storage|::WorkspaceDiscoveryOutcome::Found { root_path } -> {
+            mutable normalized_root: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(|byte_buffer|::buffer_length(@root_path) +| 1u64);
+            |dynamic_storage|::buffer_append_posix_slashes(@mutable normalized_root, |byte_buffer|::buffer_as_bytes(@root_path));
+            |byte_buffer|::buffer_release(move root_path);
+            let exit_code: i32 = match options.update_flags_mask != 0u64 {
+                true -> blocks? apply_ratchet_updates(|byte_buffer|::buffer_as_bytes(@normalized_root), options.update_flags_mask, 0u64),
+                false -> blocks? run_check_or_dangling_update(|byte_buffer|::buffer_as_bytes(@normalized_root), arguments, options)
+            };
+            |byte_buffer|::buffer_release(move normalized_root);
+            exit_code
+        }
     };
     outcome
 }
 
-machine run_with_repo_root(
-    repo_root: @[u8],
-    arguments: @|dynamic_storage|::StringList,
-    has_base: bool8,
-    base_index: u64,
-    has_title: bool8,
-    title_index: u64,
-    has_body_file: bool8,
-    body_file_index: u64,
-    update_flags_mask: u64,
-    update_dangling: bool8
-) -> i32
-    blocks?
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
-{
-    transition update_flags_mask != 0 {
-        true -> blocks? apply_ratchet_updates(repo_root, update_flags_mask, 0),
-        false ->
-            blocks? run_check_or_dangling_update(
-                repo_root,
-                arguments,
-                has_base,
-                base_index,
-                has_title,
-                title_index,
-                has_body_file,
-                body_file_index,
-                update_dangling
-            )
-    }
-}
-
 machine apply_ratchet_updates(
-    repo_root: @[u8],
+    repository_root: @[u8],
     mask: u64,
-    index: u64
+    ratchet_index: u64
 ) -> i32
     blocks?
     crashes? Trap
@@ -1010,1160 +660,627 @@ machine apply_ratchet_updates(
     terminates?
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    let outcome: i32 = match index < |ratchet|::RATCHET_COUNT {
-        false -> 0,
-        true ->
-            match (mask & (1u64 << index)) != 0 {
-                false -> blocks? apply_ratchet_updates(repo_root, mask, index + 1),
-                true ->
-                    match blocks? |ratchet|::compute_ratchet_counts(repo_root, index) {
+    let outcome: i32 = match ratchet_index >= |ratchet|::RATCHET_COUNT {
+        true -> 0i32,
+        false ->
+            match (mask & (1u64 << ratchet_index)) == 0u64 {
+                true -> blocks? apply_ratchet_updates(repository_root, mask, ratchet_index + 1u64),
+                false ->
+                    match blocks? |ratchet|::compute_ratchet_counts(repository_root, ratchet_index) {
                         |ratchet|::SingleRatchetOutcome::Failed { error_message } -> {
-                            blocks? print_error_line("check_rules: ", |dynamic_storage|::buffer_view(@error_message));
-                            |byte_helpers|::buffer_release(move error_message);
-                            1
+                            blocks? print_error_line("check_rules: ", |byte_buffer|::buffer_as_bytes(@error_message));
+                            |byte_buffer|::buffer_release(move error_message);
+                            1i32
                         },
-                        |ratchet|::SingleRatchetOutcome::Ok { counts } ->
-                            match |byte_helpers|::buffer_allocate(4096) {
-                                |byte_helpers|::BufferCreateOutcome::Failed -> {
-                                    |dynamic_storage|::string_map_release(move counts);
-                                    |stderr_api|::ErrorConsole::write_line("check_rules: out of memory formatting ratchet file");
-                                    1
+                        |ratchet|::SingleRatchetOutcome::Ok { counts } -> {
+                            let formatted: |byte_buffer|::ByteBuffer = |ratchet|::format_ratchet_file(ratchet_index, @counts);
+                            let baseline_path: @[u8] = |ratchet|::ratchet_baseline_path(ratchet_index);
+                            let wrote: bool8 = blocks? write_repository_file(repository_root, baseline_path, |byte_buffer|::buffer_as_bytes(@formatted));
+                            |byte_buffer|::buffer_release(move formatted);
+                            let file_count: u64 = |dynamic_storage|::count_map_count(@counts);
+                            |dynamic_storage|::count_map_release(move counts);
+                            match wrote {
+                                false -> {
+                                    blocks? print_error_line("check_rules: ", baseline_path);
+                                    1i32
                                 },
-                                |byte_helpers|::BufferCreateOutcome::Ok { buffer as out_b } -> {
-                                    let formatted: |byte_helpers|::DynamicBytes = |ratchet|::format_ratchet_file(index, @counts, move out_b);
-                                    let baseline_rel: @[u8] = |ratchet|::ratchet_baseline_path(index);
-                                    let fmt_view: @[u8] = |pages|::as_slice::<u8>(@formatted.run);
-                                    let wrote: bool8 = blocks? write_repo_file_text(
-                                        repo_root,
-                                        baseline_rel,
-                                        @fmt_view[0..|byte_helpers|::min_u64(formatted.length, fmt_view.length)]
-                                    );
-                                    |byte_helpers|::buffer_release(move formatted);
-                                    let file_count: u64 = counts.count;
-                                    |dynamic_storage|::string_map_release(move counts);
-                                    match wrote {
-                                        false -> {
-                                            blocks? print_error_line("check_rules: ", baseline_rel);
-                                            1
-                                        },
-                                        true -> {
-                                            |stdout_api|::Console::write("check_rules: wrote ");
-                                            mutable num_b: [u8; 24];
-                                            let num_l: u64 = |byte_helpers|::format_u64(file_count, @mutable num_b[..]);
-                                            |stdout_api|::Console::write(@num_b[0..num_l]);
-                                            |stdout_api|::Console::write(" files to ");
-                                            |stdout_api|::Console::write_line(baseline_rel);
-                                            blocks? apply_ratchet_updates(repo_root, mask, index + 1)
-                                        }
-                                    }
+                                true -> {
+                                    mutable summary: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes("check_rules: wrote ");
+                                    |byte_buffer|::buffer_append_u64(@mutable summary, file_count);
+                                    |byte_buffer|::buffer_append_bytes(@mutable summary, " files to ");
+                                    |byte_buffer|::buffer_append_bytes(@mutable summary, baseline_path);
+                                    |stdout_console|::Console::write_line(|byte_buffer|::buffer_as_bytes(@summary));
+                                    |byte_buffer|::buffer_release(move summary);
+                                    blocks? apply_ratchet_updates(repository_root, mask, ratchet_index + 1u64)
                                 }
-                            }
-                    }
-            }
-    };
-    outcome
-}
-
-machine run_check_or_dangling_update(
-    repo_root: @[u8],
-    arguments: @|dynamic_storage|::StringList,
-    has_base: bool8,
-    base_index: u64,
-    has_title: bool8,
-    title_index: u64,
-    has_body_file: bool8,
-    body_file_index: u64,
-    update_dangling: bool8
-) -> i32
-    blocks?
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
-{
-    let outcome: i32 = match |dynamic_storage|::string_list_new() {
-        |dynamic_storage|::StringListOutcome::Failed -> {
-            |stderr_api|::ErrorConsole::write_line("check_rules: out of memory allocating task board list");
-            1
-        },
-        |dynamic_storage|::StringListOutcome::Ok { list as board_list0 } -> {
-            let board_outcome: LoadBoardsOutcome = blocks? load_task_boards(repo_root, 0, move board_list0);
-            match board_outcome {
-                LoadBoardsOutcome::Failed { list as f_list, error_message as failure_message_buffer } -> {
-                    |dynamic_storage|::string_list_release(move f_list);
-                    blocks? print_error_line("check_rules: ", |dynamic_storage|::buffer_view(@failure_message_buffer));
-                    |byte_helpers|::buffer_release(move failure_message_buffer);
-                    1
-                },
-                LoadBoardsOutcome::Ok { list as boards } ->
-                    match |dynamic_storage|::string_map_new() {
-                        |dynamic_storage|::StringMapOutcome::Failed -> {
-                            |dynamic_storage|::string_list_release(move boards);
-                            |stderr_api|::ErrorConsole::write_line("check_rules: out of memory allocating task ID map");
-                            1
-                        },
-                        |dynamic_storage|::StringMapOutcome::Ok { map as known0 } -> {
-                            let known: |dynamic_storage|::StringMap = |board|::board_task_ids(@boards, move known0);
-                            |dynamic_storage|::string_list_release(move boards);
-                            match blocks? |board|::citing_documents(repo_root) {
-                                |board|::CitingDocsOutcome::Failed { error_message } -> {
-                                    |dynamic_storage|::string_map_release(move known);
-                                    blocks? print_error_line("check_rules: ", |dynamic_storage|::buffer_view(@error_message));
-                                    |byte_helpers|::buffer_release(move error_message);
-                                    1
-                                },
-                                |board|::CitingDocsOutcome::Ok { rel_paths, contents } ->
-                                    match |dynamic_storage|::string_map_new() {
-                                        |dynamic_storage|::StringMapOutcome::Failed -> {
-                                            |dynamic_storage|::string_list_release(move rel_paths);
-                                            |dynamic_storage|::string_list_release(move contents);
-                                            |dynamic_storage|::string_map_release(move known);
-                                            |stderr_api|::ErrorConsole::write_line("check_rules: out of memory allocating dangling task map");
-                                            1
-                                        },
-                                        |dynamic_storage|::StringMapOutcome::Ok { map as dangling0 } -> {
-                                            let dangling: |dynamic_storage|::StringMap = |board|::dangling_task_ids(
-                                                @rel_paths,
-                                                @contents,
-                                                @known,
-                                                move dangling0
-                                            );
-                                            |dynamic_storage|::string_list_release(move rel_paths);
-                                            |dynamic_storage|::string_list_release(move contents);
-                                            |dynamic_storage|::string_map_release(move known);
-                                            match update_dangling {
-                                                true -> {
-                                                    let code: i32 = blocks? write_dangling_baseline(repo_root, @dangling);
-                                                    |dynamic_storage|::string_map_release(move dangling);
-                                                    code
-                                                },
-                                                false -> {
-                                                    let code: i32 = blocks? run_full_checks(
-                                                        repo_root,
-                                                        @dangling,
-                                                        arguments,
-                                                        has_base,
-                                                        base_index,
-                                                        has_title,
-                                                        title_index,
-                                                        has_body_file,
-                                                        body_file_index
-                                                    );
-                                                    |dynamic_storage|::string_map_release(move dangling);
-                                                    code
-                                                }
-                                            }
-                                        }
-                                    }
                             }
                         }
                     }
             }
-        }
     };
     outcome
 }
 
-machine board_name(
-    entry_slot_index: u64
+machine board_file_name(
+    board_index: u64
 ) -> @[u8]
     reaches none
 {
-    transition entry_slot_index {
-        0 -> "TASKS.md",
-        1 -> "TASKS_OPTIMIZER.md",
-        2 -> "TASKS_BOOTSTRAP.md",
-        3 -> "OWNER_QUESTIONS.md",
+    transition board_index {
+        0u64 -> "TASKS.md",
+        1u64 -> "TASKS_OPTIMIZER.md",
+        2u64 -> "TASKS_BOOTSTRAP.md",
+        3u64 -> "OWNER_QUESTIONS.md",
         _ -> ""
     }
 }
 
 machine load_task_boards(
-    repo_root: @[u8],
-    entry_slot_index: u64,
-    list: |dynamic_storage|::StringList
-) -> LoadBoardsOutcome
+    repository_root: @[u8],
+    board_index: u64,
+    destination: @mutable |text_list|::TextList
+)
     blocks?
-    crashes? Trap
     crashes? Abort
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    let outcome: LoadBoardsOutcome = match entry_slot_index < 4 {
-        false -> LoadBoardsOutcome::Ok { list: move list },
-        true ->
-            match blocks? read_repo_file_text(repo_root, board_name(entry_slot_index)) {
-                GitTextOutcome::Failed { error_message } -> {
-                    |byte_helpers|::buffer_release(move error_message);
-                    blocks? load_task_boards(repo_root, entry_slot_index + 1, move list)
-                },
-                GitTextOutcome::Ok { buffer as text } -> {
-                    let next_list: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move list, @text) {
-                        |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                        |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
-                    };
-                    |byte_helpers|::buffer_release(move text);
-                    blocks? load_task_boards(repo_root, entry_slot_index + 1, move next_list)
+    match board_index >= 4u64 {
+        true -> {},
+        false ->
+            match blocks? read_repository_utf8(repository_root, board_file_name(board_index)) {
+                GitTextOutcome::Failed { error_message } -> |byte_buffer|::buffer_release(move error_message),
+                GitTextOutcome::Ok { buffer as board_text } -> {
+                    |text_list|::text_list_append(destination, |byte_buffer|::buffer_as_bytes(@board_text));
+                    |byte_buffer|::buffer_release(move board_text);
                 }
             }
     };
-    outcome
+    transition board_index >= 4u64 {
+        true -> {},
+        false -> blocks? load_task_boards(repository_root, board_index + 1u64, destination)
+    }
 }
 
-machine write_dangling_baseline(
-    repo_root: @[u8],
-    dangling: @|dynamic_storage|::StringMap
+machine run_check_or_dangling_update(
+    repository_root: @[u8],
+    arguments: @|dynamic_storage|::StringList,
+    options: CheckRulesOptions
 ) -> i32
     blocks?
     crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    mutable boards: |text_list|::TextList = |text_list|::text_list_create();
+    blocks? load_task_boards(repository_root, 0u64, @mutable boards);
+    mutable known_task_ids: |text_list|::StringSet = |text_list|::string_set_create();
+    |board|::board_task_ids(@boards, @mutable known_task_ids);
+    |text_list|::text_list_release(move boards);
+    let exit_code: i32 = match blocks? |board|::citing_documents(repository_root) {
+        |board|::CitingDocsOutcome::Failed { error_message } -> {
+            |text_list|::string_set_release(move known_task_ids);
+            blocks? print_error_line("check_rules: ", |byte_buffer|::buffer_as_bytes(@error_message));
+            |byte_buffer|::buffer_release(move error_message);
+            1i32
+        },
+        |board|::CitingDocsOutcome::Ok { rel_paths, contents } -> {
+            mutable dangling: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+            |board|::dangling_task_ids(@rel_paths, @contents, @known_task_ids, @mutable dangling);
+            |text_list|::text_list_release(move rel_paths);
+            |text_list|::text_list_release(move contents);
+            |text_list|::string_set_release(move known_task_ids);
+            let result_code: i32 = match options.update_dangling {
+                true -> blocks? write_dangling_baseline(repository_root, @dangling),
+                false -> blocks? run_full_checks(repository_root, @dangling, arguments, options)
+            };
+            |dynamic_storage|::count_map_release(move dangling);
+            result_code
+        }
+    };
+    exit_code
+}
+
+machine write_dangling_baseline(
+    repository_root: @[u8],
+    dangling: @|dynamic_storage|::CountMap
+) -> i32
+    blocks?
     crashes? Abort
     terminates?
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
 {
-    let outcome: i32 = match |byte_helpers|::buffer_allocate(4096) {
-        |byte_helpers|::BufferCreateOutcome::Failed -> {
-            |stderr_api|::ErrorConsole::write_line("check_rules: out of memory allocating dangling baseline buffer");
-            1
+    mutable output: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes("# Task IDs cited by samples/cli/facts READMEs that no board holds.\n# Written by `./target/release/xtask check-rules --update-dangling-task-ids`.\n# Entries may only be removed: repoint a citation to its current board\n# item, or delete it when the work is done.\n");
+    let sorted_keys: |text_list|::TextList = |dynamic_storage|::count_map_sorted_keys(dangling);
+    let written_count: u64 = append_rows(dangling, @sorted_keys, 0u64, @mutable output, 0u64);
+    |text_list|::text_list_release(move sorted_keys);
+    let wrote: bool8 = blocks? write_repository_file(repository_root, |board|::dangling_baseline(), |byte_buffer|::buffer_as_bytes(@output));
+    |byte_buffer|::buffer_release(move output);
+    let exit_code: i32 = match wrote {
+        false -> {
+            blocks? print_error_line("check_rules: ", |board|::dangling_baseline());
+            1i32
         },
-        |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
-            let text0: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(
-                move buffer_step_zero,
-                "# Task IDs cited by samples/cli/facts READMEs that no board holds.\n# Written by `./target/release/xtask check-rules --update-dangling-task-ids`.\n# Entries may only be removed: repoint a citation to its current board\n# item, or delete it when the work is done.\n"
-            );
-            let rows_outcome: DanglingRowsResult = match |dynamic_storage|::string_map_sorted_indices(dangling) {
-                |dynamic_storage|::SortedIndicesOutcome::Failed { indices as failed_item } -> {
-                    |dynamic_storage|::u64_list_release(move failed_item);
-                    DanglingRowsResult { text: move text0, written_count: 0 }
-                },
-                |dynamic_storage|::SortedIndicesOutcome::Ok { indices as sorted } -> {
-                    let collected_rows_outcome: DanglingRowsResult = append_dangling_rows(dangling, @sorted, 0, move text0, 0);
-                    |dynamic_storage|::u64_list_release(move sorted);
-                    move collected_rows_outcome
-                }
-            };
-            let DanglingRowsResult { text as filled_text, written_count as count_written } = move rows_outcome;
-            let ok: bool8 = blocks? write_repo_file_text(repo_root, |board|::dangling_baseline(), |dynamic_storage|::buffer_view(@filled_text));
-            |byte_helpers|::buffer_release(move filled_text);
-            match ok {
-                false -> {
-                    blocks? print_error_line("check_rules: ", |board|::dangling_baseline());
-                    1
-                },
-                true -> {
-                    |stdout_api|::Console::write("check_rules: wrote ");
-                    mutable num_b: [u8; 24];
-                    let num_l: u64 = |byte_helpers|::format_u64(count_written, @mutable num_b[..]);
-                    |stdout_api|::Console::write(@num_b[0..num_l]);
-                    |stdout_api|::Console::write(" citations to ");
-                    |stdout_api|::Console::write_line(|board|::dangling_baseline());
-                    0
-                }
-            }
+        true -> {
+            mutable summary: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes("check_rules: wrote ");
+            |byte_buffer|::buffer_append_u64(@mutable summary, written_count);
+            |byte_buffer|::buffer_append_bytes(@mutable summary, " citations to ");
+            |byte_buffer|::buffer_append_bytes(@mutable summary, |board|::dangling_baseline());
+            |stdout_console|::Console::write_line(|byte_buffer|::buffer_as_bytes(@summary));
+            |byte_buffer|::buffer_release(move summary);
+            0i32
         }
     };
-    outcome
+    exit_code
 
-    machine append_dangling_rows(
-        dangling: @|dynamic_storage|::StringMap,
-        sorted: @|dynamic_storage|::U64List,
-        scan_position: u64,
-        buffer: |byte_helpers|::DynamicBytes,
+    machine append_rows(
+        dangling_map: @|dynamic_storage|::CountMap,
+        keys: @|text_list|::TextList,
+        entry_index: u64,
+        destination: @mutable |byte_buffer|::ByteBuffer,
         written_count: u64
-    ) -> DanglingRowsResult
-        crashes? Trap
+    ) -> u64
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: DanglingRowsResult = match scan_position < sorted.count {
-            false -> DanglingRowsResult { text: move buffer, written_count: written_count },
-            true -> {
-                let map_entry_index: u64 = |dynamic_storage|::u64_list_get(sorted, scan_position);
-                let pair_key: @[u8] = |dynamic_storage|::string_map_key(dangling, map_entry_index);
-                let path_length: u64 = |dynamic_storage|::string_map_value(dangling, map_entry_index);
+        let finished: bool8 = entry_index >= |text_list|::text_list_count(keys);
+        let next_written: u64 = match finished {
+            true -> written_count,
+            false -> {
+                let pair_key: @[u8] = |text_list|::text_list_at(keys, entry_index);
+                let path_length: u64 = match |dynamic_storage|::count_map_lookup(dangling_map, pair_key) {
+                    |dynamic_storage|::CountLookup::Found { value } -> value,
+                    |dynamic_storage|::CountLookup::Missing -> 0u64
+                };
                 let path: @[u8] = match path_length <= pair_key.length {
                     true -> @pair_key[0..path_length],
                     false -> @pair_key[0..0]
                 };
-                match |byte_helpers|::starts_with(path, |board|::facts_root()) {
-                    false -> append_dangling_rows(dangling, sorted, scan_position + 1, move buffer, written_count),
+                match |byte_buffer|::bytes_starts_with(path, |board|::facts_root()) {
+                    false -> written_count,
                     true -> {
-                        let with_key: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move buffer, pair_key);
-                        let with_nl: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move with_key, "\n");
-                        append_dangling_rows(dangling, sorted, scan_position + 1, move with_nl, written_count +| 1)
+                        |byte_buffer|::buffer_append_bytes(destination, pair_key);
+                        |byte_buffer|::buffer_append_byte(destination, 10u8);
+                        written_count +| 1u64
                     }
                 }
             }
         };
-        outcome
+        transition finished {
+            true -> next_written,
+            false -> append_rows(dangling_map, keys, entry_index + 1u64, destination, next_written)
+        }
     }
 }
 
 machine run_full_checks(
-    repo_root: @[u8],
-    dangling: @|dynamic_storage|::StringMap,
+    repository_root: @[u8],
+    dangling: @|dynamic_storage|::CountMap,
     arguments: @|dynamic_storage|::StringList,
-    has_base: bool8,
-    base_index: u64,
-    has_title: bool8,
-    title_index: u64,
-    has_body_file: bool8,
-    body_file_index: u64
+    options: CheckRulesOptions
 ) -> i32
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: i32 = match blocks? |ratchet|::compute_all_ratchet_counts(repo_root) {
+    let exit_code: i32 = match blocks? |ratchet|::compute_all_ratchet_counts(repository_root) {
         |ratchet|::AllRatchetOutcome::Failed { error_message } -> {
-            blocks? print_error_line("check_rules: ", |dynamic_storage|::buffer_view(@error_message));
-            |byte_helpers|::buffer_release(move error_message);
-            1
+            blocks? print_error_line("check_rules: ", |byte_buffer|::buffer_as_bytes(@error_message));
+            |byte_buffer|::buffer_release(move error_message);
+            1i32
         },
         |ratchet|::AllRatchetOutcome::Ok { counts as all_counts, interior_violations } -> {
-            let v_after_ratchets: |dynamic_storage|::StringList = blocks? check_all_ratchet_baselines(repo_root, @all_counts, move interior_violations);
-            let compiler_subset: |dynamic_storage|::StringList = blocks? |subset|::bootstrap_subset_violations(repo_root, move v_after_ratchets);
-            let v_after_subset: |dynamic_storage|::StringList = blocks? |alpha_application|::violations(repo_root, move compiler_subset);
-            let v_after_cli: |dynamic_storage|::StringList = blocks? |cli_flags|::violations(repo_root, move v_after_subset);
-            let dangling_outcome: DanglingCheckOutcome = blocks? check_dangling_baseline(repo_root, dangling, move v_after_cli);
-            match dangling_outcome {
-                DanglingCheckOutcome::Failed { violations as f_v, error_message } -> {
-                    |ratchet|::release_all_ratchet_maps(move all_counts);
-                    |dynamic_storage|::string_list_release(move f_v);
-                    blocks? print_error_line("check_rules: ", |dynamic_storage|::buffer_view(@error_message));
-                    |byte_helpers|::buffer_release(move error_message);
-                    1
+            mutable violations: |text_list|::TextList = move interior_violations;
+            blocks? check_all_ratchet_baselines(repository_root, @all_counts, 0u64, @mutable violations);
+            |ratchet|::release_all_ratchet_maps(move all_counts);
+            blocks? |subset|::bootstrap_subset_violations(repository_root, @mutable violations);
+            blocks? |alpha_application|::violations(repository_root, @mutable violations);
+            blocks? |cli_flags|::violations(repository_root, @mutable violations);
+            let result_code: i32 = match blocks? read_repository_utf8(repository_root, |board|::dangling_baseline()) {
+                GitTextOutcome::Failed { error_message } -> {
+                    blocks? print_error_line("check_rules: ", |byte_buffer|::buffer_as_bytes(@error_message));
+                    |byte_buffer|::buffer_release(move error_message);
+                    1i32
                 },
-                DanglingCheckOutcome::Ok { violations as v_after_dangling, baseline_text as dangling_base_text } -> {
-                    |ratchet|::release_all_ratchet_maps(move all_counts);
-                    let base_outcome: GitTextOutcome = match has_base {
-                        true -> {
-                            blocks? pr_diff_base(repo_root, true, |dynamic_storage|::string_list_item(arguments, base_index))
-                        },
-                        false -> blocks? pr_diff_base(repo_root, false, "")
+                GitTextOutcome::Ok { buffer as dangling_baseline_text } -> {
+                    mutable baseline_dangling: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+                    |board|::read_dangling_baseline(|byte_buffer|::buffer_as_bytes(@dangling_baseline_text), @mutable baseline_dangling);
+                    |board|::dangling_task_violations(dangling, @baseline_dangling, @mutable violations);
+                    |dynamic_storage|::count_map_release(move baseline_dangling);
+                    let base_buffer: |byte_buffer|::ByteBuffer = match options.has_base {
+                        true -> |byte_buffer|::buffer_from_bytes(|dynamic_storage|::string_list_item(arguments, options.base_index)),
+                        false -> |byte_buffer|::buffer_create(0u64)
                     };
-                    match base_outcome {
+                    let base_outcome: GitTextOutcome = blocks? pr_diff_base(repository_root, options.has_base, |byte_buffer|::buffer_as_bytes(@base_buffer));
+                    |byte_buffer|::buffer_release(move base_buffer);
+                    let final_code: i32 = match move base_outcome {
                         GitTextOutcome::Failed { error_message } -> {
-                            |byte_helpers|::buffer_release(move dangling_base_text);
-                            |dynamic_storage|::string_list_release(move v_after_dangling);
-                            blocks? print_error_line("check_rules: ", |dynamic_storage|::buffer_view(@error_message));
-                            |byte_helpers|::buffer_release(move error_message);
-                            2
+                            blocks? print_error_line("check_rules: ", |byte_buffer|::buffer_as_bytes(@error_message));
+                            |byte_buffer|::buffer_release(move error_message);
+                            2i32
                         },
-                        GitTextOutcome::Ok { buffer as base_rev_storage } -> {
-                            let br_view: @[u8] = |pages|::as_slice::<u8>(@base_rev_storage.run);
-                            let dbt_view: @[u8] = |pages|::as_slice::<u8>(@dangling_base_text.run);
-                            let safe_br_length: u64 = |byte_helpers|::min_u64(base_rev_storage.length, br_view.length);
-                            let safe_dbt_length: u64 = |byte_helpers|::min_u64(dangling_base_text.length, dbt_view.length);
-                            let base_rev: @[u8] = @br_view[0..safe_br_length];
-                            let final_outcome: FinalCheckOutcome = blocks? run_diff_and_metadata_checks(
-                                repo_root,
-                                base_rev,
-                                @dbt_view[0..safe_dbt_length],
+                        GitTextOutcome::Ok { buffer as base_revision_buffer } -> {
+                            let diff_error: |byte_buffer|::ByteBuffer = blocks? run_diff_and_metadata_checks(
+                                repository_root,
+                                |byte_buffer|::buffer_as_bytes(@base_revision_buffer),
+                                |byte_buffer|::buffer_as_bytes(@dangling_baseline_text),
                                 arguments,
-                                has_title,
-                                title_index,
-                                has_body_file,
-                                body_file_index,
-                                move v_after_dangling
+                                options,
+                                @mutable violations
                             );
-                            |byte_helpers|::buffer_release(move dangling_base_text);
-                            match final_outcome {
-                                FinalCheckOutcome::Failed { violations as f_v, error_message } -> {
-                                    |byte_helpers|::buffer_release(move base_rev_storage);
-                                    |dynamic_storage|::string_list_release(move f_v);
-                                    blocks? print_error_line("check_rules: ", |dynamic_storage|::buffer_view(@error_message));
-                                    |byte_helpers|::buffer_release(move error_message);
-                                    1
+                            let code: i32 = match !|byte_buffer|::buffer_is_empty(@diff_error) {
+                                true -> {
+                                    blocks? print_error_line("check_rules: ", |byte_buffer|::buffer_as_bytes(@diff_error));
+                                    1i32
                                 },
-                                FinalCheckOutcome::Ok { violations as all_violations } -> {
-                                    blocks? print_all_violations(@all_violations, 0);
-                                    let is_clean: bool8 = all_violations.count == 0;
-                                    |dynamic_storage|::string_list_release(move all_violations);
-                                    match is_clean {
+                                false -> {
+                                    blocks? print_all_violations(@violations, 0u64);
+                                    match |text_list|::text_list_count(@violations) == 0u64 {
                                         true -> {
-                                            let short_length: u64 = |byte_helpers|::min_u64(base_rev.length, 12);
-                                            |stdout_api|::Console::write("check_rules: clean against ");
-                                            |stdout_api|::Console::write_line(@base_rev[0..short_length]);
-                                            |byte_helpers|::buffer_release(move base_rev_storage);
-                                            0
+                                            let base_revision: @[u8] = |byte_buffer|::buffer_as_bytes(@base_revision_buffer);
+                                            let short_length: u64 = |byte_buffer|::min_u64(base_revision.length, 12u64);
+                                            |stdout_console|::Console::write("check_rules: clean against ");
+                                            |stdout_console|::Console::write_line(@base_revision[0..short_length]);
+                                            0i32
                                         },
-                                        false -> {
-                                            |byte_helpers|::buffer_release(move base_rev_storage);
-                                            1
-                                        }
+                                        false -> 1i32
                                     }
                                 }
-                            }
+                            };
+                            |byte_buffer|::buffer_release(move diff_error);
+                            |byte_buffer|::buffer_release(move base_revision_buffer);
+                            code
                         }
-                    }
+                    };
+                    |byte_buffer|::buffer_release(move dangling_baseline_text);
+                    final_code
                 }
-            }
+            };
+            |text_list|::text_list_release(move violations);
+            result_code
         }
     };
-    outcome
+    exit_code
 }
 
 machine check_all_ratchet_baselines(
-    repo_root: @[u8],
+    repository_root: @[u8],
     all_counts: @|ratchet|::AllRatchetMaps,
-    violations: |dynamic_storage|::StringList
-) -> |dynamic_storage|::StringList
+    ratchet_index: u64,
+    violations: @mutable |text_list|::TextList
+)
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    blocks? step(repo_root, all_counts, 0, move violations)
-
-    machine step(
-        repo_root: @[u8],
-        all_counts: @|ratchet|::AllRatchetMaps,
-        entry_slot_index: u64,
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        blocks?
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringList = match entry_slot_index < |ratchet|::RATCHET_COUNT {
-            false -> move violations,
-            true -> {
-                let rel: @[u8] = |ratchet|::ratchet_baseline_path(entry_slot_index);
-                match blocks? read_repo_file_text(repo_root, rel) {
-                    GitTextOutcome::Failed { error_message } -> {
-                        let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @error_message) {
-                            |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                            |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
-                        };
-                        |byte_helpers|::buffer_release(move error_message);
-                        blocks? step(repo_root, all_counts, entry_slot_index + 1, move next_v)
-                    },
-                    GitTextOutcome::Ok { buffer as base_text } ->
-                        match |dynamic_storage|::string_map_new() {
-                            |dynamic_storage|::StringMapOutcome::Failed -> {
-                                |byte_helpers|::buffer_release(move base_text);
-                                blocks? step(repo_root, all_counts, entry_slot_index + 1, move violations)
-                            },
-                            |dynamic_storage|::StringMapOutcome::Ok { map as baseline_map_initial } -> {
-                                let baseline_map: |dynamic_storage|::StringMap = |ratchet|::read_baseline(
-                                    |dynamic_storage|::buffer_view(@base_text),
-                                    move baseline_map_initial
-                                );
-                                |byte_helpers|::buffer_release(move base_text);
-                                let next_v: |dynamic_storage|::StringList = |ratchet|::ratchet_violations(
-                                    entry_slot_index,
-                                    |ratchet|::counts_for_ratchet(all_counts, entry_slot_index),
-                                    @baseline_map,
-                                    move violations
-                                );
-                                |dynamic_storage|::string_map_release(move baseline_map);
-                                blocks? step(repo_root, all_counts, entry_slot_index + 1, move next_v)
-                            }
-                        }
+    match ratchet_index >= |ratchet|::RATCHET_COUNT {
+        true -> {},
+        false ->
+            match blocks? read_repository_utf8(repository_root, |ratchet|::ratchet_baseline_path(ratchet_index)) {
+                GitTextOutcome::Failed { error_message } -> {
+                    |text_list|::text_list_append(violations, |byte_buffer|::buffer_as_bytes(@error_message));
+                    |byte_buffer|::buffer_release(move error_message);
+                },
+                GitTextOutcome::Ok { buffer as baseline_text } -> {
+                    mutable baseline_map: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+                    |ratchet|::read_baseline(|byte_buffer|::buffer_as_bytes(@baseline_text), @mutable baseline_map);
+                    |byte_buffer|::buffer_release(move baseline_text);
+                    |ratchet|::ratchet_violations(ratchet_index, |ratchet|::counts_for_ratchet(all_counts, ratchet_index), @baseline_map, violations);
+                    |dynamic_storage|::count_map_release(move baseline_map);
                 }
             }
-        };
-        outcome
+    };
+    transition ratchet_index >= |ratchet|::RATCHET_COUNT {
+        true -> {},
+        false -> blocks? check_all_ratchet_baselines(repository_root, all_counts, ratchet_index + 1u64, violations)
     }
 }
 
-machine check_dangling_baseline(
-    repo_root: @[u8],
-    dangling: @|dynamic_storage|::StringMap,
-    violations: |dynamic_storage|::StringList
-) -> DanglingCheckOutcome
-    blocks?
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-{
-    let outcome: DanglingCheckOutcome = match blocks? read_repo_file_text(repo_root, |board|::dangling_baseline()) {
-        GitTextOutcome::Failed { error_message } -> DanglingCheckOutcome::Failed {
-                violations: move violations,
-                error_message: move error_message
-            },
-        GitTextOutcome::Ok { buffer as base_text } ->
-            match |dynamic_storage|::string_map_new() {
-                |dynamic_storage|::StringMapOutcome::Failed -> {
-                    |byte_helpers|::buffer_release(move base_text);
-                    DanglingCheckOutcome::Failed {
-                        violations: move violations,
-                        error_message: make_error_bytes("out of memory", "", "")
-                    }
-                },
-                |dynamic_storage|::StringMapOutcome::Ok { map as baseline_map_initial } -> {
-                    let baseline_map: |dynamic_storage|::StringMap = |board|::read_dangling_baseline(
-                        |dynamic_storage|::buffer_view(@base_text),
-                        move baseline_map_initial
-                    );
-                    let next_v: |dynamic_storage|::StringList = |board|::dangling_task_violations(dangling, @baseline_map, move violations);
-                    |dynamic_storage|::string_map_release(move baseline_map);
-                    DanglingCheckOutcome::Ok { violations: move next_v, baseline_text: move base_text }
-                }
-            }
-    };
-    outcome
-}
-
 machine run_diff_and_metadata_checks(
-    repo_root: @[u8],
-    base_rev: @[u8],
-    dangling_base_text: @[u8],
+    repository_root: @[u8],
+    base_revision: @[u8],
+    dangling_baseline_text: @[u8],
     arguments: @|dynamic_storage|::StringList,
-    has_title: bool8,
-    title_index: u64,
-    has_body_file: bool8,
-    body_file_index: u64,
-    violations: |dynamic_storage|::StringList
-) -> FinalCheckOutcome
+    options: CheckRulesOptions,
+    violations: @mutable |text_list|::TextList
+) -> |byte_buffer|::ByteBuffer
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: FinalCheckOutcome = match blocks? changed_paths(repo_root, base_rev) {
-        ChangedPathsOutcome::Failed { error_message } -> FinalCheckOutcome::Failed {
-                violations: move violations,
-                error_message: move error_message
-            },
-        ChangedPathsOutcome::Ok { statuses, paths } ->
-            match blocks? renamed_paths(repo_root, base_rev) {
-                RenamedPathsOutcome::Failed { error_message } -> {
-                    |byte_helpers|::buffer_release(move statuses);
-                    |dynamic_storage|::string_list_release(move paths);
-                    FinalCheckOutcome::Failed {
-                        violations: move violations,
-                        error_message: move error_message
+    let error_output: |byte_buffer|::ByteBuffer = match blocks? changed_paths(repository_root, base_revision) {
+        ChangedPathsOutcome::Failed { error_message } -> move error_message,
+        ChangedPathsOutcome::Ok { statuses, paths } -> {
+            let result_error: |byte_buffer|::ByteBuffer = match blocks? renamed_paths(repository_root, base_revision) {
+                RenamedPathsOutcome::Failed { error_message } -> move error_message,
+                RenamedPathsOutcome::Ok { renames } -> {
+                    mutable changed_set: |text_list|::StringSet = |text_list|::string_set_create();
+                    index_changed_paths(@paths, 0u64, @mutable changed_set);
+                    blocks? check_ratchet_increases(repository_root, base_revision, @changed_set, @renames, 0u64, violations);
+                    blocks? check_dangling_increase(repository_root, base_revision, dangling_baseline_text, @changed_set, @renames, violations);
+                    |text_list|::string_set_release(move changed_set);
+                    |text_list|::string_map_release(move renames);
+                    let status_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@statuses);
+                    |hygiene|::diff_hygiene_violations(status_slice, @paths, violations);
+                    blocks? |hygiene|::measurement_violations(repository_root, status_slice, @paths, violations);
+                    match blocks? scan_rust_anticheat(repository_root, base_revision, violations) {
+                        AnticheatOutcome::Failed { error_message } -> move error_message,
+                        AnticheatOutcome::Ok -> {
+                            blocks? check_tasks_and_pr_metadata(repository_root, arguments, options, violations);
+                            |byte_buffer|::buffer_create(0u64)
+                        }
                     }
-                },
-                RenamedPathsOutcome::Ok { new_keys as renames_new, old_list as renames_old } -> {
-                    let stat_view: @[u8] = |pages|::as_slice::<u8>(@statuses.run);
-                    let call_outcome: FinalCheckOutcome = blocks? check_with_diff_info(
-                        repo_root,
-                        base_rev,
-                        dangling_base_text,
-                        @stat_view[0..|byte_helpers|::min_u64(statuses.length, stat_view.length)],
-                        @paths,
-                        @renames_new,
-                        @renames_old,
-                        arguments,
-                        has_title,
-                        title_index,
-                        has_body_file,
-                        body_file_index,
-                        move violations
-                    );
-                    |byte_helpers|::buffer_release(move statuses);
-                    |dynamic_storage|::string_list_release(move paths);
-                    |dynamic_storage|::string_map_release(move renames_new);
-                    |dynamic_storage|::string_list_release(move renames_old);
-                    move call_outcome
                 }
-            }
-    };
-    outcome
-}
-
-machine check_with_diff_info(
-    repo_root: @[u8],
-    base_rev: @[u8],
-    dangling_base_text: @[u8],
-    statuses: @[u8],
-    paths: @|dynamic_storage|::StringList,
-    renames_new: @|dynamic_storage|::StringMap,
-    renames_old: @|dynamic_storage|::StringList,
-    arguments: @|dynamic_storage|::StringList,
-    has_title: bool8,
-    title_index: u64,
-    has_body_file: bool8,
-    body_file_index: u64,
-    violations: |dynamic_storage|::StringList
-) -> FinalCheckOutcome
-    blocks?
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
-{
-    let outcome: FinalCheckOutcome = match |dynamic_storage|::string_map_new() {
-        |dynamic_storage|::StringMapOutcome::Failed ->
-            FinalCheckOutcome::Failed {
-                violations: move violations,
-                error_message: make_error_bytes("out of memory", "", "")
-            },
-        |dynamic_storage|::StringMapOutcome::Ok { map as changed_set0 } -> {
-            let changed_set: |dynamic_storage|::StringMap = build_changed_set(paths, 0, move changed_set0);
-            let violations_step_one: |dynamic_storage|::StringList = blocks? check_ratchet_increases(
-                repo_root,
-                base_rev,
-                @changed_set,
-                renames_new,
-                renames_old,
-                0,
-                move violations
-            );
-            let violations_step_two: |dynamic_storage|::StringList = blocks? check_dangling_increase(
-                repo_root,
-                base_rev,
-                dangling_base_text,
-                @changed_set,
-                renames_new,
-                renames_old,
-                move violations_step_one
-            );
-            |dynamic_storage|::string_map_release(move changed_set);
-            let violations_step_three: |dynamic_storage|::StringList = |hygiene|::diff_hygiene_violations(statuses, paths, move violations_step_two);
-            let violations_step_four: |dynamic_storage|::StringList = blocks? |hygiene|::measurement_violations(
-                repo_root,
-                statuses,
-                paths,
-                move violations_step_three
-            );
-            match blocks? scan_rust_anticheat(repo_root, base_rev, move violations_step_four) {
-                AnticheatOutcome::Failed { violations as f_v, error_message } ->
-                    FinalCheckOutcome::Failed { violations: move f_v, error_message: move error_message },
-                AnticheatOutcome::Ok { violations as violations_step_five } ->
-                    blocks? check_tasks_and_pr_metadata(repo_root, arguments, has_title, title_index, has_body_file, body_file_index, move violations_step_five)
-            }
-        }
-    };
-    outcome
-}
-
-machine build_changed_set(
-    paths: @|dynamic_storage|::StringList,
-    entry_slot_index: u64,
-    set: |dynamic_storage|::StringMap
-) -> |dynamic_storage|::StringMap
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |dynamic_storage|::StringMap = match entry_slot_index < paths.count {
-        false -> move set,
-        true -> {
-            let next_set: |dynamic_storage|::StringMap = |dynamic_storage|::string_map_set_keep(
-                move set,
-                |dynamic_storage|::string_list_item(paths, entry_slot_index),
-                1
-            );
-            build_changed_set(paths, entry_slot_index + 1, move next_set)
-        }
-    };
-    outcome
-}
-
-machine check_ratchet_increases(
-    repo_root: @[u8],
-    base_rev: @[u8],
-    changed_set: @|dynamic_storage|::StringMap,
-    renames_new: @|dynamic_storage|::StringMap,
-    renames_old: @|dynamic_storage|::StringList,
-    entry_slot_index: u64,
-    violations: |dynamic_storage|::StringList
-) -> |dynamic_storage|::StringList
-    blocks?
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
-{
-    let outcome: |dynamic_storage|::StringList = match entry_slot_index < |ratchet|::RATCHET_COUNT {
-        false -> move violations,
-        true -> {
-            let baseline_rel: @[u8] = |ratchet|::ratchet_baseline_path(entry_slot_index);
-            let is_changed: bool8 = match |dynamic_storage|::string_map_lookup(changed_set, baseline_rel) {
-                |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
-                |dynamic_storage|::MapLookupOutcome::NotFound -> false
             };
-            let next_v: |dynamic_storage|::StringList = match is_changed {
-                false -> move violations,
-                true ->
-                    match blocks? show_git_file(repo_root, base_rev, baseline_rel) {
-                        GitTextOutcome::Failed { error_message } -> {
-                            |byte_helpers|::buffer_release(move error_message);
-                            move violations
-                        },
-                        GitTextOutcome::Ok { buffer as base_text } ->
-                            match blocks? read_repo_file_text(repo_root, baseline_rel) {
-                                GitTextOutcome::Failed { error_message } -> {
-                                    |byte_helpers|::buffer_release(move base_text);
-                                    |byte_helpers|::buffer_release(move error_message);
-                                    move violations
-                                },
-                                GitTextOutcome::Ok { buffer as head_text } -> {
-                                    let bt_view: @[u8] = |pages|::as_slice::<u8>(@base_text.run);
-                                    let ht_view: @[u8] = |pages|::as_slice::<u8>(@head_text.run);
-                                    let v_checked: |dynamic_storage|::StringList = compare_ratchet_maps(
-                                        entry_slot_index,
-                                        @bt_view[0..|byte_helpers|::min_u64(base_text.length, bt_view.length)],
-                                        @ht_view[0..|byte_helpers|::min_u64(head_text.length, ht_view.length)],
-                                        renames_new,
-                                        renames_old,
-                                        move violations
-                                    );
-                                    |byte_helpers|::buffer_release(move base_text);
-                                    |byte_helpers|::buffer_release(move head_text);
-                                    move v_checked
-                                }
-                            }
-                    }
-            };
-            blocks? check_ratchet_increases(repo_root, base_rev, changed_set, renames_new, renames_old, entry_slot_index + 1, move next_v)
+            |byte_buffer|::buffer_release(move statuses);
+            |text_list|::text_list_release(move paths);
+            move result_error
         }
     };
-    outcome
+    move error_output
 
-    machine compare_ratchet_maps(
-        entry_slot_index: u64,
-        base_text: @[u8],
-        head_text: @[u8],
-        renames_new: @|dynamic_storage|::StringMap,
-        renames_old: @|dynamic_storage|::StringList,
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
+    machine index_changed_paths(
+        paths: @|text_list|::TextList,
+        entry_index: u64,
+        destination: @mutable |text_list|::StringSet
+    )
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_map_new() {
-            |dynamic_storage|::StringMapOutcome::Failed -> move violations,
-            |dynamic_storage|::StringMapOutcome::Ok { map as buffer_step_zero } ->
-                match |dynamic_storage|::string_map_new() {
-                    |dynamic_storage|::StringMapOutcome::Failed -> {
-                        |dynamic_storage|::string_map_release(move buffer_step_zero);
-                        move violations
-                    },
-                    |dynamic_storage|::StringMapOutcome::Ok { map as head_baseline_map } -> {
-                        let baseline_map: |dynamic_storage|::StringMap = |ratchet|::read_baseline(base_text, move buffer_step_zero);
-                        let h_map: |dynamic_storage|::StringMap = |ratchet|::read_baseline(head_text, move head_baseline_map);
-                        let next_v: |dynamic_storage|::StringList = |ratchet|::ratchet_baseline_increase_violations(
-                            entry_slot_index,
-                            @baseline_map,
-                            @h_map,
-                            renames_new,
-                            renames_old,
-                            move violations
-                        );
-                        |dynamic_storage|::string_map_release(move baseline_map);
-                        |dynamic_storage|::string_map_release(move h_map);
-                        move next_v
-                    }
-                }
+        let finished: bool8 = entry_index >= |text_list|::text_list_count(paths);
+        match finished {
+            true -> {},
+            false -> {
+                _ = |text_list|::string_set_insert(destination, |text_list|::text_list_at(paths, entry_index));
+            }
         };
-        outcome
+        transition finished {
+            true -> {},
+            false -> index_changed_paths(paths, entry_index + 1u64, destination)
+        }
+    }
+}
+
+machine check_ratchet_increases(
+    repository_root: @[u8],
+    base_revision: @[u8],
+    changed_set: @|text_list|::StringSet,
+    renames: @|text_list|::StringMap,
+    ratchet_index: u64,
+    violations: @mutable |text_list|::TextList
+)
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    match ratchet_index >= |ratchet|::RATCHET_COUNT {
+        true -> {},
+        false -> {
+            let baseline_path: @[u8] = |ratchet|::ratchet_baseline_path(ratchet_index);
+            match |text_list|::string_set_contains(changed_set, baseline_path) {
+                false -> {},
+                true ->
+                    match blocks? show_git_file(repository_root, base_revision, baseline_path) {
+                        GitTextOutcome::Failed { error_message } -> |byte_buffer|::buffer_release(move error_message),
+                        GitTextOutcome::Ok { buffer as base_text } -> {
+                            match blocks? read_repository_utf8(repository_root, baseline_path) {
+                                GitTextOutcome::Failed { error_message } -> |byte_buffer|::buffer_release(move error_message),
+                                GitTextOutcome::Ok { buffer as head_text } -> {
+                                    mutable base_map: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+                                    mutable head_map: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+                                    |ratchet|::read_baseline(|byte_buffer|::buffer_as_bytes(@base_text), @mutable base_map);
+                                    |ratchet|::read_baseline(|byte_buffer|::buffer_as_bytes(@head_text), @mutable head_map);
+                                    |ratchet|::ratchet_baseline_increase_violations(ratchet_index, @base_map, @head_map, renames, violations);
+                                    |dynamic_storage|::count_map_release(move base_map);
+                                    |dynamic_storage|::count_map_release(move head_map);
+                                    |byte_buffer|::buffer_release(move head_text);
+                                }
+                            };
+                            |byte_buffer|::buffer_release(move base_text);
+                        }
+                    }
+            };
+        }
+    };
+    transition ratchet_index >= |ratchet|::RATCHET_COUNT {
+        true -> {},
+        false -> blocks? check_ratchet_increases(repository_root, base_revision, changed_set, renames, ratchet_index + 1u64, violations)
     }
 }
 
 machine check_dangling_increase(
-    repo_root: @[u8],
-    base_rev: @[u8],
-    dangling_base_text: @[u8],
-    changed_set: @|dynamic_storage|::StringMap,
-    renames_new: @|dynamic_storage|::StringMap,
-    renames_old: @|dynamic_storage|::StringList,
-    violations: |dynamic_storage|::StringList
-) -> |dynamic_storage|::StringList
+    repository_root: @[u8],
+    base_revision: @[u8],
+    dangling_baseline_text: @[u8],
+    changed_set: @|text_list|::StringSet,
+    renames: @|text_list|::StringMap,
+    violations: @mutable |text_list|::TextList
+)
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let is_changed: bool8 = match |dynamic_storage|::string_map_lookup(changed_set, |board|::dangling_baseline()) {
-        |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
-        |dynamic_storage|::MapLookupOutcome::NotFound -> false
-    };
-    let outcome: |dynamic_storage|::StringList = match is_changed {
-        false -> move violations,
+    match |text_list|::string_set_contains(changed_set, |board|::dangling_baseline()) {
+        false -> {},
         true ->
-            match blocks? show_git_file(repo_root, base_rev, |board|::dangling_baseline()) {
-                GitTextOutcome::Failed { error_message } -> {
-                    |byte_helpers|::buffer_release(move error_message);
-                    move violations
-                },
-                GitTextOutcome::Ok { buffer as base_text } ->
-                    match |dynamic_storage|::string_map_new() {
-                        |dynamic_storage|::StringMapOutcome::Failed -> {
-                            |byte_helpers|::buffer_release(move base_text);
-                            move violations
-                        },
-                        |dynamic_storage|::StringMapOutcome::Ok { map as buffer_step_zero } ->
-                            match |dynamic_storage|::string_map_new() {
-                                |dynamic_storage|::StringMapOutcome::Failed -> {
-                                    |byte_helpers|::buffer_release(move base_text);
-                                    |dynamic_storage|::string_map_release(move buffer_step_zero);
-                                    move violations
-                                },
-                                |dynamic_storage|::StringMapOutcome::Ok { map as head_baseline_map } -> {
-                                    let b_entries: |dynamic_storage|::StringMap = |board|::read_dangling_baseline(
-                                        |dynamic_storage|::buffer_view(@base_text),
-                                        move buffer_step_zero
-                                    );
-                                    let h_entries: |dynamic_storage|::StringMap = |board|::read_dangling_baseline(dangling_base_text, move head_baseline_map);
-                                    |byte_helpers|::buffer_release(move base_text);
-                                    let next_v: |dynamic_storage|::StringList = scan_head_dangling(
-                                        @b_entries,
-                                        @h_entries,
-                                        renames_new,
-                                        renames_old,
-                                        move violations
-                                    );
-                                    |dynamic_storage|::string_map_release(move b_entries);
-                                    |dynamic_storage|::string_map_release(move h_entries);
-                                    move next_v
-                                }
-                            }
-                    }
+            match blocks? show_git_file(repository_root, base_revision, |board|::dangling_baseline()) {
+                GitTextOutcome::Failed { error_message } -> |byte_buffer|::buffer_release(move error_message),
+                GitTextOutcome::Ok { buffer as base_text } -> {
+                    mutable base_entries: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+                    mutable head_entries: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+                    |board|::read_dangling_baseline(|byte_buffer|::buffer_as_bytes(@base_text), @mutable base_entries);
+                    |board|::read_dangling_baseline(dangling_baseline_text, @mutable head_entries);
+                    |byte_buffer|::buffer_release(move base_text);
+                    let sorted_head: |text_list|::TextList = |dynamic_storage|::count_map_sorted_keys(@head_entries);
+                    check_head_entries(@base_entries, @head_entries, renames, @sorted_head, 0u64, violations);
+                    |text_list|::text_list_release(move sorted_head);
+                    |dynamic_storage|::count_map_release(move base_entries);
+                    |dynamic_storage|::count_map_release(move head_entries);
+                }
             }
     };
-    outcome
 
-    machine scan_head_dangling(
-        b_entries: @|dynamic_storage|::StringMap,
-        h_entries: @|dynamic_storage|::StringMap,
-        renames_new: @|dynamic_storage|::StringMap,
-        renames_old: @|dynamic_storage|::StringList,
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
+    machine check_head_entries(
+        base_entries: @|dynamic_storage|::CountMap,
+        head_entries: @|dynamic_storage|::CountMap,
+        renames_map: @|text_list|::StringMap,
+        sorted_keys: @|text_list|::TextList,
+        entry_index: u64,
+        output_violations: @mutable |text_list|::TextList
+    )
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_map_sorted_indices(h_entries) {
-            |dynamic_storage|::SortedIndicesOutcome::Failed { indices as failed_item } -> {
-                |dynamic_storage|::u64_list_release(move failed_item);
-                move violations
-            },
-            |dynamic_storage|::SortedIndicesOutcome::Ok { indices as sorted } -> {
-                let next_v: |dynamic_storage|::StringList = loop_head(b_entries, h_entries, renames_new, renames_old, @sorted, 0, move violations);
-                |dynamic_storage|::u64_list_release(move sorted);
-                move next_v
-            }
-        };
-        outcome
-    }
-
-    machine loop_head(
-        b_entries: @|dynamic_storage|::StringMap,
-        h_entries: @|dynamic_storage|::StringMap,
-        renames_new: @|dynamic_storage|::StringMap,
-        renames_old: @|dynamic_storage|::StringList,
-        sorted: @|dynamic_storage|::U64List,
-        scan_position: u64,
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringList = match scan_position < sorted.count {
-            false -> move violations,
-            true -> {
-                let map_entry_index: u64 = |dynamic_storage|::u64_list_get(sorted, scan_position);
-                let pair_key: @[u8] = |dynamic_storage|::string_map_key(h_entries, map_entry_index);
-                let path_length: u64 = |dynamic_storage|::string_map_value(h_entries, map_entry_index);
+        let finished: bool8 = entry_index >= |text_list|::text_list_count(sorted_keys);
+        match finished {
+            true -> {},
+            false -> {
+                let pair_key: @[u8] = |text_list|::text_list_at(sorted_keys, entry_index);
+                let path_length: u64 = match |dynamic_storage|::count_map_lookup(head_entries, pair_key) {
+                    |dynamic_storage|::CountLookup::Found { value } -> value,
+                    |dynamic_storage|::CountLookup::Missing -> 0u64
+                };
                 let path: @[u8] = match path_length <= pair_key.length {
                     true -> @pair_key[0..path_length],
                     false -> @pair_key[0..0]
                 };
-                let task_start: u64 = path_length +| 1;
-                let task: @[u8] = match path_length < pair_key.length && task_start <= pair_key.length {
+                let task_start: u64 = path_length +| 1u64;
+                let task_id: @[u8] = match path_length < pair_key.length && task_start <= pair_key.length {
                     true -> @pair_key[task_start..pair_key.length],
                     false -> @pair_key[0..0]
                 };
-                let existed_direct: bool8 = match |dynamic_storage|::string_map_lookup(b_entries, pair_key) {
-                    |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
-                    |dynamic_storage|::MapLookupOutcome::NotFound -> false
-                };
-                let existed_rename: bool8 = match existed_direct {
+                let existed: bool8 = match |dynamic_storage|::count_map_contains(base_entries, pair_key) {
                     true -> true,
-                    false -> check_renamed_pair(b_entries, renames_new, renames_old, path, task)
+                    false ->
+                        match |text_list|::string_map_get(renames_map, path) {
+                            |text_list|::StringMapLookup::Missing -> false,
+                            |text_list|::StringMapLookup::Found { value as old_path } -> {
+                                let renamed_key: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(old_path, " ", task_id);
+                                let found_old: bool8 = |dynamic_storage|::count_map_contains(base_entries, |byte_buffer|::buffer_as_bytes(@renamed_key));
+                                |byte_buffer|::buffer_release(move renamed_key);
+                                found_old
+                            }
+                        }
                 };
-                let next_v: |dynamic_storage|::StringList = match existed_rename {
-                    true -> move violations,
-                    false -> emit_added_dangling(pair_key, move violations)
-                };
-                loop_head(b_entries, h_entries, renames_new, renames_old, sorted, scan_position + 1, move next_v)
-            }
-        };
-        outcome
-    }
-
-    machine check_renamed_pair(
-        b_entries: @|dynamic_storage|::StringMap,
-        renames_new: @|dynamic_storage|::StringMap,
-        renames_old: @|dynamic_storage|::StringList,
-        path: @[u8],
-        task: @[u8]
-    ) -> bool8
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: bool8 = match |dynamic_storage|::string_map_lookup(renames_new, path) {
-            |dynamic_storage|::MapLookupOutcome::NotFound -> false,
-            |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as old_index } -> {
-                let old_path: @[u8] = |dynamic_storage|::string_list_item(renames_old, old_index);
-                match |byte_helpers|::buffer_allocate(old_path.length +| task.length +| 4) {
-                    |byte_helpers|::BufferCreateOutcome::Failed -> false,
-                    |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
-                        let key_b0: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move buffer_step_zero, old_path);
-                        let key_b1: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_byte_keep(move key_b0, 32);
-                        let key_b2: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move key_b1, task);
-                        let found: bool8 = match |dynamic_storage|::string_map_lookup(b_entries, |dynamic_storage|::buffer_view(@key_b2)) {
-                            |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
-                            |dynamic_storage|::MapLookupOutcome::NotFound -> false
-                        };
-                        |byte_helpers|::buffer_release(move key_b2);
-                        found
+                match existed {
+                    true -> {},
+                    false -> {
+                        let message: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join4(
+                            |board|::dangling_baseline(),
+                            ": added dangling task citation `",
+                            pair_key,
+                            "` relative to base; entries may only be removed"
+                        );
+                        |text_list|::text_list_append(output_violations, |byte_buffer|::buffer_as_bytes(@message));
+                        |byte_buffer|::buffer_release(move message);
                     }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine emit_added_dangling(
-        pair_key: @[u8],
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(pair_key.length +| 160) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move buffer_step_zero, |board|::dangling_baseline());
-                let message_step_one: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(
-                    move message_step_zero,
-                    ": added dangling task citation `"
-                );
-                let message_step_two: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_one, pair_key);
-                let message_step_three: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(
-                    move message_step_two,
-                    "` relative to base; entries may only be removed"
-                );
-                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_three) {
-                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
-                |byte_helpers|::buffer_release(move message_step_three);
-                move next_v
             }
         };
-        outcome
+        transition finished {
+            true -> {},
+            false -> check_head_entries(base_entries, head_entries, renames_map, sorted_keys, entry_index + 1u64, output_violations)
+        }
     }
 }
 
 machine check_tasks_and_pr_metadata(
-    repo_root: @[u8],
+    repository_root: @[u8],
     arguments: @|dynamic_storage|::StringList,
-    has_title: bool8,
-    title_index: u64,
-    has_body_file: bool8,
-    body_file_index: u64,
-    violations: |dynamic_storage|::StringList
-) -> FinalCheckOutcome
+    options: CheckRulesOptions,
+    violations: @mutable |text_list|::TextList
+)
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: FinalCheckOutcome = match blocks? read_repo_file_text(repo_root, |board|::tasks_board()) {
-        GitTextOutcome::Ok { buffer as head_tasks } ->
-            blocks? finish_tasks_and_metadata(repo_root, arguments, has_title, title_index, has_body_file, body_file_index, move head_tasks, move violations),
+    match blocks? read_repository_utf8(repository_root, |board|::tasks_board()) {
+        GitTextOutcome::Ok { buffer as head_tasks } -> {
+            |board|::tasks_board_violations(|byte_buffer|::buffer_as_bytes(@head_tasks), violations);
+            |byte_buffer|::buffer_release(move head_tasks);
+        },
         GitTextOutcome::Failed { error_message } -> {
-            |byte_helpers|::buffer_release(move error_message);
-            match blocks? show_git_file(repo_root, "HEAD", |board|::tasks_board()) {
-                GitTextOutcome::Failed { error_message as fallback_error } -> {
-                    |byte_helpers|::buffer_release(move fallback_error);
-                    blocks? finish_pr_metadata(repo_root, arguments, has_title, title_index, has_body_file, body_file_index, move violations)
-                },
-                GitTextOutcome::Ok { buffer as head_tasks } ->
-                    blocks? finish_tasks_and_metadata(
-                        repo_root,
-                        arguments,
-                        has_title,
-                        title_index,
-                        has_body_file,
-                        body_file_index,
-                        move head_tasks,
-                        move violations
-                    )
-            }
-        }
-    };
-    outcome
-}
-
-machine finish_tasks_and_metadata(
-    repo_root: @[u8],
-    arguments: @|dynamic_storage|::StringList,
-    has_title: bool8,
-    title_index: u64,
-    has_body_file: bool8,
-    body_file_index: u64,
-    head_tasks: |byte_helpers|::DynamicBytes,
-    violations: |dynamic_storage|::StringList
-) -> FinalCheckOutcome
-    blocks?
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
-{
-    let violations_step_one: |dynamic_storage|::StringList = |board|::tasks_board_violations(|dynamic_storage|::buffer_view(@head_tasks), move violations);
-    |byte_helpers|::buffer_release(move head_tasks);
-    blocks? finish_pr_metadata(repo_root, arguments, has_title, title_index, has_body_file, body_file_index, move violations_step_one)
-}
-
-machine finish_pr_metadata(
-    repo_root: @[u8],
-    arguments: @|dynamic_storage|::StringList,
-    has_title: bool8,
-    title_index: u64,
-    has_body_file: bool8,
-    body_file_index: u64,
-    violations: |dynamic_storage|::StringList
-) -> FinalCheckOutcome
-    blocks?
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
-{
-    let args_text_view: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-    let violations_step_two: |dynamic_storage|::StringList = match has_title {
-        false -> move violations,
-        true -> {
-            let t_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(arguments, title_index, args_text_view.length);
-            blocks? check_title_arg(repo_root, @args_text_view[t_span.start..t_span.end_offset], move violations)
-        }
-    };
-    let violations_step_three: |dynamic_storage|::StringList = match has_body_file {
-        false -> move violations_step_two,
-        true -> {
-            let bf_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(arguments, body_file_index, args_text_view.length);
-            blocks? check_body_file_arg(
-                repo_root,
-                arguments,
-                has_title,
-                title_index,
-                @args_text_view[bf_span.start..bf_span.end_offset],
-                move violations_step_two
-            )
-        }
-    };
-    FinalCheckOutcome::Ok { violations: move violations_step_three }
-}
-
-machine check_title_arg(
-    repo_root: @[u8],
-    title_arg: @[u8],
-    violations: |dynamic_storage|::StringList
-) -> |dynamic_storage|::StringList
-    blocks?
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-{
-    let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_map_new() {
-        |dynamic_storage|::StringMapOutcome::Failed -> move violations,
-        |dynamic_storage|::StringMapOutcome::Ok { map as lanes_map0 } -> {
-            let agents_text: |byte_helpers|::DynamicBytes = match blocks? read_repo_file_text(repo_root, "AGENTS.md") {
-                GitTextOutcome::Ok { buffer as ok } -> move ok,
-                GitTextOutcome::Failed { error_message } -> {
-                    |byte_helpers|::buffer_release(move error_message);
-                    make_error_bytes("", "", "")
+            |byte_buffer|::buffer_release(move error_message);
+            match blocks? show_git_file(repository_root, "HEAD", |board|::tasks_board()) {
+                GitTextOutcome::Failed { error_message as fallback_error } -> |byte_buffer|::buffer_release(move fallback_error),
+                GitTextOutcome::Ok { buffer as head_tasks } -> {
+                    |board|::tasks_board_violations(|byte_buffer|::buffer_as_bytes(@head_tasks), violations);
+                    |byte_buffer|::buffer_release(move head_tasks);
                 }
             };
-            let lanes_map: |dynamic_storage|::StringMap = |commit_metadata|::parse_lanes(|dynamic_storage|::buffer_view(@agents_text), move lanes_map0);
-            |byte_helpers|::buffer_release(move agents_text);
-            let next_v: |dynamic_storage|::StringList = |commit_metadata|::subject_violations(title_arg, @lanes_map, move violations);
-            |dynamic_storage|::string_map_release(move lanes_map);
-            move next_v
         }
     };
-    outcome
-}
-
-machine check_body_file_arg(
-    repo_root: @[u8],
-    arguments: @|dynamic_storage|::StringList,
-    has_title: bool8,
-    title_index: u64,
-    body_file_arg: @[u8],
-    violations: |dynamic_storage|::StringList
-) -> |dynamic_storage|::StringList
-    blocks?
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-{
-    let body_storage: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_allocate(4096) {
-        |byte_helpers|::BufferCreateOutcome::Failed -> make_error_bytes("", "", ""),
-        |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } ->
-            match blocks? |dynamic_storage|::read_entire_file_exact(body_file_arg, move buffer_step_zero) {
-                |dynamic_storage|::FileReadOutcome::Ok { buffer as ok } -> {
-                    match |byte_observation|::valid_utf8(|dynamic_storage|::buffer_view(@ok)) {
-                        true -> move ok,
-                        false -> {
-                            |byte_helpers|::buffer_release(move ok);
-                            make_error_bytes("", "", "")
-                        }
-                    }
-                },
-                |dynamic_storage|::FileReadOutcome::Failed { buffer as failed_item } -> {
-                    |byte_helpers|::buffer_release(move failed_item);
-                    make_error_bytes("", "", "")
-                }
-            }
-    };
-    let body: @[u8] = |dynamic_storage|::buffer_view(@body_storage);
-    let violations_step_one: |dynamic_storage|::StringList = |commit_metadata|::provenance_violations(body, move violations);
-    let violations_step_two: |dynamic_storage|::StringList = match has_title {
-        false -> move violations_step_one,
+    match options.has_title {
+        false -> {},
         true -> {
-            let title_arg: @[u8] = |dynamic_storage|::string_list_item(arguments, title_index);
-            let guard_violation_count: |dynamic_storage|::StringList = |commit_metadata|::gate_violations(title_arg, body, move violations_step_one);
-            let provider_violation_count: |dynamic_storage|::StringList = |commit_metadata|::proof_violations(title_arg, body, move guard_violation_count);
-            blocks? |commit_metadata|::spec_violations(title_arg, body, repo_root, move provider_violation_count)
+            mutable allowed_lanes: |text_list|::StringSet = |text_list|::string_set_create();
+            match blocks? read_repository_utf8(repository_root, "AGENTS.md") {
+                GitTextOutcome::Failed { error_message } -> |byte_buffer|::buffer_release(move error_message),
+                GitTextOutcome::Ok { buffer as agents_text } -> {
+                    |commit_metadata|::parse_lanes(|byte_buffer|::buffer_as_bytes(@agents_text), @mutable allowed_lanes);
+                    |byte_buffer|::buffer_release(move agents_text);
+                }
+            };
+            |commit_metadata|::subject_violations(|dynamic_storage|::string_list_item(arguments, options.title_index), @allowed_lanes, violations);
+            |text_list|::string_set_release(move allowed_lanes);
         }
     };
-    |byte_helpers|::buffer_release(move body_storage);
-    move violations_step_two
+    match options.has_body_file {
+        false -> {},
+        true -> {
+            let body_path: @[u8] = |dynamic_storage|::string_list_item(arguments, options.body_file_index);
+            let body_storage: |byte_buffer|::ByteBuffer = match blocks? |dynamic_storage|::read_utf8_file(body_path) {
+                |host_io|::FileReadOutcome::Ok { contents } -> move contents,
+                |host_io|::FileReadOutcome::Missing -> |byte_buffer|::buffer_create(0u64),
+                |host_io|::FileReadOutcome::Failed { kind as _ } -> |byte_buffer|::buffer_create(0u64)
+            };
+            |commit_metadata|::provenance_violations(|byte_buffer|::buffer_as_bytes(@body_storage), violations);
+            match options.has_title {
+                false -> {},
+                true -> {
+                    let body_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@body_storage);
+                    let title_slice: @[u8] = |dynamic_storage|::string_list_item(arguments, options.title_index);
+                    |commit_metadata|::gate_violations(title_slice, body_slice, violations);
+                    |commit_metadata|::proof_violations(title_slice, body_slice, violations);
+                    blocks? |commit_metadata|::spec_violations(title_slice, body_slice, repository_root, violations);
+                }
+            };
+            |byte_buffer|::buffer_release(move body_storage);
+        }
+    };
 }
 
 machine print_all_violations(
-    violations: @|dynamic_storage|::StringList,
-    entry_slot_index: u64
+    violations: @|text_list|::TextList,
+    entry_index: u64
 )
     blocks?
     terminates?
     reaches |process_authority|::StandardError
 {
-    match entry_slot_index < violations.count {
-        false -> {},
-        true -> {
-            blocks? print_error_line("check_rules: ", |dynamic_storage|::string_list_item(violations, entry_slot_index));
-            blocks? print_all_violations(violations, entry_slot_index + 1)
-        }
+    let finished: bool8 = entry_index >= |text_list|::text_list_count(violations);
+    match finished {
+        true -> {},
+        false -> blocks? print_error_line("check_rules: ", |text_list|::text_list_at(violations, entry_index))
     };
+    transition finished {
+        true -> {},
+        false -> blocks? print_all_violations(violations, entry_index + 1u64)
+    }
 }

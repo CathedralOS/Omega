@@ -27,8 +27,11 @@ machine build(
         Build::service::<|filesystem_authority|::FilesystemNamespaceMutation>(builder),
         Build::service::<|filesystem_authority|::DirectoryEnumeration>(builder)
     ];
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    _ = |dependency|::add(builder, system, @allowed[..]);
+    let system_dependency: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dependency, @allowed[..]);
+
+    let shared_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../shared" });
+    _ = |dependency|::add(builder, shared_dependency, @allowed[..]);
 
     _ = builder.tests.group::<|suite|::PureSuite::run>();
     _ = builder.tests.group::<|suite|::MemorySuite::run>();
