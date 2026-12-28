@@ -800,3 +800,41 @@ public machine test_verdict_unsafe_atoms_accessors_and_reset()
     ) == 0u8);
     |checked_program_verdict|::verdict_release(move verdict);
 }
+
+public machine test_advance_value_wave_unbounded_base_and_fail_closed_limit()
+    satisfies VerdictResetTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable verdict: |checked_program_verdict|::CheckedProgramVerdict = match |checked_program_verdict|::verdict_create() {
+        |checked_program_verdict|::VerdictCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |checked_program_verdict|::VerdictCreateOutcome::Ok { verdict as created } -> move created
+    };
+    |checked_program_verdict|::init_checked_verdict_for_values(@mutable verdict, 8u64);
+    |checked_program_verdict|::set_value_range_slot(@mutable verdict, 2u64, |checked_program_verdict|::unsigned_interval(3u64, 9u64));
+    _ = |checked_program_verdict|::set_checked_call(@mutable verdict, 0u64, |checked_program_verdict|::CheckedCall { caller_slot: 1u32, callee_slot: 2u32 });
+    verdict.calls.count = 1u64;
+    |checked_program_verdict|::set_machine_unsafe_atoms(
+        @mutable verdict,
+        0u64,
+        |checked_program_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ,
+        |checked_program_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ
+    );
+
+    // Positive twin: advancing wave past legacy 3,145,728 base succeeds cleanly,
+    // resets wave-local value rows, and retains whole-program call edges & unsafe atoms.
+    |checked_program_verdict|::advance_value_wave(@mutable verdict, 3200000u64, 16u64);
+    assert_true(verdict.refusal.kind == |checked_program_verdict|::CHECK_REFUSAL_NONE);
+    assert_true(verdict.wave_instruction_base == 3200000u64);
+    assert_true(!|checked_program_verdict|::range_known_at(@verdict, 2u64));
+    assert_true(verdict.calls.count == 1u64 && |checked_program_verdict|::machine_unsafe_atoms_raw(@verdict, 0u64) == |checked_program_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ);
+    |checked_program_verdict|::set_value_range_slot(@mutable verdict, 3200004u64, |checked_program_verdict|::unsigned_interval(11u64, 15u64));
+    assert_true(|checked_program_verdict|::range_known_at(@verdict, 3200004u64) && |checked_program_verdict|::value_range_at(@verdict, 3200004u64).minimum == 11i128);
+
+    // Negative twin: count exceeding the u32 handle domain (4,294,967,294) fails closed without allocating.
+    |checked_program_verdict|::advance_value_wave(@mutable verdict, 0u64, 4294967295u64);
+    assert_true(verdict.refusal.kind == |checked_program_verdict|::CHECK_REFUSAL_CAPACITY);
+    |checked_program_verdict|::verdict_release(move verdict);
+}
