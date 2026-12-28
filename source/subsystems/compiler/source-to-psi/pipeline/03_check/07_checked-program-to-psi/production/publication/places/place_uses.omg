@@ -338,24 +338,37 @@ machine mark_value_uses(
                     },
                     false -> {}
                 };
-                match source.op == |lowered_ir|::OP_LOAD_LOCAL {
-                    true -> record_storage_use(last_storage_use, source.arg_a, (cursor + 1u64) as u32),
-                    false -> {
-                        match (source.op == |lowered_ir|::OP_INDEX_READ || source.op == |lowered_ir|::OP_FIELD_READ) && base > 0u64 && base < argument_id
-                                && base_slot < insts.length {
-                            true -> {
-                                let array: |lowered_ir|::LoweredInst = insts[base_slot];
-                                match array.op == |lowered_ir|::OP_LOAD_LOCAL {
-                                    true -> record_storage_use(last_storage_use, array.arg_a, (cursor + 1u64) as u32),
-                                    false -> {}
-                                }
-                            },
-                            false -> {}
-                        }
-                    }
-                }
+                record_projected_local_use(insts, last_storage_use, argument_id, (cursor + 1u64) as u32, 16u64)
             },
             false -> {}
+        };
+    }
+
+    machine record_projected_local_use(
+        insts: @[|lowered_ir|::LoweredInst],
+        last_storage_use: @mutable [u32],
+        value_id: u64,
+        use_instruction: u32,
+        depth: u64
+    )
+        terminates by depth
+    {
+        let value_slot: u64 = value_id -| 1u64;
+        match depth == 0u64 || value_id == 0u64 || value_slot >= insts.length {
+            true -> {},
+            false -> {
+                let current: |lowered_ir|::LoweredInst = insts[value_slot];
+                let is_projection: bool8 = current.op == |lowered_ir|::OP_INDEX_READ || current.op == |lowered_ir|::OP_FIELD_READ || current.op == |lowered_ir|::OP_DEREF
+                    || current.op == |lowered_ir|::OP_CAST;
+                match current.op == |lowered_ir|::OP_LOAD_LOCAL {
+                    true -> record_storage_use(last_storage_use, current.arg_a, use_instruction),
+                    false ->
+                        match is_projection && (current.arg_a as u64) > 0u64 && (current.arg_a as u64) < value_id {
+                            true -> record_projected_local_use(insts, last_storage_use, current.arg_a as u64, use_instruction, depth - 1u64),
+                            false -> {}
+                        }
+                }
+            }
         };
     }
 

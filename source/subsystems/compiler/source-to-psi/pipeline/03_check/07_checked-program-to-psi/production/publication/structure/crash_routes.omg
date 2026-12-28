@@ -22,7 +22,7 @@ machine has_loan_consumer(
     remaining: u64
 ) -> bool8 {
     let next: u64 = match slot < program.insts.length && remaining > 1 {
-        true -> |returned_borrow|::consumer_slot(typed, program, |lowered_ir|::insts_at(program, slot).type_id as u32, slot + 1, remaining - 1),
+        true -> |returned_borrow|::single_consumer(typed, program, |lowered_ir|::insts_at(program, slot).type_id as u32, slot + 1, remaining - 1),
         false -> 0
     };
     let outcome: bool8 = match {
@@ -33,6 +33,37 @@ machine has_loan_consumer(
             let callee: u32 = |lowered_ir|::find_machine_by_spec(program, |lowered_ir|::insts_at(program, next).arg_a);
             let routes: DeclaredCrashes = declared_crashes(program, callee as u64, 0, DeclaredCrashes { .. });
             callee != 0 && !routes.invalid && routes.mask == 0
+        }
+    };
+    outcome
+}
+
+// A block-scoped returned borrow retires at block end, so no call in the
+// remaining block tail may exit on a crash edge while the loan is live.
+machine block_tail_crash_free(
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0u64 -> true,
+        slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
+        _ -> {
+            let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
+            match {
+                instruction.op == |lowered_ir|::OP_INDIRECT_CALL -> false,
+                instruction.op == |lowered_ir|::OP_CALL -> {
+                    let callee: u32 = |lowered_ir|::find_machine_by_spec(program, instruction.arg_a);
+                    let routes: DeclaredCrashes = declared_crashes(program, callee as u64, 0u64, DeclaredCrashes { .. });
+                    match callee != 0u32 && !routes.invalid && routes.mask == 0u8 {
+                        true -> block_tail_crash_free(program, slot + 1u64, remaining - 1u64),
+                        false -> false
+                    }
+                },
+                _ -> block_tail_crash_free(program, slot + 1u64, remaining - 1u64)
+            }
         }
     };
     outcome

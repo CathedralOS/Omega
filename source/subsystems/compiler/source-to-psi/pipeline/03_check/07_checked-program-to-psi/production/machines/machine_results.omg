@@ -211,6 +211,16 @@ public machine return_place(
                 |projection|::whole(carrier)
             )
         },
+        shape.referent != 0 && (|lowered_program|::insts_at(program, value_id - 1).op == |lowered_program|::OP_LOAD_LOCAL || |lowered_program|::insts_at(program, value_id - 1).op == |lowered_program|::OP_CAST) && |returned_borrow|::is_referent_place(places[value_id - 1], input) -> {
+            let carrier: |projection|::Place = places[value_id - 1];
+            let valid_result_place: bool8 = carrier.id > 0u64 && matches_operation_result(input, carrier.id, shape.storage, input.struct_op_result_count);
+            carrier.access == shape.access && carrier.storage == shape.referent && valid_result_place && |codec|::push_structural_return(
+                input,
+                block_slot_index,
+                edge,
+                carrier.id
+            )
+        },
         shape.referent != 0 -> {
             let place: u64 = |returned_borrow|::establish(
                 program,
@@ -229,4 +239,20 @@ public machine return_place(
         _ -> |codec|::push_structural_return(input, block_slot_index, edge, |projection|::whole(places[value_id - 1]))
     };
     outcome
+
+    machine matches_operation_result(
+        input: @|codec|::CanonicalPublishInput,
+        place_id: u64,
+        storage_type: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> false,
+            remaining > input.struct_op_results.length -> false,
+            input.struct_op_results[remaining - 1u64].place_id == place_id && input.struct_op_results[remaining - 1u64].structural_type == storage_type -> true,
+            _ -> matches_operation_result(input, place_id, storage_type, remaining - 1u64)
+        }
+    }
 }

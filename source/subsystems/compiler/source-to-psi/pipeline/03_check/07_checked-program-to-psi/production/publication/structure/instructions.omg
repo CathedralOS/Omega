@@ -135,10 +135,44 @@ machine advance_op_and_value(
 machine finish_pending_views(
     inst_base: u64,
     inst_count: u64,
+    preserve_forwarded: bool8,
     state: @mutable |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) {
+    match preserve_forwarded && state.forwarded_return != 0u32 && state.pending_views != 0u64 {
+        true -> {
+            let return_slot: u64 = (state.forwarded_return as u64) -| 1u64;
+            match return_slot >= inst_base && return_slot < inst_base +| inst_count && return_slot < arenas.value_places.length {
+                true -> {
+                    let return_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, return_slot);
+                    let origin_one_based: u64 = return_place.resident_source as u64;
+                    match return_place.id != 0u64 && origin_one_based > inst_base && origin_one_based <= inst_base +| inst_count && origin_one_based <= arenas.value_places.length {
+                        true -> {
+                            let origin_slot: u64 = origin_one_based - 1u64;
+                            let origin_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, origin_slot);
+                            match origin_place.id == return_place.id && origin_place.resident_source == return_place.resident_source && origin_place.parent_view == 0u64 {
+                                true -> {
+                                    |arenas_mod|::set_value_place_resident_source(arenas, origin_slot, 0u32);
+                                    match return_slot != origin_slot {
+                                        true -> {
+                                            |arenas_mod|::set_value_place_resident_source(arenas, return_slot, 0u32);
+                                        },
+                                        false -> {}
+                                    };
+                                    state.pending_views = state.pending_views -| 1u64;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
     match state.pending_views == 0u64 {
         true -> {},
         false -> {
@@ -203,7 +237,7 @@ machine emit_block_ops(
         terminates by inst_count - offset
     {
         match offset < inst_count {
-            false -> finish_pending_views(inst_base, inst_count, state, workspace, arenas),
+            false -> finish_pending_views(inst_base, inst_count, true, state, workspace, arenas),
             true -> {
                 let instruction_slot: u64 = inst_base + offset;
                 let original: |lowered_ir|::LoweredInst = match instruction_slot < insts.length {
@@ -1091,10 +1125,9 @@ machine emit_block_param(
     requires offset < inst_count
 {
     let type_id: u32 = instruction.type_id as u32;
-    match offset == 0u64 && (|projection|::owned_call_type(@typed.pool, type_id) || |joins|::exclusive_integer(typed, type_id) || |views|::shared_bytes(
-            @typed.pool,
-            type_id
-        )) {
+    let is_exclusive_scalar: bool8 = |joins|::exclusive_integer(typed, type_id);
+    let is_slice_view: bool8 = |joins|::borrowed_slice_view(typed, type_id);
+    match offset == 0u64 && (|projection|::owned_call_type(@typed.pool, type_id) || |joins|::borrowed_scalar_reference(typed, type_id) || is_slice_view) {
         true -> {
             let block: u64 = (workspace.input.blocks.count -| state.first_block) +| 1u64;
             let place: |projection|::Place = |joins|::parameter(
@@ -1110,7 +1143,7 @@ machine emit_block_param(
                 place.id == 0u64 -> {
                     state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE;
                 },
-                place.access == |declaration|::ACCESS_MUTABLE_BORROW && !|crash_routes|::has_loan_consumer(typed, program, inst_slot, inst_count - offset) -> {
+                is_exclusive_scalar && place.access == |declaration|::ACCESS_MUTABLE_BORROW && !|crash_routes|::has_loan_consumer(typed, program, inst_slot, inst_count - offset) -> {
                     state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                 },
                 _ -> {
@@ -1245,7 +1278,7 @@ machine promote_cross_block_view_local(
             let source_slot: u64 = (source_id - 1u32) as u64;
             let stored_place: |projection|::Place = |arenas_mod|::local_places_at(arenas, local_slot);
             let source_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, source_slot);
-            let is_pending_view: bool8 = stored_place.id != 0u64 && stored_place.resident_source != 0u32 && source_place.resident_source == stored_place.resident_source;
+            let is_pending_view: bool8 = stored_place.id != 0u64 && stored_place.seg_count == 0u32 && stored_place.resident_source != 0u32 && source_place.resident_source == stored_place.resident_source;
             let needed_views: u64 = match stored_place.parent_view != 0u64 {
                 true -> 2u64,
                 false -> 1u64
@@ -1290,8 +1323,9 @@ machine emit_store_scalar_local_with_count(
         },
         false -> {
             let stored_type: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(stored_code);
-            let projected_cell: bool8 = cell_place.seg_count != 0u32 && cell_place.resident_source == 0u32 && |returned_borrow|::writable(cell_place.access);
-            let returned: bool8 = projected_cell && |returned_borrow|::is_referent_place(cell_place, @workspace.input);
+            let scoped_referent_cell: bool8 = cell_place.resident_source != 0u32 && |returned_borrow|::is_referent_place(cell_place, @workspace.input);
+            let projected_cell: bool8 = cell_place.seg_count != 0u32 && (cell_place.resident_source == 0u32 || scoped_referent_cell) && |returned_borrow|::writable(cell_place.access);
+            let returned: bool8 = projected_cell && cell_place.resident_source == 0u32 && |returned_borrow|::is_referent_place(cell_place, @workspace.input);
             let cell_place_id: u64 = match projected_cell {
                 true -> cell_place.id,
                 false -> |projection|::whole(cell_place)
@@ -1572,7 +1606,7 @@ machine emit_process_exit_call(
                             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                         },
                         false -> {
-                            finish_pending_views(inst_base, inst_count, state, workspace, arenas);
+                            finish_pending_views(inst_base, inst_count, false, state, workspace, arenas);
                             match state.error_code == |publisher|::CANONICAL_PUB_OK {
                                 true -> {
                                     state.exit_boundary_id = exit_id;
@@ -1628,13 +1662,19 @@ machine emit_machine_call(
     // serve several consumers before this block releases it.
     let registration: bool8 = result_shape.referent != 0u64 && opcode == |lowered_ir|::OP_BOUNDARY_CALL && !forwarded;
     let borrowed: bool8 = result_shape.referent != 0u64 && !registration && !forwarded;
-    let affine_view_return: bool8 = result_shape.referent == 0u64 && result_shape.access != 0u8 && !forwarded && result_shape.multiplicity == |declaration|::MULTIPLICITY_AFFINE;
-    let unsupported: bool8 = (!unit && !|storage|::value_scalar(carrier)) || (borrowed && (opcode != |lowered_ir|::OP_CALL || !|crash_routes|::has_loan_consumer(
+    let immediate_borrowed: bool8 = borrowed && opcode == |lowered_ir|::OP_CALL && |crash_routes|::has_loan_consumer(
         typed,
         program,
         inst_slot,
         inst_count - offset
-    )));
+    );
+    let scoped_borrowed: bool8 = borrowed && !immediate_borrowed && opcode == |lowered_ir|::OP_CALL && |crash_routes|::block_tail_crash_free(
+        program,
+        inst_slot + 1u64,
+        (inst_count - offset) - 1u64
+    );
+    let affine_view_return: bool8 = result_shape.referent == 0u64 && result_shape.access != 0u8 && !forwarded && result_shape.multiplicity == |declaration|::MULTIPLICITY_AFFINE;
+    let unsupported: bool8 = (!unit && !|storage|::value_scalar(carrier)) || (borrowed && !immediate_borrowed && !scoped_borrowed);
     let call_slot: u64 = workspace.input.op_count;
     let emitted: |call_arguments|::Emitted = match {
         unsupported -> |call_arguments|::Emitted { .. },
@@ -1728,7 +1768,7 @@ machine emit_machine_call(
                                 }
                         }
                     );
-                    match registration || affine_view_return {
+                    match registration || scoped_borrowed || affine_view_return {
                         true -> {
                             |arenas_mod|::set_value_place_resident_source(arenas, inst_slot, instruction_one_based);
                         },
