@@ -180,7 +180,8 @@ pub(crate) fn install(
             return Ok((walks.into_reusable(), Vec::new()));
         }
         let evict_between_waves = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
-        let waves = if !evict_between_waves {
+        let use_slot_evictor = !evict_between_waves && target_slots.len() > crate::ANALYSIS_WAVE;
+        let waves = if !evict_between_waves && !use_slot_evictor {
             vec![target_slots.clone()]
         } else {
             terminal_semantics::borrowed_storage::bottom_up_slot_waves(
@@ -189,9 +190,12 @@ pub(crate) fn install(
                 crate::ANALYSIS_WAVE,
             )
         };
+        let mut slot_evictor = use_slot_evictor
+            .then(|| crate::lower::machine_order::SlotEvictor::new(module, &target_slots));
         let mut planned_all = Vec::new();
         for wave_slots in waves {
-            let candidates = if !evict_between_waves && only_machines.is_none() {
+            let candidates = if !evict_between_waves && !use_slot_evictor && only_machines.is_none()
+            {
                 walks
                     .reference_end_candidates_for(None)
                     .map_err(|error| candidates_refusal(error, sources_ref))?
@@ -223,7 +227,8 @@ pub(crate) fn install(
                 }
             };
             let active: Vec<usize> = wave_slots
-                .into_iter()
+                .iter()
+                .copied()
                 .filter(|&slot| {
                     candidates
                         .get(module.machines[slot].id)
@@ -247,6 +252,12 @@ pub(crate) fn install(
             }
             if evict_between_waves {
                 walks.evict_storage_wave();
+            } else if let Some(evictor) = slot_evictor.as_mut() {
+                let mut reusable = walks.into_reusable();
+                if let Some(reusable_inner) = reusable.as_mut() {
+                    evictor.finish_wave(&wave_slots, reusable_inner);
+                }
+                walks = ModuleWalks::from_reusable_split(module, nominal_calls, reusable, &[], &[]);
             }
         }
         if planned_all.len() > 1 && !planned_all.is_sorted_by_key(|(index, _)| *index) {

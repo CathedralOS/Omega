@@ -260,7 +260,7 @@ impl SourceSyntax {
         }
         let mut parsed = super::SourceInput(loaded.into_iter().collect()).append_pages(
             Arc::make_mut(&mut self.trees),
-            super::Layout::Independent,
+            super::Layout::ParallelLanes,
             timings,
         )?;
         let admitted: Vec<(SourceId, Vec<syntax_trees::item::ItemHandle>)> = parsed

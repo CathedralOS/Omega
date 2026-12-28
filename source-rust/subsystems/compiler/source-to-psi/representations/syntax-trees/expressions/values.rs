@@ -392,26 +392,16 @@ impl ExpressionTable {
     }
 
     pub(crate) fn reserve_for_source_bytes(&mut self, source_bytes: usize) {
-        // The 90th percentile in source/ is one expression per 14 bytes and one
-        // path identifier per ~32 bytes.
-        let expressions = source_bytes / 14;
+        // Measured corpus density is ~24.5 bytes per expression; keep rare
+        // auxiliary arenas (casts, struct literals, matches) zero-sized until used.
+        let expressions = source_bytes / 24;
         self.kinds.reserve(expressions);
         self.payload_indices.reserve(expressions);
         self.expressions.reserve(expressions);
         self.source_spans.reserve(expressions);
-        self.expression_handles.reserve(source_bytes / 40);
-        self.identifier_path_members.reserve(source_bytes / 32);
-        self.members.reserve(source_bytes / 64);
-        self.casts.reserve(source_bytes / 256);
-        self.struct_literals.reserve(source_bytes / 256);
-        if source_bytes >= 8192 {
-            self.struct_fields.reserve(source_bytes / 512);
-            self.match_arms.reserve(source_bytes / 256);
-            self.match_patterns.reserve(source_bytes / 256);
-            self.match_fields.reserve(source_bytes / 512);
-            self.match_subjects.reserve(source_bytes / 512);
-            self.match_capture_handles.reserve(source_bytes / 512);
-        }
+        self.expression_handles.reserve(source_bytes / 64);
+        self.identifier_path_members.reserve(source_bytes / 48);
+        self.members.reserve(source_bytes / 96);
     }
 
     #[inline]

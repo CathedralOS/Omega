@@ -156,6 +156,18 @@ impl SyntaxTrees {
         self.type_references.share_pages();
     }
 
+    /// Shrinks every owned syntax arena and root list to exact length,
+    /// releasing empty pre-reserved buffers before pages enter the forest.
+    pub fn shrink_to_fit_exact(&mut self) {
+        self.roots.items.shrink_to_fit();
+        self.roots.constant_extent_probes.shrink_to_fit();
+        self.roots.mathematical_definitions.shrink_to_fit();
+        self.tables.items.shrink_to_fit_exact();
+        self.tables.expressions.shrink_to_fit_exact();
+        self.tables.statements.shrink_to_fit_exact();
+        self.tables.type_references.shrink_to_fit_exact();
+    }
+
     pub fn new(source_id: SourceId) -> Self {
         Self::new_with_generation(source_id, 1)
     }

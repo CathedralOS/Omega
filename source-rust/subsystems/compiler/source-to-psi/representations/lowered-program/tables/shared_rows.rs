@@ -7,11 +7,11 @@ use std::hash::{BuildHasher, Hash};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
-use arena::IdTable;
+use arena::{FlatFnvMap, IdTable, InlineProbeTable};
 #[cfg(test)]
 use semantic_vocabulary::ValueId;
 
-use super::{MachineTables, place_rows::Geometry, values::ValueRow};
+use super::{MachineTables, PlaceRows, values::ValueRow};
 
 /// Flat open-addressed interning set for shared immutable row tables.
 /// Caches each table's 64-bit hash alongside its `Arc` so probes short-circuit
@@ -133,6 +133,66 @@ impl<Id, T> CheckingRows<Id, T> {
             }
         }
     }
+
+    /// Re-homes the backing `IdTable` onto a fresh exact-fit allocation owned
+    /// by the current thread while preserving `Arc` sharing across machines and
+    /// collapsing all empty tables onto a single shared empty `Arc`.
+    pub fn rehome_preserving_sharing(
+        &mut self,
+        empty: &Arc<IdTable<Id, T>>,
+        shared: &mut FlatFnvMap<usize, Arc<IdTable<Id, T>>>,
+    ) where
+        Id: arena::NumericId,
+        T: Clone,
+    {
+        self.rehome_preserving_sharing_with_rows(empty, shared, |_| {});
+    }
+
+    /// Re-homes the backing `IdTable` and applies `rehome_row` to each row's
+    /// inner heap buffers on the current thread while preserving `Arc` sharing.
+    pub fn rehome_preserving_sharing_with_rows(
+        &mut self,
+        empty: &Arc<IdTable<Id, T>>,
+        shared: &mut FlatFnvMap<usize, Arc<IdTable<Id, T>>>,
+        mut rehome_row: impl FnMut(&mut T),
+    ) where
+        Id: arena::NumericId,
+        T: Clone,
+    {
+        if self.0.is_empty() {
+            self.0 = Arc::clone(empty);
+            return;
+        }
+        let source_ptr = Arc::as_ptr(&self.0) as usize;
+        if let Some(existing) = shared.get(source_ptr) {
+            self.0 = Arc::clone(existing);
+            return;
+        }
+        if Arc::strong_count(&self.0) == 1 {
+            let taken = std::mem::replace(&mut self.0, Arc::clone(empty));
+            let mut owned = match Arc::try_unwrap(taken) {
+                Ok(owned) => owned,
+                Err(still_shared) => {
+                    IdTable::from_rows(still_shared.iter().map(|(id, row)| (id, row.clone())))
+                        .expect("dense checking rows")
+                }
+            };
+            owned.rehome_exact();
+            for row in owned.values_mut() {
+                rehome_row(row);
+            }
+            self.0 = Arc::new(owned);
+            return;
+        }
+        let mut cloned = IdTable::from_rows(self.0.iter().map(|(id, row)| (id, row.clone())))
+            .expect("dense checking rows");
+        for row in cloned.values_mut() {
+            rehome_row(row);
+        }
+        let rehomed = Arc::new(cloned);
+        shared.insert(source_ptr, Arc::clone(&rehomed));
+        self.0 = rehomed;
+    }
 }
 
 impl<Id, T> Deref for CheckingRows<Id, T> {
@@ -153,7 +213,7 @@ impl<Id: Clone, T: Clone> DerefMut for CheckingRows<Id, T> {
 pub struct LoopCheckingRows {
     values: SharedRowSet<Vec<ValueRow>>,
     observations: SharedRowSet<super::machine_values::Observations>,
-    places: SharedRowSet<Geometry>,
+    places: InlineProbeTable<PlaceRows>,
 }
 
 impl LoopCheckingRows {
@@ -161,7 +221,19 @@ impl LoopCheckingRows {
         machine.values.share(&mut self.values);
         machine.values.share_observations(&mut self.observations);
         if !machine.places.is_empty() {
-            self.places.share(&mut machine.places.0);
+            let hash = arena::BuildIndexHasher.hash_one(&machine.places);
+            if let Some(existing) = self
+                .places
+                .get(hash, |candidate| *candidate == machine.places)
+            {
+                machine.places = existing.clone();
+            } else {
+                let _ = self.places.insert_unique(
+                    hash,
+                    |candidate| *candidate == machine.places,
+                    machine.places.clone(),
+                );
+            }
         }
     }
 }
@@ -203,7 +275,7 @@ mod tests {
         let known = project(&mut first, 1);
         let mut next = first.clone();
         assert_eq!(project(&mut next, 1), known);
-        assert!(Arc::ptr_eq(&first.places.0, &next.places.0));
+        assert!(first.places.shares_storage(&next.places));
         let fresh = project(&mut next, 2);
         assert!(next.places.get(fresh).is_some());
         assert!(first.places.get(fresh).is_none());
@@ -218,7 +290,7 @@ mod tests {
         store.retain(&mut first);
         store.retain(&mut same);
         store.retain(&mut different);
-        assert!(Arc::ptr_eq(&first.places.0, &same.places.0));
+        assert!(first.places.shares_storage(&same.places));
         let id = ValueId::new(1).unwrap();
         assert_eq!(first.values.get(id), same.values.get(id));
         assert_ne!(first.values.get(id), different.values.get(id));

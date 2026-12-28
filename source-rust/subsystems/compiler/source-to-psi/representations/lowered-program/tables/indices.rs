@@ -37,4 +37,15 @@ impl<const COLUMNS: usize> Indices<COLUMNS> {
             Self::Wide(rows) => rows.get(slot).copied(),
         }
     }
+
+    pub(super) fn rehome_exact(&mut self) {
+        match self {
+            Self::Narrow(rows) => {
+                *rows = rows.to_vec().into_boxed_slice();
+            }
+            Self::Wide(rows) => {
+                *rows = rows.to_vec().into_boxed_slice();
+            }
+        }
+    }
 }

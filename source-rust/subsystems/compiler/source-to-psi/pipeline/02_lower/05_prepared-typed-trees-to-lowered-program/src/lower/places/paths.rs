@@ -77,6 +77,7 @@ impl<'a> Lowering<'a> {
         decompose: bool,
     ) -> Evaluation<()> {
         let at = continuing!(self.located(subject));
+        self.initial_case(at.place, at.record)?;
         self.name_contents(at.place, ValueType::record(at.record))?;
         let case_id = self.case_of(at.record, case)?.id;
         let here = self.here()?;
@@ -310,8 +311,41 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// Register the storage leaves a use or type contract observes. Calls and
-    /// invocation entry supply identities only at independently checked boundaries.
+    // Register the storage leaves a use or type contract observes. Calls and
+    // invocation entry supply identities only at independently checked boundaries.
+
+    pub(in crate::lower) fn demand_rank_path(
+        &mut self,
+        root: PlaceId,
+        path: &[terminal_psi::StructuralPathSegment],
+        scalar_type: ScalarType,
+        is_extent: bool,
+    ) -> Checked<()> {
+        let mut exact = self.exact_root(root)?;
+        if !path.is_empty() {
+            let root_ty = self
+                .roots
+                .get(root)
+                .map(|(_, ty)| *ty)
+                .ok_or_else(|| self.internal("ranking path has no root declaration"))?;
+            if let Some(segments) = crate::lower::places::contents::structural_path_to_segments(
+                self.structural_types,
+                root_ty,
+                path,
+            ) {
+                for segment in segments {
+                    exact = self.project(exact, segment)?;
+                }
+            } else {
+                return Ok(());
+            }
+        }
+        if is_extent {
+            exact = self.project(exact, Segment::Extent)?;
+        }
+        self.initial_content(exact, scalar_type)
+    }
+
     pub(in crate::lower) fn name_contents(
         &mut self,
         place: ExactPlaceId,
@@ -360,24 +394,10 @@ impl<'a> Lowering<'a> {
                     );
                     return self.initial_content(extent, scalar_type);
                 }
-                for field in data.fields() {
-                    let leaf = self.project(place, Segment::Field(field.id))?;
-                    self.name_contents(leaf, field.value_type)?;
-                }
-                // Which case an input or call result holds is not known, so
-                // the sum gets one name per case, and every payload leaf an
-                // initial identity; the checker lets a read reach one only
-                // where that case is established.
-                if !data.cases().is_empty() {
-                    self.initial_case(place, record)?;
-                }
-                for case in data.cases().iter().filter(|case| !case.fields.is_empty()) {
-                    let payload = self.project(place, Segment::Case(case.id))?;
-                    for field in case.fields.iter() {
-                        let leaf = self.project(payload, Segment::Field(field.id))?;
-                        self.name_contents(leaf, field.value_type)?;
-                    }
-                }
+                // Demand-driven closure: do not eagerly expand all nested record
+                // fields or sum payloads here. Actual scalar reads, case tests,
+                // clauses, and `DataDomain` invariants seed demands, and
+                // `name_default_contents` propagates them across transfer edges.
                 Ok(())
             }
         }

@@ -475,15 +475,7 @@ impl Lowering<'_> {
             ExpressionKind::Slot(slot) => match inputs.get(*slot) {
                 Some(Input::Scalar(value)) => return Ok(*value),
                 Some(Input::Structural(argument)) => {
-                    let root_record = self
-                        .roots
-                        .get(argument.place)
-                        .map(|(_, record)| *record)
-                        .ok_or_else(|| {
-                            self.internal("ranking scalar home has no root declaration")
-                        })?;
-                    let exact = self.exact_root(argument.place)?;
-                    self.name_contents(exact, ValueType::record(root_record))?;
+                    self.demand_rank_path(argument.place, &argument.path, scalar_type, false)?;
                     let operation = self.operation_identity(expression.source);
                     self.emit(
                         operation,
@@ -557,13 +549,7 @@ impl Lowering<'_> {
                 argument
                     .path
                     .push(terminal_psi::StructuralPathSegment::Field(identity));
-                let root_record = self
-                    .roots
-                    .get(argument.place)
-                    .map(|(_, record)| *record)
-                    .ok_or_else(|| self.internal("ranking field has no root declaration"))?;
-                let exact = self.exact_root(argument.place)?;
-                self.name_contents(exact, ValueType::record(root_record))?;
+                self.demand_rank_path(argument.place, &argument.path, scalar_type, false)?;
                 let operation = self.operation_identity(expression.source);
                 self.emit(
                     operation,
@@ -589,13 +575,7 @@ impl Lowering<'_> {
                     );
                 }
                 let index_value = self.rank_expression(index, inputs)?;
-                let root_record = self
-                    .roots
-                    .get(argument.place)
-                    .map(|(_, record)| *record)
-                    .ok_or_else(|| self.internal("ranking index has no root declaration"))?;
                 let exact = self.exact_root(argument.place)?;
-                self.name_contents(exact, ValueType::record(root_record))?;
                 let operation = self.operation_identity(expression.source);
                 let before = self.here()?;
                 let obligation = self
@@ -618,6 +598,7 @@ impl Lowering<'_> {
                         index: index_value,
                         obligation,
                     });
+                self.demand_rank_path(argument.place, &argument.path, scalar_type, false)?;
                 self.emit(
                     operation,
                     Some(scalar_type),
@@ -713,13 +694,7 @@ impl Lowering<'_> {
                 measure: crate::declaration_selection::CollectionMeasure::Length,
             } => {
                 let (mut argument, record, final_field) = self.resolve_rank_place(base, inputs)?;
-                let root_record = self
-                    .roots
-                    .get(argument.place)
-                    .map(|(_, record)| *record)
-                    .ok_or_else(|| self.internal("ranking descriptor has no root declaration"))?;
-                let exact = self.exact_root(argument.place)?;
-                self.name_contents(exact, ValueType::record(root_record))?;
+                self.demand_rank_path(argument.place, &argument.path, scalar_type, true)?;
                 let operation = self.operation_identity(expression.source);
                 let kind = if self.is_stored_view(record)?
                     && let Some(field) = final_field

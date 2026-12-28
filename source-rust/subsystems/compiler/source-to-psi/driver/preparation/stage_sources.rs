@@ -332,11 +332,16 @@ impl Default for SourceFrontends {
 
 impl SourceFrontends {
     pub fn clear(&self) {
-        if let Ok(mut guard) = self.build.write() {
-            *guard = None;
-        }
+        let released_prelude = if let Ok(mut guard) = self.build.write() {
+            guard.take().is_some()
+        } else {
+            false
+        };
         self.finished_prelude_storage.clear();
         self.verified_preludes.clear();
+        if released_prelude {
+            worker_budget::purge_phase_memory();
+        }
     }
 
     pub(super) fn build_prelude(&self) -> Option<Arc<super::compile_build::BuildPrelude>> {

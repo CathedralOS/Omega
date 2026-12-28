@@ -322,6 +322,9 @@ pub(in super::super) fn compile_product_for_extent_target(
         .filter_map(|test| test.adapter_request())
         .collect::<Vec<_>>();
     drop(inputs);
+    if typed_nodes >= 100_000 {
+        worker_budget::purge_phase_memory();
+    }
     let mut prepared_side_table = timings.record_scope_counted(
         stages::PREPARE,
         |_| {
@@ -485,6 +488,13 @@ pub(in super::super) fn compile_product_for_extent_target(
             }
             return Ok(final_compiled.expect("cohort_targets has at least two entries"));
         }
+    }
+    // Single-cohort compilation will never spawn another extent target pass;
+    // release any cloned `SourceSyntax` held by the caller before Stage 04–07.
+    if extent_target_override.is_none()
+        && let Some(syntax_slot) = owned_syntax
+    {
+        *syntax_slot = crate::SourceSyntax::default();
     }
     settle_result?;
     preparation.next(StageMeta::new(
@@ -1769,6 +1779,9 @@ pub(in super::super) fn compile_product_for_extent_target(
     // All Product parsing and frontend preparation is complete; drop retained
     // in-process toolchain parse trees before Stage 05 lowering and Stage 06 checking.
     crate::driver::parse_source_batch::clear_in_process_parses();
+    if prepared_bodies >= 256 {
+        worker_budget::purge_phase_memory();
+    }
     let declaration_user_sources: Vec<source_text::SourceId> = source
         .parsed
         .files
@@ -2305,6 +2318,10 @@ pub(in super::super) fn compile_product_for_extent_target(
         drop(extra_root_machines);
     }
 
+    if elaboration.module.machines.len() >= 256 {
+        elaboration.pack_for_checking();
+        worker_budget::purge_phase_memory();
+    }
     let lowered_instructions = elaboration.lowered_instruction_count();
     let compilation =
         crate::driver::side_table_pipeline::SideTableLoweredCompilation::with_mathematics_forms_arrivals_and_purpose(

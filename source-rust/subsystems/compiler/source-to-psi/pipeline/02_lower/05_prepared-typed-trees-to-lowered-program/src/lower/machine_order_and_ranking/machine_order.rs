@@ -10,8 +10,8 @@ use terminal_semantics::plain_affine::{self, MachineAffine, Site};
 use terminal_semantics::{ModuleAnalyses, ReusableModuleAnalyses};
 use worker_budget::prelude::*;
 
-/// Run independent machine queries on the invocation's workers. Keep failures
-/// as ordinary rows so publication always sees the first refusal in input order.
+// Run independent machine queries on the invocation's workers. Keep failures
+// as ordinary rows so publication always sees the first refusal in input order.
 pub(crate) fn map_ordered<Input: Send, Output: Send>(
     parallel: bool,
     jobs: impl IntoIterator<Item = Input>
@@ -25,10 +25,130 @@ pub(crate) fn map_ordered<Input: Send, Output: Send>(
     }
 }
 
-/// What every affine walk over one unchanged module shares. A round borrows
-/// the module, so nothing can edit the module while the round exists. A pass
-/// that edits the module drops its round first and builds a new one for the
-/// module it leaves.
+// What every affine walk over one unchanged module shares. A round borrows
+// the module, so nothing can edit the module while the round exists. A pass
+// that edits the module drops its round first and builds a new one for the
+// module it leaves.
+
+// Tracks static caller refcounts across bottom-up analysis waves so completed
+// machine slots whose callers have all finished can evict their adapted
+// `DescriptorMachine` rows and `ValidatedGraph`s immediately via
+/// `ReusableModuleAnalyses::evict_slots` with zero re-adaptation of active callees.
+pub(crate) struct SlotEvictor {
+    callee_offsets: Vec<u32>,
+    callee_slots: Vec<u32>,
+    remaining_callers: Vec<u32>,
+    in_active: Vec<bool>,
+    completed: Vec<bool>,
+    evicted: Vec<bool>,
+    dead_slots: Vec<usize>,
+    evicted_since_purge: usize,
+}
+
+impl SlotEvictor {
+    pub(crate) fn new(module: &TerminalModule, active_slots: &[usize]) -> Self {
+        let count = module.machines.len();
+        let mut in_active = vec![false; count];
+        for &slot in active_slots {
+            if slot < count {
+                in_active[slot] = true;
+            }
+        }
+        let mut callee_offsets = vec![0u32; count + 1];
+        let mut callee_slots: Vec<u32> = Vec::new();
+        let mut remaining_callers = vec![0u32; count];
+        let mut scratch: Vec<u32> = Vec::new();
+        for slot in 0..count {
+            callee_offsets[slot] = callee_slots.len() as u32;
+            if !in_active[slot] {
+                continue;
+            }
+            scratch.clear();
+            let machine = &module.machines[slot];
+            for block in machine.blocks.iter() {
+                for operation in block.operations.iter() {
+                    if let Some(callee_id) = operation.kind.direct_callee()
+                        && let Some(callee_slot) = module.machine_position(callee_id)
+                        && callee_slot != slot
+                    {
+                        scratch.push(callee_slot as u32);
+                    }
+                }
+                if let terminal_psi::Terminator::InvokeNoNormal { callee, .. } = &block.terminator
+                    && let Some(callee_slot) = module.machine_position(*callee)
+                    && callee_slot != slot
+                {
+                    scratch.push(callee_slot as u32);
+                }
+            }
+            if scratch.len() > 1 {
+                scratch.sort_unstable();
+                scratch.dedup();
+            }
+            for &callee_slot in &scratch {
+                remaining_callers[callee_slot as usize] += 1;
+                callee_slots.push(callee_slot);
+            }
+        }
+        callee_offsets[count] = callee_slots.len() as u32;
+        Self {
+            callee_offsets,
+            callee_slots,
+            remaining_callers,
+            in_active,
+            completed: vec![false; count],
+            evicted: vec![false; count],
+            dead_slots: Vec::new(),
+            evicted_since_purge: 0,
+        }
+    }
+
+    pub(crate) fn finish_wave(
+        &mut self,
+        wave_slots: &[usize],
+        reusable: &mut terminal_semantics::ReusableModuleAnalyses,
+    ) {
+        self.dead_slots.clear();
+        for &slot in wave_slots {
+            if slot < self.completed.len() {
+                self.completed[slot] = true;
+            }
+        }
+        for &slot in wave_slots {
+            if slot >= self.completed.len() {
+                continue;
+            }
+            if self.remaining_callers[slot] == 0 && !self.evicted[slot] {
+                self.evicted[slot] = true;
+                self.dead_slots.push(slot);
+            }
+            let start = self.callee_offsets[slot] as usize;
+            let end = self.callee_offsets[slot + 1] as usize;
+            for &callee_u32 in &self.callee_slots[start..end] {
+                let callee = callee_u32 as usize;
+                let remaining = &mut self.remaining_callers[callee];
+                *remaining = remaining.saturating_sub(1);
+                if *remaining == 0
+                    && (self.completed[callee] || !self.in_active[callee])
+                    && !self.evicted[callee]
+                {
+                    self.evicted[callee] = true;
+                    self.dead_slots.push(callee);
+                }
+            }
+        }
+        const PURGE_EVICTED_THRESHOLD: usize = 2048;
+        if !self.dead_slots.is_empty() {
+            reusable.evict_slots(&self.dead_slots);
+            self.evicted_since_purge += self.dead_slots.len();
+            if self.evicted_since_purge >= PURGE_EVICTED_THRESHOLD {
+                self.evicted_since_purge = 0;
+                worker_budget::purge_phase_memory();
+            }
+        }
+    }
+}
+
 pub(crate) struct ModuleWalks<'m> {
     module: &'m TerminalModule,
     nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
@@ -499,6 +619,8 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     let mut stale_positions: Vec<usize> = Vec::new();
     let mut slot_to_wave_pos: Vec<u32> = vec![u32::MAX; count];
     let mut apply_order: Vec<usize> = Vec::with_capacity(crate::PLAN_WAVE);
+    let mut slot_evictor = (!evict_between_waves && count > crate::PLAN_WAVE)
+        .then(|| SlotEvictor::new(module, &all_slots));
     for wave in waves {
         wave_plans.clear();
         from_settled.clear();
@@ -542,6 +664,9 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                 walks.into_reusable()
             };
             carried = next_carried;
+            if let (Some(evictor), Some(reusable)) = (slot_evictor.as_mut(), carried.as_mut()) {
+                evictor.finish_wave(&wave, reusable);
+            }
             local_dirty.clear();
             local_is_cleanup_only = apply_local_is_cleanup_only;
             summary_dirty.clear();

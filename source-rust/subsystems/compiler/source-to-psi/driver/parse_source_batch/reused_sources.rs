@@ -211,13 +211,10 @@ fn mixed_reuse_places_the_roots_and_source_records_in_capture_order() {
         .unwrap();
     for bits in [1, 2, 5, 10, 15] {
         let mut expected = SourceSyntax::default();
-        let mut expected_records = Vec::new();
-        for file in &files {
-            let parsed = SourceInput([file.clone()].into_iter().collect())
-                .append(&mut expected, &mut CompileTimings::default())
-                .unwrap();
-            expected_records.extend_from_slice(parsed.sources.span_or_empty(parsed.batch));
-        }
+        let parsed = SourceInput(files.iter().cloned().collect())
+            .append(&mut expected, &mut CompileTimings::default())
+            .unwrap();
+        let expected_records = parsed.sources.span_or_empty(parsed.batch).to_vec();
         let mut actual = SourceSyntax::default();
         let offered = (0..files.len())
             .map(|index| {

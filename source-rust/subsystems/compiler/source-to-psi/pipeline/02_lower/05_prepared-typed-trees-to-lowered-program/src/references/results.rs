@@ -193,11 +193,12 @@ pub(crate) fn publish(
             })
             .collect();
         let evict_between_waves = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
-        let waves = if !evict_between_waves {
+        let use_slot_evictor = !evict_between_waves && active_slots.len() > crate::ANALYSIS_WAVE;
+        let waves = if !evict_between_waves && !use_slot_evictor {
             if active_slots.is_empty() {
                 Vec::new()
             } else {
-                vec![active_slots]
+                vec![active_slots.clone()]
             }
         } else {
             terminal_semantics::borrowed_storage::bottom_up_slot_waves(
@@ -206,6 +207,8 @@ pub(crate) fn publish(
                 crate::ANALYSIS_WAVE,
             )
         };
+        let mut slot_evictor = use_slot_evictor
+            .then(|| crate::lower::machine_order::SlotEvictor::new(module, &active_slots));
         let can_share_wave_graph = elaboration.nominal_calls.is_empty()
             && scoped.values().all(|positions| positions.is_empty())
             && dynamic_roots.is_empty();
@@ -317,6 +320,13 @@ pub(crate) fn publish(
                 keep_earlier(&mut parent_error, error);
             }
             drop(shared_graph);
+            if let Some(evictor) = slot_evictor.as_mut() {
+                let mut reusable = analyses.into_reusable();
+                evictor.finish_wave(&wave_slots, &mut reusable);
+                analyses = ModuleAnalyses::from_reusable(module, reusable, &[])
+                    .map_err(|error| graph_unavailable(module, error))?
+                    .with_nominal_calls(&elaboration.nominal_calls);
+            }
         }
         if let Some(error) = retained_error.or(successor_error).or(parent_error) {
             return Err(error);
@@ -1322,11 +1332,13 @@ fn publish_results(
         .iter()
         .filter_map(|&id| module.machine_position(id))
         .collect();
-    let waves = if module.machines.len() <= crate::KEEP_WARM_STORAGE_MACHINES {
+    let full_evict = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
+    let use_slot_evictor = !full_evict && selected_slots.len() > crate::ANALYSIS_WAVE;
+    let waves = if !full_evict && !use_slot_evictor {
         if selected_slots.is_empty() {
             Vec::new()
         } else {
-            vec![selected_slots]
+            vec![selected_slots.clone()]
         }
     } else {
         terminal_semantics::borrowed_storage::bottom_up_slot_waves(
@@ -1335,6 +1347,8 @@ fn publish_results(
             crate::ANALYSIS_WAVE,
         )
     };
+    let mut slot_evictor = use_slot_evictor
+        .then(|| crate::lower::machine_order::SlotEvictor::new(module, &selected_slots));
     let mut results = Vec::with_capacity(selected.len());
     for wave_slots in waves {
         let wave_ids: Vec<MachineId> = wave_slots
@@ -1353,8 +1367,14 @@ fn publish_results(
         );
         drop(graph);
         results.extend(wave_out);
-        if module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES {
+        if full_evict {
             analyses.evict_storage_wave();
+        } else if let Some(evictor) = slot_evictor.as_mut() {
+            let mut reusable = analyses.into_reusable();
+            evictor.finish_wave(&wave_slots, &mut reusable);
+            analyses = ModuleAnalyses::from_reusable(module, reusable, &[])
+                .map_err(|error| graph_unavailable(module, error))?
+                .with_nominal_calls(nominal_calls);
         }
     }
     let published = results

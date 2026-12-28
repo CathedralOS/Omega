@@ -20,8 +20,8 @@ enum Storage<T> {
     Building(Vec<T>),
     Sealed {
         slab: Arc<ModuleSlab<T>>,
-        start: usize,
-        len: usize,
+        start: u32,
+        len: u32,
     },
 }
 
@@ -62,7 +62,10 @@ impl<T> Deref for SlabRange<T> {
     fn deref(&self) -> &[T] {
         match &self.0 {
             Storage::Building(rows) => rows,
-            Storage::Sealed { slab, start, len } => &slab.rows[*start..*start + *len],
+            Storage::Sealed { slab, start, len } => {
+                let start = *start as usize;
+                &slab.rows[start..start + *len as usize]
+            }
         }
     }
 }
@@ -95,7 +98,7 @@ impl<T> SlabRange<T> {
     pub fn len(&self) -> usize {
         match &self.0 {
             Storage::Building(rows) => rows.len(),
-            Storage::Sealed { len, .. } => *len,
+            Storage::Sealed { len, .. } => *len as usize,
         }
     }
 
@@ -123,7 +126,8 @@ impl<T: Clone> SlabRange<T> {
         match &mut self.0 {
             Storage::Building(_) => {}
             Storage::Sealed { slab, start, len } => {
-                let rows = slab.rows[*start..*start + *len].to_vec();
+                let start = *start as usize;
+                let rows = slab.rows[start..start + *len as usize].to_vec();
                 self.0 = Storage::Building(rows);
             }
         }
@@ -235,19 +239,144 @@ impl<T: Clone> ModuleSlab<T> {
         for (range, end) in ranges.into_iter().zip(ends) {
             range.0 = Storage::Sealed {
                 slab: Arc::clone(&slab),
-                start,
-                len: end - start,
+                start: u32::try_from(start).expect("module slab offset fits in u32"),
+                len: u32::try_from(end - start).expect("module slab length fits in u32"),
             };
             start = end;
         }
     }
 }
 
+/// Per-wave O(1) pointer-keyed open-addressed table for re-homing shared
+/// `Arc<[StructuralPathSegment]>` slices onto fresh coordinator pages without
+/// un-deduplicating intra-wave sharing or creating cross-wave refcount sharing.
+struct PathArcRehomer {
+    keys: Vec<usize>,
+    values: Vec<Option<Arc<[crate::StructuralPathSegment]>>>,
+    len: usize,
+}
+
+impl PathArcRehomer {
+    fn enabled() -> Self {
+        let capacity = 256;
+        Self {
+            keys: vec![0; capacity],
+            values: vec![None; capacity],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn hash_ptr(address: usize) -> usize {
+        (address.wrapping_mul(0x9E37_79B9_7F4A_7C15_u64 as usize)) >> 16
+    }
+
+    fn grow(&mut self) {
+        let new_capacity = (self.keys.len() * 2).max(256);
+        let mask = new_capacity - 1;
+        let mut new_keys = vec![0usize; new_capacity];
+        let mut new_values: Vec<Option<Arc<[crate::StructuralPathSegment]>>> =
+            vec![None; new_capacity];
+        for (old_key, old_value) in self.keys.iter().copied().zip(self.values.drain(..)) {
+            if let Some(entry) = old_value {
+                let mut slot = Self::hash_ptr(old_key) & mask;
+                while new_values[slot].is_some() {
+                    slot = (slot + 1) & mask;
+                }
+                new_keys[slot] = old_key;
+                new_values[slot] = Some(entry);
+            }
+        }
+        self.keys = new_keys;
+        self.values = new_values;
+    }
+
+    fn rehome(&mut self, path: &mut Arc<[crate::StructuralPathSegment]>) {
+        let old_ptr = path.as_ptr() as usize;
+        if self.len * 2 >= self.keys.len() {
+            self.grow();
+        }
+        let mask = self.keys.len() - 1;
+        let mut slot = Self::hash_ptr(old_ptr) & mask;
+        loop {
+            match &self.values[slot] {
+                Some(fresh) if self.keys[slot] == old_ptr => {
+                    *path = Arc::clone(fresh);
+                    return;
+                }
+                Some(_) => {
+                    slot = (slot + 1) & mask;
+                }
+                None => {
+                    let fresh: Arc<[crate::StructuralPathSegment]> = Arc::from(path.as_ref());
+                    self.keys[slot] = old_ptr;
+                    self.values[slot] = Some(Arc::clone(&fresh));
+                    self.len += 1;
+                    *path = fresh;
+                    return;
+                }
+            }
+        }
+    }
+}
+
+fn trim_vec_mode<T>(items: &mut Vec<T>, rehome: bool) {
+    if items.is_empty() {
+        if items.capacity() > 0 {
+            *items = Vec::new();
+        }
+        return;
+    }
+    if rehome {
+        let mut fresh = Vec::with_capacity(items.len());
+        fresh.append(items);
+        *items = fresh;
+    } else {
+        let count = items.len();
+        let capacity = items.capacity();
+        if capacity > count && capacity >= 4 {
+            items.shrink_to_fit();
+        }
+    }
+}
+
 fn trim_vec<T>(items: &mut Vec<T>) {
-    let count = items.len();
-    let capacity = items.capacity();
-    if capacity > count && (capacity >= 4 || count == 0) {
-        items.shrink_to_fit();
+    trim_vec_mode(items, true);
+}
+
+fn rehome_cloned_vec<T: Clone>(items: &mut Vec<T>) {
+    if items.is_empty() {
+        if items.capacity() > 0 {
+            *items = Vec::new();
+        }
+        return;
+    }
+    *items = items.clone();
+}
+
+fn rehome_cloned_option<T: Clone>(slot: &mut Option<T>) {
+    if let Some(inner) = slot.as_mut() {
+        *inner = inner.clone();
+    }
+}
+
+fn rehome_path_qualifications(
+    items: &mut Vec<crate::StructuralPathQualification>,
+    rehomer: &mut PathArcRehomer,
+) {
+    trim_vec(items);
+    for item in items.iter_mut() {
+        rehomer.rehome(&mut item.path);
+    }
+}
+
+fn rehome_claim_bindings(
+    items: &mut Vec<crate::StructuralResultClaimBinding>,
+    rehomer: &mut PathArcRehomer,
+) {
+    trim_vec(items);
+    for item in items.iter_mut() {
+        rehomer.rehome(&mut item.path);
     }
 }
 
@@ -302,15 +431,26 @@ fn trim_successor_edge(edge: &mut crate::SuccessorEdge) {
     trim_cleanup_actions(&mut edge.cleanup_actions);
 }
 
-fn trim_operation(operation: &mut crate::Operation) {
-    if let crate::OperationResult::Structural(structural) = &mut operation.result
-        && let Some(structural) = std::sync::Arc::get_mut(structural)
-    {
-        trim_vec(&mut structural.qualifications);
-        trim_vec(&mut structural.projected_qualifications);
-        trim_vec(&mut structural.additional_input_qualifications);
-        trim_vec(&mut structural.qualification_establishments);
-        trim_vec(&mut structural.claims);
+fn trim_operation(operation: &mut crate::Operation, rehomer: &mut PathArcRehomer) {
+    if matches!(operation.result, crate::OperationResult::Structural(_)) {
+        let taken = std::mem::replace(&mut operation.result, crate::OperationResult::Unit);
+        if let crate::OperationResult::Structural(arc) = taken {
+            let rehomed = match Arc::try_unwrap(arc) {
+                Ok(mut structural) => {
+                    trim_vec(&mut structural.qualifications);
+                    rehome_path_qualifications(&mut structural.projected_qualifications, rehomer);
+                    rehome_path_qualifications(
+                        &mut structural.additional_input_qualifications,
+                        rehomer,
+                    );
+                    trim_vec(&mut structural.qualification_establishments);
+                    rehome_claim_bindings(&mut structural.claims, rehomer);
+                    Arc::new(structural)
+                }
+                Err(shared) => shared,
+            };
+            operation.result = crate::OperationResult::Structural(rehomed);
+        }
     }
     match &mut operation.kind {
         crate::OperationKind::CallStructuralWithScalarArguments {
@@ -600,7 +740,7 @@ fn trim_operation(operation: &mut crate::Operation) {
     }
 }
 
-fn trim_terminator(terminator: &mut crate::Terminator) {
+fn trim_terminator(terminator: &mut crate::Terminator, rehomer: &mut PathArcRehomer) {
     match terminator {
         crate::Terminator::EliminateEmpty { path, .. } => {
             trim_vec(path);
@@ -679,7 +819,7 @@ fn trim_terminator(terminator: &mut crate::Terminator) {
             cleanup_actions,
             ..
         } => {
-            trim_vec(returned_claims);
+            rehome_claim_bindings(returned_claims, rehomer);
             trim_cleanup_actions(cleanup_actions);
         }
         crate::Terminator::Crash {
@@ -703,13 +843,16 @@ fn trim_terminator(terminator: &mut crate::Terminator) {
     }
 }
 
-fn trim_structural_parameter(parameter: &mut crate::StructuralParameterDeclaration) {
+fn trim_structural_parameter(
+    parameter: &mut crate::StructuralParameterDeclaration,
+    rehomer: &mut PathArcRehomer,
+) {
     trim_vec(&mut parameter.qualifications);
-    trim_vec(&mut parameter.projected_qualifications);
-    trim_vec(&mut parameter.additional_input_qualifications);
+    rehome_path_qualifications(&mut parameter.projected_qualifications, rehomer);
+    rehome_path_qualifications(&mut parameter.additional_input_qualifications, rehomer);
 }
 
-fn trim_contract(contract: &mut crate::MachineContract) {
+fn trim_contract(contract: &mut crate::MachineContract, rehomer: &mut PathArcRehomer) {
     if let Some(declaration) = &mut contract.declaration {
         trim_vec(&mut declaration.parameter_types);
     }
@@ -717,12 +860,12 @@ fn trim_contract(contract: &mut crate::MachineContract) {
     trim_vec(&mut contract.parameter_order);
     trim_vec(&mut contract.structural_parameters);
     for parameter in &mut contract.structural_parameters {
-        trim_structural_parameter(parameter);
+        trim_structural_parameter(parameter, rehomer);
     }
     if let crate::TerminalMachineResult::Structural(result) = &mut contract.result {
         trim_vec(&mut result.qualifications);
-        trim_vec(&mut result.projected_qualifications);
-        trim_vec(&mut result.reference_sources);
+        rehome_path_qualifications(&mut result.projected_qualifications, rehomer);
+        rehome_cloned_vec(&mut result.reference_sources);
     }
     if let Some(lifetimes) = &mut contract.result_lifetimes {
         trim_vec(lifetimes);
@@ -748,36 +891,37 @@ fn trim_contract(contract: &mut crate::MachineContract) {
             trim_vec(fields);
         }
     }
-    trim_vec(&mut contract.content_entry_claims);
+    rehome_cloned_option(&mut contract.closed_reach_application);
+    rehome_cloned_vec(&mut contract.content_entry_claims);
     trim_crash_routes(&mut contract.crash_routes);
     trim_vec(&mut contract.erased_scalar_formals);
     trim_vec(&mut contract.erased_proof_formals);
-    trim_vec(&mut contract.membership_requires);
-    trim_vec(&mut contract.membership_ensures);
-    trim_vec(&mut contract.termination_premises);
-    trim_vec(&mut contract.requires);
-    trim_vec(&mut contract.source_checked_requires);
-    trim_vec(&mut contract.ensures);
-    trim_vec(&mut contract.outcome_specific_ensures);
+    rehome_cloned_vec(&mut contract.membership_requires);
+    rehome_cloned_vec(&mut contract.membership_ensures);
+    rehome_cloned_vec(&mut contract.termination_premises);
+    rehome_cloned_vec(&mut contract.requires);
+    rehome_cloned_vec(&mut contract.source_checked_requires);
+    rehome_cloned_vec(&mut contract.ensures);
+    rehome_cloned_vec(&mut contract.outcome_specific_ensures);
 }
 
-fn compact_machine_inner_vecs(machine: &mut crate::TerminalMachine) {
-    trim_contract(&mut machine.contract);
+fn compact_machine_inner_vecs(machine: &mut crate::TerminalMachine, rehomer: &mut PathArcRehomer) {
+    trim_contract(&mut machine.contract, rehomer);
     if let Some(blocks) = machine.blocks.building_mut() {
         for block in blocks {
             trim_vec(&mut block.erased_scalar_formals);
             trim_vec(&mut block.erased_proof_formals);
             if let Some(parameters) = block.structural_parameters.building_mut() {
                 for parameter in parameters {
-                    trim_structural_parameter(parameter);
+                    trim_structural_parameter(parameter, rehomer);
                 }
             }
             if let Some(operations) = block.operations.building_mut() {
                 for operation in operations {
-                    trim_operation(operation);
+                    trim_operation(operation, rehomer);
                 }
             }
-            trim_terminator(&mut block.terminator);
+            trim_terminator(&mut block.terminator, rehomer);
         }
     }
     if let Some(claims) = machine.block_entry_claims.building_mut() {
@@ -788,7 +932,18 @@ fn compact_machine_inner_vecs(machine: &mut crate::TerminalMachine) {
     if let Some(completions) = machine.loan_completions.building_mut() {
         for completion in completions {
             trim_vec(&mut completion.path);
-            trim_vec(&mut completion.claims);
+            rehome_claim_bindings(&mut completion.claims, rehomer);
+        }
+    }
+    rehome_cloned_option(&mut machine.ranked_scc);
+    if let Some(reshuffles) = machine.content_identity_reshuffles.building_mut() {
+        for reshuffle in reshuffles {
+            *reshuffle = reshuffle.clone();
+        }
+    }
+    if let Some(compositions) = machine.content_partition_compositions.building_mut() {
+        for composition in compositions {
+            *composition = composition.clone();
         }
     }
 }
@@ -798,8 +953,14 @@ impl TerminalModule {
     /// operations, and terminators in place without sealing slabs yet.
     pub fn compact_machine_vecs(&mut self) {
         for machine in &mut self.machines {
-            compact_machine_inner_vecs(machine);
+            if let Some(blocks) = machine.blocks.building_mut() {
+                for block in blocks {
+                    trim_vec_mode(&mut block.erased_scalar_formals, false);
+                    trim_vec_mode(&mut block.erased_proof_formals, false);
+                }
+            }
         }
+        trim_vec_mode(&mut self.machines, false);
     }
 
     /// Pack one contiguous slice of machines into dedicated wave slabs so
@@ -809,8 +970,9 @@ impl TerminalModule {
         if machines.is_empty() {
             return;
         }
+        let mut rehomer = PathArcRehomer::enabled();
         for machine in machines.iter_mut() {
-            compact_machine_inner_vecs(machine);
+            compact_machine_inner_vecs(machine, &mut rehomer);
         }
         ModuleSlab::pack(
             machines
@@ -866,11 +1028,38 @@ impl TerminalModule {
     /// Freeze block children before moving the blocks themselves, partitioned
     /// into independent wave-sized slabs so Stage 07 streaming drops each wave
     /// immediately as its Format 330 bytes are emitted.
+    /// Re-homes module-level declaration tables onto fresh coordinator pages so
+    /// Stage 05a/05b worker and scratch allocator pages can be purged back to the OS.
+    pub fn rehome_declarations(&mut self) {
+        self.access = self.access.clone();
+        self.execution = self.execution.clone();
+        self.proofs = self.proofs.clone();
+        self.interfaces = self.interfaces.clone();
+        self.layouts = self.layouts.clone();
+        self.types = self.types.clone();
+        rehome_cloned_vec(&mut self.scalars.float_meaning_projections);
+        rehome_cloned_vec(&mut self.scalars.float_meaning_equalities);
+        rehome_cloned_vec(&mut self.scalars.scalar_predicate_definitions);
+        self.scalars.folded_constants = self.scalars.folded_constants.clone();
+    }
+
+    /// Re-homes Stage 05a immutable ranking witnesses and module declarations onto
+    /// coordinator pages before Stage 05b begins so Stage 04/05a scratch pages can
+    /// be returned to the OS ahead of storage analysis.
+    pub fn rehome_stage05a_immutable(&mut self) {
+        for machine in &mut self.machines {
+            rehome_cloned_option(&mut machine.ranked_scc);
+        }
+        self.rehome_declarations();
+    }
+
     pub fn pack_machine_columns_in_waves(&mut self, wave_size: usize) {
         let chunk = wave_size.max(1);
         for wave in self.machines.chunks_mut(chunk) {
             Self::pack_machines_slice(wave);
         }
+        trim_vec(&mut self.machines);
+        self.rehome_declarations();
     }
 
     /// Re-packs only wave slices containing at least one detached `Building`

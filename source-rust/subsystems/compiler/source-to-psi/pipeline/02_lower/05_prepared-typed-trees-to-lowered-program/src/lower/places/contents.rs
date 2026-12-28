@@ -556,7 +556,7 @@ use storage_snapshots::retain_unique_snapshot_calls;
 pub(crate) use storage_snapshots::{append_resolved_storage_contents, interned_place};
 
 struct AliasEdge {
-    strip_referent: bool, // True for EstablishReference edges where target_prefix already names the referent.
+    source_prefix: Vec<Segment>, // Leading segments stripped from source place before rebasing onto target.
     target_root: PlaceId,
     target_prefix: Vec<Segment>,
 }

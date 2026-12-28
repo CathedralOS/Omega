@@ -564,6 +564,7 @@ impl<'a> Lowering<'a> {
         result: ScalarType,
         source: SourceOrigin,
     ) -> Checked<Value> {
+        self.initial_case(at.place, at.record)?;
         self.name_contents(at.place, ValueType::record(at.record))?;
         self.measure_indexed_views(at.root, &at.path, source)?;
         let operation = self.operation_identity(source);
@@ -666,6 +667,7 @@ impl<'a> Lowering<'a> {
         }
         self.measure_indexed_views(at.root, &at.path, source)?;
         let path = self.storage_path(&at.path, ExecutionSite::Block(self.current()?), source)?;
+        self.initial_case(at.place, at.record)?;
         self.name_contents(at.place, ValueType::record(at.record))?;
         let mut blocks = Vec::with_capacity(arms.len());
         let mut payloads = Vec::with_capacity(arms.len());
@@ -678,6 +680,9 @@ impl<'a> Lowering<'a> {
                 parameters.push(match field.value_type {
                     ValueType::Rigid(_) => return Err(self.internal("a field of a rigid type")),
                     ValueType::Scalar(scalar_type, _) => {
+                        let payload_place = self.project(at.place, Segment::Case(selected.id))?;
+                        let leaf_place = self.project(payload_place, Segment::Field(field.id))?;
+                        self.initial_content(leaf_place, scalar_type)?;
                         let value = self.value(
                             scalar_type,
                             ValueOrigin::BlockParameter {

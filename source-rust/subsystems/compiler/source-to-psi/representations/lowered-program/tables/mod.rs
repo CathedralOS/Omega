@@ -547,6 +547,31 @@ impl CrashSummaryTable {
         }
         self.slots = Some(std::sync::Arc::from(slots));
     }
+
+    fn rehome_compact(&mut self) {
+        rehome_vec(&mut self.entries);
+        for (_, routes) in &mut self.entries {
+            rehome_vec(routes);
+            for route in routes.iter_mut() {
+                rehome_vec(&mut route.alternatives);
+            }
+        }
+        if let Some(slots) = &mut self.slots {
+            *slots = std::sync::Arc::from(slots.as_ref());
+        }
+    }
+}
+
+fn rehome_vec<T>(items: &mut Vec<T>) {
+    if items.is_empty() {
+        if items.capacity() != 0 {
+            *items = Vec::new();
+        }
+        return;
+    }
+    let mut moved = Vec::with_capacity(items.len());
+    moved.append(items);
+    *items = moved;
 }
 
 #[derive(Debug, Clone, Default)]
@@ -736,6 +761,23 @@ impl MachineTables {
         trim_vec(&mut self.record_index_equalities);
         trim_vec(&mut self.forwarded_suppliers);
     }
+
+    fn rehome_auxiliary_vecs(&mut self) {
+        self.knowledge.rehome_compact();
+        self.crash_summaries.rehome_compact();
+        rehome_vec(&mut self.cpu_obligations);
+        rehome_vec(&mut self.erased_field_terms);
+        rehome_vec(&mut self.mutable_omission_constructions);
+        rehome_vec(&mut self.mutable_omission_stores);
+        rehome_vec(&mut self.omitted_field_initializations);
+        rehome_vec(&mut self.omission_scope_exits);
+        rehome_vec(&mut self.quotient_soundness);
+        rehome_vec(&mut self.applied_operations);
+        rehome_vec(&mut self.restated_ensures);
+        rehome_vec(&mut self.realized_guarantees);
+        rehome_vec(&mut self.record_index_equalities);
+        rehome_vec(&mut self.forwarded_suppliers);
+    }
 }
 
 /// One checked mathematical-evidence field citation in a record or
@@ -768,6 +810,58 @@ impl CheckTables {
         }
         for (_, machine) in self.machines.iter_mut() {
             machine.compact_storage();
+        }
+    }
+
+    /// Wave-packs `PlaceRows` and re-homes all per-machine checking tables onto
+    /// clean coordinator pages so Stage 05 worker pages can be purged before
+    /// Stage 06 checking begins.
+    pub fn pack_for_checking(&mut self) {
+        const PLACE_PACK_WAVE: usize = 512;
+        self.machines.rehome_exact();
+        rehome_vec(&mut self.evidence_field_citations);
+
+        let mut shared_places = arena::FlatFnvMap::default();
+        let mut value_state = machine_values::MachineValueRehomeState::default();
+        let empty_roots = std::sync::Arc::new(IdTable::default());
+        let empty_obligations = std::sync::Arc::new(IdTable::default());
+        let empty_edges = std::sync::Arc::new(IdTable::default());
+        let empty_invocations = std::sync::Arc::new(IdTable::default());
+        let empty_contracts = std::sync::Arc::new(IdTable::default());
+        let mut shared_roots = arena::FlatFnvMap::default();
+        let mut shared_obligations = arena::FlatFnvMap::default();
+        let mut shared_edges = arena::FlatFnvMap::default();
+        let mut shared_invocations = arena::FlatFnvMap::default();
+        let mut shared_contracts = arena::FlatFnvMap::default();
+
+        for wave in self.machines.values_mut().chunks_mut(PLACE_PACK_WAVE) {
+            PlaceRows::pack_wave(wave, &mut shared_places);
+            for machine in wave.iter_mut() {
+                machine.values.rehome_preserving_sharing(&mut value_state);
+                machine
+                    .roots
+                    .rehome_preserving_sharing(&empty_roots, &mut shared_roots);
+                machine
+                    .obligations
+                    .rehome_preserving_sharing(&empty_obligations, &mut shared_obligations);
+                machine.edges.rehome_preserving_sharing_with_rows(
+                    &empty_edges,
+                    &mut shared_edges,
+                    |edge| rehome_vec(&mut edge.dispositions),
+                );
+                machine.invocations.rehome_preserving_sharing_with_rows(
+                    &empty_invocations,
+                    &mut shared_invocations,
+                    |invocation| {
+                        rehome_vec(&mut invocation.actuals);
+                        rehome_vec(&mut invocation.requirements);
+                    },
+                );
+                machine
+                    .collection_contracts
+                    .rehome_preserving_sharing(&empty_contracts, &mut shared_contracts);
+                machine.rehome_auxiliary_vecs();
+            }
         }
     }
 }

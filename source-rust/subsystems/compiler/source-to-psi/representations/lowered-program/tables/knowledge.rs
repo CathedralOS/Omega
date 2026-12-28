@@ -45,6 +45,32 @@ impl MachineKnowledge {
         }
     }
 
+    pub(super) fn rehome_compact(&mut self) {
+        if self.phase.is_empty() {
+            if self.phase.capacity() != 0 {
+                self.phase = Vec::new();
+            }
+        } else {
+            let mut moved = Vec::with_capacity(self.phase.len());
+            moved.append(&mut self.phase);
+            self.phase = moved;
+        }
+        if let Some(body) = &mut self.body {
+            if body.is_empty() {
+                *body = empty_knowledge_body();
+            } else if Arc::strong_count(body) == 1 {
+                let taken = std::mem::replace(body, empty_knowledge_body());
+                let mut owned = match Arc::try_unwrap(taken) {
+                    Ok(owned) => owned,
+                    Err(still_shared) => (*still_shared).clone(),
+                };
+                let mut moved = Vec::with_capacity(owned.len());
+                moved.append(&mut owned);
+                *body = Arc::new(moved);
+            }
+        }
+    }
+
     /// Facts added since this machine's immutable body facts were shared.
     pub fn contract_and_join_rows(&self) -> Option<&[KnowledgeRow]> {
         self.body.as_ref().map(|_| self.phase.as_slice())

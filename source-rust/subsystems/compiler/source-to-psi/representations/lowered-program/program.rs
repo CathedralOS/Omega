@@ -159,6 +159,18 @@ fn shrink_table<Id: arena::NumericId, T>(table: &mut IdTable<Id, T>) {
     }
 }
 
+fn rehome_program_vec<T>(items: &mut Vec<T>) {
+    if items.is_empty() {
+        if items.capacity() != 0 {
+            *items = Vec::new();
+        }
+        return;
+    }
+    let mut moved = Vec::with_capacity(items.len());
+    moved.append(items);
+    *items = moved;
+}
+
 impl MachineSources {
     pub fn compact(&mut self) {
         shrink_table(&mut self.blocks);
@@ -171,6 +183,33 @@ impl MachineSources {
         shrink_vec(&mut self.unreachable);
         shrink_vec(&mut self.branches);
         shrink_vec(&mut self.dead_wildcards);
+    }
+
+    pub fn rehome_compact(&mut self) {
+        self.blocks.rehome_exact();
+        self.operations.rehome_exact();
+        self.edges.rehome_exact();
+        self.obligations.rehome_exact();
+        rehome_program_vec(&mut self.call_targets);
+        rehome_program_vec(&mut self.heads);
+        rehome_program_vec(&mut self.predicate_establishments);
+        for (_, condition) in &mut self.predicate_establishments {
+            match condition {
+                EstablishedCondition::AssemblyBlockEntry(text)
+                | EstablishedCondition::DomainMembership(text)
+                | EstablishedCondition::ExactRepresentation(text)
+                | EstablishedCondition::AtomicResident(text) => {
+                    *text = Box::from(text.as_ref());
+                }
+                EstablishedCondition::DispatchCoverage
+                | EstablishedCondition::RankRange
+                | EstablishedCondition::FixedRankBound
+                | EstablishedCondition::RankDecrease => {}
+            }
+        }
+        rehome_program_vec(&mut self.unreachable);
+        rehome_program_vec(&mut self.branches);
+        rehome_program_vec(&mut self.dead_wildcards);
     }
 }
 
@@ -1096,21 +1135,34 @@ impl Elaboration {
     }
 
     pub fn compact_storage(&mut self) {
-        self.tables.compact_storage();
-        self.sources.compact();
+        self.pack_for_checking();
+        self.module.pack_machine_columns();
+    }
+
+    /// Consolidates lowered checking tables, source maps, and diagnostic name
+    /// slabs onto clean coordinator pages before Stage 06 checking begins so
+    /// Stage 05 worker allocator pages can be returned to the OS immediately.
+    pub fn pack_for_checking(&mut self) {
+        self.tables.pack_for_checking();
+        let empty_sources = std::sync::Arc::new(IdTable::default());
+        let mut shared_sources = arena::FlatFnvMap::default();
+        self.sources
+            .rehome_preserving_sharing(&empty_sources, &mut shared_sources);
         if let Some(sources) = self.sources.get_mut_if_unique() {
             for (_, machine) in sources.iter_mut() {
-                machine.compact();
+                machine.rehome_compact();
             }
         }
-        self.names.compact();
+        let empty_names = std::sync::Arc::new(IdTable::default());
+        let mut shared_names = arena::FlatFnvMap::default();
+        self.names
+            .rehome_preserving_sharing(&empty_names, &mut shared_names);
         if let Some(names) = self.names.get_mut_if_unique() {
-            for (_, machine) in names.iter_mut() {
-                machine.compact();
+            const NAMES_PACK_WAVE: usize = 512;
+            for wave in names.values_mut().chunks_mut(NAMES_PACK_WAVE) {
+                MachineNames::pack_wave(wave);
             }
         }
-        shrink_vec(&mut self.module.machines);
-        self.module.pack_machine_columns();
     }
 
     /// Temporarily exposes prepared provider candidates and isolated witness

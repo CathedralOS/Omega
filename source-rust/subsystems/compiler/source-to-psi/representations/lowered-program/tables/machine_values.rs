@@ -5,7 +5,7 @@
 // storage observation tail.
 
 use super::{ExactPlaceId, values::ValueOrigin};
-use arena::{IdTable, NumericId};
+use arena::{FlatFnvMap, IdTable, NumericId};
 use semantic_vocabulary::ValueId;
 use std::sync::{Arc, OnceLock};
 
@@ -234,6 +234,80 @@ impl MachineValues {
             sections.share(section);
         }
     }
+
+    pub(super) fn rehome_preserving_sharing(&mut self, state: &mut MachineValueRehomeState) {
+        rehome_value_section(&mut self.produced, &mut state.shared_rows);
+        rehome_value_section(&mut self.observation_tail, &mut state.shared_rows);
+        if let Some(packed) = &mut self.packed {
+            let source_ptr = Arc::as_ptr(packed) as usize;
+            if let Some(existing) = state.shared_observations.get(source_ptr) {
+                *packed = Arc::clone(existing);
+                return;
+            }
+            let is_shared = Arc::strong_count(packed) > 1;
+            let mut owned = if !is_shared {
+                let placeholder = Arc::new(Observations {
+                    rows: super::indices::Indices::Narrow(Box::new([])),
+                    descriptors: Vec::new(),
+                });
+                let taken = std::mem::replace(packed, placeholder);
+                match Arc::try_unwrap(taken) {
+                    Ok(owned) => owned,
+                    Err(still_shared) => (*still_shared).clone(),
+                }
+            } else {
+                (**packed).clone()
+            };
+            owned.rows.rehome_exact();
+            let mut descriptors = Vec::with_capacity(owned.descriptors.len());
+            descriptors.append(&mut owned.descriptors);
+            owned.descriptors = descriptors;
+            let fresh = Arc::new(owned);
+            if is_shared {
+                state
+                    .shared_observations
+                    .insert(source_ptr, Arc::clone(&fresh));
+            }
+            *packed = fresh;
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct MachineValueRehomeState {
+    shared_rows: FlatFnvMap<usize, Arc<Vec<ValueRow>>>,
+    shared_observations: FlatFnvMap<usize, Arc<Observations>>,
+}
+
+fn rehome_value_section(
+    section: &mut Arc<Vec<ValueRow>>,
+    shared_rows: &mut FlatFnvMap<usize, Arc<Vec<ValueRow>>>,
+) {
+    if section.is_empty() {
+        *section = empty_value_rows();
+        return;
+    }
+    let source_ptr = Arc::as_ptr(section) as usize;
+    if let Some(existing) = shared_rows.get(source_ptr) {
+        *section = Arc::clone(existing);
+        return;
+    }
+    if Arc::strong_count(section) == 1 {
+        let taken = std::mem::replace(section, empty_value_rows());
+        let mut rows = match Arc::try_unwrap(taken) {
+            Ok(rows) => rows,
+            Err(still_shared) => (*still_shared).clone(),
+        };
+        let mut moved = Vec::with_capacity(rows.len());
+        moved.append(&mut rows);
+        *section = Arc::new(moved);
+        return;
+    }
+    let mut copied = Vec::with_capacity(section.len());
+    copied.extend_from_slice(section.as_slice());
+    let fresh = Arc::new(copied);
+    shared_rows.insert(source_ptr, Arc::clone(&fresh));
+    *section = fresh;
 }
 
 #[cfg(test)]

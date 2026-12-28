@@ -1412,6 +1412,7 @@ pub(crate) fn finish_side_table_storage(
         };
     if program.module.machines.len() >= 256 {
         program.module.compact_machine_vecs();
+        program.module.rehome_stage05a_immutable();
         worker_budget::purge_phase_memory();
     }
     let parallel = program.module.machines.len() > 1 && worker_budget::current_workers() > 1;
