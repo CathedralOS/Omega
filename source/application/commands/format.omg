@@ -29,14 +29,16 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
 
-const OUT_BUF_BYTES: u64 = 4194304u64;
-const FORMAT_TOKENS_CAP: u64 = 131072u64;
-const FORMAT_COMMENTS_CAP: u64 = 16384u64;
-const FORMAT_DELIM_STACK_CAP: u64 = 4096u64;
-const FORMAT_SCRATCH_CAP: u64 = 16384u64;
-const FORMAT_FRAMES_CAP: u64 = 32768u64;
-const MAX_PENDING_DIRS: u64 = 2048u64;
-const MAX_PENDING_DIR_BYTES: u64 = 524288u64;
+// Initial DynamicBuffer capacities; every formatter buffer and pending directory
+// queue grows dynamically on demand with zero fixed ceilings.
+const FORMAT_INITIAL_OUT_BYTES: u64 = 65536u64;
+const FORMAT_INITIAL_TOKENS: u64 = 4096u64;
+const FORMAT_INITIAL_COMMENTS: u64 = 1024u64;
+const FORMAT_INITIAL_DELIM_STACK: u64 = 512u64;
+const FORMAT_INITIAL_SCRATCH: u64 = 1024u64;
+const FORMAT_INITIAL_FRAMES: u64 = 2048u64;
+const FORMAT_INITIAL_PENDING_DIRS: u64 = 256u64;
+const FORMAT_INITIAL_PENDING_DIR_BYTES: u64 = 16384u64;
 
 public data FormatScratch {
     unused: u8;
@@ -152,10 +154,10 @@ machine allocate_format_lex_buffers(
 ) -> FormatLexBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: FormatLexBuffersOutcome = match allocate_zeroed_buffer::<|stream|::CodeToken>(FORMAT_TOKENS_CAP) {
+    let outcome: FormatLexBuffersOutcome = match allocate_zeroed_buffer::<|stream|::CodeToken>(FORMAT_INITIAL_TOKENS) {
         |dynamic_buffer|::CreateOutcome::Failed -> FormatLexBuffersOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as tokens } -> {
-            match allocate_zeroed_buffer::<|stream|::Comment>(FORMAT_COMMENTS_CAP) {
+            match allocate_zeroed_buffer::<|stream|::Comment>(FORMAT_INITIAL_COMMENTS) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|stream|::CodeToken>(move tokens);
                     FormatLexBuffersOutcome::Failed
@@ -175,14 +177,14 @@ machine allocate_format_lex_buffers_tail(
 ) -> FormatLexBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: FormatLexBuffersOutcome = match allocate_zeroed_buffer::<u32>(FORMAT_TOKENS_CAP) {
+    let outcome: FormatLexBuffersOutcome = match allocate_zeroed_buffer::<u32>(FORMAT_INITIAL_TOKENS) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|stream|::Comment>(move comments);
             |dynamic_buffer|::release::<|stream|::CodeToken>(move tokens);
             FormatLexBuffersOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as delim_match } -> {
-            match allocate_zeroed_buffer::<u32>(FORMAT_TOKENS_CAP) {
+            match allocate_zeroed_buffer::<u32>(FORMAT_INITIAL_TOKENS) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u32>(move delim_match);
                     |dynamic_buffer|::release::<|stream|::Comment>(move comments);
@@ -208,10 +210,10 @@ machine allocate_format_print_buffers(
 ) -> FormatPrintBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: FormatPrintBuffersOutcome = match allocate_zeroed_buffer::<u32>(FORMAT_DELIM_STACK_CAP) {
+    let outcome: FormatPrintBuffersOutcome = match allocate_zeroed_buffer::<u32>(FORMAT_INITIAL_DELIM_STACK) {
         |dynamic_buffer|::CreateOutcome::Failed -> FormatPrintBuffersOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as delim_stack } -> {
-            match allocate_zeroed_buffer::<|scan|::ListItem>(FORMAT_SCRATCH_CAP) {
+            match allocate_zeroed_buffer::<|scan|::ListItem>(FORMAT_INITIAL_SCRATCH) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u32>(move delim_stack);
                     FormatPrintBuffersOutcome::Failed
@@ -231,7 +233,7 @@ machine allocate_format_print_buffers_mid(
 ) -> FormatPrintBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: FormatPrintBuffersOutcome = match allocate_zeroed_buffer::<|printer|::PrintFrame>(FORMAT_FRAMES_CAP) {
+    let outcome: FormatPrintBuffersOutcome = match allocate_zeroed_buffer::<|printer|::PrintFrame>(FORMAT_INITIAL_FRAMES) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|scan|::ListItem>(move scratch);
             |dynamic_buffer|::release::<u32>(move delim_stack);
@@ -251,7 +253,7 @@ machine allocate_format_print_buffers_tail(
 ) -> FormatPrintBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: FormatPrintBuffersOutcome = match allocate_zeroed_buffer::<|stream|::CodeToken>(FORMAT_TOKENS_CAP) {
+    let outcome: FormatPrintBuffersOutcome = match allocate_zeroed_buffer::<|stream|::CodeToken>(FORMAT_INITIAL_TOKENS) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|printer|::PrintFrame>(move frames);
             |dynamic_buffer|::release::<|scan|::ListItem>(move scratch);
@@ -259,7 +261,7 @@ machine allocate_format_print_buffers_tail(
             FormatPrintBuffersOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as verify_tokens } -> {
-            match allocate_zeroed_buffer::<|stream|::Comment>(FORMAT_COMMENTS_CAP) {
+            match allocate_zeroed_buffer::<|stream|::Comment>(FORMAT_INITIAL_COMMENTS) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|stream|::CodeToken>(move verify_tokens);
                     |dynamic_buffer|::release::<|printer|::PrintFrame>(move frames);
@@ -287,10 +289,10 @@ machine allocate_format_dir_buffers(
 ) -> FormatDirBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: FormatDirBuffersOutcome = match allocate_zeroed_buffer::<u8>(OUT_BUF_BYTES) {
+    let outcome: FormatDirBuffersOutcome = match allocate_zeroed_buffer::<u8>(FORMAT_INITIAL_OUT_BYTES) {
         |dynamic_buffer|::CreateOutcome::Failed -> FormatDirBuffersOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as out } -> {
-            match allocate_zeroed_buffer::<u64>(MAX_PENDING_DIRS) {
+            match allocate_zeroed_buffer::<u64>(FORMAT_INITIAL_PENDING_DIRS) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u8>(move out);
                     FormatDirBuffersOutcome::Failed
@@ -310,14 +312,14 @@ machine allocate_format_dir_buffers_tail(
 ) -> FormatDirBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: FormatDirBuffersOutcome = match allocate_zeroed_buffer::<u64>(MAX_PENDING_DIRS) {
+    let outcome: FormatDirBuffersOutcome = match allocate_zeroed_buffer::<u64>(FORMAT_INITIAL_PENDING_DIRS) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u64>(move directory_starts);
             |dynamic_buffer|::release::<u8>(move output_buffer);
             FormatDirBuffersOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as dir_lens } -> {
-            match allocate_zeroed_buffer::<u8>(MAX_PENDING_DIR_BYTES) {
+            match allocate_zeroed_buffer::<u8>(FORMAT_INITIAL_PENDING_DIR_BYTES) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u64>(move dir_lens);
                     |dynamic_buffer|::release::<u64>(move directory_starts);
@@ -466,30 +468,85 @@ machine join_child_path(
     outcome
 }
 
+machine double_buffer_in_place<T [copy]>(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<T>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let current_len: u64 = |dynamic_buffer|::len::<T>(buffer);
+    let next_len: u64 = match current_len == 0u64 {
+        true -> 64u64,
+        false ->
+            match current_len <= 9223372036854775807u64 {
+                true -> current_len * 2u64,
+                false -> 0u64
+            }
+    };
+    transition next_len > current_len {
+        true -> |dynamic_buffer|::resize_zeroed_in_place::<T>(buffer, next_len),
+        false -> false
+    }
+}
+
+machine grow_format_token_buffers(
+    buffers: @mutable FormatBuffers
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    double_buffer_in_place::<|stream|::CodeToken>(@mutable buffers.lex.tokens) && double_buffer_in_place::<u32>(@mutable buffers.lex.delim_match)
+        && double_buffer_in_place::<u32>(@mutable buffers.lex.generic_close) && double_buffer_in_place::<u32>(@mutable buffers.print.delim_stack)
+        && double_buffer_in_place::<|scan|::ListItem>(@mutable buffers.print.scratch) && double_buffer_in_place::<|printer|::PrintFrame>(@mutable buffers.print.frames)
+        && double_buffer_in_place::<|stream|::CodeToken>(@mutable buffers.print.verify_tokens)
+}
+
+machine grow_format_comment_buffers(
+    buffers: @mutable FormatBuffers
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    double_buffer_in_place::<|stream|::Comment>(@mutable buffers.lex.comments) && double_buffer_in_place::<|stream|::Comment>(@mutable buffers.print.verify_comments)
+}
+
 machine enqueue_dir(
     path: @[u8],
     buffers: @mutable FormatBuffers
 ) -> bool8
-    reaches |process|::StandardError
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
     let count: u64 = buffers.dir_count;
     let used: u64 = buffers.dir_bytes_used;
-    let starts: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.dir.dir_starts);
-    let lens: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.dir.dir_lens);
-    let directory_bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.dir.dir_bytes);
-    let outcome: bool8 = match count < starts.length && count < lens.length && used <= directory_bytes.length && path.length <= directory_bytes.length - used {
+    let can_grow: bool8 = count < 18446744073709551615u64 && path.length <= 18446744073709551615u64 - used && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        @mutable buffers.dir.dir_starts,
+        count + 1u64
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable buffers.dir.dir_lens, count + 1u64) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
+        @mutable buffers.dir.dir_bytes,
+        used + path.length
+    );
+    let outcome: bool8 = match can_grow {
         false -> {
             |stderr|::ErrorConsole::write(path);
-            |stderr|::ErrorConsole::write_line(": directory traversal exceeds hosted queue capacity");
+            |stderr|::ErrorConsole::write_line(": directory traversal virtual memory allocation failed");
             false
         },
         true -> {
-            copy_bytes_at(directory_bytes, used, path, 0u64);
-            starts[count] = used;
-            lens[count] = path.length;
-            buffers.dir_count = count + 1u64;
-            buffers.dir_bytes_used = used + path.length;
-            true
+            let starts: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.dir.dir_starts);
+            let lens: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.dir.dir_lens);
+            let directory_bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.dir.dir_bytes);
+            match count < starts.length && count < lens.length && used <= directory_bytes.length && path.length <= directory_bytes.length - used {
+                false -> {
+                    |stderr|::ErrorConsole::write(path);
+                    |stderr|::ErrorConsole::write_line(": directory traversal virtual memory allocation failed");
+                    false
+                },
+                true -> {
+                    copy_bytes_at(directory_bytes, used, path, 0u64);
+                    starts[count] = used;
+                    lens[count] = path.length;
+                    buffers.dir_count = count + 1u64;
+                    buffers.dir_bytes_used = used + path.length;
+                    true
+                }
+            }
         }
     };
     outcome
@@ -676,6 +733,43 @@ machine format_text(
     selected_outcome
 }
 
+machine format_with_growing_buffers(
+    source: @[u8],
+    buffers: @mutable FormatBuffers
+) -> |fmt|::FormatResult
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    let ensured_out: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable buffers.dir.out, source.length);
+    let outcome: |fmt|::FormatResult = match ensured_out {
+        false -> |fmt|::FormatResult {
+                out_len: 0u64,
+                err_pos: 0u64,
+                err_code: |fmt|::FMT_ERR_OUT_CAP,
+                changed: false,
+                ok: false
+            },
+        true -> {
+            let result: |fmt|::FormatResult = call_format_text_slices(
+                source,
+                @mutable buffers.lex,
+                @mutable buffers.print,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.dir.out)
+            );
+            match {
+                !result.ok && result.err_code == |fmt|::FMT_ERR_TOKEN_CAP && grow_format_token_buffers(buffers) -> format_with_growing_buffers(source, buffers),
+                !result.ok && result.err_code == |fmt|::FMT_ERR_COMMENT_CAP && grow_format_comment_buffers(buffers) ->
+                    format_with_growing_buffers(source, buffers),
+                !result.ok && result.err_code == |fmt|::FMT_ERR_OUT_CAP && double_buffer_in_place::<u8>(@mutable buffers.dir.out) ->
+                    format_with_growing_buffers(source, buffers),
+                _ -> result
+            }
+        }
+    };
+    outcome
+}
+
 machine format_text_in_parsed(
     query: |parsed|::Query,
     path: @[u8],
@@ -690,8 +784,8 @@ machine format_text_in_parsed(
     let outcome: Formatted = match |parsed|::parse_in_workspace(query, path, source, parsed_text) {
         false -> Formatted::Failed,
         true -> {
-            let output_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.dir.out);
-            let result: |fmt|::FormatResult = call_format_text_slices(source, @mutable buffers.lex, @mutable buffers.print, output_slice);
+            let result: |fmt|::FormatResult = format_with_growing_buffers(source, buffers);
+            let output_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.dir.out);
 
             match {
                 !result.ok && result.err_code == |fmt|::FMT_ERR_LEX -> {

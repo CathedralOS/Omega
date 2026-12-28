@@ -396,26 +396,77 @@ machine missing_target_error(
     |command_policies|::package_audit_exit_status(false, false)
 }
 
-machine verify_lockfile_graph_v4(
-    lock_text: @[u8]
-) -> bool8 {
+machine verify_lockfile_graph_v4_with_buffers(
+    lock_text: @[u8],
+    owned_targets: |dynamic_buffer|::DynamicBuffer<|lock_wire|::LockTargetWireRecord>,
+    owned_occurrences: |dynamic_buffer|::DynamicBuffer<|lock_wire|::LockOccurrenceWireRecord>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+{
+    mutable targets_buf: |dynamic_buffer|::DynamicBuffer<|lock_wire|::LockTargetWireRecord> = move owned_targets;
+    mutable occs_buf: |dynamic_buffer|::DynamicBuffer<|lock_wire|::LockOccurrenceWireRecord> = move owned_occurrences;
+    let target_cap: u64 = |dynamic_buffer|::len::<|lock_wire|::LockTargetWireRecord>(@targets_buf);
+    let occ_cap: u64 = |dynamic_buffer|::len::<|lock_wire|::LockOccurrenceWireRecord>(@occs_buf);
     let wire_limits: |lock_wire|::LockWireLimits = |lock_wire|::LockWireLimits {
         maximum_bytes: MAX_LOCKFILE_READ_BYTES,
-        maximum_targets: 32u64,
-        maximum_occurrences_per_target: 128u64
+        maximum_targets: target_cap,
+        maximum_occurrences_per_target: occ_cap
     };
-    mutable lock_target_records: [|lock_wire|::LockTargetWireRecord; 32];
-    mutable lock_occurrence_records: [|lock_wire|::LockOccurrenceWireRecord; 256];
-    let recovered: |lock_wire|::LockWireRecoveryResult = |package_manager|::pm_recover_omega_lock_v4(
-        lock_text,
-        wire_limits,
-        @mutable lock_target_records[..],
-        @mutable lock_occurrence_records[..]
-    );
-    let outcome: bool8 = match recovered.status != |lock_wire|::LOCK_WIRE_OK || recovered.target_count == 0u64 || recovered.target_count > lock_target_records.length {
-        true -> false,
-        false ->
-            |package_manager|::pm_verify_lock_targets_same_source_graph(lock_text, @lock_target_records[0u64..recovered.target_count], recovered.target_count) == |lock_wire|::LOCK_WIRE_OK
+    let targets_slice: @mutable [|lock_wire|::LockTargetWireRecord] = |dynamic_buffer|::as_mut_slice::<|lock_wire|::LockTargetWireRecord>(@mutable targets_buf);
+    let occs_slice: @mutable [|lock_wire|::LockOccurrenceWireRecord] = |dynamic_buffer|::as_mut_slice::<|lock_wire|::LockOccurrenceWireRecord>(@mutable occs_buf);
+    let recovered: |lock_wire|::LockWireRecoveryResult = |package_manager|::pm_recover_omega_lock_v4(lock_text, wire_limits, targets_slice, occs_slice);
+    let can_grow: bool8 = recovered.status == |lock_wire|::LOCK_WIRE_ERR_COUNT_LIMIT && target_cap > 0u64 && occ_cap > 0u64 && target_cap <= 9223372036854775807u64
+        && occ_cap <= 9223372036854775807u64;
+    let outcome: bool8 = match can_grow {
+        true ->
+            match |dynamic_buffer|::resize_zeroed::<|lock_wire|::LockTargetWireRecord>(move targets_buf, target_cap * 2u64) {
+                |dynamic_buffer|::GrowOutcome::Failed { buffer as failed_targets } -> {
+                    |dynamic_buffer|::release::<|lock_wire|::LockTargetWireRecord>(move failed_targets);
+                    |dynamic_buffer|::release::<|lock_wire|::LockOccurrenceWireRecord>(move occs_buf);
+                    false
+                },
+                |dynamic_buffer|::GrowOutcome::Ok { buffer as grown_targets } ->
+                    match |dynamic_buffer|::resize_zeroed::<|lock_wire|::LockOccurrenceWireRecord>(move occs_buf, occ_cap * 2u64) {
+                        |dynamic_buffer|::GrowOutcome::Failed { buffer as failed_occs } -> {
+                            |dynamic_buffer|::release::<|lock_wire|::LockOccurrenceWireRecord>(move failed_occs);
+                            |dynamic_buffer|::release::<|lock_wire|::LockTargetWireRecord>(move grown_targets);
+                            false
+                        },
+                        |dynamic_buffer|::GrowOutcome::Ok { buffer as grown_occs } ->
+                            verify_lockfile_graph_v4_with_buffers(lock_text, move grown_targets, move grown_occs)
+                    }
+            },
+        false -> {
+            let valid: bool8 = match recovered.status != |lock_wire|::LOCK_WIRE_OK || recovered.target_count == 0u64 || recovered.target_count > targets_slice.length {
+                true -> false,
+                false ->
+                    |package_manager|::pm_verify_lock_targets_same_source_graph(lock_text, @targets_slice[0u64..recovered.target_count], recovered.target_count) == |lock_wire|::LOCK_WIRE_OK
+            };
+            |dynamic_buffer|::release::<|lock_wire|::LockOccurrenceWireRecord>(move occs_buf);
+            |dynamic_buffer|::release::<|lock_wire|::LockTargetWireRecord>(move targets_buf);
+            valid
+        }
+    };
+    outcome
+}
+
+machine verify_lockfile_graph_v4(
+    lock_text: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+{
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<|lock_wire|::LockTargetWireRecord>(32u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as targets_buf } ->
+            match |dynamic_buffer|::allocate_zeroed::<|lock_wire|::LockOccurrenceWireRecord>(256u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|lock_wire|::LockTargetWireRecord>(move targets_buf);
+                    false
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as occs_buf } -> verify_lockfile_graph_v4_with_buffers(lock_text, move targets_buf, move occs_buf)
+            }
     };
     outcome
 }
@@ -437,7 +488,7 @@ machine audit_project_with_report(
     lockfile_bytes: @mutable [u8],
     report_buffer: @mutable [u8]
 ) -> i32
-    reaches |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {

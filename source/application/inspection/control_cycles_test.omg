@@ -143,3 +143,85 @@ public machine test_cycle_capacity_and_active_prefix()
         _ -> check(false)
     };
 }
+
+machine fill_cycle_ring_1100(
+    blocks: @mutable [u64],
+    offsets: @mutable [u64],
+    targets: @mutable [u64],
+    index: u64
+)
+    requires
+    blocks.length == 1100u64 && offsets.length == 1101u64 && targets.length == 1100u64 && index <= 1100u64
+    terminates by 1100u64 - index
+{
+    match index < 1100u64 {
+        false -> {
+            offsets[1100u64] = 1100u64;
+        },
+        true -> {
+            blocks[index] = 10000u64 + index;
+            offsets[index] = index;
+            let next_block: u64 = match index + 1u64 < 1100u64 {
+                true -> 10000u64 + index + 1u64,
+                false -> 10000u64
+            };
+            targets[index] = next_block;
+            fill_cycle_ring_1100(blocks, offsets, targets, index + 1u64)
+        }
+    };
+}
+
+public machine test_unbounded_cycles_past_1024_blocks()
+    satisfies ControlCycleTests::run
+    crashes? Trap
+{
+    mutable workspace_ranges: [|graph|::MachineBlockIndexRange; 1];
+    mutable workspace_index: [|graph|::MachineBlockIndexEntry; 1100];
+    mutable workspace_marks: [u8; 1100];
+    mutable workspace_leaders: [u64; 1100];
+    mutable workspace_cursors: [u64; 1100];
+    mutable workspace_incoming: [u64; 1100];
+    mutable region_offsets: [u64; 1101];
+    mutable region_members: [u64; 1100];
+    mutable region_slots: [u64; 1100];
+    mutable blocks: [u64; 1100];
+    mutable offsets: [u64; 1101];
+    mutable targets: [u64; 1100];
+    fill_cycle_ring_1100(@mutable blocks[..], @mutable offsets[..], @mutable targets[..], 0u64);
+
+    // Negative twin: undersized 1024-block workspace fails closed with Capacity.
+    mutable small_ws: |cycles|::Workspace = |cycles|::Workspace {
+        ranges: @mutable workspace_ranges[..],
+        index: @mutable workspace_index[..1024],
+        marks: @mutable workspace_marks[..1024],
+        leaders: @mutable workspace_leaders[..1024],
+        cursors: @mutable workspace_cursors[..1024],
+        incoming: @mutable workspace_incoming[..1024]
+    };
+    mutable small_regions: |cycles|::Regions = |cycles|::Regions {
+        offsets: @mutable region_offsets[..1025],
+        members: @mutable region_members[..1024],
+        slots: @mutable region_slots[..1024]
+    };
+    check(|cycles|::classify(@blocks[..], @offsets[..], @mutable targets[..], 0u64, @mutable small_ws, @mutable small_regions) in |cycles|::Outcome::Capacity);
+
+    // Positive twin: 1100-block ring (> legacy 1024 MAX_BLOCKS) classifies cleanly into 1 cycle of 1100 members.
+    mutable full_ws: |cycles|::Workspace = |cycles|::Workspace {
+        ranges: @mutable workspace_ranges[..],
+        index: @mutable workspace_index[..],
+        marks: @mutable workspace_marks[..],
+        leaders: @mutable workspace_leaders[..],
+        cursors: @mutable workspace_cursors[..],
+        incoming: @mutable workspace_incoming[..]
+    };
+    mutable full_regions: |cycles|::Regions = |cycles|::Regions {
+        offsets: @mutable region_offsets[..],
+        members: @mutable region_members[..],
+        slots: @mutable region_slots[..]
+    };
+    match |cycles|::classify(@blocks[..], @offsets[..], @mutable targets[..], 0u64, @mutable full_ws, @mutable full_regions) {
+        |cycles|::Outcome::Ready { count } -> check(count == 1u64 && full_regions.offsets[0u64] == 0u64 && full_regions.offsets[1u64] == 1100u64),
+        _ -> check(false)
+    };
+    check(full_regions.members[0u64] == 10000u64 && full_regions.members[1099u64] == 11099u64);
+}

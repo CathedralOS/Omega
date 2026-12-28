@@ -151,6 +151,11 @@ machine err_is(
                 |measurements|::MeasurementErrorKind::BufferOverflow -> true,
                 _ -> false
             },
+        |measurements|::MeasurementErrorKind::ScratchOverflow ->
+            match expected {
+                |measurements|::MeasurementErrorKind::ScratchOverflow -> true,
+                _ -> false
+            },
         _ -> false
     };
     outcome
@@ -675,4 +680,100 @@ public machine test_transactional_output_c1_control_rejection_and_percent_overfl
     );
     assert_true(!ovf_res.ok && ovf_res.written == 0u64 && err_is(ovf_res.error, |measurements|::MeasurementErrorKind::InvalidMeasurementRow));
     assert_true(all_byte_loop(@sentinel_output[..], 221u8, 0u64));
+}
+
+machine append_measurement_rows_loop(
+    buffer: @mutable [u8],
+    offset: u64,
+    case_index: u64,
+    case_count: u64,
+    duplicate_last: bool8
+) -> u64
+    requires buffer.length <= 100000u64
+    requires offset <= buffer.length
+    requires case_index <= case_count
+    requires case_count <= 300u64
+    ensures result <= buffer.length
+    terminates by case_count - case_index
+{
+    let outcome: u64 = match case_index < case_count {
+        false -> offset,
+        true -> {
+            let label_id: u64 = match duplicate_last && case_index + 1u64 == case_count {
+                true -> 0u64,
+                false -> case_index
+            };
+            let suffix: @[u8] = "\t32\t20000\t20000\t20000\t20000\t90\t90\t50\t50\t20000\t20000";
+            let row_len: u64 = 5u64 + suffix.length;
+            match offset + 5u64 <= buffer.length && row_len <= buffer.length - offset {
+                false -> offset,
+                true -> {
+                    buffer[offset] = 10u8;
+                    buffer[offset + 1u64] = 99u8;
+                    buffer[offset + 2u64] = (48u64 + ((label_id / 100u64) % 10u64)) as u8;
+                    buffer[offset + 3u64] = (48u64 + ((label_id / 10u64) % 10u64)) as u8;
+                    buffer[offset + 4u64] = (48u64 + (label_id % 10u64)) as u8;
+                    copy_slice_loop(@mutable buffer[offset + 5u64..offset + row_len], suffix, 0u64);
+                    append_measurement_rows_loop(buffer, offset + row_len, case_index + 1u64, case_count, duplicate_last)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine test_compare_measurements_past_small_fast_path()
+    satisfies ComplexityMeasurementsTests::run
+    crashes? Trap
+{
+    let id_pool: [u8; 400] = "linux_x86_6411111111111111111111111111111111111111111111111111111111111111110.1.0-devunrecordedentryapp::main[m1]2222222222222222222222222222222222222222222222222222222222222222333333333333333333333333333333333333333333333333333333333333333344444444444444444444444444444444444444444444444444444444444444445555555555555555555555555555555555555555555555555555555555555555linux_arm64helperapp::other[m2]";
+    let identity: |measurements|::MeasurementIdentity = sample_identity();
+    let header: @[u8] = "format\tomega-complexity-measurements-v2\ntarget\tlinux_x86_64\ncompiler\t1111111111111111111111111111111111111111111111111111111111111111\t0.1.0-dev\tunrecorded\nselection\tentry\tapp::main[m1]\tapp::main[m1]\npsi\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\noptimizations\t4444444444444444444444444444444444444444444444444444444444444444\t5555555555555555555555555555555555555555555555555555555555555555\nbinaries\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ndeclared_hardware\tcpu\ndeclared_environment\tenv\ncase\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns";
+
+    mutable doc_buf: [u8; 20480];
+    mutable output: [u8; 65536];
+    mutable seen: [|sum|::TextSpan; 264];
+
+    copy_slice_loop(@mutable doc_buf[0u64..header.length], header, 0u64);
+    let doc_len: u64 = append_measurement_rows_loop(@mutable doc_buf[..], header.length, 0u64, 260u64, false);
+
+    // Positive twin: 260 distinct rows spill past the 256-entry 1 KiB stack fast path into the exact fallback.
+    let ok_res: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
+        @doc_buf[0u64..doc_len],
+        @id_pool[..],
+        identity,
+        false,
+        "",
+        "",
+        @mutable output[..],
+        @mutable seen[..]
+    );
+    assert_true(ok_res.ok && ok_res.written > 0u64);
+
+    // Negative twin 1: undersized seen scratch (259 < 260) fails closed with ScratchOverflow.
+    let small_seen_res: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
+        @doc_buf[0u64..doc_len],
+        @id_pool[..],
+        identity,
+        false,
+        "",
+        "",
+        @mutable output[..],
+        @mutable seen[0u64..259u64]
+    );
+    assert_true(!small_seen_res.ok && err_is(small_seen_res.error, |measurements|::MeasurementErrorKind::ScratchOverflow));
+
+    // Negative twin 2: row 260 duplicates row 0 after spilling past the 256-entry fast path -> fails closed.
+    let dup_len: u64 = append_measurement_rows_loop(@mutable doc_buf[..], header.length, 0u64, 260u64, true);
+    let dup_res: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
+        @doc_buf[0u64..dup_len],
+        @id_pool[..],
+        identity,
+        false,
+        "",
+        "",
+        @mutable output[..],
+        @mutable seen[..]
+    );
+    assert_true(!dup_res.ok && err_is(dup_res.error, |measurements|::MeasurementErrorKind::DuplicateOrEmptyCases));
 }

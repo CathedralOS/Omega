@@ -6,8 +6,6 @@
 // - `build_class_of` & `class_size` & `popcount_u64`
 // - `swap_fixed_index_path`
 
-public const MAX_CLASSES: u64 = 64u64;
-
 public const ACCESS_OWNED: u32 = 0u32;
 public const ACCESS_SHARED_BORROW: u32 = 1u32;
 public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
@@ -157,10 +155,10 @@ public machine refine_mask(
     class_count: u64,
     mask: u64
 ) -> u64
-    requires classes.length == MAX_CLASSES && class_count <= MAX_CLASSES
-    ensures result <= MAX_CLASSES
+    requires classes.length >= 64u64 && class_count <= 64u64
+    ensures result <= 64u64
 {
-    transition mask == 0u64 || mask == ~0u64 || class_count == MAX_CLASSES {
+    transition mask == 0u64 || mask == ~0u64 || class_count == 64u64 {
         true -> class_count,
         false -> sweep(classes, class_count, class_count, mask, 0u64)
     }
@@ -172,15 +170,15 @@ public machine refine_mask(
         mask: u64,
         index: u64
     ) -> u64
-        requires classes.length == MAX_CLASSES && existing <= MAX_CLASSES && count <= MAX_CLASSES && index <= existing
-        ensures result <= MAX_CLASSES
+        requires classes.length >= 64u64 && existing <= 64u64 && count <= 64u64 && index <= existing
+        ensures result <= 64u64
         terminates by existing - index
     {
         let outcome: u64 = match index < existing {
             true -> {
                 let third: u64 = classes[index];
                 let inside: u64 = third & mask;
-                match inside != 0u64 && inside != third && count < MAX_CLASSES {
+                match inside != 0u64 && inside != third && count < 64u64 {
                     true -> {
                         classes[index] = inside;
                         classes[count] = third & ~mask;
@@ -201,10 +199,10 @@ public machine split_singletons(
     class_count: u64,
     mask: u64
 ) -> u64
-    requires classes.length == MAX_CLASSES && class_count <= MAX_CLASSES
-    ensures result <= MAX_CLASSES
+    requires classes.length >= 64u64 && class_count <= 64u64
+    ensures result <= 64u64
 {
-    transition mask == 0u64 || class_count == MAX_CLASSES {
+    transition mask == 0u64 || class_count == 64u64 {
         true -> class_count,
         false -> walk_classes(classes, class_count, class_count, mask, 0u64)
     }
@@ -235,14 +233,14 @@ public machine split_singletons(
         remaining_bits: u64,
         bit_index: u64
     ) -> u64
-        requires classes.length == MAX_CLASSES && current_count <= MAX_CLASSES && bit_index <= 64u64
-        ensures result <= MAX_CLASSES
+        requires classes.length >= 64u64 && current_count <= 64u64 && bit_index <= 64u64
+        ensures result <= 64u64
         terminates by 64u64 - bit_index
     {
         let outcome: u64 = match bit_index < 64u64 && remaining_bits != 0u64 {
             true -> {
                 let candidate_bit: u64 = bit_u64(bit_index);
-                match (remaining_bits & candidate_bit) != 0u64 && current_count < MAX_CLASSES {
+                match (remaining_bits & candidate_bit) != 0u64 && current_count < 64u64 {
                     true -> {
                         classes[current_count] = candidate_bit;
                         append_singleton_bits(classes, current_count + 1u64, remaining_bits ^ candidate_bit, bit_index + 1u64)
@@ -262,8 +260,8 @@ public machine split_singletons(
         singleton_mask: u64,
         class_index: u64
     ) -> u64
-        requires classes.length == MAX_CLASSES && existing_count <= MAX_CLASSES && current_count <= MAX_CLASSES && class_index <= existing_count
-        ensures result <= MAX_CLASSES
+        requires classes.length >= 64u64 && existing_count <= 64u64 && current_count <= 64u64 && class_index <= existing_count
+        ensures result <= 64u64
         terminates by existing_count - class_index
     {
         let outcome: u64 = match class_index < existing_count {
@@ -303,7 +301,7 @@ public machine build_class_of(
     class_count: u64,
     class_of: @mutable [u32]
 )
-    requires classes.length == MAX_CLASSES && class_of.length == MAX_CLASSES && class_count <= MAX_CLASSES
+    requires classes.length >= 64u64 && class_of.length >= 64u64 && class_count <= 64u64
 {
     let _done: u64 = walk_classes(classes, class_count, class_of, 0u64);
 
@@ -313,7 +311,7 @@ public machine build_class_of(
         class_of: @mutable [u32],
         bit: u64
     ) -> u64
-        requires class_of.length == MAX_CLASSES && bit <= 64u64
+        requires class_of.length >= 64u64 && bit <= 64u64
         terminates by 64u64 - bit
     {
         let outcome: u64 = match bit < 64u64 {
@@ -337,7 +335,7 @@ public machine build_class_of(
         class_of: @mutable [u32],
         cid: u64
     ) -> u64
-        requires classes.length == MAX_CLASSES && class_of.length == MAX_CLASSES && class_count <= MAX_CLASSES && cid <= class_count
+        requires classes.length >= 64u64 && class_of.length >= 64u64 && class_count <= 64u64 && cid <= class_count
         terminates by class_count - cid
     {
         let outcome: u64 = match cid < class_count {

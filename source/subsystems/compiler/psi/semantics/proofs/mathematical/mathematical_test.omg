@@ -7544,3 +7544,57 @@ public machine test_indexed_invariant_retains_body_universes()
     );
     require_true(forged.status == |typing_and_conversion|::TYPE_ERR_UNBOUND_LEVEL && forged.failed_decl == 0);
 }
+
+machine fill_distinct_indexed_fields(
+    fields: @mutable [|plain_idx|::IndexedFieldSpec],
+    index: u64
+)
+    requires index <= fields.length && fields.length <= 1000u64
+    terminates by fields.length - index
+{
+    match index < fields.length {
+        true -> {
+            fields[index] = |plain_idx|::IndexedFieldSpec { name: (index + 100u64) as u32, domain: 1u32 };
+            fill_distinct_indexed_fields(fields, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+public machine test_indexed_data_spec_past_stack_fast_path()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+{
+    let empty_params: [|plain_idx|::IndexedFieldSpec; 0] = [];
+    let empty_payloads: [|plain_idx|::IndexedFieldSpec; 0] = [];
+    let single_case: [|plain_idx|::IndexedCaseSpec; 1] = [|plain_idx|::IndexedCaseSpec { payload_start: 0u32, payload_count: 0u32, constraints: 0u32, child_start: 0u32, child_count: 0u32 }];
+    let idx_ref: [u32; 1] = [399u32];
+    mutable fields: [|plain_idx|::IndexedFieldSpec; 300];
+    fill_distinct_indexed_fields(@mutable fields[..], 0u64);
+    mutable slots: [u32; 1024];
+
+    // Positive twins (> 256 stack fast path): both exact fallback and caller-scratch probe accept 300 distinct fields.
+    require_true(|plain_idx|::validate_indexed_data_spec(@empty_params[..], @fields[..], @idx_ref[..], @single_case[..], @empty_payloads[..], 0u64) == |plain_idx|::INDEXED_OK);
+    require_true(|plain_idx|::validate_indexed_data_spec_with_scratch(
+        @empty_params[..],
+        @fields[..],
+        @idx_ref[..],
+        @single_case[..],
+        @empty_payloads[..],
+        0u64,
+        @mutable slots[..]
+    ) == |plain_idx|::INDEXED_OK);
+
+    // Negative twins: duplicate field at slot 299 fails closed in both routes.
+    fields[299u64].name = fields[0u64].name;
+    require_true(|plain_idx|::validate_indexed_data_spec(@empty_params[..], @fields[..], @idx_ref[..], @single_case[..], @empty_payloads[..], 0u64) == |plain_idx|::INDEXED_ERR_DUPLICATE_FIELD);
+    require_true(|plain_idx|::validate_indexed_data_spec_with_scratch(
+        @empty_params[..],
+        @fields[..],
+        @idx_ref[..],
+        @single_case[..],
+        @empty_payloads[..],
+        0u64,
+        @mutable slots[..]
+    ) == |plain_idx|::INDEXED_ERR_DUPLICATE_FIELD);
+}

@@ -1426,37 +1426,6 @@ machine insert_case_slot_loop(
     };
 }
 
-machine reindex_cases_loop(
-    text: @[u8],
-    seen: @[|summary|::TextSpan],
-    seen_count: u64,
-    index: u64,
-    slots: @mutable [u16],
-    mask: u64
-)
-    requires seen_count <= seen.length
-    requires index <= seen_count
-    requires seen_count <= 2048u64
-    requires slots.length > 0u64
-    requires mask == slots.length - 1u64
-    terminates by seen_count - index
-{
-    match index < seen_count {
-        false -> {},
-        true -> {
-            let case_name_span: |summary|::TextSpan = seen[index];
-            match case_name_span.offset <= text.length && case_name_span.length <= text.length - case_name_span.offset {
-                false -> {},
-                true -> {
-                    let case_hash: u64 = hash_case_bytes(@text[case_name_span.offset..case_name_span.offset + case_name_span.length]);
-                    insert_case_slot_loop(slots, mask, case_hash & mask, (index + 1u64) as u16, slots.length);
-                    reindex_cases_loop(text, seen, seen_count, index + 1u64, slots, mask)
-                }
-            }
-        }
-    };
-}
-
 machine process_one_measurement_row_indexed(
     text: @[u8],
     offset: u64,
@@ -1779,66 +1748,6 @@ machine process_measurement_rows_indexed_step(
     selected_outcome
 }
 
-machine process_measurement_rows_wide(
-    text: @[u8],
-    offset: u64,
-    row_index: u64,
-    output: @mutable [u8],
-    written: u64,
-    seen_cases: @mutable [|summary|::TextSpan],
-    case_count: u64,
-    review: bool8,
-    inconclusive: bool8,
-    write_output: bool8,
-    enter: u8
-) -> MeasurementCompareResult
-    requires offset <= text.length
-    requires written <= output.length
-    requires case_count <= seen_cases.length
-    requires case_count <= 2048u64
-    ensures result.written <= output.length
-{
-    let outcome: MeasurementCompareResult = match enter == 0u8 {
-        false -> fail_comparison(MeasurementErrorKind::ScratchOverflow, 10u64),
-        true -> {
-            mutable wide_slots: [u16; 4096];
-            reindex_cases_loop(text, @seen_cases[..], case_count, 0u64, @mutable wide_slots[..], 4095u64);
-            let row_progress: RowsRunState = process_measurement_rows_indexed_step(
-                text,
-                offset,
-                row_index,
-                output,
-                written,
-                seen_cases,
-                case_count,
-                @mutable wide_slots[..],
-                4095u64,
-                2048u64,
-                review,
-                inconclusive,
-                write_output
-            );
-            match row_progress.done {
-                true -> row_progress.result,
-                false ->
-                    process_measurement_rows_loop(
-                        text,
-                        row_progress.next_offset,
-                        row_progress.next_row_index,
-                        output,
-                        row_progress.next_written,
-                        seen_cases,
-                        row_progress.next_case_count,
-                        row_progress.next_review,
-                        row_progress.next_inconclusive,
-                        write_output
-                    )
-            }
-        }
-    };
-    outcome
-}
-
 machine render_measurement_report(
     text: @[u8],
     rows_offset: u64,
@@ -1900,7 +1809,7 @@ machine render_measurement_report(
             match row_progress.done {
                 true -> row_progress.result,
                 false ->
-                    process_measurement_rows_wide(
+                    process_measurement_rows_loop(
                         text,
                         row_progress.next_offset,
                         row_progress.next_row_index,
@@ -1910,8 +1819,7 @@ machine render_measurement_report(
                         row_progress.next_case_count,
                         row_progress.next_review,
                         row_progress.next_inconclusive,
-                        write_output,
-                        0u8
+                        write_output
                     )
             }
         }

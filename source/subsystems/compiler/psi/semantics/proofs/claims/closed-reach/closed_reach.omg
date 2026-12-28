@@ -405,9 +405,12 @@ machine is_formal_value_loop(
     outcome
 }
 
-public const MAX_UNBOUNDED_TRACE_FRAMES: u64 = 65536u64;
-public const MAX_UNBOUNDED_TRACE_EDGES: u64 = 1000000u64;
-public const MAX_UNBOUNDED_TRACE_PUSHES: u64 = 1000000u64;
+// Arithmetic non-overflow bounds for the u64 termination rank
+// `4294967296 * remaining_pushes + 4 * remaining_edges + 2 * stack_depth + return_phase`
+// (4294967296 * 4294967294 + 4 * 1073741823 + 2 * 1073741823 + 1 < u64::MAX).
+const TRACE_RANK_FRAME_ENVELOPE: u64 = 1073741823u64;
+const TRACE_RANK_EDGE_ENVELOPE: u64 = 1073741823u64;
+const TRACE_RANK_PUSH_ENVELOPE: u64 = 4294967294u64;
 
 const TRACE_MARK_UNVISITED: u8 = 0u8;
 const TRACE_MARK_ACTIVE: u8 = 1u8;
@@ -763,9 +766,9 @@ machine apply_trace_edge_step(
     remaining_pushes: u64
 ) -> TraceNextState
     requires block_parameters_length <= parameter_marks.length
-    requires stack_depth <= frames.length && stack_depth <= MAX_UNBOUNDED_TRACE_FRAMES
-    requires next_edges <= MAX_UNBOUNDED_TRACE_EDGES
-    requires remaining_pushes <= MAX_UNBOUNDED_TRACE_PUSHES
+    requires stack_depth <= frames.length && stack_depth <= TRACE_RANK_FRAME_ENVELOPE
+    requires next_edges <= TRACE_RANK_EDGE_ENVELOPE
+    requires remaining_pushes <= TRACE_RANK_PUSH_ENVELOPE
 {
     let outcome: TraceNextState = match step.kind == TRACE_EDGE_SKIP {
         true ->
@@ -807,7 +810,7 @@ machine apply_trace_edge_step(
                 },
                 false -> {
                     let can_push: bool8 = step.kind == TRACE_EDGE_PUSH_CHILD && step.param_index < block_parameters_length && stack_depth < frames.length
-                        && stack_depth < MAX_UNBOUNDED_TRACE_FRAMES && remaining_pushes > 0u64 && edges_length <= MAX_UNBOUNDED_TRACE_EDGES - next_edges;
+                        && stack_depth < TRACE_RANK_FRAME_ENVELOPE && remaining_pushes > 0u64 && edges_length <= TRACE_RANK_EDGE_ENVELOPE - next_edges;
                     match can_push {
                         false -> trace_next_fail(),
                         true -> {
@@ -858,10 +861,10 @@ machine step_trace_dfs(
 ) -> TraceNextState
     requires block_parameters.length <= parameter_marks.length
     requires block_parameters.length <= parameter_heights.length
-    requires stack_depth >= 1u64 && stack_depth <= frames.length && stack_depth <= MAX_UNBOUNDED_TRACE_FRAMES
+    requires stack_depth >= 1u64 && stack_depth <= frames.length && stack_depth <= TRACE_RANK_FRAME_ENVELOPE
     requires return_phase <= 1u64
-    requires remaining_edges <= MAX_UNBOUNDED_TRACE_EDGES
-    requires remaining_pushes <= MAX_UNBOUNDED_TRACE_PUSHES
+    requires remaining_edges <= TRACE_RANK_EDGE_ENVELOPE
+    requires remaining_pushes <= TRACE_RANK_PUSH_ENVELOPE
 {
     let top_index: u64 = stack_depth - 1u64;
     let top: TraceFrame = frames[top_index];
@@ -967,10 +970,10 @@ machine trace_received_dfs(
 ) -> LookupU64
     requires block_parameters.length <= parameter_marks.length
     requires block_parameters.length <= parameter_heights.length
-    requires stack_depth <= frames.length && stack_depth <= MAX_UNBOUNDED_TRACE_FRAMES
+    requires stack_depth <= frames.length && stack_depth <= TRACE_RANK_FRAME_ENVELOPE
     requires return_phase <= 1u64
-    requires remaining_edges <= MAX_UNBOUNDED_TRACE_EDGES
-    requires remaining_pushes <= MAX_UNBOUNDED_TRACE_PUSHES
+    requires remaining_edges <= TRACE_RANK_EDGE_ENVELOPE
+    requires remaining_pushes <= TRACE_RANK_PUSH_ENVELOPE
     terminates by 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase
 {
     let outcome: LookupU64 = match stack_depth == 0u64 {
@@ -993,8 +996,8 @@ machine trace_received_dfs(
                 remaining_edges,
                 remaining_pushes
             );
-            let bounds_ok: bool8 = next_state.ok && next_state.stack_depth <= frames.length && next_state.stack_depth <= MAX_UNBOUNDED_TRACE_FRAMES
-                && next_state.return_phase <= 1u64 && next_state.remaining_edges <= MAX_UNBOUNDED_TRACE_EDGES && next_state.remaining_pushes <= MAX_UNBOUNDED_TRACE_PUSHES;
+            let bounds_ok: bool8 = next_state.ok && next_state.stack_depth <= frames.length && next_state.stack_depth <= TRACE_RANK_FRAME_ENVELOPE
+                && next_state.return_phase <= 1u64 && next_state.remaining_edges <= TRACE_RANK_EDGE_ENVELOPE && next_state.remaining_pushes <= TRACE_RANK_PUSH_ENVELOPE;
             match bounds_ok {
                 false -> LookupU64 { found: false, value: 0u64 },
                 true -> {
@@ -1051,7 +1054,7 @@ public machine trace_received_value_with_scratch(
                 false -> {
                     let hit: BlockParamHit = find_block_param_loop(blocks, block_parameters, value_id, 0u64);
                     match hit.found && hit.param_index < block_parameters.length && frames.length > 0u64 && parameter_marks.length >= block_parameters.length
-                            && parameter_heights.length >= block_parameters.length && edges.length <= MAX_UNBOUNDED_TRACE_EDGES {
+                            && parameter_heights.length >= block_parameters.length && edges.length <= TRACE_RANK_EDGE_ENVELOPE {
                         false -> LookupU64 { found: false, value: 0u64 },
                         true -> {
                             clear_trace_param_marks(parameter_marks, 0u64, block_parameters.length);
@@ -1065,9 +1068,9 @@ public machine trace_received_value_with_scratch(
                                 matched_any: false,
                                 max_child_height: 0u64
                             };
-                            let push_budget: u64 = match block_parameters.length <= MAX_UNBOUNDED_TRACE_PUSHES {
+                            let push_budget: u64 = match block_parameters.length <= TRACE_RANK_PUSH_ENVELOPE {
                                 true -> block_parameters.length,
-                                false -> MAX_UNBOUNDED_TRACE_PUSHES
+                                false -> TRACE_RANK_PUSH_ENVELOPE
                             };
                             trace_received_dfs(
                                 formals,

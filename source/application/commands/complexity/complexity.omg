@@ -48,12 +48,12 @@ use {wire}/hashes/blake3.omg;
 const ARTIFACT_BUF_INITIAL_BYTES: u64 = 8388608u64;
 const REPORT_BUF_INITIAL_BYTES: u64 = 65536u64;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
-const COMPLEXITY_SUMMARY_CAP: u64 = 1024u64;
-const COMPLEXITY_CALL_FRAMES_CAP: u64 = 64u64;
-const COMPLEXITY_WALK_FRAMES_CAP: u64 = 128u64;
-const COMPLEXITY_ACTIVE_LOOPS_CAP: u64 = 64u64;
-const COMPLEXITY_PARTIAL_HELPERS_CAP: u64 = 64u64;
-const COMPLEXITY_SEEN_CASES_CAP: u64 = 256u64;
+const COMPLEXITY_INITIAL_SUMMARY_SLOTS: u64 = 1024u64;
+const COMPLEXITY_INITIAL_CALL_FRAMES: u64 = 64u64;
+const COMPLEXITY_INITIAL_WALK_FRAMES: u64 = 128u64;
+const COMPLEXITY_INITIAL_ACTIVE_LOOPS: u64 = 64u64;
+const COMPLEXITY_INITIAL_PARTIAL_HELPERS: u64 = 64u64;
+const COMPLEXITY_INITIAL_SEEN_CASES: u64 = 256u64;
 
 data ComplexityWorkspace {
     children: |bundled|::Workspace;
@@ -113,10 +113,10 @@ machine allocate_complexity_buffers(
 ) -> ComplexityBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ComplexityBuffersOutcome = match allocate_zeroed_buffer::<|lengths_and_summaries|::SummaryRecord>(COMPLEXITY_SUMMARY_CAP) {
+    let outcome: ComplexityBuffersOutcome = match allocate_zeroed_buffer::<|lengths_and_summaries|::SummaryRecord>(COMPLEXITY_INITIAL_SUMMARY_SLOTS) {
         |dynamic_buffer|::CreateOutcome::Failed -> ComplexityBuffersOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as summary_table } -> {
-            match allocate_zeroed_buffer::<|complexity_paths|::CallFrameState>(COMPLEXITY_CALL_FRAMES_CAP) {
+            match allocate_zeroed_buffer::<|complexity_paths|::CallFrameState>(COMPLEXITY_INITIAL_CALL_FRAMES) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|lengths_and_summaries|::SummaryRecord>(move summary_table);
                     ComplexityBuffersOutcome::Failed
@@ -136,14 +136,14 @@ machine allocate_complexity_buffers_mid(
 ) -> ComplexityBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ComplexityBuffersOutcome = match allocate_zeroed_buffer::<|complexity_paths|::WalkFrame>(COMPLEXITY_WALK_FRAMES_CAP) {
+    let outcome: ComplexityBuffersOutcome = match allocate_zeroed_buffer::<|complexity_paths|::WalkFrame>(COMPLEXITY_INITIAL_WALK_FRAMES) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|complexity_paths|::CallFrameState>(move call_frames);
             |dynamic_buffer|::release::<|lengths_and_summaries|::SummaryRecord>(move summary_table);
             ComplexityBuffersOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as walk_frames } -> {
-            match allocate_zeroed_buffer::<|complexity_paths|::LoopEntry>(COMPLEXITY_ACTIVE_LOOPS_CAP) {
+            match allocate_zeroed_buffer::<|complexity_paths|::LoopEntry>(COMPLEXITY_INITIAL_ACTIVE_LOOPS) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|complexity_paths|::WalkFrame>(move walk_frames);
                     |dynamic_buffer|::release::<|complexity_paths|::CallFrameState>(move call_frames);
@@ -167,7 +167,7 @@ machine allocate_complexity_buffers_tail(
 ) -> ComplexityBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ComplexityBuffersOutcome = match allocate_zeroed_buffer::<|complexity_rep|::PartialHelperEntry>(COMPLEXITY_PARTIAL_HELPERS_CAP) {
+    let outcome: ComplexityBuffersOutcome = match allocate_zeroed_buffer::<|complexity_rep|::PartialHelperEntry>(COMPLEXITY_INITIAL_PARTIAL_HELPERS) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|complexity_paths|::LoopEntry>(move active_loops);
             |dynamic_buffer|::release::<|complexity_paths|::WalkFrame>(move walk_frames);
@@ -176,7 +176,7 @@ machine allocate_complexity_buffers_tail(
             ComplexityBuffersOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as partial_helpers } -> {
-            match allocate_zeroed_buffer::<|inspection_summary|::TextSpan>(COMPLEXITY_SEEN_CASES_CAP) {
+            match allocate_zeroed_buffer::<|inspection_summary|::TextSpan>(COMPLEXITY_INITIAL_SEEN_CASES) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|complexity_rep|::PartialHelperEntry>(move partial_helpers);
                     |dynamic_buffer|::release::<|complexity_paths|::LoopEntry>(move active_loops);
@@ -406,7 +406,7 @@ machine analyze_extraction(
     buffers: @mutable ComplexityBuffers,
     report_text: @mutable [u8]
 ) -> SingleAnalysisOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError
 {
     mutable entry_index: u64 = (selected_id as u64) -| 1u64;
     mutable has_entry: bool8 = selected_id != 0u32 && entry_index < machine_count;
@@ -463,7 +463,11 @@ machine analyze_extraction(
         false -> {}
     };
 
-    let outcome: SingleAnalysisOutcome = match helper_failed || machine_count > extraction.machines.length {
+    let tables_sized: bool8 = !helper_failed && machine_count <= extraction.machines.length && |dynamic_buffer|::ensure_len_zeroed_in_place::<|lengths_and_summaries|::SummaryRecord>(
+        @mutable buffers.summary_table,
+        machine_count
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|complexity_rep|::PartialHelperEntry>(@mutable buffers.partial_helpers, machine_count);
+    let outcome: SingleAnalysisOutcome = match !tables_sized {
         true -> fail_analysis(),
         false -> {
             let config: |complexity_paths|::WalkConfig = |complexity_paths|::WalkConfig {

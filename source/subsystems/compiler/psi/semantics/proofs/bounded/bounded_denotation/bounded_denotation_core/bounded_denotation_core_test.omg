@@ -521,7 +521,12 @@ public machine test_data_subjects_exhaustion_identity_and_theorem_bounds()
 
     // DataSubjectTables: declare sum (3 cases -> width 5: decl 10..14, input=15), reuse for second place (input=16),
     // reject duplicate place & mismatched shape hash!
-    mutable tables: |vocabulary_and_data_subjects|::DataSubjectTables = |vocabulary_and_data_subjects|::data_subject_tables_new();
+    mutable decl_buf: [|vocabulary_and_data_subjects|::DeclaredDataRecord; 16];
+    mutable subj_buf: [|vocabulary_and_data_subjects|::BoundDataSubject; 32];
+    mutable tables: |vocabulary_and_data_subjects|::DataSubjectTables = |vocabulary_and_data_subjects|::data_subject_tables_new(
+        @mutable decl_buf[..],
+        @mutable subj_buf[..]
+    );
     let data_tables_register_subject_result: |vocabulary_and_data_subjects|::RegisterDataSubjectResult = |vocabulary_and_data_subjects|::data_tables_register_subject(
         @mutable tables,
         1u32,
@@ -1179,7 +1184,8 @@ public machine test_chain_propagation_and_multiple_remainder_poly()
     // KnownDivisible insert_if_absent, insert_or_replace, and polynomial divisibility mod 4:
     // Known divisible by 4: (type=1, val=7).
     // Polynomial: 8 * v_9 + 3 * v_7 * v_9 + (-12) -> every term divisible by 4!
-    mutable kd: |bounds_and_multiple_remainder|::KnownDivisible = |bounds_and_multiple_remainder|::known_divisible_new();
+    mutable kd_entries: [|bounds_and_multiple_remainder|::KnownDivisibleEntry; 32];
+    mutable kd: |bounds_and_multiple_remainder|::KnownDivisible = |bounds_and_multiple_remainder|::known_divisible_new(@mutable kd_entries[..]);
     require_true(|bounds_and_multiple_remainder|::known_divisible_insert_if_absent(@mutable kd, 1u32, 7u32, 10u32, 20u32));
     // insert_if_absent does NOT overwrite existing entry.
     require_true(|bounds_and_multiple_remainder|::known_divisible_insert_if_absent(@mutable kd, 1u32, 7u32, 99u32, 99u32));
@@ -2016,7 +2022,8 @@ public machine test_math_remainder_zero_denotation_and_tier()
     let var_ids: [u32; 2] = [1u32, 2u32];
 
     // 1. Positive: `base % 8 == 0` -> `(base + idx * 16) % 8 == 0` (exact divisor, left-zero orientation).
-    mutable known_8: |bounds_and_multiple_remainder|::KnownDivisible = |bounds_and_multiple_remainder|::known_divisible_new();
+    mutable known_8_entries: [|bounds_and_multiple_remainder|::KnownDivisibleEntry; 8];
+    mutable known_8: |bounds_and_multiple_remainder|::KnownDivisible = |bounds_and_multiple_remainder|::known_divisible_new(@mutable known_8_entries[..]);
     let rec_exact: |bounds_and_multiple_remainder|::DivisorRefinementPlan = |bounds_and_multiple_remainder|::known_divisible_record_refined(
         @mutable known_8,
         1u32,
@@ -2042,7 +2049,8 @@ public machine test_math_remainder_zero_denotation_and_tier()
         && plan_8.needs_symmetry);
 
     // 2. Positive: divisor refinement `base % 8 == 0` -> `(base + idx * 16) % -4 == 0` with premise-resolved divisor.
-    mutable known_neg4: |bounds_and_multiple_remainder|::KnownDivisible = |bounds_and_multiple_remainder|::known_divisible_new();
+    mutable known_neg4_entries: [|bounds_and_multiple_remainder|::KnownDivisibleEntry; 8];
+    mutable known_neg4: |bounds_and_multiple_remainder|::KnownDivisible = |bounds_and_multiple_remainder|::known_divisible_new(@mutable known_neg4_entries[..]);
     let rec_ref: |bounds_and_multiple_remainder|::DivisorRefinementPlan = |bounds_and_multiple_remainder|::known_divisible_record_refined(
         @mutable known_neg4,
         1u32,
@@ -2100,4 +2108,110 @@ public machine test_math_remainder_zero_denotation_and_tier()
         @known_8
     );
     require_true(!plan_zero_mod.ok);
+}
+
+machine register_many_subjects_loop(
+    tables: @mutable |vocabulary_and_data_subjects|::DataSubjectTables,
+    index: u64,
+    total: u64,
+    next_decl: u32
+) -> bool8
+    requires index <= total && total <= 1000u64
+    terminates by total - index
+{
+    let outcome: bool8 = match index < total {
+        false -> true,
+        true -> {
+            let structural_type: u32 = 1000u32 + ((index % 20u64) as u32);
+            let res: |vocabulary_and_data_subjects|::RegisterDataSubjectResult = |vocabulary_and_data_subjects|::data_tables_register_subject(
+                tables,
+                (index + 1u64) as u32,
+                structural_type,
+                7000u64 + (index % 20u64),
+                2u32,
+                next_decl
+            );
+            match res.status == |vocabulary_and_data_subjects|::DATA_SUBJECT_OK {
+                false -> false,
+                true -> register_many_subjects_loop(tables, index + 1u64, total, res.next_decl_entry)
+            }
+        }
+    };
+    outcome
+}
+
+machine insert_many_known_divisible_loop(
+    table: @mutable |bounds_and_multiple_remainder|::KnownDivisible,
+    index: u64,
+    total: u64
+) -> bool8
+    requires index <= total && total <= 1000u64
+    terminates by total - index
+{
+    let outcome: bool8 = match index < total {
+        false -> true,
+        true ->
+            match |bounds_and_multiple_remainder|::known_divisible_insert_if_absent(table, 1u32, (index + 1u64) as u32, 10u32, (index + 100u64) as u32) {
+                false -> false,
+                true -> insert_many_known_divisible_loop(table, index + 1u64, total)
+            }
+    };
+    outcome
+}
+
+public machine test_unbounded_data_subjects_and_known_divisible_past_legacy_caps()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    // Positive twin: 20 distinct declarations (> legacy 16) and 40 subjects (> legacy 32).
+    mutable decl_buf: [|vocabulary_and_data_subjects|::DeclaredDataRecord; 24];
+    mutable subj_buf: [|vocabulary_and_data_subjects|::BoundDataSubject; 48];
+    mutable tables: |vocabulary_and_data_subjects|::DataSubjectTables = |vocabulary_and_data_subjects|::data_subject_tables_new(
+        @mutable decl_buf[..],
+        @mutable subj_buf[..]
+    );
+    require_true(register_many_subjects_loop(@mutable tables, 0u64, 40u64, 10u32));
+    require_true(tables.decl_len == 20u64 && tables.subject_len == 40u64);
+    let id_hi: |vocabulary_and_data_subjects|::DataIdentityResult = |vocabulary_and_data_subjects|::data_identity_match(
+        @tables,
+        20u32,
+        1019u32,
+        true,
+        40u32,
+        1019u32,
+        true
+    );
+    require_true(id_hi.status == |vocabulary_and_data_subjects|::DATA_SUBJECT_OK && id_hi.applicable);
+
+    // Negative twin: caller-owned 2-entry slice fails closed on the 3rd subject.
+    mutable tiny_decl: [|vocabulary_and_data_subjects|::DeclaredDataRecord; 2];
+    mutable tiny_subj: [|vocabulary_and_data_subjects|::BoundDataSubject; 2];
+    mutable tiny_tables: |vocabulary_and_data_subjects|::DataSubjectTables = |vocabulary_and_data_subjects|::data_subject_tables_new(
+        @mutable tiny_decl[..],
+        @mutable tiny_subj[..]
+    );
+    require_true(register_many_subjects_loop(@mutable tiny_tables, 0u64, 2u64, 10u32));
+    let overflow_subj: |vocabulary_and_data_subjects|::RegisterDataSubjectResult = |vocabulary_and_data_subjects|::data_tables_register_subject(
+        @mutable tiny_tables,
+        3u32,
+        1000u32,
+        7000u64,
+        2u32,
+        50u32
+    );
+    require_true(overflow_subj.status == |vocabulary_and_data_subjects|::DATA_SUBJECT_ERR_TABLE_FULL);
+
+    // Positive twin: 40 KnownDivisible entries (> legacy 32).
+    mutable kd_entries: [|bounds_and_multiple_remainder|::KnownDivisibleEntry; 48];
+    mutable kd: |bounds_and_multiple_remainder|::KnownDivisible = |bounds_and_multiple_remainder|::known_divisible_new(@mutable kd_entries[..]);
+    require_true(insert_many_known_divisible_loop(@mutable kd, 0u64, 40u64));
+    require_true(kd.len == 40u64);
+    let hi_lookup: |bounds_and_multiple_remainder|::KnownDivisibleLookup = |bounds_and_multiple_remainder|::known_divisible_get(@kd, 1u32, 40u32);
+    require_true(hi_lookup.found && hi_lookup.ev_handle == 139u32);
+
+    // Negative twin: 2-entry KnownDivisible slice fails closed on the 3rd distinct entry.
+    mutable tiny_kd_entries: [|bounds_and_multiple_remainder|::KnownDivisibleEntry; 2];
+    mutable tiny_kd: |bounds_and_multiple_remainder|::KnownDivisible = |bounds_and_multiple_remainder|::known_divisible_new(@mutable tiny_kd_entries[..]);
+    require_true(insert_many_known_divisible_loop(@mutable tiny_kd, 0u64, 2u64));
+    require_true(!|bounds_and_multiple_remainder|::known_divisible_insert_if_absent(@mutable tiny_kd, 1u32, 3u32, 10u32, 102u32));
 }

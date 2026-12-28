@@ -50,7 +50,7 @@ machine elaborate_small(
         local_positions,
         scoped_cache,
         ambient_cache,
-        |elaboration_driver|::MAX_ELABORATION_STEPS,
+        4096u64,
         16384u64,
         64u32,
         @mutable eq_stack_a[..],
