@@ -58,7 +58,12 @@ public machine test_call_graph_tarjan_order_and_eligibility()
         virtual_register_count: 0u64
     };
     mutable functions: [|ipra|::FunctionCallFacts; 6] = [caller, leaf, caller, caller, caller, hw];
-    let empty_entry: |ipra|::CallGraphOrderEntry = |ipra|::CallGraphOrderEntry { index: 0u32, ipra_eligible: false, preserve_arg_regs: false };
+    let empty_entry: |ipra|::CallGraphOrderEntry = |ipra|::CallGraphOrderEntry {
+        index: 0u32,
+        ipra_eligible: false,
+        preserve_arg_regs: false,
+        has_direct_internal_nontail_caller: false
+    };
     mutable output: [|ipra|::CallGraphOrderEntry; 6] = [
         empty_entry,
         empty_entry,
@@ -499,7 +504,12 @@ public machine test_fail_closed_oob_edges_duplicate_callee_and_nonzero_csr_start
     };
     let functions: [|ipra|::FunctionCallFacts; 2] = [leaf, leaf];
     let bad_edges: [|ipra|::CallEdge; 1] = [|ipra|::CallEdge { caller: 0u32, callee: 9u32, is_tail: false }];
-    let empty_entry: |ipra|::CallGraphOrderEntry = |ipra|::CallGraphOrderEntry { index: 0u32, ipra_eligible: false, preserve_arg_regs: false };
+    let empty_entry: |ipra|::CallGraphOrderEntry = |ipra|::CallGraphOrderEntry {
+        index: 0u32,
+        ipra_eligible: false,
+        preserve_arg_regs: false,
+        has_direct_internal_nontail_caller: false
+    };
     mutable output: [|ipra|::CallGraphOrderEntry; 2] = [empty_entry, empty_entry];
     mutable has_self_loop: [bool8; 2];
     mutable has_direct_caller: [bool8; 2];
@@ -1104,4 +1114,159 @@ public machine test_ipra_record_function_fail_closed_and_refine_legality()
     );
     require_ok(reference_result.ok && reference_result.any_refined && reference_result.had_empty_refined && reference_result.written_count == 1u64);
     require_ok(output_lengths[0u64] == 1u64 && output_candidates[0u64] == 20u16 && output_lengths[1u64] == 0u64);
+}
+
+public machine test_csr_call_graph_waves_and_post_rewrite_hint()
+    satisfies AllocateIpraTests::run
+    crashes? Trap
+{
+    // Diamond + mutual cycle + hw entry:
+    // 0 (entry) -> 1, 2; 1 -> 3; 2 -> 3; 4 <-> 5 (mutual recursion)
+    let edges: [|ipra|::CallEdge; 6] = [
+        |ipra|::CallEdge { caller: 0u32, callee: 1u32, is_tail: false },
+        |ipra|::CallEdge { caller: 0u32, callee: 2u32, is_tail: false },
+        |ipra|::CallEdge { caller: 1u32, callee: 3u32, is_tail: false },
+        |ipra|::CallEdge { caller: 2u32, callee: 3u32, is_tail: false },
+        |ipra|::CallEdge { caller: 4u32, callee: 5u32, is_tail: false },
+        |ipra|::CallEdge { caller: 5u32, callee: 4u32, is_tail: false }
+    ];
+    let functions: [|ipra|::FunctionCallFacts; 6] = [
+        |ipra|::FunctionCallFacts {
+            is_hw_entry: true,
+            has_any_call: true,
+            virtual_register_count: 8u64
+        },
+        |ipra|::FunctionCallFacts {
+            is_hw_entry: false,
+            has_any_call: true,
+            virtual_register_count: 6u64
+        },
+        |ipra|::FunctionCallFacts {
+            is_hw_entry: false,
+            has_any_call: true,
+            virtual_register_count: 6u64
+        },
+        |ipra|::FunctionCallFacts {
+            is_hw_entry: false,
+            has_any_call: false,
+            virtual_register_count: 4u64
+        },
+        |ipra|::FunctionCallFacts {
+            is_hw_entry: false,
+            has_any_call: true,
+            virtual_register_count: 4u64
+        },
+        |ipra|::FunctionCallFacts {
+            is_hw_entry: false,
+            has_any_call: true,
+            virtual_register_count: 4u64
+        }
+    ];
+    mutable adj_offsets: [u64; 7];
+    mutable cursors: [u64; 6];
+    mutable adj_targets: [u32; 6];
+    let csr_edges: u64 = |ipra|::build_call_graph_csr(6u64, @edges[..], @mutable adj_offsets[..], @mutable cursors[..], @mutable adj_targets[..]);
+    require_ok(csr_edges == 6u64);
+
+    mutable order: [|ipra|::CallGraphOrderEntry; 6];
+    mutable has_self_loop: [bool8; 6];
+    mutable has_direct_caller: [bool8; 6];
+    mutable indices: [u32; 6];
+    mutable lowlink: [u32; 6];
+    mutable on_stack: [bool8; 6];
+    mutable tarjan_stack: [u32; 6];
+    mutable call_stack: [|ipra|::TarjanFrame; 6];
+    mutable scc_buf: [u32; 6];
+    let emitted: u64 = |ipra|::compute_call_graph_order_csr_into(
+        6u64,
+        @edges[..],
+        @adj_offsets[..],
+        @adj_targets[..],
+        @functions[..],
+        @mutable order[..],
+        @mutable has_self_loop[..],
+        @mutable has_direct_caller[..],
+        @mutable indices[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable call_stack[..],
+        @mutable scc_buf[..]
+    );
+    require_ok(emitted == 6u64);
+
+    mutable wave_of: [u32; 6];
+    mutable wave_counts: [u64; 6];
+    mutable wave_cursors: [u64; 6];
+    mutable spans: [|ipra|::CallGraphWaveSpan; 6];
+    mutable wave_entries: [|ipra|::CallGraphOrderEntry; 6];
+    let waves: |ipra|::CallGraphWavesResult = |ipra|::compute_call_graph_waves_from_csr_order(
+        6u64,
+        @order[..],
+        @adj_offsets[..],
+        @adj_targets[..],
+        @mutable wave_of[..],
+        @mutable wave_counts[..],
+        @mutable wave_cursors[..],
+        @mutable spans[..],
+        @mutable wave_entries[..]
+    );
+    require_ok(waves.ok && waves.entry_count == 6u64 && waves.wave_count == 3u64);
+    // Leaf 3 must be in wave 0; mid callers 1 & 2 in wave 1; entry 0 in wave 2.
+    require_ok(wave_of[3u64] == 0u32 && wave_of[1u64] == 1u32 && wave_of[2u64] == 1u32 && wave_of[0u64] == 2u32);
+
+    // Post-rewrite preserve_arg_regs: leaf 3 eligible + has_direct_internal_nontail_caller -> true for <=16 vregs, false for >16 or call.
+    require_ok(|ipra|::evaluate_post_rewrite_preserve_arg_regs(true, true, false, 16u64));
+    require_ok(!|ipra|::evaluate_post_rewrite_preserve_arg_regs(true, true, false, 17u64));
+    require_ok(!|ipra|::evaluate_post_rewrite_preserve_arg_regs(true, true, true, 4u64));
+    require_ok(!|ipra|::evaluate_post_rewrite_preserve_arg_regs(false, true, false, 4u64));
+
+    // Dense clobber computation + O(1)/O(log N) lookup.
+    let sorted_ids: [u32; 2] = [10u32, 20u32];
+    let sorted_nodes: [u32; 2] = [1u32, 0u32];
+    let empty: |ipra|::UnitMask128 = |ipra|::unit_mask_empty();
+    let leaf_clobber: |ipra|::UnitMask128 = |ipra|::unit_mask_single(0u16);
+    let dense_clobbers: [|ipra|::UnitMask128; 2] = [leaf_clobber, empty];
+    let dense_valid: [bool8; 2] = [true, false];
+    require_ok(|ipra|::lookup_sorted_machine_id(@sorted_ids[..], @sorted_nodes[..], 2u64, 20u32) == 0u64);
+    require_ok(|ipra|::lookup_sorted_machine_id(@sorted_ids[..], @sorted_nodes[..], 2u64, 10u32) == 1u64);
+    require_ok(|ipra|::lookup_sorted_machine_id(@sorted_ids[..], @sorted_nodes[..], 2u64, 99u32) == 2u64);
+
+    let view_units: [|ipra|::UnitMask128; 4] = [
+        |ipra|::unit_mask_single(0u16),
+        |ipra|::unit_mask_single(1u16),
+        |ipra|::unit_mask_single(2u16),
+        |ipra|::unit_mask_single(3u16)
+    ];
+    let homes: [u16; 2] = [1u16, 2u16];
+    let ops: [|ipra|::IpraOperandDesc; 1] = [|ipra|::IpraOperandDesc { access: |ipra|::IPRA_ACCESS_DEF, vreg: 0u32, has_fixed_view: false, fixed_view_id: 0u16, fixed_arg_tag: 0u8, fixed_read_units: empty, fixed_write_units: empty }];
+    let insts: [|ipra|::IpraInstRecordDesc; 1] = [|ipra|::IpraInstRecordDesc { operand_start: 0u64, operand_len: 1u64, implicit_defs: empty, raw_clobbers: |ipra|::unit_mask_union(|ipra|::unit_mask_single(0u16), |ipra|::unit_mask_single(3u16)), direct_callee: 20u32 }];
+    let all_alloc: |ipra|::UnitMask128 = |ipra|::unit_mask_union(
+        |ipra|::unit_mask_union(|ipra|::unit_mask_single(0u16), |ipra|::unit_mask_single(1u16)),
+        |ipra|::unit_mask_union(|ipra|::unit_mask_single(2u16), |ipra|::unit_mask_single(3u16))
+    );
+    let rec: |ipra|::IpraRecordResult = |ipra|::ipra_compute_function_clobbers_dense(
+        |ipra|::IPRA_ARCH_X86_64,
+        @insts[..],
+        @ops[..],
+        @homes[..],
+        @view_units[..],
+        @view_units[..],
+        all_alloc,
+        empty,
+        empty,
+        false,
+        false,
+        empty,
+        @sorted_ids[..],
+        @sorted_nodes[..],
+        @dense_clobbers[..],
+        @dense_valid[..],
+        2u64
+    );
+    // Caller defines vreg 0 (unit 1) and calls callee 20 (clobbers unit 0 only); unit 3 is NOT clobbered.
+    require_ok(rec.recorded && |ipra|::unit_mask_contains(rec.clobbers, 0u16) && |ipra|::unit_mask_contains(rec.clobbers, 1u16) && !|ipra|::unit_mask_contains(
+        rec.clobbers,
+        3u16
+    ));
 }

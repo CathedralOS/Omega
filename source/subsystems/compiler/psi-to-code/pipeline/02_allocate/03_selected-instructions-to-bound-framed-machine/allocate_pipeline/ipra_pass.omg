@@ -1,18 +1,20 @@
 // Interprocedural register allocation (`allocate_ipra`) integration for Stage 03
 // `allocate_native_pipeline`.
 //
-// Owns dynamic page-backed call-graph ordering, finalized callee clobber
-// recording, and per-call-site pool-mask refinement. Every ambiguity (external
-// calls, byte-sequence equality, recursive SCCs, self-loops, unseen/failed
-// callees, duplicate machine IDs, out-of-bounds spans, or allocation failure)
-// fails closed to full ABI caller-saved clobbers.
+// Owns the unified bottom-up IPRA wave session (`StreamIpraSession`) using
+// O(V + E) CSR Tarjan SCC + `CallGraphWaves::compute`, O(1)/O(log N) dense
+// callee clobber lookup, post-rewrite `preserve_arg_regs` evaluation, and
+// reusable per-session recording buffers (zero per-function mmap/munmap).
+// Every ambiguity (external calls, byte-sequence equality, recursive SCCs,
+// self-loops, unseen/failed callees, duplicate machine IDs, out-of-bounds
+// spans, or allocation failure) fails closed to full ABI caller-saved clobbers.
 
 use {allocate_ipra}/ipra.omg;
 use {native_machine_forms}/opcodes.omg as machine_forms;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-use {system}/virtual_memory/pages.omg as vm_pages;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 const MAX_U32_U64: u64 = 4294967295u64;
 const UNIT_TABLE_LEN: u64 = 64u64;
@@ -27,54 +29,120 @@ public machine empty_call_clobber_query(
     CallClobberQuery { refined: false, pool_clobber_mask: 0u64 }
 }
 
-public data IpraWorkspace {
-    order_buf: |vm_pages|::PageBuffer<|ipra|::CallGraphOrderEntry>;
-    table_buf: |vm_pages|::PageBuffer<|ipra|::CalleeClobberRow>;
+public data StreamCallEdge [copy] {
+    caller_index: u32;
+    callee_index: u32;
+    is_tail: bool8;
 }
 
-public data IpraWorkspaceOutcome {
-    case Ready(workspace: IpraWorkspace);
+public data StreamFunctionFacts [copy] {
+    machine_id: u64;
+    is_hw_entry: bool8;
+    has_any_call: bool8;
+    virtual_register_count: u64;
+}
+
+public data StreamWaveSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data StreamWaveEntry [copy] {
+    function_index: u32;
+    ipra_eligible: bool8;
+    has_direct_internal_nontail_caller: bool8;
+}
+
+public machine empty_stream_wave_entry(
+) -> StreamWaveEntry {
+    StreamWaveEntry {
+        function_index: 0u32,
+        ipra_eligible: false,
+        has_direct_internal_nontail_caller: false
+    }
+}
+
+public data StreamIpraSession [linear] {
+    active: bool8;
+    node_count: u64;
+    wave_count: u64;
+    wave_spans: |dynamic_buffer|::DynamicBuffer<|ipra|::CallGraphWaveSpan>;
+    wave_entries: |dynamic_buffer|::DynamicBuffer<StreamWaveEntry>;
+    sorted_machine_ids: |dynamic_buffer|::DynamicBuffer<u32>;
+    sorted_node_indices: |dynamic_buffer|::DynamicBuffer<u32>;
+    dense_clobbers: |dynamic_buffer|::DynamicBuffer<|ipra|::UnitMask128>;
+    dense_valid: |dynamic_buffer|::DynamicBuffer<bool8>;
+    rec_insts: |dynamic_buffer|::DynamicBuffer<|ipra|::IpraInstRecordDesc>;
+    rec_ops: |dynamic_buffer|::DynamicBuffer<|ipra|::IpraOperandDesc>;
+    rec_homes: |dynamic_buffer|::DynamicBuffer<u16>;
+}
+
+public data StreamIpraSessionOutcome {
     case Failed;
+    case Ready(session: StreamIpraSession);
 }
 
-public machine allocate_ipra_workspace(
-    enabled: bool8,
-    node_count: u64
-) -> IpraWorkspaceOutcome
-    reaches |vm|::OsPageMemory
-{
-    let outcome: IpraWorkspaceOutcome = match enabled && node_count >= 2u64 {
-        false -> IpraWorkspaceOutcome::Failed,
-        true ->
-            match |vm_pages|::allocate_zeroed::<|ipra|::CallGraphOrderEntry>(node_count) {
-                |vm_pages|::ZeroedAllocation::Failed -> IpraWorkspaceOutcome::Failed,
-                |vm_pages|::ZeroedAllocation::Ready { storage as order_storage } -> {
-                    mutable order_buf: |vm_pages|::PageBuffer<|ipra|::CallGraphOrderEntry> = move order_storage;
-                    match |vm_pages|::allocate_zeroed::<|ipra|::CalleeClobberRow>(node_count) {
-                        |vm_pages|::ZeroedAllocation::Failed -> {
-                            |vm_pages|::release_plain::<|ipra|::CallGraphOrderEntry>(move order_buf);
-                            IpraWorkspaceOutcome::Failed
-                        },
-                        |vm_pages|::ZeroedAllocation::Ready { storage as table_storage } -> {
-                            IpraWorkspaceOutcome::Ready {
-                                workspace: IpraWorkspace { order_buf: move order_buf, table_buf: move table_storage }
-                            }
-                        }
-                    }
-                }
-            }
-    };
-    outcome
-}
-
-public machine release_ipra_workspace(
-    workspace: IpraWorkspace
+public machine release_stream_ipra_session(
+    session: StreamIpraSession
 )
     reaches |vm|::OsPageMemory
 {
-    |vm_pages|::release_plain::<|ipra|::CalleeClobberRow>(move workspace.table_buf);
-    |vm_pages|::release_plain::<|ipra|::CallGraphOrderEntry>(move workspace.order_buf);
+    let StreamIpraSession {
+        active as _,
+        node_count as _,
+        wave_count as _,
+        wave_spans,
+        wave_entries,
+        sorted_machine_ids,
+        sorted_node_indices,
+        dense_clobbers,
+        dense_valid,
+        rec_insts,
+        rec_ops,
+        rec_homes
+    } = move session;
+    |dynamic_buffer|::release::<u16>(move rec_homes);
+    |dynamic_buffer|::release::<|ipra|::IpraOperandDesc>(move rec_ops);
+    |dynamic_buffer|::release::<|ipra|::IpraInstRecordDesc>(move rec_insts);
+    |dynamic_buffer|::release::<bool8>(move dense_valid);
+    |dynamic_buffer|::release::<|ipra|::UnitMask128>(move dense_clobbers);
+    |dynamic_buffer|::release::<u32>(move sorted_node_indices);
+    |dynamic_buffer|::release::<u32>(move sorted_machine_ids);
+    |dynamic_buffer|::release::<StreamWaveEntry>(move wave_entries);
+    |dynamic_buffer|::release::<|ipra|::CallGraphWaveSpan>(move wave_spans);
 }
+
+public machine stream_wave_count(
+    session: @StreamIpraSession
+) -> u64 {
+    session.wave_count
+}
+
+public machine stream_wave_span(
+    session: @StreamIpraSession,
+    wave_index: u64
+) -> StreamWaveSpan {
+    let spans: @[|ipra|::CallGraphWaveSpan] = |dynamic_buffer|::as_slice::<|ipra|::CallGraphWaveSpan>(@session.wave_spans);
+    transition wave_index < session.wave_count && wave_index < spans.length {
+        true -> StreamWaveSpan { start: spans[wave_index].start, len: spans[wave_index].len },
+        false -> StreamWaveSpan { start: 0u64, len: 0u64 }
+    }
+}
+
+public machine stream_wave_entry(
+    session: @StreamIpraSession,
+    entry_index: u64
+) -> StreamWaveEntry {
+    let entries: @[StreamWaveEntry] = |dynamic_buffer|::as_slice::<StreamWaveEntry>(@session.wave_entries);
+    transition entry_index < session.node_count && entry_index < entries.length {
+        true -> entries[entry_index],
+        false -> empty_stream_wave_entry()
+    }
+}
+
+// =========================================================================
+// Unit-mask & call-site helpers
+// =========================================================================
 
 machine unit_mask_from_preg(
     mask: |ipra|::UnitMask128,
@@ -246,28 +314,8 @@ machine call_site_implicit_units(
     with_arm_arg_stage
 }
 
-machine find_callee_row(
-    table: @[|ipra|::CalleeClobberRow],
-    table_len: u64,
-    callee_id: u32,
-    index: u64
-) -> u64
-    requires table_len <= table.length && index <= table_len
-    terminates by table_len - index
-{
-    let outcome: u64 = match index < table_len {
-        false -> table_len,
-        true ->
-            match table[index].callee_id == callee_id {
-                true -> index,
-                false -> find_callee_row(table, table_len, callee_id, index + 1u64)
-            }
-    };
-    outcome
-}
-
-public machine lookup_refined_call_clobbers(
-    ipra_active: bool8,
+public machine lookup_stream_call_clobbers(
+    session: @StreamIpraSession,
     target_arch: u8,
     scalar_calls: @|bound_ir|::ScalarCallLayout,
     hidden_result_register: u8,
@@ -275,170 +323,46 @@ public machine lookup_refined_call_clobbers(
     pool_reg_codes: @[u8],
     pool_is_callee_saved: @[bool8],
     pool_len: u64,
-    table: @[|ipra|::CalleeClobberRow],
-    table_len: u64,
     inst: @|selected_ir|::SelectedInstructionEntry
 ) -> CallClobberQuery
-    requires pool_len <= 64u64 && pool_len <= pool_reg_codes.length && pool_len <= pool_is_callee_saved.length && table_len <= table.length
+    requires pool_len <= 64u64 && pool_len <= pool_reg_codes.length && pool_len <= pool_is_callee_saved.length
 {
     let outcome: CallClobberQuery = match {
-        !ipra_active -> empty_call_clobber_query(),
+        !session.active -> empty_call_clobber_query(),
         target_arch != |selected_ir|::SEL_ARCH_X86_64 && target_arch != |selected_ir|::SEL_ARCH_AARCH64 -> empty_call_clobber_query(),
         inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT -> empty_call_clobber_query(),
         inst.call_target_id > MAX_U32_U64 -> empty_call_clobber_query(),
         _ -> {
-            let hit: u64 = find_callee_row(table, table_len, inst.call_target_id as u32, 0u64);
-            match hit >= table_len {
-                true -> empty_call_clobber_query(),
-                false -> {
-                    let all_pool: |ipra|::UnitMask128 = pool_units_mask(
-                        pool_reg_codes,
-                        pool_is_callee_saved,
-                        pool_len,
-                        false,
-                        true,
-                        0u64,
-                        |ipra|::unit_mask_empty()
-                    );
-                    let implicit: |ipra|::UnitMask128 = call_site_implicit_units(target_arch, scalar_calls, hidden_result_register, spills, inst);
-                    let eff: |ipra|::UnitMask128 = |ipra|::effective_call_site_clobbers(table[hit].clobbers, implicit, |ipra|::unit_mask_empty(), all_pool);
-                    let bits: u64 = unit_mask_to_pool_bits(eff, pool_reg_codes, pool_len, 0u64, 0u64);
-                    CallClobberQuery { refined: true, pool_clobber_mask: bits }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-// =========================================================================
-// Call-graph ordering (`plan_ipra_order`)
-// =========================================================================
-
-machine find_function_index_by_machine_id(
-    si_functions: @[|selected_ir|::SelectedFunctionEntry],
-    node_count: u64,
-    target_id: u64,
-    index: u64
-) -> u64
-    requires node_count <= si_functions.length && index <= node_count
-    terminates by node_count - index
-{
-    let outcome: u64 = match index < node_count {
-        false -> node_count,
-        true ->
-            match si_functions[index].machine_id == target_id {
-                true -> index,
-                false -> find_function_index_by_machine_id(si_functions, node_count, target_id, index + 1u64)
-            }
-    };
-    outcome
-}
-
-machine machine_ids_unique_u32(
-    si_functions: @[|selected_ir|::SelectedFunctionEntry],
-    node_count: u64,
-    index: u64
-) -> bool8
-    requires node_count <= si_functions.length && index <= node_count
-    terminates by node_count - index
-{
-    let outcome: bool8 = match index < node_count {
-        false -> true,
-        true -> {
-            let mid: u64 = si_functions[index].machine_id;
-            match mid > MAX_U32_U64 || find_function_index_by_machine_id(si_functions, node_count, mid, index + 1u64) < node_count {
-                true -> false,
-                false -> machine_ids_unique_u32(si_functions, node_count, index + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
-data GraphCountResult [copy] {
-    ok: bool8;
-    edge_count: u64;
-    has_any_call: bool8;
-}
-
-machine scan_block_call_edges(
-    si_functions: @[|selected_ir|::SelectedFunctionEntry],
-    node_count: u64,
-    si_blocks: @[|selected_ir|::SelectedBlockEntry],
-    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
-    block_count: u64,
-    inst_count: u64,
-    caller_index: u64,
-    block_cursor: u64,
-    block_end: u64,
-    emit: bool8,
-    edges_out: @mutable [|ipra|::CallEdge],
-    edge_cursor: u64,
-    has_any_call: bool8
-) -> GraphCountResult
-    requires node_count <= si_functions.length && block_cursor <= block_end && block_end <= si_blocks.length && (!emit || edge_cursor <= edges_out.length)
-    terminates by block_end - block_cursor
-{
-    let outcome: GraphCountResult = match block_cursor < block_end {
-        false -> GraphCountResult {
-                ok: true,
-                edge_count: edge_cursor,
-                has_any_call: has_any_call
-            },
-        true -> {
-            match block_cursor >= block_count {
-                true -> GraphCountResult {
-                        ok: false,
-                        edge_count: edge_cursor,
-                        has_any_call: has_any_call
-                    },
-                false -> {
-                    let blk: |selected_ir|::SelectedBlockEntry = si_blocks[block_cursor];
-                    let istart: u64 = blk.instructions_start;
-                    let ilen: u64 = blk.instructions_len;
-                    match istart > inst_count || ilen > inst_count - istart || istart > si_instructions.length || ilen > si_instructions.length - istart {
-                        true -> GraphCountResult {
-                                ok: false,
-                                edge_count: edge_cursor,
-                                has_any_call: has_any_call
-                            },
-                        false -> {
-                            let step: GraphCountResult = scan_inst_call_edges(
-                                si_functions,
-                                node_count,
-                                si_instructions,
-                                caller_index,
-                                istart,
-                                istart + ilen,
-                                emit,
-                                edges_out,
-                                edge_cursor,
-                                has_any_call
+            let sorted_ids: @[u32] = |dynamic_buffer|::as_slice::<u32>(@session.sorted_machine_ids);
+            let sorted_nodes: @[u32] = |dynamic_buffer|::as_slice::<u32>(@session.sorted_node_indices);
+            let dense_rows: @[|ipra|::UnitMask128] = |dynamic_buffer|::as_slice::<|ipra|::UnitMask128>(@session.dense_clobbers);
+            let dense_ok: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@session.dense_valid);
+            let node_count: u64 = session.node_count;
+            match node_count <= sorted_ids.length && node_count <= sorted_nodes.length && node_count <= dense_rows.length && node_count <= dense_ok.length {
+                false -> empty_call_clobber_query(),
+                true -> {
+                    let callee_node: u64 = |ipra|::lookup_sorted_machine_id(sorted_ids, sorted_nodes, node_count, inst.call_target_id as u32);
+                    match callee_node < node_count && dense_ok[callee_node] {
+                        false -> empty_call_clobber_query(),
+                        true -> {
+                            let all_pool: |ipra|::UnitMask128 = pool_units_mask(
+                                pool_reg_codes,
+                                pool_is_callee_saved,
+                                pool_len,
+                                false,
+                                true,
+                                0u64,
+                                |ipra|::unit_mask_empty()
                             );
-                            match !step.ok || (emit && step.edge_count > edges_out.length) {
-                                true -> GraphCountResult {
-                                        ok: false,
-                                        edge_count: edge_cursor,
-                                        has_any_call: step.has_any_call
-                                    },
-                                false ->
-                                    scan_block_call_edges(
-                                        si_functions,
-                                        node_count,
-                                        si_blocks,
-                                        si_instructions,
-                                        block_count,
-                                        inst_count,
-                                        caller_index,
-                                        block_cursor + 1u64,
-                                        block_end,
-                                        emit,
-                                        edges_out,
-                                        step.edge_count,
-                                        step.has_any_call
-                                    )
-                            }
+                            let implicit: |ipra|::UnitMask128 = call_site_implicit_units(target_arch, scalar_calls, hidden_result_register, spills, inst);
+                            let eff: |ipra|::UnitMask128 = |ipra|::effective_call_site_clobbers(
+                                dense_rows[callee_node],
+                                implicit,
+                                |ipra|::unit_mask_empty(),
+                                all_pool
+                            );
+                            let bits: u64 = unit_mask_to_pool_bits(eff, pool_reg_codes, pool_len, 0u64, 0u64);
+                            CallClobberQuery { refined: true, pool_clobber_mask: bits }
                         }
                     }
                 }
@@ -446,82 +370,1135 @@ machine scan_block_call_edges(
         }
     };
     outcome
+}
 
-    machine scan_inst_call_edges(
-        funcs: @[|selected_ir|::SelectedFunctionEntry],
-        fn_count: u64,
+// =========================================================================
+// Post-rewrite `preserve_arg_regs` evaluation over finalized Stage 02 IR
+// =========================================================================
+
+data PostRewriteScan [copy] {
+    has_any_call: bool8;
+    max_vreg: u64;
+}
+
+public machine scan_selected_function_preserve_arg_regs(
+    entry: StreamWaveEntry,
+    func: @|selected_ir|::SelectedFunctionEntry,
+    program: @|selected_ir|::SelectedInstructionProgram,
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry]
+) -> bool8 {
+    let bstart: u64 = func.blocks_start;
+    let blen: u64 = func.blocks_len;
+    let outcome: bool8 = match {
+        !entry.ipra_eligible || !entry.has_direct_internal_nontail_caller -> false,
+        bstart > program.block_count || blen > program.block_count - bstart || bstart > si_blocks.length || blen > si_blocks.length - bstart -> false,
+        _ -> {
+            let scanned: PostRewriteScan = scan_blocks(
+                si_blocks,
+                si_instructions,
+                program.instruction_count,
+                bstart,
+                bstart + blen,
+                PostRewriteScan { has_any_call: false, max_vreg: func.parameter_count }
+            );
+            |ipra|::evaluate_post_rewrite_preserve_arg_regs(
+                entry.ipra_eligible,
+                entry.has_direct_internal_nontail_caller,
+                scanned.has_any_call,
+                scanned.max_vreg
+            )
+        }
+    };
+    outcome
+
+    machine max_u64_val(
+        left: u64,
+        right: u64
+    ) -> u64 {
+        transition left >= right {
+            true -> left,
+            false -> right
+        }
+    }
+
+    machine scan_insts(
         insts: @[|selected_ir|::SelectedInstructionEntry],
-        caller_idx: u64,
         cursor: u64,
         end_idx: u64,
-        write_edges: bool8,
-        out_edges: @mutable [|ipra|::CallEdge],
-        ecursor: u64,
-        seen_call: bool8
-    ) -> GraphCountResult
-        requires fn_count <= funcs.length && cursor <= end_idx && end_idx <= insts.length && (!write_edges || ecursor <= out_edges.length)
+        acc: PostRewriteScan
+    ) -> PostRewriteScan
+        requires cursor <= end_idx && end_idx <= insts.length
         terminates by end_idx - cursor
     {
-        let outcome: GraphCountResult = match cursor < end_idx {
-            false -> GraphCountResult { ok: true, edge_count: ecursor, has_any_call: seen_call },
+        let result: PostRewriteScan = match cursor < end_idx {
+            false -> acc,
             true -> {
                 let inst: @|selected_ir|::SelectedInstructionEntry = @insts[cursor];
                 let opc: u8 = inst.opcode;
-                let is_direct: bool8 = opc == |selected_ir|::SEL_OP_CALL_DIRECT;
-                let is_ext: bool8 = opc == |selected_ir|::SEL_OP_CALL_EXTERNAL;
-                let next_seen: bool8 = seen_call || is_direct || is_ext;
-                match is_direct {
-                    false -> scan_inst_call_edges(funcs, fn_count, insts, caller_idx, cursor + 1u64, end_idx, write_edges, out_edges, ecursor, next_seen),
-                    true -> {
-                        let callee_idx: u64 = find_function_index_by_machine_id(funcs, fn_count, inst.call_target_id, 0u64);
-                        match callee_idx >= fn_count {
-                            true -> scan_inst_call_edges(funcs, fn_count, insts, caller_idx, cursor + 1u64, end_idx, write_edges, out_edges, ecursor, next_seen),
-                            false -> {
-                                match write_edges {
-                                    false -> {
-                                        match ecursor >= 1048576u64 {
-                                            true -> GraphCountResult { ok: false, edge_count: ecursor, has_any_call: next_seen },
-                                            false ->
-                                                scan_inst_call_edges(
-                                                    funcs,
-                                                    fn_count,
-                                                    insts,
-                                                    caller_idx,
-                                                    cursor + 1u64,
-                                                    end_idx,
-                                                    write_edges,
-                                                    out_edges,
-                                                    ecursor + 1u64,
-                                                    next_seen
-                                                )
-                                        }
-                                    },
-                                    true -> {
-                                        match ecursor >= out_edges.length || caller_idx > MAX_U32_U64 || callee_idx > MAX_U32_U64 {
-                                            true -> GraphCountResult { ok: false, edge_count: ecursor, has_any_call: next_seen },
-                                            false -> {
-                                                out_edges[ecursor] = |ipra|::CallEdge {
-                                                    caller: caller_idx as u32,
-                                                    callee: callee_idx as u32,
-                                                    is_tail: false
-                                                };
-                                                scan_inst_call_edges(
-                                                    funcs,
-                                                    fn_count,
-                                                    insts,
-                                                    caller_idx,
-                                                    cursor + 1u64,
-                                                    end_idx,
-                                                    write_edges,
-                                                    out_edges,
-                                                    ecursor + 1u64,
-                                                    next_seen
-                                                )
+                let is_call: bool8 = opc == |selected_ir|::SEL_OP_CALL_DIRECT || opc == |selected_ir|::SEL_OP_CALL_EXTERNAL || opc == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL;
+                let v0: u64 = max_u64_val(acc.max_vreg, inst.destination_vreg as u64);
+                let v1: u64 = max_u64_val(v0, inst.high_result_vreg as u64);
+                let v2: u64 = max_u64_val(v1, inst.source_left_vreg as u64);
+                let v3: u64 = max_u64_val(v2, inst.source_right_vreg as u64);
+                scan_insts(insts, cursor + 1u64, end_idx, PostRewriteScan { has_any_call: acc.has_any_call || is_call, max_vreg: v3 })
+            }
+        };
+        result
+    }
+
+    machine scan_blocks(
+        blocks: @[|selected_ir|::SelectedBlockEntry],
+        insts: @[|selected_ir|::SelectedInstructionEntry],
+        inst_limit: u64,
+        cursor: u64,
+        end_idx: u64,
+        acc: PostRewriteScan
+    ) -> PostRewriteScan
+        requires cursor <= end_idx && end_idx <=
+        blocks.length
+        terminates by end_idx - cursor
+    {
+        let result: PostRewriteScan = match cursor < end_idx {
+            false -> acc,
+            true -> {
+                let blk: @|selected_ir|::SelectedBlockEntry = @blocks[cursor];
+                let istart: u64 = blk.instructions_start;
+                let ilen: u64 = blk.instructions_len;
+                let next_acc: PostRewriteScan = match istart <= inst_limit && ilen <= inst_limit - istart && istart <= insts.length && ilen <= insts.length - istart {
+                    true -> scan_insts(insts, istart, istart + ilen, acc),
+                    false -> PostRewriteScan { has_any_call: true, max_vreg: acc.max_vreg }
+                };
+                scan_blocks(blocks, insts, inst_limit, cursor + 1u64, end_idx, next_acc)
+            }
+        };
+        result
+    }
+}
+
+// =========================================================================
+// O(N log N) sorted machine_id table + O(V + E) CSR Tarjan & wave planner
+// =========================================================================
+
+machine sift_down_id_pairs(
+    ids: @mutable [u32],
+    nodes: @mutable [u32],
+    heap_len: u64,
+    root_index: u64,
+    budget: u64
+)
+    requires heap_len <= ids.length && heap_len <= nodes.length && root_index <= heap_len
+    terminates by budget
+{
+    match budget > 0u64 && root_index < heap_len {
+        false -> {},
+        true -> {
+            let left_child: u64 = match root_index < 4611686018427387903u64 {
+                true -> root_index * 2u64 + 1u64,
+                false -> heap_len
+            };
+            match left_child < heap_len {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && ids[right_child] > ids[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match ids[best_child] > ids[root_index] {
+                        false -> {},
+                        true -> {
+                            let tmp_id: u32 = ids[root_index];
+                            let tmp_node: u32 = nodes[root_index];
+                            ids[root_index] = ids[best_child];
+                            nodes[root_index] = nodes[best_child];
+                            ids[best_child] = tmp_id;
+                            nodes[best_child] = tmp_node;
+                            sift_down_id_pairs(ids, nodes, heap_len, best_child, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    };
+}
+
+machine sort_id_pairs_heapsort(
+    ids: @mutable [u32],
+    nodes: @mutable [u32],
+    count: u64
+)
+    requires count <= ids.length && count <= nodes.length
+{
+    match count > 1u64 {
+        false -> {},
+        true -> {
+            build_heap(ids, nodes, count, count / 2u64);
+            drain_heap(ids, nodes, count - 1u64);
+        }
+    };
+
+    machine build_heap(
+        ids: @mutable [u32],
+        nodes: @mutable [u32],
+        heap_len: u64,
+        remaining: u64
+    )
+        requires heap_len <= ids.length && heap_len <= nodes.length && remaining <= heap_len
+        terminates by remaining
+    {
+        match remaining > 0u64 {
+            false -> {},
+            true -> {
+                let pos: u64 = remaining - 1u64;
+                sift_down_id_pairs(ids, nodes, heap_len, pos, 64u64);
+                build_heap(ids, nodes, heap_len, pos)
+            }
+        };
+    }
+
+    machine drain_heap(
+        ids: @mutable [u32],
+        nodes: @mutable [u32],
+        end_pos: u64
+    )
+        requires end_pos < ids.length && end_pos < nodes.length
+        terminates by end_pos
+    {
+        match end_pos > 0u64 {
+            false -> {},
+            true -> {
+                let top_id: u32 = ids[0u64];
+                let top_node: u32 = nodes[0u64];
+                ids[0u64] = ids[end_pos];
+                nodes[0u64] = nodes[end_pos];
+                ids[end_pos] = top_id;
+                nodes[end_pos] = top_node;
+                sift_down_id_pairs(ids, nodes, end_pos, 0u64, 64u64);
+                drain_heap(ids, nodes, end_pos - 1u64)
+            }
+        };
+    }
+}
+
+machine id_pairs_strictly_increasing(
+    ids: @[u32],
+    count: u64,
+    index: u64
+) -> bool8
+    requires count <= ids.length && index <= count
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
+        false -> true,
+        true ->
+            match index == 0u64 || ids[index] > ids[index - 1u64] {
+                false -> false,
+                true -> id_pairs_strictly_increasing(ids, count, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine fill_identity_wave_entries(
+    entries: @mutable [StreamWaveEntry],
+    node_count: u64,
+    index: u64
+)
+    requires node_count <= entries.length && index <= node_count && node_count <= 1048576u64
+    terminates by node_count - index
+{
+    match index < node_count {
+        false -> {},
+        true -> {
+            entries[index] = StreamWaveEntry {
+                function_index: index as u32,
+                ipra_eligible: false,
+                has_direct_internal_nontail_caller: false
+            };
+            fill_identity_wave_entries(entries, node_count, index + 1u64)
+        }
+    };
+}
+
+machine copy_order_to_stream_entries(
+    source: @[|ipra|::CallGraphOrderEntry],
+    destination: @mutable [StreamWaveEntry],
+    count: u64,
+    index: u64
+)
+    requires count <= source.length && count <= destination.length && index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> {},
+        true -> {
+            let row: |ipra|::CallGraphOrderEntry = source[index];
+            destination[index] = StreamWaveEntry {
+                function_index: row.index,
+                ipra_eligible: row.ipra_eligible,
+                has_direct_internal_nontail_caller: row.has_direct_internal_nontail_caller
+            };
+            copy_order_to_stream_entries(source, destination, count, index + 1u64)
+        }
+    };
+}
+
+machine alloc_empty_session_shell(
+    span_cap: u64,
+    entry_cap: u64,
+    dense_cap: u64
+) -> StreamIpraSessionOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: StreamIpraSessionOutcome = match |dynamic_buffer|::allocate_zeroed::<|ipra|::CallGraphWaveSpan>(span_cap) {
+        |dynamic_buffer|::CreateOutcome::Failed -> StreamIpraSessionOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as b_spans } ->
+            match |dynamic_buffer|::allocate_zeroed::<StreamWaveEntry>(entry_cap) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|ipra|::CallGraphWaveSpan>(move b_spans);
+                    StreamIpraSessionOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as b_entries } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(dense_cap) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<StreamWaveEntry>(move b_entries);
+                            |dynamic_buffer|::release::<|ipra|::CallGraphWaveSpan>(move b_spans);
+                            StreamIpraSessionOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as b_ids } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u32>(dense_cap) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move b_ids);
+                                    |dynamic_buffer|::release::<StreamWaveEntry>(move b_entries);
+                                    |dynamic_buffer|::release::<|ipra|::CallGraphWaveSpan>(move b_spans);
+                                    StreamIpraSessionOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as b_nodes } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<|ipra|::UnitMask128>(dense_cap) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move b_nodes);
+                                            |dynamic_buffer|::release::<u32>(move b_ids);
+                                            |dynamic_buffer|::release::<StreamWaveEntry>(move b_entries);
+                                            |dynamic_buffer|::release::<|ipra|::CallGraphWaveSpan>(move b_spans);
+                                            StreamIpraSessionOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as b_clobbers } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<bool8>(dense_cap) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<|ipra|::UnitMask128>(move b_clobbers);
+                                                    |dynamic_buffer|::release::<u32>(move b_nodes);
+                                                    |dynamic_buffer|::release::<u32>(move b_ids);
+                                                    |dynamic_buffer|::release::<StreamWaveEntry>(move b_entries);
+                                                    |dynamic_buffer|::release::<|ipra|::CallGraphWaveSpan>(move b_spans);
+                                                    StreamIpraSessionOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as b_valid } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<|ipra|::IpraInstRecordDesc>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<bool8>(move b_valid);
+                                                            |dynamic_buffer|::release::<|ipra|::UnitMask128>(move b_clobbers);
+                                                            |dynamic_buffer|::release::<u32>(move b_nodes);
+                                                            |dynamic_buffer|::release::<u32>(move b_ids);
+                                                            |dynamic_buffer|::release::<StreamWaveEntry>(move b_entries);
+                                                            |dynamic_buffer|::release::<|ipra|::CallGraphWaveSpan>(move b_spans);
+                                                            StreamIpraSessionOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as b_rinsts } ->
+                                                            match |dynamic_buffer|::allocate_zeroed::<|ipra|::IpraOperandDesc>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<|ipra|::IpraInstRecordDesc>(move b_rinsts);
+                                                                    |dynamic_buffer|::release::<bool8>(move b_valid);
+                                                                    |dynamic_buffer|::release::<|ipra|::UnitMask128>(move b_clobbers);
+                                                                    |dynamic_buffer|::release::<u32>(move b_nodes);
+                                                                    |dynamic_buffer|::release::<u32>(move b_ids);
+                                                                    |dynamic_buffer|::release::<StreamWaveEntry>(move b_entries);
+                                                                    |dynamic_buffer|::release::<|ipra|::CallGraphWaveSpan>(move b_spans);
+                                                                    StreamIpraSessionOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as b_rops } ->
+                                                                    match |dynamic_buffer|::allocate_zeroed::<u16>(0u64) {
+                                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                            |dynamic_buffer|::release::<|ipra|::IpraOperandDesc>(move b_rops);
+                                                                            |dynamic_buffer|::release::<|ipra|::IpraInstRecordDesc>(move b_rinsts);
+                                                                            |dynamic_buffer|::release::<bool8>(move b_valid);
+                                                                            |dynamic_buffer|::release::<|ipra|::UnitMask128>(move b_clobbers);
+                                                                            |dynamic_buffer|::release::<u32>(move b_nodes);
+                                                                            |dynamic_buffer|::release::<u32>(move b_ids);
+                                                                            |dynamic_buffer|::release::<StreamWaveEntry>(move b_entries);
+                                                                            |dynamic_buffer|::release::<|ipra|::CallGraphWaveSpan>(move b_spans);
+                                                                            StreamIpraSessionOutcome::Failed
+                                                                        },
+                                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as b_rhomes } ->
+                                                                            StreamIpraSessionOutcome::Ready {
+                                                                                session: StreamIpraSession {
+                                                                                    active: false,
+                                                                                    node_count: 0u64,
+                                                                                    wave_count: 0u64,
+                                                                                    wave_spans: move b_spans,
+                                                                                    wave_entries: move b_entries,
+                                                                                    sorted_machine_ids: move b_ids,
+                                                                                    sorted_node_indices: move b_nodes,
+                                                                                    dense_clobbers: move b_clobbers,
+                                                                                    dense_valid: move b_valid,
+                                                                                    rec_insts: move b_rinsts,
+                                                                                    rec_ops: move b_rops,
+                                                                                    rec_homes: move b_rhomes
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
                                             }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine populate_id_pairs_and_facts(
+    facts: @[StreamFunctionFacts],
+    node_count: u64,
+    out_ids: @mutable [u32],
+    out_nodes: @mutable [u32],
+    out_ipra_facts: @mutable [|ipra|::FunctionCallFacts],
+    index: u64
+) -> bool8
+    requires node_count <= facts.length
+        && node_count <= out_ids.length
+        && node_count <= out_nodes.length
+        && node_count <= out_ipra_facts.length
+        && node_count <= 1048576u64
+        && index <= node_count
+    terminates by node_count - index
+{
+    let outcome: bool8 = match index < node_count {
+        false -> true,
+        true -> {
+            let row: StreamFunctionFacts = facts[index];
+            match row.machine_id > MAX_U32_U64 {
+                true -> false,
+                false -> {
+                    out_ids[index] = row.machine_id as u32;
+                    out_nodes[index] = index as u32;
+                    out_ipra_facts[index] = |ipra|::FunctionCallFacts {
+                        is_hw_entry: row.is_hw_entry,
+                        has_any_call: row.has_any_call,
+                        virtual_register_count: row.virtual_register_count
+                    };
+                    populate_id_pairs_and_facts(facts, node_count, out_ids, out_nodes, out_ipra_facts, index + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_stream_edges(
+    edges: @[StreamCallEdge],
+    out_edges: @mutable [|ipra|::CallEdge],
+    index: u64
+)
+    requires edges.length <= out_edges.length && index <= edges.length
+    terminates by edges.length - index
+{
+    match index < edges.length {
+        false -> {},
+        true -> {
+            let edge: StreamCallEdge = edges[index];
+            out_edges[index] = |ipra|::CallEdge {
+                caller: edge.caller_index,
+                callee: edge.callee_index,
+                is_tail: edge.is_tail
+            };
+            copy_stream_edges(edges, out_edges, index + 1u64)
+        }
+    };
+}
+
+data TarjanWaveScratch [linear] {
+    order_buf: |dynamic_buffer|::DynamicBuffer<|ipra|::CallGraphOrderEntry>;
+    wave_order_buf: |dynamic_buffer|::DynamicBuffer<|ipra|::CallGraphOrderEntry>;
+    has_direct_caller: |dynamic_buffer|::DynamicBuffer<bool8>;
+    has_direct_nontail: |dynamic_buffer|::DynamicBuffer<bool8>;
+    on_stack: |dynamic_buffer|::DynamicBuffer<bool8>;
+    disc: |dynamic_buffer|::DynamicBuffer<u32>;
+    low: |dynamic_buffer|::DynamicBuffer<u32>;
+    scc_stack: |dynamic_buffer|::DynamicBuffer<u32>;
+    scc_members: |dynamic_buffer|::DynamicBuffer<u32>;
+    frames: |dynamic_buffer|::DynamicBuffer<|ipra|::TarjanFrame>;
+    wave_counts: |dynamic_buffer|::DynamicBuffer<u64>;
+    wave_cursors: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data TarjanWaveScratchOutcome {
+    case Failed;
+    case Ready(scratch: TarjanWaveScratch);
+}
+
+machine release_tarjan_wave_scratch(
+    scratch: TarjanWaveScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    let TarjanWaveScratch {
+        order_buf,
+        wave_order_buf,
+        has_direct_caller,
+        has_direct_nontail,
+        on_stack,
+        disc,
+        low,
+        scc_stack,
+        scc_members,
+        frames,
+        wave_counts,
+        wave_cursors
+    } = move scratch;
+    |dynamic_buffer|::release::<u64>(move wave_cursors);
+    |dynamic_buffer|::release::<u64>(move wave_counts);
+    |dynamic_buffer|::release::<|ipra|::TarjanFrame>(move frames);
+    |dynamic_buffer|::release::<u32>(move scc_members);
+    |dynamic_buffer|::release::<u32>(move scc_stack);
+    |dynamic_buffer|::release::<u32>(move low);
+    |dynamic_buffer|::release::<u32>(move disc);
+    |dynamic_buffer|::release::<bool8>(move on_stack);
+    |dynamic_buffer|::release::<bool8>(move has_direct_nontail);
+    |dynamic_buffer|::release::<bool8>(move has_direct_caller);
+    |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move wave_order_buf);
+    |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move order_buf);
+}
+
+machine alloc_tarjan_wave_scratch(
+    node_count: u64
+) -> TarjanWaveScratchOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: TarjanWaveScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<|ipra|::CallGraphOrderEntry>(node_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> TarjanWaveScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as b_ord } ->
+            match |dynamic_buffer|::allocate_zeroed::<|ipra|::CallGraphOrderEntry>(node_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_ord);
+                    TarjanWaveScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as b_word } ->
+                    match |dynamic_buffer|::allocate_zeroed::<bool8>(node_count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_word);
+                            |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_ord);
+                            TarjanWaveScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as b_hdc } ->
+                            match |dynamic_buffer|::allocate_zeroed::<bool8>(node_count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<bool8>(move b_hdc);
+                                    |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_word);
+                                    |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_ord);
+                                    TarjanWaveScratchOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as b_hdnt } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<bool8>(node_count) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<bool8>(move b_hdnt);
+                                            |dynamic_buffer|::release::<bool8>(move b_hdc);
+                                            |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_word);
+                                            |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_ord);
+                                            TarjanWaveScratchOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as b_ostk } ->
+                                            alloc_tarjan_u32_part(node_count, move b_ord, move b_word, move b_hdc, move b_hdnt, move b_ostk)
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+
+    machine alloc_tarjan_u32_part(
+        node_count: u64,
+        b_ord: |dynamic_buffer|::DynamicBuffer<|ipra|::CallGraphOrderEntry>,
+        b_word: |dynamic_buffer|::DynamicBuffer<|ipra|::CallGraphOrderEntry>,
+        b_hdc: |dynamic_buffer|::DynamicBuffer<bool8>,
+        b_hdnt: |dynamic_buffer|::DynamicBuffer<bool8>,
+        b_ostk: |dynamic_buffer|::DynamicBuffer<bool8>
+    ) -> TarjanWaveScratchOutcome
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: TarjanWaveScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(node_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<bool8>(move b_ostk);
+                |dynamic_buffer|::release::<bool8>(move b_hdnt);
+                |dynamic_buffer|::release::<bool8>(move b_hdc);
+                |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_word);
+                |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_ord);
+                TarjanWaveScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as b_disc } ->
+                match |dynamic_buffer|::allocate_zeroed::<u32>(node_count) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move b_disc);
+                        |dynamic_buffer|::release::<bool8>(move b_ostk);
+                        |dynamic_buffer|::release::<bool8>(move b_hdnt);
+                        |dynamic_buffer|::release::<bool8>(move b_hdc);
+                        |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_word);
+                        |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_ord);
+                        TarjanWaveScratchOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as b_low } ->
+                        match |dynamic_buffer|::allocate_zeroed::<u32>(node_count) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move b_low);
+                                |dynamic_buffer|::release::<u32>(move b_disc);
+                                |dynamic_buffer|::release::<bool8>(move b_ostk);
+                                |dynamic_buffer|::release::<bool8>(move b_hdnt);
+                                |dynamic_buffer|::release::<bool8>(move b_hdc);
+                                |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_word);
+                                |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_ord);
+                                TarjanWaveScratchOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as b_stk } ->
+                                match |dynamic_buffer|::allocate_zeroed::<u32>(node_count) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move b_stk);
+                                        |dynamic_buffer|::release::<u32>(move b_low);
+                                        |dynamic_buffer|::release::<u32>(move b_disc);
+                                        |dynamic_buffer|::release::<bool8>(move b_ostk);
+                                        |dynamic_buffer|::release::<bool8>(move b_hdnt);
+                                        |dynamic_buffer|::release::<bool8>(move b_hdc);
+                                        |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_word);
+                                        |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_ord);
+                                        TarjanWaveScratchOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as b_mem } ->
+                                        alloc_tarjan_tail_part(
+                                            node_count,
+                                            move b_ord,
+                                            move b_word,
+                                            move b_hdc,
+                                            move b_hdnt,
+                                            move b_ostk,
+                                            move b_disc,
+                                            move b_low,
+                                            move b_stk,
+                                            move b_mem
+                                        )
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine alloc_tarjan_tail_part(
+        node_count: u64,
+        b_ord: |dynamic_buffer|::DynamicBuffer<|ipra|::CallGraphOrderEntry>,
+        b_word: |dynamic_buffer|::DynamicBuffer<|ipra|::CallGraphOrderEntry>,
+        b_hdc: |dynamic_buffer|::DynamicBuffer<bool8>,
+        b_hdnt: |dynamic_buffer|::DynamicBuffer<bool8>,
+        b_ostk: |dynamic_buffer|::DynamicBuffer<bool8>,
+        b_disc: |dynamic_buffer|::DynamicBuffer<u32>,
+        b_low: |dynamic_buffer|::DynamicBuffer<u32>,
+        b_stk: |dynamic_buffer|::DynamicBuffer<u32>,
+        b_mem: |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> TarjanWaveScratchOutcome
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: TarjanWaveScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<|ipra|::TarjanFrame>(node_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u32>(move b_mem);
+                |dynamic_buffer|::release::<u32>(move b_stk);
+                |dynamic_buffer|::release::<u32>(move b_low);
+                |dynamic_buffer|::release::<u32>(move b_disc);
+                |dynamic_buffer|::release::<bool8>(move b_ostk);
+                |dynamic_buffer|::release::<bool8>(move b_hdnt);
+                |dynamic_buffer|::release::<bool8>(move b_hdc);
+                |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_word);
+                |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_ord);
+                TarjanWaveScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as b_frm } ->
+                match |dynamic_buffer|::allocate_zeroed::<u64>(node_count) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|ipra|::TarjanFrame>(move b_frm);
+                        |dynamic_buffer|::release::<u32>(move b_mem);
+                        |dynamic_buffer|::release::<u32>(move b_stk);
+                        |dynamic_buffer|::release::<u32>(move b_low);
+                        |dynamic_buffer|::release::<u32>(move b_disc);
+                        |dynamic_buffer|::release::<bool8>(move b_ostk);
+                        |dynamic_buffer|::release::<bool8>(move b_hdnt);
+                        |dynamic_buffer|::release::<bool8>(move b_hdc);
+                        |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_word);
+                        |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_ord);
+                        TarjanWaveScratchOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as b_wc } ->
+                        match |dynamic_buffer|::allocate_zeroed::<u64>(node_count) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u64>(move b_wc);
+                                |dynamic_buffer|::release::<|ipra|::TarjanFrame>(move b_frm);
+                                |dynamic_buffer|::release::<u32>(move b_mem);
+                                |dynamic_buffer|::release::<u32>(move b_stk);
+                                |dynamic_buffer|::release::<u32>(move b_low);
+                                |dynamic_buffer|::release::<u32>(move b_disc);
+                                |dynamic_buffer|::release::<bool8>(move b_ostk);
+                                |dynamic_buffer|::release::<bool8>(move b_hdnt);
+                                |dynamic_buffer|::release::<bool8>(move b_hdc);
+                                |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_word);
+                                |dynamic_buffer|::release::<|ipra|::CallGraphOrderEntry>(move b_ord);
+                                TarjanWaveScratchOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as b_wcur } ->
+                                TarjanWaveScratchOutcome::Ready {
+                                    scratch: TarjanWaveScratch {
+                                        order_buf: move b_ord,
+                                        wave_order_buf: move b_word,
+                                        has_direct_caller: move b_hdc,
+                                        has_direct_nontail: move b_hdnt,
+                                        on_stack: move b_ostk,
+                                        disc: move b_disc,
+                                        low: move b_low,
+                                        scc_stack: move b_stk,
+                                        scc_members: move b_mem,
+                                        frames: move b_frm,
+                                        wave_counts: move b_wc,
+                                        wave_cursors: move b_wcur
+                                    }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+machine plan_waves_into_session(
+    node_count: u64,
+    edges: @[StreamCallEdge],
+    facts: @[StreamFunctionFacts],
+    session: @mutable StreamIpraSession
+) -> bool8
+    requires node_count >= 2u64 && node_count <= 1048576u64 && node_count <= facts.length
+    reaches |vm|::OsPageMemory
+{
+    let edge_alloc: u64 = match edges.length == 0u64 {
+        true -> 1u64,
+        false -> edges.length
+    };
+    let outcome: bool8 = match edges.length > 1048576u64 {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<|ipra|::FunctionCallFacts>(node_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_facts } -> {
+                    mutable b_facts: |dynamic_buffer|::DynamicBuffer<|ipra|::FunctionCallFacts> = move raw_facts;
+                    let ok_outer: bool8 = match |dynamic_buffer|::allocate_zeroed::<|ipra|::CallEdge>(edge_alloc) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_edges } -> {
+                            mutable b_edges: |dynamic_buffer|::DynamicBuffer<|ipra|::CallEdge> = move raw_edges;
+                            let ids_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable session.sorted_machine_ids);
+                            let nodes_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable session.sorted_node_indices);
+                            let facts_slice: @mutable [|ipra|::FunctionCallFacts] = |dynamic_buffer|::as_mut_slice::<|ipra|::FunctionCallFacts>(@mutable b_facts);
+                            let edges_slice: @mutable [|ipra|::CallEdge] = |dynamic_buffer|::as_mut_slice::<|ipra|::CallEdge>(@mutable b_edges);
+                            let ok_prep: bool8 = ids_slice.length >= node_count && nodes_slice.length >= node_count && facts_slice.length >= node_count
+                                && edges_slice.length >= edges.length && populate_id_pairs_and_facts(
+                                facts,
+                                node_count,
+                                ids_slice,
+                                nodes_slice,
+                                facts_slice,
+                                0u64
+                            );
+                            let ok_plan: bool8 = match ok_prep {
+                                false -> false,
+                                true -> {
+                                    sort_id_pairs_heapsort(ids_slice, nodes_slice, node_count);
+                                    match id_pairs_strictly_increasing(@ids_slice[..], node_count, 0u64) {
+                                        false -> false,
+                                        true -> {
+                                            copy_stream_edges(edges, edges_slice, 0u64);
+                                            run_csr_tarjan_and_waves(node_count, @edges_slice[0u64..edges.length], @facts_slice[0u64..node_count], session)
                                         }
                                     }
                                 }
+                            };
+                            |dynamic_buffer|::release::<|ipra|::CallEdge>(move b_edges);
+                            ok_plan
+                        }
+                    };
+                    |dynamic_buffer|::release::<|ipra|::FunctionCallFacts>(move b_facts);
+                    ok_outer
+                }
+            }
+    };
+    outcome
+
+    machine run_csr_tarjan_and_waves(
+        node_count: u64,
+        ipra_edges: @[|ipra|::CallEdge],
+        ipra_facts: @[|ipra|::FunctionCallFacts],
+        session: @mutable StreamIpraSession
+    ) -> bool8
+        requires node_count >= 2u64 && node_count <= 1048576u64 && node_count <= ipra_facts.length && ipra_edges.length <= 1048576u64
+        reaches |vm|::OsPageMemory
+    {
+        let target_alloc: u64 = match ipra_edges.length == 0u64 {
+            true -> 1u64,
+            false -> ipra_edges.length
+        };
+        let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u64>(node_count + 1u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_adj_off } -> {
+                mutable b_adj_off: |dynamic_buffer|::DynamicBuffer<u64> = move raw_adj_off;
+                let r1: bool8 = match |dynamic_buffer|::allocate_zeroed::<u64>(node_count) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_cur } -> {
+                        mutable b_cur: |dynamic_buffer|::DynamicBuffer<u64> = move raw_cur;
+                        let r2: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(target_alloc) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> false,
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_tgt } -> {
+                                mutable b_tgt: |dynamic_buffer|::DynamicBuffer<u32> = move raw_tgt;
+                                let adj_off_sl: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable b_adj_off);
+                                let cur_sl: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable b_cur);
+                                let tgt_sl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable b_tgt);
+                                let csr_edges: u64 = match node_count < adj_off_sl.length && node_count <= cur_sl.length && ipra_edges.length <= tgt_sl.length {
+                                    false -> |ipra|::CSR_BUILD_FAILED,
+                                    true -> |ipra|::build_call_graph_csr(node_count, ipra_edges, adj_off_sl, cur_sl, tgt_sl)
+                                };
+                                let r3: bool8 = match csr_edges == |ipra|::CSR_BUILD_FAILED || csr_edges > tgt_sl.length {
+                                    true -> false,
+                                    false -> run_tarjan_waves_with_csr(node_count, ipra_edges, @adj_off_sl[..], @tgt_sl[0u64..csr_edges], ipra_facts, session)
+                                };
+                                |dynamic_buffer|::release::<u32>(move b_tgt);
+                                r3
                             }
+                        };
+                        |dynamic_buffer|::release::<u64>(move b_cur);
+                        r2
+                    }
+                };
+                |dynamic_buffer|::release::<u64>(move b_adj_off);
+                r1
+            }
+        };
+        outcome
+    }
+
+    machine run_tarjan_waves_with_csr(
+        node_count: u64,
+        ipra_edges: @[|ipra|::CallEdge],
+        adj_offsets: @[u64],
+        adj_targets: @[u32],
+        ipra_facts: @[|ipra|::FunctionCallFacts],
+        session: @mutable StreamIpraSession
+    ) -> bool8
+        requires node_count >= 2u64 && node_count <= 1048576u64 && node_count <= ipra_facts.length && node_count < adj_offsets.length
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: bool8 = match alloc_tarjan_wave_scratch(node_count) {
+            TarjanWaveScratchOutcome::Failed -> false,
+            TarjanWaveScratchOutcome::Ready { scratch as raw_scratch } -> {
+                mutable scratch: TarjanWaveScratch = move raw_scratch;
+                let ord_sl: @mutable [|ipra|::CallGraphOrderEntry] = |dynamic_buffer|::as_mut_slice::<|ipra|::CallGraphOrderEntry>(@mutable scratch.order_buf);
+                let word_sl: @mutable [|ipra|::CallGraphOrderEntry] = |dynamic_buffer|::as_mut_slice::<|ipra|::CallGraphOrderEntry>(@mutable scratch.wave_order_buf);
+                let hdc_sl: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable scratch.has_direct_caller);
+                let hdnt_sl: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable scratch.has_direct_nontail);
+                let ostk_sl: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable scratch.on_stack);
+                let disc_sl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.disc);
+                let low_sl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.low);
+                let stk_sl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.scc_stack);
+                let mem_sl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.scc_members);
+                let frame_sl: @mutable [|ipra|::TarjanFrame] = |dynamic_buffer|::as_mut_slice::<|ipra|::TarjanFrame>(@mutable scratch.frames);
+                let wc_sl: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.wave_counts);
+                let wcur_sl: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.wave_cursors);
+                let span_sl: @mutable [|ipra|::CallGraphWaveSpan] = |dynamic_buffer|::as_mut_slice::<|ipra|::CallGraphWaveSpan>(@mutable session.wave_spans);
+                let entry_sl: @mutable [StreamWaveEntry] = |dynamic_buffer|::as_mut_slice::<StreamWaveEntry>(@mutable session.wave_entries);
+                let ok_slices: bool8 = ord_sl.length >= node_count && word_sl.length >= node_count && hdc_sl.length >= node_count && hdnt_sl.length >= node_count
+                    && ostk_sl.length >= node_count && disc_sl.length >= node_count && low_sl.length >= node_count && stk_sl.length >= node_count
+                    && mem_sl.length >= node_count && frame_sl.length >= node_count && wc_sl.length >= node_count && wcur_sl.length >= node_count
+                    && span_sl.length >= node_count && entry_sl.length >= node_count;
+                let planned: bool8 = match ok_slices {
+                    false -> false,
+                    true -> {
+                        let emitted: u64 = |ipra|::compute_call_graph_order_csr_into(
+                            node_count,
+                            ipra_edges,
+                            adj_offsets,
+                            adj_targets,
+                            ipra_facts,
+                            ord_sl,
+                            hdc_sl,
+                            hdnt_sl,
+                            disc_sl,
+                            low_sl,
+                            ostk_sl,
+                            stk_sl,
+                            frame_sl,
+                            mem_sl
+                        );
+                        match emitted != node_count {
+                            true -> false,
+                            false -> {
+                                let waves: |ipra|::CallGraphWavesResult = |ipra|::compute_call_graph_waves_from_csr_order(
+                                    node_count,
+                                    @ord_sl[0u64..node_count],
+                                    adj_offsets,
+                                    adj_targets,
+                                    disc_sl,
+                                    wc_sl,
+                                    wcur_sl,
+                                    span_sl,
+                                    word_sl
+                                );
+                                match !waves.ok || waves.entry_count != node_count || waves.wave_count == 0u64 || waves.wave_count > node_count {
+                                    true -> false,
+                                    false -> {
+                                        copy_order_to_stream_entries(@word_sl[0u64..node_count], entry_sl, node_count, 0u64);
+                                        session.active = true;
+                                        session.node_count = node_count;
+                                        session.wave_count = waves.wave_count;
+                                        true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                release_tarjan_wave_scratch(move scratch);
+                planned
+            }
+        };
+        outcome
+    }
+}
+
+public machine create_stream_ipra_session(
+    enabled: bool8,
+    node_count: u64,
+    edges: @[StreamCallEdge],
+    facts: @[StreamFunctionFacts]
+) -> StreamIpraSessionOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: StreamIpraSessionOutcome = match {
+        node_count > 1048576u64 -> StreamIpraSessionOutcome::Failed,
+        node_count == 0u64 -> alloc_empty_session_shell(0u64, 0u64, 0u64),
+        !enabled || node_count < 2u64 ->
+            match alloc_empty_session_shell(1u64, node_count, 0u64) {
+                StreamIpraSessionOutcome::Failed -> StreamIpraSessionOutcome::Failed,
+                StreamIpraSessionOutcome::Ready { session as raw_session } -> {
+                    mutable session: StreamIpraSession = move raw_session;
+                    let span_sl: @mutable [|ipra|::CallGraphWaveSpan] = |dynamic_buffer|::as_mut_slice::<|ipra|::CallGraphWaveSpan>(@mutable session.wave_spans);
+                    let entry_sl: @mutable [StreamWaveEntry] = |dynamic_buffer|::as_mut_slice::<StreamWaveEntry>(@mutable session.wave_entries);
+                    match span_sl.length >= 1u64 && entry_sl.length >= node_count {
+                        false -> {
+                            release_stream_ipra_session(move session);
+                            StreamIpraSessionOutcome::Failed
+                        },
+                        true -> {
+                            span_sl[0u64] = |ipra|::CallGraphWaveSpan { start: 0u64, len: node_count };
+                            fill_identity_wave_entries(entry_sl, node_count, 0u64);
+                            session.active = false;
+                            session.node_count = node_count;
+                            session.wave_count = 1u64;
+                            StreamIpraSessionOutcome::Ready { session: move session }
+                        }
+                    }
+                }
+            },
+        node_count > facts.length -> StreamIpraSessionOutcome::Failed,
+        _ ->
+            match alloc_empty_session_shell(node_count, node_count, node_count) {
+                StreamIpraSessionOutcome::Failed -> StreamIpraSessionOutcome::Failed,
+                StreamIpraSessionOutcome::Ready { session as raw_session } -> {
+                    mutable session: StreamIpraSession = move raw_session;
+                    let planned_ok: bool8 = plan_waves_into_session(node_count, edges, facts, @mutable session);
+                    match planned_ok {
+                        true -> StreamIpraSessionOutcome::Ready { session: move session },
+                        false -> {
+                            let span_sl: @mutable [|ipra|::CallGraphWaveSpan] = |dynamic_buffer|::as_mut_slice::<|ipra|::CallGraphWaveSpan>(@mutable session.wave_spans);
+                            let entry_sl: @mutable [StreamWaveEntry] = |dynamic_buffer|::as_mut_slice::<StreamWaveEntry>(@mutable session.wave_entries);
+                            match span_sl.length >= 1u64 && entry_sl.length >= node_count {
+                                false -> {
+                                    release_stream_ipra_session(move session);
+                                    StreamIpraSessionOutcome::Failed
+                                },
+                                true -> {
+                                    span_sl[0u64] = |ipra|::CallGraphWaveSpan { start: 0u64, len: node_count };
+                                    fill_identity_wave_entries(entry_sl, node_count, 0u64);
+                                    session.active = false;
+                                    session.node_count = node_count;
+                                    session.wave_count = 1u64;
+                                    StreamIpraSessionOutcome::Ready { session: move session }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Build a `StreamIpraSession` directly from a multi-function `SelectedInstructionProgram`
+// (used by batch `allocate_with_scratch_mode` tests) with zero dual IPRA tables.
+data BatchIpraScratch [linear] {
+    ids: |dynamic_buffer|::DynamicBuffer<u32>;
+    nodes: |dynamic_buffer|::DynamicBuffer<u32>;
+    facts: |dynamic_buffer|::DynamicBuffer<StreamFunctionFacts>;
+}
+
+data BatchIpraScratchOutcome {
+    case Failed;
+    case Ready(scratch: BatchIpraScratch);
+}
+
+machine alloc_batch_ipra_scratch(
+    node_count: u64
+) -> BatchIpraScratchOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BatchIpraScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(node_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> BatchIpraScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as b_ids } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(node_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move b_ids);
+                    BatchIpraScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as b_nodes } ->
+                    match |dynamic_buffer|::allocate_zeroed::<StreamFunctionFacts>(node_count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move b_nodes);
+                            |dynamic_buffer|::release::<u32>(move b_ids);
+                            BatchIpraScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as b_facts } ->
+                            BatchIpraScratchOutcome::Ready {
+                                scratch: BatchIpraScratch { ids: move b_ids, nodes: move b_nodes, facts: move b_facts }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_batch_ipra_scratch(
+    scratch: BatchIpraScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    let BatchIpraScratch { ids, nodes, facts } = move scratch;
+    |dynamic_buffer|::release::<StreamFunctionFacts>(move facts);
+    |dynamic_buffer|::release::<u32>(move nodes);
+    |dynamic_buffer|::release::<u32>(move ids);
+}
+
+public machine create_batch_ipra_session(
+    enabled: bool8,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    node_count: u64,
+    block_count: u64,
+    inst_count: u64
+) -> StreamIpraSessionOutcome
+    requires node_count <= si_functions.length && block_count <= si_blocks.length && inst_count <= si_instructions.length
+    reaches |vm|::OsPageMemory
+{
+    let empty_edges: [StreamCallEdge; 0] = [];
+    let empty_facts: [StreamFunctionFacts; 0] = [];
+    let outcome: StreamIpraSessionOutcome = match !enabled || node_count < 2u64 || node_count > 1048576u64 {
+        true -> create_stream_ipra_session(false, node_count, @empty_edges[..], @empty_facts[..]),
+        false ->
+            match alloc_batch_ipra_scratch(node_count) {
+                BatchIpraScratchOutcome::Failed -> StreamIpraSessionOutcome::Failed,
+                BatchIpraScratchOutcome::Ready { scratch as raw_scratch } -> {
+                    mutable scratch: BatchIpraScratch = move raw_scratch;
+                    let result: StreamIpraSessionOutcome = build_batch_session_from_scratch(
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        node_count,
+                        block_count,
+                        inst_count,
+                        @mutable scratch
+                    );
+                    release_batch_ipra_scratch(move scratch);
+                    result
+                }
+            }
+    };
+    outcome
+
+    machine build_batch_session_from_scratch(
+        si_functions: @[|selected_ir|::SelectedFunctionEntry],
+        si_blocks: @[|selected_ir|::SelectedBlockEntry],
+        si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+        node_count: u64,
+        block_count: u64,
+        inst_count: u64,
+        scratch: @mutable BatchIpraScratch
+    ) -> StreamIpraSessionOutcome
+        requires node_count >= 2u64
+            && node_count <= 1048576u64
+            && node_count <= si_functions.length
+            && block_count <= si_blocks.length
+            && inst_count <= si_instructions.length
+        reaches |vm|::OsPageMemory
+    {
+        let empty_edges: [StreamCallEdge; 0] = [];
+        let empty_facts: [StreamFunctionFacts; 0] = [];
+        let ids_sl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.ids);
+        let nodes_sl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.nodes);
+        let facts_sl: @mutable [StreamFunctionFacts] = |dynamic_buffer|::as_mut_slice::<StreamFunctionFacts>(@mutable scratch.facts);
+        let ids_ok: bool8 = ids_sl.length >= node_count && nodes_sl.length >= node_count && facts_sl.length >= node_count && fill_batch_ids(
+            si_functions,
+            node_count,
+            ids_sl,
+            nodes_sl,
+            0u64
+        );
+        let outcome: StreamIpraSessionOutcome = match ids_ok {
+            false -> create_stream_ipra_session(false, node_count, @empty_edges[..], @empty_facts[..]),
+            true -> {
+                sort_id_pairs_heapsort(ids_sl, nodes_sl, node_count);
+                match id_pairs_strictly_increasing(@ids_sl[..], node_count, 0u64) {
+                    false -> create_stream_ipra_session(false, node_count, @empty_edges[..], @empty_facts[..]),
+                    true -> {
+                        mutable dummy_edges: [StreamCallEdge; 0] = [];
+                        let edge_total: u64 = scan_batch_fns(
+                            si_functions,
+                            si_blocks,
+                            si_instructions,
+                            @ids_sl[0u64..node_count],
+                            @nodes_sl[0u64..node_count],
+                            node_count,
+                            block_count,
+                            inst_count,
+                            0u64,
+                            false,
+                            @mutable dummy_edges[..],
+                            facts_sl,
+                            0u64
+                        );
+                        match edge_total == |ipra|::CSR_BUILD_FAILED || edge_total > 1048576u64 {
+                            true -> create_stream_ipra_session(false, node_count, @empty_edges[..], @empty_facts[..]),
+                            false ->
+                                build_batch_session_with_edges(
+                                    si_functions,
+                                    si_blocks,
+                                    si_instructions,
+                                    @ids_sl[0u64..node_count],
+                                    @nodes_sl[0u64..node_count],
+                                    facts_sl,
+                                    node_count,
+                                    block_count,
+                                    inst_count,
+                                    edge_total
+                                )
                         }
                     }
                 }
@@ -529,268 +1506,340 @@ machine scan_block_call_edges(
         };
         outcome
     }
-}
 
-machine collect_all_call_edges(
-    si_functions: @[|selected_ir|::SelectedFunctionEntry],
-    si_blocks: @[|selected_ir|::SelectedBlockEntry],
-    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
-    node_count: u64,
-    block_count: u64,
-    inst_count: u64,
-    fn_index: u64,
-    emit: bool8,
-    edges_out: @mutable [|ipra|::CallEdge],
-    facts_out: @mutable [|ipra|::FunctionCallFacts],
-    edge_cursor: u64
-) -> GraphCountResult
-    requires node_count <= si_functions.length && fn_index <= node_count && (!emit || edge_cursor <= edges_out.length) && node_count <= facts_out.length
-    terminates by node_count - fn_index
-{
-    let outcome: GraphCountResult = match fn_index < node_count {
-        false -> GraphCountResult { ok: true, edge_count: edge_cursor, has_any_call: false },
-        true -> {
-            let func: @|selected_ir|::SelectedFunctionEntry = @si_functions[fn_index];
-            let bstart: u64 = func.blocks_start;
-            let blen: u64 = func.blocks_len;
-            match bstart > block_count || blen > block_count - bstart || bstart > si_blocks.length || blen > si_blocks.length - bstart {
-                true -> GraphCountResult { ok: false, edge_count: edge_cursor, has_any_call: false },
-                false -> {
-                    let step: GraphCountResult = scan_block_call_edges(
-                        si_functions,
-                        node_count,
-                        si_blocks,
-                        si_instructions,
-                        block_count,
-                        inst_count,
-                        fn_index,
-                        bstart,
-                        bstart + blen,
-                        emit,
-                        edges_out,
-                        edge_cursor,
-                        false
-                    );
-                    match !step.ok || (emit && step.edge_count > edges_out.length) {
-                        true -> GraphCountResult {
-                                ok: false,
-                                edge_count: edge_cursor,
-                                has_any_call: step.has_any_call
-                            },
-                        false -> {
-                            facts_out[fn_index] = |ipra|::FunctionCallFacts {
-                                is_hw_entry: false,
-                                has_any_call: step.has_any_call,
-                                virtual_register_count: 0u64
-                            };
-                            collect_all_call_edges(
-                                si_functions,
-                                si_blocks,
-                                si_instructions,
-                                node_count,
-                                block_count,
-                                inst_count,
-                                fn_index + 1u64,
-                                emit,
-                                edges_out,
-                                facts_out,
-                                step.edge_count
-                            )
-                        }
+    machine fill_batch_ids(
+        si_functions: @[|selected_ir|::SelectedFunctionEntry],
+        node_count: u64,
+        out_ids: @mutable [u32],
+        out_nodes: @mutable [u32],
+        index: u64
+    ) -> bool8
+        requires node_count <= si_functions.length
+            && node_count <= out_ids.length
+            && node_count <= out_nodes.length
+            && node_count <= 1048576u64
+            && index <= node_count
+        terminates by node_count - index
+    {
+        let result: bool8 = match index < node_count {
+            false -> true,
+            true -> {
+                let mid: u64 = si_functions[index].machine_id;
+                match mid > MAX_U32_U64 {
+                    true -> false,
+                    false -> {
+                        out_ids[index] = mid as u32;
+                        out_nodes[index] = index as u32;
+                        fill_batch_ids(si_functions, node_count, out_ids, out_nodes, index + 1u64)
                     }
                 }
             }
-        }
-    };
-    outcome
-}
+        };
+        result
+    }
 
-machine run_tarjan_with_scratch(
-    node_count: u64,
-    edges: @[|ipra|::CallEdge],
-    facts: @[|ipra|::FunctionCallFacts],
-    out_order: @mutable [|ipra|::CallGraphOrderEntry]
-) -> u64
-    requires node_count > 0u64 && node_count <= facts.length && node_count <= out_order.length
-    reaches |vm|::OsPageMemory
-{
-    let outcome: u64 = match |vm_pages|::allocate_zeroed::<bool8>(node_count) {
-        |vm_pages|::ZeroedAllocation::Failed -> 0u64,
-        |vm_pages|::ZeroedAllocation::Ready { storage as s_self } -> {
-            mutable b_self: |vm_pages|::PageBuffer<bool8> = move s_self;
-            let res: u64 = match |vm_pages|::allocate_zeroed::<bool8>(node_count) {
-                |vm_pages|::ZeroedAllocation::Failed -> 0u64,
-                |vm_pages|::ZeroedAllocation::Ready { storage as s_direct } -> {
-                    mutable b_direct: |vm_pages|::PageBuffer<bool8> = move s_direct;
-                    let r1: u64 = match |vm_pages|::allocate_zeroed::<u32>(node_count) {
-                        |vm_pages|::ZeroedAllocation::Failed -> 0u64,
-                        |vm_pages|::ZeroedAllocation::Ready { storage as s_idx } -> {
-                            mutable b_idx: |vm_pages|::PageBuffer<u32> = move s_idx;
-                            let r2: u64 = match |vm_pages|::allocate_zeroed::<u32>(node_count) {
-                                |vm_pages|::ZeroedAllocation::Failed -> 0u64,
-                                |vm_pages|::ZeroedAllocation::Ready { storage as s_low } -> {
-                                    mutable b_low: |vm_pages|::PageBuffer<u32> = move s_low;
-                                    let r3: u64 = match |vm_pages|::allocate_zeroed::<bool8>(node_count) {
-                                        |vm_pages|::ZeroedAllocation::Failed -> 0u64,
-                                        |vm_pages|::ZeroedAllocation::Ready { storage as s_on } -> {
-                                            mutable b_on: |vm_pages|::PageBuffer<bool8> = move s_on;
-                                            let r4: u64 = match |vm_pages|::allocate_zeroed::<u32>(node_count) {
-                                                |vm_pages|::ZeroedAllocation::Failed -> 0u64,
-                                                |vm_pages|::ZeroedAllocation::Ready { storage as s_tstk } -> {
-                                                    mutable b_tstk: |vm_pages|::PageBuffer<u32> = move s_tstk;
-                                                    let r5: u64 = match |vm_pages|::allocate_zeroed::<|ipra|::TarjanFrame>(node_count) {
-                                                        |vm_pages|::ZeroedAllocation::Failed -> 0u64,
-                                                        |vm_pages|::ZeroedAllocation::Ready { storage as s_cstk } -> {
-                                                            mutable b_cstk: |vm_pages|::PageBuffer<|ipra|::TarjanFrame> = move s_cstk;
-                                                            let r6: u64 = match |vm_pages|::allocate_zeroed::<u32>(node_count) {
-                                                                |vm_pages|::ZeroedAllocation::Failed -> 0u64,
-                                                                |vm_pages|::ZeroedAllocation::Ready { storage as s_scc } -> {
-                                                                    mutable b_scc: |vm_pages|::PageBuffer<u32> = move s_scc;
-                                                                    let emitted: u64 = |ipra|::compute_call_graph_order_into(
-                                                                        node_count,
-                                                                        edges,
-                                                                        facts,
-                                                                        out_order,
-                                                                        |vm_pages|::as_mut_slice::<bool8>(@mutable b_self),
-                                                                        |vm_pages|::as_mut_slice::<bool8>(@mutable b_direct),
-                                                                        |vm_pages|::as_mut_slice::<u32>(@mutable b_idx),
-                                                                        |vm_pages|::as_mut_slice::<u32>(@mutable b_low),
-                                                                        |vm_pages|::as_mut_slice::<bool8>(@mutable b_on),
-                                                                        |vm_pages|::as_mut_slice::<u32>(@mutable b_tstk),
-                                                                        |vm_pages|::as_mut_slice::<|ipra|::TarjanFrame>(@mutable b_cstk),
-                                                                        |vm_pages|::as_mut_slice::<u32>(@mutable b_scc)
-                                                                    );
-                                                                    |vm_pages|::release_plain::<u32>(move b_scc);
-                                                                    emitted
-                                                                }
-                                                            };
-                                                            |vm_pages|::release_plain::<|ipra|::TarjanFrame>(move b_cstk);
-                                                            r6
-                                                        }
-                                                    };
-                                                    |vm_pages|::release_plain::<u32>(move b_tstk);
-                                                    r5
-                                                }
-                                            };
-                                            |vm_pages|::release_plain::<bool8>(move b_on);
-                                            r4
-                                        }
-                                    };
-                                    |vm_pages|::release_plain::<u32>(move b_low);
-                                    r3
-                                }
-                            };
-                            |vm_pages|::release_plain::<u32>(move b_idx);
-                            r2
-                        }
-                    };
-                    |vm_pages|::release_plain::<bool8>(move b_direct);
-                    r1
-                }
-            };
-            |vm_pages|::release_plain::<bool8>(move b_self);
-            res
-        }
-    };
-    outcome
-}
-
-public machine plan_ipra_order(
-    si_functions: @[|selected_ir|::SelectedFunctionEntry],
-    si_blocks: @[|selected_ir|::SelectedBlockEntry],
-    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
-    node_count: u64,
-    block_count: u64,
-    inst_count: u64,
-    out_order: @mutable [|ipra|::CallGraphOrderEntry]
-) -> u64
-    reaches |vm|::OsPageMemory
-{
-    let outcome: u64 = match {
-        node_count < 2u64 || node_count > 1048576u64 || node_count > si_functions.length || node_count > out_order.length -> 0u64,
-        !machine_ids_unique_u32(si_functions, node_count, 0u64) -> 0u64,
-        _ ->
-            match |vm_pages|::allocate_zeroed::<|ipra|::FunctionCallFacts>(node_count) {
-                |vm_pages|::ZeroedAllocation::Failed -> 0u64,
-                |vm_pages|::ZeroedAllocation::Ready { storage as s_facts } -> {
-                    mutable b_facts: |vm_pages|::PageBuffer<|ipra|::FunctionCallFacts> = move s_facts;
-                    let facts_slice: @mutable [|ipra|::FunctionCallFacts] = |vm_pages|::as_mut_slice::<|ipra|::FunctionCallFacts>(@mutable b_facts);
-                    let mut_empty: [|ipra|::CallEdge; 0] = [];
-                    mutable empty_edges: [|ipra|::CallEdge; 0] = mut_empty;
-                    let res: u64 = match facts_slice.length < node_count {
-                        true -> 0u64,
-                        false -> {
-                            let counted: GraphCountResult = collect_all_call_edges(
-                                si_functions,
-                                si_blocks,
-                                si_instructions,
-                                node_count,
-                                block_count,
-                                inst_count,
-                                0u64,
-                                false,
-                                @mutable empty_edges[..],
-                                facts_slice,
-                                0u64
-                            );
-                            match !counted.ok || counted.edge_count > 1048576u64 {
-                                true -> 0u64,
-                                false -> {
-                                    let alloc_edges: u64 = match counted.edge_count == 0u64 {
-                                        true -> 1u64,
-                                        false -> counted.edge_count
-                                    };
-                                    match |vm_pages|::allocate_zeroed::<|ipra|::CallEdge>(alloc_edges) {
-                                        |vm_pages|::ZeroedAllocation::Failed -> 0u64,
-                                        |vm_pages|::ZeroedAllocation::Ready { storage as s_edges } -> {
-                                            mutable b_edges: |vm_pages|::PageBuffer<|ipra|::CallEdge> = move s_edges;
-                                            let edge_slice: @mutable [|ipra|::CallEdge] = |vm_pages|::as_mut_slice::<|ipra|::CallEdge>(@mutable b_edges);
-                                            let emitted: u64 = match edge_slice.length < alloc_edges || counted.edge_count > edge_slice.length {
-                                                true -> 0u64,
-                                                false -> {
-                                                    let filled: GraphCountResult = collect_all_call_edges(
-                                                        si_functions,
-                                                        si_blocks,
-                                                        si_instructions,
-                                                        node_count,
-                                                        block_count,
-                                                        inst_count,
-                                                        0u64,
-                                                        true,
-                                                        edge_slice,
-                                                        facts_slice,
-                                                        0u64
-                                                    );
-                                                    match !filled.ok || filled.edge_count != counted.edge_count || counted.edge_count > edge_slice.length {
-                                                        true -> 0u64,
-                                                        false ->
-                                                            run_tarjan_with_scratch(
-                                                                node_count,
-                                                                @edge_slice[0u64..counted.edge_count],
-                                                                @facts_slice[0u64..node_count],
-                                                                out_order
-                                                            )
+    machine scan_batch_insts(
+        si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+        sorted_ids: @[u32],
+        sorted_nodes: @[u32],
+        node_count: u64,
+        caller_index: u64,
+        cursor: u64,
+        end_idx: u64,
+        write_edges: bool8,
+        out_edges: @mutable [StreamCallEdge],
+        edge_cursor: u64,
+        has_any_call: @mutable bool8
+    ) -> u64
+        requires node_count <= sorted_ids.length
+            && node_count <= sorted_nodes.length
+            && caller_index < node_count
+            && node_count <= 1048576u64
+            && cursor <= end_idx
+            && end_idx <= si_instructions.length
+        terminates by end_idx - cursor
+    {
+        let result: u64 = match cursor < end_idx {
+            false -> edge_cursor,
+            true -> {
+                let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
+                let opc: u8 = inst.opcode;
+                let next_ec: u64 = match {
+                    opc == |selected_ir|::SEL_OP_CALL_EXTERNAL || opc == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL -> {
+                        $has_any_call = true;
+                        edge_cursor
+                    },
+                    opc == |selected_ir|::SEL_OP_CALL_DIRECT -> {
+                        $has_any_call = true;
+                        match inst.call_target_id <= MAX_U32_U64 {
+                            false -> edge_cursor,
+                            true -> {
+                                let callee_node: u64 = |ipra|::lookup_sorted_machine_id(sorted_ids, sorted_nodes, node_count, inst.call_target_id as u32);
+                                match callee_node < node_count {
+                                    false -> edge_cursor,
+                                    true -> {
+                                        match write_edges {
+                                            true ->
+                                                match edge_cursor < out_edges.length {
+                                                    false -> |ipra|::CSR_BUILD_FAILED,
+                                                    true -> {
+                                                        out_edges[edge_cursor] = StreamCallEdge {
+                                                            caller_index: caller_index as u32,
+                                                            callee_index: callee_node as u32,
+                                                            is_tail: false
+                                                        };
+                                                        edge_cursor +| 1u64
                                                     }
-                                                }
-                                            };
-                                            |vm_pages|::release_plain::<|ipra|::CallEdge>(move b_edges);
-                                            emitted
+                                                },
+                                            false -> edge_cursor +| 1u64
                                         }
                                     }
                                 }
                             }
                         }
-                    };
-                    |vm_pages|::release_plain::<|ipra|::FunctionCallFacts>(move b_facts);
-                    res
+                    },
+                    _ -> edge_cursor
+                };
+                match next_ec == |ipra|::CSR_BUILD_FAILED {
+                    true -> |ipra|::CSR_BUILD_FAILED,
+                    false ->
+                        scan_batch_insts(
+                            si_instructions,
+                            sorted_ids,
+                            sorted_nodes,
+                            node_count,
+                            caller_index,
+                            cursor + 1u64,
+                            end_idx,
+                            write_edges,
+                            out_edges,
+                            next_ec,
+                            has_any_call
+                        )
                 }
             }
-    };
-    outcome
+        };
+        result
+    }
+
+    machine scan_batch_blocks(
+        si_blocks: @[|selected_ir|::SelectedBlockEntry],
+        si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+        sorted_ids: @[u32],
+        sorted_nodes: @[u32],
+        node_count: u64,
+        inst_count: u64,
+        caller_index: u64,
+        cursor: u64,
+        end_idx: u64,
+        write_edges: bool8,
+        out_edges: @mutable [StreamCallEdge],
+        edge_cursor: u64,
+        has_any_call: @mutable bool8
+    ) -> u64
+        requires node_count <= sorted_ids.length
+            && node_count <= sorted_nodes.length
+            && caller_index < node_count
+            && node_count <= 1048576u64
+            && cursor <= end_idx
+            && end_idx <= si_blocks.length
+            && inst_count <= si_instructions.length
+        terminates by end_idx - cursor
+    {
+        let result: u64 = match cursor < end_idx {
+            false -> edge_cursor,
+            true -> {
+                let blk: @|selected_ir|::SelectedBlockEntry = @si_blocks[cursor];
+                let istart: u64 = blk.instructions_start;
+                let ilen: u64 = blk.instructions_len;
+                match istart > inst_count || ilen > inst_count - istart {
+                    true -> |ipra|::CSR_BUILD_FAILED,
+                    false -> {
+                        let next_ec: u64 = scan_batch_insts(
+                            si_instructions,
+                            sorted_ids,
+                            sorted_nodes,
+                            node_count,
+                            caller_index,
+                            istart,
+                            istart + ilen,
+                            write_edges,
+                            out_edges,
+                            edge_cursor,
+                            has_any_call
+                        );
+                        match next_ec == |ipra|::CSR_BUILD_FAILED {
+                            true -> |ipra|::CSR_BUILD_FAILED,
+                            false ->
+                                scan_batch_blocks(
+                                    si_blocks,
+                                    si_instructions,
+                                    sorted_ids,
+                                    sorted_nodes,
+                                    node_count,
+                                    inst_count,
+                                    caller_index,
+                                    cursor + 1u64,
+                                    end_idx,
+                                    write_edges,
+                                    out_edges,
+                                    next_ec,
+                                    has_any_call
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        result
+    }
+
+    machine build_batch_session_with_edges(
+        si_functions: @[|selected_ir|::SelectedFunctionEntry],
+        si_blocks: @[|selected_ir|::SelectedBlockEntry],
+        si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+        sorted_ids: @[u32],
+        sorted_nodes: @[u32],
+        facts_sl: @mutable [StreamFunctionFacts],
+        node_count: u64,
+        block_count: u64,
+        inst_count: u64,
+        edge_total: u64
+    ) -> StreamIpraSessionOutcome
+        requires node_count <= si_functions.length
+            && node_count <= sorted_ids.length
+            && node_count <= sorted_nodes.length
+            && node_count <= facts_sl.length
+            && node_count <= 1048576u64
+            && block_count <= si_blocks.length
+            && inst_count <= si_instructions.length
+            && edge_total <= 1048576u64
+        reaches |vm|::OsPageMemory
+    {
+        let empty_edges: [StreamCallEdge; 0] = [];
+        let empty_facts: [StreamFunctionFacts; 0] = [];
+        let alloc_e: u64 = match edge_total == 0u64 {
+            true -> 1u64,
+            false -> edge_total
+        };
+        let outcome: StreamIpraSessionOutcome = match |dynamic_buffer|::allocate_zeroed::<StreamCallEdge>(alloc_e) {
+            |dynamic_buffer|::CreateOutcome::Failed -> StreamIpraSessionOutcome::Failed,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_edges } -> {
+                mutable b_edges: |dynamic_buffer|::DynamicBuffer<StreamCallEdge> = move raw_edges;
+                let edges_sl: @mutable [StreamCallEdge] = |dynamic_buffer|::as_mut_slice::<StreamCallEdge>(@mutable b_edges);
+                let filled: u64 = scan_batch_fns(
+                    si_functions,
+                    si_blocks,
+                    si_instructions,
+                    sorted_ids,
+                    sorted_nodes,
+                    node_count,
+                    block_count,
+                    inst_count,
+                    0u64,
+                    true,
+                    edges_sl,
+                    facts_sl,
+                    0u64
+                );
+                let built: StreamIpraSessionOutcome = match filled == edge_total && edge_total <= edges_sl.length {
+                    true -> create_stream_ipra_session(true, node_count, @edges_sl[0u64..edge_total], @facts_sl[0u64..node_count]),
+                    false -> create_stream_ipra_session(false, node_count, @empty_edges[..], @empty_facts[..])
+                };
+                |dynamic_buffer|::release::<StreamCallEdge>(move b_edges);
+                built
+            }
+        };
+        outcome
+    }
+
+    machine scan_batch_fns(
+        si_functions: @[|selected_ir|::SelectedFunctionEntry],
+        si_blocks: @[|selected_ir|::SelectedBlockEntry],
+        si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+        sorted_ids: @[u32],
+        sorted_nodes: @[u32],
+        node_count: u64,
+        block_count: u64,
+        inst_count: u64,
+        fn_index: u64,
+        write_edges: bool8,
+        out_edges: @mutable [StreamCallEdge],
+        out_facts: @mutable [StreamFunctionFacts],
+        edge_cursor: u64
+    ) -> u64
+        requires node_count <= si_functions.length
+            && node_count <= sorted_ids.length
+            && node_count <= sorted_nodes.length
+            && node_count <= out_facts.length
+            && node_count <= 1048576u64
+            && fn_index <= node_count
+            && block_count <= si_blocks.length
+            && inst_count <= si_instructions.length
+        terminates by node_count - fn_index
+    {
+        let result: u64 = match fn_index < node_count {
+            false -> edge_cursor,
+            true -> {
+                let fn_row: @|selected_ir|::SelectedFunctionEntry = @si_functions[fn_index];
+                let bstart: u64 = fn_row.blocks_start;
+                let blen: u64 = fn_row.blocks_len;
+                match bstart > block_count || blen > block_count - bstart {
+                    true -> |ipra|::CSR_BUILD_FAILED,
+                    false -> {
+                        mutable has_call: bool8 = false;
+                        let next_ec: u64 = scan_batch_blocks(
+                            si_blocks,
+                            si_instructions,
+                            sorted_ids,
+                            sorted_nodes,
+                            node_count,
+                            inst_count,
+                            fn_index,
+                            bstart,
+                            bstart + blen,
+                            write_edges,
+                            out_edges,
+                            edge_cursor,
+                            @mutable has_call
+                        );
+                        match next_ec == |ipra|::CSR_BUILD_FAILED {
+                            true -> |ipra|::CSR_BUILD_FAILED,
+                            false -> {
+                                out_facts[fn_index] = StreamFunctionFacts {
+                                    machine_id: fn_row.machine_id,
+                                    is_hw_entry: false,
+                                    has_any_call: has_call,
+                                    virtual_register_count: 0u64
+                                };
+                                scan_batch_fns(
+                                    si_functions,
+                                    si_blocks,
+                                    si_instructions,
+                                    sorted_ids,
+                                    sorted_nodes,
+                                    node_count,
+                                    block_count,
+                                    inst_count,
+                                    fn_index + 1u64,
+                                    write_edges,
+                                    out_edges,
+                                    out_facts,
+                                    next_ec
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        result
+    }
 }
 
 // =========================================================================
-// Finalized callee clobber recording (`record_callee_clobbers`)
+// Finalized callee clobber recording (`record_stream_callee_clobbers`)
+// Zero per-function mmap/munmap via reusable `session.rec_*` DynamicBuffers.
 // =========================================================================
 
 data RecordScanTotals [copy] {
@@ -1229,7 +2278,9 @@ machine fill_callee_blocks(
     }
 }
 
-public machine record_callee_clobbers(
+public machine record_stream_callee_clobbers(
+    session: @mutable StreamIpraSession,
+    node_index: u64,
     func: @|selected_ir|::SelectedFunctionEntry,
     program: @|selected_ir|::SelectedInstructionProgram,
     si_blocks: @[|selected_ir|::SelectedBlockEntry],
@@ -1245,21 +2296,19 @@ public machine record_callee_clobbers(
     pool_in_use_by_vreg: @[u64],
     pool_len: u64,
     b_assigned_preg: @[u8],
-    b_assigned_spill: @[u16],
-    table: @mutable [|ipra|::CalleeClobberRow],
-    table_len: u64
-) -> u64
-    requires pool_len <= pool_reg_codes.length && pool_len <= pool_is_callee_saved.length && pool_len <= pool_in_use_by_vreg.length && table_len <= table.length
+    b_assigned_spill: @[u16]
+)
+    requires pool_len <= pool_reg_codes.length && pool_len <= pool_is_callee_saved.length && pool_len <= pool_in_use_by_vreg.length
     reaches |vm|::OsPageMemory
 {
     let arch: u8 = program.target_arch;
     let bstart: u64 = func.blocks_start;
     let blen: u64 = func.blocks_len;
-    let outcome: u64 = match {
-        func.machine_id > MAX_U32_U64 -> table_len,
-        arch != |selected_ir|::SEL_ARCH_X86_64 && arch != |selected_ir|::SEL_ARCH_AARCH64 -> table_len,
-        bstart > program.block_count || blen > program.block_count - bstart || bstart > si_blocks.length || blen > si_blocks.length - bstart || bstart > si_terminators.length || blen > si_terminators.length - bstart ->
-            table_len,
+    match {
+        !session.active || node_index >= session.node_count -> {},
+        func.machine_id > MAX_U32_U64 -> {},
+        arch != |selected_ir|::SEL_ARCH_X86_64 && arch != |selected_ir|::SEL_ARCH_AARCH64 -> {},
+        bstart > program.block_count || blen > program.block_count - bstart || bstart > si_blocks.length || blen > si_blocks.length - bstart || bstart > si_terminators.length || blen > si_terminators.length - bstart -> {},
         _ -> {
             let base_scratch: |ipra|::UnitMask128 = match arch == |selected_ir|::SEL_ARCH_AARCH64 {
                 true ->
@@ -1291,7 +2340,7 @@ public machine record_callee_clobbers(
                 with_used
             );
             match !totals.ok {
-                true -> table_len,
+                true -> {},
                 false -> {
                     let abi_saved: |ipra|::UnitMask128 = pool_units_mask(
                         pool_reg_codes,
@@ -1332,94 +2381,98 @@ public machine record_callee_clobbers(
                         true -> 1u64,
                         false -> b_assigned_preg.length
                     };
-                    match |vm_pages|::allocate_zeroed::<|ipra|::IpraInstRecordDesc>(alloc_insts) {
-                        |vm_pages|::ZeroedAllocation::Failed -> table_len,
-                        |vm_pages|::ZeroedAllocation::Ready { storage as s_insts } -> {
-                            mutable b_insts: |vm_pages|::PageBuffer<|ipra|::IpraInstRecordDesc> = move s_insts;
-                            let next_len: u64 = match |vm_pages|::allocate_zeroed::<|ipra|::IpraOperandDesc>(alloc_ops) {
-                                |vm_pages|::ZeroedAllocation::Failed -> table_len,
-                                |vm_pages|::ZeroedAllocation::Ready { storage as s_ops } -> {
-                                    mutable b_ops: |vm_pages|::PageBuffer<|ipra|::IpraOperandDesc> = move s_ops;
-                                    let nl1: u64 = match |vm_pages|::allocate_zeroed::<u16>(home_len) {
-                                        |vm_pages|::ZeroedAllocation::Failed -> table_len,
-                                        |vm_pages|::ZeroedAllocation::Ready { storage as s_homes } -> {
-                                            mutable b_homes: |vm_pages|::PageBuffer<u16> = move s_homes;
-                                            let inst_slice: @mutable [|ipra|::IpraInstRecordDesc] = |vm_pages|::as_mut_slice::<|ipra|::IpraInstRecordDesc>(@mutable b_insts);
-                                            let op_slice: @mutable [|ipra|::IpraOperandDesc] = |vm_pages|::as_mut_slice::<|ipra|::IpraOperandDesc>(@mutable b_ops);
-                                            let home_slice: @mutable [u16] = |vm_pages|::as_mut_slice::<u16>(@mutable b_homes);
-                                            let nl2: u64 = match inst_slice.length < alloc_insts || op_slice.length < alloc_ops || home_slice.length < home_len
-                                                    || totals.inst_count > inst_slice.length || totals.operand_count > op_slice.length || b_assigned_preg.length > home_slice.length {
-                                                true -> table_len,
-                                                false -> {
-                                                    fill_home_table(b_assigned_preg, home_slice, b_assigned_preg.length, 0u64);
-                                                    mutable unit_reads: [|ipra|::UnitMask128; 64];
-                                                    mutable unit_writes: [|ipra|::UnitMask128; 64];
-                                                    fill_unit_tables(@mutable unit_reads[..], @mutable unit_writes[..], 0u64);
-                                                    let filled: FillCursor = fill_callee_blocks(
-                                                        arch,
-                                                        scalar_calls,
-                                                        hidden_result_register,
-                                                        spills,
-                                                        abi_caller,
-                                                        si_blocks,
-                                                        si_instructions,
-                                                        si_trapping,
-                                                        program,
-                                                        b_assigned_preg,
-                                                        program.block_count,
-                                                        program.instruction_count,
-                                                        bstart,
-                                                        bstart + blen,
-                                                        inst_slice,
-                                                        op_slice,
-                                                        0u64,
-                                                        0u64
+                    let grew_ok: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|ipra|::IpraInstRecordDesc>(@mutable session.rec_insts, alloc_insts)
+                        && |dynamic_buffer|::ensure_len_zeroed_in_place::<|ipra|::IpraOperandDesc>(@mutable session.rec_ops, alloc_ops) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(
+                        @mutable session.rec_homes,
+                        home_len
+                    );
+                    match !grew_ok {
+                        true -> {},
+                        false -> {
+                            let inst_slice: @mutable [|ipra|::IpraInstRecordDesc] = |dynamic_buffer|::as_mut_slice::<|ipra|::IpraInstRecordDesc>(@mutable session.rec_insts);
+                            let op_slice: @mutable [|ipra|::IpraOperandDesc] = |dynamic_buffer|::as_mut_slice::<|ipra|::IpraOperandDesc>(@mutable session.rec_ops);
+                            let home_slice: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable session.rec_homes);
+                            match totals.inst_count > inst_slice.length || totals.operand_count > op_slice.length || b_assigned_preg.length > home_slice.length {
+                                true -> {},
+                                false -> {
+                                    fill_home_table(b_assigned_preg, home_slice, b_assigned_preg.length, 0u64);
+                                    mutable unit_reads: [|ipra|::UnitMask128; 64];
+                                    mutable unit_writes: [|ipra|::UnitMask128; 64];
+                                    fill_unit_tables(@mutable unit_reads[..], @mutable unit_writes[..], 0u64);
+                                    let filled: FillCursor = fill_callee_blocks(
+                                        arch,
+                                        scalar_calls,
+                                        hidden_result_register,
+                                        spills,
+                                        abi_caller,
+                                        si_blocks,
+                                        si_instructions,
+                                        si_trapping,
+                                        program,
+                                        b_assigned_preg,
+                                        program.block_count,
+                                        program.instruction_count,
+                                        bstart,
+                                        bstart + blen,
+                                        inst_slice,
+                                        op_slice,
+                                        0u64,
+                                        0u64
+                                    );
+                                    match !filled.ok || filled.inst_pos != totals.inst_count || filled.op_pos != totals.operand_count {
+                                        true -> {},
+                                        false -> {
+                                            let ipra_arch: u8 = match arch == |selected_ir|::SEL_ARCH_X86_64 {
+                                                true -> |ipra|::IPRA_ARCH_X86_64,
+                                                false -> |ipra|::IPRA_ARCH_AARCH64
+                                            };
+                                            let sorted_ids: @[u32] = |dynamic_buffer|::as_slice::<u32>(@session.sorted_machine_ids);
+                                            let sorted_nodes: @[u32] = |dynamic_buffer|::as_slice::<u32>(@session.sorted_node_indices);
+                                            let dense_rows: @mutable [|ipra|::UnitMask128] = |dynamic_buffer|::as_mut_slice::<|ipra|::UnitMask128>(@mutable session.dense_clobbers);
+                                            let dense_ok: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable session.dense_valid);
+                                            let node_count: u64 = session.node_count;
+                                            match node_count <= sorted_ids.length && node_count <= sorted_nodes.length && node_count <= dense_rows.length
+                                                    && node_count <= dense_ok.length && node_index < node_count {
+                                                false -> {},
+                                                true -> {
+                                                    let rec: |ipra|::IpraRecordResult = |ipra|::ipra_compute_function_clobbers_dense(
+                                                        ipra_arch,
+                                                        @inst_slice[0u64..totals.inst_count],
+                                                        @op_slice[0u64..totals.operand_count],
+                                                        @home_slice[0u64..b_assigned_preg.length],
+                                                        @unit_reads[..],
+                                                        @unit_writes[..],
+                                                        all_pool,
+                                                        totals.frame_scratch,
+                                                        abi_saved,
+                                                        false,
+                                                        false,
+                                                        |ipra|::unit_mask_empty(),
+                                                        sorted_ids,
+                                                        sorted_nodes,
+                                                        @dense_rows[..],
+                                                        @dense_ok[..],
+                                                        node_count
                                                     );
-                                                    match !filled.ok || filled.inst_pos != totals.inst_count || filled.op_pos != totals.operand_count
-                                                            || totals.inst_count > inst_slice.length || totals.operand_count > op_slice.length {
-                                                        true -> table_len,
+                                                    match rec.recorded {
+                                                        true -> {
+                                                            dense_rows[node_index] = rec.clobbers;
+                                                            dense_ok[node_index] = true;
+                                                        },
                                                         false -> {
-                                                            let ipra_arch: u8 = match arch == |selected_ir|::SEL_ARCH_X86_64 {
-                                                                true -> |ipra|::IPRA_ARCH_X86_64,
-                                                                false -> |ipra|::IPRA_ARCH_AARCH64
-                                                            };
-                                                            let rec: |ipra|::IpraRecordResult = |ipra|::ipra_record_function(
-                                                                func.machine_id as u32,
-                                                                ipra_arch,
-                                                                @inst_slice[0u64..totals.inst_count],
-                                                                @op_slice[0u64..totals.operand_count],
-                                                                @home_slice[0u64..b_assigned_preg.length],
-                                                                @unit_reads[..],
-                                                                @unit_writes[..],
-                                                                all_pool,
-                                                                totals.frame_scratch,
-                                                                abi_saved,
-                                                                false,
-                                                                false,
-                                                                |ipra|::unit_mask_empty(),
-                                                                table,
-                                                                table_len
-                                                            );
-                                                            rec.table_len
+                                                            dense_ok[node_index] = false;
                                                         }
-                                                    }
+                                                    };
                                                 }
                                             };
-                                            |vm_pages|::release_plain::<u16>(move b_homes);
-                                            nl2
                                         }
                                     };
-                                    |vm_pages|::release_plain::<|ipra|::IpraOperandDesc>(move b_ops);
-                                    nl1
                                 }
                             };
-                            |vm_pages|::release_plain::<|ipra|::IpraInstRecordDesc>(move b_insts);
-                            next_len
                         }
-                    }
+                    };
                 }
-            }
+            };
         }
     };
-    outcome
 }

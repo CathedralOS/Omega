@@ -9,6 +9,8 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected_
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
 use allocate_pipeline.omg as allocator;
+use hosted_storage.omg as alloc_storage;
+use ipra_pass.omg;
 
 public data AllocateTestBuffers {
     selected: |selected_ir|::SelectedInstructionProgram;
@@ -2624,4 +2626,232 @@ public machine test_alpha_cpu_pause_allocates_without_homes(
     require_ok(inst.opcode == |selected_ir|::SEL_OP_CPU_PAUSE && inst.destination_preg == |bound_ir|::PHYS_REG_NONE && inst.destination_spill_slot == |bound_ir|::SPILL_SLOT_NONE
         && inst.source_left_preg == |bound_ir|::PHYS_REG_NONE && inst.source_left_spill_slot == |bound_ir|::SPILL_SLOT_NONE && inst.source_right_preg == |bound_ir|::PHYS_REG_NONE
         && inst.source_right_spill_slot == |bound_ir|::SPILL_SLOT_NONE);
+}
+
+public machine test_streamed_ipra_wave_session_cross_function_x64_and_aarch64(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Stream a leaf (node 1, machine_id 2) in wave 0 and caller (node 0, machine_id 1)
+    // in wave 1 through `allocate_streamed_function_with_buffers` (1 function per call)
+    // and prove cross-function IPRA eliminates callee-saved saves on both x86_64 and AArch64.
+    let edges: [|ipra_pass|::StreamCallEdge; 1] = [|ipra_pass|::StreamCallEdge { caller_index: 0u32, callee_index: 1u32, is_tail: false }];
+    let facts: [|ipra_pass|::StreamFunctionFacts; 2] = [
+        |ipra_pass|::StreamFunctionFacts {
+            machine_id: 1u64,
+            is_hw_entry: true,
+            has_any_call: true,
+            virtual_register_count: 0u64
+        },
+        |ipra_pass|::StreamFunctionFacts {
+            machine_id: 2u64,
+            is_hw_entry: false,
+            has_any_call: false,
+            virtual_register_count: 0u64
+        }
+    ];
+    mutable vstate: |allocator|::VregAllocationState;
+    match |alloc_storage|::alloc_buffers_new() {
+        |alloc_storage|::AllocBuffersOutcome::Failed -> {
+            require_ok(false);
+        },
+        |alloc_storage|::AllocBuffersOutcome::Ok { buffers as raw_abufs } -> {
+            mutable abufs: |alloc_storage|::AllocBuffers = move raw_abufs;
+            // x86_64 SysV streamed IPRA wave test
+            match |ipra_pass|::create_stream_ipra_session(true, 2u64, @edges[..], @facts[..]) {
+                |ipra_pass|::StreamIpraSessionOutcome::Failed -> {
+                    require_ok(false);
+                },
+                |ipra_pass|::StreamIpraSessionOutcome::Ready { session as raw_sess } -> {
+                    mutable sess: |ipra_pass|::StreamIpraSession = move raw_sess;
+                    require_ok(sess.active && |ipra_pass|::stream_wave_count(@sess) == 2u64);
+                    let w0: |ipra_pass|::StreamWaveEntry = |ipra_pass|::stream_wave_entry(@sess, 0u64);
+                    let w1: |ipra_pass|::StreamWaveEntry = |ipra_pass|::stream_wave_entry(@sess, 1u64);
+                    require_ok(w0.function_index == 1u32 && w0.ipra_eligible && w0.has_direct_internal_nontail_caller);
+                    require_ok(w1.function_index == 0u32 && !w1.ipra_eligible);
+
+                    // Stream wave 0: leaf (machine_id 2) alone at slot 0.
+                    seed_caller_and_leaf(bufs, |selected_ir|::SEL_ARCH_X86_64);
+                    bufs.si_functions[0] = bufs.si_functions[1];
+                    bufs.selected.function_count = 1u64;
+                    let leaf_st: u32 = |alloc_storage|::allocate_streamed_function_with_buffers(
+                        1u64,
+                        @bufs.carriers[..],
+                        @bufs.selected,
+                        @bufs.si_functions[..],
+                        @bufs.si_blocks[..],
+                        @bufs.si_instructions[..],
+                        @bufs.si_terminators[..],
+                        @bufs.si_trapping[..],
+                        @bufs.si_arg_vregs[..],
+                        @bufs.si_arg_param_bits[..],
+                        |frame_proto|::ABI_SYSV_AMD64,
+                        @mutable bufs.bound,
+                        @mutable bufs.bf_functions[..],
+                        @mutable bufs.bf_parameter_moves[..],
+                        @mutable bufs.bf_blocks[..],
+                        @mutable bufs.bf_instructions[..],
+                        @mutable bufs.bf_terminators[..],
+                        @mutable bufs.bf_trapping[..],
+                        @mutable bufs.bf_arg_rows[..],
+                        @mutable vstate,
+                        @mutable abufs,
+                        @mutable sess,
+                        w0
+                    );
+                    require_ok(leaf_st == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+
+                    // Stream wave 1: caller (machine_id 1) alone at slot 0.
+                    seed_caller_and_leaf(bufs, |selected_ir|::SEL_ARCH_X86_64);
+                    bufs.selected.function_count = 1u64;
+                    let caller_st: u32 = |alloc_storage|::allocate_streamed_function_with_buffers(
+                        1u64,
+                        @bufs.carriers[..],
+                        @bufs.selected,
+                        @bufs.si_functions[..],
+                        @bufs.si_blocks[..],
+                        @bufs.si_instructions[..],
+                        @bufs.si_terminators[..],
+                        @bufs.si_trapping[..],
+                        @bufs.si_arg_vregs[..],
+                        @bufs.si_arg_param_bits[..],
+                        |frame_proto|::ABI_SYSV_AMD64,
+                        @mutable bufs.bound,
+                        @mutable bufs.bf_functions[..],
+                        @mutable bufs.bf_parameter_moves[..],
+                        @mutable bufs.bf_blocks[..],
+                        @mutable bufs.bf_instructions[..],
+                        @mutable bufs.bf_terminators[..],
+                        @mutable bufs.bf_trapping[..],
+                        @mutable bufs.bf_arg_rows[..],
+                        @mutable vstate,
+                        @mutable abufs,
+                        @mutable sess,
+                        w1
+                    );
+                    require_ok(caller_st == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+                    require_ok(bufs.bf_functions[0].callee_saved_count == 0u64 && bufs.bf_functions[0].callee_saved_mask == 0u32);
+                    |ipra_pass|::release_stream_ipra_session(move sess);
+                }
+            };
+
+            // AArch64 AAPCS64 streamed IPRA wave test
+            match |ipra_pass|::create_stream_ipra_session(true, 2u64, @edges[..], @facts[..]) {
+                |ipra_pass|::StreamIpraSessionOutcome::Failed -> {
+                    require_ok(false);
+                },
+                |ipra_pass|::StreamIpraSessionOutcome::Ready { session as raw_sess } -> {
+                    mutable sess: |ipra_pass|::StreamIpraSession = move raw_sess;
+                    let w0: |ipra_pass|::StreamWaveEntry = |ipra_pass|::stream_wave_entry(@sess, 0u64);
+                    let w1: |ipra_pass|::StreamWaveEntry = |ipra_pass|::stream_wave_entry(@sess, 1u64);
+                    seed_caller_and_leaf(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+                    bufs.si_functions[0] = bufs.si_functions[1];
+                    bufs.selected.function_count = 1u64;
+                    let leaf_st: u32 = |alloc_storage|::allocate_streamed_function_with_buffers(
+                        1u64,
+                        @bufs.carriers[..],
+                        @bufs.selected,
+                        @bufs.si_functions[..],
+                        @bufs.si_blocks[..],
+                        @bufs.si_instructions[..],
+                        @bufs.si_terminators[..],
+                        @bufs.si_trapping[..],
+                        @bufs.si_arg_vregs[..],
+                        @bufs.si_arg_param_bits[..],
+                        |frame_proto|::ABI_AAPCS64,
+                        @mutable bufs.bound,
+                        @mutable bufs.bf_functions[..],
+                        @mutable bufs.bf_parameter_moves[..],
+                        @mutable bufs.bf_blocks[..],
+                        @mutable bufs.bf_instructions[..],
+                        @mutable bufs.bf_terminators[..],
+                        @mutable bufs.bf_trapping[..],
+                        @mutable bufs.bf_arg_rows[..],
+                        @mutable vstate,
+                        @mutable abufs,
+                        @mutable sess,
+                        w0
+                    );
+                    require_ok(leaf_st == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+
+                    seed_caller_and_leaf(bufs, |selected_ir|::SEL_ARCH_AARCH64);
+                    bufs.selected.function_count = 1u64;
+                    let caller_st: u32 = |alloc_storage|::allocate_streamed_function_with_buffers(
+                        1u64,
+                        @bufs.carriers[..],
+                        @bufs.selected,
+                        @bufs.si_functions[..],
+                        @bufs.si_blocks[..],
+                        @bufs.si_instructions[..],
+                        @bufs.si_terminators[..],
+                        @bufs.si_trapping[..],
+                        @bufs.si_arg_vregs[..],
+                        @bufs.si_arg_param_bits[..],
+                        |frame_proto|::ABI_AAPCS64,
+                        @mutable bufs.bound,
+                        @mutable bufs.bf_functions[..],
+                        @mutable bufs.bf_parameter_moves[..],
+                        @mutable bufs.bf_blocks[..],
+                        @mutable bufs.bf_instructions[..],
+                        @mutable bufs.bf_terminators[..],
+                        @mutable bufs.bf_trapping[..],
+                        @mutable bufs.bf_arg_rows[..],
+                        @mutable vstate,
+                        @mutable abufs,
+                        @mutable sess,
+                        w1
+                    );
+                    require_ok(caller_st == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+                    require_ok(bufs.bf_functions[0].callee_saved_count == 0u64 && bufs.bf_functions[0].callee_saved_mask == 0u32);
+                    |ipra_pass|::release_stream_ipra_session(move sess);
+                }
+            };
+
+            // Disabled rollback twin: single-wave inactive session forces callee-saved preservation.
+            match |ipra_pass|::create_stream_ipra_session(false, 2u64, @edges[..], @facts[..]) {
+                |ipra_pass|::StreamIpraSessionOutcome::Failed -> {
+                    require_ok(false);
+                },
+                |ipra_pass|::StreamIpraSessionOutcome::Ready { session as raw_sess } -> {
+                    mutable sess: |ipra_pass|::StreamIpraSession = move raw_sess;
+                    require_ok(!sess.active && |ipra_pass|::stream_wave_count(@sess) == 1u64);
+                    let w0: |ipra_pass|::StreamWaveEntry = |ipra_pass|::stream_wave_entry(@sess, 0u64);
+                    seed_caller_and_leaf(bufs, |selected_ir|::SEL_ARCH_X86_64);
+                    bufs.selected.function_count = 1u64;
+                    let caller_st: u32 = |alloc_storage|::allocate_streamed_function_with_buffers(
+                        1u64,
+                        @bufs.carriers[..],
+                        @bufs.selected,
+                        @bufs.si_functions[..],
+                        @bufs.si_blocks[..],
+                        @bufs.si_instructions[..],
+                        @bufs.si_terminators[..],
+                        @bufs.si_trapping[..],
+                        @bufs.si_arg_vregs[..],
+                        @bufs.si_arg_param_bits[..],
+                        |frame_proto|::ABI_SYSV_AMD64,
+                        @mutable bufs.bound,
+                        @mutable bufs.bf_functions[..],
+                        @mutable bufs.bf_parameter_moves[..],
+                        @mutable bufs.bf_blocks[..],
+                        @mutable bufs.bf_instructions[..],
+                        @mutable bufs.bf_terminators[..],
+                        @mutable bufs.bf_trapping[..],
+                        @mutable bufs.bf_arg_rows[..],
+                        @mutable vstate,
+                        @mutable abufs,
+                        @mutable sess,
+                        w0
+                    );
+                    require_ok(caller_st == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+                    require_ok(bufs.bf_functions[0].callee_saved_count >= 1u64 && bufs.bf_functions[0].callee_saved_mask != 0u32);
+                    |ipra_pass|::release_stream_ipra_session(move sess);
+                }
+            };
+            |alloc_storage|::release_alloc_buffers(move abufs);
+        }
+    };
 }

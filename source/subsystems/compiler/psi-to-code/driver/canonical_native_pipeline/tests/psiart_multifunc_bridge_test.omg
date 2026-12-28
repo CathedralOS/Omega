@@ -4714,3 +4714,300 @@ machine checked_text_has_pair(
         false -> false
     }
 }
+
+public machine test_tier3_hosted_ipra_wave_streaming_all_targets_and_rollback(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap
+{
+    // Build a 2-machine program in reverse topological declaration order:
+    //   machine 1 (entry caller): holds 4 values live across 2 calls to machine 2
+    //   machine 2 (small leaf): returns (a +% b) +% a
+    // With IPRA enabled (inlining disabled to isolate IPRA), bottom-up wave
+    // streaming compiles machine 2 in wave 0 and machine 1 in wave 1, reducing
+    // caller frame/text size vs the IPRA-disabled rollback twin on both x86_64 and AArch64!
+    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
+    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::caller");
+    let leaf_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::leaf");
+    let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+
+    // Parameters for machine 2 (indices 0..2)
+    bufs.publish_input.params[0] = |canonical_publish|::PublishedParameter {
+        value: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_type },
+        is_mutable: false
+    };
+    bufs.publish_input.params[1] = |canonical_publish|::PublishedParameter {
+        value: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_type },
+        is_mutable: false
+    };
+    bufs.publish_input.param_count = 2u64;
+
+    // Call arguments for machine 1's two calls to machine 2
+    bufs.publish_input.args[0] = 10u64;
+    bufs.publish_input.args[1] = 11u64;
+    bufs.publish_input.args[2] = 12u64;
+    bufs.publish_input.args[3] = 13u64;
+    bufs.publish_input.arg_count = 4u64;
+
+    // Ops 0..10 for machine 1: 4 live values across 2 leaf calls
+    bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        result: |scalar_body|::ScalarValue { id: 10u64, scalar_type: word_type },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 11u64,
+        ..
+    };
+    bufs.publish_input.ops[1] = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        result: |scalar_body|::ScalarValue { id: 11u64, scalar_type: word_type },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 23u64,
+        ..
+    };
+    bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        result: |scalar_body|::ScalarValue { id: 12u64, scalar_type: word_type },
+        kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+        left: 10u64,
+        right: 11u64,
+        ..
+    };
+    bufs.publish_input.ops[3] = |scalar_body|::ScalarOperation {
+        id: 4u64,
+        result: |scalar_body|::ScalarValue { id: 13u64, scalar_type: word_type },
+        kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+        left: 12u64,
+        right: 10u64,
+        ..
+    };
+    bufs.publish_input.ops[4] = |scalar_body|::ScalarOperation {
+        id: 5u64,
+        result: |scalar_body|::ScalarValue { id: 14u64, scalar_type: word_type },
+        kind: |scalar_body|::SCALAR_CALL,
+        callee: 2u64,
+        argument_start: 0u64,
+        argument_count: 2u64,
+        ..
+    };
+    bufs.publish_input.ops[5] = |scalar_body|::ScalarOperation {
+        id: 6u64,
+        result: |scalar_body|::ScalarValue { id: 15u64, scalar_type: word_type },
+        kind: |scalar_body|::SCALAR_CALL,
+        callee: 2u64,
+        argument_start: 2u64,
+        argument_count: 2u64,
+        ..
+    };
+    bufs.publish_input.ops[6] = |scalar_body|::ScalarOperation {
+        id: 7u64,
+        result: |scalar_body|::ScalarValue { id: 16u64, scalar_type: word_type },
+        kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+        left: 14u64,
+        right: 15u64,
+        ..
+    };
+    bufs.publish_input.ops[7] = |scalar_body|::ScalarOperation {
+        id: 8u64,
+        result: |scalar_body|::ScalarValue { id: 17u64, scalar_type: word_type },
+        kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+        left: 16u64,
+        right: 10u64,
+        ..
+    };
+    bufs.publish_input.ops[8] = |scalar_body|::ScalarOperation {
+        id: 9u64,
+        result: |scalar_body|::ScalarValue { id: 18u64, scalar_type: word_type },
+        kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+        left: 17u64,
+        right: 11u64,
+        ..
+    };
+    bufs.publish_input.ops[9] = |scalar_body|::ScalarOperation {
+        id: 10u64,
+        result: |scalar_body|::ScalarValue { id: 19u64, scalar_type: word_type },
+        kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+        left: 18u64,
+        right: 12u64,
+        ..
+    };
+    bufs.publish_input.ops[10] = |scalar_body|::ScalarOperation {
+        id: 11u64,
+        result: |scalar_body|::ScalarValue { id: 20u64, scalar_type: word_type },
+        kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+        left: 19u64,
+        right: 13u64,
+        ..
+    };
+
+    // Ops 11..13 for machine 2 (leaf): (p1 +% p2) +% p1
+    bufs.publish_input.ops[11] = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_type },
+        kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+        left: 1u64,
+        right: 2u64,
+        ..
+    };
+    bufs.publish_input.ops[12] = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_type },
+        kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+        left: 3u64,
+        right: 1u64,
+        ..
+    };
+    bufs.publish_input.op_count = 13u64;
+
+    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 11u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 20u64 },
+        ..
+    };
+    bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_op: 11u64,
+        op_count: 2u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 4u64 },
+        ..
+    };
+    bufs.publish_input.blocks.count = 2u64;
+
+    let pkg_key: [u8; 32] = [
+        7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
+        7u8, 7u8
+    ];
+    bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+        package_key: pkg_key,
+        promises: |canonical_publish|::ScalarPromises {
+            termination: true,
+            authored_reaches: false,
+            authored_invokes: false,
+            crash_mask: 0u8
+        },
+        id: 1u64,
+        name_start: main_name,
+        name_len: 12u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar_body|::ScalarValue { id: 20u64, scalar_type: word_type },
+        ..
+    };
+    bufs.publish_input.machines[1] = |canonical_publish|::PublishedMachineSpec {
+        package_key: pkg_key,
+        promises: |canonical_publish|::ScalarPromises {
+            termination: true,
+            authored_reaches: false,
+            authored_invokes: false,
+            crash_mask: 0u8
+        },
+        id: 2u64,
+        name_start: leaf_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 2u64,
+        first_block: 1u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_type },
+        ..
+    };
+    bufs.publish_input.machine_count = 2u64;
+
+    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable bufs.psiart_bytes[..]
+    );
+    require_ok(published.ok && published.written > 0u64 && published.written <= 65536u64);
+
+    let all_no_inline_mask: u128 = |catalog|::OPT_ALL_MASK ^ |catalog|::opt_bit(|catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING);
+    let no_ipra_mask: u128 = all_no_inline_mask ^ |catalog|::opt_bit(|catalog|::OPT_INTERPROCEDURAL_REGISTER_ALLOCATION);
+    let ipra_sel: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: all_no_inline_mask };
+    let no_ipra_sel: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: no_ipra_mask };
+
+    // Linux x86_64: IPRA enabled vs disabled rollback twin
+    let lx64_ipra: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[..published.written],
+        |psiart_bridge|::saved_psi_request_with_optimizations(|target_profile_mod|::PROFILE_LINUX_X64, ipra_sel),
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    let lx64_no_ipra: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[..published.written],
+        |psiart_bridge|::saved_psi_request_with_optimizations(|target_profile_mod|::PROFILE_LINUX_X64, no_ipra_sel),
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    require_ok(lx64_ipra.admitted && lx64_no_ipra.admitted);
+    require_ok(lx64_ipra.machine_count == 2u64 && lx64_ipra.abstract_operation_count == lx64_no_ipra.abstract_operation_count);
+    require_ok(lx64_ipra.total_frame_bytes < lx64_no_ipra.total_frame_bytes || lx64_ipra.text_byte_length < lx64_no_ipra.text_byte_length);
+
+    // Linux AArch64: IPRA enabled vs disabled rollback twin
+    let la64_ipra: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[..published.written],
+        |psiart_bridge|::saved_psi_request_with_optimizations(|target_profile_mod|::PROFILE_LINUX_ARM64, ipra_sel),
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    let la64_no_ipra: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[..published.written],
+        |psiart_bridge|::saved_psi_request_with_optimizations(|target_profile_mod|::PROFILE_LINUX_ARM64, no_ipra_sel),
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    require_ok(la64_ipra.admitted && la64_no_ipra.admitted);
+    require_ok(la64_ipra.total_frame_bytes < la64_no_ipra.total_frame_bytes || la64_ipra.text_byte_length < la64_no_ipra.text_byte_length);
+
+    // Windows x64 (with PE unwind capture across reversed wave order!) + macOS ARM64 + Windows ARM64
+    let wx64: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[..published.written],
+        |psiart_bridge|::saved_psi_request_with_optimizations(|target_profile_mod|::PROFILE_WINDOWS_X64, ipra_sel),
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    let ma64: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[..published.written],
+        |psiart_bridge|::saved_psi_request_with_optimizations(|target_profile_mod|::PROFILE_MACOS_ARM64, ipra_sel),
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    let wa64: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[..published.written],
+        |psiart_bridge|::saved_psi_request_with_optimizations(|target_profile_mod|::PROFILE_WINDOWS_ARM64, ipra_sel),
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    require_ok(wx64.admitted && ma64.admitted && wa64.admitted);
+
+    // Full OPT_ALL_MASK (including cross-wave acyclic inlining!) must preserve exact abstract_operation_count (no double counting).
+    let lx64_all: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[..published.written],
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    require_ok(lx64_all.admitted && lx64_all.abstract_operation_count == lx64_ipra.abstract_operation_count);
+}

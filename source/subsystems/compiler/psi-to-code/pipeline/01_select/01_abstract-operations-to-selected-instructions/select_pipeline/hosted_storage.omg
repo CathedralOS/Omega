@@ -222,11 +222,11 @@ public machine alloc_select_buffers(
     outcome
 }
 
-public machine select_batch_with_buffers(
+machine select_range_with_buffers_impl(
     carriers: @mutable [|selected_ir|::ParameterCarrier],
     batch: @|abstract_ir|::AbstractBatchProgram,
-    local_function: u64,
-    stream: bool8,
+    first: u64,
+    limit: u64,
     bt_functions: @[|abstract_ir|::AbstractFunctionEntry],
     bt_blocks: @[|abstract_ir|::AbstractBlockEntry],
     bt_terminators: @[|abstract_ir|::AbstractTerminatorEntry],
@@ -259,10 +259,6 @@ public machine select_batch_with_buffers(
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
-    let limit: u64 = match stream && batch.target_arch != |abstract_ir|::TARGET_ARCH_ALPHA && local_function < batch.function_count {
-        true -> local_function + 1u64,
-        false -> batch.function_count
-    };
     |selection|::select_slices(
         carriers,
         batch.admitted,
@@ -298,7 +294,7 @@ public machine select_batch_with_buffers(
         si_trapping,
         si_arg_vregs,
         si_arg_param_bits,
-        local_function,
+        first,
         limit,
         workspace,
         @mutable bufs.record_rows,
@@ -315,5 +311,142 @@ public machine select_batch_with_buffers(
         |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.hi.cd.left),
         |page_slab|::as_chunk_mut_slice::<|sel_funcs|::FunctionPageMeta>(@mutable bufs.root.hi.lo.a),
         |page_slab|::as_chunk_mut_slice::<|sel_funcs|::FunctionSlotRef>(@mutable bufs.root.hi.lo.b)
+    )
+}
+
+// Hosted streaming Stage 01 entrypoint: always selects slot 0 from a
+// single-function (+ bounded inline callees) abstract batch.
+public machine select_single_function_with_buffers(
+    carriers: @mutable [|selected_ir|::ParameterCarrier],
+    batch: @|abstract_ir|::AbstractBatchProgram,
+    bt_functions: @[|abstract_ir|::AbstractFunctionEntry],
+    bt_blocks: @[|abstract_ir|::AbstractBlockEntry],
+    bt_terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    bt_operations: @[|abstract_ir|::AbstractOperationEntry],
+    bt_bindings: @[|abstract_ir|::ScalarBinding],
+    bt_arguments: @[u32],
+    bt_facts: @[|proof|::AcceptedObligationFactRecord],
+    bt_types: @[u8],
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
+    selections: |selections|::OptimizationSelections,
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    workspace: @mutable |selection|::SelectionWorkspace,
+    bufs: @mutable SelectBuffers
+) -> u32
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match batch.function_count == 0u64 {
+        true -> |selected_ir|::SELECT_REFUSAL_EMPTY_PROGRAM,
+        false ->
+            select_range_with_buffers_impl(
+                carriers,
+                batch,
+                0u64,
+                1u64,
+                bt_functions,
+                bt_blocks,
+                bt_terminators,
+                bt_operations,
+                bt_bindings,
+                bt_arguments,
+                bt_facts,
+                bt_types,
+                callee_functions,
+                callee_types,
+                callee_type_bytes,
+                selections,
+                out_selected,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                workspace,
+                bufs
+            )
+    };
+    outcome
+}
+
+public machine select_batch_with_buffers(
+    carriers: @mutable [|selected_ir|::ParameterCarrier],
+    batch: @|abstract_ir|::AbstractBatchProgram,
+    bt_functions: @[|abstract_ir|::AbstractFunctionEntry],
+    bt_blocks: @[|abstract_ir|::AbstractBlockEntry],
+    bt_terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    bt_operations: @[|abstract_ir|::AbstractOperationEntry],
+    bt_bindings: @[|abstract_ir|::ScalarBinding],
+    bt_arguments: @[u32],
+    bt_facts: @[|proof|::AcceptedObligationFactRecord],
+    bt_types: @[u8],
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
+    selections: |selections|::OptimizationSelections,
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    workspace: @mutable |selection|::SelectionWorkspace,
+    bufs: @mutable SelectBuffers
+) -> u32
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |virtual_memory|::OsPageMemory
+{
+    select_range_with_buffers_impl(
+        carriers,
+        batch,
+        0u64,
+        batch.function_count,
+        bt_functions,
+        bt_blocks,
+        bt_terminators,
+        bt_operations,
+        bt_bindings,
+        bt_arguments,
+        bt_facts,
+        bt_types,
+        callee_functions,
+        callee_types,
+        callee_type_bytes,
+        selections,
+        out_selected,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        workspace,
+        bufs
     )
 }

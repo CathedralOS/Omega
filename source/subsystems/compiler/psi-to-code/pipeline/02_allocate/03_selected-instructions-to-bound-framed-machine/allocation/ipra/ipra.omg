@@ -87,6 +87,30 @@ public data CallGraphOrderEntry [copy] {
     index: u32;
     ipra_eligible: bool8;
     preserve_arg_regs: bool8;
+    has_direct_internal_nontail_caller: bool8;
+}
+
+public data CallGraphWaveSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data CallGraphWavesResult [copy] {
+    ok: bool8;
+    wave_count: u64;
+    entry_count: u64;
+}
+
+// Post-rewrite `preserve_arg_regs` decision matching Rust PR #29630
+// `CallGraphOrderEntry::evaluate_preserve_arg_regs`: evaluated after Stage 02
+// selection/rewrite reveals the finalized call presence and vreg count.
+public machine evaluate_post_rewrite_preserve_arg_regs(
+    ipra_eligible: bool8,
+    has_direct_internal_nontail_caller: bool8,
+    has_any_call: bool8,
+    virtual_register_count: u64
+) -> bool8 {
+    ipra_eligible && has_direct_internal_nontail_caller && !has_any_call && virtual_register_count <= 16u64
 }
 
 public data TarjanFrame [copy] {
@@ -306,7 +330,8 @@ machine emit_cycle_scc_loop(
                     output[output_length] = CallGraphOrderEntry {
                         index: scc_buffer[entry_index],
                         ipra_eligible: false,
-                        preserve_arg_regs: false
+                        preserve_arg_regs: false,
+                        has_direct_internal_nontail_caller: false
                     };
                     emit_cycle_scc_loop(scc_buffer, scc_length, entry_index + 1u64, output, output_length + 1u64)
                 },
@@ -487,11 +512,17 @@ machine tarjan_dfs_loop(
                                     match output_length < output.length {
                                         true -> {
                                             let eligible: bool8 = !has_self_loop[u64_index] && !functions[u64_index].is_hw_entry;
+                                            let has_caller: bool8 = has_direct_caller[u64_index];
                                             output[output_length] = CallGraphOrderEntry {
                                                 index: unit_value,
                                                 ipra_eligible: eligible,
-                                                preserve_arg_regs: eligible && has_direct_caller[u64_index] && !functions[u64_index].has_any_call
-                                                    && functions[u64_index].virtual_register_count <= 16u64
+                                                preserve_arg_regs: evaluate_post_rewrite_preserve_arg_regs(
+                                                    eligible,
+                                                    has_caller,
+                                                    functions[u64_index].has_any_call,
+                                                    functions[u64_index].virtual_register_count
+                                                ),
+                                                has_direct_internal_nontail_caller: has_caller
                                             };
                                             tarjan_dfs_loop(
                                                 node_count,
@@ -1091,7 +1122,7 @@ public machine build_call_graph_csr(
     cursors: @mutable [u64],
     adj_targets: @mutable [u32]
 ) -> u64
-    requires node_count <= 256u64
+    requires node_count <= 1048576u64
         && node_count < adj_offsets.length
         && node_count <= cursors.length
         && edges.length <= adj_targets.length
@@ -2314,6 +2345,993 @@ public machine refine_caller_legality_spans(
                             true -> {
                                 destination[base] = vw.view_id;
                                 emit_filtered(views, blocked, is_write, destination, base + 1u64, v_idx + 1u64, written + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// =========================================================================
+// O(V + E) CSR bottom-up Tarjan order + CallGraphWaves::compute (PR #29630)
+// =========================================================================
+
+machine csr_adjacency_valid(
+    node_count: u64,
+    adj_offsets: @[u64],
+    target_length: u64
+) -> bool8
+    requires node_count < adj_offsets.length
+{
+    let outcome: bool8 = match adj_offsets[0u64] == 0u64 {
+        false -> false,
+        true -> check_offsets(node_count, adj_offsets, target_length, 0u64)
+    };
+    outcome
+
+    machine check_offsets(
+        count: u64,
+        offsets: @[u64],
+        max_target: u64,
+        index: u64
+    ) -> bool8
+        requires count < offsets.length && index <= count
+        terminates by count - index
+    {
+        let result: bool8 = match index < count {
+            false -> true,
+            true -> {
+                let start_offset: u64 = offsets[index];
+                let end_offset: u64 = offsets[index + 1u64];
+                match start_offset <= end_offset && end_offset <= max_target {
+                    false -> false,
+                    true -> check_offsets(count, offsets, max_target, index + 1u64)
+                }
+            }
+        };
+        result
+    }
+}
+
+machine tarjan_csr_dfs_loop(
+    node_count: u64,
+    adj_offsets: @[u64],
+    adj_targets: @[u32],
+    functions: @[FunctionCallFacts],
+    has_self_loop: @[bool8],
+    has_direct_caller: @[bool8],
+    indices: @mutable [u32],
+    lowlink: @mutable [u32],
+    on_stack: @mutable [bool8],
+    tarjan_stack: @mutable [u32],
+    call_stack: @mutable [TarjanFrame],
+    scc_buffer: @mutable [u32],
+    output: @mutable [CallGraphOrderEntry],
+    next_index: @mutable u32,
+    tarjan_length: u64,
+    call_length: u64,
+    output_length: u64,
+    budget: u64
+) -> u64
+    requires node_count < adj_offsets.length
+        && node_count <= functions.length
+        && node_count <= has_self_loop.length
+        && node_count <= has_direct_caller.length
+        && node_count <= indices.length
+        && node_count <= lowlink.length
+        && node_count <= on_stack.length
+        && tarjan_length <= tarjan_stack.length
+        && call_length <= call_stack.length
+        && output_length <= output.length
+    ensures result <= output.length
+    terminates by budget
+{
+    let outcome: u64 = match call_length > 0u64 && budget > 0u64 {
+        false -> output_length,
+        true -> {
+            let top_index: u64 = call_length - 1u64;
+            let current_node: u32 = call_stack[top_index].node;
+            let current_u64: u64 = current_node as u64;
+            let scan_pos: u64 = call_stack[top_index].edge_scan;
+            let edge_end: u64 = match current_u64 < node_count {
+                true -> adj_offsets[current_u64 + 1u64],
+                false -> 0u64
+            };
+            match current_u64 < node_count && scan_pos < edge_end && scan_pos < adj_targets.length {
+                true -> {
+                    call_stack[top_index] = TarjanFrame { node: current_node, edge_scan: scan_pos + 1u64 };
+                    let neighbor_node: u32 = adj_targets[scan_pos];
+                    let neighbor_u64: u64 = neighbor_node as u64;
+                    match neighbor_u64 < node_count {
+                        false -> output_length,
+                        true -> {
+                            match {
+                                indices[neighbor_u64] == UNVISITED -> {
+                                    let assigned_index: u32 = $next_index;
+                                    match tarjan_length < tarjan_stack.length && call_length < call_stack.length && assigned_index < 4294967294u32 {
+                                        true -> {
+                                            indices[neighbor_u64] = assigned_index;
+                                            lowlink[neighbor_u64] = assigned_index;
+                                            $next_index = assigned_index + 1u32;
+                                            tarjan_stack[tarjan_length] = neighbor_node;
+                                            on_stack[neighbor_u64] = true;
+                                            call_stack[call_length] = TarjanFrame { node: neighbor_node, edge_scan: adj_offsets[neighbor_u64] };
+                                            tarjan_csr_dfs_loop(
+                                                node_count,
+                                                adj_offsets,
+                                                adj_targets,
+                                                functions,
+                                                has_self_loop,
+                                                has_direct_caller,
+                                                indices,
+                                                lowlink,
+                                                on_stack,
+                                                tarjan_stack,
+                                                call_stack,
+                                                scc_buffer,
+                                                output,
+                                                next_index,
+                                                tarjan_length + 1u64,
+                                                call_length + 1u64,
+                                                output_length,
+                                                budget - 1u64
+                                            )
+                                        },
+                                        false -> output_length
+                                    }
+                                },
+                                on_stack[neighbor_u64] -> {
+                                    let neighbor_index: u32 = indices[neighbor_u64];
+                                    match neighbor_index < lowlink[current_u64] {
+                                        true -> {
+                                            lowlink[current_u64] = neighbor_index;
+                                        },
+                                        false -> {}
+                                    };
+                                    tarjan_csr_dfs_loop(
+                                        node_count,
+                                        adj_offsets,
+                                        adj_targets,
+                                        functions,
+                                        has_self_loop,
+                                        has_direct_caller,
+                                        indices,
+                                        lowlink,
+                                        on_stack,
+                                        tarjan_stack,
+                                        call_stack,
+                                        scc_buffer,
+                                        output,
+                                        next_index,
+                                        tarjan_length,
+                                        call_length,
+                                        output_length,
+                                        budget - 1u64
+                                    )
+                                },
+                                _ ->
+                                    tarjan_csr_dfs_loop(
+                                        node_count,
+                                        adj_offsets,
+                                        adj_targets,
+                                        functions,
+                                        has_self_loop,
+                                        has_direct_caller,
+                                        indices,
+                                        lowlink,
+                                        on_stack,
+                                        tarjan_stack,
+                                        call_stack,
+                                        scc_buffer,
+                                        output,
+                                        next_index,
+                                        tarjan_length,
+                                        call_length,
+                                        output_length,
+                                        budget - 1u64
+                                    )
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let next_call_length: u64 = top_index;
+                    match next_call_length > 0u64 && current_u64 < node_count {
+                        true -> {
+                            let parent_u64: u64 = call_stack[next_call_length - 1u64].node as u64;
+                            match parent_u64 < node_count {
+                                true -> {
+                                    let child_lowlink: u32 = lowlink[current_u64];
+                                    match child_lowlink < lowlink[parent_u64] {
+                                        true -> {
+                                            lowlink[parent_u64] = child_lowlink;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    match current_u64 < node_count && lowlink[current_u64] == indices[current_u64] {
+                        true -> {
+                            let new_tarjan_length: u64 = pop_scc_loop(current_node, tarjan_stack, tarjan_length, on_stack, scc_buffer, 0u64);
+                            let scc_count: u64 = tarjan_length - new_tarjan_length;
+                            match scc_count == 1u64 {
+                                true -> {
+                                    match output_length < output.length {
+                                        true -> {
+                                            let eligible: bool8 = !has_self_loop[current_u64] && !functions[current_u64].is_hw_entry;
+                                            let has_caller: bool8 = has_direct_caller[current_u64];
+                                            output[output_length] = CallGraphOrderEntry {
+                                                index: current_node,
+                                                ipra_eligible: eligible,
+                                                preserve_arg_regs: evaluate_post_rewrite_preserve_arg_regs(
+                                                    eligible,
+                                                    has_caller,
+                                                    functions[current_u64].has_any_call,
+                                                    functions[current_u64].virtual_register_count
+                                                ),
+                                                has_direct_internal_nontail_caller: has_caller
+                                            };
+                                            tarjan_csr_dfs_loop(
+                                                node_count,
+                                                adj_offsets,
+                                                adj_targets,
+                                                functions,
+                                                has_self_loop,
+                                                has_direct_caller,
+                                                indices,
+                                                lowlink,
+                                                on_stack,
+                                                tarjan_stack,
+                                                call_stack,
+                                                scc_buffer,
+                                                output,
+                                                next_index,
+                                                new_tarjan_length,
+                                                next_call_length,
+                                                output_length + 1u64,
+                                                budget - 1u64
+                                            )
+                                        },
+                                        false -> output_length
+                                    }
+                                },
+                                false -> {
+                                    match scc_count <= scc_buffer.length {
+                                        true -> {
+                                            sort_u32_slice_heapsort(scc_buffer, scc_count);
+                                            let next_output_length: u64 = emit_cycle_scc_loop(scc_buffer, scc_count, 0u64, output, output_length);
+                                            tarjan_csr_dfs_loop(
+                                                node_count,
+                                                adj_offsets,
+                                                adj_targets,
+                                                functions,
+                                                has_self_loop,
+                                                has_direct_caller,
+                                                indices,
+                                                lowlink,
+                                                on_stack,
+                                                tarjan_stack,
+                                                call_stack,
+                                                scc_buffer,
+                                                output,
+                                                next_index,
+                                                new_tarjan_length,
+                                                next_call_length,
+                                                next_output_length,
+                                                budget - 1u64
+                                            )
+                                        },
+                                        false -> output_length
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            tarjan_csr_dfs_loop(
+                                node_count,
+                                adj_offsets,
+                                adj_targets,
+                                functions,
+                                has_self_loop,
+                                has_direct_caller,
+                                indices,
+                                lowlink,
+                                on_stack,
+                                tarjan_stack,
+                                call_stack,
+                                scc_buffer,
+                                output,
+                                next_index,
+                                tarjan_length,
+                                next_call_length,
+                                output_length,
+                                budget - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine tarjan_csr_roots_loop(
+    node_count: u64,
+    start_node: u64,
+    adj_offsets: @[u64],
+    adj_targets: @[u32],
+    functions: @[FunctionCallFacts],
+    has_self_loop: @[bool8],
+    has_direct_caller: @[bool8],
+    indices: @mutable [u32],
+    lowlink: @mutable [u32],
+    on_stack: @mutable [bool8],
+    tarjan_stack: @mutable [u32],
+    call_stack: @mutable [TarjanFrame],
+    scc_buffer: @mutable [u32],
+    output: @mutable [CallGraphOrderEntry],
+    output_length: u64,
+    next_index: @mutable u32
+) -> u64
+    requires start_node <= node_count
+        && node_count < adj_offsets.length
+        && node_count <= functions.length
+        && node_count <= has_self_loop.length
+        && node_count <= has_direct_caller.length
+        && node_count <= indices.length
+        && node_count <= lowlink.length
+        && node_count <= on_stack.length
+        && output_length <= output.length
+    ensures result <= output.length
+    terminates by node_count - start_node
+{
+    let outcome: u64 = match start_node < node_count {
+        false -> output_length,
+        true -> {
+            let assigned_index: u32 = $next_index;
+            match indices[start_node] == UNVISITED && tarjan_stack.length > 0u64 && call_stack.length > 0u64 && start_node <= 4294967294u64 && assigned_index < 4294967294u32 {
+                true -> {
+                    indices[start_node] = assigned_index;
+                    lowlink[start_node] = assigned_index;
+                    $next_index = assigned_index + 1u32;
+                    tarjan_stack[0u64] = start_node as u32;
+                    on_stack[start_node] = true;
+                    call_stack[0u64] = TarjanFrame { node: start_node as u32, edge_scan: adj_offsets[start_node] };
+                    let dfs_budget: u64 = match adj_targets.length <= 1048576u64 && node_count <= 1048576u64 {
+                        true -> adj_targets.length + 2u64 * node_count + 2u64,
+                        false -> 3145730u64
+                    };
+                    let next_output: u64 = tarjan_csr_dfs_loop(
+                        node_count,
+                        adj_offsets,
+                        adj_targets,
+                        functions,
+                        has_self_loop,
+                        has_direct_caller,
+                        indices,
+                        lowlink,
+                        on_stack,
+                        tarjan_stack,
+                        call_stack,
+                        scc_buffer,
+                        output,
+                        next_index,
+                        1u64,
+                        1u64,
+                        output_length,
+                        dfs_budget
+                    );
+                    tarjan_csr_roots_loop(
+                        node_count,
+                        start_node + 1u64,
+                        adj_offsets,
+                        adj_targets,
+                        functions,
+                        has_self_loop,
+                        has_direct_caller,
+                        indices,
+                        lowlink,
+                        on_stack,
+                        tarjan_stack,
+                        call_stack,
+                        scc_buffer,
+                        output,
+                        next_output,
+                        next_index
+                    )
+                },
+                false ->
+                    tarjan_csr_roots_loop(
+                        node_count,
+                        start_node + 1u64,
+                        adj_offsets,
+                        adj_targets,
+                        functions,
+                        has_self_loop,
+                        has_direct_caller,
+                        indices,
+                        lowlink,
+                        on_stack,
+                        tarjan_stack,
+                        call_stack,
+                        scc_buffer,
+                        output,
+                        output_length,
+                        next_index
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+// O(V + E) CSR bottom-up Tarjan call-graph ordering and IPRA eligibility.
+public machine compute_call_graph_order_csr_into(
+    node_count: u64,
+    edges: @[CallEdge],
+    adj_offsets: @[u64],
+    adj_targets: @[u32],
+    functions: @[FunctionCallFacts],
+    out: @mutable [CallGraphOrderEntry],
+    has_self_loop_scratch: @mutable [bool8],
+    has_direct_caller_scratch: @mutable [bool8],
+    indices_scratch: @mutable [u32],
+    lowlink_scratch: @mutable [u32],
+    on_stack_scratch: @mutable [bool8],
+    tarjan_stack_scratch: @mutable [u32],
+    call_stack_scratch: @mutable [TarjanFrame],
+    scc_buf_scratch: @mutable [u32]
+) -> u64
+    ensures result <= out.length
+{
+    let outcome: u64 = match node_count > 1048576u64 || node_count > functions.length || out.length < node_count || edges.length > 1048576u64
+            || adj_targets.length > 1048576u64 || adj_offsets.length <= node_count || has_self_loop_scratch.length < node_count || has_direct_caller_scratch.length < node_count
+            || indices_scratch.length < node_count || lowlink_scratch.length < node_count || on_stack_scratch.length < node_count || tarjan_stack_scratch.length < node_count
+            || call_stack_scratch.length < node_count || scc_buf_scratch.length < node_count || !call_edges_in_bounds(node_count, edges, 0u64)
+            || !csr_adjacency_valid(node_count, adj_offsets, adj_targets.length) {
+        true -> 0u64,
+        false -> {
+            mutable next_index: u32 = 0u32;
+            init_bool_false(has_self_loop_scratch, node_count, 0u64);
+            init_bool_false(has_direct_caller_scratch, node_count, 0u64);
+            init_bool_false(on_stack_scratch, node_count, 0u64);
+            init_u32_unvisited(indices_scratch, node_count, 0u64);
+            mark_graph_flags_loop(node_count, edges, 0u64, has_self_loop_scratch, has_direct_caller_scratch);
+            let emitted: u64 = tarjan_csr_roots_loop(
+                node_count,
+                0u64,
+                adj_offsets,
+                adj_targets,
+                functions,
+                @has_self_loop_scratch[..],
+                @has_direct_caller_scratch[..],
+                indices_scratch,
+                lowlink_scratch,
+                on_stack_scratch,
+                tarjan_stack_scratch,
+                call_stack_scratch,
+                scc_buf_scratch,
+                out,
+                0u64,
+                @mutable next_index
+            );
+            match emitted == node_count {
+                true -> emitted,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust PR #29630 `CallGraphWaves::compute`: partitions bottom-up Tarjan
+// order into parallel-safe dependency waves (`wave(u) = max(wave(callee) + 1)`
+// over already-assigned callees; leaves in wave 0). Fails closed on corrupt
+// CSR inputs, duplicate/OOB indices, or undersized scratch/output slices.
+public machine compute_call_graph_waves_from_csr_order(
+    node_count: u64,
+    order: @[CallGraphOrderEntry],
+    adj_offsets: @[u64],
+    adj_targets: @[u32],
+    wave_of_scratch: @mutable [u32],
+    wave_counts_scratch: @mutable [u64],
+    wave_cursors_scratch: @mutable [u64],
+    out_spans: @mutable [CallGraphWaveSpan],
+    out_entries: @mutable [CallGraphOrderEntry]
+) -> CallGraphWavesResult {
+    let failed: CallGraphWavesResult = CallGraphWavesResult { ok: false, wave_count: 0u64, entry_count: 0u64 };
+    let outcome: CallGraphWavesResult = match {
+        node_count == 0u64 -> CallGraphWavesResult { ok: true, wave_count: 0u64, entry_count: 0u64 },
+        node_count > 1048576u64 || node_count > order.length || adj_offsets.length <= node_count || wave_of_scratch.length < node_count || wave_counts_scratch.length < node_count || wave_cursors_scratch.length < node_count || out_spans.length < node_count || out_entries.length < node_count || !csr_adjacency_valid(node_count, adj_offsets, adj_targets.length) ->
+            failed,
+        _ -> {
+            init_u32_unvisited(wave_of_scratch, node_count, 0u64);
+            zero_u64_prefix(wave_counts_scratch, node_count, 0u64);
+            let assign_result: u64 = assign_waves_loop(node_count, order, adj_offsets, adj_targets, wave_of_scratch, wave_counts_scratch, 0u64, 0u64);
+            match assign_result == CSR_BUILD_FAILED || assign_result >= node_count {
+                true -> failed,
+                false -> {
+                    let wave_count: u64 = assign_result + 1u64;
+                    let total_counted: u64 = build_wave_spans(wave_count, @wave_counts_scratch[..], wave_cursors_scratch, out_spans, 0u64, 0u64);
+                    match total_counted != node_count {
+                        true -> failed,
+                        false -> {
+                            let scattered_ok: bool8 = scatter_wave_entries(
+                                node_count,
+                                wave_count,
+                                order,
+                                @wave_of_scratch[..],
+                                wave_cursors_scratch,
+                                out_entries,
+                                0u64
+                            );
+                            match scattered_ok {
+                                true -> CallGraphWavesResult { ok: true, wave_count: wave_count, entry_count: node_count },
+                                false -> failed
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine zero_u64_prefix(
+        buffer: @mutable [u64],
+        count: u64,
+        index: u64
+    )
+        requires count <= buffer.length && index <= count
+        terminates by count - index
+    {
+        match index < count {
+            true -> {
+                buffer[index] = 0u64;
+                zero_u64_prefix(buffer, count, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine max_callee_wave(
+        node_count: u64,
+        caller_u64: u64,
+        adj_targets: @[u32],
+        wave_of: @[u32],
+        edge_cursor: u64,
+        edge_end: u64,
+        current_wave: u64
+    ) -> u64
+        requires node_count <= wave_of.length && edge_cursor <= edge_end && edge_end <= adj_targets.length
+        terminates by edge_end - edge_cursor
+    {
+        let result: u64 = match edge_cursor < edge_end {
+            false -> current_wave,
+            true -> {
+                let callee_u64: u64 = adj_targets[edge_cursor] as u64;
+                let next_wave: u64 = match callee_u64 < node_count && callee_u64 != caller_u64 {
+                    false -> current_wave,
+                    true -> {
+                        let callee_wave: u32 = wave_of[callee_u64];
+                        match callee_wave != UNVISITED {
+                            false -> current_wave,
+                            true -> {
+                                let candidate_wave: u64 = (callee_wave as u64) + 1u64;
+                                match candidate_wave > current_wave {
+                                    true -> candidate_wave,
+                                    false -> current_wave
+                                }
+                            }
+                        }
+                    }
+                };
+                max_callee_wave(node_count, caller_u64, adj_targets, wave_of, edge_cursor + 1u64, edge_end, next_wave)
+            }
+        };
+        result
+    }
+
+    machine assign_waves_loop(
+        node_count: u64,
+        order: @[CallGraphOrderEntry],
+        adj_offsets: @[u64],
+        adj_targets: @[u32],
+        wave_of: @mutable [u32],
+        wave_counts: @mutable [u64],
+        step_index: u64,
+        max_wave: u64
+    ) -> u64
+        requires node_count <= 1048576u64
+            && node_count <= order.length
+            && node_count < adj_offsets.length
+            && node_count <= wave_of.length
+            && node_count <= wave_counts.length
+            && step_index <= node_count
+        terminates by node_count - step_index
+    {
+        let result: u64 = match step_index < node_count {
+            false -> max_wave,
+            true -> {
+                let node_u64: u64 = order[step_index].index as u64;
+                match node_u64 >= node_count {
+                    true -> CSR_BUILD_FAILED,
+                    false ->
+                        match wave_of[node_u64] != UNVISITED {
+                            true -> CSR_BUILD_FAILED,
+                            false -> {
+                                let next_node: u64 = node_u64 + 1u64;
+                                let edge_start: u64 = adj_offsets[node_u64];
+                                let edge_end: u64 = match next_node < adj_offsets.length {
+                                    true -> adj_offsets[next_node],
+                                    false -> adj_targets.length +| 1u64
+                                };
+                                match edge_start > edge_end || edge_end > adj_targets.length {
+                                    true -> CSR_BUILD_FAILED,
+                                    false -> {
+                                        let assigned_wave: u64 = max_callee_wave(node_count, node_u64, adj_targets, @wave_of[..], edge_start, edge_end, 0u64);
+                                        match assigned_wave >= node_count {
+                                            true -> CSR_BUILD_FAILED,
+                                            false -> {
+                                                wave_of[node_u64] = assigned_wave as u32;
+                                                wave_counts[assigned_wave] = wave_counts[assigned_wave] +| 1u64;
+                                                let next_max: u64 = match assigned_wave > max_wave {
+                                                    true -> assigned_wave,
+                                                    false -> max_wave
+                                                };
+                                                assign_waves_loop(
+                                                    node_count,
+                                                    order,
+                                                    adj_offsets,
+                                                    adj_targets,
+                                                    wave_of,
+                                                    wave_counts,
+                                                    step_index + 1u64,
+                                                    next_max
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        result
+    }
+
+    machine build_wave_spans(
+        wave_count: u64,
+        wave_counts: @[u64],
+        wave_cursors: @mutable [u64],
+        out_spans: @mutable [CallGraphWaveSpan],
+        wave_index: u64,
+        running_start: u64
+    ) -> u64
+        requires wave_count <= wave_counts.length && wave_count <= wave_cursors.length && wave_count <= out_spans.length && wave_index <= wave_count
+        terminates by wave_count - wave_index
+    {
+        let result: u64 = match wave_index < wave_count {
+            false -> running_start,
+            true -> {
+                let count_in_wave: u64 = wave_counts[wave_index];
+                out_spans[wave_index] = CallGraphWaveSpan { start: running_start, len: count_in_wave };
+                wave_cursors[wave_index] = running_start;
+                build_wave_spans(wave_count, wave_counts, wave_cursors, out_spans, wave_index + 1u64, running_start +| count_in_wave)
+            }
+        };
+        result
+    }
+
+    machine scatter_wave_entries(
+        node_count: u64,
+        wave_count: u64,
+        order: @[CallGraphOrderEntry],
+        wave_of: @[u32],
+        wave_cursors: @mutable [u64],
+        out_entries: @mutable [CallGraphOrderEntry],
+        step_index: u64
+    ) -> bool8
+        requires node_count <= order.length
+            && node_count <= wave_of.length
+            && wave_count <= wave_cursors.length
+            && node_count <= out_entries.length
+            && step_index <= node_count
+        terminates by node_count - step_index
+    {
+        let result: bool8 = match step_index < node_count {
+            false -> true,
+            true -> {
+                let entry: CallGraphOrderEntry = order[step_index];
+                let node_u64: u64 = entry.index as u64;
+                match node_u64 >= node_count {
+                    true -> false,
+                    false -> {
+                        let wave_index: u64 = wave_of[node_u64] as u64;
+                        match wave_index >= wave_count {
+                            true -> false,
+                            false -> {
+                                let dest_slot: u64 = wave_cursors[wave_index];
+                                match dest_slot >= node_count {
+                                    true -> false,
+                                    false -> {
+                                        out_entries[dest_slot] = entry;
+                                        wave_cursors[wave_index] = dest_slot + 1u64;
+                                        scatter_wave_entries(node_count, wave_count, order, wave_of, wave_cursors, out_entries, step_index + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        result
+    }
+}
+
+// O(1) direct-indexed fast path + O(log N) binary search over strictly-increasing
+// `sorted_machine_ids[0..count]`, returning the mapped dense node index or `count`
+// if not present.
+public machine lookup_sorted_machine_id(
+    sorted_machine_ids: @[u32],
+    sorted_node_indices: @[u32],
+    count: u64,
+    target_id: u32
+) -> u64
+    requires count <= sorted_machine_ids.length && count <= sorted_node_indices.length
+    ensures result <= count
+{
+    let target_u64: u64 = target_id as u64;
+    let found_pos: u64 = match {
+        target_u64 < count && sorted_machine_ids[target_u64] == target_id -> target_u64,
+        target_u64 > 0u64 && target_u64 <= count && sorted_machine_ids[target_u64 - 1u64] == target_id -> target_u64 - 1u64,
+        _ -> binary_search_id(sorted_machine_ids, target_id, 0u64, count)
+    };
+    let outcome: u64 = match found_pos < count {
+        false -> count,
+        true -> {
+            let mapped: u64 = sorted_node_indices[found_pos] as u64;
+            match mapped < count {
+                true -> mapped,
+                false -> count
+            }
+        }
+    };
+    outcome
+
+    machine binary_search_id(
+        ids: @[u32],
+        wanted: u32,
+        lower_bound: u64,
+        upper_bound: u64
+    ) -> u64
+        requires lower_bound <= upper_bound && upper_bound <= ids.length
+        ensures result <= upper_bound
+        terminates by upper_bound - lower_bound
+    {
+        let outcome: u64 = match lower_bound < upper_bound {
+            false -> upper_bound,
+            true -> {
+                let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+                let mid_id: u32 = ids[midpoint];
+                match {
+                    mid_id == wanted -> midpoint,
+                    mid_id < wanted -> binary_search_id(ids, wanted, midpoint + 1u64, upper_bound),
+                    _ -> binary_search_id(ids, wanted, lower_bound, midpoint)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Read-only O(1)/O(log N) dense-indexed finalized callee clobber computation
+// matching Rust PR #29630 `IpraClobberTable::compute_function_clobbers`.
+public machine ipra_compute_function_clobbers_dense(
+    arch: u8,
+    insts: @[IpraInstRecordDesc],
+    operands: @[IpraOperandDesc],
+    home_of_vreg: @[u16],
+    view_read_units: @[UnitMask128],
+    view_write_units: @[UnitMask128],
+    allocatable_units: UnitMask128,
+    frame_scratch_units: UnitMask128,
+    abi_callee_saved: UnitMask128,
+    private_windows_x64: bool8,
+    has_private_x64_saved: bool8,
+    private_x64_saved: UnitMask128,
+    sorted_machine_ids: @[u32],
+    sorted_node_indices: @[u32],
+    dense_clobbers: @[UnitMask128],
+    dense_valid: @[bool8],
+    node_count: u64
+) -> IpraRecordResult
+    requires node_count <= sorted_machine_ids.length
+        && node_count <= sorted_node_indices.length
+        && node_count <= dense_clobbers.length
+        && node_count <= dense_valid.length
+{
+    let accumulated: UnitMask128 = scan_dense_insts(
+        arch,
+        insts,
+        operands,
+        home_of_vreg,
+        view_read_units,
+        view_write_units,
+        allocatable_units,
+        sorted_machine_ids,
+        sorted_node_indices,
+        dense_clobbers,
+        dense_valid,
+        node_count,
+        0u64,
+        unit_mask_empty()
+    );
+    let failed_operand: bool8 = accumulated.lo == 18446744073709551615u64 && accumulated.hi == 18446744073709551615u64;
+    let missing_priv_saved: bool8 = private_windows_x64 && !has_private_x64_saved;
+    let outcome: IpraRecordResult = match failed_operand || missing_priv_saved {
+        true -> IpraRecordResult {
+                recorded: false,
+                table_len: 0u64,
+                clobbers: unit_mask_empty()
+            },
+        false -> {
+            let with_scratch: UnitMask128 = unit_mask_union(accumulated, frame_scratch_units);
+            let preserved: UnitMask128 = match private_windows_x64 {
+                true -> private_x64_saved,
+                false -> abi_callee_saved
+            };
+            IpraRecordResult {
+                recorded: true,
+                table_len: 0u64,
+                clobbers: unit_mask_subtract(with_scratch, preserved)
+            }
+        }
+    };
+    outcome
+
+    machine fail_dense_sentinel(
+    ) -> UnitMask128 {
+        UnitMask128 { lo: 18446744073709551615u64, hi: 18446744073709551615u64 }
+    }
+
+    machine scan_dense_op_writes(
+        ops: @[IpraOperandDesc],
+        homes: @[u16],
+        view_reads: @[UnitMask128],
+        view_writes: @[UnitMask128],
+        scan: u64,
+        end_index: u64,
+        acc_in: UnitMask128
+    ) -> UnitMask128
+        requires scan <= end_index && end_index <= ops.length
+        terminates by end_index - scan
+    {
+        let outcome: UnitMask128 = match scan < end_index {
+            false -> acc_in,
+            true -> {
+                let operand: IpraOperandDesc = ops[scan];
+                match operand.access != IPRA_ACCESS_DEF && operand.access != IPRA_ACCESS_USE_DEF {
+                    true -> scan_dense_op_writes(ops, homes, view_reads, view_writes, scan + 1u64, end_index, acc_in),
+                    false -> {
+                        let vreg_index: u64 = operand.vreg as u64;
+                        let home_id: u16 = match vreg_index < homes.length {
+                            true -> homes[vreg_index],
+                            false -> IPRA_NO_VIEW
+                        };
+                        let has_home: bool8 = home_id != IPRA_NO_VIEW && (home_id as u64) < view_reads.length && (home_id as u64) < view_writes.length;
+                        let has_fixed: bool8 = operand.has_fixed_view && (operand.fixed_view_id as u64) < view_reads.length && (operand.fixed_view_id as u64) < view_writes.length;
+                        match !has_home && !has_fixed {
+                            true -> fail_dense_sentinel(),
+                            false -> {
+                                let with_home: UnitMask128 = match has_home {
+                                    true -> unit_mask_union(acc_in, unit_mask_union(view_reads[home_id as u64], view_writes[home_id as u64])),
+                                    false -> acc_in
+                                };
+                                let with_fixed: UnitMask128 = match has_fixed {
+                                    true ->
+                                        unit_mask_union(
+                                            with_home,
+                                            unit_mask_union(view_reads[operand.fixed_view_id as u64], view_writes[operand.fixed_view_id as u64])
+                                        ),
+                                    false -> with_home
+                                };
+                                scan_dense_op_writes(ops, homes, view_reads, view_writes, scan + 1u64, end_index, with_fixed)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_dense_insts(
+        target_arch: u8,
+        instruction_list: @[IpraInstRecordDesc],
+        ops: @[IpraOperandDesc],
+        homes: @[u16],
+        view_reads: @[UnitMask128],
+        view_writes: @[UnitMask128],
+        alloc_units: UnitMask128,
+        sorted_ids: @[u32],
+        sorted_nodes: @[u32],
+        clobber_rows: @[UnitMask128],
+        clobber_valid: @[bool8],
+        count: u64,
+        inst_index: u64,
+        acc_in: UnitMask128
+    ) -> UnitMask128
+        requires count <= sorted_ids.length
+            && count <= sorted_nodes.length
+            && count <= clobber_rows.length
+            && count <= clobber_valid.length
+            && inst_index <= instruction_list.length
+        terminates by instruction_list.length - inst_index
+    {
+        let outcome: UnitMask128 = match inst_index < instruction_list.length {
+            false -> acc_in,
+            true -> {
+                let instruction: IpraInstRecordDesc = instruction_list[inst_index];
+                match instruction.operand_start <= ops.length && instruction.operand_len <= ops.length - instruction.operand_start {
+                    false -> fail_dense_sentinel(),
+                    true -> {
+                        let operand_end: u64 = instruction.operand_start + instruction.operand_len;
+                        let after_writes: UnitMask128 = scan_dense_op_writes(
+                            ops,
+                            homes,
+                            view_reads,
+                            view_writes,
+                            instruction.operand_start,
+                            operand_end,
+                            acc_in
+                        );
+                        match after_writes.lo == 18446744073709551615u64 && after_writes.hi == 18446744073709551615u64 {
+                            true -> fail_dense_sentinel(),
+                            false -> {
+                                let with_implicit: UnitMask128 = unit_mask_union(after_writes, instruction.implicit_defs);
+                                let callee_node: u64 = match instruction.direct_callee != NO_CALLEE {
+                                    true -> lookup_sorted_machine_id(sorted_ids, sorted_nodes, count, instruction.direct_callee),
+                                    false -> count
+                                };
+                                let next_acc: UnitMask128 = match callee_node < count && clobber_valid[callee_node] {
+                                    true -> {
+                                        let with_callee: UnitMask128 = unit_mask_union(with_implicit, clobber_rows[callee_node]);
+                                        let with_ext: UnitMask128 = extended_argument_writes(
+                                            with_callee,
+                                            target_arch,
+                                            @ops[instruction.operand_start..operand_end]
+                                        );
+                                        let non_alloc: UnitMask128 = unit_mask_subtract(instruction.raw_clobbers, alloc_units);
+                                        unit_mask_union(with_ext, non_alloc)
+                                    },
+                                    false -> unit_mask_union(with_implicit, instruction.raw_clobbers)
+                                };
+                                scan_dense_insts(
+                                    target_arch,
+                                    instruction_list,
+                                    ops,
+                                    homes,
+                                    view_reads,
+                                    view_writes,
+                                    alloc_units,
+                                    sorted_ids,
+                                    sorted_nodes,
+                                    clobber_rows,
+                                    clobber_valid,
+                                    count,
+                                    inst_index + 1u64,
+                                    next_acc
+                                )
                             }
                         }
                     }
