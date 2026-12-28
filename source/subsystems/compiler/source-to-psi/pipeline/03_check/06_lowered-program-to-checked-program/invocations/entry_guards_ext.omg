@@ -5055,8 +5055,10 @@ machine eg_subject_le_field_from_call_ensures(
                             && row.prefix_offsets[1] == field_zero_based,
                     false -> row.guard_variant == 0u32 && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field_zero_based
                 };
+                let is_lower_or_eq: bool8 = row.lower || (!row.upper && !row.strict && row.value_param != 0u32);
                 let shape_ok: bool8 = path_ok && row.owner == callee_slot && row.param_local == 0u32 && row.result_peer == 0u32 && !row.has_index
-                    && row.suffix_depth == 0u64 && !row.is_length && row.guard_field == 0u32 && !row.value_param_is_length && row.lower;
+                    && row.suffix_depth == 0u64 && !row.is_length && row.guard_field == 0u32 && !row.value_param_is_length && !row.value_param_same_path
+                    && is_lower_or_eq;
                 let proved: bool8 = match shape_ok {
                     false -> false,
                     true ->

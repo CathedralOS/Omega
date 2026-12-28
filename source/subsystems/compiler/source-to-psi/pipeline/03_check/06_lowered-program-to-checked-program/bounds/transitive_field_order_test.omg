@@ -2131,8 +2131,8 @@ machine build_rfi_ensures_precond_program(
         owner: 0u64,
         prefix_depth: 2u64,
         value_param: alloc_n,
-        lower: true,
-        upper: false,
+        lower: mode != 8u8 && mode != 9u8,
+        upper: mode == 9u8,
         strict: false,
         guard_variant: match mode == 3u8 {
             true -> 146u32,
@@ -2143,10 +2143,15 @@ machine build_rfi_ensures_precond_program(
     efb_lo.prefix_offsets[0] = 0u32;
     efb_lo.prefix_offsets[1] = 1u32;
     require_ok(|lpir|::append_ensures_field_bound(program, efb_lo, 0u32));
-    mutable efb_hi: |lpir|::EnsuresFieldBound = efb_lo;
-    efb_hi.lower = false;
-    efb_hi.upper = true;
-    require_ok(|lpir|::append_ensures_field_bound(program, efb_hi, 0u32));
+    match mode == 8u8 || mode == 9u8 {
+        true -> {},
+        false -> {
+            mutable efb_hi: |lpir|::EnsuresFieldBound = efb_lo;
+            efb_hi.lower = false;
+            efb_hi.upper = true;
+            require_ok(|lpir|::append_ensures_field_bound(program, efb_hi, 0u32));
+        }
+    };
 
     // Machine 2 (slot 1, spec 812): as_slice_fn(buf: @mut Buf or @Buf) -> @mut [u8] or @[u8]
     //   ensures result.length == buf.length (ResultFieldIdentity on param 0, source_position = 1)
@@ -2389,6 +2394,14 @@ public machine test_rfi_ensures_precond_twins()
 
     build_rfi_ensures_precond_program(@mutable program, 7u8);
     expect_admitted(@program);
+
+    // Mode 8 (pos): Stage 05 equality encoding (lower=false, upper=false, value_param=alloc_n).
+    build_rfi_ensures_precond_program(@mutable program, 8u8);
+    expect_admitted(@program);
+
+    // Mode 9 (neg): upper-bound-only (lower=false, upper=true) must fail closed.
+    build_rfi_ensures_precond_program(@mutable program, 9u8);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
 
     |lpir|::lowered_program_release(move program);
 }
