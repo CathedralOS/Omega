@@ -2063,3 +2063,320 @@ fn regression_aarch64_large_probe_prologue_above_64kib_and_cpu_probe_stub() {
         ));
     }
 }
+
+#[test]
+fn red_team_x86_intra_span_temp_callee_save_cpu_probe_verified_and_fail_closed() {
+    let artifact = build_two_machine_artifact(true);
+
+    // Self-contained x86-64 `CpuFeatureProbe` (leaf 7 with forward failure branch,
+    // exact byte shape emitted by `isa-x86_64/cpu_features.rs` for `Bmi1`/`Avx2`) inside
+    // a leaf function that does NOT save `rbx` in its prologue (`callee_saved_gpr_mask = 0`):
+    //   0..4:   sub rsp, 8                      (48 83 ec 08)       prologue
+    //   4..7:   mov r11, rbx                    (49 89 db)          save rbx -> r11
+    //   7..12:  mov eax, 0                      (b8 00 00 00 00)
+    //   12..17: mov ecx, 0                      (b9 00 00 00 00)
+    //   17..19: cpuid                           (0f a2)             clobbers eax,ebx,ecx,edx
+    //   19..22: cmp eax, 7                      (83 f8 07)
+    //   22..24: jb +24 -> offset 48             (72 18)             forward branch to xor eax,eax
+    //   24..29: mov eax, 7                      (b8 07 00 00 00)
+    //   29..34: mov ecx, 0                      (b9 00 00 00 00)
+    //   34..36: cpuid                           (0f a2)
+    //   36..40: bt ebx, 3                       (0f ba e3 03)
+    //   40..43: setc al                         (0f 92 c0)
+    //   43..46: movzx eax, al                   (0f b6 c0)
+    //   46..48: jmp +2 -> offset 50             (eb 02)             forward branch to mov rbx,r11
+    //   48..50: xor eax, eax                    (31 c0)             false path
+    //   50..53: mov rbx, r11                    (4c 89 db)          restore rbx <- r11
+    //   53..55: mov eax, eax                    (89 c0)             write result to rax (op 10)
+    //   55..59: add rsp, 8                      (48 83 c4 08)       epilogue
+    //   59..60: ret                             (c3)
+    let text: Vec<u8> = vec![
+        0x48, 0x83, 0xec, 0x08, // 0..4   prologue
+        0x49, 0x89, 0xdb, // 4..7   mov r11, rbx
+        0xb8, 0x00, 0x00, 0x00, 0x00, // 7..12  mov eax, 0
+        0xb9, 0x00, 0x00, 0x00, 0x00, // 12..17 mov ecx, 0
+        0x0f, 0xa2, // 17..19 cpuid
+        0x83, 0xf8, 0x07, // 19..22 cmp eax, 7
+        0x72, 0x18, // 22..24 jb +24 (-> 48)
+        0xb8, 0x07, 0x00, 0x00, 0x00, // 24..29 mov eax, 7
+        0xb9, 0x00, 0x00, 0x00, 0x00, // 29..34 mov ecx, 0
+        0x0f, 0xa2, // 34..36 cpuid
+        0x0f, 0xba, 0xe3, 0x03, // 36..40 bt ebx, 3
+        0x0f, 0x92, 0xc0, // 40..43 setc al
+        0x0f, 0xb6, 0xc0, // 43..46 movzx eax, al
+        0xeb, 0x02, // 46..48 jmp +2 (-> 50)
+        0x31, 0xc0, // 48..50 xor eax, eax
+        0x4c, 0x89, 0xdb, // 50..53 mov rbx, r11
+        0x89, 0xc0, // 53..55 mov eax, eax
+        0x48, 0x83, 0xc4, 0x08, // 55..59 epilogue
+        0xc3, // 59..60 ret
+    ];
+
+    let build_probe_witness = |spans: &[OpSpan], code: &[u8]| -> Vec<u8> {
+        let mut builder = WitnessBuilder::new(
+            WitnessArchitecture::X86_64,
+            WitnessAbi::SystemVAmd64,
+            artifact.view().identity().vocabulary_marker.get(),
+            *artifact.view().identity().program_fingerprint.as_bytes(),
+        )
+        .unwrap();
+        builder
+            .push_function(
+                FunctionWitnessDescriptor {
+                    machine_id: 2,
+                    section_offset: 0,
+                    code_byte_count: code.len() as u32,
+                    prologue_len: 4,
+                    epilogue_count: 1,
+                    committed_frame_bytes: 8,
+                    red_zone_bytes: 0,
+                    stack_probe_touches: 0,
+                    callee_saved_gpr_mask: 0,
+                    callee_saved_vec_mask: 0,
+                    function_flags: 0,
+                },
+                spans,
+                &[HomeEntry {
+                    psi_value_id: 12,
+                    home_kind: HomeKind::Gpr,
+                    home_flags: HOME_FLAG_OP_RESULT,
+                    reg_or_slot: 0,
+                    live_start: 4,
+                    live_end: code.len() as u32,
+                }],
+                &[ObligationEntry {
+                    obligation_id: 20,
+                    kind: ObligationKind::PsiSection6Certificate,
+                    flags: 0,
+                    owner_machine_id: 0,
+                    cert_or_trap_offset: 0,
+                    psi_op_id: 10,
+                }],
+            )
+            .unwrap();
+        builder.finish(code).unwrap()
+    };
+
+    let valid_spans = [
+        OpSpan {
+            psi_op_id: 0,
+            code_offset: 0,
+            code_len: 4,
+            flags: OP_SPAN_FLAG_PROLOGUE,
+        },
+        OpSpan {
+            psi_op_id: 10,
+            code_offset: 4,
+            code_len: 51,
+            flags: OP_SPAN_FLAG_BODY_OP,
+        },
+        OpSpan {
+            psi_op_id: 0,
+            code_offset: 55,
+            code_len: 4,
+            flags: OP_SPAN_FLAG_EPILOGUE,
+        },
+        OpSpan {
+            psi_op_id: 0,
+            code_offset: 59,
+            code_len: 1,
+            flags: OP_SPAN_FLAG_RETURN,
+        },
+    ];
+
+    // Baseline: self-contained `mov r11, rbx; ... cpuid ...; mov rbx, r11` probe PASSES.
+    let valid_witness = build_probe_witness(&valid_spans, &text);
+    verify_native_body(&artifact, &text, &valid_witness)
+        .expect("register-transparent x86 CpuFeatureProbe OpSpan must verify");
+
+    // Attack 1: Delete `mov rbx, r11` (replace with 3x `nop`) + rehash -> MUST REJECT.
+    {
+        let mut bad_text = text.clone();
+        let mut bad_witness = valid_witness.clone();
+        bad_text[50..53].copy_from_slice(&[0x90, 0x90, 0x90]);
+        recompute_witness_outer_hashes(&mut bad_witness, &bad_text).unwrap();
+        let err = verify_native_body(&artifact, &bad_text, &bad_witness).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                NativePccError::CalleeSavedRegisterClobbered {
+                    machine_id: 2,
+                    register: 3,
+                    is_vector: false,
+                    ..
+                }
+            ),
+            "expected CalleeSavedRegisterClobbered(rbx) on deleted restore, got {err:?}"
+        );
+    }
+
+    // Attack 2: Clobber holding register `r11` (`xor r11d, r11d` = `45 31 db`) in place of
+    // `cmp eax, 7` (`83 f8 07`) while `rbx` is dirty + rehash -> MUST REJECT.
+    {
+        let mut bad_text = text.clone();
+        let mut bad_witness = valid_witness.clone();
+        bad_text[19..22].copy_from_slice(&[0x45, 0x31, 0xdb]);
+        recompute_witness_outer_hashes(&mut bad_witness, &bad_text).unwrap();
+        let err = verify_native_body(&artifact, &bad_text, &bad_witness).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                NativePccError::CalleeSavedRegisterClobbered {
+                    machine_id: 2,
+                    register: 3,
+                    is_vector: false,
+                    ..
+                }
+            ),
+            "expected CalleeSavedRegisterClobbered(rbx) on clobbered hold reg r11, got {err:?}"
+        );
+    }
+
+    // Attack 3: Downgrade `mov rbx, r11` (`4c 89 db`) to 32-bit `mov ebx, r11d` (`44 89 db`,
+    // zeroing upper 32 bits of rbx) + rehash -> MUST REJECT.
+    {
+        let mut bad_text = text.clone();
+        let mut bad_witness = valid_witness.clone();
+        bad_text[50] = 0x44;
+        recompute_witness_outer_hashes(&mut bad_witness, &bad_text).unwrap();
+        let err = verify_native_body(&artifact, &bad_text, &bad_witness).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                NativePccError::CalleeSavedRegisterClobbered {
+                    machine_id: 2,
+                    register: 3,
+                    is_vector: false,
+                    ..
+                }
+            ),
+            "expected CalleeSavedRegisterClobbered(rbx) on 32-bit restore truncation, got {err:?}"
+        );
+    }
+
+    // Attack 4: Redirect `jmp +2` (offset 46 -> 50) to `jmp +5` (offset 46 -> 53, skipping
+    // over `mov rbx, r11`!) + rehash -> MUST REJECT.
+    {
+        let mut bad_text = text.clone();
+        let mut bad_witness = valid_witness.clone();
+        bad_text[47] = 0x05;
+        recompute_witness_outer_hashes(&mut bad_witness, &bad_text).unwrap();
+        let err = verify_native_body(&artifact, &bad_text, &bad_witness).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                NativePccError::CalleeSavedRegisterClobbered {
+                    machine_id: 2,
+                    register: 3,
+                    is_vector: false,
+                    ..
+                }
+            ),
+            "expected CalleeSavedRegisterClobbered(rbx) when branch bypasses restore, got {err:?}"
+        );
+    }
+
+    // Attack 5: Split save+cpuid and `mov rbx, r11` across two different OpSpans -> MUST REJECT.
+    {
+        let split_spans = [
+            OpSpan {
+                psi_op_id: 0,
+                code_offset: 0,
+                code_len: 4,
+                flags: OP_SPAN_FLAG_PROLOGUE,
+            },
+            OpSpan {
+                psi_op_id: 10,
+                code_offset: 4,
+                code_len: 46,
+                flags: OP_SPAN_FLAG_BODY_OP,
+            },
+            OpSpan {
+                psi_op_id: 0,
+                code_offset: 50,
+                code_len: 5,
+                flags: OP_SPAN_FLAG_CONTROL,
+            },
+            OpSpan {
+                psi_op_id: 0,
+                code_offset: 55,
+                code_len: 4,
+                flags: OP_SPAN_FLAG_EPILOGUE,
+            },
+            OpSpan {
+                psi_op_id: 0,
+                code_offset: 59,
+                code_len: 1,
+                flags: OP_SPAN_FLAG_RETURN,
+            },
+        ];
+        let split_witness = build_probe_witness(&split_spans, &text);
+        let err = verify_native_body(&artifact, &text, &split_witness).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                NativePccError::CalleeSavedRegisterClobbered {
+                    machine_id: 2,
+                    register: 3,
+                    is_vector: false,
+                    ..
+                }
+            ),
+            "expected CalleeSavedRegisterClobbered(rbx) across split OpSpans, got {err:?}"
+        );
+    }
+
+    // Attack 6: External branch from an earlier span jumps directly into the probe interio
+    // (offset 19 `cpuid`, bypassing `mov r11, rbx` at offset 6) -> MUST REJECT.
+    {
+        let mut ext_text = Vec::new();
+        ext_text.extend_from_slice(&[0x48, 0x83, 0xec, 0x08]); // 0..4 prologue
+        ext_text.extend_from_slice(&[0x74, 0x0d]); // 4..6 je +13 (-> 19 = cpuid!)
+        ext_text.extend_from_slice(&text[4..]); // 6..62 probe + epilogue + ret
+        let ext_spans = [
+            OpSpan {
+                psi_op_id: 0,
+                code_offset: 0,
+                code_len: 4,
+                flags: OP_SPAN_FLAG_PROLOGUE,
+            },
+            OpSpan {
+                psi_op_id: 0,
+                code_offset: 4,
+                code_len: 2,
+                flags: OP_SPAN_FLAG_CONTROL,
+            },
+            OpSpan {
+                psi_op_id: 10,
+                code_offset: 6,
+                code_len: 51,
+                flags: OP_SPAN_FLAG_BODY_OP,
+            },
+            OpSpan {
+                psi_op_id: 0,
+                code_offset: 57,
+                code_len: 4,
+                flags: OP_SPAN_FLAG_EPILOGUE,
+            },
+            OpSpan {
+                psi_op_id: 0,
+                code_offset: 61,
+                code_len: 1,
+                flags: OP_SPAN_FLAG_RETURN,
+            },
+        ];
+        let ext_witness = build_probe_witness(&ext_spans, &ext_text);
+        let err = verify_native_body(&artifact, &ext_text, &ext_witness).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                NativePccError::InvalidBranchTarget {
+                    machine_id: 2,
+                    offset: 4,
+                    target_offset: 19,
+                }
+            ),
+            "expected InvalidBranchTarget for external jump bypassing entry save, got {err:?}"
+        );
+    }
+}
