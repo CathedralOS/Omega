@@ -732,7 +732,8 @@ machine read_non_leaf_operands(
             |element_views|::read_byte_predicate(bytes, cursor_position, operation, locals, runtime_indices, rt_rows),
         operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || operation.kind == |structural|::OP_FIXED_ARRAY_LENGTH || operation.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || operation.kind == |structural|::OP_ELEMENT_VIEW_LENGTH ->
             |element_views|::read_collection(bytes, cursor_position, operation, locals, runtime_indices, rt_rows),
-        operation.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP -> |projections|::read_membership(bytes, cursor_position, operation, locals),
+        operation.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP ->
+            |projections|::read_membership(bytes, cursor_position, operation, locals, runtime_indices, rt_rows),
         operation.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE -> {
             locals.ordered = true;
             let home: |local_records|::Place = |local_records|::establish(produced, operation.id, locals);

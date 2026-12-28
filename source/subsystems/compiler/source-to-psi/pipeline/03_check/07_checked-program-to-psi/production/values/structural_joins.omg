@@ -1,3 +1,4 @@
+use production/values/index_evidence.omg;
 // A match can carry one result from each arm. Owned nominal values use
 // a structural edge argument and a block place, never a scalar value id.
 use production/values/field_projection.omg as projection;
@@ -201,9 +202,10 @@ public machine argument(
     let source: u64 = row.term_val_a as u64;
     let argument_value: u64 = input.struct_arg_count;
     let ext: u64 = input.block_ext_count;
+    let output_slot: u64 = input.blocks.count;
     let outcome: bool8 = match {
         source == 0 || source > program.insts.length || source > places.length || target == 0 || target > program.blocks.length -> false,
-        argument_value >= input.struct_args.length || ext >= input.block_exts.length || input.blocks.count >= input.blocks.rows.length -> false,
+        argument_value >= input.struct_args.length || ext >= input.block_exts.length || output_slot >= input.blocks.rows.length -> false,
         _ -> {
             let value: |projection|::Place = places[source - 1];
             let destination: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, target -1);
@@ -221,22 +223,28 @@ public machine argument(
                 !exclusive && (key >= map.ids.length || |storage|::id_at(map, key) != value.storage || |projection|::whole(value) == 0 || value.access != |tags|::ACCESS_OWNED) ->
                     false,
                 _ -> {
-                    input.struct_args[argument_value] = |codec|::PublishedStructArg {
-                        place_id: value.id,
-                        access: value.access,
-                        first_seg: value.first_seg,
-                        seg_count: value.seg_count
-                    };
-                    input.struct_arg_count = argument_value + 1;
-                    input.block_exts[ext] = |codec|::PublishedBlockExt {
-                        block_slot: input.blocks.count as u32,
-                        has_cleanup_override: true,
-                        first_struct_arg: argument_value as u32,
-                        struct_arg_count: 1,
-                        ..
-                    };
-                    input.block_ext_count = ext + 1;
-                    true
+                    let path_start: u64 = |index_evidence|::operand(input, value.first_seg, value.seg_count);
+                    match path_start >= |codec|::CANONICAL_MAX_PATH_SEGS {
+                        true -> false,
+                        false -> {
+                            input.struct_args[argument_value] = |codec|::PublishedStructArg {
+                                place_id: value.id,
+                                access: value.access,
+                                first_seg: path_start as u32,
+                                seg_count: value.seg_count
+                            };
+                            input.struct_arg_count = argument_value + 1;
+                            input.block_exts[ext] = |codec|::PublishedBlockExt {
+                                block_slot: output_slot as u32,
+                                has_cleanup_override: true,
+                                first_struct_arg: argument_value as u32,
+                                struct_arg_count: 1,
+                                ..
+                            };
+                            input.block_ext_count = ext + 1;
+                            true
+                        }
+                    }
                 }
             }
         }

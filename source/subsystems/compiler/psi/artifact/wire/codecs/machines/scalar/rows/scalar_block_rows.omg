@@ -1062,7 +1062,14 @@ machine read_ordinary_exit(
             );
             let producer_slot: u64 = |crash_guards|::producer(operations, operations.length, test.value);
             let is_case_test: bool8 = producer_slot < operations.length && operations[producer_slot].kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP
-                && fresh_case_test(operations, records, @record_rows[..], producer_slot, row.first_op, operations.length);
+                && operations[producer_slot].runtime_index_slot == 0 && fresh_case_test(
+                operations,
+                records,
+                @record_rows[..],
+                producer_slot,
+                row.first_op,
+                operations.length
+            );
             let subject: u64 = match is_case_test {
                 true -> operations[producer_slot].left,
                 false -> 0

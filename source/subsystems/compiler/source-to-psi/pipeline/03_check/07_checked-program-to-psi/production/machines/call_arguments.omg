@@ -1,3 +1,4 @@
+use production/values/index_evidence.omg;
 // Checked signatures select the lanes. Never recover argument types from wire widths.
 use production/publication/values/value_bindings.omg;
 use {lowered_program_names}/lowered_types.omg as types;
@@ -173,8 +174,9 @@ machine structural_argument(
     let entry_position: u64 = input.struct_arg_count;
     let parameter: u64 = input.boundary_struct_param_count;
     let position: u64 = parameter -| rows.first_param;
+    let path_start: u64 = |index_evidence|::operand(input, place.first_seg, place.seg_count);
     let outcome: bool8 = match {
-        place.id == 0 || access == 0 -> false,
+        path_start >= |codec|::CANONICAL_MAX_PATH_SEGS || place.id == 0 || access == 0 -> false,
         place.access != access && !((access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_WRITE_ONLY_BORROW) && place.access == |tags|::ACCESS_MUTABLE_BORROW) ->
             false,
         !|codec|::has_room(input, entry_position, input.struct_args.length) || (declare && !|codec|::has_room(input, parameter, input.boundary_struct_params.length)) ->
@@ -205,7 +207,7 @@ machine structural_argument(
                     input.struct_args[entry_position] = |codec|::PublishedStructArg {
                         place_id: place.id,
                         access: access,
-                        first_seg: place.first_seg,
+                        first_seg: path_start as u32,
                         seg_count: place.seg_count
                     };
                     input.struct_arg_count = entry_position + 1;

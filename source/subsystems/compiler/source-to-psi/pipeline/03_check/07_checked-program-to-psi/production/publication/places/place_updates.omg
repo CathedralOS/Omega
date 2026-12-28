@@ -137,7 +137,7 @@ machine observe_projection(
     let first: u64 = workspace.input.path_seg_count;
     let outcome: |block_state|::MachineBlockState = match {
         place == 0 || access == |declaration|::ACCESS_WRITE_ONLY_BORROW -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
-        first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || path.count > 16 || !|projection|::append_path(path, @mutable workspace.input, path.count, false) ->
+        first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || path.count > 16 || !|projection|::retain_path(path, @mutable workspace.input, path.count) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         _ -> {
             |arenas_mod|::set_value_places(

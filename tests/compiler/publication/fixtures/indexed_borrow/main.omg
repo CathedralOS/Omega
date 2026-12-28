@@ -1,0 +1,161 @@
+// Each use of the borrowed element publishes a separate indexed path.
+// Keep the selector as a parameter so the projection requires a bounds proof.
+data Shape {
+    kind: u64;
+    size: u64;
+}
+
+data Table {
+    shapes: [Shape; 2];
+}
+
+machine example_table(
+) -> Table {
+    Table {
+        shapes: [Shape { kind: 3, size: 11 }, Shape { kind: 5, size: 17 }]
+    }
+}
+
+machine read_fields(
+    table: @Table,
+    index: u64
+) -> u64
+    requires index < 2
+{
+    let shape: @Shape = @table.shapes[index];
+    shape.kind +% shape.size
+}
+
+machine select_field(
+    table: @Table,
+    index: u64
+) -> u64
+    requires index < 2
+{
+    let shape: @Shape = @table.shapes[index];
+    let result: u64 = match shape.kind {
+        3 -> shape.size,
+        _ -> shape.kind
+    };
+    result
+}
+
+machine read_kind(
+    shape: @Shape
+) -> u64 {
+    shape.kind
+}
+
+machine read_size(
+    shape: @Shape
+) -> u64 {
+    shape.size
+}
+
+machine pass_to_calls(
+    table: @Table,
+    index: u64
+) -> u64
+    requires index < 2
+{
+    let shape: @Shape = @table.shapes[index];
+    let kind: u64 = read_kind(shape);
+    let size: u64 = read_size(shape);
+    kind +% size
+}
+
+public trait IndexedBorrowTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_two_reads_in_one_block()
+    satisfies IndexedBorrowTests::run
+    crashes? Trap
+{
+    let table: Table = example_table();
+    check(read_fields(@table, 0) == 14);
+    check(read_fields(@table, 1) == 22);
+}
+
+public machine test_reads_in_match_arms()
+    satisfies IndexedBorrowTests::run
+    crashes? Trap
+{
+    let table: Table = example_table();
+    check(select_field(@table, 0) == 11);
+    check(select_field(@table, 1) == 5);
+}
+
+public machine test_independent_calls_share_the_element()
+    satisfies IndexedBorrowTests::run
+    crashes? Trap
+{
+    let table: Table = example_table();
+    check(pass_to_calls(@table, 0) == 14);
+    check(pass_to_calls(@table, 1) == 22);
+}
+
+machine entry_start()
+    crashes? Trap
+{
+    test_two_reads_in_one_block();
+    test_reads_in_match_arms();
+    test_independent_calls_share_the_element();
+    test_tag_offset_and_element_stride();
+}
+
+data Kind {
+    case First;
+    case Second;
+}
+data TaggedShape {
+    size: u64;
+    kind: Kind;
+}
+data TaggedTable {
+    prefix: u64;
+    shapes: [TaggedShape; 2];
+}
+
+machine read_case(
+    table: @TaggedTable,
+    index: u64
+) -> u64
+    requires index < 2
+{
+    let shape: @TaggedShape = @table.shapes[index];
+    let result: u64 = match shape.kind {
+        Kind::First -> shape.size,
+        Kind::Second -> 7
+    };
+    result
+}
+
+public machine test_tag_offset_and_element_stride()
+    satisfies IndexedBorrowTests::run
+    crashes? Trap
+{
+    let table: TaggedTable = TaggedTable {
+        prefix: 13,
+        shapes: [
+            TaggedShape { size: 5, kind: Kind::First },
+            TaggedShape { size: 11, kind: Kind::Second }
+        ]
+    };
+    check(read_case(@table, 0) == 5);
+    check(read_case(@table, 1) == 7);
+}

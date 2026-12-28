@@ -1,3 +1,4 @@
+use production/values/index_evidence.omg;
 // A field ordinal addresses its immediate source declaration. Scalar
 // accesses carry the leaf separately. Replacing a whole structural field
 // includes it in the path.
@@ -174,6 +175,24 @@ public machine append_path(
     input: @mutable |codec|::CanonicalPublishInput,
     remaining: u64,
     omit_leaf: bool8
+) -> bool8 {
+    write_path(path, input, remaining, omit_leaf, true)
+}
+
+public machine retain_path(
+    path: @Projection,
+    input: @mutable |codec|::CanonicalPublishInput,
+    remaining: u64
+) -> bool8 {
+    write_path(path, input, remaining, false, false)
+}
+
+machine write_path(
+    path: @Projection,
+    input: @mutable |codec|::CanonicalPublishInput,
+    remaining: u64,
+    omit_leaf: bool8,
+    operand: bool8
 ) -> bool8
     terminates by remaining
 {
@@ -185,10 +204,15 @@ public machine append_path(
             input.exhausted = true;
             false
         },
+        operand ->
+            match |index_evidence|::append(input, path.segments[remaining - 1]) {
+                false -> false,
+                true -> write_path(path, input, remaining - 1, omit_leaf, true)
+            },
         _ -> {
             input.path_segs[entry_position] = path.segments[remaining - 1];
             input.path_seg_count = entry_position + 1;
-            append_path(path, input, remaining - 1, omit_leaf)
+            write_path(path, input, remaining - 1, omit_leaf, false)
         }
     };
     outcome
@@ -257,7 +281,7 @@ public machine projected_root(
             |tags|::SEG_FIELD -> segment.u64_a != 0u64,
             |tags|::SEG_CASE -> segment.u64_a != 0u64,
             |tags|::SEG_FIXED_INDEX -> true,
-            |tags|::SEG_RUNTIME_INDEX -> segment.u64_a != 0u64 && segment.u64_b != 0u64,
+            |tags|::SEG_RUNTIME_INDEX -> segment.u64_a != 0u64 && (segment.u64_b != 0u64 || segment.checked_index != 0),
             |tags|::SEG_REFERENT -> true,
             _ -> false
         }
@@ -431,7 +455,7 @@ public machine lend(
                         local == 0 || local > program.locals.length || local >(program.local_count as u64) -> invalid,
                         |lowered_program|::locals_at(program, local - 1).type_id != base.type_id -> invalid,
                         !permits_loan(typed, |lowered_program|::locals_at(program, local - 1), loan.arg_b) -> invalid,
-                        !append_path(@path, input, count, false) -> invalid,
+                        !retain_path(@path, input, count) -> invalid,
                         _ ->
                             Place {
                                 id: place,

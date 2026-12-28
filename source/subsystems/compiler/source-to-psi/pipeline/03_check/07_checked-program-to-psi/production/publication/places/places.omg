@@ -1,3 +1,4 @@
+use production/values/index_evidence.omg;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
@@ -408,17 +409,26 @@ machine materialize_constructor_references(
                                 match reference_storage == 0 || reference_storage == source_place.storage {
                                     true -> walk(typed, program, slot, first, offset + 1, count, state, workspace, arenas),
                                     false -> {
-                                        let established: u64 = |canonical_publish|::establish_projected_reference(
+                                        let path_start: u64 = |index_evidence|::operand(
                                             @mutable workspace.input,
-                                            state.next_op_id,
-                                            reference_storage,
-                                            |canonical_publish|::PublishedStructArg {
-                                                place_id: source_place.id,
-                                                access: source_place.access,
-                                                first_seg: source_place.first_seg,
-                                                seg_count: source_place.seg_count
-                                            }
+                                            source_place.first_seg,
+                                            source_place.seg_count
                                         );
+                                        let established: u64 = match path_start >= |canonical_publish|::CANONICAL_MAX_PATH_SEGS {
+                                            true -> 0,
+                                            false ->
+                                                |canonical_publish|::establish_projected_reference(
+                                                    @mutable workspace.input,
+                                                    state.next_op_id,
+                                                    reference_storage,
+                                                    |canonical_publish|::PublishedStructArg {
+                                                        place_id: source_place.id,
+                                                        access: source_place.access,
+                                                        first_seg: path_start as u32,
+                                                        seg_count: source_place.seg_count
+                                                    }
+                                                )
+                                        };
                                         match established == 0 {
                                             true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                                             false -> {

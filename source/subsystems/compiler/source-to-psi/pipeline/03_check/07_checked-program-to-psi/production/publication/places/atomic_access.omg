@@ -1,3 +1,4 @@
+use production/values/index_evidence.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
@@ -107,8 +108,9 @@ machine emit_atomic_struct_row(
 ) -> |block_state|::MachineBlockState {
     let operation_slot: u64 = workspace.input.op_count;
     let struct_slot: u64 = workspace.input.struct_op_count;
+    let path_start: u64 = |index_evidence|::operand(@mutable workspace.input, place.first_seg, place.seg_count);
     let outcome: |block_state|::MachineBlockState = match {
-        operation_slot >= workspace.input.ops.length || struct_slot >= workspace.input.struct_ops.length ->
+        path_start >= |canonical_publish|::CANONICAL_MAX_PATH_SEGS || operation_slot >= workspace.input.ops.length || struct_slot >= workspace.input.struct_ops.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         !is_unit && !|storage|::value_scalar(result_scalar) -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
         _ -> {
@@ -123,7 +125,7 @@ machine emit_atomic_struct_row(
                 id_a: place.id,
                 id_b: value_a,
                 id_c: value_b,
-                first_a: place.first_seg,
+                first_a: path_start as u32,
                 count_a: place.seg_count,
                 first_b: pack_atomic_meta(ordering_a, ordering_b, rmw_op),
                 ..

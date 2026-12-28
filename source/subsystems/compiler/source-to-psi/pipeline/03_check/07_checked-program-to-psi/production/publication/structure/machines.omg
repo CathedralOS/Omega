@@ -1,3 +1,4 @@
+use production/values/index_evidence.omg;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
 use production/build_requests.omg;
@@ -345,7 +346,7 @@ machine translate_machines(
                                                         crash_mask: 0u8
                                                     };
                                                     let initial_boundary_count: u64 = workspace.input.boundary_machine_count;
-                                                    let final_state: |block_state|::MachineBlockState = |blocks|::translate_machine_blocks(
+                                                    mutable final_state: |block_state|::MachineBlockState = |blocks|::translate_machine_blocks(
                                                         resolved,
                                                         typed,
                                                         verdict,
@@ -361,6 +362,22 @@ machine translate_machines(
                                                         arenas,
                                                         companion_names
                                                     );
+                                                    match final_state.error_code == |publisher|::CANONICAL_PUB_OK {
+                                                        true -> {
+                                                            final_state.next_obligation_id = |index_evidence|::issue(
+                                                                @mutable workspace.input,
+                                                                machine_id,
+                                                                final_state.next_obligation_id
+                                                            );
+                                                            match final_state.next_obligation_id == 0 {
+                                                                true -> {
+                                                                    final_state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                        },
+                                                        false -> {}
+                                                    };
                                                     let emitted_contract: |scalar_contracts|::EmittedContract = match final_state.error_code == |publisher|::CANONICAL_PUB_OK {
                                                         false -> |scalar_contracts|::EmittedContract { .. },
                                                         true ->

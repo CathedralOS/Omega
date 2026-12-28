@@ -1,3 +1,4 @@
+use production/values/index_evidence.omg;
 // A whole array lends its elements to a call. The parameter names the
 // slice, while the temporary place holds the shared reference descriptor.
 use production/values/returned_borrow.omg;
@@ -168,13 +169,15 @@ public machine measure_with_access(
     let argument: u64 = input.struct_arg_count;
     let item: u64 = input.struct_op_count;
     let target: u64 = input.op_count;
+    let path_start: u64 = |index_evidence|::operand(input, source.first_seg, source.seg_count);
     let outcome: bool8 = match {
-        argument >= input.struct_args.length || item >= input.struct_ops.length || target >= input.ops.length -> false,
+        path_start >= |codec|::CANONICAL_MAX_PATH_SEGS || argument >= input.struct_args.length || item >= input.struct_ops.length || target >= input.ops.length ->
+            false,
         _ -> {
             input.struct_args[argument] = |codec|::PublishedStructArg {
                 place_id: source.id,
                 access: access,
-                first_seg: source.first_seg,
+                first_seg: path_start as u32,
                 seg_count: source.seg_count
             };
             input.struct_arg_count = argument + 1;
