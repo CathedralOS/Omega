@@ -332,7 +332,7 @@ public machine static_argument_symbol(
                     match {
                         concrete && value_kind == |resolved_syntax_side_table|::KIND_CONSTANT -> |resolved_syntax_side_table|::SYMBOL_NONE,
                         concrete -> type_symbol,
-                        value_kind == |resolved_syntax_side_table|::KIND_CONSTANT -> value,
+                        value_kind == |resolved_syntax_side_table|::KIND_CONSTANT || value_kind == |resolved_syntax_side_table|::KIND_VARIANT -> value,
                         // A value index may reference the caller's storage. The
                         // selected declaration decides whether it is a value slot.
                         members.length == 1 && (value_kind == |resolved_syntax_side_table|::KIND_LOCAL || value_kind == |resolved_syntax_side_table|::KIND_PARAMETER || value_kind == |resolved_syntax_side_table|::KIND_PATTERN_BINDING) ->
@@ -345,20 +345,27 @@ public machine static_argument_symbol(
                             let head: u32 = identifier_name(source, @tables.expressions.path_text, members[0], false, resolved);
                             let provider: u32 = resolve_named_path(resolved, resolved.active_module, head, source_id, PathRole::Conformance);
                             let leaf: u32 = identifier_name(source, @tables.expressions.path_text, members[1], false, resolved);
-                            match provider == |resolved_syntax_side_table|::SYMBOL_NONE || members[1].source_span.source_id != members[0].source_span.source_id {
+                            match members[1].source_span.source_id != members[0].source_span.source_id {
                                 true -> |resolved_syntax_side_table|::SYMBOL_NONE,
-                                false -> {
-                                    let member: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
-                                        resolved,
-                                        provider,
-                                        leaf,
-                                        |resolved_syntax_side_table|::KIND_MACHINE
-                                    );
-                                    match |resolved_syntax_side_table|::overloaded(resolved, member) {
-                                        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
-                                        false -> member
+                                false ->
+                                    match provider == |resolved_syntax_side_table|::SYMBOL_NONE {
+                                        true -> {
+                                            let carrier: u32 = resolve_named_path(resolved, owner, head, source_id, PathRole::StaticType);
+                                            membership_variant(resolved, carrier, leaf, resolved.symbol_count as u64)
+                                        },
+                                        false -> {
+                                            let member: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                                resolved,
+                                                provider,
+                                                leaf,
+                                                |resolved_syntax_side_table|::KIND_MACHINE
+                                            );
+                                            match |resolved_syntax_side_table|::overloaded(resolved, member) {
+                                                true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                                false -> member
+                                            }
+                                        }
                                     }
-                                }
                             }
                         },
                         _ -> |resolved_syntax_side_table|::SYMBOL_NONE
@@ -1958,14 +1965,22 @@ machine type_members(
                 false -> 0,
                 true -> {
                     let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, (parent - 1) as u64);
-                    let mask: u32 = match {
-                        remaining > 1 ->
-                            |resolved_syntax_side_table|::NS_TYPE | |resolved_syntax_side_table|::NS_VALUE | |resolved_syntax_side_table|::NS_CONFORMANCE,
-                        namespace_mask == |resolved_syntax_side_table|::NS_TYPE && (kind == |resolved_syntax_side_table|::KIND_TRAIT || kind == |resolved_syntax_side_table|::KIND_CONFORMANCE) ->
-                            |resolved_syntax_side_table|::NS_TYPE | |resolved_syntax_side_table|::NS_VALUE,
-                        _ -> namespace_mask
-                    };
-                    |resolved_syntax_side_table|::find_direct_child_in_namespace(resolved, parent, name_id, mask)
+                    let const_case_lookup: bool8 = remaining == 1 && (namespace_mask & |resolved_syntax_side_table|::NS_CONSTANT) != 0 && (namespace_mask & |resolved_syntax_side_table|::NS_VALUE) != 0;
+                    match const_case_lookup && kind == |resolved_syntax_side_table|::KIND_DATA {
+                        true -> |resolved_syntax_side_table|::find_child_by_name_and_kind(resolved, parent, name_id, |resolved_syntax_side_table|::KIND_VARIANT),
+                        false -> {
+                            let mask: u32 = match {
+                                remaining > 1 ->
+                                    |resolved_syntax_side_table|::NS_TYPE | |resolved_syntax_side_table|::NS_VALUE | |resolved_syntax_side_table|::NS_CONFORMANCE,
+                                const_case_lookup ->
+                                    |resolved_syntax_side_table|::NS_TYPE | |resolved_syntax_side_table|::NS_CONSTANT | |resolved_syntax_side_table|::NS_MATHEMATICAL,
+                                namespace_mask == |resolved_syntax_side_table|::NS_TYPE && (kind == |resolved_syntax_side_table|::KIND_TRAIT || kind == |resolved_syntax_side_table|::KIND_CONFORMANCE) ->
+                                    |resolved_syntax_side_table|::NS_TYPE | |resolved_syntax_side_table|::NS_VALUE,
+                                _ -> namespace_mask
+                            };
+                            |resolved_syntax_side_table|::find_direct_child_in_namespace(resolved, parent, name_id, mask)
+                        }
+                    }
                 }
             };
             match found == 0 || (qualifier.kind != |identifiers|::IDENT_KIND_MISSING && (part.source_span.source_id != qualifier.source_span.source_id

@@ -8529,3 +8529,187 @@ public machine test_static_callback_selects_only_the_named_provider_member()
     |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
     |trees|::syntax_tree_tables_release(move tables);
 }
+
+public machine test_enum_case_const_generic_arg_resolution_twins()
+    satisfies NestedGenericStateResolveTests::run
+    crashes? Trap
+{
+    // "region Access ReadWrite Unknown Box Mode"
+    //  0..6   7..13  14..23    24..31  32..35 36..40
+    let source: @[u8] = "region Access ReadWrite Unknown Box Mode";
+    let mut_res: |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome = |resolved_syntax_side_table|::resolved_syntax_side_table_create();
+    match move mut_res {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as r_init } -> {
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move r_init;
+            |resolver|::init_side_table(@mutable resolved);
+            |resolved_syntax_side_table|::begin_page(@mutable resolved, 256u64, |resolved_syntax_side_table|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |resolved_syntax_side_table|::ensure_symbol_len(@mutable resolved, 256u64);
+            _ = |resolved_syntax_side_table|::ensure_file_len(@mutable resolved, 16u64);
+            _ = |resolved_syntax_side_table|::ensure_file_alias_len(@mutable resolved, 16u64);
+
+            let region_id: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "region");
+            let access_id: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Access");
+            let rw_id: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "ReadWrite");
+            let box_id: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Box");
+            let mode_id: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Mode");
+
+            // Module scope for imported |region| file
+            let region_mod: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_MODULE,
+                |resolver|::ROOT_SYMBOL,
+                region_id,
+                true,
+                0u32,
+                0u64,
+                6u64
+            );
+            let access_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DATA,
+                region_mod,
+                access_id,
+                true,
+                1u32,
+                7u64,
+                13u64
+            );
+            let rw_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_VARIANT,
+                access_sym,
+                rw_id,
+                true,
+                2u32,
+                14u64,
+                23u64
+            );
+            let local_access: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DATA,
+                |resolver|::ROOT_SYMBOL,
+                access_id,
+                true,
+                3u32,
+                7u64,
+                13u64
+            );
+            let local_rw: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_VARIANT,
+                local_access,
+                rw_id,
+                true,
+                4u32,
+                14u64,
+                23u64
+            );
+            let box_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DATA,
+                |resolver|::ROOT_SYMBOL,
+                box_id,
+                true,
+                5u32,
+                32u64,
+                35u64
+            );
+            let mode_param: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+                box_sym,
+                mode_id,
+                false,
+                0u32,
+                36u64,
+                40u64
+            );
+            require_ok(region_mod != 0 && access_sym != 0 && rw_sym != 0 && local_access != 0 && local_rw != 0 && box_sym != 0 && mode_param != 0);
+            |resolved_syntax_side_table|::parameter_role_set(@mutable resolved, (mode_param -| 1u32) as u64, |resolved_syntax_side_table|::PARAMETER_VALUE);
+            resolved.has_file_selection = true;
+            resolved.file_alias_count = 1u64;
+            |resolved_syntax_side_table|::file_aliases_set(
+                @mutable resolved,
+                0u64,
+                |resolved_syntax_side_table|::FileAlias {
+                    importer: 0u64,
+                    name: region_id,
+                    scope: region_mod,
+                    same_instance: true,
+                    ..
+                }
+            );
+
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as t_init } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move t_init;
+                    |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
+                    tables.text.sources[0].generation = 1u32;
+
+                    // 1. static_argument_symbol resolves Access::ReadWrite -> local_rw, and Access::Unknown -> SYMBOL_NONE
+                    let ok_pair: [|identifiers|::Identifier; 2] = [make_ident(7, 13), make_ident(14, 23)];
+                    let bad_pair: [|identifiers|::Identifier; 2] = [make_ident(7, 13), make_ident(24, 31)];
+                    require_ok(|declarations|::static_argument_symbol(source, @tables, @ok_pair[..], |resolver|::ROOT_SYMBOL, @mutable resolved) == local_rw);
+                    require_ok(|declarations|::static_argument_symbol(source, @tables, @bad_pair[..], |resolver|::ROOT_SYMBOL, @mutable resolved) == |resolver|::SYMBOL_NONE);
+
+                    // 2. Qualified |region|::Access::ReadWrite in const generic arg position vs non-const type position
+                    |types|::tref_names_set(@mutable tables.type_references, 0, make_ident(7, 13));
+                    |types|::tref_names_set(@mutable tables.type_references, 1, make_ident(14, 23));
+                    |types|::tref_names_set(@mutable tables.type_references, 2, make_ident(7, 13));
+                    |types|::tref_names_set(@mutable tables.type_references, 3, make_ident(24, 31));
+                    tables.type_references.used = 4u64;
+
+                    let ok_qual: |types|::StaticName = |types|::StaticName { qualifier: make_ident(0, 6), path: make_span(0, 2), .. };
+                    let bad_qual: |types|::StaticName = |types|::StaticName { qualifier: make_ident(0, 6), path: make_span(2, 2), .. };
+                    let const_mask: u32 = |resolved_syntax_side_table|::NS_CONSTANT | |resolved_syntax_side_table|::NS_VALUE | |resolved_syntax_side_table|::NS_TYPE | |resolved_syntax_side_table|::NS_MATHEMATICAL;
+
+                    // Positive twin: |region|::Access::ReadWrite resolves to rw_sym in const generic arg namespace.
+                    let found_rw: u32 = |declarations|::resolve_static_name(source, @tables, ok_qual, |resolver|::ROOT_SYMBOL, const_mask, @mutable resolved);
+                    require_ok(|resolver|::is_ok(@resolved) && found_rw == rw_sym);
+
+                    // Positive twin: unqualified Access::ReadWrite resolves to local_rw in const generic arg namespace.
+                    let ok_unqual: |types|::StaticName = |types|::StaticName {
+                        qualifier: |identifiers|::Identifier { .. },
+                        path: make_span(0, 2),
+                        ..
+                    };
+                    let found_local: u32 = |declarations|::resolve_static_name(
+                        source,
+                        @tables,
+                        ok_unqual,
+                        |resolver|::ROOT_SYMBOL,
+                        const_mask,
+                        @mutable resolved
+                    );
+                    require_ok(|resolver|::is_ok(@resolved) && found_local == local_rw);
+
+                    // Fail-closed negative twin A: |region|::Access::ReadWrite in plain NS_TYPE position refuses REFUSAL_UNDECLARED_TYPE.
+                    let bad_type_pos: u32 = |declarations|::resolve_static_name(
+                        source,
+                        @tables,
+                        ok_qual,
+                        |resolver|::ROOT_SYMBOL,
+                        |resolved_syntax_side_table|::NS_TYPE,
+                        @mutable resolved
+                    );
+                    require_ok(bad_type_pos == |resolver|::SYMBOL_NONE && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+
+                    // Fail-closed negative twin B: |region|::Access::Unknown in const arg namespace refuses REFUSAL_UNDECLARED_TYPE.
+                    resolved.refusal = |resolved_syntax_side_table|::ResolveRefusal { .. };
+                    let bad_case: u32 = |declarations|::resolve_static_name(source, @tables, bad_qual, |resolver|::ROOT_SYMBOL, const_mask, @mutable resolved);
+                    require_ok(bad_case == |resolver|::SYMBOL_NONE && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+
+                    |trees|::syntax_tree_tables_release(move tables);
+                }
+            };
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+}

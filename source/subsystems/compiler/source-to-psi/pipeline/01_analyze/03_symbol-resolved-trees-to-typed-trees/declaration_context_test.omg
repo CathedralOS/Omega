@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/storage/spelling_fixtures.omg as fixtures;
 use expressions/calls/const_implementation_arguments.omg as static_values;
 use declarations/proof_applications.omg as proofs;
@@ -2252,4 +2253,103 @@ public machine test_proof_application_and_width_zero_carrier_twins()
             _ -> check(result_ty == |types|::TYPE_NONE && typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH)
         };
     }
+}
+
+public machine test_enum_case_const_generic_arg_typing_twins()
+    satisfies DeclarationContextTests::run
+    crashes? Trap
+{
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as r_init } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move r_init;
+            |symbols|::begin_page(@mutable resolved, 32u64, |symbols|::syntax_extent(32u64, 32u64, 32u64, 32u64));
+            _ = |symbols|::ensure_symbol_len(@mutable resolved, 32u64);
+            match |types|::typed_syntax_side_table_create() {
+                |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                    |symbols|::resolved_syntax_side_table_release(move resolved);
+                    crash Trap;
+                },
+                |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as t_init } -> {
+                    mutable typed: |types|::TypedSyntaxSideTable = move t_init;
+                    |declarations|::init_typed_side_table(@resolved, @mutable typed);
+                    |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                    _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
+
+                    let access: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Access", 0u32);
+                    let rw: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, access, "ReadWrite", 0u32);
+                    let ro: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, access, "ReadOnly", 1u32);
+                    let with_payload: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, access, "WithPayload", 2u32);
+                    let other: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Other", 1u32);
+                    let other_rw: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, other, "ReadWrite", 0u32);
+                    let region: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Region", 2u32);
+                    let mode_param: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, region, "Mode", 0u32);
+                    check(access != 0 && rw != 0 && ro != 0 && with_payload != 0 && other != 0 && other_rw != 0 && region != 0 && mode_param != 0);
+
+                    // Access is [copy] (unrestricted); Mode is a const generic parameter of type Access.
+                    |symbols|::multiplicity_set(@mutable resolved, (access -| 1u32) as u64, |semantics|::MULTIPLICITY_UNRESTRICTED);
+                    |symbols|::multiplicity_set(@mutable resolved, (other -| 1u32) as u64, |semantics|::MULTIPLICITY_UNRESTRICTED);
+                    |symbols|::multiplicity_set(@mutable resolved, (mode_param -| 1u32) as u64, |semantics|::MULTIPLICITY_UNRESTRICTED);
+                    |symbols|::parameter_role_set(@mutable resolved, (mode_param -| 1u32) as u64, |symbols|::PARAMETER_VALUE);
+
+                    let access_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, access, 0u32, 0u32);
+                    let other_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, other, 0u32, 0u32);
+                    |types|::sym_types_set(@mutable typed, (access -| 1u32) as u64, access_ty);
+                    |types|::sym_types_set(@mutable typed, (other -| 1u32) as u64, other_ty);
+                    |types|::sym_types_set(@mutable typed, (mode_param -| 1u32) as u64, access_ty);
+                    |types|::sym_types_set(@mutable typed, (rw -| 1u32) as u64, access_ty);
+                    |types|::sym_types_set(@mutable typed, (ro -| 1u32) as u64, access_ty);
+                    |types|::sym_types_set(@mutable typed, (with_payload -| 1u32) as u64, access_ty);
+                    |types|::sym_types_set(@mutable typed, (other_rw -| 1u32) as u64, other_ty);
+                    |types|::variant_owner_set(@mutable typed, (rw -| 1u32) as u64, access);
+                    |types|::variant_owner_set(@mutable typed, (ro -| 1u32) as u64, access);
+                    |types|::variant_owner_set(@mutable typed, (with_payload -| 1u32) as u64, access);
+                    |types|::variant_arity_set(@mutable typed, (with_payload -| 1u32) as u64, 1u32);
+                    |types|::variant_owner_set(@mutable typed, (other_rw -| 1u32) as u64, other);
+
+                    // 1. named_argument keeps distinct case identities and preserves sum-typed const generic param.
+                    let rw_arg: u32 = |declarations|::named_argument(@mutable typed, |symbols|::KIND_VARIANT, rw, access_ty);
+                    let ro_arg: u32 = |declarations|::named_argument(@mutable typed, |symbols|::KIND_VARIANT, ro, access_ty);
+                    let payload_arg: u32 = |declarations|::named_argument(@mutable typed, |symbols|::KIND_VARIANT, with_payload, access_ty);
+                    let other_arg: u32 = |declarations|::named_argument(@mutable typed, |symbols|::KIND_VARIANT, other_rw, other_ty);
+                    let mode_arg: u32 = |declarations|::named_argument(@mutable typed, |symbols|::KIND_GENERIC_PARAM, mode_param, access_ty);
+                    check(rw_arg != ro_arg && rw_arg != access_ty && |types|::type_kind(@typed.pool, mode_arg) == |types|::TY_KIND_GENERIC_PARAM
+                        && |types|::type_data_a(@typed.pool, mode_arg) == mode_param);
+
+                    let formals: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan { start: handle(1u32), count: 1u32 };
+
+                    // 2. Positive twin: Region<Access::ReadWrite> passes check_type_bounds (carrier + copy multiplicity).
+                    let start_ok: u32 = typed.pool.args_count;
+                    |types|::pool_args_set(@mutable typed.pool, start_ok as u64, rw_arg);
+                    typed.pool.args_count = start_ok +| 1u32;
+                    let inst_ok: u32 = |declarations|::finish_instance(region, start_ok, 1u32, @mutable typed);
+                    |declarations|::check_type_bounds(@resolved, region, formals, inst_ok, 0u32, @mutable typed);
+                    check(|types|::is_ok(@typed));
+
+                    // 3. Fail-closed negative twin A: Region<Other::ReadWrite> refuses TYPE_REFUSAL_TYPE_MISMATCH.
+                    let start_other: u32 = typed.pool.args_count;
+                    |types|::pool_args_set(@mutable typed.pool, start_other as u64, other_arg);
+                    typed.pool.args_count = start_other +| 1u32;
+                    let inst_other: u32 = |declarations|::finish_instance(region, start_other, 1u32, @mutable typed);
+                    |declarations|::check_type_bounds(@resolved, region, formals, inst_other, 0u32, @mutable typed);
+                    check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+                    // 4. Fail-closed negative twin B: Region<Access::WithPayload> (non-unit variant) refuses TYPE_REFUSAL_TYPE_MISMATCH.
+                    typed.refusal = |types|::TypeRefusal { .. };
+                    let start_pay: u32 = typed.pool.args_count;
+                    |types|::pool_args_set(@mutable typed.pool, start_pay as u64, payload_arg);
+                    typed.pool.args_count = start_pay +| 1u32;
+                    let inst_pay: u32 = |declarations|::finish_instance(region, start_pay, 1u32, @mutable typed);
+                    |declarations|::check_type_bounds(@resolved, region, formals, inst_pay, 0u32, @mutable typed);
+                    check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+                    |types|::typed_syntax_side_table_release(move typed);
+                    |symbols|::resolved_syntax_side_table_release(move resolved);
+                }
+            };
+        }
+    };
 }
