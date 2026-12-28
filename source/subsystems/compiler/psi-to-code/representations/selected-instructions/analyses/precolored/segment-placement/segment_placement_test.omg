@@ -163,41 +163,45 @@ public machine test_sorted_view_counts_and_partner_outlooks()
 }
 
 machine fill_block_closings_loop(
-    table: @mutable |segment_placement|::BlockClosingTable,
+    header: @mutable |segment_placement|::BlockClosingHeader,
+    entries: @mutable [|segment_placement|::BlockClosingEntry],
+    slots: @mutable [u32],
     step: u64,
     limit: u64
 )
-    requires step <= limit && limit <= 48u64
+    requires step <= limit && limit <= 1024u64
     crashes? Trap
     terminates by limit - step
 {
     match step == limit {
         true -> {},
         false -> {
-            let block_id: u32 = ((48u64 - step) * 7u64) as u32;
-            require_ok(|segment_placement|::block_closing_table_insert(table, block_id, step));
-            require_ok(|segment_placement|::block_closing_table_insert(table, block_id, step + 100u64));
-            fill_block_closings_loop(table, step + 1u64, limit)
+            let block_id: u32 = ((limit - step) * 7u64) as u32;
+            require_ok(|segment_placement|::block_closing_insert(header, entries, slots, block_id, step));
+            require_ok(|segment_placement|::block_closing_insert(header, entries, slots, block_id, step + 100u64));
+            fill_block_closings_loop(header, entries, slots, step + 1u64, limit)
         }
     };
 }
 
 machine verify_block_closings_loop(
-    table: @|segment_placement|::BlockClosingTable,
+    header: @|segment_placement|::BlockClosingHeader,
+    entries: @[|segment_placement|::BlockClosingEntry],
+    slots: @[u32],
     step: u64,
     limit: u64
 )
-    requires step <= limit && limit <= 48u64
+    requires step <= limit && limit <= 1024u64
     crashes? Trap
     terminates by limit - step
 {
     match step == limit {
         true -> {},
         false -> {
-            let block_id: u32 = ((48u64 - step) * 7u64) as u32;
-            let hit: |segment_placement|::BlockClosingLookup = |segment_placement|::block_closing_table_get(table, block_id);
+            let block_id: u32 = ((limit - step) * 7u64) as u32;
+            let hit: |segment_placement|::BlockClosingLookup = |segment_placement|::block_closing_get(header, entries, slots, block_id);
             require_ok(hit.found && hit.domain_index == step + 100u64);
-            verify_block_closings_loop(table, step + 1u64, limit)
+            verify_block_closings_loop(header, entries, slots, step + 1u64, limit)
         }
     };
 }
@@ -206,16 +210,46 @@ public machine test_block_closing_table_rehash_and_clear()
     satisfies SegmentPlacementTests::run
     crashes? Trap
 {
-    mutable closings: |segment_placement|::BlockClosingTable = |segment_placement|::block_closing_table_empty();
-    fill_block_closings_loop(@mutable closings, 0u64, 30u64);
-    require_ok(closings.use_slots && closings.entry_count == 30u64);
-    verify_block_closings_loop(@closings, 0u64, 30u64);
-    require_ok(!|segment_placement|::block_closing_table_get(@closings, 9999u32).found);
-    |segment_placement|::block_closing_table_clear(@mutable closings);
-    require_ok(closings.entry_count == 0u64 && !|segment_placement|::block_closing_table_get(@closings, 7u32).found);
-    require_ok(|segment_placement|::block_closing_table_insert(@mutable closings, 7u32, 42u64));
-    let reused: |segment_placement|::BlockClosingLookup = |segment_placement|::block_closing_table_get(@closings, 7u32);
+    mutable closings: |segment_placement|::BlockClosingHeader = |segment_placement|::block_closing_header_empty();
+    mutable closing_entries: [|segment_placement|::BlockClosingEntry; 96];
+    mutable closing_slots: [u32; 256];
+    fill_block_closings_loop(@mutable closings, @mutable closing_entries[..], @mutable closing_slots[..], 0u64, 96u64);
+    require_ok(closings.use_slots && closings.entry_count == 96u64);
+    verify_block_closings_loop(@closings, @closing_entries[..], @closing_slots[..], 0u64, 96u64);
+    require_ok(!|segment_placement|::block_closing_get(@closings, @closing_entries[..], @closing_slots[..], 9999u32).found);
+
+    // Negative twin 1: full entries slice fails closed without growing entry_count.
+    require_ok(!|segment_placement|::block_closing_insert(@mutable closings, @mutable closing_entries[..], @mutable closing_slots[..], 9999u32, 7u64));
+    require_ok(closings.entry_count == 96u64);
+
+    // Clear resets both entry_count and slot mode cleanly for reuse.
+    |segment_placement|::block_closing_clear(@mutable closings, @mutable closing_slots[..]);
+    require_ok(closings.entry_count == 0u64 && !closings.use_slots && !|segment_placement|::block_closing_get(
+        @closings,
+        @closing_entries[..],
+        @closing_slots[..],
+        7u32
+    ).found);
+    require_ok(|segment_placement|::block_closing_insert(@mutable closings, @mutable closing_entries[..], @mutable closing_slots[..], 7u32, 42u64));
+    let reused: |segment_placement|::BlockClosingLookup = |segment_placement|::block_closing_get(@closings, @closing_entries[..], @closing_slots[..], 7u32);
     require_ok(reused.found && reused.domain_index == 42u64);
+
+    // Negative twin 2: non-power-of-two slots slice fails closed when promoting past inline limit.
+    mutable bad_pow2_hdr: |segment_placement|::BlockClosingHeader = |segment_placement|::block_closing_header_empty();
+    mutable bad_pow2_entries: [|segment_placement|::BlockClosingEntry; 20];
+    mutable bad_pow2_slots: [u32; 24];
+    fill_block_closings_loop(@mutable bad_pow2_hdr, @mutable bad_pow2_entries[..], @mutable bad_pow2_slots[..], 0u64, 16u64);
+    require_ok(!bad_pow2_hdr.use_slots && bad_pow2_hdr.entry_count == 16u64);
+    require_ok(!|segment_placement|::block_closing_insert(@mutable bad_pow2_hdr, @mutable bad_pow2_entries[..], @mutable bad_pow2_slots[..], 8888u32, 5u64));
+    require_ok(!bad_pow2_hdr.use_slots && bad_pow2_hdr.entry_count == 16u64);
+
+    // Negative twin 3: undersized power-of-two slots slice (< next_count) fails closed on promotion.
+    mutable small_slots_hdr: |segment_placement|::BlockClosingHeader = |segment_placement|::block_closing_header_empty();
+    mutable small_slots_entries: [|segment_placement|::BlockClosingEntry; 20];
+    mutable small_slots: [u32; 16];
+    fill_block_closings_loop(@mutable small_slots_hdr, @mutable small_slots_entries[..], @mutable small_slots[..], 0u64, 16u64);
+    require_ok(!|segment_placement|::block_closing_insert(@mutable small_slots_hdr, @mutable small_slots_entries[..], @mutable small_slots[..], 8888u32, 5u64));
+    require_ok(small_slots_hdr.entry_count == 16u64);
 
     // Forced-queue exhaustion fails closed (returns true/stranded instead of dropping forced domain).
     let conflicts: [|segment_placement|::ConflictEntry; 2] = [
@@ -253,21 +287,23 @@ public machine test_block_closing_table_rehash_and_clear()
     mutable tiny_scratch: [u32; 2] = [0u32, 0u32];
     require_ok(|segment_placement|::clique_bound_violated(@tight_retained[..], 3u64, @conflict_masks[..], @mutable tiny_scratch[..]));
 
-    // BlockClosingTable ignores stale slot entries >= entry_count and cleans dirty slots on promotion.
-    mutable stale_tbl: |segment_placement|::BlockClosingTable = |segment_placement|::block_closing_table_empty();
-    stale_tbl.entries[0u64] = |segment_placement|::BlockClosingEntry { block_id: 77u32, domain_index: 9u64 };
-    stale_tbl.entry_count = 0u64;
-    stale_tbl.use_slots = true;
-    stale_tbl.slots[0u64] = 1u16;
-    require_ok(!|segment_placement|::block_closing_table_get(@stale_tbl, 77u32).found);
+    // BlockClosingHeader ignores stale slot entries >= entry_count and cleans dirty slots on promotion.
+    mutable stale_hdr: |segment_placement|::BlockClosingHeader = |segment_placement|::BlockClosingHeader { entry_count: 0u64, use_slots: true };
+    mutable stale_entries: [|segment_placement|::BlockClosingEntry; 4];
+    mutable stale_slots: [u32; 8];
+    stale_entries[0u64] = |segment_placement|::BlockClosingEntry { block_id: 77u32, domain_index: 9u64 };
+    stale_slots[0u64] = 1u32;
+    require_ok(!|segment_placement|::block_closing_get(@stale_hdr, @stale_entries[..], @stale_slots[..], 77u32).found);
 
     // Promotion clears pre-existing dirty slots before rehashing.
-    mutable dirty_tbl: |segment_placement|::BlockClosingTable = |segment_placement|::block_closing_table_empty();
-    dirty_tbl.slots[0u64] = 99u16;
-    dirty_tbl.slots[1u64] = 99u16;
-    fill_block_closings_loop(@mutable dirty_tbl, 0u64, 20u64);
-    require_ok(dirty_tbl.use_slots && dirty_tbl.entry_count == 20u64);
-    verify_block_closings_loop(@dirty_tbl, 0u64, 20u64);
+    mutable dirty_hdr: |segment_placement|::BlockClosingHeader = |segment_placement|::block_closing_header_empty();
+    mutable dirty_entries: [|segment_placement|::BlockClosingEntry; 24];
+    mutable dirty_slots: [u32; 64];
+    dirty_slots[0u64] = 99u32;
+    dirty_slots[1u64] = 99u32;
+    fill_block_closings_loop(@mutable dirty_hdr, @mutable dirty_entries[..], @mutable dirty_slots[..], 0u64, 20u64);
+    require_ok(dirty_hdr.use_slots && dirty_hdr.entry_count == 20u64);
+    verify_block_closings_loop(@dirty_hdr, @dirty_entries[..], @dirty_slots[..], 0u64, 20u64);
 }
 
 machine verify_sp_bitops_loop(

@@ -1536,7 +1536,7 @@ machine place_with_exchanges(
     let count: u64 = state.problem.domain_count;
     let copies: u64 = state.problem.copies_len;
     let views: u64 = state.pool_len;
-    let outcome: bool8 = match count <= MAX_DOMAINS && count <= |production|::DOMAIN_LIMIT && copies <= MAX_SOLVER_COPIES && copies <= |production|::COPY_LIMIT
+    let outcome: bool8 = match count <= MAX_DOMAINS && count <= placement_domains.length && copies <= MAX_SOLVER_COPIES && copies <= placement_affinities.length / 2u64
             && views <= MAX_PHYS_POOL {
         false -> false,
         true -> {
@@ -1544,7 +1544,7 @@ machine place_with_exchanges(
                 false -> false,
                 true -> {
                     let conflicts_length: u64 = state.edges_count;
-                    match conflicts_length <= MAX_SOLVER_EDGES && conflicts_length <= |production|::CONFLICT_LIMIT {
+                    match conflicts_length <= MAX_SOLVER_EDGES && conflicts_length <= placement_neighbors.length / 2u64 {
                         false -> false,
                         true ->
                             |production|::place_homes_with_scratch(
@@ -5482,6 +5482,8 @@ machine linear_find_slot_for_preg(
     outcome
 }
 
+const LINEAR_INLINE_VREGS: u64 = 256u64;
+
 machine linear_release_if_dead(
     pool_length: u64,
     last_use: @[u16],
@@ -5490,9 +5492,9 @@ machine linear_release_if_dead(
     virtual_register: u64,
     step_tag: u16
 )
-    requires pool_length <= 16u64 && last_use.length == MAX_TRACKED_VREGS && virtual_register_slot.length == MAX_TRACKED_VREGS
+    requires pool_length <= 16u64 && last_use.length == virtual_register_slot.length
 {
-    match virtual_register != 0u64 && virtual_register < MAX_TRACKED_VREGS && last_use[virtual_register] == step_tag {
+    match virtual_register != 0u64 && virtual_register < last_use.length && last_use[virtual_register] == step_tag {
         true -> {
             let slot: u64 = virtual_register_slot[virtual_register] as u64;
             match slot < pool_length && slot < 16u64 {
@@ -5519,10 +5521,9 @@ machine linear_seed_params(
     free_mask: @mutable u32
 ) -> bool8
     requires pool_length <= 16u64
-        && incoming_rows.length == |bound_ir|::MAX_PARAMETERS
-        && defined.length == MAX_TRACKED_VREGS
-        && assigned_preg.length == MAX_TRACKED_VREGS
-        && virtual_register_slot.length == MAX_TRACKED_VREGS
+        && parameter_count <= incoming_rows.length
+        && defined.length == assigned_preg.length
+        && assigned_preg.length == virtual_register_slot.length
         && parameter_index <= parameter_count
         && parameter_count <= 8u64
     terminates by parameter_count - parameter_index
@@ -5537,7 +5538,7 @@ machine linear_seed_params(
                 true -> 1u32 << (slot as u32),
                 false -> 0u32
             };
-            match preg == |bound_ir|::PHYS_REG_NONE || preg >= 32u8 || slot >= pool_length || ($free_mask & slot_bit) == 0u32 || virtual_register >= MAX_TRACKED_VREGS {
+            match preg == |bound_ir|::PHYS_REG_NONE || preg >= 32u8 || slot >= pool_length || ($free_mask & slot_bit) == 0u32 || virtual_register >= defined.length {
                 true -> false,
                 false -> {
                     defined[virtual_register] = true;
@@ -5570,8 +5571,7 @@ machine linear_scan_last_uses(
     last_use: @mutable [u16],
     defined_check: @mutable [bool8]
 ) -> bool8
-    requires last_use.length == MAX_TRACKED_VREGS
-        && defined_check.length == MAX_TRACKED_VREGS
+    requires last_use.length == defined_check.length
         && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && ioffset <= ilen
         && ilen <= 65534u64
@@ -5588,8 +5588,9 @@ machine linear_scan_last_uses(
             let destination: u64 = instruction.destination_vreg as u64;
             let ok_metadata: bool8 = is_single_block_linear_op(instruction.opcode) && instruction.high_result_vreg == 0u16 && instruction.result_storage_bytes == 0u16
                 && instruction.local_storage_bytes == 0u16 && instruction.trapping_index == 0u16 && instruction.arguments.count == 0u16 && instruction.register_class == |selected_ir|::SEL_REG_CLASS_GPR64;
-            let ok_virtual_registers: bool8 = left < MAX_TRACKED_VREGS && right < MAX_TRACKED_VREGS && destination < MAX_TRACKED_VREGS && (left == 0u64
-                || defined_check[left]) && (right == 0u64 || defined_check[right]) && (destination == 0u64 || !defined_check[destination]);
+            let vreg_limit: u64 = last_use.length;
+            let ok_virtual_registers: bool8 = left < vreg_limit && right < vreg_limit && destination < vreg_limit && (left == 0u64 || defined_check[left])
+                && (right == 0u64 || defined_check[right]) && (destination == 0u64 || !defined_check[destination]);
             match !ok_metadata || !ok_virtual_registers {
                 true -> false,
                 false -> {
@@ -5666,9 +5667,8 @@ machine linear_emit_insts(
     bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry]
 ) -> bool8
     requires pool_length <= 16u64
-        && last_use.length == MAX_TRACKED_VREGS
-        && assigned_preg.length == MAX_TRACKED_VREGS
-        && virtual_register_slot.length == MAX_TRACKED_VREGS
+        && last_use.length == assigned_preg.length
+        && assigned_preg.length == virtual_register_slot.length
         && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && ioffset <= ilen
         && ilen <= 65534u64
@@ -5689,20 +5689,21 @@ machine linear_emit_insts(
             let left: u64 = instruction.source_left_vreg as u64;
             let right: u64 = instruction.source_right_vreg as u64;
             let destination: u64 = instruction.destination_vreg as u64;
-            let left_preg: u8 = match left == 0u64 || left >= MAX_TRACKED_VREGS {
+            let vreg_limit: u64 = last_use.length;
+            let left_preg: u8 = match left == 0u64 || left >= vreg_limit {
                 true -> |bound_ir|::PHYS_REG_NONE,
                 false -> assigned_preg[left]
             };
-            let right_preg: u8 = match right == 0u64 || right >= MAX_TRACKED_VREGS {
+            let right_preg: u8 = match right == 0u64 || right >= vreg_limit {
                 true -> |bound_ir|::PHYS_REG_NONE,
                 false -> assigned_preg[right]
             };
             mutable destination_preg: u8 = |bound_ir|::PHYS_REG_NONE;
             mutable alloc_ok: bool8 = true;
-            match destination != 0u64 && destination < MAX_TRACKED_VREGS {
+            match destination != 0u64 && destination < vreg_limit {
                 true -> {
-                    let can_coalesce: bool8 = instruction.opcode == |selected_ir|::SEL_OP_COPY_I64 && left != 0u64 && left < MAX_TRACKED_VREGS
-                        && last_use[left] == step_tag && (virtual_register_slot[left] as u64) < pool_length;
+                    let can_coalesce: bool8 = instruction.opcode == |selected_ir|::SEL_OP_COPY_I64 && left != 0u64 && left < vreg_limit && last_use[left] == step_tag
+                        && (virtual_register_slot[left] as u64) < pool_length;
                     let want_slot: u64 = match destination == return_virtual_register {
                         true -> 0u64,
                         false -> 16u64
@@ -5810,8 +5811,8 @@ machine linear_emit_insts(
 }
 
 // Fast-path register allocator for single-block and small call-free x86-64 /
-// AArch64 functions needing zero spill slots. Uses ~10 KiB of stack storage
-// and an O(1) bitmask free-pool instead of the ~950 KiB conflict-matrix frame;
+// AArch64 functions needing zero spill slots. Uses ~1.5 KiB of inline stack storage
+// and an O(1) bitmask free-pool instead of the full conflict-matrix frame;
 // returns `false` to fall back cleanly whenever any precondition is not met.
 machine linear_publish_single_block(
     selected: @|selected_ir|::SelectedInstructionProgram,
@@ -5831,8 +5832,7 @@ machine linear_publish_single_block(
     bound_blocks: @mutable [|bound_ir|::BoundBlockEntry],
     bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry]
 ) -> bool8
-    requires assigned_preg.length == MAX_TRACKED_VREGS
-        && ret_virtual_register < MAX_TRACKED_VREGS
+    requires ret_virtual_register < assigned_preg.length
         && callee_saved_count <= 16u64
         && bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
         && bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
@@ -5918,9 +5918,9 @@ machine linear_mark_use_in_block(
     last_use: @mutable [u16],
     definition_block: @[u8]
 )
-    requires last_use.length == MAX_TRACKED_VREGS && definition_block.length == MAX_TRACKED_VREGS
+    requires last_use.length == definition_block.length
 {
-    match virtual_register != 0u64 && virtual_register < MAX_TRACKED_VREGS {
+    match virtual_register != 0u64 && virtual_register < last_use.length {
         false -> {},
         true ->
             match definition_block[virtual_register] != block_tag {
@@ -5949,9 +5949,8 @@ machine linear_scan_multiblock_insts(
     defined_check: @mutable [bool8],
     definition_block: @mutable [u8]
 ) -> bool8
-    requires last_use.length == MAX_TRACKED_VREGS
-        && defined_check.length == MAX_TRACKED_VREGS
-        && definition_block.length == MAX_TRACKED_VREGS
+    requires last_use.length == defined_check.length
+        && defined_check.length == definition_block.length
         && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && ioffset <= ilen
         && ilen <= 512u64
@@ -5970,8 +5969,9 @@ machine linear_scan_multiblock_insts(
             let destination: u64 = instruction.destination_vreg as u64;
             let ok_metadata: bool8 = is_single_block_linear_op(instruction.opcode) && instruction.high_result_vreg == 0u16 && instruction.result_storage_bytes == 0u16
                 && instruction.local_storage_bytes == 0u16 && instruction.trapping_index == 0u16 && instruction.arguments.count == 0u16 && instruction.register_class == |selected_ir|::SEL_REG_CLASS_GPR64;
-            let ok_virtual_registers: bool8 = left < MAX_TRACKED_VREGS && right < MAX_TRACKED_VREGS && destination < MAX_TRACKED_VREGS && (left == 0u64
-                || defined_check[left]) && (right == 0u64 || defined_check[right]) && (destination == 0u64 || !defined_check[destination]);
+            let vreg_limit: u64 = last_use.length;
+            let ok_virtual_registers: bool8 = left < vreg_limit && right < vreg_limit && destination < vreg_limit && (left == 0u64 || defined_check[left])
+                && (right == 0u64 || defined_check[right]) && (destination == 0u64 || !defined_check[destination]);
             match !ok_metadata || !ok_virtual_registers {
                 true -> false,
                 false -> {
@@ -6054,9 +6054,8 @@ machine linear_scan_multiblock(
     defined_check: @mutable [bool8],
     definition_block: @mutable [u8]
 ) -> bool8
-    requires last_use.length == MAX_TRACKED_VREGS
-        && defined_check.length == MAX_TRACKED_VREGS
-        && definition_block.length == MAX_TRACKED_VREGS
+    requires last_use.length == defined_check.length
+        && defined_check.length == definition_block.length
         && selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
@@ -6072,10 +6071,11 @@ machine linear_scan_multiblock(
             let terminator: @|selected_ir|::SelectedTerminatorEntry = @selected_terminators[blk_idx];
             let istart: u64 = block.instructions_start;
             let ilen: u64 = block.instructions_len;
+            let vreg_limit: u64 = last_use.length;
             let span_ok: bool8 = istart <= selected.instruction_count && ilen <= selected.instruction_count - istart && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
                 && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart && ilen <= 512u64 - global_step;
             let term_ok: bool8 = linear_term_supported(terminator.terminator_kind) && linear_term_targets_valid(selected_blocks, block_count, terminator)
-                && terminator.high_result_vreg == 0u64 && terminator.condition_vreg < MAX_TRACKED_VREGS;
+                && terminator.high_result_vreg == 0u64 && terminator.condition_vreg < vreg_limit;
             match !span_ok || !term_ok {
                 true -> false,
                 false -> {
@@ -6093,12 +6093,12 @@ machine linear_scan_multiblock(
                     );
                     let condition_virtual_register: u64 = terminator.condition_vreg;
                     let reads_condition: bool8 = linear_term_reads_condition(terminator.terminator_kind);
-                    let condition_ok: bool8 = !reads_condition || condition_virtual_register == 0u64 || (condition_virtual_register < MAX_TRACKED_VREGS
+                    let condition_ok: bool8 = !reads_condition || condition_virtual_register == 0u64 || (condition_virtual_register < vreg_limit
                         && defined_check[condition_virtual_register]);
                     match !scanned || !condition_ok {
                         true -> false,
                         false -> {
-                            match reads_condition && condition_virtual_register != 0u64 && condition_virtual_register < MAX_TRACKED_VREGS {
+                            match reads_condition && condition_virtual_register != 0u64 && condition_virtual_register < vreg_limit {
                                 true -> {
                                     last_use[condition_virtual_register] = 65535u16;
                                 },
@@ -6146,9 +6146,8 @@ machine linear_emit_multiblock(
     bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry]
 ) -> bool8
     requires pool_length <= 16u64
-        && last_use.length == MAX_TRACKED_VREGS
-        && assigned_preg.length == MAX_TRACKED_VREGS
-        && virtual_register_slot.length == MAX_TRACKED_VREGS
+        && last_use.length == assigned_preg.length
+        && assigned_preg.length == virtual_register_slot.length
         && selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
@@ -6196,7 +6195,7 @@ machine linear_emit_multiblock(
                         true -> false,
                         false -> {
                             let condition_preg: u8 = match linear_term_reads_condition(terminator.terminator_kind) && terminator.condition_vreg != 0u64
-                                    && terminator.condition_vreg < MAX_TRACKED_VREGS {
+                                    && terminator.condition_vreg < assigned_preg.length {
                                 true -> assigned_preg[terminator.condition_vreg],
                                 false -> |bound_ir|::PHYS_REG_NONE
                             };
@@ -6254,10 +6253,7 @@ machine linear_mark_params_global(
     last_use: @mutable [u16],
     definition_block: @mutable [u8]
 )
-    requires last_use.length == MAX_TRACKED_VREGS
-        && definition_block.length == MAX_TRACKED_VREGS
-        && parameter_index <= parameter_count
-        && parameter_count <= 8u64
+    requires last_use.length > 8u64 && definition_block.length == last_use.length && parameter_index <= parameter_count && parameter_count <= 8u64
     terminates by parameter_count - parameter_index
 {
     match parameter_index >= parameter_count {
@@ -6351,7 +6347,7 @@ machine linear_run_multiblock(
         && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
 {
-    mutable incoming_rows: [|bound_ir|::ScalarInput; |bound_ir|::MAX_PARAMETERS];
+    mutable incoming_rows: [|bound_ir|::ScalarInput; 8];
     mutable incoming_metadata: |frame_proto|::ScalarInputs;
     let parameters_ok: bool8 = parameter_inputs(
         carriers,
@@ -6361,11 +6357,11 @@ machine linear_run_multiblock(
         @mutable incoming_rows[..],
         @mutable incoming_metadata
     );
-    mutable last_use: [u16; MAX_TRACKED_VREGS];
-    mutable defined_check: [bool8; MAX_TRACKED_VREGS];
-    mutable definition_block: [u8; MAX_TRACKED_VREGS];
-    mutable assigned_preg: [u8; MAX_TRACKED_VREGS];
-    mutable virtual_register_slot: [u8; MAX_TRACKED_VREGS];
+    mutable last_use: [u16; LINEAR_INLINE_VREGS];
+    mutable defined_check: [bool8; LINEAR_INLINE_VREGS];
+    mutable definition_block: [u8; LINEAR_INLINE_VREGS];
+    mutable assigned_preg: [u8; LINEAR_INLINE_VREGS];
+    mutable virtual_register_slot: [u8; LINEAR_INLINE_VREGS];
     mutable free_mask: u32 = linear_initial_free_mask(pool_length);
     let seeded: bool8 = parameters_ok && linear_seed_params(
         abi,
@@ -6580,7 +6576,7 @@ machine try_allocate_single_block_linear(
             let istart: u64 = block.instructions_start;
             let ilen: u64 = block.instructions_len;
             let ret_ok: bool8 = (terminator.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || terminator.terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT)
-                && terminator.high_result_vreg == 0u64 && terminator.condition_vreg < MAX_TRACKED_VREGS;
+                && terminator.high_result_vreg == 0u64 && terminator.condition_vreg < LINEAR_INLINE_VREGS;
             let parameter_count: u64 = function.parameter_count;
             let span_ok: bool8 = function.blocks_start == 0u64 && function.blocks_len == 1u64 && function.entry_block_id == block.block_id && !function.indirect_result
                 && parameter_count <= 8u64 && ret_ok && istart <= selected.instruction_count && ilen <= selected.instruction_count - istart && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -6588,7 +6584,7 @@ machine try_allocate_single_block_linear(
             match !span_ok || parameter_count > 8u64 {
                 true -> false,
                 false -> {
-                    mutable incoming_rows: [|bound_ir|::ScalarInput; |bound_ir|::MAX_PARAMETERS];
+                    mutable incoming_rows: [|bound_ir|::ScalarInput; 8];
                     mutable incoming_metadata: |frame_proto|::ScalarInputs;
                     let parameters_ok: bool8 = parameter_inputs(
                         carriers,
@@ -6598,10 +6594,10 @@ machine try_allocate_single_block_linear(
                         @mutable incoming_rows[..],
                         @mutable incoming_metadata
                     );
-                    mutable last_use: [u16; MAX_TRACKED_VREGS];
-                    mutable defined_check: [bool8; MAX_TRACKED_VREGS];
-                    mutable assigned_preg: [u8; MAX_TRACKED_VREGS];
-                    mutable virtual_register_slot: [u8; MAX_TRACKED_VREGS];
+                    mutable last_use: [u16; LINEAR_INLINE_VREGS];
+                    mutable defined_check: [bool8; LINEAR_INLINE_VREGS];
+                    mutable assigned_preg: [u8; LINEAR_INLINE_VREGS];
+                    mutable virtual_register_slot: [u8; LINEAR_INLINE_VREGS];
                     mutable free_mask: u32 = linear_initial_free_mask(pool_length);
                     let seeded: bool8 = parameters_ok && linear_seed_params(
                         abi,
@@ -6621,7 +6617,7 @@ machine try_allocate_single_block_linear(
                                 true -> terminator.condition_vreg,
                                 false -> 0u64
                             };
-                            match ret_virtual_register != 0u64 && (ret_virtual_register >= MAX_TRACKED_VREGS || !defined_check[ret_virtual_register]) {
+                            match ret_virtual_register != 0u64 && (ret_virtual_register >= LINEAR_INLINE_VREGS || !defined_check[ret_virtual_register]) {
                                 true -> false,
                                 false -> {
                                     match ret_virtual_register != 0u64 {

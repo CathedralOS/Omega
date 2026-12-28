@@ -229,23 +229,25 @@ public data ScalarInputs [copy] {
     stack_bytes: u16;
 }
 
-// The caller and callee can be selected in different function batches.
-// Both project the same admitted signature through the direct call plan.
-public machine direct_inputs(
+// Unbounded pure caller-slice variant of `direct_inputs` lifting the legacy
+// 64-parameter stack array and 512-byte stack extent ceilings up to the natural
+// u16 aligned extent limit (65,520 bytes).
+public machine direct_inputs_into(
     abi: u8,
     bits: @[u16],
     rows: @mutable [|bound_ir|::ScalarInput],
-    inputs: @mutable ScalarInputs
+    inputs: @mutable ScalarInputs,
+    shapes: @mutable [|convention|::ValueShape],
+    parameters: @mutable [|placement|::PlacementRef],
+    locations: @mutable [|convention|::ValueLocation],
+    clobbers: @mutable [|arch|::MachineRegister],
+    ranges: @mutable [|call_plan|::ByteInterval],
+    stack: @mutable [|call_plan|::ByteInterval]
 ) -> bool8 {
-    mutable shapes: [|convention|::ValueShape; |bound_ir|::MAX_PARAMETERS];
-    mutable parameters: [|placement|::PlacementRef; |bound_ir|::MAX_PARAMETERS];
-    mutable locations: [|convention|::ValueLocation; |bound_ir|::MAX_PARAMETERS];
-    mutable clobbers: [|arch|::MachineRegister; 256];
-    mutable ranges: [|call_plan|::ByteInterval; |bound_ir|::MAX_PARAMETERS];
-    mutable stack: [|call_plan|::ByteInterval; |bound_ir|::MAX_PARAMETERS];
     let count: u64 = bits.length;
     let outcome: bool8 = match {
-        count > shapes.length || count > rows.length -> false,
+        count > shapes.length || count > rows.length || count > parameters.length || count > locations.length || count > ranges.length || count > stack.length || clobbers.length < 42u64 ->
+            false,
         !describe(bits, @mutable shapes[..count], 0) -> false,
         _ -> {
             let plan: |call_plan|::CallPlanSummary = |call_plan|::evaluate_direct_only_call_plan(
@@ -253,11 +255,11 @@ public machine direct_inputs(
                 @shapes[..count],
                 false,
                 |convention|::ValueShape { .. },
-                @mutable parameters[..],
-                @mutable locations[..],
-                @mutable clobbers[..],
-                @mutable ranges[..],
-                @mutable stack[..]
+                parameters,
+                locations,
+                clobbers,
+                ranges,
+                stack
             );
             match plan.error == |call_plan|::PLAN_OK && plan.param_count == count && plan.loc_count == count {
                 true -> project(@locations[..count], rows, inputs, 0, 0),
@@ -304,12 +306,12 @@ public machine direct_inputs(
         index: u64,
         extent: u32
     ) -> bool8
-        requires index <= locations.length && locations.length <= rows.length && extent <= 512
+        requires index <= locations.length && locations.length <= rows.length && extent <= 65520u32
         terminates by locations.length - index
     {
         let outcome: bool8 = match index < locations.length {
             false -> {
-                output.stack_bytes = (((extent + 15) >> 4) << 4) as u16;
+                output.stack_bytes = (((extent + 15u32) >> 4u32) << 4u32) as u16;
                 true
             },
             true -> {
@@ -319,7 +321,7 @@ public machine direct_inputs(
                 let stacked: bool8 = location.kind == |convention|::LOC_STACK;
                 match {
                     !stacked && location.kind != |convention|::LOC_REGISTER -> false,
-                    bytes == 0 || bytes > 8 || offset > 512 || bytes > 512 - offset -> false,
+                    bytes == 0u32 || bytes > 8u32 || offset > 65520u32 || bytes > 65520u32 - offset -> false,
                     _ -> {
                         rows[index] = |bound_ir|::ScalarInput {
                             register: match stacked {
@@ -341,6 +343,34 @@ public machine direct_inputs(
         };
         outcome
     }
+}
+
+// The caller and callee can be selected in different function batches.
+// Both project the same admitted signature through the direct call plan.
+public machine direct_inputs(
+    abi: u8,
+    bits: @[u16],
+    rows: @mutable [|bound_ir|::ScalarInput],
+    inputs: @mutable ScalarInputs
+) -> bool8 {
+    mutable shapes: [|convention|::ValueShape; |bound_ir|::MAX_PARAMETERS];
+    mutable parameters: [|placement|::PlacementRef; |bound_ir|::MAX_PARAMETERS];
+    mutable locations: [|convention|::ValueLocation; |bound_ir|::MAX_PARAMETERS];
+    mutable clobbers: [|arch|::MachineRegister; 256];
+    mutable ranges: [|call_plan|::ByteInterval; |bound_ir|::MAX_PARAMETERS];
+    mutable stack: [|call_plan|::ByteInterval; |bound_ir|::MAX_PARAMETERS];
+    direct_inputs_into(
+        abi,
+        bits,
+        rows,
+        inputs,
+        @mutable shapes[..],
+        @mutable parameters[..],
+        @mutable locations[..],
+        @mutable clobbers[..],
+        @mutable ranges[..],
+        @mutable stack[..]
+    )
 }
 
 public machine frame_protocol_codec(

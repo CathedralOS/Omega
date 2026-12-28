@@ -414,3 +414,78 @@ public machine test_calling_policy_custody_gate_matches_selected_policies()
     assert_true(bad_roster.custody_status == |calling_policy_selection|::CALLING_CUSTODY_OK);
     assert_true(bad_roster.roster_status == |calling_policy_selection|::POLICY_ROSTER_MISSING_DECLARATION);
 }
+
+machine build_shape_chain_loop(
+    shapes: @mutable [|calling_policy_selection|::BoundaryShapeNode],
+    index: u64
+)
+    requires index <= shapes.length && shapes.length >= 1u64
+    terminates by shapes.length - index
+{
+    match index == shapes.length {
+        true -> {},
+        false -> {
+            shapes[index] = match index == 0u64 {
+                true ->
+                    |calling_policy_selection|::BoundaryShapeNode {
+                        shape_class: |calling_policy_selection|::SHAPE_CLASS_SCALAR,
+                        element_or_first_field: 0u64,
+                        field_count: 0u64
+                    },
+                false ->
+                    |calling_policy_selection|::BoundaryShapeNode {
+                        shape_class: |calling_policy_selection|::SHAPE_CLASS_FIXED_ARRAY,
+                        element_or_first_field: index - 1u64,
+                        field_count: 0u64
+                    }
+            };
+            build_shape_chain_loop(shapes, index + 1u64)
+        }
+    };
+}
+
+public machine test_resolve_shape_path_into_scales_beyond_64_cap()
+    satisfies AdmitCallingPolicySelectionTests::run
+    crashes? Trap
+{
+    mutable shapes80: [|calling_policy_selection|::BoundaryShapeNode; 80];
+    build_shape_chain_loop(@mutable shapes80[..], 0u64);
+    let empty_fields: [|calling_policy_selection|::BoundaryShapeField; 0] = [];
+    mutable scratch80: [|calling_policy_selection|::ShapePathSummary; 80];
+
+    // Positive: 80-node postorder shape chain (> legacy 64 cap) resolves depth 79 cleanly.
+    let deep80: |calling_policy_selection|::ShapePathSummary = |calling_policy_selection|::resolve_shape_path_into(
+        @shapes80[..],
+        @empty_fields[..],
+        79u64,
+        0u64,
+        @mutable scratch80[..]
+    );
+    assert_true(deep80.status_code == |calling_policy_selection|::SHAPE_PATH_FOUND && deep80.path_depth == 79u64);
+
+    // Positive: resolve_opaque_movement_into works across the same 80-shape chain.
+    let parameter_roots: [u64; 1] = [79u64];
+    let native_parameters: [|calling_policy_selection|::NativeParameterMapping; 1] = [|calling_policy_selection|::NativeParameterMapping { is_semantic_formal: true, formal_ordinal: 0u64, semantic_shape_root: 79u64, native_ordinal: 0u64 }];
+    let moved80: |calling_policy_selection|::OpaqueMovementSummary = |calling_policy_selection|::resolve_opaque_movement_into(
+        @shapes80[..],
+        @empty_fields[..],
+        @parameter_roots[..],
+        false,
+        0u64,
+        @native_parameters[..],
+        0u64,
+        @mutable scratch80[..]
+    );
+    assert_true(moved80.status_code == |calling_policy_selection|::MOVEMENT_PARAMETER && moved80.path_depth == 79u64);
+
+    // Negative twin: undersized 64-entry caller scratch fails closed with SHAPE_PATH_OUT_OF_RANGE.
+    mutable scratch64: [|calling_policy_selection|::ShapePathSummary; 64];
+    let too_small: |calling_policy_selection|::ShapePathSummary = |calling_policy_selection|::resolve_shape_path_into(
+        @shapes80[..],
+        @empty_fields[..],
+        79u64,
+        0u64,
+        @mutable scratch64[..]
+    );
+    assert_true(too_small.status_code == |calling_policy_selection|::SHAPE_PATH_OUT_OF_RANGE);
+}

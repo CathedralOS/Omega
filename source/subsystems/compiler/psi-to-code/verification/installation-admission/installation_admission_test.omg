@@ -1204,3 +1204,266 @@ public machine test_with_generated_effects_composes_and_preserves_opaque_control
     require_true(!clean.opaque_control);
     require_true(|cp|::require_without_floating_state(clean) == |cp|::CPU_OK);
 }
+
+machine fill_180_dedicated_arrival_vectors(
+    entries: @mutable [|arrival|::ArrivalEntryInput],
+    reqs: @mutable [|admit_installation_guards|::InstalledStackRequirement],
+    index: u64
+)
+    requires entries.length == 200u64 && reqs.length == 200u64 && index <= 200u64
+    terminates by 200u64 - index
+{
+    match index == 200u64 {
+        true -> {},
+        false -> {
+            // 200 vectors (0..199): vectors 20..199 each get a distinct dedicated domain class
+            // 100..279 (180 distinct overflow domain classes > legacy DOMAIN_PEAK_OVERFLOW_BUCKETS = 128).
+            let has_dom: bool8 = index >= 20u64;
+            let dom_cls: u16 = match has_dom {
+                true -> (index + 80u64) as u16,
+                false -> 0u16
+            };
+            let entry_bytes: u64 = 64u64 + (index % 4u64) * 16u64;
+            entries[index] = |arrival|::ArrivalEntryInput {
+                placement_index: index * 10u64 + 1u64,
+                vector: index as u16,
+                has_dedicated_domain: has_dom,
+                domain_class: dom_cls,
+                bytes: entry_bytes,
+                alignment: 16u32
+            };
+            reqs[index] = |admit_installation_guards|::InstalledStackRequirement {
+                installation_machine: 1u32,
+                operation_id: 2u32,
+                placement_index: index * 10u64 + 1u64,
+                psi: 6666u64,
+                target: 1u32,
+                entry_machine: 1u32,
+                body_bytes: entry_bytes,
+                bridge_bytes: 0u64,
+                call_stack_bias: 0u64,
+                alignment: 16u32,
+                has_fault_exclusion: true,
+                has_arrival: false,
+                arrival_root_reserve: 0u64,
+                arrival_domain_bytes: 0u64
+            };
+            fill_180_dedicated_arrival_vectors(entries, reqs, index + 1u64)
+        }
+    };
+}
+
+machine verify_180_dedicated_arrival_reqs(
+    reqs: @[|admit_installation_guards|::InstalledStackRequirement],
+    index: u64
+) -> bool8
+    requires reqs.length == 200u64 && index <= 200u64
+    terminates by 200u64 - index
+{
+    let outcome: bool8 = match index == 200u64 {
+        true -> true,
+        false -> {
+            let expected_own: u64 = 64u64 + (index % 4u64) * 16u64;
+            let ok: bool8 = reqs[index].has_arrival && reqs[index].arrival_domain_bytes >= expected_own;
+            match ok {
+                false -> false,
+                true -> verify_180_dedicated_arrival_reqs(reqs, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine fill_32_block_chain(
+    blocks: @mutable [|ctrl_spills|::SelectedBlockInput],
+    last_stores: @mutable [u64],
+    index: u64
+)
+    requires
+    blocks.length == 32u64 && last_stores.length == 32u64 && index <= 32u64
+    terminates by 32u64 - index
+{
+    match index == 32u64 {
+        true -> {},
+        false -> {
+            let succ_count: u64 = match index + 1u64 < 32u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let next_block: u64 = match index + 1u64 < 32u64 {
+                true -> index + 1u64,
+                false -> 0u64
+            };
+            blocks[index] = |ctrl_spills|::SelectedBlockInput {
+                block_id: index,
+                succ_count: succ_count,
+                succs: [next_block, 0u64, 0u64, 0u64],
+                has_trap_terminator: 0u64,
+                terminator_kind: |ctrl_spills|::KIND_OTHER,
+                has_body_privileged_crash: 0u64
+            };
+            last_stores[index] = match index == 0u64 {
+                true -> 901u64,
+                false -> 0u64
+            };
+            fill_32_block_chain(blocks, last_stores, index + 1u64)
+        }
+    };
+}
+
+machine build_load_chain_expr(
+    nodes: @mutable [|sel_exprs|::ExprNode],
+    count: @mutable u64,
+    current_id: u64,
+    steps_remaining: u64
+) -> u64
+    requires steps_remaining <= 1000u64
+    terminates by steps_remaining
+{
+    let outcome: u64 = match steps_remaining == 0u64 {
+        true -> current_id,
+        false -> {
+            let next_ref: |sel_exprs|::ExprRef = |sel_exprs|::expr_load_slice(nodes, count, current_id, 8u64, steps_remaining + 100u64);
+            match next_ref.status == |sel_exprs|::EXPR_OK {
+                false -> 9999u64,
+                true -> build_load_chain_expr(nodes, count, next_ref.node_id, steps_remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine test_arrival_overflow_and_selected_slice_scale_beyond_legacy_caps(
+    bufs: @mutable InstallationAdmissionBufs
+)
+    satisfies InstallationAdmissionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Positive: 200 vectors with 180 distinct dedicated overflow domains (> legacy DOMAIN_PEAK_OVERFLOW_BUCKETS = 128).
+    mutable entries200: [|arrival|::ArrivalEntryInput; 200];
+    mutable reqs200: [|admit_installation_guards|::InstalledStackRequirement; 200];
+    fill_180_dedicated_arrival_vectors(@mutable entries200[..], @mutable reqs200[..], 0u64);
+    let scope200: |arrival|::ArrivalScopeSpec = |arrival|::ArrivalScopeSpec {
+        machine_id: 1u32,
+        operation_id: 2u32,
+        fatal_count: 32u64,
+        ack_count: 168u64,
+        has_delivery: true,
+        delivery_psi: 6666u64,
+        delivery_entry: 1u32,
+        has_context_anchor: true
+    };
+    let root200: |arrival|::PhysicalStackRoot = |arrival|::PhysicalStackRoot { present: true, adapter_machine: 1u32, semantic_entry: 1u32 };
+    let rc200: u32 = |installation_admission|::ia_compose_arrival_domains(scope200, @entries200[..], @mutable reqs200[..], root200, @mutable bufs.arr_scratch);
+    require_true(rc200 == |arrival|::ARRIVAL_OK);
+    require_true(verify_180_dedicated_arrival_reqs(@reqs200[..], 0u64));
+
+    // Negative twin 1: NMI (vector 2) colliding with vector 199 dedicated domain fails closed with ARRIVAL_ERR_RELOAD_DEDICATED_TOP.
+    entries200[2u64].has_dedicated_domain = true;
+    entries200[2u64].domain_class = entries200[199u64].domain_class;
+    let rc200_bad: u32 = |installation_admission|::ia_compose_arrival_domains(
+        scope200,
+        @entries200[..],
+        @mutable reqs200[..],
+        root200,
+        @mutable bufs.arr_scratch
+    );
+    require_true(rc200_bad == |arrival|::ARRIVAL_ERR_RELOAD_DEDICATED_TOP);
+
+    // 2. Positive: verify_selected_spill_and_expression_slice with 32 blocks (> legacy 16), 44 expr nodes (> legacy 32), depth 20 (> legacy 16).
+    mutable blocks32: [|ctrl_spills|::SelectedBlockInput; 32];
+    mutable last_stores32: [u64; 32];
+    fill_32_block_chain(@mutable blocks32[..], @mutable last_stores32[..], 0u64);
+    mutable spill32: [|ctrl_spills|::SpillWriter; 32];
+    let no_reload_stores: [|ctrl_spills|::BlockStore; 0] = [];
+    let ops: [|sel_exprs|::InstrOperand; 1] = [|sel_exprs|::InstrOperand { operand_index: 3u64, virtual_register: 77u64 }];
+    mutable expr_nodes64: [|sel_exprs|::ExprNode; 64];
+    mutable expr_count: u64 = 0u64;
+    let base_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_parameter_slice(@mutable expr_nodes64[..], @mutable expr_count, 5u64);
+    let base_b: |sel_exprs|::ExprRef = |sel_exprs|::expr_parameter_slice(@mutable expr_nodes64[..], @mutable expr_count, 5u64);
+    require_true(base_a.status == |sel_exprs|::EXPR_OK && base_b.status == |sel_exprs|::EXPR_OK);
+    let lhs_deep: u64 = build_load_chain_expr(@mutable expr_nodes64[..], @mutable expr_count, base_a.node_id, 20u64);
+    let rhs_deep: u64 = build_load_chain_expr(@mutable expr_nodes64[..], @mutable expr_count, base_b.node_id, 20u64);
+    require_true(expr_count == 42u64 && lhs_deep < expr_count && rhs_deep < expr_count);
+    mutable stack_a32: [u64; 32];
+    mutable stack_b32: [u64; 32];
+    mutable stack_d32: [u64; 32];
+    let ok_sel: |selected|::SelectedSpillExpressionOutcome = |selected|::verify_selected_spill_and_expression_slice(
+        @blocks32[..],
+        32u64,
+        0u64,
+        @last_stores32[..],
+        @mutable spill32[..],
+        31u64,
+        @no_reload_stores[..],
+        0u64,
+        10u64,
+        @ops[..],
+        1u64,
+        3u64,
+        @expr_nodes64[..],
+        expr_count,
+        lhs_deep,
+        rhs_deep,
+        24u64,
+        131071u64,
+        @mutable stack_a32[..],
+        @mutable stack_b32[..],
+        @mutable stack_d32[..]
+    );
+    require_true(ok_sel.status == |selected|::SEL_OK && ok_sel.resolved_store_id == 901u64 && ok_sel.operand_vreg == 77u64 && ok_sel.expressions_equivalent);
+
+    // Negative twin 2: undersized 16-entry spill_entries slice fails closed on 32 blocks.
+    mutable spill16: [|ctrl_spills|::SpillWriter; 16];
+    let bad_spill: |selected|::SelectedSpillExpressionOutcome = |selected|::verify_selected_spill_and_expression_slice(
+        @blocks32[..],
+        32u64,
+        0u64,
+        @last_stores32[..],
+        @mutable spill16[..],
+        31u64,
+        @no_reload_stores[..],
+        0u64,
+        10u64,
+        @ops[..],
+        1u64,
+        3u64,
+        @expr_nodes64[..],
+        expr_count,
+        lhs_deep,
+        rhs_deep,
+        24u64,
+        131071u64,
+        @mutable stack_a32[..],
+        @mutable stack_b32[..],
+        @mutable stack_d32[..]
+    );
+    require_true(bad_spill.status == |selected|::SEL_ERR_UNMATCHED_PHYSICAL_INSTR && bad_spill.spill_writer_status == |ctrl_spills|::ERR_CAPACITY);
+
+    // Negative twin 3: depth cap 16 (< chain depth 20) fails closed with SEL_ERR_TRAP_REALIZATION_DIFFERS.
+    let shallow_eq: |selected|::SelectedSpillExpressionOutcome = |selected|::verify_selected_spill_and_expression_slice(
+        @blocks32[..],
+        32u64,
+        0u64,
+        @last_stores32[..],
+        @mutable spill32[..],
+        31u64,
+        @no_reload_stores[..],
+        0u64,
+        10u64,
+        @ops[..],
+        1u64,
+        3u64,
+        @expr_nodes64[..],
+        expr_count,
+        lhs_deep,
+        rhs_deep,
+        16u64,
+        131071u64,
+        @mutable stack_a32[..],
+        @mutable stack_b32[..],
+        @mutable stack_d32[..]
+    );
+    require_true(shallow_eq.status == |selected|::SEL_ERR_TRAP_REALIZATION_DIFFERS && !shallow_eq.expressions_equivalent);
+}
