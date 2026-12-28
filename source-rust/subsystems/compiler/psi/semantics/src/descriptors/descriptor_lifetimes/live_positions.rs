@@ -776,6 +776,83 @@ fn run_live_positions_with_scratch(
                 }
                 continue;
             }
+            if edge.effects.is_empty() {
+                let binding_source_mask = if edge.bindings.is_empty() {
+                    0u64
+                } else {
+                    edge.bindings.iter().fold(0u64, |mask, binding| {
+                        mask | root_bit(binding.source.observation().root)
+                    })
+                };
+                for out_i in 0..out_count {
+                    let out_loc = scratch.outputs[out_i];
+                    if cutoff.is_some_and(|dead_tail_cutoff| {
+                        dead_tail_cutoff
+                            .stops_after(scratch.locs[out_loc as usize].location.root, position)
+                    }) {
+                        continue;
+                    }
+                    let (survives, out_rbit) = {
+                        let entry = &scratch.locs[out_loc as usize];
+                        let output = &entry.location;
+                        let killed = (!edge.borrowed_header_ends.is_empty()
+                            && output.path.is_empty()
+                            && edge.borrowed_header_ends.contains(&output.root))
+                            || edge
+                                .parameters
+                                .iter()
+                                .chain(&edge.definitions)
+                                .any(|definition| definition.contains(output));
+                        (!killed, entry.root_bit)
+                    };
+                    if survives {
+                        let next_occ = scratch.intern_occ(target_idx, out_loc);
+                        let edge_index = scratch.pred_edges.len() as u32;
+                        let next_head = &mut scratch.occurrences[next_occ as usize].pred_head;
+                        scratch.pred_edges.push((occ_id, *next_head));
+                        *next_head = edge_index;
+                    }
+                    if (binding_source_mask & out_rbit) != 0 {
+                        scratch.derived.clear();
+                        {
+                            let output = &scratch.locs[out_loc as usize].location;
+                            let derived = &mut scratch.derived;
+                            if borrowed_authority {
+                                for (actual, parameter) in edge.authority_derivations() {
+                                    if let Some(moved) = output.transported(actual, parameter) {
+                                        derived.push(moved);
+                                    }
+                                }
+                                derived.extend(edge.borrowed_authority(output));
+                            } else {
+                                for (actual, parameter) in edge.derivations() {
+                                    if let Some(moved) = output.transported(actual, parameter) {
+                                        derived.push(moved);
+                                    }
+                                }
+                            }
+                            for binding in &edge.bindings {
+                                if let Some(source) = binding.indexed_borrow_source()
+                                    && source.overlaps(output)
+                                {
+                                    derived.push(binding.parameter.clone());
+                                }
+                            }
+                        }
+                        let mut derived = std::mem::take(&mut scratch.derived);
+                        for destination in derived.drain(..) {
+                            let dest_loc = scratch.intern_loc(destination);
+                            let next_occ = scratch.intern_occ(target_idx, dest_loc);
+                            let edge_index = scratch.pred_edges.len() as u32;
+                            let next_head = &mut scratch.occurrences[next_occ as usize].pred_head;
+                            scratch.pred_edges.push((occ_id, *next_head));
+                            *next_head = edge_index;
+                        }
+                        scratch.derived = derived;
+                    }
+                }
+                continue;
+            }
             for out_i in 0..out_count {
                 let out_loc = scratch.outputs[out_i];
                 if cutoff.is_some_and(|dead_tail_cutoff| {

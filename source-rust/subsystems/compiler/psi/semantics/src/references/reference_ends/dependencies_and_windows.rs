@@ -115,6 +115,7 @@ pub(super) fn add_dependencies(
             None,
             dependencies,
             live,
+            |_| true,
         );
     }
     Ok(parents)
@@ -128,6 +129,7 @@ pub(super) fn record_parent_homes(
     surviving_homes: Option<ParentHomes<'_>>,
     dependencies: &mut PositionMap<Vec<(DescriptorLocation, DescriptorLocation)>>,
     live: &mut PositionMap<Vec<DescriptorLocation>>,
+    keep_position: impl Fn(DescriptorPosition) -> bool,
 ) -> bool {
     let mut missing_home = false;
     let mut parents_at = |at: DescriptorPosition| {
@@ -140,6 +142,9 @@ pub(super) fn record_parent_homes(
     // An opaque or provider result can keep an input borrowed without granting
     // access to it. Keep that input alive while the result still needs it.
     for (&at, demanded) in &child.demanded {
+        if !keep_position(at) {
+            continue;
+        }
         if !demanded.is_empty()
             && !child
                 .authorized
@@ -156,6 +161,9 @@ pub(super) fn record_parent_homes(
     // borrow surviving inside one arm of a branch-joined sum) still forbids
     // releasing its parent loan at `at`.
     for &at in &child.live {
+        if !keep_position(at) {
+            continue;
+        }
         if !child.authorized.get(&at).is_some_and(|set| !set.is_empty())
             && let Some(parents) = parents_at(at)
         {
@@ -164,6 +172,9 @@ pub(super) fn record_parent_homes(
         }
     }
     let mut record = |at: DescriptorPosition, children: &FlatIdSet<DescriptorLocation>| {
+        if !keep_position(at) {
+            return;
+        }
         // A narrowed window carries its parent's authority. Its own moved
         // or copied homes can therefore occur in both continuations.
         // Another home of this child is never a parent to release after it.

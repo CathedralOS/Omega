@@ -187,7 +187,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         ));
                     }
                 }
-                if settled {
+                if settled && !receipts.is_empty() {
                     self.plan.record_completion_receipts(site, receipts);
                 }
             } else {
@@ -196,7 +196,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         "call transfers differ from exact incoming custody",
                     ));
                 }
-                if settled {
+                if settled && !transfers.is_empty() {
                     self.plan.record_call_transfers(site, transfers);
                 }
             }
@@ -582,7 +582,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     "terminal call claim rows differ from actual custody",
                 ));
             }
-            if settled {
+            if settled && !rows.is_empty() {
                 self.plan.record_call_transfers(site, rows);
             }
         }
@@ -683,7 +683,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     "cleanup transfers differ from exact incoming custody",
                 ));
             }
-            if settled {
+            if settled && !transfers.is_empty() {
                 self.plan.record_call_transfers(site, transfers);
             }
         }
@@ -691,10 +691,12 @@ impl<'shared, 'types> Flow<'shared, 'types> {
     }
     pub(crate) fn unreachable_block(&mut self, block: &terminal_psi::Block) {
         for operation in &block.operations {
-            if let Some(position) = self.fresh_results.position(operation.id)
-                && let Some(fresh) = self.fresh_results.get_at(position)
+            if !self.fresh_results.is_empty()
+                && let Some(fresh) = self.fresh_results.get(operation.id)
             {
-                self.plan.operation_results.set_at(position, fresh);
+                self.plan
+                    .operation_results
+                    .set_or_insert(operation.id, fresh);
             }
             if matches!(
                 operation.kind,

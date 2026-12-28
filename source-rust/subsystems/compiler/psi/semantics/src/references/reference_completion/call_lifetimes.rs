@@ -96,16 +96,19 @@ fn retain_call_lifetime(
         if previous.returned_origin != lifetime.returned_origin {
             previous.returned_origin = None;
         }
-        previous.live.extend(lifetime.live);
-        for (at, names) in lifetime.demanded {
-            previous.demanded.entry_or_default(at).extend(names);
-        }
-        for (at, names) in lifetime.surviving {
-            previous.surviving.entry_or_default(at).extend(names);
-        }
-        for (at, names) in lifetime.authorized {
-            previous.authorized.entry_or_default(at).extend(names);
-        }
+        previous.live.merge_sorted(lifetime.live);
+        previous.demanded.merge_with(
+            lifetime.demanded,
+            crate::descriptor_results::FlatIdSet::merge_sorted,
+        );
+        previous.surviving.merge_with(
+            lifetime.surviving,
+            crate::descriptor_results::FlatIdSet::merge_sorted,
+        );
+        previous.authorized.merge_with(
+            lifetime.authorized,
+            crate::descriptor_results::FlatIdSet::merge_sorted,
+        );
     } else {
         retained.push(RetainedCallLoan {
             upgraded_mutability,
@@ -153,65 +156,6 @@ fn indexed_descriptor_lifetime(
         }
         None => crate::descriptor_lifetimes::descriptor_location_lifetime(flow, at, descriptor),
     }
-}
-
-fn retain_provider_inputs(
-    type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
-    result: &terminal_psi::StructuralOperationResult,
-    parameters: &[terminal_psi::StructuralParameterDeclaration],
-    arguments: &[terminal_psi::StructuralArgument],
-    slots: &[crate::descriptor_results::DescriptorResultSlot],
-    at: crate::descriptor_lifetimes::DescriptorPosition,
-    flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
-    index: Option<CallLifetimeIndex<'_>>,
-    retained: &mut Vec<RetainedCallLoan>,
-) -> Result<(), &'static str> {
-    use crate::descriptor_results::DescriptorStoredOrigin;
-    for slot in slots {
-        slot.visit(
-            result.structural_type,
-            &mut Vec::new(),
-            &mut |path, containing_type, slot| {
-                let declared = type_index
-                    .descriptor_location_type(containing_type, &slot.path)
-                    .and_then(|ty| type_index.find(ty));
-                if !declared.is_some_and(|row| {
-                    row.shape.is_borrowed_descriptor() || row.has_erased_lifetimes
-                }) && borrowed_descriptor_shape(type_index, containing_type, &slot.path)
-                    .is_none()
-                {
-                    return Ok(());
-                }
-                let descriptor = crate::descriptor_lifetimes::DescriptorLocation {
-                    root: result.place,
-                    path: path.to_vec(),
-                };
-                let mut pending = Vec::new();
-                for origin in &slot.origins {
-                    if let DescriptorStoredOrigin::Provider(provider) = origin {
-                        pending.extend(
-                            provider
-                                .lifetime_dependencies
-                                .iter()
-                                .map(|debt| &debt.origin),
-                        );
-                    }
-                }
-                if pending.is_empty() {
-                    return Ok(());
-                }
-                let lifetime = indexed_descriptor_lifetime(flow, at, &descriptor, index);
-                if lifetime.live.contains(&at) {
-                    return Err("returned provider dependency crosses its own call formation");
-                }
-                retain_result_dependencies(
-                    type_index, parameters, arguments, pending, &lifetime, retained,
-                )?;
-                Ok::<(), &'static str>(())
-            },
-        )?;
-    }
-    Ok(())
 }
 
 fn retain_result_dependencies(
@@ -1113,6 +1057,8 @@ fn reference_call_lifetimes_with_index(
                     }
                 )
             });
+        let mut cached_binding_lifetime: Option<crate::descriptor_lifetimes::DescriptorLifetime> =
+            None;
         for (ordinal, (position, bound)) in source_positions
             .into_iter()
             .zip(binding.sources)
@@ -1173,7 +1119,9 @@ fn reference_call_lifetimes_with_index(
                     "returned reference does not retain an actual input loan",
                 ));
             }
-            let mut lifetime = compute_lifetime(&descriptor);
+            let mut lifetime = cached_binding_lifetime
+                .get_or_insert_with(|| compute_lifetime(&descriptor))
+                .clone();
             if input_choice {
                 lifetime.returned_origin = Some(std::sync::Arc::new(
                     crate::descriptor_lifetimes::ReturnedLoanOrigin {
@@ -1257,105 +1205,174 @@ fn reference_call_lifetimes_with_index(
                 type_index
                     .descriptor_path(containing_type, &slot.path)
                     .ok_or_else(|| refuse("returned view slot has no typed result leaf"))?;
-                let Some(result_shape) = borrowed_descriptor_shape(type_index, containing_type, &slot.path) else {
-                    return Ok(());
-                };
-                let descriptor = DescriptorLocation {
-                    root: result.place,
-                    path: path.to_vec(),
-                };
-                for origin in &slot.origins {
-                    let upgraded = crate::stored_reference_access(&result_shape) == Some(StructuralAccess::MutableBorrow)
-                        && matches!(origin,
-                        crate::descriptor_results::DescriptorStoredOrigin::Parameter { projection, .. }
-                            | crate::descriptor_results::DescriptorStoredOrigin::IncomingContents { projection, .. }
-                            if projection.upgraded_mutability
-                    );
-                    if upgraded {
-                        let (position, path) = super::super::reference_origins::descriptor_regions::descriptor_input_origin_path(
-                            &module.types.structural_types, parameters, origin,
-                        ).map_err(refuse)?;
-                        let argument = arguments.get(position)
-                            .ok_or_else(|| refuse("upgraded view result has no actual input"))?;
-                        let formal = &parameters[position];
-                        let mut input_path = Vec::new();
-                        for step in path {
-                            if crate::runtime_structural_path_tip(type_index, formal.structural_type, &input_path)
-                                .is_some_and(|row| row.shape.is_view_descriptor())
-                            {
-                                break;
-                            }
-                            let terminal_psi::ReferenceOriginProjection::Exact(segment) = step else { break; };
-                            input_path.push(segment);
+                let result_shape =
+                    borrowed_descriptor_shape(type_index, containing_type, &slot.path);
+                let mut cached_lifetime: Option<crate::descriptor_lifetimes::DescriptorLifetime> =
+                    None;
+                let ensure_lifetime =
+                    |cached: &mut Option<crate::descriptor_lifetimes::DescriptorLifetime>| {
+                        if cached.is_none() {
+                            let descriptor = DescriptorLocation {
+                                root: result.place,
+                                path: path.to_vec(),
+                            };
+                            *cached = Some(compute_lifetime(&descriptor));
                         }
-                        let mut actual_path = argument.path.clone();
-                        actual_path.extend(input_path);
-                        let lifetime = compute_lifetime(&descriptor);
-                        if lifetime.live.contains(&at) {
-                            return Err(refuse("upgraded view result loan crosses its own call formation"));
-                        }
-                        retain_call_lifetime(&mut retained, position, retained_call_path(argument, &actual_path), true, lifetime);
-                        continue;
-                    }
-                    let crate::descriptor_results::DescriptorStoredOrigin::Parameter {
-                        position,
-                        projection,
-                    } = origin
-                    else {
-                        continue;
                     };
-                    // A formal that is itself a view hands back the descriptor
-                    // it was given, or a window of it: that view's backing is
-                    // the original one, not the argument's storage.
-                    let formal = parameters
-                        .get(*position)
-                        .and_then(|formal| type_index.find(formal.structural_type))
-                        .ok_or_else(|| refuse("returned view input has no typed formal"))?;
-                    if is_view(&formal.shape)
-                        || projection
-                            .path
-                            .contains(&terminal_psi::StructuralPathSegment::Referent)
+                if let Some(ref result_shape) = result_shape {
+                    for origin in &slot.origins {
+                        let upgraded = crate::stored_reference_access(result_shape)
+                            == Some(StructuralAccess::MutableBorrow)
+                            && matches!(
+                                origin,
+                                crate::descriptor_results::DescriptorStoredOrigin::Parameter {
+                                    projection,
+                                    ..
+                                } | crate::descriptor_results::DescriptorStoredOrigin::IncomingContents {
+                                    projection,
+                                    ..
+                                } if projection.upgraded_mutability
+                            );
+                        if upgraded {
+                            let (position, input_origin_path) = super::super::reference_origins::descriptor_regions::descriptor_input_origin_path(
+                                &module.types.structural_types, parameters, origin,
+                            ).map_err(refuse)?;
+                            let argument = arguments.get(position).ok_or_else(|| {
+                                refuse("upgraded view result has no actual input")
+                            })?;
+                            let formal = &parameters[position];
+                            let mut input_path = Vec::new();
+                            for step in input_origin_path {
+                                if crate::runtime_structural_path_tip(
+                                    type_index,
+                                    formal.structural_type,
+                                    &input_path,
+                                )
+                                .is_some_and(|row| row.shape.is_view_descriptor())
+                                {
+                                    break;
+                                }
+                                let terminal_psi::ReferenceOriginProjection::Exact(segment) = step
+                                else {
+                                    break;
+                                };
+                                input_path.push(segment);
+                            }
+                            let mut actual_path = argument.path.clone();
+                            actual_path.extend(input_path);
+                            ensure_lifetime(&mut cached_lifetime);
+                            let lifetime = cached_lifetime
+                                .as_ref()
+                                .expect("lifetime populated")
+                                .clone();
+                            if lifetime.live.contains(&at) {
+                                return Err(refuse(
+                                    "upgraded view result loan crosses its own call formation",
+                                ));
+                            }
+                            retain_call_lifetime(
+                                &mut retained,
+                                position,
+                                retained_call_path(argument, &actual_path),
+                                true,
+                                lifetime,
+                            );
+                            continue;
+                        }
+                        let crate::descriptor_results::DescriptorStoredOrigin::Parameter {
+                            position,
+                            projection,
+                        } = origin
+                        else {
+                            continue;
+                        };
+                        // A formal that is itself a view hands back the descriptor
+                        // it was given, or a window of it: that view's backing is
+                        // the original one, not the argument's storage.
+                        let formal = parameters
+                            .get(*position)
+                            .and_then(|formal| type_index.find(formal.structural_type))
+                            .ok_or_else(|| refuse("returned view input has no typed formal"))?;
+                        if is_view(&formal.shape)
+                            || projection
+                                .path
+                                .contains(&terminal_psi::StructuralPathSegment::Referent)
+                        {
+                            continue;
+                        }
+                        let argument = arguments
+                            .get(*position)
+                            .ok_or_else(|| refuse("returned view input has no actual argument"))?;
+                        if argument.access == StructuralAccess::Owned {
+                            // An owned input moves into the callee, so a view it
+                            // returns is a descriptor the input carried, as when a
+                            // view passed by value comes back. The descriptor flow
+                            // transports that view's own loan; the call lends none.
+                            continue;
+                        }
+                        ensure_lifetime(&mut cached_lifetime);
+                        let lifetime = cached_lifetime
+                            .as_ref()
+                            .expect("lifetime populated")
+                            .clone();
+                        if lifetime.live.contains(&at) {
+                            return Err(refuse(
+                                "returned view loan crosses its own call formation",
+                            ));
+                        }
+                        retain_call_lifetime(
+                            &mut retained,
+                            *position,
+                            argument.path.clone(),
+                            false,
+                            lifetime,
+                        );
+                    }
+                }
+                let mut provider_pending = Vec::new();
+                for origin in &slot.origins {
+                    if let crate::descriptor_results::DescriptorStoredOrigin::Provider(provider) =
+                        origin
                     {
-                        continue;
+                        provider_pending.extend(
+                            provider
+                                .lifetime_dependencies
+                                .iter()
+                                .map(|debt| &debt.origin),
+                        );
                     }
-                    let argument = arguments
-                        .get(*position)
-                        .ok_or_else(|| refuse("returned view input has no actual argument"))?;
-                    if argument.access == StructuralAccess::Owned {
-                        // An owned input moves into the callee, so a view it
-                        // returns is a descriptor the input carried, as when a
-                        // view passed by value comes back. The descriptor flow
-                        // transports that view's own loan; the call lends none.
-                        continue;
+                }
+                if !provider_pending.is_empty() {
+                    let provider_eligible = result_shape.is_some()
+                        || type_index
+                            .descriptor_location_type(containing_type, &slot.path)
+                            .and_then(|ty| type_index.find(ty))
+                            .is_some_and(|row| {
+                                row.shape.is_borrowed_descriptor() || row.has_erased_lifetimes
+                            });
+                    if provider_eligible {
+                        ensure_lifetime(&mut cached_lifetime);
+                        let lifetime = cached_lifetime.as_ref().expect("lifetime populated");
+                        if lifetime.live.contains(&at) {
+                            return Err(refuse(
+                                "returned provider dependency crosses its own call formation",
+                            ));
+                        }
+                        retain_result_dependencies(
+                            type_index,
+                            parameters,
+                            arguments,
+                            provider_pending,
+                            lifetime,
+                            &mut retained,
+                        )
+                        .map_err(refuse)?;
                     }
-                    let lifetime = compute_lifetime(&descriptor);
-                    if lifetime.live.contains(&at) {
-                        return Err(refuse("returned view loan crosses its own call formation"));
-                    }
-                    retain_call_lifetime(
-                        &mut retained,
-                        *position,
-                        argument.path.clone(),
-                        false,
-                        lifetime,
-                    );
                 }
                 Ok::<(), crate::descriptor_results::DescriptorGraphError>(())
             },
         )?;
     }
-    retain_provider_inputs(
-        type_index,
-        result,
-        parameters,
-        arguments,
-        &slots,
-        at,
-        &flow,
-        index,
-        &mut retained,
-    )
-    .map_err(refuse)?;
     if let Some(callee) = stored_effect_callee {
         retain_stored_effect_loans(
             module,

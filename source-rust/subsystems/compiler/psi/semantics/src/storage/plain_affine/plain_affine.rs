@@ -491,7 +491,7 @@ struct Analysis<'a> {
     fences: Option<&'a fences::CallFences<'a>>,
     types: &'a [StructuralTypeDeclaration],
     type_index: &'a crate::descriptor_lifetimes::StructuralTypeIndex<'a>,
-    dispositions: permissions::DispositionTable,
+    dispositions: permissions::DispositionTable<'a>,
     regions: RegionPool,
     roots: Vec<Option<Root>>,
     borrowed_roots: Vec<usize>,
@@ -549,10 +549,11 @@ use machine::verify_schedule;
 pub use permissions::declared_multiplicity;
 #[cfg(test)]
 use permissions::prepare_disposition;
-use permissions::{analyze, prepare_disposition_sparse, validate_type_permissions};
 pub(crate) use permissions::{
-    required_parameter_multiplicity, required_result_multiplicity, validate_carried_permissions,
+    SharedDispositions, required_parameter_multiplicity, required_result_multiplicity,
+    validate_carried_permissions,
 };
+use permissions::{analyze, prepare_disposition_sparse, validate_type_permissions};
 use region_arena::{
     ArrivalHeader, ArrivalPool, EnteringTable, PLAIN_AFFINE_POOL, PlainAffineArena, RegionHandle,
     RegionPool, WorkState,

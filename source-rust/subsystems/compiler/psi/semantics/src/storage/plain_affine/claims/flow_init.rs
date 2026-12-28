@@ -191,36 +191,65 @@ impl<'shared, 'types> Flow<'shared, 'types> {
             return Err(Error::malformed("block claim names an absent formal"));
         }
         let mut fresh_results = BindingTable::default();
+        let mut last_structural_op: Option<OperationId> = None;
+        let mut needs_op_dup_check = false;
         for operation in machine.operations() {
             let Some(result) = operation.result.as_structural() else {
                 continue;
             };
+            if let Some(previous) = last_structural_op
+                && operation.id <= previous
+            {
+                needs_op_dup_check = true;
+            }
+            last_structural_op = Some(operation.id);
             let expected = catalogue.paths(result.structural_type)?;
-            let rows = if mode == Mode::Publish {
-                expected
-                    .iter()
-                    .map(|path| {
-                        Ok(Binding {
-                            claim: fresh(&mut next)?,
-                            path: path.clone(),
-                        })
-                    })
-                    .collect::<Result<Vec<_>, Error>>()?
-            } else {
-                result.claims.clone()
-            };
-            if matches!(
+            let is_call_result = matches!(
                 operation.kind,
                 Op::CallStructural { .. }
                     | Op::CallStructuralWithScalarArguments { .. }
                     | Op::CallMachine { .. }
                     | Op::BoundaryCall { .. }
-            ) {
-                let transports_result = stable_field(&operation.kind)
-                    .is_some_and(|(kind, _)| matches!(kind, Kind::Take | Kind::Swap));
-                validate_binding_paths(expected, &rows, !transports_result)?;
+            );
+            if mode == Mode::Publish {
+                if !expected.is_empty() {
+                    let rows = expected
+                        .iter()
+                        .map(|path| {
+                            Ok(Binding {
+                                claim: fresh(&mut next)?,
+                                path: path.clone(),
+                            })
+                        })
+                        .collect::<Result<Vec<_>, Error>>()?;
+                    if is_call_result {
+                        let transports_result = stable_field(&operation.kind)
+                            .is_some_and(|(kind, _)| matches!(kind, Kind::Take | Kind::Swap));
+                        validate_binding_paths(expected, &rows, !transports_result)?;
+                    }
+                    fresh_results.push(operation.id, &rows);
+                }
+            } else {
+                if is_call_result {
+                    let transports_result = stable_field(&operation.kind)
+                        .is_some_and(|(kind, _)| matches!(kind, Kind::Take | Kind::Swap));
+                    validate_binding_paths(expected, &result.claims, !transports_result)?;
+                }
+                if !result.claims.is_empty() {
+                    fresh_results.push(operation.id, &result.claims);
+                }
             }
-            fresh_results.push(operation.id, &rows);
+        }
+        if needs_op_dup_check {
+            let mut structural_op_ids: Vec<OperationId> = machine
+                .operations()
+                .filter(|operation| operation.result.as_structural().is_some())
+                .map(|operation| operation.id)
+                .collect();
+            structural_op_ids.sort_unstable();
+            if structural_op_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(Error::malformed("claim results repeat an operation"));
+            }
         }
         fresh_results.sort_unique("claim results repeat an operation")?;
         // A runtime-indexed stable write or swap re-issues its whole array
@@ -352,7 +381,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         for claim in entry_locations {
             state.put(claim)?;
         }
-        let operation_results = BindingTable::from_keys(fresh_results.keys());
+        let operation_results = BindingTable::default();
         let mut returned_claims =
             BindingTable::from_keys(machine.blocks.iter().filter_map(|block| {
                 if let Terminator::ReturnStructural { edge, .. } = &block.terminator {
@@ -419,10 +448,12 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         state: &ClaimsState,
     ) -> Result<(), Error> {
         if let Some(result) = operation.result.as_structural() {
-            if self.mode == Mode::Verify
-                && result.claims.is_empty()
-                && !state.has_claims_at(result.place)
-            {
+            if !state.has_claims_at(result.place) {
+                if self.mode == Mode::Verify && !result.claims.is_empty() {
+                    return Err(Error::malformed(
+                        "operation result claims do not match transported custody",
+                    ));
+                }
                 return Ok(());
             }
             let bindings = if self.mode == Mode::Publish {
@@ -436,14 +467,9 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     "operation result claims do not match transported custody",
                 ));
             }
-            let position =
-                self.plan
-                    .operation_results
-                    .position(operation.id)
-                    .ok_or(Error::malformed(
-                        "claim result names an undeclared operation",
-                    ))?;
-            self.plan.operation_results.set_at(position, &bindings);
+            self.plan
+                .operation_results
+                .set_or_insert(operation.id, &bindings);
         }
         Ok(())
     }

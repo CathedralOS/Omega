@@ -3,6 +3,54 @@
 use super::*;
 
 impl<'a> DescriptorAnalysis<'a> {
+    /// Returns `true` when this invocation can mutate a `DescriptorFlowStep`,
+    /// or `false` when it is provably a no-op so callers can keep `Cow::Borrowed`
+    /// without cloning the step or re-sorting inputs.
+    pub(super) fn invocation_flow_may_mutate(
+        &self,
+        machine: &DescriptorMachine,
+        position: DescriptorPosition,
+        call: &DescriptorInvocation,
+    ) -> Result<bool, DescriptorGraphError> {
+        let incomplete_step = || DescriptorGraphError::IncompleteMachine {
+            machine: machine.id,
+            position: Some(position),
+            successor: None,
+            detail: None,
+        };
+        let general = self
+            .dataflow
+            .cached_invocation_summary(call)
+            .ok_or_else(incomplete_step)?;
+        let summary = self
+            .dataflow
+            .result_for_arguments(machine.id, call, general, 0);
+        if summary.invalidates_contents {
+            return Ok(true);
+        }
+        if !summary.effects.observed().is_some_and(Vec::is_empty) {
+            return Ok(true);
+        }
+        if let Some(result) = &call.result {
+            if !machine.place_types.contains_key(&result.root) {
+                return Err(incomplete_step());
+            }
+            if summary.result.is_unobserved() {
+                return Ok(true);
+            }
+            let Some(slots) = summary.result.slots() else {
+                return Err(incomplete_step());
+            };
+            if !slots.is_empty()
+                || !summary.result.contents().is_empty()
+                || !summary.result.unknown().is_empty()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn append_invocation_flow(
         &self,
         machine: &DescriptorMachine,

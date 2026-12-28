@@ -149,22 +149,32 @@ impl ReusableSummaries {
     /// Drops cached per-machine `ValidatedGraph`s while retaining all published
     /// summaries, precise write frames, and transitive status bits.
     pub fn evict_validated_graphs(&mut self) {
+        let mut evicted: Vec<Option<Arc<super::case_flow::ValidatedGraph>>> = Vec::new();
         for slot in &mut self.tables.slots {
-            if slot.validated_graph.get().is_some() {
-                slot.validated_graph = OnceLock::new();
+            if let Some(graph) = slot.validated_graph.take() {
+                evicted.push(graph);
             }
+        }
+        if evicted.len() >= 64 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            evicted.into_par_iter().for_each(drop);
         }
     }
 
     /// Drops cached `ValidatedGraph`s only for completed slots whose callers
     /// have all finished, keeping every active callee warm.
     pub fn evict_validated_graphs_for_slots(&mut self, slots: &[usize]) {
+        let mut evicted: Vec<Option<Arc<super::case_flow::ValidatedGraph>>> = Vec::new();
         for &slot in slots {
             if let Some(entry) = self.tables.slots.get_mut(slot)
-                && entry.validated_graph.get().is_some()
+                && let Some(graph) = entry.validated_graph.take()
             {
-                entry.validated_graph = OnceLock::new();
+                evicted.push(graph);
             }
+        }
+        if evicted.len() >= 64 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            evicted.into_par_iter().for_each(drop);
         }
     }
 }
@@ -324,22 +334,32 @@ impl<'m> ModuleSummaries<'m> {
     /// Drops cached per-machine `ValidatedGraph`s while retaining all published
     /// summaries, precise write frames, and transitive status bits.
     pub fn evict_validated_graphs(&mut self) {
+        let mut evicted: Vec<Option<Arc<super::case_flow::ValidatedGraph>>> = Vec::new();
         for slot in &mut self.tables.slots {
-            if slot.validated_graph.get().is_some() {
-                slot.validated_graph = OnceLock::new();
+            if let Some(graph) = slot.validated_graph.take() {
+                evicted.push(graph);
             }
+        }
+        if evicted.len() >= 64 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            evicted.into_par_iter().for_each(drop);
         }
     }
 
     /// Drops cached `ValidatedGraph`s only for completed slots whose callers
     /// have all finished, keeping every active callee warm.
     pub fn evict_validated_graphs_for_slots(&mut self, slots: &[usize]) {
+        let mut evicted: Vec<Option<Arc<super::case_flow::ValidatedGraph>>> = Vec::new();
         for &slot in slots {
             if let Some(entry) = self.tables.slots.get_mut(slot)
-                && entry.validated_graph.get().is_some()
+                && let Some(graph) = entry.validated_graph.take()
             {
-                entry.validated_graph = OnceLock::new();
+                evicted.push(graph);
             }
+        }
+        if evicted.len() >= 64 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            evicted.into_par_iter().for_each(drop);
         }
     }
 

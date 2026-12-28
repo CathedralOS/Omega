@@ -581,12 +581,17 @@ impl DescriptorRowFamily {
             return;
         }
         let by_slot = &mut self.by_slot;
+        let mut evicted: Vec<SharedRowResult> = Vec::new();
         for &slot in slots {
             if let Some(entry) = by_slot.get_mut(slot)
-                && entry.get().is_some()
+                && let Some(row) = entry.take()
             {
-                *entry = OnceLock::new();
+                evicted.push(row);
             }
+        }
+        if evicted.len() >= 64 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            evicted.into_par_iter().for_each(drop);
         }
     }
 
@@ -596,9 +601,12 @@ impl DescriptorRowFamily {
         }
         let by_slot = &mut self.by_slot;
         self.identity = RowFamilyIdentity::next();
+        let mut evicted: Vec<SharedRowResult> = Vec::new();
         for &slot in slots {
-            if let Some(entry) = by_slot.get_mut(slot) {
-                *entry = OnceLock::new();
+            if let Some(entry) = by_slot.get_mut(slot)
+                && let Some(row) = entry.take()
+            {
+                evicted.push(row);
             }
             if let Some(checks) = self.provider_checks.get_mut(slot) {
                 *checks = None;
@@ -606,6 +614,10 @@ impl DescriptorRowFamily {
             if let Some(cell) = self.callees_by_slot.get_mut(slot) {
                 cell.take();
             }
+        }
+        if evicted.len() >= 64 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            evicted.into_par_iter().for_each(drop);
         }
     }
 
@@ -793,6 +805,48 @@ pub struct DescriptorRowView<'a> {
     rows: ViewRows<'a>,
 }
 
+/// Per-pass cache of `RowPurpose::WriteFrame` override rows and compact callee
+/// rosters for `checked_provider_slots`, scoped strictly to one write-frame
+/// inference pass. Completed wave rows are evicted alongside the shared family
+/// while `callees` stays warm so later waves never re-adapt finished overrides.
+pub(crate) struct WriteFrameOverrideCache {
+    rows: Box<[OnceLock<RowResult>]>,
+    callees: Box<[OnceLock<CachedCalleesResult>]>,
+}
+
+impl WriteFrameOverrideCache {
+    pub(crate) fn new(machine_count: usize) -> Self {
+        Self {
+            rows: (0..machine_count).map(|_| OnceLock::new()).collect(),
+            callees: (0..machine_count).map(|_| OnceLock::new()).collect(),
+        }
+    }
+
+    pub(crate) fn evict_slots(&mut self, slots: &[usize]) {
+        if slots.is_empty() {
+            return;
+        }
+        let mut evicted: Vec<RowResult> = Vec::new();
+        for &slot in slots {
+            if let Some(entry) = self.rows.get_mut(slot)
+                && let Some(row) = entry.take()
+            {
+                evicted.push(row);
+            }
+        }
+        if evicted.len() >= 64 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            evicted.into_par_iter().for_each(drop);
+        } else {
+            drop(evicted);
+        }
+    }
+
+    fn adapted(&self, slot: usize) -> Option<&DescriptorMachine> {
+        self.rows.get(slot)?.get()?.as_ref().ok()
+    }
+}
+
 #[derive(Clone, Copy)]
 enum ViewRows<'a> {
     Slice(&'a [DescriptorMachine]),
@@ -807,8 +861,8 @@ enum ViewRows<'a> {
         family: &'a DescriptorRowFamily,
         machine_slots: &'a MachineSlots,
         members: &'a [usize],
-        overrides: &'a [DescriptorMachine],
-        slot_to_override: &'a [u32],
+        override_cache: &'a WriteFrameOverrideCache,
+        checked_provider_slots: &'a [bool],
     },
 }
 
@@ -820,8 +874,8 @@ pub(crate) struct HybridWriteFrameRows<'a> {
     family: &'a DescriptorRowFamily,
     machine_slots: &'a MachineSlots,
     members: Arc<[usize]>,
-    overrides: Arc<[DescriptorMachine]>,
-    slot_to_override: Arc<[u32]>,
+    override_cache: &'a WriteFrameOverrideCache,
+    checked_provider_slots: &'a [bool],
     affected_by_override: Arc<[bool]>,
 }
 
@@ -833,8 +887,8 @@ impl<'a> HybridWriteFrameRows<'a> {
                 family: self.family,
                 machine_slots: self.machine_slots,
                 members: &self.members,
-                overrides: &self.overrides,
-                slot_to_override: &self.slot_to_override,
+                override_cache: self.override_cache,
+                checked_provider_slots: self.checked_provider_slots,
             },
         }
     }
@@ -886,13 +940,19 @@ impl<'a> DescriptorRowView<'a> {
                 analyses,
                 family,
                 members,
-                overrides,
-                slot_to_override,
+                override_cache,
+                checked_provider_slots,
                 ..
             } => (
                 &[][..],
                 None,
-                Some((analyses, family, members, overrides, slot_to_override)),
+                Some((
+                    analyses,
+                    family,
+                    members,
+                    override_cache,
+                    checked_provider_slots,
+                )),
             ),
         };
         slice
@@ -909,11 +969,15 @@ impl<'a> DescriptorRowView<'a> {
                 })
             }))
             .chain(hybrid.into_iter().flat_map(
-                |(analyses, family, members, overrides, slot_to_override)| {
+                |(analyses, family, members, override_cache, checked_provider_slots)| {
                     members.iter().filter_map(move |&slot| {
-                        let ov = slot_to_override[slot];
-                        if ov != u32::MAX {
-                            overrides.get(ov as usize)
+                        if checked_provider_slots[slot] {
+                            override_cache.adapted(slot).or_else(|| {
+                                analyses
+                                    .write_frame_override_row(override_cache, slot)
+                                    .as_ref()
+                                    .ok()
+                            })
                         } else {
                             family.adapted(slot).or_else(|| {
                                 analyses
@@ -1026,13 +1090,13 @@ impl<'a> DescriptorRowView<'a> {
                 ViewRows::SharedWithOverrides {
                     family: left_family,
                     members: left_members,
-                    overrides: left_overrides,
+                    override_cache: left_overrides,
                     ..
                 },
                 ViewRows::SharedWithOverrides {
                     family: right_family,
                     members: right_members,
-                    overrides: right_overrides,
+                    override_cache: right_overrides,
                     ..
                 },
             ) => {
@@ -1052,7 +1116,7 @@ impl<'a> DescriptorRowView<'a> {
         slot_kind: DescriptorSlotKind,
         types_len: usize,
     ) -> Option<&'a OnceLock<Option<crate::descriptors::dataflow::engine::State>>> {
-        let (analyses, family, machine_slots, members, slot_to_override) = match self.rows {
+        let (analyses, family, machine_slots, members, checked_provider_slots) = match self.rows {
             ViewRows::Shared {
                 analyses,
                 family,
@@ -1064,14 +1128,14 @@ impl<'a> DescriptorRowView<'a> {
                 family,
                 machine_slots,
                 members,
-                slot_to_override,
+                checked_provider_slots,
                 ..
             } => (
                 analyses,
                 family,
                 machine_slots,
                 members,
-                Some(slot_to_override),
+                Some(checked_provider_slots),
             ),
             ViewRows::Slice(_) => return None,
         };
@@ -1082,9 +1146,7 @@ impl<'a> DescriptorRowView<'a> {
         if !members_contains(members, slot) {
             return None;
         }
-        if let Some(map) = slot_to_override
-            && map[slot] != u32::MAX
-        {
+        if checked_provider_slots.is_some_and(|mask| mask[slot]) {
             return None;
         }
         let row = family
@@ -1122,16 +1184,20 @@ impl<'a> DescriptorRowView<'a> {
                 family,
                 machine_slots,
                 members,
-                overrides,
-                slot_to_override,
+                override_cache,
+                checked_provider_slots,
             } => {
                 let slot = machine_slots.slot(machine)?;
                 if !members_contains(members, slot) {
                     return None;
                 }
-                let ov = slot_to_override[slot];
-                if ov != u32::MAX {
-                    overrides.get(ov as usize)
+                if checked_provider_slots[slot] {
+                    override_cache.adapted(slot).or_else(|| {
+                        analyses
+                            .write_frame_override_row(override_cache, slot)
+                            .as_ref()
+                            .ok()
+                    })
                 } else {
                     family.adapted(slot).or_else(|| {
                         analyses
@@ -1281,13 +1347,15 @@ pub struct ModuleAnalyses<'m> {
     unsafe_write_services: OnceLock<[Option<semantic_vocabulary::ServiceId>; 2]>,
     domain_index: OnceLock<domain_index::StructuralDomainTables>,
     boundary_providers: OnceLock<BoundaryProviderIndex>,
-    ingress_scalar_premises: Option<Box<[bool]>>,
+    ingress_scalar_premises: Option<Arc<[bool]>>,
     membership_headers: OnceLock<
         Result<
             crate::membership_facts::PreparedMembershipHeaders,
             crate::membership_facts::MembershipError,
         >,
     >,
+    shared_dispositions: OnceLock<Arc<crate::plain_affine::SharedDispositions>>,
+    domain_allows_whole_restoration: OnceLock<Arc<[bool]>>,
 }
 
 /// Owned, lifetime-free caches detached from a `ModuleAnalyses` so a caller
@@ -1295,6 +1363,7 @@ pub struct ModuleAnalyses<'m> {
 /// and invalidate only the edited machines' adapted descriptor rows.
 pub struct ReusableModuleAnalyses {
     tracks_native_addresses: bool,
+    structural_domains_len: usize,
     machine_slots: MachineSlots,
     zeroed_cases: ReusableZeroedCases,
     dynamic_slots: OnceLock<Arc<[usize]>>,
@@ -1310,6 +1379,20 @@ pub struct ReusableModuleAnalyses {
     assembly_disposals: OnceLock<Arc<[(MachineId, usize)]>>,
     layout_properties: OnceLock<crate::StructuralLayoutProperties>,
     callee_may_store: OnceLock<Arc<[bool]>>,
+    has_access_storage_or_missing_child: OnceLock<bool>,
+    access_carrier_types: OnceLock<Box<[bool]>>,
+    claim_roster: OnceLock<Result<crate::owned_structure::ClaimRoster, ()>>,
+    unsafe_write_services: OnceLock<[Option<semantic_vocabulary::ServiceId>; 2]>,
+    domain_index: OnceLock<domain_index::StructuralDomainTables>,
+    ingress_scalar_premises: Option<Arc<[bool]>>,
+    membership_headers: OnceLock<
+        Result<
+            crate::membership_facts::PreparedMembershipHeaders,
+            crate::membership_facts::MembershipError,
+        >,
+    >,
+    shared_dispositions: OnceLock<Arc<crate::plain_affine::SharedDispositions>>,
+    domain_allows_whole_restoration: OnceLock<Arc<[bool]>>,
 }
 
 impl ReusableModuleAnalyses {
@@ -1719,6 +1802,8 @@ impl<'m> ModuleAnalyses<'m> {
             boundary_providers: OnceLock::new(),
             ingress_scalar_premises: None,
             membership_headers: OnceLock::new(),
+            shared_dispositions: OnceLock::new(),
+            domain_allows_whole_restoration: OnceLock::new(),
         })
     }
 
@@ -1741,21 +1826,40 @@ impl<'m> ModuleAnalyses<'m> {
         };
         let type_index = analyses.type_index();
         let domain_index = analyses.domain_index();
-        let flags: Box<[bool]> = module
-            .machines
-            .iter()
-            .map(|machine| {
-                machine_needs_ingress_scalar_premises(
-                    machine,
-                    type_index,
-                    &domain_index,
-                    observing_callers.contains(machine.id),
-                    has_packages,
-                    package_sites,
-                )
-            })
-            .collect();
-        analyses.ingress_scalar_premises = Some(flags);
+        let flags: Vec<bool> =
+            if module.machines.len() >= 256 && worker_budget::current_workers() > 1 {
+                use worker_budget::prelude::*;
+                module
+                    .machines
+                    .par_iter()
+                    .map(|machine| {
+                        machine_needs_ingress_scalar_premises(
+                            machine,
+                            type_index,
+                            &domain_index,
+                            observing_callers.contains(machine.id),
+                            has_packages,
+                            package_sites,
+                        )
+                    })
+                    .collect()
+            } else {
+                module
+                    .machines
+                    .iter()
+                    .map(|machine| {
+                        machine_needs_ingress_scalar_premises(
+                            machine,
+                            type_index,
+                            &domain_index,
+                            observing_callers.contains(machine.id),
+                            has_packages,
+                            package_sites,
+                        )
+                    })
+                    .collect()
+            };
+        analyses.ingress_scalar_premises = Some(Arc::from(flags));
         Ok(analyses)
     }
 
@@ -1910,6 +2014,7 @@ impl<'m> ModuleAnalyses<'m> {
     pub fn into_reusable(self) -> ReusableModuleAnalyses {
         ReusableModuleAnalyses {
             tracks_native_addresses: self.tracks_native_addresses,
+            structural_domains_len: self.module.types.structural_domains.len(),
             machine_slots: self.machine_slots,
             zeroed_cases: self.zeroed_cases.into_reusable(),
             dynamic_slots: self.dynamic_slots,
@@ -1927,6 +2032,15 @@ impl<'m> ModuleAnalyses<'m> {
             assembly_disposals: self.assembly_disposals,
             layout_properties: self.layout_properties,
             callee_may_store: self.callee_may_store,
+            has_access_storage_or_missing_child: self.has_access_storage_or_missing_child,
+            access_carrier_types: self.access_carrier_types,
+            claim_roster: self.claim_roster,
+            unsafe_write_services: self.unsafe_write_services,
+            domain_index: self.domain_index,
+            ingress_scalar_premises: self.ingress_scalar_premises,
+            membership_headers: self.membership_headers,
+            shared_dispositions: self.shared_dispositions,
+            domain_allows_whole_restoration: self.domain_allows_whole_restoration,
         }
     }
 
@@ -1982,6 +2096,7 @@ impl<'m> ModuleAnalyses<'m> {
     ) -> Result<Self, DescriptorGraphError> {
         if module.machines.len() != carried.machine_slots.by_id.len()
             || module.types.structural_types.len() != carried.zeroed_cases.has_cases.len()
+            || module.types.structural_domains.len() != carried.structural_domains_len
         {
             return Self::new(module);
         }
@@ -2075,15 +2190,76 @@ impl<'m> ModuleAnalyses<'m> {
             assembly_disposals: carried.assembly_disposals,
             layout_properties: carried.layout_properties,
             callee_may_store: carried.callee_may_store,
-            has_access_storage_or_missing_child: OnceLock::new(),
-            access_carrier_types: OnceLock::new(),
-            claim_roster: OnceLock::new(),
-            unsafe_write_services: OnceLock::new(),
-            domain_index: OnceLock::new(),
+            has_access_storage_or_missing_child: carried.has_access_storage_or_missing_child,
+            access_carrier_types: carried.access_carrier_types,
+            claim_roster: carried.claim_roster,
+            unsafe_write_services: carried.unsafe_write_services,
+            domain_index: carried.domain_index,
             boundary_providers: OnceLock::new(),
-            ingress_scalar_premises: None,
-            membership_headers: OnceLock::new(),
+            ingress_scalar_premises: if summary_changed_slots.is_empty() {
+                carried.ingress_scalar_premises
+            } else {
+                None
+            },
+            membership_headers: if summary_changed_slots.is_empty() {
+                carried.membership_headers
+            } else {
+                OnceLock::new()
+            },
+            shared_dispositions: if summary_changed_slots.is_empty() {
+                carried.shared_dispositions
+            } else {
+                OnceLock::new()
+            },
+            domain_allows_whole_restoration: carried.domain_allows_whole_restoration,
         })
+    }
+
+    pub(crate) fn shared_dispositions(&self) -> &crate::plain_affine::SharedDispositions {
+        self.shared_dispositions
+            .get_or_init(|| {
+                Arc::new(crate::plain_affine::SharedDispositions::new(
+                    self.module.types.structural_types.len(),
+                ))
+            })
+            .as_ref()
+    }
+
+    /// Dense lookup table indexed by `StructuralDomainId - 1` recording whether
+    /// membership in that domain allows whole-owner restoration (empty slice
+    /// when domains are empty or non-dense).
+    pub(crate) fn domain_allows_whole_restoration(&self) -> &[bool] {
+        self.domain_allows_whole_restoration
+            .get_or_init(|| {
+                let domains = &self.module.types.structural_domains;
+                if domains.is_empty()
+                    || !domains
+                        .iter()
+                        .enumerate()
+                        .all(|(slot, row)| usize::try_from(row.id.get() - 1).ok() == Some(slot))
+                {
+                    return Arc::from([]);
+                }
+                let simple = |row: &terminal_psi::StructuralDomainDeclaration| {
+                    row.content_projection.is_none()
+                        && !row
+                            .access_policy
+                            .as_ref()
+                            .is_some_and(|plan| plan.has_operation_rules())
+                };
+                let flags: Vec<bool> = domains
+                    .iter()
+                    .map(|row| {
+                        simple(row)
+                            && (row.has_no_required_memberships()
+                                || row
+                                    .required_domain_closure(domains)
+                                    .is_some_and(|required| required.into_iter().all(simple)))
+                    })
+                    .collect();
+                Arc::from(flags)
+            })
+            .as_ref()
     }
 
     pub(crate) fn membership_headers(
@@ -2827,39 +3003,13 @@ impl<'m> ModuleAnalyses<'m> {
         marked
     }
 
-    /// Build hybrid write-frame rows reusing the bundle's `BorrowedStorage`
-    /// rows for every machine NOT in `checked_provider_slots`, adapting
-    /// `RowPurpose::WriteFrame` only for the machines that actually invoke a
-    /// `CheckedProvider` boundary, and computing the exact reverse-caller
-    /// closure `affected_by_override`.
-    pub(crate) fn hybrid_write_frame_rows(
+    fn write_frame_override_row<'c>(
         &self,
-        included_slots: &[usize],
-        checked_provider_slots: &[bool],
-        unreadable: &(
-             impl Fn(DescriptorGraphError) -> Result<(), crate::borrowed_storage::WriteFrameError>
-             + ?Sized
-         ),
-    ) -> Result<HybridWriteFrameRows<'_>, crate::borrowed_storage::WriteFrameError> {
-        let kind = DescriptorSlotKind::BorrowedStorage;
-        let family = self.family(kind);
-        let machine_count = self.module.machines.len();
-        let graph_error = || crate::borrowed_storage::WriteFrameError {
-            machine: None,
-            detail: "write-frame dependency graph exceeds its index range",
-        };
-        // Every machine and override index below is a slot in this checked table.
-        u32::try_from(machine_count).map_err(|_| graph_error())?;
-        let mut slot_to_override = vec![u32::MAX; machine_count];
-        let mut overrides = Vec::new();
-        if checked_provider_slots.len() != machine_count {
-            return Err(crate::borrowed_storage::WriteFrameError {
-                machine: None,
-                detail: "provider override mask does not cover the module",
-            });
-        }
-        let adapt_override = |slot: usize| {
-            terminal_flow::adapt(
+        cache: &'c WriteFrameOverrideCache,
+        slot: usize,
+    ) -> &'c RowResult {
+        cache.rows[slot].get_or_init(|| {
+            let machine = match terminal_flow::adapt(
                 self.tracks_native_addresses,
                 self.module,
                 &self.roster,
@@ -2872,65 +3022,142 @@ impl<'m> ModuleAnalyses<'m> {
                 Some(&self.machine_slots),
                 Some(self.unsafe_write_services()),
                 Some(self.boundary_providers()),
-            )
+            ) {
+                Ok(machine) => machine,
+                Err(error) => {
+                    let _ = cache.callees[slot].set(Err(error));
+                    return Err(error);
+                }
+            };
+            let mut callees = Vec::new();
+            push_callees(&machine, &mut callees);
+            if callees.len() > 1 {
+                if !callees.is_sorted() {
+                    callees.sort_unstable();
+                }
+                callees.dedup();
+            }
+            let _ = cache.callees[slot].set(Ok(Arc::from(callees)));
+            Ok(machine)
+        })
+    }
+
+    /// Build hybrid write-frame rows reusing the bundle's `BorrowedStorage`
+    /// rows for every machine NOT in `checked_provider_slots`, adapting
+    /// `RowPurpose::WriteFrame` into `override_cache` at most once per override
+    /// machine across waves, and computing the exact reverse-caller closure
+    /// `affected_by_override`.
+    pub(crate) fn hybrid_write_frame_rows<'a>(
+        &'a self,
+        included_slots: &[usize],
+        checked_provider_slots: &'a [bool],
+        override_cache: &'a WriteFrameOverrideCache,
+        unreadable: &(
+             impl Fn(DescriptorGraphError) -> Result<(), crate::borrowed_storage::WriteFrameError>
+             + ?Sized
+         ),
+    ) -> Result<HybridWriteFrameRows<'a>, crate::borrowed_storage::WriteFrameError> {
+        let kind = DescriptorSlotKind::BorrowedStorage;
+        let family = self.family(kind);
+        let machine_count = self.module.machines.len();
+        let graph_error = || crate::borrowed_storage::WriteFrameError {
+            machine: None,
+            detail: "write-frame dependency graph exceeds its index range",
         };
+        // Every machine and override index below is a slot in this checked table.
+        u32::try_from(machine_count).map_err(|_| graph_error())?;
+        if checked_provider_slots.len() != machine_count
+            || override_cache.rows.len() != machine_count
+        {
+            return Err(crate::borrowed_storage::WriteFrameError {
+                machine: None,
+                detail: "provider override mask does not cover the module",
+            });
+        }
         let mut visited = vec![false; machine_count];
-        let mut worklist = Vec::with_capacity(included_slots.len());
+        let mut frontier = Vec::with_capacity(included_slots.len());
         for &slot in included_slots {
             if slot < machine_count && !visited[slot] {
                 visited[slot] = true;
-                worklist.push(slot);
+                frontier.push(slot);
             }
         }
-        self.prepare_root_rows(
-            kind,
-            family,
-            worklist
-                .iter()
-                .copied()
-                .filter(|&slot| !checked_provider_slots[slot]),
-        );
-        // Prepare only requested roots. A provider outside the root set is
-        // adapted on its first reachable edge. The walk consumes each row once.
-        let mut override_slots = Vec::new();
-        for &slot in &worklist {
-            if checked_provider_slots[slot] {
-                slot_to_override[slot] = override_slots.len() as u32;
-                override_slots.push(slot);
-            }
-        }
-        let mut prepared_overrides = crate::ordered_work::map_in_order(
-            override_slots,
-            || (),
-            |(), slot| Some(adapt_override(slot)),
-        );
-        let mut members = Vec::with_capacity(worklist.len());
+        let mut next_frontier: Vec<usize> = Vec::new();
+        let mut members = Vec::with_capacity(frontier.len());
         let mut missing: Option<MachineId> = None;
         let mut reverse_edges = Vec::new();
-        let initial_roots = worklist.len();
-        let mut cursor = 0usize;
-        while cursor < worklist.len() {
-            let slot = worklist[cursor];
-            let is_root = cursor < initial_roots;
-            cursor += 1;
-            let mut visit_callee = |id: MachineId| {
-                if let Some(callee_slot) = self.machine_slots.slot(id) {
-                    reverse_edges.push((callee_slot as u32, slot as u32));
-                    if !visited[callee_slot] {
-                        visited[callee_slot] = true;
-                        worklist.push(callee_slot);
-                    }
-                } else {
-                    missing = Some(missing.map_or(id, |old| old.min(id)));
+        let mut is_root_level = true;
+        let allow_parallel =
+            worker_budget::current_workers() > 1 && !worker_budget::on_budget_worker();
+        while !frontier.is_empty() {
+            if allow_parallel && frontier.len() >= 16 {
+                let cold: Vec<usize> = frontier
+                    .iter()
+                    .copied()
+                    .filter(|&slot| {
+                        if checked_provider_slots[slot] {
+                            if is_root_level {
+                                override_cache.rows[slot].get().is_none()
+                            } else {
+                                override_cache.callees[slot].get().is_none()
+                            }
+                        } else if is_root_level {
+                            family.by_slot[slot].get().is_none()
+                        } else {
+                            family.callees_by_slot[slot].get().is_none()
+                        }
+                    })
+                    .collect();
+                if cold.len() >= 16 {
+                    use worker_budget::prelude::*;
+                    cold.par_iter().for_each(|&slot| {
+                        if checked_provider_slots[slot] {
+                            let _ = self.write_frame_override_row(override_cache, slot);
+                        } else {
+                            let _ = self.shared_row(kind, family, slot);
+                        }
+                    });
                 }
-            };
-            if !checked_provider_slots[slot]
-                && !is_root
-                && let Some(cached) = family.callees_by_slot[slot].get()
-            {
-                match cached {
+            }
+            next_frontier.clear();
+            for &slot in &frontier {
+                let mut visit_callee = |id: MachineId| {
+                    if let Some(callee_slot) = self.machine_slots.slot(id) {
+                        reverse_edges.push((callee_slot as u32, slot as u32));
+                        if !visited[callee_slot] {
+                            visited[callee_slot] = true;
+                            next_frontier.push(callee_slot);
+                        }
+                    } else {
+                        missing = Some(missing.map_or(id, |old| old.min(id)));
+                    }
+                };
+                let callees_res: Result<&[MachineId], DescriptorGraphError> =
+                    if checked_provider_slots[slot] {
+                        if !is_root_level && let Some(cached) = override_cache.callees[slot].get() {
+                            cached.as_ref().map(Arc::as_ref).map_err(|err| *err)
+                        } else {
+                            let _ = self.write_frame_override_row(override_cache, slot);
+                            override_cache.callees[slot]
+                                .get()
+                                .expect("override adaptation populated callees")
+                                .as_ref()
+                                .map(Arc::as_ref)
+                                .map_err(|err| *err)
+                        }
+                    } else if !is_root_level
+                        && let Some(cached) = family.callees_by_slot[slot].get()
+                    {
+                        cached.as_ref().map(Arc::as_ref).map_err(|err| *err)
+                    } else {
+                        self.shared_row(kind, family, slot)
+                            .as_ref()
+                            .map(|shared| shared.callees.as_ref())
+                            .map_err(|err| *err)
+                    };
+                match callees_res {
                     Ok(callees) => {
-                        for &id in callees.iter() {
+                        for &id in callees {
                             visit_callee(id);
                         }
                         members.push(slot);
@@ -2938,57 +3165,17 @@ impl<'m> ModuleAnalyses<'m> {
                     Err(
                         error @ (DescriptorGraphError::IncompleteMachine { .. }
                         | DescriptorGraphError::InexactReferenceBacking { .. }),
-                    ) => unreadable(*error)?,
+                    ) => unreadable(error)?,
                     Err(DescriptorGraphError::MissingOrAmbiguousMachine(machine)) => {
                         return Err(crate::borrowed_storage::WriteFrameError {
-                            machine: Some(*machine),
+                            machine: Some(machine),
                             detail: "write frame has no unique machine",
                         });
                     }
                 }
-                continue;
             }
-            let row_res: Result<&DescriptorMachine, DescriptorGraphError> =
-                if checked_provider_slots[slot] {
-                    let prepared = std::mem::replace(&mut slot_to_override[slot], u32::MAX);
-                    let row = if prepared == u32::MAX {
-                        adapt_override(slot)
-                    } else {
-                        prepared_overrides[prepared as usize]
-                            .take()
-                            .expect("the walk visits each machine once")
-                    };
-                    match row {
-                        Ok(row) => {
-                            let ov_idx = overrides.len();
-                            overrides.push(row);
-                            slot_to_override[slot] = ov_idx as u32;
-                            Ok(&overrides[ov_idx])
-                        }
-                        Err(err) => Err(err),
-                    }
-                } else {
-                    self.shared_row(kind, family, slot)
-                        .as_ref()
-                        .map(|shared| shared.machine.as_ref())
-                        .map_err(|err| *err)
-                };
-            match row_res {
-                Ok(machine_row) => {
-                    for_each_callee(machine_row, visit_callee);
-                    members.push(slot);
-                }
-                Err(
-                    error @ (DescriptorGraphError::IncompleteMachine { .. }
-                    | DescriptorGraphError::InexactReferenceBacking { .. }),
-                ) => unreadable(error)?,
-                Err(DescriptorGraphError::MissingOrAmbiguousMachine(machine)) => {
-                    return Err(crate::borrowed_storage::WriteFrameError {
-                        machine: Some(machine),
-                        detail: "write frame has no unique machine",
-                    });
-                }
-            }
+            is_root_level = false;
+            std::mem::swap(&mut frontier, &mut next_frontier);
         }
         if let Some(id) = missing {
             return Err(crate::borrowed_storage::WriteFrameError {
@@ -3009,8 +3196,8 @@ impl<'m> ModuleAnalyses<'m> {
             family,
             machine_slots: &self.machine_slots,
             members: Arc::from(members),
-            overrides: Arc::from(overrides),
-            slot_to_override: Arc::from(slot_to_override),
+            override_cache,
+            checked_provider_slots,
             affected_by_override: Arc::from(affected_by_override),
         })
     }
@@ -3180,26 +3367,31 @@ impl<'m> ModuleAnalyses<'m> {
         roots: impl IntoIterator<Item = MachineId>,
         mut visit: impl FnMut(usize, &mut Vec<MachineId>),
     ) -> ReachedMachines {
+        thread_local! {
+            static REACH_EPOCHS: std::cell::RefCell<arena::EpochMarks> =
+                std::cell::RefCell::new(arena::EpochMarks::new(0));
+        }
         let mut pending = roots.into_iter().collect::<Vec<_>>();
-        let mut visited = vec![0u64; self.module.machines.len().div_ceil(64)];
         let mut reached = ReachedMachines {
             slots: Vec::new(),
             missing: Vec::new(),
         };
-        while let Some(machine) = pending.pop() {
-            let Some(slot) = self.machine_slots.slot(machine) else {
-                reached.missing.push(machine);
-                continue;
-            };
-            let word = &mut visited[slot / 64];
-            let bit = 1u64 << (slot % 64);
-            if *word & bit != 0 {
-                continue;
+        let machine_count = self.module.machines.len();
+        REACH_EPOCHS.with(|cell| {
+            let mut visited = cell.borrow_mut();
+            visited.clear_and_resize(machine_count);
+            while let Some(machine) = pending.pop() {
+                let Some(slot) = self.machine_slots.slot(machine) else {
+                    reached.missing.push(machine);
+                    continue;
+                };
+                if !visited.mark(slot as u32) {
+                    continue;
+                }
+                reached.slots.push(slot);
+                visit(slot, &mut pending);
             }
-            *word |= bit;
-            reached.slots.push(slot);
-            visit(slot, &mut pending);
-        }
+        });
         if reached.slots.len() > 1 && !reached.slots.is_sorted() {
             reached.slots.sort_unstable();
         }

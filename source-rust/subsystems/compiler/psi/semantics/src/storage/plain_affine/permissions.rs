@@ -118,28 +118,93 @@ pub(super) struct DispositionEntry {
     pub(super) state: DispositionState,
 }
 
+/// Concurrent per-module cache of `(supported, contains_nominal_cleanup)` for
+/// acyclic structural types, populated lazily on first demand and shared across
+/// every `plain_affine` walk in the module.
+pub(crate) struct SharedDispositions {
+    entries: Box<[std::sync::OnceLock<(bool, bool)>]>,
+}
+
+impl SharedDispositions {
+    pub(crate) fn new(type_count: usize) -> Self {
+        Self {
+            entries: (0..type_count)
+                .map(|_| std::sync::OnceLock::new())
+                .collect(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn get(&self, raw: usize) -> Option<bool> {
+        self.entries
+            .get(raw)
+            .and_then(std::sync::OnceLock::get)
+            .map(|&(supported, _)| supported)
+    }
+
+    #[inline]
+    pub(super) fn contains_nominal_cleanup(&self, raw: usize) -> bool {
+        self.entries
+            .get(raw)
+            .and_then(std::sync::OnceLock::get)
+            .is_some_and(|&(_, contains_nominal_cleanup)| contains_nominal_cleanup)
+    }
+
+    /// Ensures `type_id` and all of its transitive non-erased children are
+    /// populated in the shared table when the type subgraph is acyclic.
+    /// Returns `Ok(true)` when populated (or already cached) in the shared
+    /// table, `Ok(false)` when a recursive type cycle was encountered so the
+    /// caller should fall back to a per-machine `DispositionTable`, and `Err`
+    /// on malformed or invalid cleanup declarations.
+    pub(super) fn ensure_acyclic(
+        &self,
+        types: &[StructuralTypeDeclaration],
+        module: Option<&terminal_psi::TerminalModule>,
+        type_id: StructuralTypeId,
+    ) -> Result<bool, Error> {
+        let raw = index(type_id.get())?;
+        if raw >= types.len() || raw >= self.entries.len() {
+            return Err(Error::malformed("disposition type is outside the catalog"));
+        }
+        if self.entries[raw].get().is_some() {
+            return Ok(true);
+        }
+        let mut local = DispositionTable::default();
+        let mut saw_cycle = false;
+        prepare_disposition_sparse_checked(types, module, type_id, &mut local, &mut saw_cycle)?;
+        if saw_cycle {
+            return Ok(false);
+        }
+        local.publish_into(self);
+        Ok(true)
+    }
+}
+
 /// Sparse per-machine disposition table avoiding `types.len()` zero-fill
 /// allocations on every machine walk. Small closures stay inline in a `Vec`;
-/// larger closures promote to an open-addressed `FlatFnvMap`.
-pub(super) enum DispositionTable {
+/// larger closures promote to an open-addressed `FlatFnvMap`; module-backed
+/// walks borrow a concurrent `SharedDispositions` table.
+pub(super) enum DispositionTable<'a> {
+    Shared(&'a SharedDispositions),
     #[cfg(test)]
     Dense(Vec<Option<bool>>),
     Inline(Vec<(usize, DispositionEntry)>),
     Mapped(arena::FlatFnvMap<usize, DispositionEntry>),
 }
 
-impl Default for DispositionTable {
+impl Default for DispositionTable<'_> {
     fn default() -> Self {
         Self::Inline(Vec::new())
     }
 }
 
-impl DispositionTable {
+impl<'a> DispositionTable<'a> {
     const INLINE_LIMIT: usize = 32;
 
     #[inline]
     pub(super) fn get(&self, raw: usize) -> Option<bool> {
         match self {
+            Self::Shared(shared) => shared.get(raw),
             #[cfg(test)]
             Self::Dense(rows) => rows.get(raw).copied().flatten(),
             Self::Inline(entries) => entries
@@ -153,6 +218,7 @@ impl DispositionTable {
     #[inline]
     fn entry(&self, raw: usize) -> Option<&DispositionEntry> {
         match self {
+            Self::Shared(_) => None,
             #[cfg(test)]
             Self::Dense(_) => None,
             Self::Inline(entries) => entries
@@ -164,8 +230,38 @@ impl DispositionTable {
 
     #[inline]
     pub(super) fn contains_nominal_cleanup(&self, raw: usize) -> bool {
-        self.entry(raw)
-            .is_some_and(|entry| entry.state.contains_nominal_cleanup)
+        match self {
+            Self::Shared(shared) => shared.contains_nominal_cleanup(raw),
+            _ => self
+                .entry(raw)
+                .is_some_and(|entry| entry.state.contains_nominal_cleanup),
+        }
+    }
+
+    fn publish_into(&self, shared: &SharedDispositions) {
+        match self {
+            Self::Inline(entries) => {
+                for &(key, ref entry) in entries {
+                    if let Some(answer) = entry.answer
+                        && let Some(cell) = shared.entries.get(key)
+                    {
+                        let _ = cell.set((answer, entry.state.contains_nominal_cleanup));
+                    }
+                }
+            }
+            Self::Mapped(map) => {
+                for &(key, ref entry) in map.iter() {
+                    if let Some(answer) = entry.answer
+                        && let Some(cell) = shared.entries.get(key)
+                    {
+                        let _ = cell.set((answer, entry.state.contains_nominal_cleanup));
+                    }
+                }
+            }
+            Self::Shared(_) => {}
+            #[cfg(test)]
+            Self::Dense(_) => {}
+        }
     }
 
     fn ensure_entry(&mut self, raw: usize) -> &mut DispositionEntry {
@@ -186,6 +282,7 @@ impl DispositionTable {
             *self = Self::Mapped(map);
         }
         match self {
+            Self::Shared(_) => unreachable!("prepare_disposition_sparse requires local table"),
             #[cfg(test)]
             Self::Dense(_) => unreachable!("prepare_disposition_sparse requires sparse table"),
             Self::Inline(entries) => {
@@ -226,7 +323,7 @@ impl DispositionTable {
                     entry.answer = value;
                 }
             }
-            Self::Mapped(_) => unreachable!("test helper uses dense table"),
+            Self::Shared(_) | Self::Mapped(_) => unreachable!("test helper uses dense table"),
         }
     }
 
@@ -239,7 +336,9 @@ impl DispositionTable {
     pub(super) fn as_dense_mut(&mut self) -> &mut [Option<bool>] {
         match self {
             Self::Dense(rows) => rows.as_mut_slice(),
-            Self::Inline(_) | Self::Mapped(_) => unreachable!("test helper uses dense table"),
+            Self::Shared(_) | Self::Inline(_) | Self::Mapped(_) => {
+                unreachable!("test helper uses dense table")
+            }
         }
     }
 }
@@ -248,7 +347,18 @@ pub(super) fn prepare_disposition_sparse(
     types: &[StructuralTypeDeclaration],
     module: Option<&terminal_psi::TerminalModule>,
     type_id: StructuralTypeId,
-    table: &mut DispositionTable,
+    table: &mut DispositionTable<'_>,
+) -> Result<bool, Error> {
+    let mut saw_cycle = false;
+    prepare_disposition_sparse_checked(types, module, type_id, table, &mut saw_cycle)
+}
+
+fn prepare_disposition_sparse_checked(
+    types: &[StructuralTypeDeclaration],
+    module: Option<&terminal_psi::TerminalModule>,
+    type_id: StructuralTypeId,
+    table: &mut DispositionTable<'_>,
+    saw_cycle: &mut bool,
 ) -> Result<bool, Error> {
     let raw = index(type_id.get())?;
     if raw >= types.len() {
@@ -259,6 +369,7 @@ pub(super) fn prepare_disposition_sparse(
             return Ok(answer);
         }
         if entry.state.visiting {
+            *saw_cycle = true;
             return Ok(false);
         }
     }
@@ -269,12 +380,12 @@ pub(super) fn prepare_disposition_sparse(
         if !field.relevance.is_erased()
             && let Some(child) = field.field_type.as_structural()
         {
-            prepare_disposition_sparse(types, module, child, table)?;
+            prepare_disposition_sparse_checked(types, module, child, table, saw_cycle)?;
             contains_nominal_cleanup |= table.contains_nominal_cleanup(index(child.get())?);
         }
     }
     if let terminal_psi::StructuralTypeShape::FixedArray { element, .. } = declaration.shape {
-        prepare_disposition_sparse(types, module, element, table)?;
+        prepare_disposition_sparse_checked(types, module, element, table, saw_cycle)?;
         contains_nominal_cleanup |= table.contains_nominal_cleanup(index(element.get())?);
     }
     let supported = if let Some(selection) = &declaration.nominal_cleanup {
@@ -310,7 +421,7 @@ pub(super) fn prepare_disposition_sparse(
         && let StructuralTypeShape::FixedArray { element, length } = declaration.shape
         && length.literal().is_some()
     {
-        prepare_disposition_sparse(types, module, element, table)?
+        prepare_disposition_sparse_checked(types, module, element, table, saw_cycle)?
     } else if declaration.multiplicity == terminal_psi::StructuralMultiplicity::Linear
         || declaration.owns_linear_claim
     {
@@ -343,7 +454,9 @@ pub(super) fn prepare_disposition_sparse(
                     || !child_declaration.descriptor_cleanup;
                 let child_ok = match table.get(child_raw) {
                     Some(answer) => answer,
-                    None => prepare_disposition_sparse(types, module, child, table)?,
+                    None => {
+                        prepare_disposition_sparse_checked(types, module, child, table, saw_cycle)?
+                    }
                 };
                 if !child_ok {
                     complete = false;
@@ -675,6 +788,100 @@ mod target_sum_disposition_tests {
                 &mut state,
             )
             .unwrap()
+        );
+    }
+
+    #[test]
+    fn shared_dispositions_caches_acyclic_and_falls_back_on_cycles() {
+        use super::SharedDispositions;
+        use terminal_psi::StructuralRecordStorage;
+
+        let field = |id, child| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Structural(StructuralTypeId::new(child).unwrap()),
+            storage: None,
+        };
+        let types = [
+            decl(
+                1,
+                StructuralMultiplicity::Affine,
+                false,
+                false,
+                StructuralTypeShape::TypeParameter,
+            ),
+            decl(
+                2,
+                StructuralMultiplicity::Linear,
+                false,
+                false,
+                StructuralTypeShape::TypeParameter,
+            ),
+            decl(
+                3,
+                StructuralMultiplicity::Affine,
+                false,
+                false,
+                StructuralTypeShape::TargetSum {
+                    storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                    fields: Vec::new(),
+                    cases: vec![StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(1).unwrap(),
+                        identity: TerminalIdentityIndex(10),
+                        fields: vec![field(1, 1)],
+                    }],
+                },
+            ),
+            // Self-referential record cycle: `ensure_acyclic` must fall back (`Ok(false)`).
+            decl(
+                4,
+                StructuralMultiplicity::Affine,
+                false,
+                false,
+                StructuralTypeShape::Record {
+                    fields: vec![field(1, 4)],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+        ];
+
+        let shared = SharedDispositions::new(types.len());
+        assert!(
+            shared
+                .ensure_acyclic(&types, None, StructuralTypeId::new(3).unwrap())
+                .unwrap()
+        );
+        // Acyclic result is published into `shared` and reused on subsequent queries.
+        assert_eq!(shared.get(2), Some(true));
+        assert!(
+            shared
+                .ensure_acyclic(&types, None, StructuralTypeId::new(3).unwrap())
+                .unwrap()
+        );
+        // Linear type caches as `false`.
+        assert!(
+            shared
+                .ensure_acyclic(&types, None, StructuralTypeId::new(2).unwrap())
+                .unwrap()
+        );
+        assert_eq!(shared.get(1), Some(false));
+        // Cyclic type returns `Ok(false)` to signal local fallback without poisoning shared entries.
+        assert!(
+            !shared
+                .ensure_acyclic(&types, None, StructuralTypeId::new(4).unwrap())
+                .unwrap()
+        );
+        assert_eq!(shared.get(3), None);
+        assert_eq!(shared.get(2), Some(true));
+        // Out-of-catalog type fails closed.
+        assert!(
+            shared
+                .ensure_acyclic(&types, None, StructuralTypeId::new(99).unwrap())
+                .is_err()
         );
     }
 }

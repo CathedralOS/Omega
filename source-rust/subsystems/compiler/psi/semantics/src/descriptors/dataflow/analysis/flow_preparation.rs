@@ -702,6 +702,7 @@ impl<'a> DescriptorAnalysis<'a> {
             let mut appended_call_flow = false;
             if let Some(call) =
                 call.filter(|call| call.argument_contents.iter().all(Option::is_some))
+                && self.invocation_flow_may_mutate(machine, *position, call)?
             {
                 appended_call_flow = true;
                 self.append_invocation_flow(

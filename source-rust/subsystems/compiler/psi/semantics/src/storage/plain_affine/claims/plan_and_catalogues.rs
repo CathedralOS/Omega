@@ -19,6 +19,12 @@ impl ClaimsPlan {
     ) {
         self.completion_receipts.insert(site, receipts);
     }
+    pub fn has_operation_result_claims(&self) -> bool {
+        !self.operation_results.all_bindings().is_empty()
+    }
+    pub fn has_completion_receipts(&self) -> bool {
+        !self.completion_receipts.is_empty()
+    }
     pub fn call_frontier(&self, site: InvocationSite) -> Option<&[Arc<ClaimLocation>]> {
         let &(start, len) = self.frontiers.get(site)?;
         let start = start as usize;
@@ -30,6 +36,10 @@ impl ClaimsPlan {
     pub(super) fn record_frontier(&mut self, site: InvocationSite, state: &ClaimsState) {
         let offset = self.frontier_locations.len();
         self.frontier_locations.extend(state.live().cloned());
+        let added = &mut self.frontier_locations[offset..];
+        if added.len() > 1 && !added.is_sorted_by_key(|location| location.identity) {
+            added.sort_unstable_by_key(|location| location.identity);
+        }
         let start = u32::try_from(offset).expect("claim frontier location pool exceeds u32");
         let frontier_location_count = u32::try_from(self.frontier_locations.len() - offset)
             .expect("claim frontier slice exceeds u32");
@@ -51,19 +61,35 @@ impl ClaimsPlan {
     /// `true` must be passed to `ModuleAnalyses::from_reusable` as mutated.
     pub fn install(&self, machine: &mut TerminalMachine) -> Result<bool, Error> {
         let mut receipts_changed = false;
-        machine.contract.entry_claims.clone_from(&self.entry_claims);
-        machine.loan_completions = self.loan_completions.clone().into();
-        machine.block_entry_claims = self.block_entry_claims.clone().into();
+        if machine.contract.entry_claims != self.entry_claims {
+            machine.contract.entry_claims.clone_from(&self.entry_claims);
+        }
+        if machine.loan_completions.as_ref() != self.loan_completions.as_slice() {
+            machine.loan_completions = self.loan_completions.clone().into();
+        }
+        if machine.block_entry_claims.as_ref() != self.block_entry_claims.as_slice() {
+            machine.block_entry_claims = self.block_entry_claims.clone().into();
+        }
+        let has_op_results = !self.operation_results.all_bindings().is_empty();
+        let has_call_transfers = !self.call_transfers.is_empty();
+        let has_receipts = !self.completion_receipts.is_empty();
+        let has_released = !self.released_claims.is_empty();
+        let has_returned = !self.returned_claims.all_bindings().is_empty();
         for block in &mut machine.blocks {
             for operation in &mut block.operations {
-                if let Some(result) = operation.result.structural_mut() {
-                    result.claims = self
-                        .operation_results
-                        .get(operation.id)
-                        .map(<[_]>::to_vec)
-                        .unwrap_or_default();
+                if let Some(existing) = operation.result.as_structural() {
+                    let planned = if has_op_results {
+                        self.operation_results.get(operation.id).unwrap_or(&[])
+                    } else {
+                        &[]
+                    };
+                    if existing.claims.as_slice() != planned
+                        && let Some(result) = operation.result.structural_mut()
+                    {
+                        result.claims.clear();
+                        result.claims.extend_from_slice(planned);
+                    }
                 }
-                let site = InvocationSite::Operation(operation.id);
                 match &mut operation.kind {
                     Op::CallUnit {
                         claim_transfers, ..
@@ -80,13 +106,22 @@ impl ClaimsPlan {
                     | Op::CallMachine {
                         claim_transfers, ..
                     } => {
-                        *claim_transfers = self
-                            .call_transfers_at(site)
-                            .map(<[_]>::to_vec)
-                            .unwrap_or_default()
+                        let planned = if has_call_transfers {
+                            self.call_transfers_at(InvocationSite::Operation(operation.id))
+                                .unwrap_or(&[])
+                        } else {
+                            &[]
+                        };
+                        if claim_transfers.as_slice() != planned {
+                            claim_transfers.clear();
+                            claim_transfers.extend_from_slice(planned);
+                        }
                     }
                     Op::ReleaseActivationClaim { claim, .. } => {
-                        if let Some(released) = self.released_claim_at(site) {
+                        if has_released
+                            && let Some(released) =
+                                self.released_claim_at(InvocationSite::Operation(operation.id))
+                        {
                             *claim = released;
                         }
                     }
@@ -94,9 +129,15 @@ impl ClaimsPlan {
                         completion_receipts,
                         ..
                     } => {
-                        let planned = self.completion_receipts_at(site).unwrap_or_default();
+                        let planned = if has_receipts {
+                            self.completion_receipts_at(InvocationSite::Operation(operation.id))
+                                .unwrap_or(&[])
+                        } else {
+                            &[]
+                        };
                         if completion_receipts.as_slice() != planned {
-                            *completion_receipts = planned.to_vec();
+                            completion_receipts.clear();
+                            completion_receipts.extend_from_slice(planned);
                             receipts_changed = true;
                         }
                     }
@@ -111,10 +152,15 @@ impl ClaimsPlan {
                             action_ordinal: u32::try_from(ordinal)
                                 .map_err(|_| Error::malformed("cleanup claim ordinal overflows"))?,
                         };
-                        cleanup.claim_transfers = self
-                            .call_transfers_at(site)
-                            .map(<[_]>::to_vec)
-                            .unwrap_or_default();
+                        let planned = if has_call_transfers {
+                            self.call_transfers_at(site).unwrap_or(&[])
+                        } else {
+                            &[]
+                        };
+                        if cleanup.claim_transfers.as_slice() != planned {
+                            cleanup.claim_transfers.clear();
+                            cleanup.claim_transfers.extend_from_slice(planned);
+                        }
                     }
                 }
             }
@@ -124,10 +170,16 @@ impl ClaimsPlan {
                 ..
             } = &mut block.terminator
             {
-                *claim_transfers = self
-                    .call_transfers_at(InvocationSite::InvokeNoNormal(*edge))
-                    .map(<[_]>::to_vec)
-                    .unwrap_or_default();
+                let planned = if has_call_transfers {
+                    self.call_transfers_at(InvocationSite::InvokeNoNormal(*edge))
+                        .unwrap_or(&[])
+                } else {
+                    &[]
+                };
+                if claim_transfers.as_slice() != planned {
+                    claim_transfers.clear();
+                    claim_transfers.extend_from_slice(planned);
+                }
             }
             if let Terminator::ReturnStructural {
                 edge,
@@ -135,11 +187,15 @@ impl ClaimsPlan {
                 ..
             } = &mut block.terminator
             {
-                *returned_claims = self
-                    .returned_claims
-                    .get(*edge)
-                    .map(<[_]>::to_vec)
-                    .unwrap_or_default();
+                let planned = if has_returned {
+                    self.returned_claims.get(*edge).unwrap_or(&[])
+                } else {
+                    &[]
+                };
+                if returned_claims.as_slice() != planned {
+                    returned_claims.clear();
+                    returned_claims.extend_from_slice(planned);
+                }
             }
         }
         Ok(receipts_changed)

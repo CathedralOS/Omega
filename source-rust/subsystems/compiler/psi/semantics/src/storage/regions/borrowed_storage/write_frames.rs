@@ -32,6 +32,8 @@ impl std::fmt::Display for WriteFrameError {
 }
 
 const WRITE_FRAME_WAVE_MACHINES: usize = 256;
+const WRITE_FRAME_WARM_WAVE_MACHINES: usize = 2048;
+const KEEP_WARM_WRITE_FRAME_MACHINES: usize = 16_384;
 
 fn frame_analyses(
     module: &terminal_psi::TerminalModule,
@@ -328,10 +330,19 @@ fn derive_write_frames(
             }
         }
     }
-    checked_provider_count += analyses.mark_stale_write_frame_slots(&mut checked_provider_slots);
-    let waves = bottom_up_slot_waves(module, &included_slots, WRITE_FRAME_WAVE_MACHINES);
+    let stale_count = analyses.mark_stale_write_frame_slots(&mut checked_provider_slots);
+    checked_provider_count += stale_count;
+    let keep_warm_module = module.machines.len() <= KEEP_WARM_WRITE_FRAME_MACHINES;
+    let wave_width = if keep_warm_module {
+        WRITE_FRAME_WARM_WAVE_MACHINES
+    } else {
+        WRITE_FRAME_WAVE_MACHINES
+    };
+    let waves = bottom_up_slot_waves(module, &included_slots, wave_width);
     let mut affected_summaries = (checked_provider_count > 0)
         .then(|| crate::descriptors::dataflow::ModuleSummaries::for_replaced_rows(module));
+    let mut override_cache = (checked_provider_count > 0)
+        .then(|| crate::module_analyses::WriteFrameOverrideCache::new(module.machines.len()));
     let wave_count = waves.len();
     // Preserve input rows until their own wave. Other rows are temporary
     // even when reached through a callback or an excluded machine.
@@ -366,9 +377,13 @@ fn derive_write_frames(
             let affected_summaries = affected_summaries
                 .as_ref()
                 .expect("affected summaries prepared for hybrid write frames");
+            let cache_ref = override_cache
+                .as_ref()
+                .expect("override cache prepared for hybrid write frames");
             let hybrid = analyses.hybrid_write_frame_rows(
                 &wave_slots,
                 &checked_provider_slots,
+                cache_ref,
                 unreadable,
             )?;
             let shared_for_unaffected = hybrid.shared_rows();
@@ -434,13 +449,18 @@ fn derive_write_frames(
             }
             members.retain(|&slot| !warm[slot]);
             analyses.evict_borrowed_storage_slots(&members);
+            if let Some(cache) = override_cache.as_mut() {
+                cache.evict_slots(&members);
+            }
             if module.machines.len() >= 1024
-                && ((wave_index + 1).is_multiple_of(4) || wave_index + 1 == wave_count)
+                && (!keep_warm_module && (wave_index + 1).is_multiple_of(4)
+                    || wave_index + 1 == wave_count)
             {
                 worker_budget::purge_phase_memory();
             }
         }
     }
+    drop(override_cache);
     Ok(frames)
 }
 
