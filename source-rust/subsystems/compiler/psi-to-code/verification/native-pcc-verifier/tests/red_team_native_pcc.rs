@@ -645,6 +645,76 @@ fn win64_private_tail_jump_requires_the_call_operation_for_argument_homes() {
 }
 
 #[test]
+fn win64_vzeroupper_preserves_callee_saved_xmm_while_vzeroall_fails_closed() {
+    let fixture = build_valid_x86_fixture(true);
+    let psi_index =
+        native_pcc_verifier::PsiVerificationIndex::from_artifact(&fixture.artifact).unwrap();
+    let identity = psi_index.identity();
+
+    let run = |vex_bytes: [u8; 3]| {
+        // vzeroupper / vzeroall (3B), mov eax, 0 (5B), ret (1B) => 9B
+        let mut text = Vec::new();
+        text.extend_from_slice(&vex_bytes);
+        text.extend_from_slice(&[0xb8, 0x00, 0x00, 0x00, 0x00, 0xc3]);
+
+        let mut builder = WitnessBuilder::new(
+            WitnessArchitecture::X86_64,
+            WitnessAbi::MicrosoftX64,
+            identity.vocabulary_marker.get(),
+            *identity.program_fingerprint.as_bytes(),
+        )
+        .unwrap();
+        let descriptor = FunctionWitnessDescriptor {
+            machine_id: 1,
+            section_offset: 0,
+            code_byte_count: text.len() as u32,
+            prologue_len: 0,
+            committed_frame_bytes: 0,
+            red_zone_bytes: 0,
+            stack_probe_touches: 0,
+            epilogue_count: 0,
+            function_flags: 0,
+            callee_saved_gpr_mask: 0,
+            callee_saved_vec_mask: 0,
+        };
+        builder
+            .push_function(
+                descriptor,
+                &[
+                    OpSpan {
+                        psi_op_id: 0,
+                        code_offset: 0,
+                        code_len: 8,
+                        flags: OP_SPAN_FLAG_BODY_OP,
+                    },
+                    OpSpan {
+                        psi_op_id: 0,
+                        code_offset: 8,
+                        code_len: 1,
+                        flags: OP_SPAN_FLAG_RETURN,
+                    },
+                ],
+                &[],
+                &[],
+            )
+            .unwrap();
+        let witness = builder.finish(&text).unwrap();
+        native_pcc_verifier::verify_native_body_with_index(&psi_index, &text, &witness)
+    };
+
+    assert!(run([0xc5, 0xf8, 0x77]).is_ok(), "vzeroupper preserves XMM6..15");
+    assert!(matches!(
+        run([0xc5, 0xfc, 0x77]),
+        Err(NativePccError::CalleeSavedRegisterClobbered {
+            machine_id: 1,
+            offset: 0,
+            register: 6,
+            is_vector: true,
+        })
+    ));
+}
+
+#[test]
 fn red_team_register_operand_flip_rejected_even_after_outer_rehash() {
     let fixture = build_valid_x86_fixture(true);
 
