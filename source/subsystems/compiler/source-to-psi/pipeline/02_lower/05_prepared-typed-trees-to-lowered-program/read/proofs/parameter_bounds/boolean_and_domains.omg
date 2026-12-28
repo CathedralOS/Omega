@@ -12,6 +12,8 @@ use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use read/proofs/parameter_bounds/float_and_intervals.omg;
 use read/proofs/parameter_bounds/ensures_and_linear.omg;
 use read/proofs/parameter_bounds.omg as pb_root;
@@ -637,10 +639,35 @@ machine find_case_guard(
     owner: u32,
     subject: u32,
     program: @|lowered_program|::LoweredProgram
-) -> u32 {
-    mutable stack: [u64; 64];
-    stack[0] = root;
-    scan(tables, resolved, typed, @mutable stack[..], 1u64, generation, owner, subject, program, 64u64)
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let need_stack: u64 = tables.expressions.count +| 1u64;
+    let outcome: u32 = match need_stack <= 64u64 {
+        true -> {
+            mutable stack: [u64; 64];
+            stack[0] = root;
+            scan(tables, resolved, typed, @mutable stack[..], 1u64, generation, owner, subject, program, need_stack +| need_stack)
+        },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(need_stack) {
+                |dynamic_buffer|::CreateOutcome::Failed -> 0u32,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
+                    mutable stack_buf: |dynamic_buffer|::DynamicBuffer<u64> = move stack_raw;
+                    let stack_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable stack_buf);
+                    let found: u32 = match stack_slice.length > 0u64 {
+                        false -> 0u32,
+                        true -> {
+                            stack_slice[0] = root;
+                            scan(tables, resolved, typed, stack_slice, 1u64, generation, owner, subject, program, need_stack +| need_stack)
+                        }
+                    };
+                    |dynamic_buffer|::release::<u64>(move stack_buf);
+                    found
+                }
+            }
+    };
+    outcome
 
     machine scan(
         tables: @|trees|::SyntaxTreeTables,

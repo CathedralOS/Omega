@@ -727,3 +727,77 @@ public machine test_measure_project_generic_carrier_and_algebra_param_twins()
     );
     assert_true(!bad_span.resolved && !bad_root.resolved);
 }
+
+machine seed_wide_algebra_nodes(
+    nodes: @mutable [|content_contracts|::AlgebraParamNode],
+    arg_indices: @mutable [u64],
+    index: u64,
+    leaf_count: u64
+)
+    requires nodes.length == 81u64 && arg_indices.length == 80u64 && leaf_count == 80u64 && index <= leaf_count
+    terminates by leaf_count - index
+{
+    match index == leaf_count {
+        true -> {
+            nodes[0u64] = |content_contracts|::AlgebraParamNode {
+                is_generic: true,
+                symbol_id: 900u64,
+                raw_name_id: 0u64,
+                arg_start: 0u64,
+                arg_len: leaf_count
+            };
+        },
+        false -> {
+            let node_slot: u64 = index + 1u64;
+            nodes[node_slot] = |content_contracts|::AlgebraParamNode {
+                is_generic: false,
+                symbol_id: 0u64,
+                raw_name_id: match (index & 1u64) == 0u64 {
+                    true -> 501u64,
+                    false -> 600u64 + index
+                },
+                arg_start: 0u64,
+                arg_len: 0u64
+            };
+            arg_indices[index] = node_slot;
+            seed_wide_algebra_nodes(nodes, arg_indices, index + 1u64, leaf_count)
+        }
+    };
+}
+
+// Positive + fail-closed negative twins proving `resolve_algebra_parameter_into`
+// scales beyond the legacy 64-entry stack and 64-step budget ceilings.
+public machine test_resolve_algebra_parameter_into_scales_beyond_64_cap()
+    satisfies Stage05ClausesStratumAndContentTests::run
+    crashes? Trap
+{
+    mutable nodes: [|content_contracts|::AlgebraParamNode; 81];
+    mutable arg_indices: [u64; 80];
+    seed_wide_algebra_nodes(@mutable nodes[..], @mutable arg_indices[..], 0u64, 80u64);
+    let machine_parameters: [u64; 1] = [501u64];
+    let concrete_arguments: [u64; 1] = [777u64];
+
+    // Positive twin: 80 generic leaf arguments (> legacy 64 cap) resolve cleanly with 40 substitutions.
+    mutable wide_work: [u64; 80];
+    let wide_ok: |content_contracts|::AlgebraParamResolveResult = |content_contracts|::resolve_algebra_parameter_into(
+        @nodes[..],
+        @arg_indices[..],
+        0u64,
+        @machine_parameters[..],
+        @concrete_arguments[..],
+        @mutable wide_work[..]
+    );
+    assert_true(wide_ok.resolved && wide_ok.head_id == 900u64 && wide_ok.substituted_count == 40u64 && wide_ok.leaf_count == 80u64);
+
+    // Negative twin: undersized caller scratch (64 slots < 80 children) fails closed.
+    mutable small_work: [u64; 64];
+    let small_refused: |content_contracts|::AlgebraParamResolveResult = |content_contracts|::resolve_algebra_parameter_into(
+        @nodes[..],
+        @arg_indices[..],
+        0u64,
+        @machine_parameters[..],
+        @concrete_arguments[..],
+        @mutable small_work[..]
+    );
+    assert_true(!small_refused.resolved);
+}

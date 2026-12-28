@@ -23,10 +23,8 @@ public data ReservedRow [copy] {
     is_applied_root: bool8;
 }
 
-public data RowTable [copy] {
+public data RowTableHeader [copy] {
     len: u64;
-    rows: [ReservedRow; 16];
-    closed_by_sym: [u64; 32];
 }
 
 public data ReserveResult [copy] {
@@ -71,67 +69,38 @@ public machine empty_row(
     }
 }
 
-public machine empty_row_table(
-) -> RowTable
+public machine empty_row_table_header(
+) -> RowTableHeader
     ensures result.len == 0u64
 {
-    let entry: ReservedRow = empty_row();
-    RowTable {
-        len: 0u64,
-        rows: [
-            entry,
-            entry,
-            entry,
-            entry,
-            entry,
-            entry,
-            entry,
-            entry,
-            entry,
-            entry,
-            entry,
-            entry,
-            entry,
-            entry,
-            entry,
-            entry
-        ],
-        closed_by_sym: [
-            0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-            0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
-        ]
-    }
+    RowTableHeader { len: 0u64 }
 }
 
 // Mirrors Program::next_identity (1-based dense MachineId).
 public machine next_identity(
-    table: @RowTable
-) -> u64
-    requires table.len <= 16u64
-{
-    table.len + 1u64
+    header: @RowTableHeader
+) -> u64 {
+    header.len +| 1u64
 }
 
-// Mirrors Program::reserve_row.
+// Mirrors Program::reserve_row over caller-owned unbounded `rows` slice.
 public machine reserve_row(
-    table: @mutable RowTable,
+    header: @mutable RowTableHeader,
+    rows: @mutable [ReservedRow],
     symbol: u64
-) -> ReserveResult
-    requires table.len <= 16u64
-    ensures table.len <= 16u64
-{
-    let outcome: ReserveResult = match table.len >= 16u64 {
+) -> ReserveResult {
+    let outcome: ReserveResult = match header.len >= rows.length || header.len == 18446744073709551615u64 {
         true -> ReserveResult { status: STATUS_FOREIGN, machine_id: 0u64 },
         false -> {
-            let index: u64 = table.len;
-            table.rows[index] = ReservedRow {
+            let index: u64 = header.len;
+            rows[index] = ReservedRow {
                 symbol: symbol,
                 complete: false,
                 signature_tag: 0u64,
                 value_parameters: 0u64,
                 is_applied_root: false
             };
-            table.len = index + 1u64;
+            header.len = index + 1u64;
             ReserveResult { status: STATUS_OK, machine_id: index + 1u64 }
         }
     };
@@ -140,36 +109,35 @@ public machine reserve_row(
 
 // Mirrors Program::complete_row: requires an uncompleted reserved row at id.
 public machine complete_row(
-    table: @mutable RowTable,
+    header: @RowTableHeader,
+    rows: @mutable [ReservedRow],
+    closed_by_sym: @mutable [u64],
     machine_id: u64,
     signature_tag: u64,
     value_parameters: u64,
     is_closed: bool8,
     is_applied_root: bool8
-) -> u64
-    requires table.len <= 16u64
-    ensures table.len <= 16u64
-{
-    let outcome: u64 = match machine_id == 0u64 || machine_id > table.len {
+) -> u64 {
+    let outcome: u64 = match machine_id == 0u64 || machine_id > header.len || machine_id > rows.length {
         true -> STATUS_FOREIGN,
         false -> {
             let index: u64 = machine_id - 1u64;
-            let current: ReservedRow = table.rows[index];
+            let current: ReservedRow = rows[index];
             match current.complete {
                 true -> STATUS_FOREIGN,
                 false -> {
-                    table.rows[index] = ReservedRow {
+                    rows[index] = ReservedRow {
                         symbol: current.symbol,
                         complete: true,
                         signature_tag: signature_tag,
                         value_parameters: value_parameters,
                         is_applied_root: is_applied_root
                     };
-                    match is_closed && current.symbol > 0u64 && current.symbol < 32u64 {
+                    match is_closed && current.symbol > 0u64 && current.symbol < closed_by_sym.length {
                         true -> {
-                            match table.closed_by_sym[current.symbol] == 0u64 {
+                            match closed_by_sym[current.symbol] == 0u64 {
                                 true -> {
-                                    table.closed_by_sym[current.symbol] = machine_id;
+                                    closed_by_sym[current.symbol] = machine_id;
                                 },
                                 false -> {}
                             };
@@ -186,53 +154,51 @@ public machine complete_row(
 
 // Mirrors Program::abandon_row: pops only if id is still the last row.
 public machine abandon_row(
-    table: @mutable RowTable,
+    header: @mutable RowTableHeader,
+    rows: @mutable [ReservedRow],
     machine_id: u64
-)
-    requires table.len <= 16u64
-    ensures table.len <= 16u64
-{
-    match table.len > 0u64 && table.len == machine_id {
+) {
+    match header.len > 0u64 && header.len == machine_id && header.len <= rows.length {
         true -> {
-            let last_index: u64 = table.len - 1u64;
-            table.rows[last_index] = empty_row();
-            table.len = last_index;
+            let last_index: u64 = header.len - 1u64;
+            rows[last_index] = empty_row();
+            header.len = last_index;
         },
         false -> {}
     };
 }
 
 public machine row_is_read(
-    table: @RowTable,
+    header: @RowTableHeader,
+    rows: @[ReservedRow],
     machine_id: u64
-) -> bool8
-    requires table.len <= 16u64
-{
-    transition machine_id == 0u64 || machine_id > table.len {
+) -> bool8 {
+    transition machine_id == 0u64 || machine_id > header.len || machine_id > rows.length {
         true -> false,
-        false -> table.rows[machine_id - 1u64].complete
+        false -> rows[machine_id - 1u64].complete
     }
 }
 
 machine find_existing_loop(
-    table: @RowTable,
+    rows: @[ReservedRow],
+    active_len: u64,
     index: u64,
     symbol: u64,
     implementation_body: u64,
     is_open_template: bool8
 ) -> u64
-    requires table.len <= 16u64 && index <= table.len
-    terminates by table.len - index
+    requires active_len <= rows.length && index <= active_len
+    terminates by active_len - index
 {
-    let outcome: u64 = match index >= table.len {
+    let outcome: u64 = match index >= active_len {
         true -> 0u64,
         false -> {
             let entry_id: u64 = index + 1u64;
-            let row: ReservedRow = table.rows[index];
+            let row: ReservedRow = rows[index];
             let check_passed: bool8 = entry_id != implementation_body && row.symbol == symbol && row.complete && (!is_open_template || row.is_applied_root);
             match check_passed {
                 true -> entry_id,
-                false -> find_existing_loop(table, index + 1u64, symbol, implementation_body, is_open_template)
+                false -> find_existing_loop(rows, active_len, index + 1u64, symbol, implementation_body, is_open_template)
             }
         }
     };
@@ -242,16 +208,20 @@ machine find_existing_loop(
 // Mirrors Program::machine_inner routing and reading selection, reusing the
 // already-resolved declaration without redundant symbol lookups.
 public machine resolve_machine_reading(
-    table: @RowTable,
+    header: @RowTableHeader,
+    rows: @[ReservedRow],
+    closed_by_sym: @[u64],
     input: MachineLookupInput
-) -> MachineLookupResult
-    requires table.len <= 16u64
-{
-    let fast_closed_id: u64 = match !input.rigid && !input.mathematical && input.symbol > 0u64 && input.symbol < 32u64 {
-        true -> table.closed_by_sym[input.symbol],
+) -> MachineLookupResult {
+    let active_len: u64 = match header.len <= rows.length {
+        true -> header.len,
+        false -> rows.length
+    };
+    let fast_closed_id: u64 = match !input.rigid && !input.mathematical && input.symbol > 0u64 && input.symbol < closed_by_sym.length {
+        true -> closed_by_sym[input.symbol],
         false -> 0u64
     };
-    let fast_hit: bool8 = fast_closed_id > 0u64 && fast_closed_id != input.implementation_body && row_is_read(table, fast_closed_id);
+    let fast_hit: bool8 = fast_closed_id > 0u64 && fast_closed_id != input.implementation_body && row_is_read(header, rows, fast_closed_id);
     let outcome: MachineLookupResult = match fast_hit {
         true -> MachineLookupResult {
                 status: STATUS_OK,
@@ -266,7 +236,7 @@ public machine resolve_machine_reading(
                         machine_id: 0u64
                     },
                 false ->
-                    match input.unapplied_type_map && !(input.rigid && table.len == 0u64) {
+                    match input.unapplied_type_map && !(input.rigid && active_len == 0u64) {
                         true -> MachineLookupResult {
                                 status: STATUS_UNSERVED,
                                 reading_kind: READING_CLOSED,
@@ -280,7 +250,7 @@ public machine resolve_machine_reading(
                                         machine_id: 0u64
                                     },
                                 false -> {
-                                    let generic_subject: bool8 = input.rigid && table.len == 0u64 && input.is_generic_template;
+                                    let generic_subject: bool8 = input.rigid && active_len == 0u64 && input.is_generic_template;
                                     match !generic_subject && input.has_boundary_conformer {
                                         true -> MachineLookupResult {
                                                 status: STATUS_VIOLATION,
@@ -289,7 +259,15 @@ public machine resolve_machine_reading(
                                             },
                                         false -> {
                                             let existing: u64 = match input.symbol > 0u64 {
-                                                true -> find_existing_loop(table, 0u64, input.symbol, input.implementation_body, input.is_open_type_template),
+                                                true ->
+                                                    find_existing_loop(
+                                                        rows,
+                                                        active_len,
+                                                        0u64,
+                                                        input.symbol,
+                                                        input.implementation_body,
+                                                        input.is_open_type_template
+                                                    ),
                                                 false -> 0u64
                                             };
                                             match existing > 0u64 {
@@ -306,8 +284,8 @@ public machine resolve_machine_reading(
                                                                 machine_id: 0u64
                                                             },
                                                         false -> {
-                                                            let next_id: u64 = table.len + 1u64;
-                                                            match table.len == 0u64 && input.has_alternative {
+                                                            let next_id: u64 = active_len +| 1u64;
+                                                            match active_len == 0u64 && input.has_alternative {
                                                                 true ->
                                                                     match input.alternative_arg_count != input.declared_param_count {
                                                                         true ->
@@ -324,7 +302,7 @@ public machine resolve_machine_reading(
                                                                             }
                                                                     },
                                                                 false -> {
-                                                                    let is_generic: bool8 = (input.rigid && table.len == 0u64) || input.is_math_template
+                                                                    let is_generic: bool8 = (input.rigid && active_len == 0u64) || input.is_math_template
                                                                         || input.is_open_type_template || (input.mathematical && input.is_family_theorem);
                                                                     match is_generic {
                                                                         true ->

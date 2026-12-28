@@ -9,21 +9,19 @@
 use rows.omg;
 use witnesses.omg;
 
-public machine empty_row_table(
-) -> |rows|::RowTable
+public machine empty_row_table_header(
+) -> |rows|::RowTableHeader
     ensures result.len == 0u64
 {
-    |rows|::empty_row_table()
+    |rows|::empty_row_table_header()
 }
 
 public machine reserve_row(
-    table: @mutable |rows|::RowTable,
+    header: @mutable |rows|::RowTableHeader,
+    rows: @mutable [|rows|::ReservedRow],
     symbol: u64
-) -> |rows|::ReserveResult
-    requires table.len <= 16u64
-    ensures table.len <= 16u64
-{
-    |rows|::reserve_row(table, symbol)
+) -> |rows|::ReserveResult {
+    |rows|::reserve_row(header, rows, symbol)
 }
 
 public machine new_applied_machine_table(

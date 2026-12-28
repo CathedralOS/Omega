@@ -1,8 +1,14 @@
 // Published binding tickets use pool-local IDs. Copy their paths before
 // reusing publication storage for the next compilation.
-// Capacity matches the fixed executed-binding table (at most 512 pairs).
+// Callers needing unbounded growth use `NamePoolHeader` + `intern_name_into`
+// over growable caller-owned slices (e.g. `DynamicBuffer<T>`).
 public const BINDING_NAME_BYTES: u64 = 65536;
 public const BINDING_NAME_SLOTS: u64 = 4096;
+
+public data NamePoolHeader [copy] {
+    count: u32;
+    byte_len: u32;
+}
 
 public data NamePool {
     bytes: [u8; BINDING_NAME_BYTES];
@@ -12,50 +18,90 @@ public data NamePool {
     byte_len: u32;
 }
 
-public machine intern_name(
-    pool: @mutable NamePool,
+public machine empty_header(
+) -> NamePoolHeader
+    reaches none
+{
+    NamePoolHeader { count: 0u32, byte_len: 0u32 }
+}
+
+public machine clear_header(
+    header: @mutable NamePoolHeader
+)
+    reaches none
+{
+    header.count = 0u32;
+    header.byte_len = 0u32;
+}
+
+public machine is_empty_header(
+    header: @NamePoolHeader
+) -> bool8
+    reaches none
+{
+    header.count == 0u32 && header.byte_len == 0u32
+}
+
+// Unbounded caller-slice name interner (pure `reaches none`).
+// Returns 1-based name ID on success, or `0` fail-closed if `text.length > 65535`,
+// `u32` limits would overflow, or caller slices lack capacity.
+public machine intern_name_into(
+    header: @mutable NamePoolHeader,
+    bytes: @mutable [u8],
+    starts: @mutable [u32],
+    lengths: @mutable [u16],
     text: @[u8]
-) -> u32 {
-    let existing: u32 = find_name(pool, text, 0u64, pool.count as u64);
+) -> u32
+    reaches none
+{
+    let existing: u32 = find_name_in_slices(bytes, starts, lengths, header.count as u64, header.byte_len as u64, text, 0u64);
     transition existing != 0u32 {
         true -> existing,
-        false -> append_name(pool, text)
+        false -> append_name_in_slices(header, bytes, starts, lengths, text)
     }
 
-    machine find_name(
-        pool: @NamePool,
+    machine find_name_in_slices(
+        storage: @[u8],
+        starts: @[u32],
+        lengths: @[u16],
+        limit: u64,
+        byte_len: u64,
         text: @[u8],
-        slot: u64,
-        limit: u64
+        slot: u64
     ) -> u32
-        requires slot <= limit
+        requires slot <= limit && limit <= 4294967295u64
+        reaches none
         terminates by limit - slot
     {
         let outcome: u32 = match {
             slot == limit -> 0u32,
-            slot >= pool.starts.length || slot >= pool.lengths.length -> 0u32,
-            (pool.lengths[slot] as u64) == text.length && bytes_match(@pool.bytes[..], pool.starts[slot] as u64, pool.byte_len as u64, text, 0u64) ->
-                (slot + 1u64) as u32,
-            _ -> find_name(pool, text, slot + 1u64, limit)
+            slot >= starts.length || slot >= lengths.length -> 0u32,
+            (lengths[slot] as u64) == text.length && bytes_match(storage, starts[slot] as u64, byte_len, text, 0u64) -> (slot + 1u64) as u32,
+            _ -> find_name_in_slices(storage, starts, lengths, limit, byte_len, text, slot + 1u64)
         };
         outcome
     }
 
-    machine append_name(
-        pool: @mutable NamePool,
+    machine append_name_in_slices(
+        header: @mutable NamePoolHeader,
+        storage: @mutable [u8],
+        starts: @mutable [u32],
+        lengths: @mutable [u16],
         text: @[u8]
-    ) -> u32 {
-        let slot: u64 = pool.count as u64;
-        let offset: u64 = pool.byte_len as u64;
+    ) -> u32
+        reaches none
+    {
+        let slot: u64 = header.count as u64;
+        let offset: u64 = header.byte_len as u64;
         let outcome: u32 = match {
-            slot >= pool.starts.length || slot >= pool.lengths.length || text.length > 65535u64 -> 0u32,
-            offset > pool.bytes.length || text.length > pool.bytes.length - offset -> 0u32,
+            slot >= starts.length || slot >= lengths.length || slot >= 4294967295u64 || text.length > 65535u64 -> 0u32,
+            offset > storage.length || text.length > storage.length - offset || offset > 4294967295u64 || text.length > 4294967295u64 - offset -> 0u32,
             _ -> {
-                copy_bytes(@mutable pool.bytes[..], offset, text, 0u64);
-                pool.starts[slot] = offset as u32;
-                pool.lengths[slot] = text.length as u16;
-                pool.byte_len = (offset + text.length) as u32;
-                pool.count = (slot + 1u64) as u32;
+                copy_bytes(storage, offset, text, 0u64);
+                starts[slot] = offset as u32;
+                lengths[slot] = text.length as u16;
+                header.byte_len = (offset + text.length) as u32;
+                header.count = (slot + 1u64) as u32;
                 (slot + 1u64) as u32
             }
         };
@@ -69,6 +115,7 @@ public machine intern_name(
         byte_index: u64
     )
         requires byte_index <= text.length && offset <= destination.length && text.length <= destination.length - offset
+        reaches none
         terminates by text.length - byte_index
     {
         match byte_index == text.length {
@@ -81,6 +128,47 @@ public machine intern_name(
     }
 }
 
+public machine name_equals_into(
+    header: @NamePoolHeader,
+    bytes: @[u8],
+    starts: @[u32],
+    lengths: @[u16],
+    id: u32,
+    text: @[u8]
+) -> bool8
+    reaches none
+{
+    let slot: u64 = (id as u64) -| 1u64;
+    transition {
+        id == 0u32 || id > header.count || slot >= starts.length || slot >= lengths.length -> false,
+        (lengths[slot] as u64) != text.length -> false,
+        _ -> bytes_match(bytes, starts[slot] as u64, header.byte_len as u64, text, 0u64)
+    }
+}
+
+public machine path_from_slices(
+    header: @NamePoolHeader,
+    bytes: @[u8],
+    starts: @[u32],
+    lengths: @[u16],
+    id: u32
+) -> @[u8]
+    reaches none
+{
+    indexed_path(bytes, starts, lengths, header.count, header.byte_len, id)
+}
+
+public machine intern_name(
+    pool: @mutable NamePool,
+    text: @[u8]
+) -> u32 {
+    mutable header: NamePoolHeader = NamePoolHeader { count: pool.count, byte_len: pool.byte_len };
+    let assigned: u32 = intern_name_into(@mutable header, @mutable pool.bytes[..], @mutable pool.starts[..], @mutable pool.lengths[..], text);
+    pool.count = header.count;
+    pool.byte_len = header.byte_len;
+    assigned
+}
+
 machine bytes_match(
     storage: @[u8],
     start: u64,
@@ -89,6 +177,7 @@ machine bytes_match(
     byte_index: u64
 ) -> bool8
     requires byte_index <= text.length
+    reaches none
     terminates by text.length - byte_index
 {
     transition {
@@ -104,12 +193,8 @@ public machine name_equals(
     id: u32,
     text: @[u8]
 ) -> bool8 {
-    let slot: u64 = (id as u64) -| 1u64;
-    transition {
-        id == 0u32 || id > pool.count || slot >= pool.starts.length || slot >= pool.lengths.length -> false,
-        (pool.lengths[slot] as u64) != text.length -> false,
-        _ -> bytes_match(@pool.bytes[..], pool.starts[slot] as u64, pool.byte_len as u64, text, 0u64)
-    }
+    let header: NamePoolHeader = NamePoolHeader { count: pool.count, byte_len: pool.byte_len };
+    name_equals_into(@header, @pool.bytes[..], @pool.starts[..], @pool.lengths[..], id, text)
 }
 
 public machine path(

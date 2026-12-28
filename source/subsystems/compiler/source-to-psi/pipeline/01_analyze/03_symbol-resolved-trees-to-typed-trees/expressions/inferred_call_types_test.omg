@@ -136,22 +136,31 @@ public machine test_constructor_lengths_keep_only_their_own_spans()
                     |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
                     _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
                     let receiver: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, owner, 0, 0);
-                    mutable lengths: |constructors|::Arguments;
-                    lengths.owner = owner;
-                    lengths.inferred = true;
-                    lengths.parameters.count = 3;
-                    lengths.selected[0] = |types|::intern_u64_argument(@mutable typed.pool, 24);
-                    lengths.selected[1] = |types|::intern_u64_argument(@mutable typed.pool, 14);
-                    lengths.selected[2] = |types|::intern_u64_argument(@mutable typed.pool, 0);
-                    let first: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0);
-                    check(first != 0 && typed.pool.args_count == 3);
-                    check(|constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0) == first);
-                    check(typed.pool.args_count == 3);
-                    let prior: u32 = lengths.selected[1];
-                    lengths.selected[1] = |types|::intern_u64_argument(@mutable typed.pool, 15);
-                    let second: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0);
-                    check(second != 0 && second != first && typed.pool.args_count == 6 && |types|::is_ok(@typed));
-                    check(|types|::pool_args_get(@typed.pool, 1) == prior && |types|::pool_args_get(@typed.pool, 4) == lengths.selected[1]);
+                    match |constructors|::create_with_span(owner, |relocation|::page_handle_span(0u32, 3u32, 1u32), true) {
+                        |constructors|::ArgumentsOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |constructors|::ArgumentsOutcome::Ok { arguments as lengths_init } -> {
+                            mutable lengths: |constructors|::Arguments = move lengths_init;
+                            let arg0: u32 = |types|::intern_u64_argument(@mutable typed.pool, 24);
+                            let arg1: u32 = |types|::intern_u64_argument(@mutable typed.pool, 14);
+                            let arg2: u32 = |types|::intern_u64_argument(@mutable typed.pool, 0);
+                            check(|constructors|::selected_set(@mutable lengths, 0u64, arg0));
+                            check(|constructors|::selected_set(@mutable lengths, 1u64, arg1));
+                            check(|constructors|::selected_set(@mutable lengths, 2u64, arg2));
+                            let first: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0);
+                            check(first != 0 && typed.pool.args_count == 3);
+                            check(|constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0) == first);
+                            check(typed.pool.args_count == 3);
+                            let prior: u32 = arg1;
+                            let next_arg1: u32 = |types|::intern_u64_argument(@mutable typed.pool, 15);
+                            check(|constructors|::selected_set(@mutable lengths, 1u64, next_arg1));
+                            let second: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0);
+                            check(second != 0 && second != first && typed.pool.args_count == 6 && |types|::is_ok(@typed));
+                            check(|types|::pool_args_get(@typed.pool, 1) == prior && |types|::pool_args_get(@typed.pool, 4) == next_arg1);
+                            |constructors|::release(move lengths);
+                        }
+                    };
 
                     // An old, still-owned span cannot be presented as the staged suffix.
                     check(|type_declarations|::finish_instance(owner, 0, 3, @mutable typed) == 0);
@@ -188,26 +197,43 @@ public machine test_constructor_arguments_fit_one_parameter_page()
                     |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
                     _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
                     let receiver: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, owner, 0, 0);
-                    mutable inferred: |constructors|::Arguments;
-                    inferred.owner = owner;
-                    inferred.inferred = true;
-                    inferred.parameters = |relocation|::page_handle_span(0, |declarations|::TYPE_PARAMETER_CAPACITY as u32, 1);
-                    check(inferred.selected.length == |declarations|::TYPE_PARAMETER_CAPACITY);
+                    // Positive twin: grow beyond legacy TYPE_PARAMETER_CAPACITY via DynamicBuffer spill.
+                    let wide_param_count: u64 = |declarations|::TYPE_PARAMETER_CAPACITY + 32u64;
                     let length: u32 = |types|::intern_u64_argument(@mutable typed.pool, 4);
-                    fill(@mutable inferred.selected[..], length, |declarations|::TYPE_PARAMETER_CAPACITY);
-                    let applied: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable inferred, receiver, 0, 0);
-                    check(applied != |types|::TYPE_NONE && |types|::type_data_c(@typed.pool, applied) == inferred.parameters.count);
-                    let used: u32 = typed.pool.args_count;
-                    check(used == inferred.parameters.count && |types|::pool_args_get(@typed.pool, |declarations|::TYPE_PARAMETER_CAPACITY - 1) == length);
+                    match |constructors|::create_with_span(owner, |relocation|::page_handle_span(0u32, wide_param_count as u32, 1u32), true) {
+                        |constructors|::ArgumentsOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |constructors|::ArgumentsOutcome::Ok { arguments as inferred_init } -> {
+                            mutable inferred: |constructors|::Arguments = move inferred_init;
+                            let sel_cap: u64 = |constructors|::selected_capacity(@inferred);
+                            check(sel_cap >= wide_param_count && sel_cap < 4294967295u64);
+                            check(|constructors|::fill_selected(@mutable inferred, length, wide_param_count));
+                            let applied: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable inferred, receiver, 0, 0);
+                            check(applied != |types|::TYPE_NONE && |types|::type_data_c(@typed.pool, applied) == inferred.parameters.count);
+                            let used: u32 = typed.pool.args_count;
+                            check(used == inferred.parameters.count && |types|::pool_args_get(@typed.pool, wide_param_count - 1u64) == length);
 
-                    // An incomplete application must give back the entire staged prefix.
-                    inferred.selected[|declarations|::TYPE_PARAMETER_CAPACITY - 1] = |types|::TYPE_NONE;
-                    check(|constructors|::finish(@resolved, @mutable typed, @mutable inferred, receiver, 0, 0) == |types|::TYPE_NONE);
-                    check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH && typed.pool.args_count == used);
-                    typed.refusal = |types|::TypeRefusal { .. };
-                    inferred.parameters.count = (|declarations|::TYPE_PARAMETER_CAPACITY + 1) as u32;
-                    check(|constructors|::finish(@resolved, @mutable typed, @mutable inferred, receiver, 0, 0) == |types|::TYPE_NONE);
-                    check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE && typed.pool.args_count == used);
+                            // Negative twin 1: incomplete application rolls back the entire staged prefix.
+                            check(|constructors|::selected_set(@mutable inferred, wide_param_count - 1u64, |types|::TYPE_NONE));
+                            check(|constructors|::finish(@resolved, @mutable typed, @mutable inferred, receiver, 0, 0) == |types|::TYPE_NONE);
+                            check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH && typed.pool.args_count == used);
+
+                            // Negative twin 2: declaring more parameters than backing storage fails closed.
+                            typed.refusal = |types|::TypeRefusal { .. };
+                            match sel_cap < 4294967295u64 {
+                                true -> {
+                                    inferred.parameters.count = (sel_cap + 1u64) as u32;
+                                    check(|constructors|::finish(@resolved, @mutable typed, @mutable inferred, receiver, 0, 0) == |types|::TYPE_NONE);
+                                    check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE && typed.pool.args_count == used);
+                                },
+                                false -> {
+                                    crash Trap;
+                                }
+                            };
+                            |constructors|::release(move inferred);
+                        }
+                    };
 
                     |types|::typed_syntax_side_table_release(move typed);
                 }

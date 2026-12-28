@@ -8,6 +8,7 @@ use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 // Summarize pure single-parameter boolean predicate machines so `requires`,
 // `ensures`, and `domain ... requires` clauses can expand them without
@@ -181,20 +182,53 @@ public machine record_predicate_summary(
                     },
                     |exprs|::ExpressionNode::Binary { .. } -> {
                         let start: u64 = program.predicate_conjunct_count;
-                        mutable stack: [u64; 16];
-                        stack[0] = expr_slot;
-                        let collect_element_conjuncts_succeeded: bool8 = collect_elem_conjuncts(
-                            tables,
-                            resolved,
-                            typed,
-                            prepared,
-                            param_sym,
-                            generation,
-                            @mutable stack[..],
-                            1u64,
-                            32u64,
-                            program
-                        );
+                        let need_stack: u64 = tables.expressions.count +| 1u64;
+                        let collect_element_conjuncts_succeeded: bool8 = match need_stack <= 16u64 {
+                            true -> {
+                                mutable stack: [u64; 16];
+                                stack[0] = expr_slot;
+                                collect_elem_conjuncts(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    param_sym,
+                                    generation,
+                                    @mutable stack[..],
+                                    1u64,
+                                    need_stack +| need_stack,
+                                    program
+                                )
+                            },
+                            false ->
+                                match |dynamic_buffer|::allocate_zeroed::<u64>(need_stack) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
+                                        mutable stack_buf: |dynamic_buffer|::DynamicBuffer<u64> = move stack_raw;
+                                        let stack_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable stack_buf);
+                                        let collected: bool8 = match stack_slice.length > 0u64 {
+                                            false -> false,
+                                            true -> {
+                                                stack_slice[0] = expr_slot;
+                                                collect_elem_conjuncts(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    param_sym,
+                                                    generation,
+                                                    stack_slice,
+                                                    1u64,
+                                                    need_stack +| need_stack,
+                                                    program
+                                                )
+                                            }
+                                        };
+                                        |dynamic_buffer|::release::<u64>(move stack_buf);
+                                        collected
+                                    }
+                                }
+                        };
                         let added: u64 = program.predicate_conjunct_count -| start;
                         match collect_element_conjuncts_succeeded && added > 0u64 && start <= 4294967295u64 && added <= 4294967295u64 {
                             true ->

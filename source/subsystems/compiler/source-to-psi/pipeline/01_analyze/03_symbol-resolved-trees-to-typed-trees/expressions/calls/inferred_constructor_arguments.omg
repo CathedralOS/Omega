@@ -1,39 +1,189 @@
 // Collect value arguments from the selected fields of one record literal.
 // The external binding defaults mirror SideTableTyper::infer_locator_literal.
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {stage03_constructor_applications}/constructor_inference.omg as inference;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/expressions/values.omg as expressions;
 use {syntax_trees_text}/storage/relocation.omg;
 use types/type_declarations.omg;
 
-public data Arguments {
+// Small inline fast path (16 generic parameters, 64 B) spilling directly to
+// growable `DynamicBuffer<u32>` so constructor argument inference has zero
+// fixed `TYPE_PARAMETER_CAPACITY` ceiling.
+const INLINE_SELECTED_PARAMS: u64 = 16u64;
+
+public data Arguments [linear] {
     owner: u32;
     parameters: |relocation|::PageHandleSpan;
     // bind indexes by declaration offset. Only finish appends to the shared pool.
-    selected: [u32; |declarations|::TYPE_PARAMETER_CAPACITY];
+    inline_selected: [u32; INLINE_SELECTED_PARAMS];
+    overflow_selected: |dynamic_buffer|::DynamicBuffer<u32>;
+    use_overflow: bool8;
     inferred: bool8;
+}
+
+public data ArgumentsOutcome {
+    case Ok(arguments: Arguments);
+    case Failed;
+}
+
+public machine create_with_span(
+    owner: u32,
+    parameters: |relocation|::PageHandleSpan,
+    inferred: bool8
+) -> ArgumentsOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let param_count: u64 = parameters.count as u64;
+    let need_overflow: bool8 = param_count > INLINE_SELECTED_PARAMS;
+    let alloc_count: u64 = match need_overflow {
+        true -> param_count,
+        false -> 0u64
+    };
+    let outcome: ArgumentsOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(alloc_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ArgumentsOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
+            ArgumentsOutcome::Ok {
+                arguments: Arguments {
+                    owner: owner,
+                    parameters: parameters,
+                    inline_selected: [
+                        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
+                    ],
+                    overflow_selected: move buffer,
+                    use_overflow: need_overflow,
+                    inferred: inferred
+                }
+            }
+    };
+    outcome
+}
+
+public machine release(
+    arguments: Arguments
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        owner as _,
+        parameters as _,
+        inline_selected as _,
+        overflow_selected,
+        use_overflow as _,
+        inferred as _
+    } = move arguments;
+    |dynamic_buffer|::release::<u32>(move overflow_selected);
+}
+
+public machine selected_capacity(
+    arguments: @Arguments
+) -> u64 {
+    let outcome: u64 = match arguments.use_overflow {
+        true -> |dynamic_buffer|::as_slice::<u32>(@arguments.overflow_selected).length,
+        false -> arguments.inline_selected.length
+    };
+    outcome
+}
+
+public machine selected_get(
+    arguments: @Arguments,
+    offset: u64
+) -> u32 {
+    let outcome: u32 = match arguments.use_overflow {
+        true -> {
+            let slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@arguments.overflow_selected);
+            match offset < slice.length {
+                true -> slice[offset],
+                false -> 0u32
+            }
+        },
+        false ->
+            match offset < arguments.inline_selected.length {
+                true -> arguments.inline_selected[offset],
+                false -> 0u32
+            }
+    };
+    outcome
+}
+
+public machine selected_set(
+    arguments: @mutable Arguments,
+    offset: u64,
+    value: u32
+) -> bool8 {
+    let outcome: bool8 = match arguments.use_overflow {
+        true -> {
+            let slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable arguments.overflow_selected);
+            match offset < slice.length {
+                true -> {
+                    slice[offset] = value;
+                    true
+                },
+                false -> false
+            }
+        },
+        false ->
+            match offset < arguments.inline_selected.length {
+                true -> {
+                    arguments.inline_selected[offset] = value;
+                    true
+                },
+                false -> false
+            }
+    };
+    outcome
+}
+
+public machine fill_selected(
+    arguments: @mutable Arguments,
+    value: u32,
+    count: u64
+) -> bool8 {
+    let outcome: bool8 = match arguments.use_overflow {
+        true -> fill_slice(|dynamic_buffer|::as_mut_slice::<u32>(@mutable arguments.overflow_selected), value, count),
+        false -> fill_slice(@mutable arguments.inline_selected[..], value, count)
+    };
+    outcome
+
+    machine fill_slice(
+        selected: @mutable [u32],
+        value: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let done: bool8 = match {
+            remaining == 0u64 -> true,
+            remaining > selected.length -> false,
+            _ -> {
+                selected[remaining - 1u64] = value;
+                fill_slice(selected, value, remaining - 1u64)
+            }
+        };
+        done
+    }
 }
 
 public machine begin(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    receiver: u32,
-    arguments: @mutable Arguments
-) {
+    receiver: u32
+) -> ArgumentsOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
     let owner: u32 = |types|::type_data_a(@typed.pool, receiver);
     let index: u64 = owner as u64;
-    match {
-        index == 0 || index > resolved.type_parameters.length || |types|::type_kind(@typed.pool, receiver) != |types|::TY_KIND_DATA -> {},
-        |symbols|::type_parameters_get(resolved, index - 1).count == 0 -> {},
-        _ -> {
-            arguments.owner = owner;
-            arguments.parameters = |symbols|::type_parameters_get(resolved, index - 1);
-        }
+    let empty_span: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan { .. };
+    let outcome: ArgumentsOutcome = match {
+        index == 0 || index > resolved.type_parameters.length || |types|::type_kind(@typed.pool, receiver) != |types|::TY_KIND_DATA ->
+            create_with_span(0u32, empty_span, false),
+        |symbols|::type_parameters_get(resolved, index - 1).count == 0 -> create_with_span(0u32, empty_span, false),
+        _ -> create_with_span(owner, |symbols|::type_parameters_get(resolved, index - 1), false)
     };
+    outcome
 }
 
 public machine pair(
@@ -109,19 +259,24 @@ machine bind(
                 false -> {},
                 true -> {
                     let slot: u64 = (|symbols|::symbol_decl_index_get(resolved, symbol_id - 1) as u64) + 1;
-                    match slot >= first && slot - first < (arguments.parameters.count as u64) && slot - first < arguments.selected.length {
+                    let param_count: u64 = arguments.parameters.count as u64;
+                    let cap: u64 = selected_capacity(arguments);
+                    let wrote: bool8 = match slot >= first && slot - first < param_count && slot - first < cap {
                         true -> {
                             let offset: u64 = slot - first;
-                            match arguments.selected[offset] == 0 {
-                                true -> {
-                                    arguments.selected[offset] = argument;
-                                    arguments.inferred = true;
-                                },
-                                false -> {}
-                            };
+                            match selected_get(arguments, offset) == 0u32 {
+                                true -> selected_set(arguments, offset, argument),
+                                false -> false
+                            }
+                        },
+                        false -> false
+                    };
+                    match wrote {
+                        true -> {
+                            arguments.inferred = true;
                         },
                         false -> {}
-                    }
+                    };
                 }
             }
         }
@@ -267,9 +422,10 @@ public machine finish(
     let owner_id: u64 = arguments.owner as u64;
     let selected: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, arguments.owner);
     let locator: bool8 = selected.found && selected.vocab.tag == |vocabulary|::CV_EXTERNAL_BINDING && selected.vocab.sub != |vocabulary|::EXT_BIND_FUNCTION_FIELD;
+    let selected_len: u64 = selected_capacity(arguments);
     let outcome: u32 = match {
         owner_id == 0 || owner_id > resolved.symbol_kind.length || count == 0 || !|types|::is_ok(typed) -> receiver,
-        count > arguments.selected.length -> {
+        count > selected_len -> {
             |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
             |types|::TYPE_NONE
         },
@@ -280,7 +436,11 @@ public machine finish(
                 false -> {}
             };
             let first: u32 = typed.pool.args_count;
-            match append(@mutable typed.pool, @arguments.selected[..], 0, count) {
+            let appended: bool8 = match arguments.use_overflow {
+                true -> append(@mutable typed.pool, |dynamic_buffer|::as_slice::<u32>(@arguments.overflow_selected), 0, count),
+                false -> append(@mutable typed.pool, @arguments.inline_selected[..], 0, count)
+            };
+            match appended {
                 true -> |type_declarations|::finish_instance(arguments.owner, first, arguments.parameters.count, typed),
                 false -> {
                     typed.pool.args_count = first;
@@ -313,14 +473,23 @@ public machine finish(
         typed: @mutable |types|::TypedSyntaxSideTable,
         arguments: @mutable Arguments
     ) {
-        mutable rows: [|inference|::LocatorParamRow; 3];
-        mutable slots: [u32; 3];
-        fill(@arguments.selected[..], @mutable rows[..], @mutable slots[..], 3);
-        let zero: u32 = |types|::intern_u64_argument(@mutable typed.pool, 0);
-        _ = |inference|::fill_locator_inactive_const_defaults(true, @rows[..], @mutable slots[..], zero);
-        arguments.selected[0] = slots[0];
-        arguments.selected[1] = slots[1];
-        arguments.selected[2] = slots[2];
+        match selected_capacity(arguments) >= 3u64 {
+            false -> {},
+            true -> {
+                mutable rows: [|inference|::LocatorParamRow; 3];
+                mutable slots: [u32; 3];
+                let v0: u32 = selected_get(arguments, 0u64);
+                let v1: u32 = selected_get(arguments, 1u64);
+                let v2: u32 = selected_get(arguments, 2u64);
+                let vals: [u32; 3] = [v0, v1, v2];
+                fill(@vals[..], @mutable rows[..], @mutable slots[..], 3);
+                let zero: u32 = |types|::intern_u64_argument(@mutable typed.pool, 0);
+                _ = |inference|::fill_locator_inactive_const_defaults(true, @rows[..], @mutable slots[..], zero);
+                _ = selected_set(arguments, 0u64, slots[0]);
+                _ = selected_set(arguments, 1u64, slots[1]);
+                _ = selected_set(arguments, 2u64, slots[2]);
+            }
+        };
     }
 
     machine fill(

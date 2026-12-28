@@ -18,6 +18,8 @@ use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use read/proofs/parameter_bounds/region_and_no_wrap.omg;
 use read/proofs/parameter_bounds/result_bounds.omg;
 use read/proofs/parameter_bounds/boolean_and_domains.omg as pb_bool;
@@ -1395,13 +1397,49 @@ machine retain_disjunction(
     owner: u32,
     subject: u32,
     program: @mutable |lowered_program|::LoweredProgram
-) -> bool8 {
-    mutable stack: [u64; 64];
-    stack[0] = root;
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let need_stack: u64 = tables.expressions.count +| 1u64;
     // A false alternative supplies no case and no payload bounds.
     // Commit only a completely understood disjunction with a live case.
     let start: u64 = program.field_bound_count;
-    let complete: bool8 = drain_disjunction(tables, resolved, typed, prepared, @mutable stack[..], 1u64, generation, owner, subject, program, 64u64);
+    let complete: bool8 = match need_stack <= 64u64 {
+        true -> {
+            mutable stack: [u64; 64];
+            stack[0] = root;
+            drain_disjunction(tables, resolved, typed, prepared, @mutable stack[..], 1u64, generation, owner, subject, program, need_stack +| need_stack)
+        },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(need_stack) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
+                    mutable stack_buf: |dynamic_buffer|::DynamicBuffer<u64> = move stack_raw;
+                    let stack_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable stack_buf);
+                    let drained: bool8 = match stack_slice.length > 0u64 {
+                        false -> false,
+                        true -> {
+                            stack_slice[0] = root;
+                            drain_disjunction(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                stack_slice,
+                                1u64,
+                                generation,
+                                owner,
+                                subject,
+                                program,
+                                need_stack +| need_stack
+                            )
+                        }
+                    };
+                    |dynamic_buffer|::release::<u64>(move stack_buf);
+                    drained
+                }
+            }
+    };
     let end_count: u64 = program.field_bound_count;
     let outcome: bool8 = match complete && start < end_count && start < program.field_bounds.length {
         true -> {
@@ -1495,10 +1533,61 @@ public machine retain_case_conjunction(
     subject: u32,
     variant: u32,
     program: @mutable |lowered_program|::LoweredProgram
-) -> bool8 {
-    mutable stack: [u64; 64];
-    stack[0] = root;
-    drain_case_conjunction(tables, resolved, typed, prepared, @mutable stack[..], 1u64, generation, owner, subject, variant, program, 64u64)
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let need_stack: u64 = tables.expressions.count +| 1u64;
+    let outcome: bool8 = match need_stack <= 64u64 {
+        true -> {
+            mutable stack: [u64; 64];
+            stack[0] = root;
+            drain_case_conjunction(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                @mutable stack[..],
+                1u64,
+                generation,
+                owner,
+                subject,
+                variant,
+                program,
+                need_stack +| need_stack
+            )
+        },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(need_stack) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
+                    mutable stack_buf: |dynamic_buffer|::DynamicBuffer<u64> = move stack_raw;
+                    let stack_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable stack_buf);
+                    let drained: bool8 = match stack_slice.length > 0u64 {
+                        false -> false,
+                        true -> {
+                            stack_slice[0] = root;
+                            drain_case_conjunction(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                stack_slice,
+                                1u64,
+                                generation,
+                                owner,
+                                subject,
+                                variant,
+                                program,
+                                need_stack +| need_stack
+                            )
+                        }
+                    };
+                    |dynamic_buffer|::release::<u64>(move stack_buf);
+                    drained
+                }
+            }
+    };
+    outcome
 }
 
 machine drain_case_conjunction(

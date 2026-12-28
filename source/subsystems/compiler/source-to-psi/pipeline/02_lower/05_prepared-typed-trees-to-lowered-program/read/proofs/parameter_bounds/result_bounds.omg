@@ -536,22 +536,57 @@ public machine retain_result_bool_guard_disjunction(
             let saved_guards: u64 = program.result_bool_guard_count;
             let saved_fields: u64 = program.ensures_field_bound_count;
             let saved_guarantee: |lowered_program|::ScalarGuarantee = |lowered_program|::guarantee_at(program, owner);
-            mutable stack: [u64; 16];
-            stack[0] = body_slot;
-            let lower_conjunction_succeeded: bool8 = lower_conjunction(
-                tables,
-                resolved,
-                typed,
-                prepared,
-                target,
-                owner,
-                generation,
-                guard_slot,
-                @mutable stack[..],
-                1u64,
-                program,
-                32u64
-            );
+            let need_stack: u64 = tables.expressions.count +| 1u64;
+            let lower_conjunction_succeeded: bool8 = match need_stack <= 16u64 {
+                true -> {
+                    mutable stack: [u64; 16];
+                    stack[0] = body_slot;
+                    lower_conjunction(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        target,
+                        owner,
+                        generation,
+                        guard_slot,
+                        @mutable stack[..],
+                        1u64,
+                        program,
+                        need_stack +| need_stack
+                    )
+                },
+                false ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(need_stack) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
+                            mutable stack_buf: |dynamic_buffer|::DynamicBuffer<u64> = move stack_raw;
+                            let stack_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable stack_buf);
+                            let lowered: bool8 = match stack_slice.length > 0u64 {
+                                false -> false,
+                                true -> {
+                                    stack_slice[0] = body_slot;
+                                    lower_conjunction(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        target,
+                                        owner,
+                                        generation,
+                                        guard_slot,
+                                        stack_slice,
+                                        1u64,
+                                        program,
+                                        need_stack +| need_stack
+                                    )
+                                }
+                            };
+                            |dynamic_buffer|::release::<u64>(move stack_buf);
+                            lowered
+                        }
+                    }
+            };
             match lower_conjunction_succeeded {
                 true -> true,
                 false -> {
@@ -1471,22 +1506,57 @@ public machine retain_result_sentinel_or_upper(
         program: @mutable |lowered_program|::LoweredProgram
     ) -> bool8 {
         mutable row: |lowered_program|::ResultConstSet = |lowered_program|::ResultConstSet { owner: owner, carrier: carrier, .. };
-        mutable pending: [u64; 16];
-        pending[0u64] = left_id;
-        pending[1u64] = right_id;
-        let drain_equal_consts_succeeded: bool8 = drain_eq_consts(
-            tables,
-            resolved,
-            typed,
-            prepared,
-            target,
-            carrier,
-            generation,
-            @mutable pending,
-            2u64,
-            @mutable row,
-            32u64
-        );
+        let need_pending: u64 = tables.expressions.count +| 2u64;
+        let drain_equal_consts_succeeded: bool8 = match need_pending <= 16u64 {
+            true -> {
+                mutable pending: [u64; 16];
+                pending[0u64] = left_id;
+                pending[1u64] = right_id;
+                drain_eq_consts(
+                    tables,
+                    resolved,
+                    typed,
+                    prepared,
+                    target,
+                    carrier,
+                    generation,
+                    @mutable pending[..],
+                    2u64,
+                    @mutable row,
+                    need_pending +| need_pending
+                )
+            },
+            false ->
+                match |dynamic_buffer|::allocate_zeroed::<u64>(need_pending) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as pending_raw } -> {
+                        mutable pending_buf: |dynamic_buffer|::DynamicBuffer<u64> = move pending_raw;
+                        let pending_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable pending_buf);
+                        let drained: bool8 = match pending_slice.length >= 2u64 {
+                            false -> false,
+                            true -> {
+                                pending_slice[0u64] = left_id;
+                                pending_slice[1u64] = right_id;
+                                drain_eq_consts(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target,
+                                    carrier,
+                                    generation,
+                                    pending_slice,
+                                    2u64,
+                                    @mutable row,
+                                    need_pending +| need_pending
+                                )
+                            }
+                        };
+                        |dynamic_buffer|::release::<u64>(move pending_buf);
+                        drained
+                    }
+                }
+        };
         drain_equal_consts_succeeded && row.count >= 2u8 && |lowered_program|::append_result_const_set(program, row)
     }
 
@@ -1498,12 +1568,12 @@ public machine retain_result_sentinel_or_upper(
         target: |lowered_program|::LoweredMachine,
         carrier: u32,
         generation: u32,
-        pending: @mutable [u64; 16],
+        pending: @mutable [u64],
         pending_count: u64,
         row: @mutable |lowered_program|::ResultConstSet,
         remaining_steps: u64
     ) -> bool8
-        requires pending_count <= 16u64
+        requires pending_count <= pending.length
         terminates by remaining_steps
     {
         let outcome: bool8 = match {
@@ -1545,7 +1615,8 @@ public machine retain_result_sentinel_or_upper(
                             },
                             false -> {
                                 let pair: |ensures_and_linear|::Pair = |ensures_and_linear|::binary_pair(tables, typed, expression_slot);
-                                match pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::Or && next_count + 2u64 <= 16u64 {
+                                match pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::Or && pending.length >= 2u64
+                                        && next_count <= pending.length - 2u64 {
                                     false -> false,
                                     true -> {
                                         pending[next_count] = pair.left;
@@ -2000,7 +2071,7 @@ public machine constrain(
     program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
     let index_id: u64 = index as u64;
-    let outcome: bool8 = match index_id == 0 || index_id > |exprs|::EXPRESSION_CAPACITY {
+    let outcome: bool8 = match index_id == 0u64 || index_id > tables.expressions.count || index_id > tables.expressions.nodes.length {
         true -> {
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
             false
