@@ -313,21 +313,12 @@ pub(crate) fn capture_function_witness(
                 }
             }
 
-            let first_raw_op = span.provenance.operations.first().copied();
-            let op_is_abstract_inlined = first_raw_op.is_some_and(|op_id| {
-                contracts
-                    .resolve_inlined_operation(selected.machine, op_id)
-                    .0
-                    != selected.machine
-            });
-            let is_inlined = span.provenance.inlined_machine().is_some() || op_is_abstract_inlined;
-            let psi_op_id = if is_inlined {
-                0
-            } else {
-                first_raw_op
-                    .and_then(|id| u32::try_from(id.get()).ok())
-                    .unwrap_or(0)
-            };
+            let (is_inlined, psi_op_id) = resolve_span_operation(
+                selected.machine,
+                contracts,
+                span.provenance.operations.first().copied(),
+                span.provenance.inlined_machine(),
+            );
 
             if span.bytes.is_empty() {
                 let is_elided_tail = matches!(
@@ -736,6 +727,23 @@ pub(crate) fn capture_function_witness(
     }
 }
 
+// Inlining can materialize a new operation on behalf of a caller's call.
+// Even a local operation must use its original ID in the sealed Psi machine.
+fn resolve_span_operation(
+    machine: MachineId,
+    contracts: &SelectedProgramContracts,
+    operation: Option<OperationId>,
+    inlined_hint: Option<MachineId>,
+) -> (bool, u32) {
+    let origin = operation.map(|id| contracts.resolve_inlined_operation(machine, id));
+    match (inlined_hint, origin) {
+        (Some(_), _) => (true, 0),
+        (None, Some((owner, _))) if owner != machine => (true, 0),
+        (None, Some((_, id))) => (false, u32::try_from(id.get()).unwrap_or(0)),
+        (None, None) => (false, 0),
+    }
+}
+
 /// Resolves an obligation attached to an emitted instruction span back to its
 /// true owning `(MachineId, ObligationId)` in the checked `.psi` module.
 fn resolve_span_obligation(
@@ -968,15 +976,24 @@ fn inlined_operation_does_not_own_caller_obligations() {
     let callee = MachineId::new(2).unwrap();
     let operation = OperationId::new(71).unwrap();
     let origin_operation = OperationId::new(3).unwrap();
+    let copy = OperationId::new(72).unwrap();
+    let call = OperationId::new(12).unwrap();
     let local = ObligationId::new(5).unwrap();
     let renamed = ObligationId::new(100).unwrap();
     let original = ObligationId::new(7).unwrap();
     let origins = InlinedProvenanceOrigins::from_parts(
-        vec![InlinedOperationOrigin {
-            operation,
-            origin_machine: callee,
-            origin_operation,
-        }],
+        vec![
+            InlinedOperationOrigin {
+                operation,
+                origin_machine: callee,
+                origin_operation,
+            },
+            InlinedOperationOrigin {
+                operation: copy,
+                origin_machine: caller,
+                origin_operation: call,
+            },
+        ],
         vec![],
         vec![],
         vec![InlinedObligationOrigin {
@@ -989,6 +1006,10 @@ fn inlined_operation_does_not_own_caller_obligations() {
     );
     let contracts =
         SelectedProgramContracts::default().with_inlined_origins([(caller, origins)].into());
+    let resolve_op = |id| resolve_span_operation(caller, &contracts, Some(id), None);
+    assert_eq!(resolve_op(copy), (false, 12));
+    assert_eq!(resolve_op(call), (false, 12));
+    assert_eq!(resolve_op(operation), (true, 0));
     let resolve = |id, hint| resolve_span_obligation(caller, &contracts, &[operation], hint, id);
     assert_eq!(resolve(renamed, None), (callee, original));
     assert_eq!(resolve(original, Some(callee)), (callee, original));
