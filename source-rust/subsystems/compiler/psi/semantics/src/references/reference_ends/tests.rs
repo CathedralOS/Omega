@@ -37,6 +37,16 @@ fn release_candidates(count: u64) -> Vec<(DescriptorLocation, Option<Candidate>)
 }
 
 #[test]
+fn vacant_retained_input_positions_have_no_index() {
+    assert_eq!(retained_input_index(0), None);
+    assert_eq!(retained_input_index(1), Some(0));
+    assert_eq!(
+        retained_input_index(u32::MAX),
+        Some((u32::MAX - 1) as usize)
+    );
+}
+
+#[test]
 fn live_parents_match_all_three_candidate_graphs_and_seed_sets() {
     let locations = |mask: u8| {
         (0..3)
