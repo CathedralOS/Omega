@@ -8560,9 +8560,18 @@ machine check_instruction(
             };
             |check_workspace|::set_val_def_block(workspace, inst_slot, (block_local_slot + 1u64) as u32);
             // Forming a shared view, initializing an immutable local, casting, or
-            // building a fresh value never mutates existing storage.
-            let immutable_local_store: bool8 = operation_code == |lowered_program|::OP_STORE_LOCAL && instruction.arg_a > 0u32 && (instruction.arg_a as u64) <= program.locals.length
-                && !|lowered_program|::locals_at(program, (instruction.arg_a as u64) - 1u64).is_mutable;
+            // building a fresh value never mutates existing storage. A dereference
+            // store through an immutable reference binding (`*p = v`) carries the
+            // pointee type rather than the reference local's type and must stay a
+            // real write in `workspace.history` so prior deref bounds invalidate.
+            let store_target_valid: bool8 = operation_code == |lowered_program|::OP_STORE_LOCAL && instruction.arg_a > 0u32 && (instruction.arg_a as u64) <= program.locals.length;
+            let immutable_local_store: bool8 = match store_target_valid {
+                true -> {
+                    let target_local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, (instruction.arg_a as u64) - 1u64);
+                    !target_local.is_mutable && !target_local.is_param && target_local.type_id == instruction.type_id
+                },
+                false -> false
+            };
             let shared_borrow_only: bool8 = operation_code == |lowered_program|::OP_BORROW && !|s6_loans|::access_is_exclusive(|instruction_shapes|::reference_access(instruction.arg_b));
             let pure_value_ctor: bool8 = operation_code == |lowered_program|::OP_CAST || operation_code == |lowered_program|::OP_STRUCT_INIT || operation_code == |lowered_program|::OP_CASE_INIT
                 || operation_code == |lowered_program|::OP_ARRAY_INIT || operation_code == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL;
