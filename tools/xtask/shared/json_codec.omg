@@ -1,0 +1,902 @@
+// Shared compact JSON parser, query helpers, and abort-on-OOM JSON writer
+// over `ByteBuffer` for `tools/xtask`.
+
+use byte_buffer.omg;
+use text_list.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+const JSON_STATE_VALUE: u8 = 0u8;
+const JSON_STATE_ARRAY_FIRST: u8 = 1u8;
+const JSON_STATE_OBJECT_FIRST: u8 = 2u8;
+const JSON_STATE_OBJECT_KEY: u8 = 3u8;
+const JSON_STATE_AFTER_VALUE: u8 = 4u8;
+
+public data JsonSpan [copy] {
+    start: u64;
+    end: u64;
+    found: bool8;
+}
+
+public data JsonValueKind [copy] {
+    case Invalid;
+    case Null;
+    case Bool;
+    case Number;
+    case String;
+    case Array;
+    case Object;
+}
+
+public data JsonBoolOutcome [copy] {
+    case Invalid;
+    case Ok(value: bool8);
+}
+
+public data JsonStringOutcome {
+    case Invalid;
+    case Ok(decoded: |byte_buffer|::ByteBuffer);
+}
+
+data JsonArrayScanResult [copy] {
+    count: u64;
+    item_span: JsonSpan;
+}
+
+public machine json_span_missing(
+) -> JsonSpan
+    ensures !result.found
+    reaches none
+{
+    JsonSpan { start: 0u64, end: 0u64, found: false }
+}
+
+public machine json_skip_whitespace(
+    json_bytes: @[u8],
+    start_offset: u64
+) -> u64
+    requires start_offset <= json_bytes.length
+    ensures result >= start_offset && result <= json_bytes.length
+    reaches none
+{
+    |byte_buffer|::skip_ascii_whitespace(json_bytes, start_offset)
+}
+
+public machine json_value_kind(
+    json_bytes: @[u8],
+    value_span: JsonSpan
+) -> JsonValueKind
+    reaches none
+{
+    let kind: JsonValueKind = match value_span.found && value_span.start < value_span.end && value_span.end <= json_bytes.length {
+        false -> JsonValueKind::Invalid,
+        true ->
+            match json_bytes[value_span.start] {
+                123u8 -> JsonValueKind::Object,
+                91u8 -> JsonValueKind::Array,
+                34u8 -> JsonValueKind::String,
+                116u8 -> JsonValueKind::Bool,
+                102u8 -> JsonValueKind::Bool,
+                110u8 -> JsonValueKind::Null,
+                45u8 -> JsonValueKind::Number,
+                _ ->
+                    match |byte_buffer|::is_ascii_digit(json_bytes[value_span.start]) {
+                        true -> JsonValueKind::Number,
+                        false -> JsonValueKind::Invalid
+                    }
+            }
+    };
+    kind
+}
+
+machine simple_json_escape_byte(
+    escape_code: u8
+) -> u8
+    reaches none
+{
+    transition escape_code {
+        34u8 -> 34u8,
+        92u8 -> 92u8,
+        47u8 -> 47u8,
+        98u8 -> 8u8,
+        102u8 -> 12u8,
+        110u8 -> 10u8,
+        114u8 -> 13u8,
+        116u8 -> 9u8,
+        _ -> 0u8
+    }
+}
+
+// Parses one complete JSON value starting at or after `start_offset` and returns
+// its exact `[start, end)` byte span (supports up to 128 container nesting levels
+// in a single `u128` bitmask stack; fails closed on malformed syntax).
+public machine json_value_span(
+    json_bytes: @[u8],
+    start_offset: u64
+) -> JsonSpan
+    requires start_offset <= json_bytes.length
+    ensures !result.found || (result.start >= start_offset && result.start < result.end && result.end <= json_bytes.length)
+    reaches none
+{
+    let value_start: u64 = json_skip_whitespace(json_bytes, start_offset);
+    transition value_start >= json_bytes.length {
+        true -> json_span_missing(),
+        false -> step_json(json_bytes, value_start, value_start, 0u64, 0u128, JSON_STATE_VALUE)
+    }
+
+    machine match_keyword(
+        source: @[u8],
+        offset: u64,
+        keyword: @[u8]
+    ) -> JsonSpan
+        requires offset < source.length && keyword.length > 0u64
+        ensures !result.found || (result.start == offset && result.start < result.end && result.end <= source.length)
+        reaches none
+    {
+        let matched: JsonSpan = match keyword.length > source.length - offset {
+            true -> json_span_missing(),
+            false ->
+                match |byte_buffer|::bytes_equal(@source[offset..offset + keyword.length], keyword) {
+                    true -> JsonSpan { start: offset, end: offset + keyword.length, found: true },
+                    false -> json_span_missing()
+                }
+        };
+        matched
+    }
+
+    machine scan_string(
+        bytes: @[u8],
+        opening_offset: u64,
+        cursor: u64
+    ) -> JsonSpan
+        requires opening_offset < cursor && cursor <= bytes.length
+        ensures !result.found || (result.start == opening_offset && result.start < result.end && result.end <= bytes.length)
+        terminates by bytes.length - cursor
+        reaches none
+    {
+        let result_span: JsonSpan = match cursor >= bytes.length {
+            true -> json_span_missing(),
+            false -> {
+                let current_byte: u8 = bytes[cursor];
+                match current_byte {
+                    34u8 -> JsonSpan { start: opening_offset, end: cursor + 1u64, found: true },
+                    92u8 ->
+                        match cursor + 1u64 >= bytes.length {
+                            true -> json_span_missing(),
+                            false -> {
+                                let escape_code: u8 = bytes[cursor + 1u64];
+                                match simple_json_escape_byte(escape_code) != 0u8 {
+                                    true -> scan_string(bytes, opening_offset, cursor + 2u64),
+                                    false ->
+                                        match escape_code == 117u8 && bytes.length >= 6u64 && cursor <= bytes.length - 6u64 && |byte_buffer|::is_ascii_hex_digit(bytes[cursor + 2u64])
+                                                && |byte_buffer|::is_ascii_hex_digit(bytes[cursor + 3u64]) && |byte_buffer|::is_ascii_hex_digit(bytes[cursor + 4u64])
+                                                && |byte_buffer|::is_ascii_hex_digit(bytes[cursor + 5u64]) {
+                                            true -> scan_string(bytes, opening_offset, cursor + 6u64),
+                                            false -> json_span_missing()
+                                        }
+                                }
+                            }
+                        },
+                    _ ->
+                        match current_byte < 32u8 {
+                            true -> json_span_missing(),
+                            false -> scan_string(bytes, opening_offset, cursor + 1u64)
+                        }
+                }
+            }
+        };
+        result_span
+    }
+
+    machine scan_digits(
+        source: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= source.length
+        ensures result >= cursor && result <= source.length
+        terminates by source.length - cursor
+        reaches none
+    {
+        let end_offset: u64 = match cursor >= source.length {
+            true -> source.length,
+            false ->
+                match |byte_buffer|::is_ascii_digit(source[cursor]) {
+                    true -> scan_digits(source, cursor + 1u64),
+                    false -> cursor
+                }
+        };
+        end_offset
+    }
+
+    machine scan_number(
+        source: @[u8],
+        start_offset: u64
+    ) -> JsonSpan
+        requires start_offset < source.length
+        ensures !result.found || (result.start == start_offset && result.start < result.end && result.end <= source.length)
+        reaches none
+    {
+        let after_sign: u64 = match source[start_offset] == 45u8 {
+            true -> start_offset + 1u64,
+            false -> start_offset
+        };
+        let parsed: JsonSpan = match after_sign >= source.length || !|byte_buffer|::is_ascii_digit(source[after_sign]) {
+            true -> json_span_missing(),
+            false -> {
+                let after_integer: u64 = match source[after_sign] == 48u8 {
+                    true -> after_sign + 1u64,
+                    false -> scan_digits(source, after_sign)
+                };
+                let after_fraction: u64 = match after_integer < source.length && source[after_integer] == 46u8 {
+                    false -> after_integer,
+                    true -> {
+                        let fraction_end: u64 = scan_digits(source, after_integer + 1u64);
+                        match fraction_end == after_integer + 1u64 {
+                            true -> 0u64,
+                            false -> fraction_end
+                        }
+                    }
+                };
+                match after_fraction == 0u64 {
+                    true -> json_span_missing(),
+                    false -> {
+                        let after_exponent: u64 = match after_fraction < source.length && (source[after_fraction] == 101u8 || source[after_fraction] == 69u8) {
+                            false -> after_fraction,
+                            true -> {
+                                let exp_cursor: u64 = after_fraction + 1u64;
+                                let digits_start: u64 = match exp_cursor < source.length && (source[exp_cursor] == 43u8 || source[exp_cursor] == 45u8) {
+                                    true -> exp_cursor + 1u64,
+                                    false -> exp_cursor
+                                };
+                                let exp_end: u64 = scan_digits(source, digits_start);
+                                match exp_end == digits_start {
+                                    true -> 0u64,
+                                    false -> exp_end
+                                }
+                            }
+                        };
+                        match after_exponent <= start_offset {
+                            true -> json_span_missing(),
+                            false -> JsonSpan { start: start_offset, end: after_exponent, found: true }
+                        }
+                    }
+                }
+            }
+        };
+        parsed
+    }
+
+    machine step_json(
+        source: @[u8],
+        value_start: u64,
+        cursor: u64,
+        depth: u64,
+        stack_bits: u128,
+        state: u8
+    ) -> JsonSpan
+        requires value_start <= cursor && cursor <= source.length && depth <= 128u64
+        ensures !result.found || (result.start == value_start && result.start < result.end && result.end <= source.length)
+        terminates by source.length - cursor
+        reaches none
+    {
+        let offset: u64 = json_skip_whitespace(source, cursor);
+        let outcome: JsonSpan = match offset >= source.length {
+            true -> json_span_missing(),
+            false -> {
+                let current_byte: u8 = source[offset];
+                let in_object: bool8 = (stack_bits & 1u128) != 0u128;
+                let closing_container: bool8 = depth > 0u64 && ((state == JSON_STATE_AFTER_VALUE && ((in_object && current_byte == 125u8) || (!in_object
+                    && current_byte == 93u8))) || (state == JSON_STATE_OBJECT_FIRST && current_byte == 125u8) || (state == JSON_STATE_ARRAY_FIRST
+                    && current_byte == 93u8));
+                match closing_container {
+                    true ->
+                        match depth == 1u64 {
+                            true -> JsonSpan { start: value_start, end: offset + 1u64, found: true },
+                            false -> step_json(source, value_start, offset + 1u64, depth - 1u64, stack_bits >> 1u128, JSON_STATE_AFTER_VALUE)
+                        },
+                    false ->
+                        match state == JSON_STATE_AFTER_VALUE {
+                            true ->
+                                match depth == 0u64 || current_byte != 44u8 {
+                                    true -> json_span_missing(),
+                                    false -> {
+                                        let next_state: u8 = match in_object {
+                                            true -> JSON_STATE_OBJECT_KEY,
+                                            false -> JSON_STATE_VALUE
+                                        };
+                                        step_json(source, value_start, offset + 1u64, depth, stack_bits, next_state)
+                                    }
+                                },
+                            false ->
+                                match state == JSON_STATE_OBJECT_FIRST || state == JSON_STATE_OBJECT_KEY {
+                                    true ->
+                                        match current_byte != 34u8 {
+                                            true -> json_span_missing(),
+                                            false -> {
+                                                let key_span: JsonSpan = scan_string(source, offset, offset + 1u64);
+                                                match !key_span.found {
+                                                    true -> json_span_missing(),
+                                                    false -> {
+                                                        let colon_offset: u64 = json_skip_whitespace(source, key_span.end);
+                                                        match colon_offset >= source.length || source[colon_offset] != 58u8 {
+                                                            true -> json_span_missing(),
+                                                            false -> step_json(source, value_start, colon_offset + 1u64, depth, stack_bits, JSON_STATE_VALUE)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    false ->
+                                        match current_byte {
+                                            91u8 ->
+                                                match depth >= 128u64 {
+                                                    true -> json_span_missing(),
+                                                    false ->
+                                                        step_json(
+                                                            source,
+                                                            value_start,
+                                                            offset + 1u64,
+                                                            depth + 1u64,
+                                                            stack_bits <<% 1u128,
+                                                            JSON_STATE_ARRAY_FIRST
+                                                        )
+                                                },
+                                            123u8 ->
+                                                match depth >= 128u64 {
+                                                    true -> json_span_missing(),
+                                                    false ->
+                                                        step_json(
+                                                            source,
+                                                            value_start,
+                                                            offset + 1u64,
+                                                            depth + 1u64,
+                                                            (stack_bits <<% 1u128) | 1u128,
+                                                            JSON_STATE_OBJECT_FIRST
+                                                        )
+                                                },
+                                            _ -> {
+                                                let primitive: JsonSpan = match current_byte {
+                                                    34u8 -> scan_string(source, offset, offset + 1u64),
+                                                    116u8 -> match_keyword(source, offset, "true"),
+                                                    102u8 -> match_keyword(source, offset, "false"),
+                                                    110u8 -> match_keyword(source, offset, "null"),
+                                                    _ -> scan_number(source, offset)
+                                                };
+                                                match !primitive.found {
+                                                    true -> json_span_missing(),
+                                                    false ->
+                                                        match depth == 0u64 {
+                                                            true -> JsonSpan { start: value_start, end: primitive.end, found: true },
+                                                            false -> step_json(source, value_start, primitive.end, depth, stack_bits, JSON_STATE_AFTER_VALUE)
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine json_validate(
+    json_bytes: @[u8]
+) -> bool8
+    reaches none
+{
+    let root: JsonSpan = json_value_span(json_bytes, 0u64);
+    root.found && json_skip_whitespace(json_bytes, root.end) == json_bytes.length
+}
+
+// --- JSON string decoding (RFC 8259 with UTF-8 + UTF-16 surrogate pairs) ---
+
+public machine json_decode_string(
+    json_bytes: @[u8],
+    string_span: JsonSpan
+) -> JsonStringOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let outcome: JsonStringOutcome = match string_span.found && string_span.end <= json_bytes.length && string_span.end >= 2u64 && string_span.start <= string_span.end - 2u64 {
+        false -> JsonStringOutcome::Invalid,
+        true ->
+            match json_bytes[string_span.start] == 34u8 && json_bytes[string_span.end - 1u64] == 34u8 {
+                false -> JsonStringOutcome::Invalid,
+                true -> {
+                    mutable decoded: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(string_span.end - string_span.start);
+                    let succeeded: bool8 = decode_loop(json_bytes, string_span.start + 1u64, string_span.end - 1u64, @mutable decoded);
+                    match succeeded {
+                        true -> JsonStringOutcome::Ok { decoded: move decoded },
+                        false -> {
+                            |byte_buffer|::buffer_release(move decoded);
+                            JsonStringOutcome::Invalid
+                        }
+                    }
+                }
+            }
+    };
+    move outcome
+
+    machine hex_nibble(
+        byte_value: u8
+    ) -> u32
+        reaches none
+    {
+        transition {
+            byte_value >= 48u8 && byte_value <= 57u8 -> (byte_value - 48u8) as u32,
+            byte_value >= 65u8 && byte_value <= 70u8 -> (byte_value - 55u8) as u32,
+            byte_value >= 97u8 && byte_value <= 102u8 -> (byte_value - 87u8) as u32,
+            _ -> 255u32
+        }
+    }
+
+    machine parse_hex4(
+        source: @[u8],
+        offset: u64
+    ) -> u32
+        requires source.length >= 4u64 && offset <= source.length - 4u64
+        reaches none
+    {
+        let first: u32 = hex_nibble(source[offset]);
+        let second: u32 = hex_nibble(source[offset + 1u64]);
+        let third: u32 = hex_nibble(source[offset + 2u64]);
+        let fourth: u32 = hex_nibble(source[offset + 3u64]);
+        transition first > 15u32 || second > 15u32 || third > 15u32 || fourth > 15u32 {
+            true -> 65536u32,
+            false -> (first << 12u32) | (second << 8u32) | (third << 4u32) | fourth
+        }
+    }
+
+    machine append_utf8_codepoint(
+        destination: @mutable |byte_buffer|::ByteBuffer,
+        codepoint: u32
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        match codepoint < 128u32 {
+            true -> |byte_buffer|::buffer_append_byte(destination, codepoint as u8),
+            false ->
+                match codepoint < 2048u32 {
+                    true -> {
+                        let pair: [u8; 2] = [
+                            (192u32 | (codepoint >> 6u32)) as u8,
+                            (128u32 | (codepoint & 63u32)) as u8
+                        ];
+                        |byte_buffer|::buffer_append_bytes(destination, @pair[..]);
+                    },
+                    false ->
+                        match codepoint < 65536u32 {
+                            true -> {
+                                let triple: [u8; 3] = [
+                                    (224u32 | (codepoint >> 12u32)) as u8,
+                                    (128u32 | ((codepoint >> 6u32) & 63u32)) as u8,
+                                    (128u32 | (codepoint & 63u32)) as u8
+                                ];
+                                |byte_buffer|::buffer_append_bytes(destination, @triple[..]);
+                            },
+                            false -> {
+                                let quad: [u8; 4] = [
+                                    (240u32 | ((codepoint >> 18u32) & 7u32)) as u8,
+                                    (128u32 | ((codepoint >> 12u32) & 63u32)) as u8,
+                                    (128u32 | ((codepoint >> 6u32) & 63u32)) as u8,
+                                    (128u32 | (codepoint & 63u32)) as u8
+                                ];
+                                |byte_buffer|::buffer_append_bytes(destination, @quad[..]);
+                            }
+                        }
+                }
+        };
+    }
+
+    machine decode_loop(
+        source: @[u8],
+        cursor: u64,
+        limit: u64,
+        destination: @mutable |byte_buffer|::ByteBuffer
+    ) -> bool8
+        requires cursor <= limit && limit <= source.length
+        terminates by limit - cursor
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let decoded_ok: bool8 = match cursor >= limit {
+            true -> true,
+            false -> {
+                let current_byte: u8 = source[cursor];
+                match current_byte != 92u8 {
+                    true ->
+                        match current_byte < 32u8 {
+                            true -> false,
+                            false -> {
+                                |byte_buffer|::buffer_append_byte(destination, current_byte);
+                                decode_loop(source, cursor + 1u64, limit, destination)
+                            }
+                        },
+                    false ->
+                        match cursor + 1u64 >= limit {
+                            true -> false,
+                            false -> {
+                                let escape_byte: u8 = source[cursor + 1u64];
+                                let mapped: u8 = simple_json_escape_byte(escape_byte);
+                                match mapped != 0u8 {
+                                    true -> {
+                                        |byte_buffer|::buffer_append_byte(destination, mapped);
+                                        decode_loop(source, cursor + 2u64, limit, destination)
+                                    },
+                                    false ->
+                                        match escape_byte == 117u8 && limit >= 6u64 && cursor <= limit - 6u64 {
+                                            false -> false,
+                                            true -> {
+                                                let code_unit: u32 = parse_hex4(source, cursor + 2u64);
+                                                match code_unit > 65535u32 {
+                                                    true -> false,
+                                                    false ->
+                                                        match code_unit >= 55296u32 && code_unit <= 56319u32 {
+                                                            true ->
+                                                                match limit >= 12u64 && cursor <= limit - 12u64 && source[cursor + 6u64] == 92u8
+                                                                        && source[cursor + 7u64] == 117u8 {
+                                                                    false -> false,
+                                                                    true -> {
+                                                                        let low_surrogate: u32 = parse_hex4(source, cursor + 8u64);
+                                                                        match low_surrogate >= 56320u32 && low_surrogate <= 57343u32 {
+                                                                            false -> false,
+                                                                            true -> {
+                                                                                let combined: u32 = 65536u32 + ((code_unit - 55296u32) << 10u32) + (low_surrogate - 56320u32);
+                                                                                append_utf8_codepoint(destination, combined);
+                                                                                decode_loop(source, cursor + 12u64, limit, destination)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
+                                                            false ->
+                                                                match code_unit >= 56320u32 && code_unit <= 57343u32 {
+                                                                    true -> false,
+                                                                    false -> {
+                                                                        append_utf8_codepoint(destination, code_unit);
+                                                                        decode_loop(source, cursor + 6u64, limit, destination)
+                                                                    }
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        decoded_ok
+    }
+}
+
+// --- JSON object and array query helpers ---
+
+public machine json_find_object_field(
+    json_bytes: @[u8],
+    object_span: JsonSpan,
+    field_name: @[u8]
+) -> JsonSpan
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let found_span: JsonSpan = match object_span.found && object_span.end <= json_bytes.length && object_span.end >= 2u64 && object_span.start <= object_span.end - 2u64 {
+        false -> json_span_missing(),
+        true ->
+            match json_bytes[object_span.start] == 123u8 {
+                false -> json_span_missing(),
+                true -> {
+                    let first_offset: u64 = json_skip_whitespace(json_bytes, object_span.start + 1u64);
+                    match first_offset >= object_span.end || json_bytes[first_offset] == 125u8 {
+                        true -> json_span_missing(),
+                        false -> scan_fields(json_bytes, first_offset, object_span.end, field_name)
+                    }
+                }
+            }
+    };
+    found_span
+
+    machine scan_fields(
+        source: @[u8],
+        cursor: u64,
+        object_end: u64,
+        target_name: @[u8]
+    ) -> JsonSpan
+        requires cursor <= object_end && object_end <= source.length
+        terminates by object_end - cursor
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let key_span: JsonSpan = json_value_span(source, cursor);
+        let matched_span: JsonSpan = match !key_span.found || key_span.end >= object_end || source[key_span.start] != 34u8 {
+            true -> json_span_missing(),
+            false -> {
+                let colon_offset: u64 = json_skip_whitespace(source, key_span.end);
+                match colon_offset >= object_end || source[colon_offset] != 58u8 {
+                    true -> json_span_missing(),
+                    false -> {
+                        let value_span: JsonSpan = json_value_span(source, colon_offset + 1u64);
+                        match !value_span.found || value_span.end > object_end {
+                            true -> json_span_missing(),
+                            false -> {
+                                let key_matches: bool8 = match json_decode_string(source, key_span) {
+                                    JsonStringOutcome::Invalid -> false,
+                                    JsonStringOutcome::Ok { decoded } -> {
+                                        let equal: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@decoded), target_name);
+                                        |byte_buffer|::buffer_release(move decoded);
+                                        equal
+                                    }
+                                };
+                                match key_matches {
+                                    true -> value_span,
+                                    false -> {
+                                        let after_value: u64 = json_skip_whitespace(source, value_span.end);
+                                        match after_value < object_end && source[after_value] == 44u8 {
+                                            false -> json_span_missing(),
+                                            true -> {
+                                                let next_cursor: u64 = json_skip_whitespace(source, after_value + 1u64);
+                                                match next_cursor > cursor && next_cursor < object_end {
+                                                    true -> scan_fields(source, next_cursor, object_end, target_name),
+                                                    false -> json_span_missing()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        matched_span
+    }
+}
+
+machine scan_json_array(
+    json_bytes: @[u8],
+    array_span: JsonSpan,
+    stop_at_index: bool8,
+    target_index: u64
+) -> JsonArrayScanResult
+    reaches none
+{
+    let empty_result: JsonArrayScanResult = JsonArrayScanResult { count: 0u64, item_span: json_span_missing() };
+    let outcome: JsonArrayScanResult = match array_span.found && array_span.end <= json_bytes.length && array_span.end >= 2u64 && array_span.start <= array_span.end - 2u64 {
+        false -> empty_result,
+        true ->
+            match json_bytes[array_span.start] == 91u8 {
+                false -> empty_result,
+                true -> {
+                    let first_offset: u64 = json_skip_whitespace(json_bytes, array_span.start + 1u64);
+                    match first_offset >= array_span.end || json_bytes[first_offset] == 93u8 {
+                        true -> empty_result,
+                        false -> walk_items(json_bytes, first_offset, array_span.end, 0u64, stop_at_index, target_index)
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine walk_items(
+        source: @[u8],
+        cursor: u64,
+        array_end: u64,
+        current_index: u64,
+        find_target: bool8,
+        wanted_index: u64
+    ) -> JsonArrayScanResult
+        requires cursor <= array_end && array_end <= source.length
+        terminates by array_end - cursor
+        reaches none
+    {
+        let item_span: JsonSpan = json_value_span(source, cursor);
+        let outcome: JsonArrayScanResult = match !item_span.found || item_span.end >= array_end {
+            true -> JsonArrayScanResult { count: current_index, item_span: json_span_missing() },
+            false ->
+                match find_target && current_index == wanted_index {
+                    true -> JsonArrayScanResult { count: current_index +| 1u64, item_span: item_span },
+                    false -> {
+                        let next_count: u64 = current_index +| 1u64;
+                        let after_item: u64 = json_skip_whitespace(source, item_span.end);
+                        match after_item < array_end && source[after_item] == 44u8 {
+                            false -> JsonArrayScanResult { count: next_count, item_span: json_span_missing() },
+                            true -> {
+                                let next_cursor: u64 = json_skip_whitespace(source, after_item + 1u64);
+                                match next_cursor > cursor && next_cursor < array_end {
+                                    true -> walk_items(source, next_cursor, array_end, next_count, find_target, wanted_index),
+                                    false -> JsonArrayScanResult { count: next_count, item_span: json_span_missing() }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+public machine json_array_length(
+    json_bytes: @[u8],
+    array_span: JsonSpan
+) -> u64
+    reaches none
+{
+    scan_json_array(json_bytes, array_span, false, 0u64).count
+}
+
+public machine json_array_element_at(
+    json_bytes: @[u8],
+    array_span: JsonSpan,
+    target_index: u64
+) -> JsonSpan
+    reaches none
+{
+    scan_json_array(json_bytes, array_span, true, target_index).item_span
+}
+
+public machine json_parse_u64(
+    json_bytes: @[u8],
+    value_span: JsonSpan
+) -> |byte_buffer|::ParsedU64
+    reaches none
+{
+    transition value_span.found && value_span.start < value_span.end && value_span.end <= json_bytes.length {
+        false -> |byte_buffer|::ParsedU64::Invalid,
+        true -> |byte_buffer|::parse_u64_decimal(@json_bytes[value_span.start..value_span.end])
+    }
+}
+
+public machine json_parse_i64(
+    json_bytes: @[u8],
+    value_span: JsonSpan
+) -> |byte_buffer|::ParsedI64
+    reaches none
+{
+    transition value_span.found && value_span.start < value_span.end && value_span.end <= json_bytes.length {
+        false -> |byte_buffer|::ParsedI64::Invalid,
+        true -> |byte_buffer|::parse_i64_decimal(@json_bytes[value_span.start..value_span.end])
+    }
+}
+
+public machine json_parse_bool(
+    json_bytes: @[u8],
+    value_span: JsonSpan
+) -> JsonBoolOutcome
+    reaches none
+{
+    let outcome: JsonBoolOutcome = match value_span.found && value_span.start < value_span.end && value_span.end <= json_bytes.length {
+        false -> JsonBoolOutcome::Invalid,
+        true -> {
+            let slice: @[u8] = @json_bytes[value_span.start..value_span.end];
+            match {
+                |byte_buffer|::bytes_equal(slice, "true") -> JsonBoolOutcome::Ok { value: true },
+                |byte_buffer|::bytes_equal(slice, "false") -> JsonBoolOutcome::Ok { value: false },
+                _ -> JsonBoolOutcome::Invalid
+            }
+        }
+    };
+    outcome
+}
+
+// --- Abort-on-OOM JSON writer helpers ---
+
+public machine json_push_key(
+    buffer: |byte_buffer|::ByteBuffer,
+    key_name: @[u8],
+    preceding_comma: bool8
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let with_comma: |byte_buffer|::ByteBuffer = match preceding_comma {
+        true -> |byte_buffer|::buffer_push_byte(move buffer, 44u8),
+        false -> move buffer
+    };
+    |byte_buffer|::buffer_push_byte(|byte_buffer|::buffer_push_json_escaped(move with_comma, key_name), 58u8)
+}
+
+public machine json_push_string_field(
+    buffer: |byte_buffer|::ByteBuffer,
+    key_name: @[u8],
+    value_text: @[u8],
+    preceding_comma: bool8
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    |byte_buffer|::buffer_push_json_escaped(json_push_key(move buffer, key_name, preceding_comma), value_text)
+}
+
+public machine json_push_u64_field(
+    buffer: |byte_buffer|::ByteBuffer,
+    key_name: @[u8],
+    value: u64,
+    preceding_comma: bool8
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    |byte_buffer|::buffer_push_u64(json_push_key(move buffer, key_name, preceding_comma), value)
+}
+
+public machine json_push_i64_field(
+    buffer: |byte_buffer|::ByteBuffer,
+    key_name: @[u8],
+    value: i64,
+    preceding_comma: bool8
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    |byte_buffer|::buffer_push_i64(json_push_key(move buffer, key_name, preceding_comma), value)
+}
+
+public machine json_push_bool_field(
+    buffer: |byte_buffer|::ByteBuffer,
+    key_name: @[u8],
+    value: bool8,
+    preceding_comma: bool8
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let literal: @[u8] = match value {
+        true -> "true",
+        false -> "false"
+    };
+    |byte_buffer|::buffer_push_bytes(json_push_key(move buffer, key_name, preceding_comma), literal)
+}
+
+public machine json_push_null_field(
+    buffer: |byte_buffer|::ByteBuffer,
+    key_name: @[u8],
+    preceding_comma: bool8
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    |byte_buffer|::buffer_push_bytes(json_push_key(move buffer, key_name, preceding_comma), "null")
+}
+
+public machine json_push_string_array(
+    buffer: |byte_buffer|::ByteBuffer,
+    items: @|text_list|::TextList
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let opened: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_byte(move buffer, 91u8);
+    let body: |byte_buffer|::ByteBuffer = push_items(move opened, items, 0u64, |text_list|::text_list_count(items));
+    |byte_buffer|::buffer_push_byte(move body, 93u8)
+
+    machine push_items(
+        working: |byte_buffer|::ByteBuffer,
+        source: @|text_list|::TextList,
+        item_index: u64,
+        total_count: u64
+    ) -> |byte_buffer|::ByteBuffer
+        requires item_index <= total_count
+        terminates by total_count - item_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let updated: |byte_buffer|::ByteBuffer = match item_index >= total_count {
+            true -> move working,
+            false -> {
+                let with_comma: |byte_buffer|::ByteBuffer = match item_index > 0u64 {
+                    true -> |byte_buffer|::buffer_push_byte(move working, 44u8),
+                    false -> move working
+                };
+                let with_item: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_json_escaped(
+                    move with_comma,
+                    |text_list|::text_list_at(source, item_index)
+                );
+                push_items(move with_item, source, item_index + 1u64, total_count)
+            }
+        };
+        move updated
+    }
+}

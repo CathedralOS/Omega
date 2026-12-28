@@ -16,8 +16,10 @@ use {xtask_samples}/foundation/json_codec.omg;
 use {xtask_samples}/foundation/page_arena.omg;
 use {xtask_samples}/foundation/process_runner.omg;
 use {xtask_samples}/foundation/repository.omg;
+use {xtask_shared}/byte_buffer.omg as shared_bytes;
+use {xtask_shared}/host_io.omg as shared_host_io;
+use {xtask_shared}/optimization_inventory.omg as inventory_audit;
 use arithmetic.omg;
-use inventory_audit.omg;
 
 machine finish_arena_grow(
     outcome: |page_arena|::ArenaGrowOutcome
@@ -1744,22 +1746,29 @@ public machine audit_and_emit_inventory_file(
                                 false
                             },
                             |host_io|::FileReadOutcome::Ready { arena as rust_bytes } -> {
-                                let json_out: |page_arena|::ArenaOpenOutcome = |inventory_audit|::validate_and_emit_optimization_inventory(
+                                let json_out: |inventory_audit|::InventoryJsonOutcome = |inventory_audit|::validate_and_emit_optimization_inventory(
                                     arena_slice(@rules_bytes),
                                     arena_slice(@catalog_bytes),
                                     arena_slice(@rust_bytes)
                                 );
                                 close_two_arenas(move rules_bytes, move catalog_bytes);
                                 |page_arena|::arena_close(move rust_bytes);
-                                match json_out {
-                                    |page_arena|::ArenaOpenOutcome::Failed -> false,
-                                    |page_arena|::ArenaOpenOutcome::Ready { arena as inventory_json } -> {
-                                        let wrote: bool8 = blocks? |arithmetic|::write_rel_file(
+                                match move json_out {
+                                    |inventory_audit|::InventoryJsonOutcome::Failed -> false,
+                                    |inventory_audit|::InventoryJsonOutcome::Ready { json_bytes } -> {
+                                        let output_path: |shared_bytes|::ByteBuffer = |shared_host_io|::path_join(
                                             output_directory,
-                                            "optimization-inventory.json",
-                                            @inventory_json
+                                            "optimization-inventory.json"
                                         );
-                                        |page_arena|::arena_close(move inventory_json);
+                                        let wrote: bool8 = match blocks? |shared_host_io|::write_whole_file(
+                                                |shared_bytes|::buffer_as_bytes(@output_path),
+                                                |shared_bytes|::buffer_as_bytes(@json_bytes)
+                                            ) {
+                                            |shared_host_io|::FileWriteOutcome::Ok -> true,
+                                            |shared_host_io|::FileWriteOutcome::Failed { kind as _ } -> false
+                                        };
+                                        |shared_bytes|::buffer_release(move output_path);
+                                        |shared_bytes|::buffer_release(move json_bytes);
                                         wrote
                                     }
                                 }

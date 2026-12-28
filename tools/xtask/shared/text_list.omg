@@ -1,0 +1,798 @@
+// Shared abort-on-OOM TextList, StringSet, and StringMap for `tools/xtask`.
+// Backed by `{system}/virtual_memory/dynamic_buffer.omg` with zero fixed caps.
+
+use byte_buffer.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data TextEntrySpan [copy] {
+    start: u64;
+    length: u64;
+}
+
+public data TextList [linear] {
+    bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    spans: |dynamic_buffer|::DynamicBuffer<TextEntrySpan>;
+}
+
+public data StringSet [linear] {
+    entries: TextList;
+    slots: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+public data StringMap [linear] {
+    keys: TextList;
+    values: TextList;
+    slots: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+public data StringMapLookup<'view> [copy] {
+    case Missing;
+    case Found(value: @'view [u8]);
+}
+
+const FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64;
+const FNV1A_PRIME: u64 = 1099511628211u64;
+const INITIAL_HASH_SLOTS: u64 = 32u64;
+
+machine allocate_typed<T [copy]>(
+    capacity: u64
+) -> |dynamic_buffer|::DynamicBuffer<T>
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let allocated: |dynamic_buffer|::CreateOutcome<T> = |dynamic_buffer|::allocate::<T>(capacity);
+    transition move allocated {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Abort;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
+    }
+}
+
+machine allocate_zeroed_typed<T [copy]>(
+    count: u64
+) -> |dynamic_buffer|::DynamicBuffer<T>
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let allocated: |dynamic_buffer|::CreateOutcome<T> = |dynamic_buffer|::allocate_zeroed::<T>(count);
+    transition move allocated {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Abort;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
+    }
+}
+
+// --- TextList ---
+
+public machine text_list_create(
+) -> TextList
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let initial_bytes: |dynamic_buffer|::DynamicBuffer<u8> = allocate_typed::<u8>(256u64);
+    let initial_spans: |dynamic_buffer|::DynamicBuffer<TextEntrySpan> = allocate_typed::<TextEntrySpan>(16u64);
+    TextList { bytes: move initial_bytes, spans: move initial_spans }
+}
+
+public machine text_list_append(
+    list: @mutable TextList,
+    item: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let start_offset: u64 = |dynamic_buffer|::len::<u8>(@list.bytes);
+    let wrote_bytes: bool8 = |dynamic_buffer|::extend_bytes_in_place(@mutable list.bytes, item);
+    let wrote_span: bool8 = match wrote_bytes {
+        false -> false,
+        true -> |dynamic_buffer|::push_in_place::<TextEntrySpan>(@mutable list.spans, TextEntrySpan { start: start_offset, length: item.length })
+    };
+    transition wrote_span {
+        true -> {},
+        false -> {
+            crash Abort;
+        }
+    }
+}
+
+public machine text_list_push(
+    list: TextList,
+    item: @[u8]
+) -> TextList
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable updated: TextList = move list;
+    text_list_append(@mutable updated, item);
+    move updated
+}
+
+public machine text_list_count(
+    list: @TextList
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::len::<TextEntrySpan>(@list.spans)
+}
+
+public machine text_list_is_empty(
+    list: @TextList
+) -> bool8
+    reaches none
+{
+    |dynamic_buffer|::is_empty::<TextEntrySpan>(@list.spans)
+}
+
+public machine text_list_at<'view>(
+    list: @'view TextList,
+    item_index: u64
+) -> @'view [u8]
+    reaches none
+{
+    let span_slice: @'view [TextEntrySpan] = |dynamic_buffer|::as_slice::<TextEntrySpan>(@list.spans);
+    let byte_slice: @'view [u8] = |dynamic_buffer|::as_slice::<u8>(@list.bytes);
+    let result_slice: @'view [u8] = match item_index >= span_slice.length {
+        true -> @byte_slice[0..0],
+        false -> {
+            let entry: TextEntrySpan = span_slice[item_index];
+            let clamped_end: u64 = |byte_buffer|::min_u64(entry.start +| entry.length, byte_slice.length);
+            let clamped_start: u64 = |byte_buffer|::min_u64(entry.start, clamped_end);
+            @byte_slice[clamped_start..clamped_end]
+        }
+    };
+    result_slice
+}
+
+public machine text_list_find(
+    list: @TextList,
+    target: @[u8]
+) -> u64
+    reaches none
+{
+    scan_entries(list, target, 0u64, text_list_count(list))
+
+    machine scan_entries(
+        source: @TextList,
+        needle: @[u8],
+        entry_index: u64,
+        total_count: u64
+    ) -> u64
+        requires entry_index <= total_count
+        terminates by total_count - entry_index
+        reaches none
+    {
+        let found: u64 = match entry_index >= total_count {
+            true -> total_count,
+            false ->
+                match |byte_buffer|::bytes_equal(text_list_at(source, entry_index), needle) {
+                    true -> entry_index,
+                    false -> scan_entries(source, needle, entry_index + 1u64, total_count)
+                }
+        };
+        found
+    }
+}
+
+public machine text_list_contains(
+    list: @TextList,
+    target: @[u8]
+) -> bool8
+    reaches none
+{
+    text_list_find(list, target) < text_list_count(list)
+}
+
+public machine text_list_clear(
+    list: @mutable TextList
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<u8>(@mutable list.bytes);
+    |dynamic_buffer|::clear::<TextEntrySpan>(@mutable list.spans);
+}
+
+public machine text_list_pop(
+    list: @mutable TextList
+)
+    reaches none
+{
+    let current_count: u64 = |dynamic_buffer|::len::<TextEntrySpan>(@list.spans);
+    match current_count > 0u64 {
+        true -> |dynamic_buffer|::truncate::<TextEntrySpan>(@mutable list.spans, current_count - 1u64),
+        false -> {}
+    };
+}
+
+public machine text_list_release(
+    list: TextList
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let TextList { bytes, spans } = move list;
+    |dynamic_buffer|::release::<u8>(move bytes);
+    |dynamic_buffer|::release::<TextEntrySpan>(move spans);
+}
+
+// Lexicographically sorts `list` in O(n log n) via bottom-up merge sort on spans.
+public machine text_list_sort(
+    list: TextList
+) -> TextList
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let total_count: u64 = text_list_count(@list);
+    let sorted: TextList = match total_count <= 1u64 {
+        true -> move list,
+        false -> {
+            let TextList { bytes, spans } = move list;
+            mutable primary_spans: |dynamic_buffer|::DynamicBuffer<TextEntrySpan> = move spans;
+            mutable scratch_spans: |dynamic_buffer|::DynamicBuffer<TextEntrySpan> = allocate_zeroed_typed::<TextEntrySpan>(total_count);
+            let backing_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@bytes);
+            sort_runs(backing_bytes, @mutable primary_spans, @mutable scratch_spans, total_count, 1u64);
+            |dynamic_buffer|::release::<TextEntrySpan>(move scratch_spans);
+            TextList { bytes: move bytes, spans: move primary_spans }
+        }
+    };
+    move sorted
+
+    machine span_slice<'view>(
+        backing: @'view [u8],
+        entry: TextEntrySpan
+    ) -> @'view [u8]
+        reaches none
+    {
+        let clamped_end: u64 = |byte_buffer|::min_u64(entry.start +| entry.length, backing.length);
+        let clamped_start: u64 = |byte_buffer|::min_u64(entry.start, clamped_end);
+        @backing[clamped_start..clamped_end]
+    }
+
+    machine sort_runs(
+        backing: @[u8],
+        primary: @mutable |dynamic_buffer|::DynamicBuffer<TextEntrySpan>,
+        scratch: @mutable |dynamic_buffer|::DynamicBuffer<TextEntrySpan>,
+        total_count: u64,
+        run_width: u64
+    )
+        requires run_width >= 1u64 && run_width <= total_count
+        terminates by total_count - run_width
+        reaches none
+    {
+        let next_width: u64 = match run_width >= total_count {
+            true -> total_count,
+            false -> {
+                merge_pass(backing, primary, scratch, total_count, run_width, 0u64);
+                copy_spans_back(scratch, primary, total_count, 0u64);
+                match run_width > total_count / 2u64 {
+                    true -> total_count,
+                    false -> run_width +| run_width
+                }
+            }
+        };
+        transition run_width >= total_count || next_width <= run_width || next_width > total_count {
+            true -> {},
+            false -> sort_runs(backing, primary, scratch, total_count, next_width)
+        }
+    }
+
+    machine merge_pass(
+        backing: @[u8],
+        source: @|dynamic_buffer|::DynamicBuffer<TextEntrySpan>,
+        destination: @mutable |dynamic_buffer|::DynamicBuffer<TextEntrySpan>,
+        total_count: u64,
+        run_width: u64,
+        start_index: u64
+    )
+        requires run_width >= 1u64 && start_index <= total_count
+        terminates by total_count - start_index
+        reaches none
+    {
+        let end_index: u64 = match start_index >= total_count {
+            true -> total_count,
+            false -> {
+                let middle_index: u64 = |byte_buffer|::min_u64(start_index +| run_width, total_count);
+                let run_end: u64 = |byte_buffer|::min_u64(middle_index +| run_width, total_count);
+                match start_index <= middle_index && middle_index <= run_end {
+                    true -> merge_two_runs(backing, source, destination, start_index, middle_index, middle_index, run_end, start_index),
+                    false -> {}
+                };
+                run_end
+            }
+        };
+        transition start_index >= total_count || end_index <= start_index || end_index > total_count {
+            true -> {},
+            false -> merge_pass(backing, source, destination, total_count, run_width, end_index)
+        }
+    }
+
+    machine merge_two_runs(
+        backing: @[u8],
+        source: @|dynamic_buffer|::DynamicBuffer<TextEntrySpan>,
+        destination: @mutable |dynamic_buffer|::DynamicBuffer<TextEntrySpan>,
+        left_cursor: u64,
+        left_end: u64,
+        right_cursor: u64,
+        right_end: u64,
+        write_cursor: u64
+    )
+        requires left_cursor <= left_end && right_cursor <= right_end && write_cursor <= right_end
+        terminates by right_end - write_cursor
+        reaches none
+    {
+        let source_slice: @[TextEntrySpan] = |dynamic_buffer|::as_slice::<TextEntrySpan>(source);
+        let destination_slice: @mutable [TextEntrySpan] = |dynamic_buffer|::as_mut_slice::<TextEntrySpan>(destination);
+        let done: bool8 = write_cursor >= right_end || write_cursor >= destination_slice.length || (left_cursor >= left_end && right_cursor >= right_end);
+        let take_left: bool8 = match done {
+            true -> false,
+            false ->
+                match left_cursor < left_end && right_cursor < right_end {
+                    true ->
+                        left_cursor < source_slice.length && right_cursor < source_slice.length && |byte_buffer|::bytes_compare(
+                            span_slice(backing, source_slice[left_cursor]),
+                            span_slice(backing, source_slice[right_cursor])
+                        ) <= 0i8,
+                    false -> left_cursor < left_end
+                }
+        };
+        let can_write: bool8 = !done && match take_left {
+            true -> left_cursor < source_slice.length,
+            false -> right_cursor < source_slice.length
+        };
+        let next_left: u64 = match can_write {
+            false -> left_cursor,
+            true ->
+                match take_left {
+                    true -> {
+                        destination_slice[write_cursor] = source_slice[left_cursor];
+                        left_cursor + 1u64
+                    },
+                    false -> {
+                        destination_slice[write_cursor] = source_slice[right_cursor];
+                        left_cursor
+                    }
+                }
+        };
+        let next_right: u64 = match can_write && !take_left {
+            true -> right_cursor + 1u64,
+            false -> right_cursor
+        };
+        let keep_merging: bool8 = can_write && write_cursor < right_end && next_left <= left_end && next_right <= right_end;
+        transition !keep_merging {
+            true -> {},
+            false -> merge_two_runs(backing, source, destination, next_left, left_end, next_right, right_end, write_cursor + 1u64)
+        }
+    }
+
+    machine copy_spans_back(
+        source: @|dynamic_buffer|::DynamicBuffer<TextEntrySpan>,
+        destination: @mutable |dynamic_buffer|::DynamicBuffer<TextEntrySpan>,
+        total_count: u64,
+        copy_index: u64
+    )
+        requires copy_index <= total_count
+        terminates by total_count - copy_index
+        reaches none
+    {
+        let source_slice: @[TextEntrySpan] = |dynamic_buffer|::as_slice::<TextEntrySpan>(source);
+        let destination_slice: @mutable [TextEntrySpan] = |dynamic_buffer|::as_mut_slice::<TextEntrySpan>(destination);
+        let can_copy: bool8 = copy_index < total_count && copy_index < source_slice.length && copy_index < destination_slice.length;
+        match can_copy {
+            false -> {},
+            true -> {
+                destination_slice[copy_index] = source_slice[copy_index];
+            }
+        };
+        transition !can_copy {
+            true -> {},
+            false -> copy_spans_back(source, destination, total_count, copy_index + 1u64)
+        }
+    }
+}
+
+public machine text_list_dedup_sorted(
+    list: TextList
+) -> TextList
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let total_count: u64 = text_list_count(@list);
+    mutable deduplicated: TextList = text_list_create();
+    dedup_step(@list, @mutable deduplicated, 0u64, total_count);
+    text_list_release(move list);
+    move deduplicated
+
+    machine dedup_step(
+        source: @TextList,
+        destination: @mutable TextList,
+        entry_index: u64,
+        total_count: u64
+    )
+        requires entry_index <= total_count
+        terminates by total_count - entry_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        match entry_index >= total_count {
+            true -> {},
+            false -> {
+                let current_item: @[u8] = text_list_at(source, entry_index);
+                let is_duplicate: bool8 = entry_index > 0u64 && |byte_buffer|::bytes_equal(current_item, text_list_at(source, entry_index - 1u64));
+                match is_duplicate {
+                    true -> {},
+                    false -> text_list_append(destination, current_item)
+                };
+            }
+        };
+        transition entry_index >= total_count {
+            true -> {},
+            false -> dedup_step(source, destination, entry_index + 1u64, total_count)
+        }
+    }
+}
+
+// --- Hash helpers for StringSet and StringMap ---
+
+machine hash_fnv1a(
+    bytes: @[u8]
+) -> u64
+    reaches none
+{
+    step_hash(bytes, 0u64, FNV1A_OFFSET_BASIS)
+
+    machine step_hash(
+        source: @[u8],
+        byte_index: u64,
+        state: u64
+    ) -> u64
+        requires byte_index <= source.length
+        terminates by source.length - byte_index
+        reaches none
+    {
+        transition byte_index >= source.length {
+            true -> state,
+            false -> step_hash(source, byte_index + 1u64, (state ^ (source[byte_index] as u64)) *% FNV1A_PRIME)
+        }
+    }
+}
+
+machine swap_u64_buffer(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    replacement: |dynamic_buffer|::DynamicBuffer<u64>
+) -> |dynamic_buffer|::DynamicBuffer<u64>
+    reaches none
+{
+    let previous: |dynamic_buffer|::DynamicBuffer<u64> = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+machine find_hashed_entry(
+    keys: @TextList,
+    slots: @|dynamic_buffer|::DynamicBuffer<u64>,
+    target_key: @[u8]
+) -> u64
+    reaches none
+{
+    let slot_slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(slots);
+    let key_count: u64 = text_list_count(keys);
+    let key_hash: u64 = hash_fnv1a(target_key);
+    transition slot_slice.length == 0u64 {
+        true -> key_count,
+        false -> probe_slot(keys, slot_slice, target_key, key_hash % slot_slice.length, slot_slice.length, key_count)
+    }
+
+    machine probe_slot(
+        entry_keys: @TextList,
+        slot_slice: @[u64],
+        needle: @[u8],
+        slot_index: u64,
+        remaining: u64,
+        not_found: u64
+    ) -> u64
+        requires slot_slice.length > 0u64 && slot_index < slot_slice.length
+        terminates by remaining
+        reaches none
+    {
+        let found: u64 = match remaining == 0u64 {
+            true -> not_found,
+            false -> {
+                let stored: u64 = slot_slice[slot_index];
+                match stored == 0u64 {
+                    true -> not_found,
+                    false -> {
+                        let entry_index: u64 = stored - 1u64;
+                        match |byte_buffer|::bytes_equal(text_list_at(entry_keys, entry_index), needle) {
+                            true -> entry_index,
+                            false -> {
+                                let next_slot: u64 = match slot_index + 1u64 >= slot_slice.length {
+                                    true -> 0u64,
+                                    false -> slot_index + 1u64
+                                };
+                                probe_slot(entry_keys, slot_slice, needle, next_slot, remaining - 1u64, not_found)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        found
+    }
+}
+
+machine insert_slot_index(
+    slots: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    key_bytes: @[u8],
+    entry_index: u64
+)
+    reaches none
+    crashes? Abort
+{
+    let slot_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(slots);
+    let placed: bool8 = match slot_slice.length == 0u64 || entry_index == 18446744073709551615u64 {
+        true -> false,
+        false -> place_entry(slot_slice, hash_fnv1a(key_bytes) % slot_slice.length, slot_slice.length, entry_index + 1u64)
+    };
+    transition placed {
+        true -> {},
+        false -> {
+            crash Abort;
+        }
+    }
+
+    machine place_entry(
+        slot_slice: @mutable [u64],
+        slot_index: u64,
+        remaining: u64,
+        encoded_entry: u64
+    ) -> bool8
+        requires slot_slice.length > 0u64 && slot_index < slot_slice.length
+        terminates by remaining
+        reaches none
+    {
+        let ok: bool8 = match remaining == 0u64 {
+            true -> false,
+            false ->
+                match slot_slice[slot_index] == 0u64 {
+                    true -> {
+                        slot_slice[slot_index] = encoded_entry;
+                        true
+                    },
+                    false -> {
+                        let next_slot: u64 = match slot_index + 1u64 >= slot_slice.length {
+                            true -> 0u64,
+                            false -> slot_index + 1u64
+                        };
+                        place_entry(slot_slice, next_slot, remaining - 1u64, encoded_entry)
+                    }
+                }
+        };
+        ok
+    }
+}
+
+machine maybe_grow_hash_slots(
+    keys: @TextList,
+    slots: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    current_count: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let slot_count: u64 = |dynamic_buffer|::len::<u64>(slots);
+    match (current_count +| 1u64) *| 2u64 >= slot_count {
+        false -> {},
+        true -> {
+            let expanded_count: u64 = |byte_buffer|::max_u64(slot_count *| 2u64, INITIAL_HASH_SLOTS);
+            mutable rebuilt: |dynamic_buffer|::DynamicBuffer<u64> = allocate_zeroed_typed::<u64>(expanded_count);
+            reinsert_step(keys, @mutable rebuilt, 0u64, text_list_count(keys));
+            let previous: |dynamic_buffer|::DynamicBuffer<u64> = swap_u64_buffer(slots, move rebuilt);
+            |dynamic_buffer|::release::<u64>(move previous);
+        }
+    };
+
+    machine reinsert_step(
+        source_keys: @TextList,
+        destination_slots: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        entry_index: u64,
+        total_keys: u64
+    )
+        requires entry_index <= total_keys
+        terminates by total_keys - entry_index
+        reaches none
+        crashes? Abort
+    {
+        match entry_index >= total_keys {
+            true -> {},
+            false -> insert_slot_index(destination_slots, text_list_at(source_keys, entry_index), entry_index)
+        };
+        transition entry_index >= total_keys {
+            true -> {},
+            false -> reinsert_step(source_keys, destination_slots, entry_index + 1u64, total_keys)
+        }
+    }
+}
+
+// --- StringSet ---
+
+public machine string_set_create(
+) -> StringSet
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    StringSet {
+        entries: text_list_create(),
+        slots: allocate_zeroed_typed::<u64>(INITIAL_HASH_SLOTS)
+    }
+}
+
+public machine string_set_contains(
+    set: @StringSet,
+    key: @[u8]
+) -> bool8
+    reaches none
+{
+    find_hashed_entry(@set.entries, @set.slots, key) < text_list_count(@set.entries)
+}
+
+public machine string_set_insert(
+    set: @mutable StringSet,
+    key: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let existing: u64 = find_hashed_entry(@set.entries, @set.slots, key);
+    let current_count: u64 = text_list_count(@set.entries);
+    let inserted: bool8 = match existing < current_count {
+        true -> false,
+        false -> {
+            maybe_grow_hash_slots(@set.entries, @mutable set.slots, current_count);
+            text_list_append(@mutable set.entries, key);
+            insert_slot_index(@mutable set.slots, key, current_count);
+            true
+        }
+    };
+    inserted
+}
+
+public machine string_set_count(
+    set: @StringSet
+) -> u64
+    reaches none
+{
+    text_list_count(@set.entries)
+}
+
+public machine string_set_at<'view>(
+    set: @'view StringSet,
+    entry_index: u64
+) -> @'view [u8]
+    reaches none
+{
+    text_list_at(@set.entries, entry_index)
+}
+
+public machine string_set_release(
+    set: StringSet
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let StringSet { entries, slots } = move set;
+    text_list_release(move entries);
+    |dynamic_buffer|::release::<u64>(move slots);
+}
+
+// --- StringMap ---
+
+public machine string_map_create(
+) -> StringMap
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    StringMap {
+        keys: text_list_create(),
+        values: text_list_create(),
+        slots: allocate_zeroed_typed::<u64>(INITIAL_HASH_SLOTS)
+    }
+}
+
+public machine string_map_get<'view>(
+    map: @'view StringMap,
+    key: @[u8]
+) -> StringMapLookup<'view>
+    reaches none
+{
+    let found_index: u64 = find_hashed_entry(@map.keys, @map.slots, key);
+    let outcome: StringMapLookup<'view> = match found_index < text_list_count(@map.keys) {
+        true -> StringMapLookup::Found { value: text_list_at(@map.values, found_index) },
+        false -> StringMapLookup::Missing
+    };
+    outcome
+}
+
+public machine string_map_contains(
+    map: @StringMap,
+    key: @[u8]
+) -> bool8
+    reaches none
+{
+    find_hashed_entry(@map.keys, @map.slots, key) < text_list_count(@map.keys)
+}
+
+public machine string_map_set(
+    map: @mutable StringMap,
+    key: @[u8],
+    value: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let existing: u64 = find_hashed_entry(@map.keys, @map.slots, key);
+    let current_count: u64 = text_list_count(@map.keys);
+    let ok: bool8 = match existing < current_count {
+        true -> {
+            let new_start: u64 = |dynamic_buffer|::len::<u8>(@map.values.bytes);
+            let extended: bool8 = |dynamic_buffer|::extend_bytes_in_place(@mutable map.values.bytes, value);
+            let value_spans: @mutable [TextEntrySpan] = |dynamic_buffer|::as_mut_slice::<TextEntrySpan>(@mutable map.values.spans);
+            match extended && existing < value_spans.length {
+                true -> {
+                    value_spans[existing] = TextEntrySpan { start: new_start, length: value.length };
+                    true
+                },
+                false -> false
+            }
+        },
+        false -> {
+            maybe_grow_hash_slots(@map.keys, @mutable map.slots, current_count);
+            text_list_append(@mutable map.keys, key);
+            text_list_append(@mutable map.values, value);
+            insert_slot_index(@mutable map.slots, key, current_count);
+            true
+        }
+    };
+    transition ok {
+        true -> {},
+        false -> {
+            crash Abort;
+        }
+    }
+}
+
+public machine string_map_count(
+    map: @StringMap
+) -> u64
+    reaches none
+{
+    text_list_count(@map.keys)
+}
+
+public machine string_map_key_at<'view>(
+    map: @'view StringMap,
+    entry_index: u64
+) -> @'view [u8]
+    reaches none
+{
+    text_list_at(@map.keys, entry_index)
+}
+
+public machine string_map_value_at<'view>(
+    map: @'view StringMap,
+    entry_index: u64
+) -> @'view [u8]
+    reaches none
+{
+    text_list_at(@map.values, entry_index)
+}
+
+public machine string_map_release(
+    map: StringMap
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let StringMap { keys, values, slots } = move map;
+    text_list_release(move keys);
+    text_list_release(move values);
+    |dynamic_buffer|::release::<u64>(move slots);
+}

@@ -1,0 +1,459 @@
+// Shared abort-on-OOM child-process runner, git helpers, and repository-root
+// discovery for `tools/xtask`.
+
+use byte_buffer.omg;
+use host_io.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/console_process/console_process.omg;
+use {system}/time/time.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const DEFAULT_GIT_TIMEOUT_MS: u64 = 120000u64;
+
+public data CommandResult [linear] {
+    spawned: bool8;
+    timed_out: bool8;
+    exited: bool8;
+    signaled: bool8;
+    exit_code: u32;
+    stdout_bytes: |byte_buffer|::ByteBuffer;
+    stderr_bytes: |byte_buffer|::ByteBuffer;
+}
+
+public data GitTrimmedOutcome {
+    case Failed;
+    case Ok(output: |byte_buffer|::ByteBuffer);
+}
+
+public data RepoRootOutcome {
+    case NotFound;
+    case Ok(root_path: |byte_buffer|::ByteBuffer);
+}
+
+public machine command_result_succeeded(
+    result: @CommandResult
+) -> bool8
+    reaches none
+{
+    result.spawned && result.exited && !result.timed_out && !result.signaled && result.exit_code == 0u32
+}
+
+public machine command_result_stdout<'view>(
+    result: @'view CommandResult
+) -> @'view [u8]
+    reaches none
+{
+    |byte_buffer|::buffer_as_bytes(@result.stdout_bytes)
+}
+
+public machine command_result_stderr<'view>(
+    result: @'view CommandResult
+) -> @'view [u8]
+    reaches none
+{
+    |byte_buffer|::buffer_as_bytes(@result.stderr_bytes)
+}
+
+public machine command_result_release(
+    result: CommandResult
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let CommandResult {
+        spawned as _,
+        timed_out as _,
+        exited as _,
+        signaled as _,
+        exit_code as _,
+        stdout_bytes,
+        stderr_bytes
+    } = move result;
+    |byte_buffer|::buffer_release(move stdout_bytes);
+    |byte_buffer|::buffer_release(move stderr_bytes);
+}
+
+public machine run_captured_command(
+    executable: @[u8],
+    arguments: @[@[u8]],
+    working_directory: @[u8],
+    environment: @[@[u8]],
+    timeout_milliseconds: u64
+) -> CommandResult
+    blocks?
+    terminates?
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let stdio: |console_process|::StdioConfig = |console_process|::stdio_piped();
+    let spawned: |console_process|::SpawnOutcome = blocks? |console_process|::ConsoleProcessService::spawn(
+        executable,
+        arguments,
+        working_directory,
+        environment,
+        stdio
+    );
+    let outcome: CommandResult = match move spawned {
+        |console_process|::SpawnOutcome::Error { kind as _ } ->
+            CommandResult {
+                spawned: false,
+                timed_out: false,
+                exited: false,
+                signaled: false,
+                exit_code: 1u32,
+                stdout_bytes: |byte_buffer|::buffer_create(64u64),
+                stderr_bytes: |byte_buffer|::buffer_create(64u64)
+            },
+        |console_process|::SpawnOutcome::Ok { child } -> blocks? capture_spawned_child(move child, timeout_milliseconds)
+    };
+    move outcome
+
+    machine capture_spawned_child(
+        spawned: |console_process|::SpawnedChild,
+        timeout_ms: u64
+    ) -> CommandResult
+        blocks?
+        terminates?
+        reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        let |console_process|::SpawnedChild { process, stdin, stdout, stderr } = move spawned;
+        let _closed_stdin: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move stdin);
+        let start_instant: |time|::Instant = |time|::instant_now();
+        mutable stdout_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(4096u64);
+        mutable stderr_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(1024u64);
+        mutable stdout_scratch: [u8; 4096];
+        mutable stderr_scratch: [u8; 4096];
+        let stdout_open: bool8 = |console_process|::pipe_reader_is_open(@stdout);
+        let stderr_open: bool8 = |console_process|::pipe_reader_is_open(@stderr);
+        mutable status_flags: [bool8; 4] = [false, false, false, false];
+        mutable status_code: [u32; 1] = [1u32];
+        let finished_process: |console_process|::ChildProcess = blocks? pump_capture(
+            move process,
+            @stdout,
+            @stderr,
+            stdout_open,
+            stderr_open,
+            @mutable stdout_buffer,
+            @mutable stderr_buffer,
+            @mutable stdout_scratch,
+            @mutable stderr_scratch,
+            start_instant,
+            timeout_ms,
+            @mutable status_flags,
+            @mutable status_code
+        );
+        match |console_process|::pipe_reader_is_open(@stdout) {
+            true -> {
+                _ = |console_process|::ConsoleProcessService::close_reader(move stdout);
+            },
+            false -> {
+                let |console_process|::PipeReader { handle as _ } = move stdout;
+            }
+        };
+        match |console_process|::pipe_reader_is_open(@stderr) {
+            true -> {
+                _ = |console_process|::ConsoleProcessService::close_reader(move stderr);
+            },
+            false -> {
+                let |console_process|::PipeReader { handle as _ } = move stderr;
+            }
+        };
+        match |console_process|::child_is_live(@finished_process) {
+            true -> {
+                _ = blocks? |console_process|::ConsoleProcessService::terminate(move finished_process);
+            },
+            false -> {
+                let |console_process|::ChildProcess { handle as _, job_handle as _ } = move finished_process;
+            }
+        };
+        CommandResult {
+            spawned: true,
+            timed_out: status_flags[1],
+            exited: status_flags[0] && !status_flags[1] && !status_flags[2] && !status_flags[3],
+            signaled: status_flags[2],
+            exit_code: status_code[0],
+            stdout_bytes: move stdout_buffer,
+            stderr_bytes: move stderr_buffer
+        }
+    }
+
+    machine drain_pipe(
+        reader: @|console_process|::PipeReader,
+        currently_open: bool8,
+        destination: @mutable |byte_buffer|::ByteBuffer,
+        scratch: @mutable [u8; 4096],
+        child_exited: bool8,
+        progress_flags: @mutable [bool8; 2]
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let is_open: bool8 = currently_open && |console_process|::pipe_reader_is_open(reader);
+        progress_flags[0] = is_open;
+        let keep_draining: bool8 = match !is_open {
+            true -> false,
+            false -> {
+                let should_read: bool8 = match blocks? |console_process|::PipeProbe::available(reader) {
+                    |console_process|::PipeTransferOutcome::Ok { count } -> count > 0u64 || child_exited,
+                    |console_process|::PipeTransferOutcome::Error { kind } ->
+                        match kind {
+                            |console_process|::ProcessErrorKind::Unsupported -> true,
+                            |console_process|::ProcessErrorKind::BrokenPipe -> {
+                                progress_flags[0] = false;
+                                false
+                            },
+                            |console_process|::ProcessErrorKind::Closed -> {
+                                progress_flags[0] = false;
+                                false
+                            },
+                            _ -> child_exited
+                        }
+                };
+                match !should_read {
+                    true -> false,
+                    false ->
+                        match blocks? |console_process|::ConsoleProcessService::read_pipe(reader, @mutable scratch[..], 4096u64) {
+                            |console_process|::PipeTransferOutcome::Ok { count } ->
+                                match count == 0u64 {
+                                    true -> {
+                                        progress_flags[0] = false;
+                                        false
+                                    },
+                                    false -> {
+                                        let clamped: u64 = |byte_buffer|::min_u64(count, 4096u64);
+                                        |byte_buffer|::buffer_append_bytes(destination, @scratch[0..clamped]);
+                                        progress_flags[1] = true;
+                                        true
+                                    }
+                                },
+                            |console_process|::PipeTransferOutcome::Error { kind } ->
+                                match kind {
+                                    |console_process|::ProcessErrorKind::Interrupted -> true,
+                                    _ -> {
+                                        progress_flags[0] = false;
+                                        false
+                                    }
+                                }
+                        }
+                }
+            }
+        };
+        transition !keep_draining {
+            true -> {},
+            false -> blocks? drain_pipe(reader, true, destination, scratch, child_exited, progress_flags)
+        }
+    }
+
+    machine pump_capture(
+        process: |console_process|::ChildProcess,
+        stdout_reader: @|console_process|::PipeReader,
+        stderr_reader: @|console_process|::PipeReader,
+        stdout_open: bool8,
+        stderr_open: bool8,
+        stdout_buffer: @mutable |byte_buffer|::ByteBuffer,
+        stderr_buffer: @mutable |byte_buffer|::ByteBuffer,
+        stdout_scratch: @mutable [u8; 4096],
+        stderr_scratch: @mutable [u8; 4096],
+        start_instant: |time|::Instant,
+        timeout_ms: u64,
+        status_flags: @mutable [bool8; 4],
+        status_code: @mutable [u32; 1]
+    ) -> |console_process|::ChildProcess
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        mutable out_flags: [bool8; 2] = [stdout_open, false];
+        blocks? drain_pipe(stdout_reader, stdout_open, stdout_buffer, stdout_scratch, status_flags[0], @mutable out_flags);
+        mutable err_flags: [bool8; 2] = [stderr_open, false];
+        blocks? drain_pipe(stderr_reader, stderr_open, stderr_buffer, stderr_scratch, status_flags[0], @mutable err_flags);
+        let next_stdout_open: bool8 = out_flags[0];
+        let next_stderr_open: bool8 = err_flags[0];
+        let made_progress: bool8 = out_flags[1] || err_flags[1];
+        let updated_process: |console_process|::ChildProcess = match status_flags[0] {
+            true -> move process,
+            false -> blocks? poll_process(move process, stdout_reader, stderr_reader, start_instant, timeout_ms, made_progress, status_flags, status_code)
+        };
+        let done: bool8 = status_flags[0] && !next_stdout_open && !next_stderr_open;
+        transition done {
+            true -> move updated_process,
+            false ->
+                blocks? pump_capture(
+                    move updated_process,
+                    stdout_reader,
+                    stderr_reader,
+                    next_stdout_open,
+                    next_stderr_open,
+                    stdout_buffer,
+                    stderr_buffer,
+                    stdout_scratch,
+                    stderr_scratch,
+                    start_instant,
+                    timeout_ms,
+                    status_flags,
+                    status_code
+                )
+        }
+    }
+
+    machine poll_process(
+        process: |console_process|::ChildProcess,
+        stdout_reader: @|console_process|::PipeReader,
+        stderr_reader: @|console_process|::PipeReader,
+        start_instant: |time|::Instant,
+        timeout_ms: u64,
+        made_progress: bool8,
+        status_flags: @mutable [bool8; 4],
+        status_code: @mutable [u32; 1]
+    ) -> |console_process|::ChildProcess
+        blocks?
+        reaches |time_host|::TimeHost
+        crashes? Trap
+    {
+        let elapsed_duration: |time|::Duration = |time|::elapsed_since(start_instant);
+        let elapsed_ms: u64 = (elapsed_duration.seconds *! 1000u64) +! ((elapsed_duration.subsecond_nanoseconds / 1000000u32) as u64);
+        let hit_timeout: bool8 = timeout_ms > 0u64 && elapsed_ms >= timeout_ms;
+        let next_process: |console_process|::ChildProcess = match hit_timeout {
+            true -> {
+                let _terminated: |console_process|::WaitOutcome = blocks? |console_process|::ConsoleProcessService::terminate(move process);
+                status_flags[0] = true;
+                status_flags[1] = true;
+                status_flags[2] = false;
+                status_flags[3] = false;
+                status_code[0] = 124u32;
+                |console_process|::ChildProcess { handle: 0u64, job_handle: 0u64 }
+            },
+            false ->
+                match |console_process|::ConsoleProcessService::try_wait(move process) {
+                    |console_process|::WaitPollOutcome::Running { child } -> {
+                        match !made_progress {
+                            true -> blocks? |console_process|::PipeProbe::wait_activity(@child, stdout_reader, stderr_reader, 25u32),
+                            false -> {}
+                        };
+                        move child
+                    },
+                    |console_process|::WaitPollOutcome::Exited { status } -> {
+                        status_flags[0] = true;
+                        status_flags[1] = false;
+                        match status {
+                            |console_process|::ExitStatus::Exited { code } -> {
+                                status_flags[2] = false;
+                                status_flags[3] = false;
+                                status_code[0] = code;
+                            },
+                            |console_process|::ExitStatus::Signaled { signal } -> {
+                                status_flags[2] = true;
+                                status_flags[3] = false;
+                                status_code[0] = 128u32 +! signal;
+                            },
+                            |console_process|::ExitStatus::Unknown -> {
+                                status_flags[2] = false;
+                                status_flags[3] = true;
+                                status_code[0] = 1u32;
+                            }
+                        };
+                        |console_process|::ChildProcess { handle: 0u64, job_handle: 0u64 }
+                    },
+                    |console_process|::WaitPollOutcome::Error { kind as _ } -> {
+                        status_flags[0] = true;
+                        status_flags[1] = false;
+                        status_flags[2] = false;
+                        status_flags[3] = true;
+                        status_code[0] = 1u32;
+                        |console_process|::ChildProcess { handle: 0u64, job_handle: 0u64 }
+                    }
+                }
+        };
+        move next_process
+    }
+}
+
+public machine run_git_command(
+    working_directory: @[u8],
+    arguments: @[@[u8]]
+) -> CommandResult
+    blocks?
+    terminates?
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let empty_environment: [@[u8]; 0] = [];
+    blocks? run_captured_command("git", arguments, working_directory, @empty_environment[..], DEFAULT_GIT_TIMEOUT_MS)
+}
+
+public machine run_git_trimmed(
+    working_directory: @[u8],
+    arguments: @[@[u8]]
+) -> GitTrimmedOutcome
+    blocks?
+    terminates?
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let captured: CommandResult = blocks? run_git_command(working_directory, arguments);
+    let succeeded: bool8 = command_result_succeeded(@captured);
+    let outcome: GitTrimmedOutcome = match succeeded {
+        false -> {
+            command_result_release(move captured);
+            GitTrimmedOutcome::Failed
+        },
+        true -> {
+            let trimmed: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(|byte_buffer|::trim_ascii_bytes(command_result_stdout(@captured)));
+            command_result_release(move captured);
+            GitTrimmedOutcome::Ok { output: move trimmed }
+        }
+    };
+    move outcome
+}
+
+public machine discover_repository_root(
+    start_directory: @[u8]
+) -> RepoRootOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let effective_start: @[u8] = match start_directory.length == 0u64 {
+        true -> ".",
+        false -> start_directory
+    };
+    let manifest_probe: |byte_buffer|::ByteBuffer = |host_io|::path_join(effective_start, "tools/xtask/build.omg");
+    let direct_hit: bool8 = blocks? |host_io|::path_is_file(|byte_buffer|::buffer_as_bytes(@manifest_probe));
+    |byte_buffer|::buffer_release(move manifest_probe);
+    let outcome: RepoRootOutcome = match direct_hit {
+        true -> RepoRootOutcome::Ok {
+                root_path: |host_io|::normalize_lexical_path(effective_start)
+            },
+        false -> {
+            let git_arguments: [@[u8]; 2] = ["rev-parse", "--show-toplevel"];
+            match blocks? run_git_trimmed(effective_start, @git_arguments[..]) {
+                GitTrimmedOutcome::Failed -> RepoRootOutcome::NotFound,
+                GitTrimmedOutcome::Ok { output as git_root } -> {
+                    let root_manifest: |byte_buffer|::ByteBuffer = |host_io|::path_join(|byte_buffer|::buffer_as_bytes(@git_root), "tools/xtask/build.omg");
+                    let has_manifest: bool8 = blocks? |host_io|::path_is_file(|byte_buffer|::buffer_as_bytes(@root_manifest));
+                    |byte_buffer|::buffer_release(move root_manifest);
+                    match has_manifest {
+                        true -> RepoRootOutcome::Ok { root_path: move git_root },
+                        false -> {
+                            |byte_buffer|::buffer_release(move git_root);
+                            RepoRootOutcome::NotFound
+                        }
+                    }
+                }
+            }
+        }
+    };
+    move outcome
+}
