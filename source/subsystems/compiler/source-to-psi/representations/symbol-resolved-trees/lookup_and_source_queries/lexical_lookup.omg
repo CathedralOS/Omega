@@ -342,8 +342,7 @@ public machine merge_exact_and_leaf_rosters(
 ) -> u64
     requires exact_len <= exact.length
     requires leaves_len <= leaves.length
-    requires exact_len <= 1000000u64
-    requires leaves_len <= 1000000u64
+    requires exact_len <= 18446744073709551615u64 - leaves_len
 {
     merge_exact_and_leaf_loop(exact, exact_len, leaves, leaves_len, out, 0u64, 0u64, 0u64, exact_len + leaves_len)
 }

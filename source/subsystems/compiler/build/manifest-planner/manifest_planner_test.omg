@@ -1376,7 +1376,7 @@ public machine test_plan_build_manifest_handles_300_deps_and_long_path(
 {
     mutable manifest: |planner|::ParsedBuildManifest;
     init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "big_app");
-    // 1. Add 300 distinct dependencies (exceeding legacy MAX_MANIFEST_DEPS = 256 and ALIAS_TABLE_SLOTS / 2).
+    // 1. Add 300 distinct dependencies (exceeding the inline 256-dep alias fast path).
     add_many_deps(@mutable manifest, @mutable tb.manifest, 0u64, 300u64);
     // 2. Also add a dependency whose normalized relative path exceeds 512 bytes (exercises dynamic path buffer).
     mutable long_loc: [u8; 600];
@@ -1461,6 +1461,172 @@ public machine test_plan_build_manifest_handles_300_deps_and_long_path(
                     false -> 97u8
                 };
                 fill_long_path(buf, index + 1u64)
+            }
+        };
+    }
+}
+
+public machine test_long_aliases_and_inline_graph_spill_twins(
+    tb: @mutable TestBuffers
+)
+    satisfies ManifestPlannerTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable manifest: |planner|::ParsedBuildManifest;
+    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "long_alias_app");
+
+    // Positive 1: explicit alias > 256 bytes (300 bytes) succeeds with zero fixed alias cap.
+    mutable long_explicit_alias: [u8; 300];
+    fill_repeated_byte(@mutable long_explicit_alias[..], 97u8, 0u64);
+    require_true(|planner|::manifest_add_dependency(
+        @mutable manifest,
+        @mutable tb.manifest,
+        |planner|::DEP_SOURCE_PATH,
+        |build_decls|::PURPOSE_PRODUCT,
+        "pkgs/explicit_long",
+        true,
+        @long_explicit_alias[..]
+    ));
+
+    // Positive 2: default alias derived from a > 256-byte path segment (300 bytes) spills to DynamicBuffer<u8>.
+    mutable long_default_path: [u8; 300];
+    fill_repeated_byte(@mutable long_default_path[..], 98u8, 0u64);
+    long_default_path[150u64] = 45u8; // '-' -> '_'
+    require_true(|planner|::manifest_add_dependency(
+        @mutable manifest,
+        @mutable tb.manifest,
+        |planner|::DEP_SOURCE_PATH,
+        |build_decls|::PURPOSE_PRODUCT,
+        @long_default_path[..],
+        false,
+        ""
+    ));
+
+    // Positive 3: add 18 more deps (20 total > GRAPH_INLINE_PKGS = 16) to exercise direct inline -> DynamicGraphScratch spill.
+    add_extra_deps(@mutable manifest, @mutable tb.manifest, 0u64, 18u64);
+
+    mutable plan: |planner|::ValidatedBuildPlan;
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app/build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
+    require_true(plan.status == |planner|::PLAN_OK && plan.dependency_count == 20u64);
+    let resolved_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@tb.plan);
+    require_true(resolved_deps.length >= 2u64 && resolved_deps[0u64].alias.length == 300u64 && resolved_deps[1u64].alias.length == 300u64);
+
+    // Negative 1: duplicating the 300-byte explicit alias fails closed with PLAN_ERR_DUPLICATE_DEPENDENCY.
+    require_true(|planner|::manifest_add_dependency(
+        @mutable manifest,
+        @mutable tb.manifest,
+        |planner|::DEP_SOURCE_PATH,
+        |build_decls|::PURPOSE_PRODUCT,
+        "pkgs/explicit_long_dup",
+        true,
+        @long_explicit_alias[..]
+    ));
+    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app/build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
+    require_true(plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
+
+    // Negative 2: non-snake-case > 256-byte explicit alias fails closed with PLAN_ERR_CLOSURE_INVALID.
+    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "bad_long_alias_app");
+    long_explicit_alias[299u64] = 65u8; // uppercase 'A' is invalid snake_case
+    require_true(|planner|::manifest_add_dependency(
+        @mutable manifest,
+        @mutable tb.manifest,
+        |planner|::DEP_SOURCE_PATH,
+        |build_decls|::PURPOSE_PRODUCT,
+        "pkgs/explicit_bad",
+        true,
+        @long_explicit_alias[..]
+    ));
+    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app/build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
+    require_true(plan.status == |planner|::PLAN_ERR_CLOSURE_INVALID);
+
+    // Positive + negative twin for plan_package_graph crossing GRAPH_INLINE_PKGS (20 packages).
+    mutable pkgs: [|dep_graph|::PackageKeyDigest; 20];
+    mutable edges: [|planner|::GraphEdgeInput; 19];
+    fill_chain_graph(@mutable pkgs[..], @mutable edges[..], 0u64);
+    let ok_graph: |planner|::GraphPlanOutcome = |planner|::plan_package_graph(|build_decls|::BUILD_DECL_APPLICATION, @pkgs[..], 0u64, @edges[..], "dep_a");
+    require_true(ok_graph.status == |planner|::PLAN_OK && ok_graph.package_count == 20u64 && ok_graph.edge_count == 19u64);
+    edges[18u64].target_index = 0u64;
+    let cyclic_graph: |planner|::GraphPlanOutcome = |planner|::plan_package_graph(|build_decls|::BUILD_DECL_APPLICATION, @pkgs[..19], 0u64, @edges[..], "dep_a");
+    require_true(cyclic_graph.status == |planner|::PLAN_ERR_DEPENDENCY_CYCLE);
+
+    machine fill_repeated_byte(
+        buf: @mutable [u8],
+        byte_value: u8,
+        index: u64
+    )
+        requires index <= buf.length
+        terminates by buf.length - index
+    {
+        match index < buf.length {
+            false -> {},
+            true -> {
+                buf[index] = byte_value;
+                fill_repeated_byte(buf, byte_value, index + 1u64)
+            }
+        };
+    }
+
+    machine add_extra_deps(
+        manifest: @mutable |planner|::ParsedBuildManifest,
+        mb: @mutable |planner|::DynamicManifestBuffers,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= 100u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        terminates by limit - index
+    {
+        match index < limit {
+            false -> {},
+            true -> {
+                mutable dep_name: [u8; 6];
+                dep_name[0] = 101u8;
+                dep_name[1] = 120u8;
+                dep_name[2] = 116u8;
+                dep_name[3] = 95u8;
+                dep_name[4] = (48u64 + (index / 10u64) % 10u64) as u8;
+                dep_name[5] = (48u64 + index % 10u64) as u8;
+                require_true(|planner|::manifest_add_dependency(
+                    manifest,
+                    mb,
+                    |planner|::DEP_SOURCE_PATH,
+                    |build_decls|::PURPOSE_PRODUCT,
+                    @dep_name[..],
+                    true,
+                    @dep_name[..]
+                ));
+                add_extra_deps(manifest, mb, index + 1u64, limit)
+            }
+        };
+    }
+
+    machine fill_chain_graph(
+        pkgs: @mutable [|dep_graph|::PackageKeyDigest],
+        edges: @mutable [|planner|::GraphEdgeInput],
+        index: u64
+    )
+        requires pkgs.length == 20u64 && edges.length == 19u64 && index <= 20u64
+        terminates by 20u64 - index
+    {
+        match index < 20u64 {
+            false -> {},
+            true -> {
+                pkgs[index].bytes[0u64] = (index + 1u64) as u8;
+                match index < 19u64 {
+                    true -> {
+                        edges[index] = |planner|::GraphEdgeInput {
+                            requester_index: index,
+                            target_index: index + 1u64,
+                            alias_offset: 0u64,
+                            alias_length: 5u64
+                        };
+                    },
+                    false -> {}
+                };
+                fill_chain_graph(pkgs, edges, index + 1u64)
             }
         };
     }

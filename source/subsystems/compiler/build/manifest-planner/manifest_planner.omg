@@ -44,11 +44,6 @@ use {build_time_evaluation}/scalars.omg as build_scalars;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-// Legacy sizing constants still referenced by caller scratch slices.
-// `manifest_planner` itself grows all manifest, plan, alias-table, and path buffers dynamically.
-public const MAX_MANIFEST_TEXT_BYTES: u64 = 32768u64;
-public const MAX_MANIFEST_DEPS: u64 = 256u64;
-
 // Product declaration tags parsed from `builder.product = BuildProduct::...`.
 public const PRODUCT_KIND_NONE: u8 = 0u8;
 public const PRODUCT_KIND_PACKAGE: u8 = 1u8;
@@ -1470,12 +1465,12 @@ machine derive_package_identity(
 // The requester owns a separate alias scope for each purpose. The graph
 // coalesces package nodes below, keeping one edge per Product alias.
 // A bucket hit is only a reason to compare the full spelling and purpose.
-// Small/medium manifests use zero-syscall stack hash tables; larger manifests
-// use a demand-zeroed growable `DynamicBuffer<u32>` with load factor <= 0.50.
-const ALIAS_SMALL_DEPS: u64 = 32u64;
-const ALIAS_SMALL_SLOTS: u64 = 64u64;
-const ALIAS_MEDIUM_DEPS: u64 = 256u64;
-const ALIAS_MEDIUM_SLOTS: u64 = 512u64;
+// A single <= 4 KiB stack hash table handles typical manifests with zero
+// syscalls; larger manifests spill directly to a grow-only `DynamicBuffer<u32>`
+// sized to keep load factor <= 0.50.
+const ALIAS_INLINE_DEPS: u64 = 256u64;
+const ALIAS_INLINE_SLOTS: u64 = 512u64;
+const DEFAULT_ALIAS_INLINE_BYTES: u64 = 256u64;
 
 machine alias_bucket_hash_loop(
     purpose: u8,
@@ -1699,7 +1694,7 @@ machine resolve_manifest_dependencies(
     outcome
 }
 
-machine resolve_manifest_dependencies_small(
+machine resolve_manifest_dependencies_inline(
     manifest: @ParsedBuildManifest,
     manifest_buffers: @DynamicManifestBuffers,
     base_dir: @[u8],
@@ -1710,22 +1705,7 @@ machine resolve_manifest_dependencies_small(
     requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
     reaches |virtual_memory|::OsPageMemory
 {
-    mutable alias_slots: [u32; ALIAS_SMALL_SLOTS];
-    resolve_manifest_dependencies(manifest, manifest_buffers, base_dir, extra_base_depth, plan, plan_buffers, 0u64, @mutable alias_slots[..], 0u64)
-}
-
-machine resolve_manifest_dependencies_medium(
-    manifest: @ParsedBuildManifest,
-    manifest_buffers: @DynamicManifestBuffers,
-    base_dir: @[u8],
-    extra_base_depth: u64,
-    plan: @mutable ValidatedBuildPlan,
-    plan_buffers: @mutable DynamicPlanBuffers
-) -> u8
-    requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
-    reaches |virtual_memory|::OsPageMemory
-{
-    mutable alias_slots: [u32; ALIAS_MEDIUM_SLOTS];
+    mutable alias_slots: [u32; ALIAS_INLINE_SLOTS];
     resolve_manifest_dependencies(manifest, manifest_buffers, base_dir, extra_base_depth, plan, plan_buffers, 0u64, @mutable alias_slots[..], 0u64)
 }
 
@@ -1770,9 +1750,9 @@ machine resolve_manifest_dependencies_dynamic(
     machine alias_dynamic_slot_count(
         dep_count: u64
     ) -> u64 {
-        transition dep_count > 536870912u64 {
+        transition dep_count > 2147483647u64 {
             true -> 0u64,
-            false -> grow_pow2(ALIAS_MEDIUM_SLOTS, dep_count * 2u64, 32u64)
+            false -> grow_pow2(ALIAS_INLINE_SLOTS * 2u64, dep_count * 2u64, 32u64)
         }
     }
 
@@ -1785,7 +1765,7 @@ machine resolve_manifest_dependencies_dynamic(
     {
         transition {
             size > needed -> size,
-            steps == 0u64 || size > 1073741824u64 -> 0u64,
+            steps == 0u64 || size > 4294967296u64 -> 0u64,
             _ -> grow_pow2(size * 2u64, needed, steps - 1u64)
         }
     }
@@ -1812,8 +1792,7 @@ machine resolve_all_manifest_dependencies(
                 false -> PLAN_OK
             }
         },
-        dep_count <= ALIAS_SMALL_DEPS -> resolve_manifest_dependencies_small(manifest, manifest_buffers, base_dir, extra_base_depth, plan, plan_buffers),
-        dep_count <= ALIAS_MEDIUM_DEPS -> resolve_manifest_dependencies_medium(manifest, manifest_buffers, base_dir, extra_base_depth, plan, plan_buffers),
+        dep_count <= ALIAS_INLINE_DEPS -> resolve_manifest_dependencies_inline(manifest, manifest_buffers, base_dir, extra_base_depth, plan, plan_buffers),
         _ -> resolve_manifest_dependencies_dynamic(manifest, manifest_buffers, base_dir, extra_base_depth, plan, plan_buffers)
     };
     outcome
@@ -1900,21 +1879,52 @@ machine resolve_path_into_buf(
         normalized.normalized_len > path_buffer.length -> PLAN_ERR_CAPACITY_EXCEEDED,
         _ -> {
             let source: @[u8] = @path_buffer[..normalized.normalized_len];
-            mutable fallback: [u8; 256];
-            match {
-                row.has_explicit_alias && alias.length > fallback.length -> PLAN_ERR_CLOSURE_INVALID,
-                row.has_explicit_alias -> store_dependency(alias_slots, plan, plan_buffers, row, source, alias, pool, services),
-                _ -> {
-                    let size: u64 = sanitize_default_alias(source, @mutable fallback[..]);
-                    match size <= fallback.length {
-                        false -> PLAN_ERR_CLOSURE_INVALID,
-                        true -> store_dependency(alias_slots, plan, plan_buffers, row, source, @fallback[..size], pool, services)
-                    }
-                }
+            match row.has_explicit_alias {
+                true -> store_dependency(alias_slots, plan, plan_buffers, row, source, alias, pool, services),
+                false -> resolve_default_alias_and_store(alias_slots, plan, plan_buffers, row, source, pool, services)
             }
         }
     };
     outcome
+
+    machine resolve_default_alias_and_store(
+        alias_slots: @mutable [u32],
+        plan: @mutable ValidatedBuildPlan,
+        plan_buffers: @mutable DynamicPlanBuffers,
+        row: ManifestDependencyRow,
+        source: @[u8],
+        pool: @[u8],
+        services: @[|reach|::ServiceByteSpan]
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match source.length <= DEFAULT_ALIAS_INLINE_BYTES {
+            true -> {
+                mutable fallback: [u8; DEFAULT_ALIAS_INLINE_BYTES];
+                let size: u64 = sanitize_default_alias(source, @mutable fallback[..]);
+                match size <= fallback.length {
+                    false -> PLAN_ERR_CLOSURE_INVALID,
+                    true -> store_dependency(alias_slots, plan, plan_buffers, row, source, @fallback[..size], pool, services)
+                }
+            },
+            false ->
+                match |dynamic_buffer|::allocate_zeroed::<u8>(source.length) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> PLAN_ERR_CAPACITY_EXCEEDED,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_alias } -> {
+                        mutable alias_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move owned_alias;
+                        let size: u64 = sanitize_default_alias(source, |dynamic_buffer|::as_mut_slice::<u8>(@mutable alias_buffer));
+                        let alias_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@alias_buffer);
+                        let status: u8 = match size <= alias_view.length {
+                            false -> PLAN_ERR_CLOSURE_INVALID,
+                            true -> store_dependency(alias_slots, plan, plan_buffers, row, source, @alias_view[..size], pool, services)
+                        };
+                        |dynamic_buffer|::release::<u8>(move alias_buffer);
+                        status
+                    }
+                }
+        };
+        outcome
+    }
 }
 
 machine resolve_path_dynamic(
@@ -2550,10 +2560,12 @@ machine sort_edges_heapsort(
     };
 }
 
-const GRAPH_SCRATCH_SMALL_PKGS: u64 = 32u64;
-const GRAPH_SCRATCH_SMALL_EDGES: u64 = 64u64;
-const GRAPH_SCRATCH_MEDIUM_PKGS: u64 = 128u64;
-const GRAPH_SCRATCH_MEDIUM_EDGES: u64 = 256u64;
+// Single <= 4 KiB inline stack fast path for small package graphs:
+// - `validate_plan_closure_inline` (16 pkgs / 16 edges): 2,456 B <= 4,096 B
+// - `plan_package_graph_inline` (16 pkgs / 24 edges): 3,224 B <= 4,096 B
+// Larger graphs spill directly to grow-only `DynamicGraphScratch`.
+const GRAPH_INLINE_PKGS: u64 = 16u64;
+const GRAPH_INLINE_EDGES: u64 = 24u64;
 
 machine run_plan_closure_with_scratch(
     plan: @ValidatedBuildPlan,
@@ -2693,48 +2705,20 @@ machine validate_plan_closure_leaf(
     )
 }
 
-machine validate_plan_closure_small(
+machine validate_plan_closure_inline(
     plan: @ValidatedBuildPlan,
     plan_buffers: @DynamicPlanBuffers,
     dep_count: u64
 ) -> u8
-    requires dep_count < GRAPH_SCRATCH_SMALL_PKGS
+    requires dep_count < GRAPH_INLINE_PKGS
 {
-    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; GRAPH_SCRATCH_SMALL_PKGS];
-    mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; GRAPH_SCRATCH_SMALL_PKGS];
-    mutable offsets: [u64; GRAPH_SCRATCH_SMALL_PKGS + 1u64];
-    mutable targets: [u64; GRAPH_SCRATCH_SMALL_PKGS];
-    mutable inbound: [u64; GRAPH_SCRATCH_SMALL_PKGS];
-    mutable visited: [bool8; GRAPH_SCRATCH_SMALL_PKGS];
-    mutable stack: [u64; GRAPH_SCRATCH_SMALL_PKGS];
-    run_plan_closure_with_scratch(
-        plan,
-        plan_buffers,
-        dep_count,
-        @mutable sorted_packages[..],
-        @mutable sorted_edges[..],
-        @mutable offsets[..],
-        @mutable targets[..],
-        @mutable inbound[..],
-        @mutable visited[..],
-        @mutable stack[..]
-    )
-}
-
-machine validate_plan_closure_medium(
-    plan: @ValidatedBuildPlan,
-    plan_buffers: @DynamicPlanBuffers,
-    dep_count: u64
-) -> u8
-    requires dep_count < GRAPH_SCRATCH_MEDIUM_PKGS
-{
-    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; GRAPH_SCRATCH_MEDIUM_PKGS];
-    mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; GRAPH_SCRATCH_MEDIUM_PKGS];
-    mutable offsets: [u64; GRAPH_SCRATCH_MEDIUM_PKGS + 1u64];
-    mutable targets: [u64; GRAPH_SCRATCH_MEDIUM_PKGS];
-    mutable inbound: [u64; GRAPH_SCRATCH_MEDIUM_PKGS];
-    mutable visited: [bool8; GRAPH_SCRATCH_MEDIUM_PKGS];
-    mutable stack: [u64; GRAPH_SCRATCH_MEDIUM_PKGS];
+    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; GRAPH_INLINE_PKGS];
+    mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; GRAPH_INLINE_PKGS];
+    mutable offsets: [u64; GRAPH_INLINE_PKGS + 1u64];
+    mutable targets: [u64; GRAPH_INLINE_PKGS];
+    mutable inbound: [u64; GRAPH_INLINE_PKGS];
+    mutable visited: [bool8; GRAPH_INLINE_PKGS];
+    mutable stack: [u64; GRAPH_INLINE_PKGS];
     run_plan_closure_with_scratch(
         plan,
         plan_buffers,
@@ -2804,8 +2788,7 @@ machine validate_plan_closure(
     transition {
         dep_count >= 0x7FFF_FFFF_FFFF_FFFFu64 -> PLAN_ERR_CAPACITY_EXCEEDED,
         dep_count == 0u64 -> validate_plan_closure_leaf(plan, plan_buffers),
-        dep_count < GRAPH_SCRATCH_SMALL_PKGS -> validate_plan_closure_small(plan, plan_buffers, dep_count),
-        dep_count < GRAPH_SCRATCH_MEDIUM_PKGS -> validate_plan_closure_medium(plan, plan_buffers, dep_count),
+        dep_count < GRAPH_INLINE_PKGS -> validate_plan_closure_inline(plan, plan_buffers, dep_count),
         _ -> validate_plan_closure_dynamic(plan, plan_buffers, dep_count)
     }
 }
@@ -3129,50 +3112,20 @@ machine size_dynamic_graph_scratch(
     outcome
 }
 
-machine plan_package_graph_small(
+machine plan_package_graph_inline(
     root_role: u8,
     package_digests: @[|dep_graph|::PackageKeyDigest],
     root_package_index: u64,
     graph_edges: @[GraphEdgeInput],
     alias_pool: @[u8]
 ) -> GraphPlanOutcome {
-    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; GRAPH_SCRATCH_SMALL_PKGS];
-    mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; GRAPH_SCRATCH_SMALL_EDGES];
-    mutable offsets: [u64; GRAPH_SCRATCH_SMALL_PKGS + 1u64];
-    mutable targets: [u64; GRAPH_SCRATCH_SMALL_EDGES];
-    mutable inbound: [u64; GRAPH_SCRATCH_SMALL_PKGS];
-    mutable visited: [bool8; GRAPH_SCRATCH_SMALL_PKGS];
-    mutable stack: [u64; GRAPH_SCRATCH_SMALL_PKGS];
-    plan_package_graph_slices(
-        root_role,
-        package_digests,
-        root_package_index,
-        graph_edges,
-        alias_pool,
-        @mutable sorted_packages[..],
-        @mutable sorted_edges[..],
-        @mutable offsets[..],
-        @mutable targets[..],
-        @mutable inbound[..],
-        @mutable visited[..],
-        @mutable stack[..]
-    )
-}
-
-machine plan_package_graph_medium(
-    root_role: u8,
-    package_digests: @[|dep_graph|::PackageKeyDigest],
-    root_package_index: u64,
-    graph_edges: @[GraphEdgeInput],
-    alias_pool: @[u8]
-) -> GraphPlanOutcome {
-    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; GRAPH_SCRATCH_MEDIUM_PKGS];
-    mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; GRAPH_SCRATCH_MEDIUM_EDGES];
-    mutable offsets: [u64; GRAPH_SCRATCH_MEDIUM_PKGS + 1u64];
-    mutable targets: [u64; GRAPH_SCRATCH_MEDIUM_EDGES];
-    mutable inbound: [u64; GRAPH_SCRATCH_MEDIUM_PKGS];
-    mutable visited: [bool8; GRAPH_SCRATCH_MEDIUM_PKGS];
-    mutable stack: [u64; GRAPH_SCRATCH_MEDIUM_PKGS];
+    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; GRAPH_INLINE_PKGS];
+    mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; GRAPH_INLINE_EDGES];
+    mutable offsets: [u64; GRAPH_INLINE_PKGS + 1u64];
+    mutable targets: [u64; GRAPH_INLINE_EDGES];
+    mutable inbound: [u64; GRAPH_INLINE_PKGS];
+    mutable visited: [bool8; GRAPH_INLINE_PKGS];
+    mutable stack: [u64; GRAPH_INLINE_PKGS];
     plan_package_graph_slices(
         root_role,
         package_digests,
@@ -3244,8 +3197,8 @@ machine plan_package_graph_dynamic(
     selected_outcome
 }
 
-// Multi-package graph validation with zero-syscall small/medium stack tiers
-// and growable `DynamicBuffer<T>` fallback for larger graphs.
+// Multi-package graph validation with a <= 4 KiB inline stack fast path
+// spilling directly to grow-only `DynamicBuffer<T>` scratch.
 public machine plan_package_graph(
     root_role: u8,
     package_digests: @[|dep_graph|::PackageKeyDigest],
@@ -3263,10 +3216,8 @@ public machine plan_package_graph(
                 package_count: package_digests.length,
                 edge_count: graph_edges.length
             },
-        package_digests.length <= GRAPH_SCRATCH_SMALL_PKGS && graph_edges.length <= GRAPH_SCRATCH_SMALL_EDGES ->
-            plan_package_graph_small(root_role, package_digests, root_package_index, graph_edges, alias_pool),
-        package_digests.length <= GRAPH_SCRATCH_MEDIUM_PKGS && graph_edges.length <= GRAPH_SCRATCH_MEDIUM_EDGES ->
-            plan_package_graph_medium(root_role, package_digests, root_package_index, graph_edges, alias_pool),
+        package_digests.length <= GRAPH_INLINE_PKGS && graph_edges.length <= GRAPH_INLINE_EDGES ->
+            plan_package_graph_inline(root_role, package_digests, root_package_index, graph_edges, alias_pool),
         _ -> plan_package_graph_dynamic(root_role, package_digests, root_package_index, graph_edges, alias_pool)
     }
 }

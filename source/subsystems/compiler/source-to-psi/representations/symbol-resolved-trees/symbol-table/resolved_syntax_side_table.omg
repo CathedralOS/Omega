@@ -576,24 +576,21 @@ public data SyntaxExtent [copy] {
     case Rows(rows: SyntaxRows);
 }
 
-const SEEDED_SNAP_CAP: u64 = 512u64;
-const SEEDED_PDK_SNAP_CAP: u64 = 128u64;
-const SEEDED_OWNER_SNAP_CAP: u64 = 32u64;
 const SEEDED_EPOCH_MASK: u64 = 281474976710655u64; // (1 << 48) - 1
 
 public data SeededPair [copy] {
-    index: u16;
+    index: u32;
     value: u64;
 }
 
 public data SeededBucketLast [copy] {
-    index: u16;
+    index: u32;
     last: u32;
     low: u64;
 }
 
 public data SeededChild [copy] {
-    slot: u16;
+    slot: u32;
     first: u32;
     last: u32;
 }
@@ -622,23 +619,23 @@ public machine seeded_snapshot_create(
 ) -> SeededSnapshotCreateOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SeededSnapshotCreateOutcome = match |dynamic_buffer|::allocate::<SeededPair>(SEEDED_SNAP_CAP) {
+    let outcome: SeededSnapshotCreateOutcome = match |dynamic_buffer|::allocate::<SeededPair>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> SeededSnapshotCreateOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as names } -> {
-            match |dynamic_buffer|::allocate::<SeededBucketLast>(SEEDED_SNAP_CAP) {
+            match |dynamic_buffer|::allocate::<SeededBucketLast>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<SeededPair>(move names);
                     SeededSnapshotCreateOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as pn } -> {
-                    match |dynamic_buffer|::allocate::<SeededPair>(SEEDED_PDK_SNAP_CAP) {
+                    match |dynamic_buffer|::allocate::<SeededPair>(0u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<SeededBucketLast>(move pn);
                             |dynamic_buffer|::release::<SeededPair>(move names);
                             SeededSnapshotCreateOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as pdk } -> {
-                            match |dynamic_buffer|::allocate::<SeededPair>(SEEDED_OWNER_SNAP_CAP) {
+                            match |dynamic_buffer|::allocate::<SeededPair>(0u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<SeededPair>(move pdk);
                                     |dynamic_buffer|::release::<SeededBucketLast>(move pn);
@@ -646,7 +643,7 @@ public machine seeded_snapshot_create(
                                     SeededSnapshotCreateOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as blooms } -> {
-                                    match |dynamic_buffer|::allocate::<SeededChild>(SEEDED_OWNER_SNAP_CAP) {
+                                    match |dynamic_buffer|::allocate::<SeededChild>(0u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
                                             |dynamic_buffer|::release::<SeededPair>(move blooms);
                                             |dynamic_buffer|::release::<SeededPair>(move pdk);
@@ -655,7 +652,7 @@ public machine seeded_snapshot_create(
                                             SeededSnapshotCreateOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as children } -> {
-                                            match |dynamic_buffer|::allocate::<SeededLinks>(SEEDED_SNAP_CAP) {
+                                            match |dynamic_buffer|::allocate::<SeededLinks>(0u64) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                                     |dynamic_buffer|::release::<SeededChild>(move children);
                                                     |dynamic_buffer|::release::<SeededPair>(move blooms);
@@ -664,60 +661,17 @@ public machine seeded_snapshot_create(
                                                     |dynamic_buffer|::release::<SeededPair>(move names);
                                                     SeededSnapshotCreateOutcome::Failed
                                                 },
-                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as links } -> {
-                                                    mutable mutable_names: |dynamic_buffer|::DynamicBuffer<SeededPair> = move names;
-                                                    mutable mutable_pn: |dynamic_buffer|::DynamicBuffer<SeededBucketLast> = move pn;
-                                                    mutable mutable_pdk: |dynamic_buffer|::DynamicBuffer<SeededPair> = move pdk;
-                                                    mutable mutable_blooms: |dynamic_buffer|::DynamicBuffer<SeededPair> = move blooms;
-                                                    mutable mutable_children: |dynamic_buffer|::DynamicBuffer<SeededChild> = move children;
-                                                    mutable mutable_links: |dynamic_buffer|::DynamicBuffer<SeededLinks> = move links;
-                                                    let ok_names: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<SeededPair>(
-                                                        @mutable mutable_names,
-                                                        SEEDED_SNAP_CAP
-                                                    );
-                                                    let ok_pn: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<SeededBucketLast>(
-                                                        @mutable mutable_pn,
-                                                        SEEDED_SNAP_CAP
-                                                    );
-                                                    let ok_pdk: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<SeededPair>(
-                                                        @mutable mutable_pdk,
-                                                        SEEDED_PDK_SNAP_CAP
-                                                    );
-                                                    let ok_blooms: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<SeededPair>(
-                                                        @mutable mutable_blooms,
-                                                        SEEDED_OWNER_SNAP_CAP
-                                                    );
-                                                    let ok_children: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<SeededChild>(
-                                                        @mutable mutable_children,
-                                                        SEEDED_OWNER_SNAP_CAP
-                                                    );
-                                                    let ok_links: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<SeededLinks>(
-                                                        @mutable mutable_links,
-                                                        SEEDED_SNAP_CAP
-                                                    );
-                                                    match ok_names && ok_pn && ok_pdk && ok_blooms && ok_children && ok_links {
-                                                        true ->
-                                                            SeededSnapshotCreateOutcome::Ok {
-                                                                snap: SeededSnapshot {
-                                                                    names: move mutable_names,
-                                                                    pn: move mutable_pn,
-                                                                    pdk: move mutable_pdk,
-                                                                    blooms: move mutable_blooms,
-                                                                    children: move mutable_children,
-                                                                    links: move mutable_links
-                                                                }
-                                                            },
-                                                        false -> {
-                                                            |dynamic_buffer|::release::<SeededLinks>(move mutable_links);
-                                                            |dynamic_buffer|::release::<SeededChild>(move mutable_children);
-                                                            |dynamic_buffer|::release::<SeededPair>(move mutable_blooms);
-                                                            |dynamic_buffer|::release::<SeededPair>(move mutable_pdk);
-                                                            |dynamic_buffer|::release::<SeededBucketLast>(move mutable_pn);
-                                                            |dynamic_buffer|::release::<SeededPair>(move mutable_names);
-                                                            SeededSnapshotCreateOutcome::Failed
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as links } ->
+                                                    SeededSnapshotCreateOutcome::Ok {
+                                                        snap: SeededSnapshot {
+                                                            names: move names,
+                                                            pn: move pn,
+                                                            pdk: move pdk,
+                                                            blooms: move blooms,
+                                                            children: move children,
+                                                            links: move links
                                                         }
                                                     }
-                                                }
                                             }
                                         }
                                     }
@@ -766,6 +720,10 @@ public data ResolvedSyntaxSideTable [linear] {
     has_file_selection: bool8;
     seeded_intact: bool8;
     seeded_snap_valid: bool8;
+    seeded_name_index_wide: bool8;
+    seeded_symbol_index_wide: bool8;
+    seeded_name_bucket_count: u64;
+    seeded_symbol_bucket_count: u64;
     seeded_symbol_count: u32;
     seeded_name_count: u32;
     seeded_name_byte_len: u32;
@@ -9773,7 +9731,9 @@ public machine has_intact_builtin_seed(
 public machine record_builtin_seed(
     resolved: @mutable ResolvedSyntaxSideTable,
     boundary_trait_slot: u32
-) {
+)
+    reaches |virtual_memory|::OsPageMemory
+{
     match is_ok(resolved) && resolved.symbol_count > 0u32 && (resolved.symbol_count as u64) <= MAX_SYMBOLS && resolved.names.count > 0u32 && (resolved.names.count as u64) <= MAX_NAMES
             && (resolved.names.byte_len as u64) <= MAX_NAME_BYTES {
         true -> {
@@ -9793,26 +9753,47 @@ public machine record_builtin_seed(
 
     machine capture_seeded_snapshot(
         resolved: @mutable ResolvedSyntaxSideTable
-    ) {
+    )
+        reaches |virtual_memory|::OsPageMemory
+    {
         let symbol_limit: u64 = resolved.seeded_symbol_count as u64;
         let name_limit: u64 = resolved.seeded_name_count as u64;
+        let name_buckets: u64 = active_name_buckets(@resolved.names);
+        let symbol_buckets: u64 = active_symbol_buckets(resolved);
         resolved.seeded_snap_valid = false;
-        match resolved.names.index_wide || resolved.symbol_index_wide || symbol_limit > SEEDED_SNAP_CAP || name_limit > SEEDED_SNAP_CAP || !name_index_fresh(@resolved.names)
-                || !symbol_index_fresh(resolved) {
+        match !name_index_fresh(@resolved.names) || !symbol_index_fresh(resolved) || symbol_limit > MAX_SYMBOLS || name_limit > MAX_NAMES || name_buckets > 4294967295u64
+                || symbol_buckets > 4294967295u64 || name_buckets > resolved.names.buckets.length || symbol_buckets > resolved.parent_name_first.length
+                || symbol_buckets > resolved.parent_name_last.length || symbol_buckets > resolved.parent_decl_kind_first.length {
             true -> {},
             false -> {
+                |dynamic_buffer|::clear::<SeededPair>(@mutable resolved.seeded_snap.names);
+                |dynamic_buffer|::clear::<SeededBucketLast>(@mutable resolved.seeded_snap.pn);
+                |dynamic_buffer|::clear::<SeededPair>(@mutable resolved.seeded_snap.pdk);
+                |dynamic_buffer|::clear::<SeededPair>(@mutable resolved.seeded_snap.blooms);
+                |dynamic_buffer|::clear::<SeededChild>(@mutable resolved.seeded_snap.children);
+                |dynamic_buffer|::clear::<SeededLinks>(@mutable resolved.seeded_snap.links);
                 let n_epoch: u64 = resolved.names.epoch as u64;
                 let s_epoch: u64 = resolved.symbol_epoch as u64;
-                let n_len: u64 = snap_name_buckets(resolved, n_epoch, 0u64, 0u64);
-                let pn_length: u64 = snap_pn_buckets(resolved, s_epoch, 0u64, 0u64);
-                let pdk_length: u64 = snap_pdk_buckets(resolved, s_epoch, 0u64, 0u64);
-                let bl_length: u64 = snap_blooms(resolved, 0u64, symbol_limit, 0u64);
-                let ch_length: u64 = snap_children(resolved, s_epoch, 0u64, symbol_limit, 0u64);
-                match n_len <= SEEDED_SNAP_CAP && pn_length <= SEEDED_SNAP_CAP && pdk_length <= SEEDED_PDK_SNAP_CAP && bl_length <= SEEDED_OWNER_SNAP_CAP
-                        && ch_length <= SEEDED_OWNER_SNAP_CAP {
+                let ok_names: bool8 = snap_name_buckets(resolved, n_epoch, 0u64, name_buckets);
+                let ok_pn: bool8 = ok_names && snap_pn_buckets(resolved, s_epoch, 0u64, symbol_buckets);
+                let ok_pdk: bool8 = ok_pn && snap_pdk_buckets(resolved, s_epoch, 0u64, symbol_buckets);
+                let ok_blooms: bool8 = ok_pdk && snap_blooms(resolved, 0u64, symbol_limit);
+                let ok_children: bool8 = ok_blooms && snap_children(resolved, s_epoch, 0u64, symbol_limit);
+                let ok_links: bool8 = ok_children && |dynamic_buffer|::resize_zeroed_in_place::<SeededLinks>(@mutable resolved.seeded_snap.links, symbol_limit);
+                let n_len: u64 = resolved.seeded_snap.names.length;
+                let pn_length: u64 = resolved.seeded_snap.pn.length;
+                let pdk_length: u64 = resolved.seeded_snap.pdk.length;
+                let bl_length: u64 = resolved.seeded_snap.blooms.length;
+                let ch_length: u64 = resolved.seeded_snap.children.length;
+                match ok_links && n_len <= 4294967295u64 && pn_length <= 4294967295u64 && pdk_length <= 4294967295u64 && bl_length <= 4294967295u64
+                        && ch_length <= 4294967295u64 {
                     false -> {},
                     true -> {
                         copy_links(resolved, 0u64, symbol_limit);
+                        resolved.seeded_name_index_wide = resolved.names.index_wide;
+                        resolved.seeded_symbol_index_wide = resolved.symbol_index_wide;
+                        resolved.seeded_name_bucket_count = name_buckets;
+                        resolved.seeded_symbol_bucket_count = symbol_buckets;
                         resolved.seeded_name_snap_len = n_len as u32;
                         resolved.seeded_pn_snap_len = pn_length as u32;
                         resolved.seeded_pdk_snap_len = pdk_length as u32;
@@ -9829,32 +9810,26 @@ public machine record_builtin_seed(
         resolved: @mutable ResolvedSyntaxSideTable,
         epoch_u64: u64,
         index: u64,
-        out_len: u64
-    ) -> u64
-        requires index <= SMALL_NAME_HASH_BUCKETS
-        terminates by SMALL_NAME_HASH_BUCKETS - index
+        bucket_count: u64
+    ) -> bool8
+        requires index <= bucket_count && bucket_count <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+        terminates by bucket_count - index
     {
-        let outcome: u64 = match index >= SMALL_NAME_HASH_BUCKETS || out_len > SEEDED_SNAP_CAP {
-            true -> out_len,
+        let outcome: bool8 = match index >= bucket_count {
+            true -> true,
             false -> {
                 let word: u64 = name_buckets_get(@resolved.names, index);
                 match (word >> 48u64) == epoch_u64 && (word & NAME_BUCKET_ID_MASK) != 0u64 {
-                    true -> {
-                        match out_len < SEEDED_SNAP_CAP {
-                            true -> {
-                                let destination: @mutable [SeededPair] = |dynamic_buffer|::as_mut_slice::<SeededPair>(@mutable resolved.seeded_snap.names);
-                                match out_len < destination.length {
-                                    true -> {
-                                        destination[out_len] = SeededPair { index: index as u16, value: word & SEEDED_EPOCH_MASK };
-                                    },
-                                    false -> {}
-                                };
-                            },
-                            false -> {}
-                        };
-                        snap_name_buckets(resolved, epoch_u64, index + 1u64, out_len + 1u64)
-                    },
-                    false -> snap_name_buckets(resolved, epoch_u64, index + 1u64, out_len)
+                    true ->
+                        match |dynamic_buffer|::push_in_place::<SeededPair>(
+                                @mutable resolved.seeded_snap.names,
+                                SeededPair { index: index as u32, value: word & SEEDED_EPOCH_MASK }
+                            ) {
+                            true -> snap_name_buckets(resolved, epoch_u64, index + 1u64, bucket_count),
+                            false -> false
+                        },
+                    false -> snap_name_buckets(resolved, epoch_u64, index + 1u64, bucket_count)
                 }
             }
         };
@@ -9865,37 +9840,32 @@ public machine record_builtin_seed(
         resolved: @mutable ResolvedSyntaxSideTable,
         epoch_u64: u64,
         index: u64,
-        out_len: u64
-    ) -> u64
-        requires index <= SMALL_SYMBOL_HASH_BUCKETS
-        terminates by SMALL_SYMBOL_HASH_BUCKETS - index
+        bucket_count: u64
+    ) -> bool8
+        requires index <= bucket_count && bucket_count <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+        terminates by bucket_count - index
     {
-        let outcome: u64 = match index >= SMALL_SYMBOL_HASH_BUCKETS || out_len > SEEDED_SNAP_CAP {
-            true -> out_len,
+        let outcome: bool8 = match index >= bucket_count {
+            true -> true,
             false -> {
                 let word: u64 = parent_name_first_get(resolved, index);
                 match (word >> 48u64) == epoch_u64 && (word & SYMBOL_BUCKET_ID_MASK) != 0u64 {
                     true -> {
-                        match out_len < SEEDED_SNAP_CAP {
-                            true -> {
-                                let last_value: u32 = parent_name_last_get(resolved, index);
-                                let destination: @mutable [SeededBucketLast] = |dynamic_buffer|::as_mut_slice::<SeededBucketLast>(@mutable resolved.seeded_snap.pn);
-                                match out_len < destination.length {
-                                    true -> {
-                                        destination[out_len] = SeededBucketLast {
-                                            index: index as u16,
-                                            last: last_value,
-                                            low: word & SEEDED_EPOCH_MASK
-                                        };
-                                    },
-                                    false -> {}
-                                };
-                            },
-                            false -> {}
-                        };
-                        snap_pn_buckets(resolved, epoch_u64, index + 1u64, out_len + 1u64)
+                        let last_value: u32 = parent_name_last_get(resolved, index);
+                        match |dynamic_buffer|::push_in_place::<SeededBucketLast>(
+                                @mutable resolved.seeded_snap.pn,
+                                SeededBucketLast {
+                                    index: index as u32,
+                                    last: last_value,
+                                    low: word & SEEDED_EPOCH_MASK
+                                }
+                            ) {
+                            true -> snap_pn_buckets(resolved, epoch_u64, index + 1u64, bucket_count),
+                            false -> false
+                        }
                     },
-                    false -> snap_pn_buckets(resolved, epoch_u64, index + 1u64, out_len)
+                    false -> snap_pn_buckets(resolved, epoch_u64, index + 1u64, bucket_count)
                 }
             }
         };
@@ -9906,32 +9876,26 @@ public machine record_builtin_seed(
         resolved: @mutable ResolvedSyntaxSideTable,
         epoch_u64: u64,
         index: u64,
-        out_len: u64
-    ) -> u64
-        requires index <= SMALL_SYMBOL_HASH_BUCKETS
-        terminates by SMALL_SYMBOL_HASH_BUCKETS - index
+        bucket_count: u64
+    ) -> bool8
+        requires index <= bucket_count && bucket_count <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+        terminates by bucket_count - index
     {
-        let outcome: u64 = match index >= SMALL_SYMBOL_HASH_BUCKETS || out_len > SEEDED_PDK_SNAP_CAP {
-            true -> out_len,
+        let outcome: bool8 = match index >= bucket_count {
+            true -> true,
             false -> {
                 let word: u64 = parent_decl_kind_first_get(resolved, index);
                 match (word >> 48u64) == epoch_u64 && (word & SYMBOL_BUCKET_ID_MASK) != 0u64 {
-                    true -> {
-                        match out_len < SEEDED_PDK_SNAP_CAP {
-                            true -> {
-                                let destination: @mutable [SeededPair] = |dynamic_buffer|::as_mut_slice::<SeededPair>(@mutable resolved.seeded_snap.pdk);
-                                match out_len < destination.length {
-                                    true -> {
-                                        destination[out_len] = SeededPair { index: index as u16, value: word & SEEDED_EPOCH_MASK };
-                                    },
-                                    false -> {}
-                                };
-                            },
-                            false -> {}
-                        };
-                        snap_pdk_buckets(resolved, epoch_u64, index + 1u64, out_len + 1u64)
-                    },
-                    false -> snap_pdk_buckets(resolved, epoch_u64, index + 1u64, out_len)
+                    true ->
+                        match |dynamic_buffer|::push_in_place::<SeededPair>(
+                                @mutable resolved.seeded_snap.pdk,
+                                SeededPair { index: index as u32, value: word & SEEDED_EPOCH_MASK }
+                            ) {
+                            true -> snap_pdk_buckets(resolved, epoch_u64, index + 1u64, bucket_count),
+                            false -> false
+                        },
+                    false -> snap_pdk_buckets(resolved, epoch_u64, index + 1u64, bucket_count)
                 }
             }
         };
@@ -9941,33 +9905,26 @@ public machine record_builtin_seed(
     machine snap_blooms(
         resolved: @mutable ResolvedSyntaxSideTable,
         slot: u64,
-        limit: u64,
-        out_len: u64
-    ) -> u64
-        requires slot <= limit && limit <= SEEDED_SNAP_CAP
+        limit: u64
+    ) -> bool8
+        requires slot <= limit && limit <= MAX_SYMBOLS
+        reaches |virtual_memory|::OsPageMemory
         terminates by limit - slot
     {
-        let outcome: u64 = match slot >= limit || out_len > SEEDED_OWNER_SNAP_CAP {
-            true -> out_len,
+        let outcome: bool8 = match slot >= limit {
+            true -> true,
             false -> {
                 let value: u64 = symbol_child_bloom_get(resolved, slot);
                 match value != 0u64 {
-                    true -> {
-                        match out_len < SEEDED_OWNER_SNAP_CAP {
-                            true -> {
-                                let destination: @mutable [SeededPair] = |dynamic_buffer|::as_mut_slice::<SeededPair>(@mutable resolved.seeded_snap.blooms);
-                                match out_len < destination.length {
-                                    true -> {
-                                        destination[out_len] = SeededPair { index: slot as u16, value: value };
-                                    },
-                                    false -> {}
-                                };
-                            },
-                            false -> {}
-                        };
-                        snap_blooms(resolved, slot + 1u64, limit, out_len + 1u64)
-                    },
-                    false -> snap_blooms(resolved, slot + 1u64, limit, out_len)
+                    true ->
+                        match |dynamic_buffer|::push_in_place::<SeededPair>(
+                                @mutable resolved.seeded_snap.blooms,
+                                SeededPair { index: slot as u32, value: value }
+                            ) {
+                            true -> snap_blooms(resolved, slot + 1u64, limit),
+                            false -> false
+                        },
+                    false -> snap_blooms(resolved, slot + 1u64, limit)
                 }
             }
         };
@@ -9978,38 +9935,32 @@ public machine record_builtin_seed(
         resolved: @mutable ResolvedSyntaxSideTable,
         epoch_u64: u64,
         slot: u64,
-        limit: u64,
-        out_len: u64
-    ) -> u64
-        requires slot <= limit && limit <= SEEDED_SNAP_CAP
+        limit: u64
+    ) -> bool8
+        requires slot <= limit && limit <= MAX_SYMBOLS
+        reaches |virtual_memory|::OsPageMemory
         terminates by limit - slot
     {
-        let outcome: u64 = match slot >= limit || out_len > SEEDED_OWNER_SNAP_CAP {
-            true -> out_len,
+        let outcome: bool8 = match slot >= limit {
+            true -> true,
             false -> {
                 let word: u64 = parent_child_first_get(resolved, slot);
                 match (word >> 32u64) == epoch_u64 && (word & 4294967295u64) != 0u64 {
                     true -> {
-                        match out_len < SEEDED_OWNER_SNAP_CAP {
-                            true -> {
-                                let last_value: u32 = parent_child_last_get(resolved, slot);
-                                let destination: @mutable [SeededChild] = |dynamic_buffer|::as_mut_slice::<SeededChild>(@mutable resolved.seeded_snap.children);
-                                match out_len < destination.length {
-                                    true -> {
-                                        destination[out_len] = SeededChild {
-                                            slot: slot as u16,
-                                            first: (word & 4294967295u64) as u32,
-                                            last: last_value
-                                        };
-                                    },
-                                    false -> {}
-                                };
-                            },
-                            false -> {}
-                        };
-                        snap_children(resolved, epoch_u64, slot + 1u64, limit, out_len + 1u64)
+                        let last_value: u32 = parent_child_last_get(resolved, slot);
+                        match |dynamic_buffer|::push_in_place::<SeededChild>(
+                                @mutable resolved.seeded_snap.children,
+                                SeededChild {
+                                    slot: slot as u32,
+                                    first: (word & 4294967295u64) as u32,
+                                    last: last_value
+                                }
+                            ) {
+                            true -> snap_children(resolved, epoch_u64, slot + 1u64, limit),
+                            false -> false
+                        }
                     },
-                    false -> snap_children(resolved, epoch_u64, slot + 1u64, limit, out_len)
+                    false -> snap_children(resolved, epoch_u64, slot + 1u64, limit)
                 }
             }
         };
@@ -10021,7 +9972,7 @@ public machine record_builtin_seed(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= SEEDED_SNAP_CAP
+        requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
         match slot < limit {
@@ -10192,7 +10143,11 @@ public machine reset_preserving_builtins(
             resolved.names.byte_len = name_bytes;
             resolved.names.indexed_byte_len = name_bytes;
             resolved.symbol_count = symbol_limit as u32;
-            match resolved.seeded_snap_valid && symbol_limit <= SEEDED_SNAP_CAP && name_limit <= SEEDED_SNAP_CAP {
+            match resolved.seeded_snap_valid && symbol_limit <= resolved.seeded_snap.links.length && (resolved.seeded_name_snap_len as u64) <= resolved.seeded_snap.names.length
+                    && (resolved.seeded_pn_snap_len as u64) <= resolved.seeded_snap.pn.length && (resolved.seeded_pdk_snap_len as u64) <= resolved.seeded_snap.pdk.length
+                    && (resolved.seeded_bloom_snap_len as u64) <= resolved.seeded_snap.blooms.length && (resolved.seeded_child_snap_len as u64) <= resolved.seeded_snap.children.length
+                    && resolved.seeded_name_bucket_count <= resolved.names.buckets.length && resolved.seeded_symbol_bucket_count <= resolved.parent_name_first.length
+                    && resolved.seeded_symbol_bucket_count <= resolved.parent_name_last.length && resolved.seeded_symbol_bucket_count <= resolved.parent_decl_kind_first.length {
                 true -> replay_seeded_snapshot(resolved, name_limit, symbol_limit),
                 false -> {
                     restore_seeded_name_index(@mutable resolved.names, name_limit);
@@ -10216,49 +10171,34 @@ public machine reset_preserving_builtins(
         name_limit: u64,
         sym_limit: u64
     )
-        requires sym_limit <= SEEDED_SNAP_CAP && name_limit <= SEEDED_SNAP_CAP
+        requires sym_limit <= MAX_SYMBOLS && name_limit <= MAX_NAMES
     {
         bump_name_epoch(@mutable resolved.names);
-        resolved.names.index_wide = false;
+        resolved.names.index_wide = resolved.seeded_name_index_wide;
         let n_epoch_hi: u64 = (resolved.names.epoch as u64) << 48u64;
         let n_len: u64 = resolved.seeded_name_snap_len as u64;
-        match n_len <= SEEDED_SNAP_CAP {
-            true -> replay_names(resolved, n_epoch_hi, 0u64, n_len),
-            false -> {}
-        };
+        replay_names(resolved, n_epoch_hi, 0u64, n_len);
         resolved.names.count = name_limit as u32;
         resolved.names.indexed_count = name_limit as u32;
 
         bump_symbol_epoch(resolved);
-        resolved.symbol_index_wide = false;
+        resolved.symbol_index_wide = resolved.seeded_symbol_index_wide;
         let s_epoch: u64 = resolved.symbol_epoch as u64;
         let s_epoch_hi48: u64 = s_epoch << 48u64;
         let s_epoch_hi32: u64 = s_epoch << 32u64;
         let pn_length: u64 = resolved.seeded_pn_snap_len as u64;
-        match pn_length <= SEEDED_SNAP_CAP {
-            true -> replay_pn(resolved, s_epoch_hi48, 0u64, pn_length),
-            false -> {}
-        };
+        replay_pn(resolved, s_epoch_hi48, 0u64, pn_length);
         let pdk_length: u64 = resolved.seeded_pdk_snap_len as u64;
-        match pdk_length <= SEEDED_PDK_SNAP_CAP {
-            true -> replay_pdk(resolved, s_epoch_hi48, 0u64, pdk_length),
-            false -> {}
-        };
+        replay_pdk(resolved, s_epoch_hi48, 0u64, pdk_length);
         let bloom_destination: @mutable [u64] = symbol_child_bloom_mut_slice(resolved);
         match sym_limit <= bloom_destination.length {
             true -> clear_u64_rows(bloom_destination, sym_limit),
             false -> {}
         };
         let bl_length: u64 = resolved.seeded_bloom_snap_len as u64;
-        match bl_length <= SEEDED_OWNER_SNAP_CAP {
-            true -> replay_blooms(resolved, 0u64, bl_length),
-            false -> {}
-        };
+        replay_blooms(resolved, 0u64, bl_length);
         let ch_length: u64 = resolved.seeded_child_snap_len as u64;
-        match ch_length <= SEEDED_OWNER_SNAP_CAP {
-            true -> replay_children(resolved, s_epoch_hi32, 0u64, ch_length),
-            false -> {}
-        };
+        replay_children(resolved, s_epoch_hi32, 0u64, ch_length);
         restore_links(resolved, 0u64, sym_limit);
         resolved.indexed_symbol_count = sym_limit as u32;
     }
@@ -10269,7 +10209,7 @@ public machine reset_preserving_builtins(
         index: u64,
         limit: u64
     )
-        requires index <= limit && limit <= SEEDED_SNAP_CAP
+        requires index <= limit
         terminates by limit - index
     {
         match index < limit {
@@ -10295,7 +10235,7 @@ public machine reset_preserving_builtins(
         index: u64,
         limit: u64
     )
-        requires index <= limit && limit <= SEEDED_SNAP_CAP
+        requires index <= limit
         terminates by limit - index
     {
         match index < limit {
@@ -10322,7 +10262,7 @@ public machine reset_preserving_builtins(
         index: u64,
         limit: u64
     )
-        requires index <= limit && limit <= SEEDED_PDK_SNAP_CAP
+        requires index <= limit
         terminates by limit - index
     {
         match index < limit {
@@ -10347,7 +10287,7 @@ public machine reset_preserving_builtins(
         index: u64,
         limit: u64
     )
-        requires index <= limit && limit <= SEEDED_OWNER_SNAP_CAP
+        requires index <= limit
         terminates by limit - index
     {
         match index < limit {
@@ -10373,7 +10313,7 @@ public machine reset_preserving_builtins(
         index: u64,
         limit: u64
     )
-        requires index <= limit && limit <= SEEDED_OWNER_SNAP_CAP
+        requires index <= limit
         terminates by limit - index
     {
         match index < limit {
@@ -10399,7 +10339,7 @@ public machine reset_preserving_builtins(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= SEEDED_SNAP_CAP
+        requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
         match slot < limit {

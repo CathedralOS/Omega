@@ -6,8 +6,6 @@ use {omega_source_text}/source_text.omg;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {source_admission}/custody.omg;
 
-const MAX_TEXT_POOL: u64 = 1048576u64;
-
 public data ProductOperandName [copy] {
     text: |custody|::TextSpan;
     source_span: |source_text|::SourceSpan;
@@ -127,8 +125,7 @@ machine span_bytes_eq(
 ) -> bool8
     reaches none
 {
-    transition left.len == right.len && left.start <= MAX_TEXT_POOL && left.len <= MAX_TEXT_POOL && left.start + left.len <= pool.length && right.start <= MAX_TEXT_POOL
-            && right.len <= MAX_TEXT_POOL && right.start + right.len <= pool.length {
+    transition left.len == right.len && left.start <= pool.length && left.len <= pool.length - left.start && right.start <= pool.length && right.len <= pool.length - right.start {
         true -> cmp(pool, left.start, right.start, left.len, 0u64),
         _ -> false
     }
@@ -141,11 +138,10 @@ machine span_bytes_eq(
         index: u64
     ) -> bool8
         requires index <= byte_length
-            && a_start <= MAX_TEXT_POOL
-            && b_start <= MAX_TEXT_POOL
-            && byte_length <= MAX_TEXT_POOL
-            && a_start + byte_length <= pool.length
-            && b_start + byte_length <= pool.length
+            && a_start <= pool.length
+            && byte_length <= pool.length - a_start
+            && b_start <= pool.length
+            && byte_length <= pool.length - b_start
         reaches none
         terminates by byte_length - index
     {
@@ -321,12 +317,12 @@ public machine collect_file_qualifiers(
             false -> written,
             true -> {
                 let name: ProductOperandName = names[entry_index];
-                match name.text.len > 0u64 && name.text.start <= MAX_TEXT_POOL && name.text.len <= MAX_TEXT_POOL && name.text.start + name.text.len <= pool.length {
+                match name.text.len > 0u64 && name.text.start <= pool.length && name.text.len <= pool.length - name.text.start {
                     false -> scan(names, pool, out, slots, hash_active, entry_index + 1u64, written),
                     true -> {
                         let end: u64 = name.text.start + name.text.len;
                         let relation: |custody|::TextSpan = parse_file_qualifier_alias(@pool[name.text.start..end]);
-                        match relation.len > 0u64 {
+                        match relation.len > 0u64 && relation.start <= pool.length - name.text.start {
                             false -> scan(names, pool, out, slots, hash_active, entry_index + 1u64, written),
                             true -> {
                                 let abs_alias: |custody|::TextSpan = |custody|::TextSpan { start: name.text.start + relation.start, len: relation.len };
