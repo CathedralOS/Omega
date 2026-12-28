@@ -4935,13 +4935,13 @@ machine check_instruction(
         instruction.selection != 0 && operation_code != |lowered_program|::OP_BOUNDARY_CALL && operation_code != |lowered_program|::OP_FLOAT_OPERATION && operation_code != |lowered_program|::OP_AUTHORED_ASSEMBLY ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, instruction_id, instruction.arg_a),
         operation_code == |lowered_program|::OP_CONST_UINT || (operation_code == |lowered_program|::OP_CONST_INT && is_signed) -> {
-            match (is_signed && instruction.op == |lowered_program|::OP_CONST_INT && carrier.known) {
+            match (is_signed && instruction.op == |lowered_program|::OP_CONST_INT && carrier.known && effective_width <= 64u32) {
                 true -> {
                     let word: u64 = instruction.imm_u64 & |s6_kb|::all_bits_u64(effective_width);
                     |cverdict|::set_value_range(verdict, instruction_id, |integer_bounds|::signed_word(word, effective_width));
                 },
                 false ->
-                    match (is_signed && instruction.op == |lowered_program|::OP_CONST_INT && !carrier.known && bit_width == 128u32) {
+                    match (is_signed && instruction.op == |lowered_program|::OP_CONST_INT && bit_width == 128u32) {
                         true -> |cverdict|::set_value_range(verdict, instruction_id, |integer_bounds|::signed_word(instruction.imm_u64, 64u32)),
                         false ->
                             match (carrier.known && instruction.imm_u64 <= carrier.maximum) {
@@ -5016,7 +5016,8 @@ machine check_instruction(
                     |scalar_facts|::store_value_kb(workspace, verdict, instruction_id, const_kb, false, false);
                 },
                 false ->
-                    match !is_signed && instruction.imm_u64 <= 9223372036854775807u64 && carrier.known && instruction.imm_u64 <= carrier.maximum {
+                    match !is_signed && instruction.imm_u64 <= 9223372036854775807u64 && ((carrier.known && instruction.imm_u64 <= carrier.maximum)
+                            || bit_width == 128u32) {
                         true -> {
                             |cverdict|::set_value_range(verdict, instruction_id, |cverdict|::unsigned_interval(instruction.imm_u64, instruction.imm_u64));
                             match effective_width <= 64u32 {
@@ -5437,11 +5438,18 @@ machine check_instruction(
                                             && instruction.arg_b > 0 && ((instruction.arg_b - 1) as u64) < |lowered_program|::MAX_LOWERED_INSTS {
                                         true -> {
                                             let source_slot: u64 = (instruction.arg_b - 1) as u64;
-                                            match |lowered_program|::insts_at(program, source_slot).op != |lowered_program|::OP_BORROW && |lowered_program|::insts_at(
-                                                    program,
+                                            let source_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, source_slot);
+                                            let effective_source_slot: u64 = match source_inst.op == |lowered_program|::OP_CAST && source_inst.arg_a > 0u32
+                                                    && ((source_inst.arg_a - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS {
+                                                true -> (source_inst.arg_a - 1u32) as u64,
+                                                false -> source_slot
+                                            };
+                                            let effective_source_op: u8 = |lowered_program|::insts_at(program, effective_source_slot).op;
+                                            match effective_source_op != |lowered_program|::OP_BORROW && effective_source_op != |lowered_program|::OP_COLLECTION_WINDOW
+                                                    && effective_source_op != |lowered_program|::OP_UPGRADE_MUTABILITY && |check_workspace|::val_origin_local_at(
+                                                    workspace,
                                                     source_slot
-                                                ).op != |lowered_program|::OP_COLLECTION_WINDOW && |lowered_program|::insts_at(program, source_slot).op != |lowered_program|::OP_UPGRADE_MUTABILITY
-                                                    && |check_workspace|::val_origin_local_at(workspace, source_slot) != |lowered_program|::LOCAL_NONE {
+                                                ) != |lowered_program|::LOCAL_NONE {
                                                 true ->
                                                     |borrow_checks|::register_and_check_borrow(
                                                         program,
@@ -6238,13 +6246,13 @@ machine check_instruction(
                                             instruction.arg_b,
                                             |check_workspace|::branches_slice(workspace),
                                             current
-                                        )) || (!is_signed && bit_width == 128u32 && instruction.imm_u64 == 0u64 && u128_exact_fits(
+                                        )) || (!is_signed && bit_width == 128u32 && instruction.imm_u64 == 0u64 && (u128_exact_fits(
                                             program,
                                             verdict,
                                             instruction,
                                             a,
                                             b
-                                        )) || embed_or_disj_u64 {
+                                        ) || (operation_code == |lowered_program|::OP_SUB && !relation.less))) || embed_or_disj_u64 {
                                         true -> {
                                             match embed_or_disj_u64 {
                                                 true ->

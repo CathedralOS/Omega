@@ -113,7 +113,10 @@ machine call_dependencies(
             false,
         !|lowered_program|::machine_result_lifetime_binder_at(program, machine_id - 1u64) -> {
             let arguments_v0: @[u32] = |lowered_program|::args_slice(program);
-            is_shared_reference && start <= end && end <= arguments_v0.length && all_args_reference_free(program, @arguments_v0[start..end], 0u64)
+            match all_args_reference_free(program, @arguments_v0[start..end], 0u64) {
+                true -> is_shared_reference,
+                false -> push_reference_bearing_args(program, @arguments_v0[start..end], stack, visited, lens, 0u64)
+            }
         },
         _ -> {
             let arguments_v1: @[u32] = |lowered_program|::args_slice(program);
@@ -126,6 +129,37 @@ machine call_dependencies(
                 |lowered_program|::machine_result_lifetime_params_at(program, machine_id - 1u64),
                 0u64
             )
+        }
+    };
+    outcome
+}
+
+machine push_reference_bearing_args(
+    program: @|lowered_program|::LoweredProgram,
+    args: @[u32],
+    stack: @mutable [u32],
+    visited: @mutable [u32],
+    lens: @mutable BinderLens,
+    index: u64
+) -> bool8
+    requires index <= args.length
+    terminates by args.length - index
+{
+    let outcome: bool8 = match index == args.length {
+        true -> true,
+        false -> {
+            let arg_id: u32 = args[index];
+            let slot: u64 = arg_id as u64;
+            let free: bool8 = slot > 0u64 && slot <= program.insts.length && |value_storage|::reference_free(
+                program,
+                @program.types,
+                |lowered_program|::insts_at(program, slot - 1u64).type_id as u32
+            );
+            match {
+                free -> push_reference_bearing_args(program, args, stack, visited, lens, index + 1u64),
+                !push_source(program, stack, visited, lens, arg_id) -> false,
+                _ -> push_reference_bearing_args(program, args, stack, visited, lens, index + 1u64)
+            }
         }
     };
     outcome
@@ -413,6 +447,38 @@ machine local_load_dependencies(
     outcome
 }
 
+// Taking a borrow, window, or mutability upgrade produces a reference to
+// existing storage. Only borrows anchored in an existing reference value or
+// static storage can outlive the current machine; borrowing a non-reference
+// local, by-value parameter, or temporary creates a dangling stack pointer.
+machine borrow_source_dependencies(
+    program: @|lowered_program|::LoweredProgram,
+    stack: @mutable [u32],
+    visited: @mutable [u32],
+    lens: @mutable BinderLens,
+    target_id: u32,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let wide_id: u64 = target_id as u64;
+    let outcome: bool8 = match remaining == 0u64 || wide_id == 0u64 || wide_id >(program.inst_count as u64) || wide_id > program.insts.length {
+        true -> false,
+        false -> {
+            let target: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, wide_id - 1u64);
+            let is_reference: bool8 = |types|::type_kind(@program.types.pool, target.type_id as u32) == |types|::TY_KIND_REFERENCE;
+            match {
+                target.op == |lowered_program|::OP_CONST_BYTES || target.op == |lowered_program|::OP_BORROW_AT -> true,
+                is_reference -> push_source(program, stack, visited, lens, target_id),
+                target.op == |lowered_program|::OP_FIELD_READ || target.op == |lowered_program|::OP_INDEX_READ || target.op == |lowered_program|::OP_DEREF || target.op == |lowered_program|::OP_CAST ->
+                    borrow_source_dependencies(program, stack, visited, lens, target.arg_a, remaining - 1u64),
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
 machine check_producer(
     program: @|lowered_program|::LoweredProgram,
     workspace: @|check_workspace|::MachineCheckWorkspace,
@@ -431,7 +497,9 @@ machine check_producer(
         instruction.op == |lowered_program|::OP_CONST_BYTES || instruction.op == |lowered_program|::OP_BORROW_AT -> true,
         instruction.op == |lowered_program|::OP_CALL -> call_dependencies(program, stack, visited, lens, instruction),
         instruction.op == |lowered_program|::OP_BOUNDARY_CALL -> boundary_call_dependencies(program, stack, visited, lens, instruction),
-        instruction.op == |lowered_program|::OP_COLLECTION_WINDOW || instruction.op == |lowered_program|::OP_BORROW || instruction.op == |lowered_program|::OP_UPGRADE_MUTABILITY || instruction.op == |lowered_program|::OP_FIELD_READ || instruction.op == |lowered_program|::OP_INDEX_READ || instruction.op == |lowered_program|::OP_CAST || instruction.op == |lowered_program|::OP_DEREF ->
+        instruction.op == |lowered_program|::OP_COLLECTION_WINDOW || instruction.op == |lowered_program|::OP_BORROW || instruction.op == |lowered_program|::OP_UPGRADE_MUTABILITY ->
+            borrow_source_dependencies(program, stack, visited, lens, instruction.arg_a, 64u64),
+        instruction.op == |lowered_program|::OP_FIELD_READ || instruction.op == |lowered_program|::OP_INDEX_READ || instruction.op == |lowered_program|::OP_CAST || instruction.op == |lowered_program|::OP_DEREF ->
             push_source(program, stack, visited, lens, instruction.arg_a),
         instruction.op == |lowered_program|::OP_STRUCT_INIT || instruction.op == |lowered_program|::OP_CASE_INIT ->
             struct_init_dependencies(program, stack, visited, lens, instruction),

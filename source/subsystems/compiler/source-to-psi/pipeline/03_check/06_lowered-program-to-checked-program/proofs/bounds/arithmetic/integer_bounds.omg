@@ -102,30 +102,25 @@ machine difference(
     }
 }
 
-// Signed addition and subtraction are monotone in each argument. Check
-// both endpoint pairs before computing the image. Comparing with the
-// shifted carrier limits also works when an operand is i128::MIN.
-machine exact_wide(
+machine exact_wide_nonnegative(
     operation: u8,
     first: |checks|::Interval,
     second: |checks|::Interval,
-    order: |branch_bounds|::Order,
-    signed: bool8
+    order: |branch_bounds|::Order
 ) -> |checks|::Interval {
     let maximum_i128: i128 = 170141183460469231731687303715884105727i128;
-    let minimum_i128: i128 = -1i128 -% maximum_i128;
-    let nonnegative: bool8 = first.minimum >= 0i128 && second.minimum >= 0i128;
-    let outcome: |checks|::Interval = match first.known && second.known && (signed || nonnegative) && first.minimum <= first.maximum && second.minimum <= second.maximum {
+    let outcome: |checks|::Interval = match first.known && second.known && first.minimum >= 0i128 && second.minimum >= 0i128 && first.minimum <= first.maximum
+            && second.minimum <= second.maximum {
         false -> |checks|::Interval { .. },
         true ->
             match {
-                operation == |lowered_program|::OP_ADD && (second.minimum >= 0i128 || first.minimum >= minimum_i128 -% second.minimum) && (second.maximum <= 0i128 || first.maximum <= maximum_i128 -% second.maximum) ->
+                operation == |lowered_program|::OP_ADD && first.maximum <= maximum_i128 -% second.maximum ->
                     |checks|::Interval {
                         known: true,
                         minimum: first.minimum +% second.minimum,
                         maximum: first.maximum +% second.maximum
                     },
-                operation == |lowered_program|::OP_SUB && nonnegative && (first.minimum >= second.maximum || !order.less) -> {
+                operation == |lowered_program|::OP_SUB && (first.minimum >= second.maximum || !order.less) -> {
                     let lower_bound: i128 = match {
                         first.minimum >= second.maximum -> first.minimum -% second.maximum,
                         order.equal -> 0i128,
@@ -140,18 +135,135 @@ machine exact_wide(
                         false -> |checks|::Interval { .. }
                     }
                 },
-                operation == |lowered_program|::OP_SUB && signed && (second.maximum <= 0i128 || first.minimum >= minimum_i128 +% second.maximum) && (second.minimum >= 0i128 || first.maximum <= maximum_i128 +% second.minimum) ->
-                    |checks|::Interval {
-                        known: true,
-                        minimum: first.minimum -% second.maximum,
-                        maximum: first.maximum -% second.minimum
-                    },
-                operation == |lowered_program|::OP_MUL && nonnegative && (first.maximum == 0i128 || second.maximum <= maximum_i128 / first.maximum) ->
+                operation == |lowered_program|::OP_MUL && (first.maximum == 0i128 || second.maximum <= maximum_i128 / first.maximum) ->
                     |checks|::Interval {
                         known: true,
                         minimum: first.minimum *% second.minimum,
                         maximum: first.maximum *% second.maximum
                     },
+                _ -> |checks|::Interval { .. }
+            }
+    };
+    outcome
+}
+
+machine i128_add_fits(
+    left_value: i128,
+    right_value: i128
+) -> bool8 {
+    let maximum_i128: i128 = 170141183460469231731687303715884105727i128;
+    let minimum_i128: i128 = -170141183460469231731687303715884105727i128 -% 1i128;
+    (right_value >= 0i128 && left_value <= maximum_i128 -% right_value) || (right_value < 0i128 && left_value >= minimum_i128 -% right_value)
+}
+
+machine i128_sub_fits(
+    left_value: i128,
+    right_value: i128
+) -> bool8 {
+    let maximum_i128: i128 = 170141183460469231731687303715884105727i128;
+    let minimum_i128: i128 = -170141183460469231731687303715884105727i128 -% 1i128;
+    (right_value >= 0i128 && left_value >= minimum_i128 +% right_value) || (right_value < 0i128 && left_value <= maximum_i128 +% right_value)
+}
+
+machine i128_mul_fits(
+    left_value: i128,
+    right_value: i128
+) -> bool8 {
+    let maximum_i128: i128 = 170141183460469231731687303715884105727i128;
+    let minimum_i128: i128 = -170141183460469231731687303715884105727i128 -% 1i128;
+    let outcome: bool8 = match {
+        left_value == 0i128 || right_value == 0i128 -> true,
+        left_value > 0i128 && right_value > 0i128 -> left_value <= maximum_i128 / right_value,
+        left_value > 0i128 && right_value < 0i128 -> right_value >= minimum_i128 / left_value,
+        left_value < 0i128 && right_value > 0i128 -> left_value >= minimum_i128 / right_value,
+        left_value == minimum_i128 || right_value == minimum_i128 -> false,
+        _ -> {
+            let positive_left: i128 = 0i128 -% left_value;
+            let positive_right: i128 = 0i128 -% right_value;
+            positive_right > 0i128 && positive_left <= maximum_i128 / positive_right
+        }
+    };
+    outcome
+}
+
+machine exact_wide_signed(
+    operation: u8,
+    first: |checks|::Interval,
+    second: |checks|::Interval,
+    order: |branch_bounds|::Order
+) -> |checks|::Interval {
+    let outcome: |checks|::Interval = match first.known && second.known && first.minimum <= first.maximum && second.minimum <= second.maximum {
+        false -> |checks|::Interval { .. },
+        true ->
+            match {
+                operation == |lowered_program|::OP_ADD && i128_add_fits(first.minimum, second.minimum) && i128_add_fits(first.maximum, second.maximum) ->
+                    |checks|::Interval {
+                        known: true,
+                        minimum: first.minimum +% second.minimum,
+                        maximum: first.maximum +% second.maximum
+                    },
+                operation == |lowered_program|::OP_SUB -> {
+                    let gap: i128 = match order.equal {
+                        true -> 0i128,
+                        false -> 1i128
+                    };
+                    let low_fits: bool8 = i128_sub_fits(first.minimum, second.maximum);
+                    let high_fits: bool8 = i128_sub_fits(first.maximum, second.minimum);
+                    let low_ok: bool8 = low_fits || !order.less;
+                    let high_ok: bool8 = high_fits || !order.greater;
+                    let raw_low: i128 = match low_fits {
+                        true -> first.minimum -% second.maximum,
+                        false -> gap
+                    };
+                    let lower_bound: i128 = match !order.less && raw_low < gap {
+                        true -> gap,
+                        false -> raw_low
+                    };
+                    let negative_gap: i128 = 0i128 -% gap;
+                    let raw_high: i128 = match high_fits {
+                        true -> first.maximum -% second.minimum,
+                        false -> negative_gap
+                    };
+                    let upper_bound: i128 = match !order.greater && raw_high > negative_gap {
+                        true -> negative_gap,
+                        false -> raw_high
+                    };
+                    match low_ok && high_ok && lower_bound <= upper_bound {
+                        true -> |checks|::Interval { known: true, minimum: lower_bound, maximum: upper_bound },
+                        false -> |checks|::Interval { .. }
+                    }
+                },
+                operation == |lowered_program|::OP_MUL && i128_mul_fits(first.minimum, second.minimum) && i128_mul_fits(first.minimum, second.maximum) && i128_mul_fits(first.maximum, second.minimum) && i128_mul_fits(first.maximum, second.maximum) -> {
+                    let prod_ll: i128 = first.minimum *% second.minimum;
+                    let prod_lh: i128 = first.minimum *% second.maximum;
+                    let prod_hl: i128 = first.maximum *% second.minimum;
+                    let prod_hh: i128 = first.maximum *% second.maximum;
+                    let min_a: i128 = match prod_ll < prod_lh {
+                        true -> prod_ll,
+                        false -> prod_lh
+                    };
+                    let min_b: i128 = match prod_hl < prod_hh {
+                        true -> prod_hl,
+                        false -> prod_hh
+                    };
+                    let lower_bound: i128 = match min_a < min_b {
+                        true -> min_a,
+                        false -> min_b
+                    };
+                    let max_a: i128 = match prod_ll > prod_lh {
+                        true -> prod_ll,
+                        false -> prod_lh
+                    };
+                    let max_b: i128 = match prod_hl > prod_hh {
+                        true -> prod_hl,
+                        false -> prod_hh
+                    };
+                    let upper_bound: i128 = match max_a > max_b {
+                        true -> max_a,
+                        false -> max_b
+                    };
+                    |checks|::Interval { known: true, minimum: lower_bound, maximum: upper_bound }
+                },
                 _ -> |checks|::Interval { .. }
             }
     };
@@ -167,7 +279,11 @@ public machine exact(
     signed: bool8
 ) -> |checks|::Interval {
     let outcome: |checks|::Interval = match width == 128u32 {
-        true -> exact_wide(operation, first, second, order, signed),
+        true ->
+            match signed {
+                true -> exact_wide_signed(operation, first, second, order),
+                false -> exact_wide_nonnegative(operation, first, second, order)
+            },
         false -> {
             let carrier: |proof|::IntegerCarrierSpec = match signed {
                 true -> |proof|::carrier_signed(width as u64),
@@ -439,6 +555,8 @@ public machine division(
             |checks|::Interval { .. },
         // A dominating disequality may exclude zero from the interior.
         divisor.minimum <= 0 && divisor.maximum >= 0 -> carrier,
+        carrier.minimum == (-170141183460469231731687303715884105727i128 -% 1i128) && (dividend.minimum == carrier.minimum || divisor.minimum == carrier.minimum) ->
+            carrier,
         carrier.minimum < 0 && dividend.minimum == carrier.minimum && divisor.maximum == -1 && operation == |lowered_program|::OP_DIV -> {
             match dividend.maximum == carrier.minimum && divisor.minimum == -1 && (policy == 1 || policy == 2) {
                 true -> {

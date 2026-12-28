@@ -162,7 +162,8 @@ machine projection_depth(
             match {
                 count == 0 && row.op == |lowered_program|::OP_FIELD_WRITE && parent > 0 && parent < (value as u64) && parent <= program.insts.length ->
                     projection_depth(program, root, row.arg_a, 1u64, remaining - 1),
-                row.imm_u64 != 0 || parent == 0 || parent >= (value as u64) || parent > program.insts.length -> 0,
+                (row.imm_u64 != 0 && row.op != |lowered_program|::OP_FIELD_READ) || parent == 0 || parent >= (value as u64) || parent > program.insts.length ->
+                    0,
                 count > 0 && kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE && kind != |lowered_types|::TY_KIND_ARRAY ->
                     0,
                 row.op == |lowered_program|::OP_INDEX_READ -> {
@@ -214,13 +215,51 @@ machine different_fields(
                 true -> second_value.imm_u64,
                 false -> second_value.arg_b as u64
             };
+            let x_variant: u64 = match first_value.op == |lowered_program|::OP_FIELD_READ {
+                true -> first_value.imm_u64,
+                false -> 0u64
+            };
+            let y_variant: u64 = match second_value.op == |lowered_program|::OP_FIELD_READ {
+                true -> second_value.imm_u64,
+                false -> 0u64
+            };
             match {
                 first > second -> different_fields(program, first_value.arg_a, first - 1, right, second),
                 second > first -> different_fields(program, left, first, second_value.arg_a, second - 1),
+                x_field && y_field && x_variant != y_variant -> false,
                 x_field && y_field && x_off != y_off -> true,
                 x_index && y_index && distinct_const_indices(program, first_value.arg_b, second_value.arg_b) -> true,
                 !(x_field && y_field) && first_value.op != second_value.op -> false,
                 _ -> different_fields(program, first_value.arg_a, first - 1, second_value.arg_a, second - 1)
+            }
+        }
+    };
+    outcome
+}
+
+// Case-payload projections and element indices cannot be reduced to a flat
+// top-level struct field offset: two case payloads with different variant tags
+// share overlapping union storage even when their payload offsets differ.
+machine projection_uses_case_or_index(
+    program: @|lowered_program|::LoweredProgram,
+    root: u32,
+    value: u32,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let wide: u64 = value as u64;
+    let outcome: bool8 = match remaining == 0u64 || wide == 0u64 || wide > program.insts.length || (|bounds|::loaded_local(program, value) == root
+            && root != 0u32) {
+        true -> false,
+        false -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, wide - 1u64);
+            match {
+                row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 != 0u64 -> true,
+                row.op == |lowered_program|::OP_INDEX_READ -> true,
+                row.op == |lowered_program|::OP_FIELD_READ || row.op == |lowered_program|::OP_FIELD_WRITE || row.op == |lowered_program|::OP_BORROW ->
+                    projection_uses_case_or_index(program, root, row.arg_a, remaining - 1u64),
+                _ -> false
             }
         }
     };
@@ -236,33 +275,56 @@ machine matches_loan(
     requested: Projection,
     query: LoanQuery
 ) -> bool8 {
+    let existing_plain: bool8 = existing.field && !projection_uses_case_or_index(program, existing.root, existing.value, 64u64);
+    let requested_plain: bool8 = requested.field && !projection_uses_case_or_index(program, requested.root, requested.value, 64u64);
+    let existing_norm: Projection = Projection {
+        root: existing.root,
+        field: existing_plain,
+        offset: match existing_plain {
+            true -> existing.offset,
+            false -> 0u64
+        },
+        value: existing.value
+    };
+    let requested_norm: Projection = Projection {
+        root: requested.root,
+        field: requested_plain,
+        offset: match requested_plain {
+            true -> requested.offset,
+            false -> 0u64
+        },
+        value: requested.value
+    };
     let segments: [|s6_loans|::PathSegment; 2] = [
-        |s6_loans|::PathSegment { kind: |s6_loans|::SEG_FIELD, index_or_field: existing.offset },
         |s6_loans|::PathSegment {
             kind: |s6_loans|::SEG_FIELD,
-            index_or_field: requested.offset
+            index_or_field: existing_norm.offset
+        },
+        |s6_loans|::PathSegment {
+            kind: |s6_loans|::SEG_FIELD,
+            index_or_field: requested_norm.offset
         }
     ];
-    let nested: bool8 = existing.value != 0 && requested.value != 0 && existing.root != 0 && existing.root == requested.root && existing.field == requested.field
-        && (!existing.field || existing.offset == requested.offset);
+    let nested: bool8 = existing_norm.value != 0 && requested_norm.value != 0 && existing_norm.root != 0 && existing_norm.root == requested_norm.root
+        && existing_norm.field == requested_norm.field && (!existing_norm.field || existing_norm.offset == requested_norm.offset);
     let left: u64 = match nested {
-        true -> projection_depth(program, existing.root, existing.value, 0, program.insts.length),
+        true -> projection_depth(program, existing_norm.root, existing_norm.value, 0, program.insts.length),
         false -> 0
     };
     let right: u64 = match nested {
-        true -> projection_depth(program, requested.root, requested.value, 0, program.insts.length),
+        true -> projection_depth(program, requested_norm.root, requested_norm.value, 0, program.insts.length),
         false -> 0
     };
-    let separate: bool8 = left > 0 && right > 0 && different_fields(program, existing.value, left, requested.value, right);
+    let separate: bool8 = left > 0 && right > 0 && different_fields(program, existing_norm.value, left, requested_norm.value, right);
     let outcome: bool8 = match query {
         LoanQuery::Inherited { incoming } ->
-            !separate && left == right && access == incoming && existing.field == requested.field && (!existing.field || existing.offset == requested.offset),
-        LoanQuery::Write -> !separate && |s6_loans|::storage_regions_overlap(region(existing, 0), region(requested, 1), @segments[..]),
-        LoanQuery::WriteThrough { .. } -> !separate && |s6_loans|::storage_regions_overlap(region(existing, 0), region(requested, 1), @segments[..]),
+            !separate && left == right && access == incoming && existing_norm.field == requested_norm.field && (!existing_norm.field || existing_norm.offset == requested_norm.offset),
+        LoanQuery::Write -> !separate && |s6_loans|::storage_regions_overlap(region(existing_norm, 0), region(requested_norm, 1), @segments[..]),
+        LoanQuery::WriteThrough { .. } -> !separate && |s6_loans|::storage_regions_overlap(region(existing_norm, 0), region(requested_norm, 1), @segments[..]),
         LoanQuery::Borrow { incoming } ->
-            !separate && |s6_loans|::competing_borrows(access, region(existing, 0), incoming, region(requested, 1), @segments[..]) != |s6_loans|::CONFLICT_NONE,
+            !separate && |s6_loans|::competing_borrows(access, region(existing_norm, 0), incoming, region(requested_norm, 1), @segments[..]) != |s6_loans|::CONFLICT_NONE,
         LoanQuery::Upgrade { .. } ->
-            !separate && |s6_loans|::competing_borrows(access, region(existing, 0), |s6_loans|::REF_MUTABLE, region(requested, 1), @segments[..]) != |s6_loans|::CONFLICT_NONE
+            !separate && |s6_loans|::competing_borrows(access, region(existing_norm, 0), |s6_loans|::REF_MUTABLE, region(requested_norm, 1), @segments[..]) != |s6_loans|::CONFLICT_NONE
     };
     outcome
 }
@@ -445,6 +507,8 @@ data UniqueLoanStore [copy] {
     ok: bool8;
     storage_id: u32;
     store_id: u32;
+    cast_id: u32;
+    is_aggregate: bool8;
 }
 
 machine find_unique_loan_store(
@@ -463,22 +527,56 @@ machine find_unique_loan_store(
         false -> {
             let cur_id: u32 = (slot + 1u64) as u32;
             let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
-            let uses: bool8 = inst_uses_ssa_target(program, instruction, loan_id);
-            match !uses {
-                true -> find_unique_loan_store(program, slot + 1u64, end, loan_id, inst_id, found),
-                false ->
-                    match !found.ok && instruction.op == |lowered_program|::OP_STORE_LOCAL && instruction.arg_b == loan_id && cur_id < inst_id {
-                        true ->
-                            find_unique_loan_store(
-                                program,
-                                slot + 1u64,
-                                end,
-                                loan_id,
-                                inst_id,
-                                UniqueLoanStore { ok: true, storage_id: instruction.arg_a, store_id: cur_id }
-                            ),
-                        false -> UniqueLoanStore { .. }
-                    }
+            let uses_loan: bool8 = inst_uses_ssa_target(program, instruction, loan_id);
+            let uses_cast: bool8 = found.cast_id != 0u32 && inst_uses_ssa_target(program, instruction, found.cast_id);
+            match {
+                !uses_loan && !uses_cast -> find_unique_loan_store(program, slot + 1u64, end, loan_id, inst_id, found),
+                uses_loan && !found.ok && found.cast_id == 0u32 && instruction.op == |lowered_program|::OP_CAST && instruction.arg_a == loan_id && cur_id < inst_id ->
+                    find_unique_loan_store(
+                        program,
+                        slot + 1u64,
+                        end,
+                        loan_id,
+                        inst_id,
+                        UniqueLoanStore {
+                            ok: false,
+                            storage_id: 0u32,
+                            store_id: 0u32,
+                            cast_id: cur_id,
+                            is_aggregate: false
+                        }
+                    ),
+                uses_loan && !found.ok && found.cast_id == 0u32 && instruction.op == |lowered_program|::OP_STORE_LOCAL && instruction.arg_b == loan_id && cur_id < inst_id ->
+                    find_unique_loan_store(
+                        program,
+                        slot + 1u64,
+                        end,
+                        loan_id,
+                        inst_id,
+                        UniqueLoanStore {
+                            ok: true,
+                            storage_id: instruction.arg_a,
+                            store_id: cur_id,
+                            cast_id: 0u32,
+                            is_aggregate: false
+                        }
+                    ),
+                !uses_loan && uses_cast && !found.ok && instruction.op == |lowered_program|::OP_STORE_LOCAL && instruction.arg_b == found.cast_id && cur_id < inst_id ->
+                    find_unique_loan_store(
+                        program,
+                        slot + 1u64,
+                        end,
+                        loan_id,
+                        inst_id,
+                        UniqueLoanStore {
+                            ok: true,
+                            storage_id: instruction.arg_a,
+                            store_id: cur_id,
+                            cast_id: found.cast_id,
+                            is_aggregate: false
+                        }
+                    ),
+                _ -> UniqueLoanStore { .. }
             }
         }
     };
@@ -493,6 +591,44 @@ data BlockDeathResult [copy] {
 data StepDerived [copy] {
     ok: bool8;
     next_count: u64;
+}
+
+machine other_call_args_reference_free(
+    program: @|lowered_program|::LoweredProgram,
+    call: |lowered_program|::LoweredInst,
+    skip_offset: u64,
+    offset: u64,
+    count: u64
+) -> bool8
+    requires offset <= count
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
+        true -> true,
+        false ->
+            match offset == skip_offset {
+                true -> other_call_args_reference_free(program, call, skip_offset, offset + 1u64, count),
+                false -> {
+                    let arg_pos: u64 = (call.arg_b as u64) +| offset;
+                    match arg_pos >= (program.arg_count as u64) || arg_pos >= program.args.length {
+                        true -> false,
+                        false -> {
+                            let arg_id: u32 = |lowered_program|::args_at(program, arg_pos);
+                            let arg_slot: u64 = (arg_id as u64) -| 1u64;
+                            match arg_id > 0u32 && arg_slot < program.insts.length && |value_storage|::reference_free(
+                                    program,
+                                    @program.types,
+                                    |lowered_program|::insts_at(program, arg_slot).type_id as u32
+                                ) {
+                                true -> other_call_args_reference_free(program, call, skip_offset, offset + 1u64, count),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
 }
 
 machine call_args_safe_for_derived(
@@ -521,12 +657,20 @@ machine call_args_safe_for_derived(
                             let arg_ty: u32 = |lowered_program|::insts_at(program, arg_slot).type_id as u32;
                             let is_ref: bool8 = |lowered_types|::type_kind(@program.types.pool, arg_ty) == |lowered_types|::TY_KIND_REFERENCE;
                             let is_shared_ref: bool8 = is_ref && |lowered_types|::type_data_b(@program.types.pool, arg_ty) == |lowered_types|::REF_ACCESS_SHARED;
-                            let ref_target_plain: bool8 = is_ref && |value_storage|::reference_free(
+                            let ref_target_plain: bool8 = is_ref && referent_is_value_storage(
                                 program,
                                 @program.types,
                                 |lowered_types|::type_data_a(@program.types.pool, arg_ty)
                             );
-                            let safe: bool8 = |value_storage|::reference_free(program, @program.types, arg_ty) || is_shared_ref || ref_target_plain;
+                            let sole_ref_derived: bool8 = in_derived_list(derived, derived_count, 0u64, arg_id) && other_call_args_reference_free(
+                                program,
+                                call,
+                                offset,
+                                0u64,
+                                count
+                            );
+                            let safe: bool8 = |value_storage|::reference_free(program, @program.types, arg_ty) || is_shared_ref || ref_target_plain
+                                || sole_ref_derived;
                             match safe {
                                 true -> call_args_safe_for_derived(program, call, derived, derived_count, offset + 1u64, count),
                                 false -> false
@@ -559,7 +703,11 @@ machine check_derived_use(
         @program.types,
         inst.type_id as u32
     )) || (operation == |lowered_program|::OP_INDEX_READ && a_in && !b_in && |value_storage|::reference_free(program, @program.types, inst.type_id as u32))
-        || (operation == |lowered_program|::OP_BYTE_WORD_READ && a_in && !b_in);
+        || (operation == |lowered_program|::OP_BYTE_WORD_READ && a_in && !b_in) || (operation == |lowered_program|::OP_DEREF && a_in && |value_storage|::reference_free(
+        program,
+        @program.types,
+        inst.type_id as u32
+    ));
     let call_args_safe: bool8 = (operation == |lowered_program|::OP_CALL || operation == |lowered_program|::OP_BOUNDARY_CALL) && call_args_safe_for_derived(
         program,
         inst,
@@ -582,8 +730,8 @@ machine check_derived_use(
     let propagating_call: bool8 = call_args_safe && !return_ref_free && return_shared_ref;
     let propagates: bool8 = (!plain_read && ((operation == |lowered_program|::OP_FIELD_READ && a_in) || (operation == |lowered_program|::OP_INDEX_READ
         && a_in && !b_in) || (operation == |lowered_program|::OP_BORROW && a_in) || (operation == |lowered_program|::OP_UPGRADE_MUTABILITY && a_in)
-        || (operation == |lowered_program|::OP_CAST && a_in) || (operation == |lowered_program|::OP_COLLECTION_WINDOW && a_in && !b_in && !imm_in)))
-        || propagating_call;
+        || (operation == |lowered_program|::OP_CAST && a_in) || (operation == |lowered_program|::OP_DEREF && a_in) || (operation == |lowered_program|::OP_COLLECTION_WINDOW
+        && a_in && !b_in && !imm_in))) || propagating_call;
     let terminal_safe: bool8 = plain_read || safe_call || (operation == |lowered_program|::OP_FIELD_WRITE && a_in && !b_in) || ((operation == |lowered_program|::OP_INDEX_WRITE
         || operation == |lowered_program|::OP_BYTE_WORD_WRITE) && a_in && !b_in && !imm_in) || ((operation == |lowered_program|::OP_COLLECTION_LENGTH
         || operation == |lowered_program|::OP_STORAGE_ADDRESS || operation == |lowered_program|::OP_STORAGE_ALIGNMENT || operation == |lowered_program|::OP_BYTE_PREDICATE)
@@ -599,11 +747,32 @@ machine check_derived_use(
     outcome
 }
 
+machine is_safe_deref_ref_store(
+    program: @|lowered_program|::LoweredProgram,
+    storage_id: u32,
+    instruction: |lowered_program|::LoweredInst
+) -> bool8 {
+    let storage_slot: u64 = (storage_id as u64) -| 1u64;
+    let outcome: bool8 = match storage_id == 0u32 || storage_slot >= program.locals.length || storage_slot >= (program.local_count as u64) {
+        true -> false,
+        false -> {
+            let storage_type: u32 = |lowered_program|::locals_at(program, storage_slot).type_id as u32;
+            |lowered_types|::type_kind(@program.types.pool, storage_type) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(
+                @program.types.pool,
+                storage_type
+            ) == |lowered_types|::REF_ACCESS_MUTABLE && instruction.type_id == |lowered_types|::type_data_a(@program.types.pool, storage_type)
+                && |value_storage|::reference_free(program, @program.types, instruction.type_id as u32)
+        }
+    };
+    outcome
+}
+
 machine scan_current_block_for_death(
     program: @|lowered_program|::LoweredProgram,
     slot: u64,
     end: u64,
     loan_id: u32,
+    cast_id: u32,
     storage_id: u32,
     store_id: u32,
     inst_id: u32,
@@ -622,25 +791,50 @@ machine scan_current_block_for_death(
             let operation: u8 = instruction.op;
             let touches_storage_store: bool8 = operation == |lowered_program|::OP_STORE_LOCAL && instruction.arg_a == storage_id;
             let touches_storage_load: bool8 = operation == |lowered_program|::OP_LOAD_LOCAL && instruction.arg_a == storage_id;
-            let uses_loan: bool8 = cur_id != store_id && inst_uses_ssa_target(program, instruction, loan_id);
+            let loan_consumer: u32 = match cast_id != 0u32 {
+                true -> cast_id,
+                false -> store_id
+            };
+            let uses_loan: bool8 = cur_id != loan_consumer && inst_uses_ssa_target(program, instruction, loan_id);
+            let uses_cast: bool8 = cast_id != 0u32 && cur_id != store_id && inst_uses_ssa_target(program, instruction, cast_id);
             let uses_derived: bool8 = inst_uses_any_derived(program, instruction, derived, derived_count, 0u64);
+            let safe_deref_write: bool8 = touches_storage_store && cur_id > store_id && cur_id < inst_id && !uses_derived && is_safe_deref_ref_store(
+                program,
+                storage_id,
+                instruction
+            );
             match {
-                uses_loan -> BlockDeathResult { .. },
+                uses_loan || uses_cast -> BlockDeathResult { .. },
+                safe_deref_write ->
+                    scan_current_block_for_death(program, slot + 1u64, end, loan_id, cast_id, storage_id, store_id, inst_id, derived, derived_count),
                 touches_storage_store && cur_id != store_id -> BlockDeathResult { .. },
                 touches_storage_load ->
                     match cur_id > store_id && cur_id < inst_id && derived_count < derived.length {
                         true -> {
                             derived[derived_count] = cur_id;
-                            scan_current_block_for_death(program, slot + 1u64, end, loan_id, storage_id, store_id, inst_id, derived, derived_count + 1u64)
+                            scan_current_block_for_death(
+                                program,
+                                slot + 1u64,
+                                end,
+                                loan_id,
+                                cast_id,
+                                storage_id,
+                                store_id,
+                                inst_id,
+                                derived,
+                                derived_count + 1u64
+                            )
                         },
                         false -> BlockDeathResult { .. }
                     },
-                !uses_derived -> scan_current_block_for_death(program, slot + 1u64, end, loan_id, storage_id, store_id, inst_id, derived, derived_count),
+                !uses_derived ->
+                    scan_current_block_for_death(program, slot + 1u64, end, loan_id, cast_id, storage_id, store_id, inst_id, derived, derived_count),
                 cur_id <= store_id || cur_id >= inst_id -> BlockDeathResult { .. },
                 _ -> {
                     let step: StepDerived = check_derived_use(program, derived, derived_count, cur_id, instruction);
                     match step.ok {
-                        true -> scan_current_block_for_death(program, slot + 1u64, end, loan_id, storage_id, store_id, inst_id, derived, step.next_count),
+                        true ->
+                            scan_current_block_for_death(program, slot + 1u64, end, loan_id, cast_id, storage_id, store_id, inst_id, derived, step.next_count),
                         false -> BlockDeathResult { .. }
                     }
                 }
@@ -655,6 +849,7 @@ machine other_block_insts_clean(
     slot: u64,
     end: u64,
     loan_id: u32,
+    cast_id: u32,
     storage_id: u32,
     derived: @[u32],
     derived_count: u64
@@ -668,16 +863,11 @@ machine other_block_insts_clean(
             let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
             let local_use: bool8 = storage_id != 0u32 && (instruction.op == |lowered_program|::OP_LOAD_LOCAL || instruction.op == |lowered_program|::OP_STORE_LOCAL)
                 && instruction.arg_a == storage_id;
-            let ssa_use: bool8 = inst_uses_ssa_target(program, instruction, loan_id) || inst_uses_any_derived(
-                program,
-                instruction,
-                derived,
-                derived_count,
-                0u64
-            );
+            let ssa_use: bool8 = inst_uses_ssa_target(program, instruction, loan_id) || (cast_id != 0u32 && inst_uses_ssa_target(program, instruction, cast_id))
+                || inst_uses_any_derived(program, instruction, derived, derived_count, 0u64);
             match local_use || ssa_use {
                 true -> false,
-                false -> other_block_insts_clean(program, slot + 1u64, end, loan_id, storage_id, derived, derived_count)
+                false -> other_block_insts_clean(program, slot + 1u64, end, loan_id, cast_id, storage_id, derived, derived_count)
             }
         }
     };
@@ -691,6 +881,7 @@ machine other_blocks_clean(
     block_count: u64,
     skip_block_slot: u64,
     loan_id: u32,
+    cast_id: u32,
     storage_id: u32,
     derived: @[u32],
     derived_count: u64
@@ -704,29 +895,42 @@ machine other_blocks_clean(
             let block_slot: u64 = block_start +| offset;
             match {
                 block_slot == skip_block_slot ->
-                    other_blocks_clean(program, block_start, offset + 1u64, block_count, skip_block_slot, loan_id, storage_id, derived, derived_count),
+                    other_blocks_clean(program, block_start, offset + 1u64, block_count, skip_block_slot, loan_id, cast_id, storage_id, derived, derived_count),
                 block_slot >= program.blocks.length || block_slot >= (program.block_count as u64) -> false,
                 _ -> {
                     let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
                     let start: u64 = block.inst_start as u64;
                     let end: u64 = start +| (block.inst_count as u64);
-                    let term_dirty: bool8 = block.term_val_a == loan_id || block.term_val_b == loan_id || in_derived_list(
+                    let term_dirty: bool8 = block.term_val_a == loan_id || block.term_val_b == loan_id || (cast_id != 0u32 && (block.term_val_a == cast_id
+                        || block.term_val_b == cast_id)) || in_derived_list(derived, derived_count, 0u64, block.term_val_a) || in_derived_list(
                         derived,
                         derived_count,
                         0u64,
-                        block.term_val_a
-                    ) || in_derived_list(derived, derived_count, 0u64, block.term_val_b);
+                        block.term_val_b
+                    );
                     match !term_dirty && start <= end && end <= program.insts.length && end <= (program.inst_count as u64) && other_block_insts_clean(
                             program,
                             start,
                             end,
                             loan_id,
+                            cast_id,
                             storage_id,
                             derived,
                             derived_count
                         ) {
                         true ->
-                            other_blocks_clean(program, block_start, offset + 1u64, block_count, skip_block_slot, loan_id, storage_id, derived, derived_count),
+                            other_blocks_clean(
+                                program,
+                                block_start,
+                                offset + 1u64,
+                                block_count,
+                                skip_block_slot,
+                                loan_id,
+                                cast_id,
+                                storage_id,
+                                derived,
+                                derived_count
+                            ),
                         false -> false
                     }
                 }
@@ -787,11 +991,29 @@ machine block_loan_dead_before(
 ) -> bool8
     requires start <= end && end <= program.insts.length
 {
+    block_loan_dead_before_with_cast(program, machine_entry, block_slot, block, start, end, loan_id, 0u32, inst_id, storage_id, store_id)
+}
+
+machine block_loan_dead_before_with_cast(
+    program: @|lowered_program|::LoweredProgram,
+    machine_entry: |lowered_program|::LoweredMachine,
+    block_slot: u64,
+    block: |lowered_program|::LoweredBlock,
+    start: u64,
+    end: u64,
+    loan_id: u32,
+    cast_id: u32,
+    inst_id: u32,
+    storage_id: u32,
+    store_id: u32
+) -> bool8
+    requires start <= end && end <= program.insts.length
+{
     let needed: u64 = (end - start) +| 1u64;
     let outcome: bool8 = match needed <= 128u64 {
         true -> {
             mutable inline_values: [u32; 128];
-            scan_loan(program, machine_entry, block_slot, block, start, end, loan_id, inst_id, storage_id, store_id, @mutable inline_values[..])
+            scan_loan(program, machine_entry, block_slot, block, start, end, loan_id, cast_id, inst_id, storage_id, store_id, @mutable inline_values[..])
         },
         false ->
             match |dynamic_buffer|::allocate_zeroed::<u32>(needed) {
@@ -806,6 +1028,7 @@ machine block_loan_dead_before(
                         start,
                         end,
                         loan_id,
+                        cast_id,
                         inst_id,
                         storage_id,
                         store_id,
@@ -826,6 +1049,7 @@ machine block_loan_dead_before(
         start: u64,
         end: u64,
         loan_id: u32,
+        cast_id: u32,
         inst_id: u32,
         storage_id: u32,
         store_id: u32,
@@ -841,20 +1065,18 @@ machine block_loan_dead_before(
                         derived[0] = loan_id;
                         scan_temp_block_for_death(program, start, end, inst_id, derived, 1u64)
                     },
-                    false -> scan_current_block_for_death(program, start, end, loan_id, storage_id, store_id, inst_id, derived, 0u64)
+                    false -> scan_current_block_for_death(program, start, end, loan_id, cast_id, storage_id, store_id, inst_id, derived, 0u64)
                 };
-                death.ok && death.derived_count <= derived.length && block.term_val_a != loan_id && block.term_val_b != loan_id && !in_derived_list(
-                    derived,
-                    death.derived_count,
-                    0u64,
-                    block.term_val_a
-                ) && !in_derived_list(derived, death.derived_count, 0u64, block.term_val_b) && other_blocks_clean(
+                death.ok && death.derived_count <= derived.length && block.term_val_a != loan_id && block.term_val_b != loan_id && (cast_id == 0u32
+                    || (block.term_val_a != cast_id && block.term_val_b != cast_id)) && !in_derived_list(derived, death.derived_count, 0u64, block.term_val_a)
+                    && !in_derived_list(derived, death.derived_count, 0u64, block.term_val_b) && other_blocks_clean(
                     program,
                     machine_entry.block_start as u64,
                     0u64,
                     machine_entry.block_count as u64,
                     block_slot,
                     loan_id,
+                    cast_id,
                     storage_id,
                     derived,
                     death.derived_count
@@ -1175,13 +1397,85 @@ machine find_unique_loan_call_store(
                             loan_b_slot,
                             loan_id
                         ) && other_blocks_no_value_use(program, machine_entry.block_start as u64, 0u64, machine_entry.block_count as u64, loan_b_slot, cur_id) {
-                        true -> find_unique_loan_store(program, slot + 1u64, b_end, cur_id, (b_end + 1u64) as u32, UniqueLoanStore { .. }),
+                        true -> {
+                            let direct_store: UniqueLoanStore = find_unique_loan_store(
+                                program,
+                                slot + 1u64,
+                                b_end,
+                                cur_id,
+                                (b_end + 1u64) as u32,
+                                UniqueLoanStore { .. }
+                            );
+                            match direct_store.ok {
+                                true -> direct_store,
+                                false -> find_unique_aggregate_loan_store(program, machine_entry, loan_b_slot, loan_blk, slot + 1u64, b_end, cur_id)
+                            }
+                        },
                         false -> UniqueLoanStore { .. }
                     }
             }
         }
     };
     outcome
+
+    machine find_unique_aggregate_loan_store(
+        program: @|lowered_program|::LoweredProgram,
+        machine_entry: |lowered_program|::LoweredMachine,
+        loan_b_slot: u64,
+        loan_blk: |lowered_program|::LoweredBlock,
+        scan_slot: u64,
+        b_end: u64,
+        call_val_id: u32
+    ) -> UniqueLoanStore
+        requires scan_slot <= b_end && b_end <= program.insts.length
+        terminates by b_end - scan_slot
+    {
+        let agg_outcome: UniqueLoanStore = match scan_slot == b_end || scan_slot >= 4294967294u64 || b_end >= 4294967294u64 {
+            true -> UniqueLoanStore { .. },
+            false -> {
+                let agg_id: u32 = (scan_slot + 1u64) as u32;
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, scan_slot);
+                let uses_call: bool8 = inst_uses_ssa_target(program, row, call_val_id);
+                match !uses_call {
+                    true -> find_unique_aggregate_loan_store(program, machine_entry, loan_b_slot, loan_blk, scan_slot + 1u64, b_end, call_val_id),
+                    false ->
+                        match (row.op == |lowered_program|::OP_STRUCT_INIT || row.op == |lowered_program|::OP_CASE_INIT) && loan_blk.term_val_a != agg_id
+                                && loan_blk.term_val_b != agg_id && none_uses_ssa_in_range(program, scan_slot + 1u64, b_end, call_val_id) && other_blocks_no_value_use(
+                                program,
+                                machine_entry.block_start as u64,
+                                0u64,
+                                machine_entry.block_count as u64,
+                                loan_b_slot,
+                                agg_id
+                            ) {
+                            true -> {
+                                let found_store: UniqueLoanStore = find_unique_loan_store(
+                                    program,
+                                    scan_slot + 1u64,
+                                    b_end,
+                                    agg_id,
+                                    (b_end + 1u64) as u32,
+                                    UniqueLoanStore { .. }
+                                );
+                                match found_store.ok {
+                                    true ->
+                                        UniqueLoanStore {
+                                            ok: true,
+                                            storage_id: found_store.storage_id,
+                                            store_id: found_store.store_id,
+                                            cast_id: found_store.cast_id,
+                                            is_aggregate: true
+                                        },
+                                    false -> UniqueLoanStore { .. }
+                                }
+                            },
+                            false -> UniqueLoanStore { .. }
+                        }
+                }
+            }
+        };
+        agg_outcome
+    }
 }
 
 data TrackedScanResult [copy] {
@@ -1238,7 +1532,10 @@ machine multi_block_call_loan_dead_before(
                             let m_lend: u64 = m_lstart +| (machine_entry.local_count as u64);
                             let store_order_ok: bool8 = loan_b_slot != cur_b_slot || binding.store_id < inst_id;
                             match !binding.ok || !store_order_ok || storage_id == 0u32 || storage_slot < m_lstart || storage_slot >= m_lend || storage_slot >= program.locals.length
-                                    || |lowered_program|::locals_at(program, storage_slot).is_mutable || |lowered_program|::locals_at(program, storage_slot).is_param {
+                                    || (|lowered_program|::locals_at(program, storage_slot).is_mutable && !binding.is_aggregate) || |lowered_program|::locals_at(
+                                    program,
+                                    storage_slot
+                                ).is_param {
                                 true -> false,
                                 false -> {
                                     mutable tracked_locals: [u32; 4];
@@ -1660,7 +1957,9 @@ machine loan_dead_before(
                             UniqueLoanStore {
                                 ok: true,
                                 storage_id: loan_instruction.arg_a,
-                                store_id: loan_id
+                                store_id: loan_id,
+                                cast_id: 0u32,
+                                is_aggregate: false
                             },
                         loan_instruction.op == |lowered_program|::OP_BORROW || loan_instruction.op == |lowered_program|::OP_COLLECTION_WINDOW || loan_instruction.op == |lowered_program|::OP_UPGRADE_MUTABILITY ->
                             find_unique_loan_store(program, loan_slot + 1u64, block_end, loan_id, inst_id, UniqueLoanStore { .. }),
@@ -1699,7 +1998,7 @@ machine loan_dead_before(
                             match local.is_mutable || local.is_param {
                                 true -> false,
                                 false -> {
-                                    block_loan_dead_before(
+                                    block_loan_dead_before_with_cast(
                                         program,
                                         machine_entry,
                                         block_slot,
@@ -1707,6 +2006,7 @@ machine loan_dead_before(
                                         block_start,
                                         block_end,
                                         loan_id,
+                                        binding.cast_id,
                                         inst_id,
                                         binding.storage_id,
                                         binding.store_id
@@ -2435,6 +2735,158 @@ machine referent_is_value_storage(
     outcome
 }
 
+machine formal_mut_referents_are_value_storage(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    type_id: u32,
+    depth: u32
+) -> bool8 {
+    let outcome: bool8 = match {
+        |value_storage|::mutable_reference_free(program, facts, type_id) -> true,
+        depth == 0u32 -> false,
+        _ -> {
+            mutable work: [u32; 32];
+            work[0] = type_id;
+            drain_types(program, facts, @mutable work, 0u64, 1u64, 32u64)
+        }
+    };
+    outcome
+
+    machine push_type_fields(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        record_type: u32,
+        first: u64,
+        offset: u64,
+        count: u64,
+        work: @mutable [u32; 32],
+        tail: u64
+    ) -> u64
+        requires offset <= count && tail <= 33u64
+        ensures result <= 33u64
+        terminates by count - offset
+    {
+        let res: u64 = match offset == count || tail > 32u64 {
+            true -> tail,
+            false -> {
+                let fslot: u64 = first +| offset;
+                match fslot >= program.field_count || fslot >= program.fields.length {
+                    true -> 33u64,
+                    false -> {
+                        let field_row: |lowered_program|::SourceField = |lowered_program|::fields_at(program, fslot);
+                        let applied: u32 = |lowered_types|::applied_field_type(facts, record_type, field_row.symbol);
+                        let field_ty: u32 = match applied != |lowered_types|::TYPE_NONE {
+                            true -> applied,
+                            false -> field_row.type_id as u32
+                        };
+                        match |value_storage|::mutable_reference_free(program, facts, field_ty) {
+                            true -> push_type_fields(program, facts, record_type, first, offset + 1u64, count, work, tail),
+                            false ->
+                                match tail < 32u64 {
+                                    true -> {
+                                        work[tail] = field_ty;
+                                        push_type_fields(program, facts, record_type, first, offset + 1u64, count, work, tail + 1u64)
+                                    },
+                                    false -> 33u64
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+
+    machine push_type_cases(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        record_type: u32,
+        owner: u32,
+        first: u64,
+        offset: u64,
+        count: u64,
+        work: @mutable [u32; 32],
+        tail: u64
+    ) -> u64
+        requires offset <= count && tail <= 33u64
+        ensures result <= 33u64
+        terminates by count - offset
+    {
+        let res: u64 = match offset == count || tail > 32u64 {
+            true -> tail,
+            false -> {
+                let cslot: u64 = first +| offset;
+                match cslot >= program.case_count || cslot >= program.cases.length {
+                    true -> 33u64,
+                    false -> {
+                        let variant_sym: u32 = |lowered_program|::cases_at(program, cslot).symbol;
+                        let next_tail: u64 = match |lowered_program|::payload_for(program, owner, variant_sym) {
+                            |lowered_program|::SourceRecord::Fields { first as pfirst, count as pcount } ->
+                                push_type_fields(program, facts, record_type, pfirst as u64, 0u64, pcount as u64, work, tail),
+                            _ -> 33u64
+                        };
+                        push_type_cases(program, facts, record_type, owner, first, offset + 1u64, count, work, next_tail)
+                    }
+                }
+            }
+        };
+        res
+    }
+
+    machine drain_types(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        work: @mutable [u32; 32],
+        head: u64,
+        tail: u64,
+        fuel: u64
+    ) -> bool8
+        requires head <= tail && tail <= 32u64
+        terminates by fuel
+    {
+        let res: bool8 = match {
+            head == tail -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let cur_ty: u32 = work[head];
+                let kind: u8 = |lowered_types|::type_kind(@facts.pool, cur_ty);
+                match {
+                    |value_storage|::mutable_reference_free(program, facts, cur_ty) -> drain_types(program, facts, work, head + 1u64, tail, fuel - 1u64),
+                    kind == |lowered_types|::TY_KIND_REFERENCE ->
+                        match |lowered_types|::type_data_b(@facts.pool, cur_ty) == |lowered_types|::REF_ACCESS_SHARED || referent_is_value_storage(
+                                program,
+                                facts,
+                                |lowered_types|::type_data_a(@facts.pool, cur_ty)
+                            ) {
+                            true -> drain_types(program, facts, work, head + 1u64, tail, fuel - 1u64),
+                            false -> false
+                        },
+                    kind == |lowered_types|::TY_KIND_ARRAY && tail < 32u64 -> {
+                        work[tail] = |lowered_types|::type_data_a(@facts.pool, cur_ty);
+                        drain_types(program, facts, work, head + 1u64, tail + 1u64, fuel - 1u64)
+                    },
+                    kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE -> {
+                        let owner: u32 = |lowered_types|::type_data_a(@facts.pool, cur_ty);
+                        let next_tail: u64 = match |lowered_program|::record_for(program, owner) {
+                            |lowered_program|::SourceRecord::Fields { first, count } ->
+                                push_type_fields(program, facts, cur_ty, first as u64, 0u64, count as u64, work, tail),
+                            |lowered_program|::SourceRecord::Cases { first, count } ->
+                                push_type_cases(program, facts, cur_ty, owner, first as u64, 0u64, count as u64, work, tail),
+                            _ -> 33u64
+                        };
+                        match next_tail >= tail && next_tail <= 32u64 {
+                            true -> drain_types(program, facts, work, head + 1u64, next_tail, fuel - 1u64),
+                            false -> false
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        };
+        res
+    }
+}
+
 machine peel_window_base_to_borrow(
     program: @|lowered_program|::LoweredProgram,
     workspace: @|check_workspace|::MachineCheckWorkspace,
@@ -2463,6 +2915,33 @@ machine peel_window_base_to_borrow(
     outcome
 }
 
+machine inner_formal_type_at(
+    program: @|lowered_program|::LoweredProgram,
+    inner_call: |lowered_program|::LoweredInst,
+    inner_offset: u64
+) -> u32 {
+    let outcome: u32 = match inner_call.op == |lowered_program|::OP_CALL {
+        false -> |lowered_types|::TYPE_NONE,
+        true -> {
+            let callee_machine_id: u32 = |lowered_program|::find_machine_by_spec(program, inner_call.arg_a);
+            let cslot: u64 = (callee_machine_id as u64) -| 1u64;
+            match callee_machine_id > 0u32 && cslot < program.machines.length && cslot < (program.machine_count as u64) {
+                false -> |lowered_types|::TYPE_NONE,
+                true -> {
+                    let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, cslot);
+                    let parameter_index: u64 = (callee.param_start as u64) +| inner_offset;
+                    match inner_offset < (callee.param_count as u64) && parameter_index < program.locals.length && parameter_index < (program.local_count as u64)
+                            && |lowered_program|::locals_at(program, parameter_index).is_param {
+                        true -> |lowered_program|::locals_at(program, parameter_index).type_id as u32,
+                        false -> |lowered_types|::TYPE_NONE
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine peel_single_call_arg(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -2478,28 +2957,11 @@ machine peel_single_call_arg(
     requires arg_slot < program.insts.length
 {
     let argument: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, arg_slot);
-    let inner_formal_shared: bool8 = match inner_call.op == |lowered_program|::OP_CALL {
-        false -> false,
-        true -> {
-            let callee_machine_id: u32 = |lowered_program|::find_machine_by_spec(program, inner_call.arg_a);
-            let cslot: u64 = (callee_machine_id as u64) -| 1u64;
-            match callee_machine_id > 0u32 && cslot < program.machines.length && cslot < (program.machine_count as u64) {
-                false -> false,
-                true -> {
-                    let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, cslot);
-                    let parameter_index: u64 = (callee.param_start as u64) +| inner_offset;
-                    inner_offset < (callee.param_count as u64) && parameter_index < program.locals.length && parameter_index < (program.local_count as u64)
-                        && |lowered_program|::locals_at(program, parameter_index).is_param && |lowered_types|::type_kind(
-                        @facts.pool,
-                        |lowered_program|::locals_at(program, parameter_index).type_id as u32
-                    ) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(
-                        @facts.pool,
-                        |lowered_program|::locals_at(program, parameter_index).type_id as u32
-                    ) == |lowered_types|::REF_ACCESS_SHARED
-                }
-            }
-        }
-    };
+    let inner_formal: u32 = inner_formal_type_at(program, inner_call, inner_offset);
+    let inner_formal_is_ref: bool8 = inner_formal != |lowered_types|::TYPE_NONE && |lowered_types|::type_kind(@facts.pool, inner_formal) == |lowered_types|::TY_KIND_REFERENCE;
+    let inner_formal_shared: bool8 = inner_formal_is_ref && |lowered_types|::type_data_b(@facts.pool, inner_formal) == |lowered_types|::REF_ACCESS_SHARED;
+    let inner_formal_mut_plain: bool8 = inner_formal_is_ref && |lowered_types|::type_data_b(@facts.pool, inner_formal) == |lowered_types|::REF_ACCESS_MUTABLE
+        && referent_is_value_storage(program, facts, |lowered_types|::type_data_a(@facts.pool, inner_formal));
     let outcome: PeelCallStep = match {
         argument.op == |lowered_program|::OP_BORROW || argument.op == |lowered_program|::OP_COLLECTION_WINDOW -> {
             let window: bool8 = argument.op == |lowered_program|::OP_COLLECTION_WINDOW;
@@ -2541,7 +3003,7 @@ machine peel_single_call_arg(
         },
         |value_storage|::reference_free(program, facts, argument.type_id as u32) || |instruction_shapes|::literal_argument(program, facts, block_idx, arg_id, argument, argument.type_id as u32) || (argument.op == |lowered_program|::OP_CASE_INIT && argument.arg_b == 0) ->
             PeelCallStep { ok: true, next_active: active, safe: true },
-        inner_formal_shared && (argument.op == |lowered_program|::OP_LOAD_LOCAL || argument.op == |lowered_program|::OP_PARAM) ->
+        (inner_formal_shared || inner_formal_mut_plain) && (argument.op == |lowered_program|::OP_LOAD_LOCAL || argument.op == |lowered_program|::OP_PARAM) ->
             PeelCallStep { ok: true, next_active: active, safe: true },
         _ -> PeelCallStep { ok: false, next_active: active, safe: false }
     };
@@ -2549,10 +3011,10 @@ machine peel_single_call_arg(
 }
 
 // Peel fresh loans owned by a single-use reference-returning call.
-// Only fresh borrow/window arguments at the top of the loan stack,
-// read-only shared-formal local references, and reference-free value
-// arguments are accepted; any other reference fails closed.
-machine peel_call_loans(
+// Only fresh borrow/window arguments at the top of the loan stack, nested
+// single-use helper calls, read-only/value-storage local references, and
+// reference-free value arguments are accepted; any other reference fails closed.
+machine peel_call_loans_flat(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
@@ -2565,9 +3027,9 @@ machine peel_call_loans(
     isolated: bool8
 ) -> PeelCallLoans {
     let selected: u32 = peeled_call_selected_reference(program, facts, inner_call);
-    peel_call_loans_step(program, facts, workspace, inner_call, inner_call_id, block_idx, selected, remaining, active, start_active, isolated, 0u64)
+    peel_flat_step(program, facts, workspace, inner_call, inner_call_id, block_idx, selected, remaining, active, start_active, isolated, 0u64)
 
-    machine peel_call_loans_step(
+    machine peel_flat_step(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
@@ -2632,7 +3094,7 @@ machine peel_call_loans(
                                     true -> mark_preserved_range(workspace.loan_count, step.next_active, active, preserve_mask),
                                     false -> preserve_mask
                                 };
-                                peel_call_loans_step(
+                                peel_flat_step(
                                     program,
                                     facts,
                                     workspace,
@@ -2653,6 +3115,167 @@ machine peel_call_loans(
                                     isolated: false,
                                     preserve_mask: 0u64
                                 }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine peel_call_loans(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    inner_call: |lowered_program|::LoweredInst,
+    inner_call_id: u32,
+    block_idx: u32,
+    remaining: u64,
+    active: u64,
+    start_active: u64,
+    isolated: bool8
+) -> PeelCallLoans {
+    let selected: u32 = peeled_call_selected_reference(program, facts, inner_call);
+    peel_call_loans_step(program, facts, workspace, inner_call, inner_call_id, block_idx, selected, remaining, active, start_active, isolated, 0u64)
+
+    machine peel_call_loans_step(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        inner_call: |lowered_program|::LoweredInst,
+        inner_call_id: u32,
+        block_idx: u32,
+        selected: u32,
+        remaining: u64,
+        active: u64,
+        start_active: u64,
+        isolated: bool8,
+        preserve_mask: u64
+    ) -> PeelCallLoans
+        terminates by remaining
+    {
+        let offset: u64 = remaining -| 1;
+        let entry_position: u64 = (inner_call.arg_b as u64) +| offset;
+        let outcome: PeelCallLoans = match {
+            remaining == 0 -> {
+                let peeled: u64 = start_active -| active;
+                PeelCallLoans {
+                    ok: peeled > 0 && (peeled <= 1 || isolated),
+                    next_active: active,
+                    isolated: peeled <= 1 || isolated,
+                    preserve_mask: preserve_mask
+                }
+            },
+            entry_position >= program.args.length || entry_position >= program.arg_count ->
+                PeelCallLoans {
+                    ok: false,
+                    next_active: start_active,
+                    isolated: false,
+                    preserve_mask: 0u64
+                },
+            _ -> {
+                let argument_id: u32 = |lowered_program|::args_at(program, entry_position);
+                let argument_slot: u64 = (argument_id as u64) -| 1;
+                match {
+                    argument_id == 0 || argument_id >= inner_call_id || argument_slot >= program.insts.length ->
+                        PeelCallLoans {
+                            ok: false,
+                            next_active: start_active,
+                            isolated: false,
+                            preserve_mask: 0u64
+                        },
+                    _ -> {
+                        let arg_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, argument_slot);
+                        let nested_call: bool8 = arg_inst.op == |lowered_program|::OP_CALL && arg_inst.imm_u64 > 0u64 && |check_workspace|::inst_slot_in_window(
+                            workspace,
+                            argument_slot
+                        ) && |check_workspace|::first_use_at(workspace, argument_slot) == inner_call_id;
+                        match nested_call {
+                            true -> {
+                                let sub: PeelCallLoans = peel_call_loans_flat(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    arg_inst,
+                                    argument_id,
+                                    block_idx,
+                                    arg_inst.imm_u64,
+                                    active,
+                                    active,
+                                    true
+                                );
+                                match sub.ok && sub.next_active <= active {
+                                    true -> {
+                                        let next_preserve: u64 = match selected != 0u32 && remaining != (selected as u64) {
+                                            true -> mark_preserved_range(workspace.loan_count, sub.next_active, active, preserve_mask | sub.preserve_mask),
+                                            false -> preserve_mask | sub.preserve_mask
+                                        };
+                                        peel_call_loans_step(
+                                            program,
+                                            facts,
+                                            workspace,
+                                            inner_call,
+                                            inner_call_id,
+                                            block_idx,
+                                            selected,
+                                            remaining - 1,
+                                            sub.next_active,
+                                            start_active,
+                                            isolated && sub.isolated,
+                                            next_preserve
+                                        )
+                                    },
+                                    false -> PeelCallLoans {
+                                            ok: false,
+                                            next_active: start_active,
+                                            isolated: false,
+                                            preserve_mask: 0u64
+                                        }
+                                }
+                            },
+                            false -> {
+                                let step: PeelCallStep = peel_single_call_arg(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    inner_call,
+                                    inner_call_id,
+                                    offset,
+                                    block_idx,
+                                    active,
+                                    argument_id,
+                                    argument_slot
+                                );
+                                match step.ok {
+                                    true -> {
+                                        let next_preserve: u64 = match selected != 0u32 && remaining != (selected as u64) && step.next_active <= active {
+                                            true -> mark_preserved_range(workspace.loan_count, step.next_active, active, preserve_mask),
+                                            false -> preserve_mask
+                                        };
+                                        peel_call_loans_step(
+                                            program,
+                                            facts,
+                                            workspace,
+                                            inner_call,
+                                            inner_call_id,
+                                            block_idx,
+                                            selected,
+                                            remaining - 1,
+                                            step.next_active,
+                                            start_active,
+                                            isolated && step.safe,
+                                            next_preserve
+                                        )
+                                    },
+                                    false -> PeelCallLoans {
+                                            ok: false,
+                                            next_active: start_active,
+                                            isolated: false,
+                                            preserve_mask: 0u64
+                                        }
+                                }
+                            }
                         }
                     }
                 }
@@ -2974,6 +3597,8 @@ machine finish_call_temporaries(
     isolated: bool8,
     has_other_ref: bool8,
     callee_preserves: bool8,
+    escaping_param_mask: u64,
+    stopped_at_escaping: bool8,
     peeled_values: @mutable [u32],
     peeled_count: u64,
     peeled_locals: @mutable [u32],
@@ -2996,7 +3621,7 @@ machine finish_call_temporaries(
     };
     let outcome: TemporaryLoansResult = match {
         remaining == 0 ->
-            match deferred_count > 0u64 {
+            match deferred_count > 0u64 && !stopped_at_escaping {
                 true ->
                     peel_deferred_local_calls(
                         program,
@@ -3016,7 +3641,7 @@ machine finish_call_temporaries(
                         preserve_mask
                     ),
                 false ->
-                    match (released <= 1 && !has_other_ref) || isolated {
+                    match (released <= 1 && !has_other_ref && !stopped_at_escaping) || isolated {
                         true ->
                             TemporaryLoansResult {
                                 released: released,
@@ -3038,11 +3663,55 @@ machine finish_call_temporaries(
                     |lowered_program|::locals_at(program, parameter).type_id as u32,
                 _ -> |lowered_types|::TYPE_NONE
             };
+            let arg_escapes: bool8 = offset < 64u64 && (escaping_param_mask & (1u64 << offset)) != 0u64;
             match {
                 argument_id == 0 || argument_id >= call_id || slot >= program.insts.length || formal == |lowered_types|::TYPE_NONE -> none,
                 _ -> {
                     let argument: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+                    let formal_is_reference: bool8 = |lowered_types|::type_kind(@facts.pool, formal) == |lowered_types|::TY_KIND_REFERENCE;
+                    let formal_access: u32 = match formal_is_reference {
+                        true -> |lowered_types|::type_data_b(@facts.pool, formal),
+                        false -> |lowered_types|::REF_ACCESS_SHARED
+                    };
+                    let formal_ref_safe: bool8 = |value_storage|::reference_free(program, facts, formal) || (formal_is_reference && (formal_access == |lowered_types|::REF_ACCESS_SHARED
+                        || ((formal_access == |lowered_types|::REF_ACCESS_MUTABLE || formal_access == |lowered_types|::REF_ACCESS_WRITE_ONLY)
+                        && (callee_preserves || referent_is_value_storage(program, facts, |lowered_types|::type_data_a(@facts.pool, formal))))))
+                        || (!formal_is_reference && (callee_preserves || formal_mut_referents_are_value_storage(program, facts, formal, 6u32)));
                     match {
+                        arg_escapes || stopped_at_escaping -> {
+                            let owns_top_or_call_loan: bool8 = (active > 0 && active <= workspace.loans.length && |check_workspace|::loans_at(
+                                workspace,
+                                active - 1
+                            ).instruction == argument_id) || argument.op == |lowered_program|::OP_BORROW || argument.op == |lowered_program|::OP_COLLECTION_WINDOW
+                                || argument.op == |lowered_program|::OP_CALL;
+                            match call_arg_type_compatible(@facts.pool, formal, argument.type_id as u32) && formal_ref_safe {
+                                true ->
+                                    finish_call_temporaries(
+                                        program,
+                                        facts,
+                                        workspace,
+                                        call,
+                                        call_id,
+                                        block_idx,
+                                        first,
+                                        remaining - 1,
+                                        active,
+                                        isolated && formal_ref_safe,
+                                        true,
+                                        callee_preserves,
+                                        escaping_param_mask,
+                                        stopped_at_escaping || (arg_escapes && owns_top_or_call_loan),
+                                        peeled_values,
+                                        peeled_count,
+                                        peeled_locals,
+                                        peeled_local_count,
+                                        deferred,
+                                        deferred_count,
+                                        preserve_mask
+                                    ),
+                                false -> none
+                            }
+                        },
                         argument.op == |lowered_program|::OP_BORROW || argument.op == |lowered_program|::OP_COLLECTION_WINDOW -> {
                             let window: bool8 = argument.op == |lowered_program|::OP_COLLECTION_WINDOW;
                             let access: u32 = match window {
@@ -3069,6 +3738,8 @@ machine finish_call_temporaries(
                                         isolated,
                                         has_other_ref,
                                         callee_preserves,
+                                        escaping_param_mask,
+                                        stopped_at_escaping,
                                         peeled_values,
                                         peeled_count,
                                         peeled_locals,
@@ -3134,6 +3805,8 @@ machine finish_call_temporaries(
                                                 isolated && safe && base_peel.isolated,
                                                 has_other_ref,
                                                 callee_preserves,
+                                                escaping_param_mask,
+                                                stopped_at_escaping,
                                                 peeled_values,
                                                 next_peeled,
                                                 peeled_locals,
@@ -3161,6 +3834,8 @@ machine finish_call_temporaries(
                                 isolated,
                                 has_other_ref,
                                 callee_preserves,
+                                escaping_param_mask,
+                                stopped_at_escaping,
                                 peeled_values,
                                 peeled_count,
                                 peeled_locals,
@@ -3169,18 +3844,8 @@ machine finish_call_temporaries(
                                 deferred_count,
                                 preserve_mask
                             ),
-                        |lowered_types|::type_kind(@facts.pool, formal) == |lowered_types|::TY_KIND_REFERENCE || |value_storage|::mutable_reference_free(program, facts, formal) -> {
-                            let formal_is_reference: bool8 = |lowered_types|::type_kind(@facts.pool, formal) == |lowered_types|::TY_KIND_REFERENCE;
-                            let formal_access: u32 = match formal_is_reference {
-                                true -> |lowered_types|::type_data_b(@facts.pool, formal),
-                                false -> |lowered_types|::REF_ACCESS_SHARED
-                            };
-                            let ref_safe: bool8 = formal_access == |lowered_types|::REF_ACCESS_SHARED || ((formal_access == |lowered_types|::REF_ACCESS_MUTABLE
-                                || formal_access == |lowered_types|::REF_ACCESS_WRITE_ONLY) && (callee_preserves || referent_is_value_storage(
-                                program,
-                                facts,
-                                |lowered_types|::type_data_a(@facts.pool, formal)
-                            )));
+                        formal_is_reference || |value_storage|::mutable_reference_free(program, facts, formal) || callee_preserves || formal_mut_referents_are_value_storage(program, facts, formal, 6u32) -> {
+                            let ref_safe: bool8 = formal_ref_safe;
                             let direct_call: bool8 = argument.op == |lowered_program|::OP_CALL && argument.imm_u64 > 0 && |check_workspace|::inst_slot_in_window(
                                 workspace,
                                 slot
@@ -3228,6 +3893,8 @@ machine finish_call_temporaries(
                                         isolated && ref_safe && peeled.isolated,
                                         has_other_ref,
                                         callee_preserves,
+                                        escaping_param_mask,
+                                        stopped_at_escaping,
                                         peeled_values,
                                         peeled_count + 1,
                                         peeled_locals,
@@ -3254,6 +3921,8 @@ machine finish_call_temporaries(
                                         isolated && ref_safe && peeled.isolated,
                                         has_other_ref,
                                         callee_preserves,
+                                        escaping_param_mask,
+                                        stopped_at_escaping,
                                         peeled_values,
                                         peeled_count + 2,
                                         peeled_locals,
@@ -3285,6 +3954,8 @@ machine finish_call_temporaries(
                                         isolated,
                                         has_other_ref,
                                         callee_preserves,
+                                        escaping_param_mask,
+                                        stopped_at_escaping,
                                         peeled_values,
                                         peeled_count,
                                         peeled_locals,
@@ -3308,6 +3979,8 @@ machine finish_call_temporaries(
                                         isolated,
                                         true,
                                         callee_preserves,
+                                        escaping_param_mask,
+                                        stopped_at_escaping,
                                         peeled_values,
                                         peeled_count,
                                         peeled_locals,
@@ -3376,6 +4049,589 @@ machine callee_return_independent_of_call_params(
     }
 }
 
+data ReturnParamMask [copy] {
+    ok: bool8;
+    mask: u64;
+}
+
+machine return_param_in_queue(
+    queue: @[u32; 64],
+    tail: u64,
+    offset: u64,
+    needle: u32
+) -> bool8
+    requires offset <= tail && tail <= 64u64
+    terminates by tail - offset
+{
+    let found: bool8 = match offset == tail {
+        true -> false,
+        false ->
+            match queue[offset] == needle {
+                true -> true,
+                false -> return_param_in_queue(queue, tail, offset + 1u64, needle)
+            }
+    };
+    found
+}
+
+machine return_param_enqueue_value(
+    queue: @mutable [u32; 64],
+    tail: u64,
+    value_id: u32
+) -> u64
+    requires tail <= 65u64
+    ensures result <= 65u64
+{
+    let next_tail: u64 = match {
+        tail > 64u64 -> 65u64,
+        value_id == 0u32 -> tail,
+        return_param_in_queue(queue, tail, 0u64, value_id) -> tail,
+        tail == 64u64 -> 65u64,
+        _ -> {
+            queue[tail] = value_id;
+            tail + 1u64
+        }
+    };
+    next_tail
+}
+
+machine return_param_seed_returns(
+    program: @|lowered_program|::LoweredProgram,
+    b_start: u64,
+    offset: u64,
+    b_count: u64,
+    queue: @mutable [u32; 64],
+    tail: u64
+) -> u64
+    requires offset <= b_count && tail <= 65u64
+    ensures result <= 65u64
+    terminates by b_count - offset
+{
+    let res: u64 = match offset == b_count || tail > 64u64 {
+        true -> tail,
+        false -> {
+            let b_slot: u64 = b_start +| offset;
+            match b_slot >= program.blocks.length || b_slot >= (program.block_count as u64) {
+                true -> 65u64,
+                false -> {
+                    let block_record: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, b_slot);
+                    let next_tail: u64 = match block_record.terminator_kind == |lowered_program|::TERM_RETURN {
+                        true -> return_param_enqueue_value(queue, tail, block_record.term_val_a),
+                        false -> tail
+                    };
+                    return_param_seed_returns(program, b_start, offset + 1u64, b_count, queue, next_tail)
+                }
+            }
+        }
+    };
+    res
+}
+
+machine return_param_push_local_stores_in_block(
+    program: @|lowered_program|::LoweredProgram,
+    local_id: u32,
+    cursor: u64,
+    end: u64,
+    queue: @mutable [u32; 64],
+    tail: u64
+) -> u64
+    requires cursor <= end && end <= program.insts.length && tail <= 65u64
+    ensures result <= 65u64
+    terminates by end - cursor
+{
+    let res: u64 = match cursor == end || tail > 64u64 {
+        true -> tail,
+        false -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+            let next_tail: u64 = match row.op == |lowered_program|::OP_STORE_LOCAL && row.arg_a == local_id {
+                true -> return_param_enqueue_value(queue, tail, row.arg_b),
+                false -> tail
+            };
+            return_param_push_local_stores_in_block(program, local_id, cursor + 1u64, end, queue, next_tail)
+        }
+    };
+    res
+}
+
+machine return_param_push_local_stores(
+    program: @|lowered_program|::LoweredProgram,
+    b_start: u64,
+    offset: u64,
+    b_count: u64,
+    local_id: u32,
+    queue: @mutable [u32; 64],
+    tail: u64
+) -> u64
+    requires offset <= b_count && tail <= 65u64
+    ensures result <= 65u64
+    terminates by b_count - offset
+{
+    let res: u64 = match offset == b_count || tail > 64u64 {
+        true -> tail,
+        false -> {
+            let b_slot: u64 = b_start +| offset;
+            match b_slot >= program.blocks.length {
+                true -> 65u64,
+                false -> {
+                    let block_record: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, b_slot);
+                    let i_start: u64 = block_record.inst_start as u64;
+                    let i_end: u64 = i_start +| (block_record.inst_count as u64);
+                    match i_start <= i_end && i_end <= program.insts.length {
+                        true -> {
+                            let next_tail: u64 = return_param_push_local_stores_in_block(program, local_id, i_start, i_end, queue, tail);
+                            return_param_push_local_stores(program, b_start, offset + 1u64, b_count, local_id, queue, next_tail)
+                        },
+                        false -> 65u64
+                    }
+                }
+            }
+        }
+    };
+    res
+}
+
+machine return_param_push_jump_inputs(
+    program: @|lowered_program|::LoweredProgram,
+    b_start: u64,
+    offset: u64,
+    b_count: u64,
+    target_block_id: u32,
+    queue: @mutable [u32; 64],
+    tail: u64
+) -> u64
+    requires offset <= b_count && tail <= 65u64
+    ensures result <= 65u64
+    terminates by b_count - offset
+{
+    let res: u64 = match offset == b_count || tail > 64u64 {
+        true -> tail,
+        false -> {
+            let b_slot: u64 = b_start +| offset;
+            match b_slot >= program.blocks.length {
+                true -> 65u64,
+                false -> {
+                    let block_record: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, b_slot);
+                    let next_tail: u64 = match block_record.terminator_kind == |lowered_program|::TERM_JUMP && block_record.term_target_true == target_block_id {
+                        true -> return_param_enqueue_value(queue, tail, block_record.term_val_a),
+                        false -> tail
+                    };
+                    return_param_push_jump_inputs(program, b_start, offset + 1u64, b_count, target_block_id, queue, next_tail)
+                }
+            }
+        }
+    };
+    res
+}
+
+machine return_param_push_reference_args(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    start: u64,
+    offset: u64,
+    count: u64,
+    queue: @mutable [u32; 64],
+    tail: u64
+) -> u64
+    requires offset <= count && tail <= 65u64
+    ensures result <= 65u64
+    terminates by count - offset
+{
+    let res: u64 = match offset == count || tail > 64u64 {
+        true -> tail,
+        false -> {
+            let argument_position: u64 = start +| offset;
+            match argument_position >= program.args.length || argument_position >= (program.arg_count as u64) {
+                true -> 65u64,
+                false -> {
+                    let arg_id: u32 = |lowered_program|::args_at(program, argument_position);
+                    let aslot: u64 = (arg_id as u64) -| 1u64;
+                    match arg_id == 0u32 || aslot >= program.insts.length {
+                        true -> 65u64,
+                        false -> {
+                            let next_tail: u64 = match |value_storage|::reference_free(
+                                    program,
+                                    facts,
+                                    |lowered_program|::insts_at(program, aslot).type_id as u32
+                                ) {
+                                true -> tail,
+                                false -> return_param_enqueue_value(queue, tail, arg_id)
+                            };
+                            return_param_push_reference_args(program, facts, start, offset + 1u64, count, queue, next_tail)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    res
+}
+
+machine return_param_push_masked_call_args(
+    program: @|lowered_program|::LoweredProgram,
+    start: u64,
+    offset: u64,
+    count: u64,
+    mask: u64,
+    queue: @mutable [u32; 64],
+    tail: u64
+) -> u64
+    requires offset <= count && tail <= 65u64
+    ensures result <= 65u64
+    terminates by count - offset
+{
+    let res: u64 = match {
+        tail > 64u64 -> 65u64,
+        mask == 0u64 -> tail,
+        offset == count -> 65u64,
+        _ -> {
+            let argument_position: u64 = start +| offset;
+            match argument_position >= program.args.length || argument_position >= (program.arg_count as u64) {
+                true -> 65u64,
+                false -> {
+                    let next_tail: u64 = match (mask & 1u64) != 0u64 {
+                        true -> return_param_enqueue_value(queue, tail, |lowered_program|::args_at(program, argument_position)),
+                        false -> tail
+                    };
+                    return_param_push_masked_call_args(program, start, offset + 1u64, count, mask >> 1u64, queue, next_tail)
+                }
+            }
+        }
+    };
+    res
+}
+
+machine trace_machine_return_params_leaf(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    callee_slot: u64
+) -> ReturnParamMask {
+    let outcome: ReturnParamMask = match {
+        callee_slot >= program.machines.length || callee_slot >= (program.machine_count as u64) -> ReturnParamMask { .. },
+        callee_slot < program.machine_meta.length && |lowered_program|::machine_result_lifetime_binder_at(program, callee_slot) ->
+            ReturnParamMask {
+                ok: true,
+                mask: |lowered_program|::machine_result_lifetime_params_at(program, callee_slot)
+            },
+        _ -> {
+            let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
+            match callee.block_count == 0u32 {
+                true -> ReturnParamMask { .. },
+                false -> {
+                    mutable queue: [u32; 64];
+                    let seed_tail: u64 = return_param_seed_returns(program, callee.block_start as u64, 0u64, callee.block_count as u64, @mutable queue, 0u64);
+                    match seed_tail <= 64u64 {
+                        false -> ReturnParamMask { .. },
+                        true -> drain_leaf(program, facts, callee, @mutable queue, 0u64, seed_tail, 0u64, 64u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine drain_leaf(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        callee: |lowered_program|::LoweredMachine,
+        queue: @mutable [u32; 64],
+        head: u64,
+        tail: u64,
+        mask: u64,
+        fuel: u64
+    ) -> ReturnParamMask
+        requires head <= tail && tail <= 64u64
+        terminates by fuel
+    {
+        let res: ReturnParamMask = match {
+            head == tail -> ReturnParamMask { ok: true, mask: mask },
+            fuel == 0u64 -> ReturnParamMask { .. },
+            _ -> {
+                let value_id: u32 = queue[head];
+                let slot: u64 = (value_id as u64) -| 1u64;
+                match value_id == 0u32 || slot >= program.insts.length {
+                    true -> ReturnParamMask { .. },
+                    false -> {
+                        let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+                        let p_start: u64 = callee.param_start as u64;
+                        let p_count: u64 = callee.param_count as u64;
+                        match {
+                            row.op == |lowered_program|::OP_CONST_BYTES || row.op == |lowered_program|::OP_CONST_INT || row.op == |lowered_program|::OP_CONST_UINT || row.op == |lowered_program|::OP_CONST_BOOL || row.op == |lowered_program|::OP_CONST_FLOAT || row.op == |lowered_program|::OP_CONST_INTEGER128 || row.op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
+                                drain_leaf(program, facts, callee, queue, head + 1u64, tail, mask, fuel - 1u64),
+                            row.op == |lowered_program|::OP_PARAM || row.op == |lowered_program|::OP_LOAD_LOCAL -> {
+                                let lslot: u64 = (row.arg_a as u64) -| 1u64;
+                                match row.arg_a == 0u32 || lslot >= program.locals.length || lslot >= (program.local_count as u64) {
+                                    true -> ReturnParamMask { .. },
+                                    false -> {
+                                        let loc: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, lslot);
+                                        match {
+                                            loc.is_param && lslot >= p_start && lslot - p_start < p_count && lslot - p_start < 64u64 ->
+                                                drain_leaf(program, facts, callee, queue, head + 1u64, tail, mask | (1u64 << (lslot - p_start)), fuel - 1u64),
+                                            !loc.is_param && !loc.is_mutable -> {
+                                                let next_tail: u64 = return_param_push_local_stores(
+                                                    program,
+                                                    callee.block_start as u64,
+                                                    0u64,
+                                                    callee.block_count as u64,
+                                                    row.arg_a,
+                                                    queue,
+                                                    tail
+                                                );
+                                                match next_tail >= tail && next_tail <= 64u64 {
+                                                    true -> drain_leaf(program, facts, callee, queue, head + 1u64, next_tail, mask, fuel - 1u64),
+                                                    false -> ReturnParamMask { .. }
+                                                }
+                                            },
+                                            _ -> ReturnParamMask { .. }
+                                        }
+                                    }
+                                }
+                            },
+                            row.op == |lowered_program|::OP_BLOCK_PARAM -> {
+                                let blk_slot: u64 = find_block_of_inst(program, callee.block_start as u64, 0u64, callee.block_count as u64, slot);
+                                match blk_slot >= program.blocks.length || blk_slot >= 4294967295u64 {
+                                    true -> ReturnParamMask { .. },
+                                    false -> {
+                                        let next_tail: u64 = return_param_push_jump_inputs(
+                                            program,
+                                            callee.block_start as u64,
+                                            0u64,
+                                            callee.block_count as u64,
+                                            (blk_slot + 1u64) as u32,
+                                            queue,
+                                            tail
+                                        );
+                                        match next_tail >= tail && next_tail <= 64u64 {
+                                            true -> drain_leaf(program, facts, callee, queue, head + 1u64, next_tail, mask, fuel - 1u64),
+                                            false -> ReturnParamMask { .. }
+                                        }
+                                    }
+                                }
+                            },
+                            row.op == |lowered_program|::OP_COLLECTION_WINDOW || row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_FIELD_READ || row.op == |lowered_program|::OP_INDEX_READ || row.op == |lowered_program|::OP_CAST || row.op == |lowered_program|::OP_DEREF || row.op == |lowered_program|::OP_UPGRADE_MUTABILITY -> {
+                                let next_tail: u64 = return_param_enqueue_value(queue, tail, row.arg_a);
+                                match next_tail >= tail && next_tail <= 64u64 {
+                                    true -> drain_leaf(program, facts, callee, queue, head + 1u64, next_tail, mask, fuel - 1u64),
+                                    false -> ReturnParamMask { .. }
+                                }
+                            },
+                            row.op == |lowered_program|::OP_STRUCT_INIT || row.op == |lowered_program|::OP_CASE_INIT || row.op == |lowered_program|::OP_ARRAY_INIT -> {
+                                let next_tail: u64 = return_param_push_reference_args(program, facts, row.arg_a as u64, 0u64, row.arg_b as u64, queue, tail);
+                                match next_tail >= tail && next_tail <= 64u64 {
+                                    true -> drain_leaf(program, facts, callee, queue, head + 1u64, next_tail, mask, fuel - 1u64),
+                                    false -> ReturnParamMask { .. }
+                                }
+                            },
+                            row.op == |lowered_program|::OP_CALL && row.arg_a != 0u32 -> {
+                                let sub_id: u32 = |lowered_program|::find_machine_by_spec(program, row.arg_a);
+                                let sub_slot: u64 = (sub_id as u64) -| 1u64;
+                                match sub_id != 0u32 && sub_slot < program.machine_meta.length && |lowered_program|::machine_result_lifetime_binder_at(
+                                        program,
+                                        sub_slot
+                                    ) {
+                                    false -> ReturnParamMask { .. },
+                                    true -> {
+                                        let next_tail: u64 = return_param_push_masked_call_args(
+                                            program,
+                                            row.arg_b as u64,
+                                            0u64,
+                                            row.imm_u64,
+                                            |lowered_program|::machine_result_lifetime_params_at(program, sub_slot),
+                                            queue,
+                                            tail
+                                        );
+                                        match next_tail >= tail && next_tail <= 64u64 {
+                                            true -> drain_leaf(program, facts, callee, queue, head + 1u64, next_tail, mask, fuel - 1u64),
+                                            false -> ReturnParamMask { .. }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> ReturnParamMask { .. }
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+}
+
+machine trace_machine_return_params(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    callee_slot: u64
+) -> ReturnParamMask {
+    let outcome: ReturnParamMask = match {
+        callee_slot >= program.machines.length || callee_slot >= (program.machine_count as u64) -> ReturnParamMask { .. },
+        callee_slot < program.machine_meta.length && |lowered_program|::machine_result_lifetime_binder_at(program, callee_slot) ->
+            ReturnParamMask {
+                ok: true,
+                mask: |lowered_program|::machine_result_lifetime_params_at(program, callee_slot)
+            },
+        _ -> {
+            let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
+            match callee.block_count == 0u32 {
+                true -> ReturnParamMask { .. },
+                false -> {
+                    mutable queue: [u32; 64];
+                    let seed_tail: u64 = return_param_seed_returns(program, callee.block_start as u64, 0u64, callee.block_count as u64, @mutable queue, 0u64);
+                    match seed_tail <= 64u64 {
+                        false -> ReturnParamMask { .. },
+                        true -> drain_outer(program, facts, callee, @mutable queue, 0u64, seed_tail, 0u64, 64u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine drain_outer(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        callee: |lowered_program|::LoweredMachine,
+        queue: @mutable [u32; 64],
+        head: u64,
+        tail: u64,
+        mask: u64,
+        fuel: u64
+    ) -> ReturnParamMask
+        requires head <= tail && tail <= 64u64
+        terminates by fuel
+    {
+        let res: ReturnParamMask = match {
+            head == tail -> ReturnParamMask { ok: true, mask: mask },
+            fuel == 0u64 -> ReturnParamMask { .. },
+            _ -> {
+                let value_id: u32 = queue[head];
+                let slot: u64 = (value_id as u64) -| 1u64;
+                match value_id == 0u32 || slot >= program.insts.length {
+                    true -> ReturnParamMask { .. },
+                    false -> {
+                        let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+                        let p_start: u64 = callee.param_start as u64;
+                        let p_count: u64 = callee.param_count as u64;
+                        match {
+                            row.op == |lowered_program|::OP_CONST_BYTES || row.op == |lowered_program|::OP_CONST_INT || row.op == |lowered_program|::OP_CONST_UINT || row.op == |lowered_program|::OP_CONST_BOOL || row.op == |lowered_program|::OP_CONST_FLOAT || row.op == |lowered_program|::OP_CONST_INTEGER128 || row.op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
+                                drain_outer(program, facts, callee, queue, head + 1u64, tail, mask, fuel - 1u64),
+                            row.op == |lowered_program|::OP_PARAM || row.op == |lowered_program|::OP_LOAD_LOCAL -> {
+                                let lslot: u64 = (row.arg_a as u64) -| 1u64;
+                                match row.arg_a == 0u32 || lslot >= program.locals.length || lslot >= (program.local_count as u64) {
+                                    true -> ReturnParamMask { .. },
+                                    false -> {
+                                        let loc: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, lslot);
+                                        match {
+                                            loc.is_param && lslot >= p_start && lslot - p_start < p_count && lslot - p_start < 64u64 ->
+                                                drain_outer(program, facts, callee, queue, head + 1u64, tail, mask | (1u64 << (lslot - p_start)), fuel - 1u64),
+                                            !loc.is_param && !loc.is_mutable -> {
+                                                let next_tail: u64 = return_param_push_local_stores(
+                                                    program,
+                                                    callee.block_start as u64,
+                                                    0u64,
+                                                    callee.block_count as u64,
+                                                    row.arg_a,
+                                                    queue,
+                                                    tail
+                                                );
+                                                match next_tail >= tail && next_tail <= 64u64 {
+                                                    true -> drain_outer(program, facts, callee, queue, head + 1u64, next_tail, mask, fuel - 1u64),
+                                                    false -> ReturnParamMask { .. }
+                                                }
+                                            },
+                                            _ -> ReturnParamMask { .. }
+                                        }
+                                    }
+                                }
+                            },
+                            row.op == |lowered_program|::OP_BLOCK_PARAM -> {
+                                let blk_slot: u64 = find_block_of_inst(program, callee.block_start as u64, 0u64, callee.block_count as u64, slot);
+                                match blk_slot >= program.blocks.length || blk_slot >= 4294967295u64 {
+                                    true -> ReturnParamMask { .. },
+                                    false -> {
+                                        let next_tail: u64 = return_param_push_jump_inputs(
+                                            program,
+                                            callee.block_start as u64,
+                                            0u64,
+                                            callee.block_count as u64,
+                                            (blk_slot + 1u64) as u32,
+                                            queue,
+                                            tail
+                                        );
+                                        match next_tail >= tail && next_tail <= 64u64 {
+                                            true -> drain_outer(program, facts, callee, queue, head + 1u64, next_tail, mask, fuel - 1u64),
+                                            false -> ReturnParamMask { .. }
+                                        }
+                                    }
+                                }
+                            },
+                            row.op == |lowered_program|::OP_COLLECTION_WINDOW || row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_FIELD_READ || row.op == |lowered_program|::OP_INDEX_READ || row.op == |lowered_program|::OP_CAST || row.op == |lowered_program|::OP_DEREF || row.op == |lowered_program|::OP_UPGRADE_MUTABILITY -> {
+                                let next_tail: u64 = return_param_enqueue_value(queue, tail, row.arg_a);
+                                match next_tail >= tail && next_tail <= 64u64 {
+                                    true -> drain_outer(program, facts, callee, queue, head + 1u64, next_tail, mask, fuel - 1u64),
+                                    false -> ReturnParamMask { .. }
+                                }
+                            },
+                            row.op == |lowered_program|::OP_STRUCT_INIT || row.op == |lowered_program|::OP_CASE_INIT || row.op == |lowered_program|::OP_ARRAY_INIT -> {
+                                let next_tail: u64 = return_param_push_reference_args(program, facts, row.arg_a as u64, 0u64, row.arg_b as u64, queue, tail);
+                                match next_tail >= tail && next_tail <= 64u64 {
+                                    true -> drain_outer(program, facts, callee, queue, head + 1u64, next_tail, mask, fuel - 1u64),
+                                    false -> ReturnParamMask { .. }
+                                }
+                            },
+                            row.op == |lowered_program|::OP_CALL && row.arg_a != 0u32 -> {
+                                let sub_id: u32 = |lowered_program|::find_machine_by_spec(program, row.arg_a);
+                                match sub_id == 0u32 {
+                                    true -> ReturnParamMask { .. },
+                                    false -> {
+                                        let sub: ReturnParamMask = trace_machine_return_params_leaf(program, facts, (sub_id - 1u32) as u64);
+                                        match sub.ok {
+                                            false -> ReturnParamMask { .. },
+                                            true -> {
+                                                let next_tail: u64 = return_param_push_masked_call_args(
+                                                    program,
+                                                    row.arg_b as u64,
+                                                    0u64,
+                                                    row.imm_u64,
+                                                    sub.mask,
+                                                    queue,
+                                                    tail
+                                                );
+                                                match next_tail >= tail && next_tail <= 64u64 {
+                                                    true -> drain_outer(program, facts, callee, queue, head + 1u64, next_tail, mask, fuel - 1u64),
+                                                    false -> ReturnParamMask { .. }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> ReturnParamMask { .. }
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+}
+
+machine callee_return_param_mask(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    call: |lowered_program|::LoweredInst
+) -> ReturnParamMask {
+    let outcome: ReturnParamMask = match call.op == |lowered_program|::OP_CALL && call.arg_a != 0u32 {
+        false -> ReturnParamMask { .. },
+        true -> {
+            let callee_id: u32 = |lowered_program|::find_machine_by_spec(program, call.arg_a);
+            match callee_id == 0u32 {
+                true -> ReturnParamMask { .. },
+                false -> trace_machine_return_params(program, facts, (callee_id - 1u32) as u64)
+            }
+        }
+    };
+    outcome
+}
+
 // Close only a suffix of fresh loans consumed by this call. Validate the
 // entire argument list before retiring any definition. An aggregate, an
 // earlier use, or an escaping result keeps the loans live.
@@ -3390,9 +4646,15 @@ machine finish_call_borrows(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
 ) {
     let count: u64 = workspace.loan_count;
+    let needs_return_escape_mask: bool8 = call.type_id != |lowered_types|::TYPE_UNIT && !|value_storage|::reference_free(program, facts, call.type_id as u32)
+        && !callee_return_independent_of_call_params(program, facts, call);
+    let return_deps: ReturnParamMask = match needs_return_escape_mask {
+        true -> callee_return_param_mask(program, facts, call),
+        false -> ReturnParamMask { ok: true, mask: 0u64 }
+    };
     match {
         count == 0 || count > workspace.loans.length || call.imm_u64 == 0 -> {},
-        call.type_id != |lowered_types|::TYPE_UNIT && !|value_storage|::reference_free(program, facts, call.type_id as u32) && !callee_return_independent_of_call_params(program, facts, call) -> {},
+        needs_return_escape_mask && (!return_deps.ok || return_deps.mask == 0u64) -> {},
         _ -> {
             mutable peeled_values: [u32; 32];
             mutable peeled_locals: [u32; 32];
@@ -3409,6 +4671,8 @@ machine finish_call_borrows(
                 count,
                 true,
                 false,
+                false,
+                return_deps.mask,
                 false,
                 @mutable peeled_values[..],
                 0,
@@ -3438,6 +4702,8 @@ machine finish_call_borrows(
                         true,
                         false,
                         true,
+                        return_deps.mask,
+                        false,
                         @mutable peeled_values[..],
                         0,
                         @mutable peeled_locals[..],
