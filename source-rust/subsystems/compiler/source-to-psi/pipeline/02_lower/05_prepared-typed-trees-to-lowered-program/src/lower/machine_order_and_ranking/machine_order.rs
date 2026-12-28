@@ -44,15 +44,6 @@ impl<'m> ModuleWalks<'m> {
         self.analyses.map(ModuleAnalyses::into_reusable)
     }
 
-    pub(crate) fn from_reusable(
-        module: &'m TerminalModule,
-        nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
-        carried: Option<ReusableModuleAnalyses>,
-        mutated_slots: &[usize],
-    ) -> Self {
-        Self::from_reusable_split(module, nominal_calls, carried, &[], mutated_slots)
-    }
-
     pub(crate) fn from_reusable_cleanup_only(
         module: &'m TerminalModule,
         nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
@@ -215,6 +206,11 @@ pub(crate) struct MachineOrderPass<'a> {
     pub(crate) carried: Option<ReusableModuleAnalyses>,
     pub(crate) local_only_dirty: &'a [usize],
     pub(crate) summary_changed_dirty: &'a [usize],
+    /// True when every `ApplyOutcome::LocalOnly` emitted by this pass's `apply`
+    /// callback only edits non-`InvokeOwned` cleanup rosters, so subsequent
+    /// waves can patch `edge.definitions` in place via
+    /// `from_reusable_cleanup_only` instead of re-adapting descriptor rows.
+    pub(crate) apply_local_is_cleanup_only: bool,
 }
 
 /// Stream planning and application in bounded bottom-up call-graph waves so
@@ -238,6 +234,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
         mut carried,
         local_only_dirty,
         summary_changed_dirty,
+        apply_local_is_cleanup_only,
     } = pass;
     let count = module.machines.len();
     if count == 0 {
@@ -249,39 +246,286 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
             },
         ));
     }
+    // Probe pre-settled plans first so sparse follow-up rounds (e.g. Round 2
+    // after a small number of reference-end edits) schedule bottom-up waves
+    // only over the unsettled subset instead of all `count` machines.
+    let mut pre_settled: Vec<Option<Plan>> = (0..count)
+        .map(|slot| settled(&module.machines[slot], &module.types.structural_types))
+        .collect();
+    let unsettled_slots: Vec<usize> = (0..count)
+        .filter(|&slot| pre_settled[slot].is_none())
+        .collect();
+    let evict_between_waves = count > crate::KEEP_WARM_STORAGE_MACHINES;
+    if unsettled_slots.len() * 4 < count {
+        let mut mutated: arena::IdSet<MachineId> = arena::IdSet::new();
+        let mut any_mutated = false;
+        let mut local_dirty = local_only_dirty.to_vec();
+        let mut local_is_cleanup_only = false;
+        let mut summary_dirty = summary_changed_dirty.to_vec();
+        let mut pending = unsettled_slots;
+        let mut applied = vec![false; count];
+        let mut wave_plans: Vec<Option<Plan>> = Vec::new();
+        let mut stale_positions: Vec<usize> = Vec::new();
+        let mut slot_to_wave_pos: Vec<u32> = vec![u32::MAX; count];
+        let mut apply_order: Vec<usize> = Vec::new();
+        while !pending.is_empty() {
+            let waves = terminal_semantics::borrowed_storage::bottom_up_slot_waves(
+                module,
+                &pending,
+                crate::PLAN_WAVE,
+            );
+            for wave in waves {
+                wave_plans.clear();
+                wave_plans.resize_with(wave.len(), || None);
+                let next_carried = {
+                    let module = &*module;
+                    let mut walks = if local_is_cleanup_only && summary_dirty.is_empty() {
+                        ModuleWalks::from_reusable_cleanup_only(
+                            module,
+                            nominal_calls,
+                            carried.take(),
+                            &local_dirty,
+                        )
+                    } else {
+                        ModuleWalks::from_reusable_split(
+                            module,
+                            nominal_calls,
+                            carried.take(),
+                            &local_dirty,
+                            &summary_dirty,
+                        )
+                    };
+                    let fill = |(pos, planned): (usize, &mut Option<Plan>)| {
+                        *planned = Some(plan(&walks, &module.machines[wave[pos]]));
+                    };
+                    if parallel && wave.len() > 1 {
+                        wave_plans.par_iter_mut().enumerate().for_each(fill);
+                    } else {
+                        wave_plans.iter_mut().enumerate().for_each(fill);
+                    }
+                    if evict_between_waves {
+                        walks.evict_storage_wave();
+                    }
+                    walks.into_reusable()
+                };
+                carried = next_carried;
+                local_dirty.clear();
+                local_is_cleanup_only = apply_local_is_cleanup_only;
+                summary_dirty.clear();
+                for (wave_position, &slot) in wave.iter().enumerate() {
+                    slot_to_wave_pos[slot] = wave_position as u32;
+                }
+                apply_order.clear();
+                if wave.len() <= 1 {
+                    if wave.len() == 1 {
+                        apply_order.push(0);
+                    }
+                } else {
+                    let mut in_degree = vec![0u32; wave.len()];
+                    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); wave.len()];
+                    for (wave_position, planned) in wave_plans.iter().enumerate() {
+                        let Some(dependencies) = planned.as_ref().and_then(&reads) else {
+                            continue;
+                        };
+                        for &dependency_id in dependencies {
+                            let Some(dependency_slot) = module.machine_position(dependency_id)
+                            else {
+                                continue;
+                            };
+                            let dependency_position = slot_to_wave_pos[dependency_slot];
+                            if dependency_position != u32::MAX
+                                && dependency_position as usize != wave_position
+                            {
+                                let dependency_index = dependency_position as usize;
+                                if !dependents[dependency_index].contains(&wave_position) {
+                                    dependents[dependency_index].push(wave_position);
+                                    in_degree[wave_position] += 1;
+                                }
+                            }
+                        }
+                    }
+                    let mut ready: std::collections::BinaryHeap<std::cmp::Reverse<usize>> =
+                        std::collections::BinaryHeap::new();
+                    for (wave_position, &degree) in in_degree.iter().enumerate() {
+                        if degree == 0 {
+                            ready.push(std::cmp::Reverse(wave_position));
+                        }
+                    }
+                    let mut emitted = vec![false; wave.len()];
+                    while let Some(std::cmp::Reverse(wave_position)) = ready.pop() {
+                        emitted[wave_position] = true;
+                        apply_order.push(wave_position);
+                        for &caller_position in &dependents[wave_position] {
+                            in_degree[caller_position] -= 1;
+                            if in_degree[caller_position] == 0 {
+                                ready.push(std::cmp::Reverse(caller_position));
+                            }
+                        }
+                    }
+                    if apply_order.len() < wave.len() {
+                        for (wave_position, &done) in emitted.iter().enumerate() {
+                            if !done {
+                                apply_order.push(wave_position);
+                            }
+                        }
+                    }
+                }
+                for &slot in &wave {
+                    slot_to_wave_pos[slot] = u32::MAX;
+                }
+                let mut wave_mutated: arena::IdSet<MachineId> = arena::IdSet::new();
+                let mut any_wave_mutated = false;
+                for order_index in 0..apply_order.len() {
+                    let pos = apply_order[order_index];
+                    let slot = wave[pos];
+                    let id = module.machines[slot].id;
+                    let usable = !any_wave_mutated
+                        || wave_plans[pos]
+                            .as_ref()
+                            .and_then(&reads)
+                            .is_some_and(|deps| {
+                                deps.iter().all(|dep| !wave_mutated.contains(*dep))
+                            });
+                    if !usable {
+                        stale_positions.clear();
+                        for &tail in &apply_order[order_index..] {
+                            let tail_usable =
+                                !any_wave_mutated
+                                    || wave_plans[tail].as_ref().and_then(&reads).is_some_and(
+                                        |deps| deps.iter().all(|dep| !wave_mutated.contains(*dep)),
+                                    );
+                            if !tail_usable {
+                                let _ = wave_plans[tail].take();
+                                stale_positions.push(tail);
+                            }
+                        }
+                        let (refreshed, next_carried) = {
+                            let module = &*module;
+                            let mut walks = ModuleWalks::from_reusable_split(
+                                module,
+                                nominal_calls,
+                                carried.take(),
+                                &local_dirty,
+                                &summary_dirty,
+                            );
+                            let refreshed = map_ordered(parallel, &stale_positions, |&tail| {
+                                (tail, plan(&walks, &module.machines[wave[tail]]))
+                            });
+                            if evict_between_waves {
+                                walks.evict_storage_wave();
+                            }
+                            (refreshed, walks.into_reusable())
+                        };
+                        carried = next_carried;
+                        local_dirty.clear();
+                        summary_dirty.clear();
+                        for (tail, fresh_plan) in refreshed {
+                            wave_plans[tail] = Some(fresh_plan);
+                        }
+                        wave_mutated.clear();
+                        any_wave_mutated = false;
+                    }
+                    let planned = wave_plans[pos].take().expect("wave entry is present");
+                    applied[slot] = true;
+                    match apply(&mut module.machines[slot], planned)? {
+                        ApplyOutcome::Unchanged | ApplyOutcome::AnalysisInvariant => {}
+                        ApplyOutcome::LocalOnly => {
+                            local_dirty.push(slot);
+                        }
+                        ApplyOutcome::AffectsCallers => {
+                            mutated.insert(id);
+                            any_mutated = true;
+                            wave_mutated.insert(id);
+                            any_wave_mutated = true;
+                            summary_dirty.push(slot);
+                        }
+                    }
+                }
+            }
+            pending.clear();
+            if any_mutated {
+                for slot in 0..count {
+                    if applied[slot] {
+                        continue;
+                    }
+                    let stale = pre_settled[slot]
+                        .as_ref()
+                        .and_then(&reads)
+                        .is_none_or(|deps| deps.iter().any(|dep| mutated.contains(*dep)));
+                    if stale {
+                        pre_settled[slot] = None;
+                        pending.push(slot);
+                    }
+                }
+            }
+        }
+        for slot in 0..count {
+            if !applied[slot]
+                && let Some(planned) = pre_settled[slot].take()
+            {
+                match apply(&mut module.machines[slot], planned)? {
+                    ApplyOutcome::Unchanged | ApplyOutcome::AnalysisInvariant => {}
+                    ApplyOutcome::LocalOnly => {
+                        local_dirty.push(slot);
+                    }
+                    ApplyOutcome::AffectsCallers => {
+                        summary_dirty.push(slot);
+                    }
+                }
+            }
+        }
+        return Ok((
+            carried,
+            DirtySlots {
+                local_only: local_dirty.into(),
+                summary_changed: summary_dirty.into(),
+            },
+        ));
+    }
+
     let all_slots: Vec<usize> = (0..count).collect();
     let waves = terminal_semantics::borrowed_storage::bottom_up_slot_waves(
         module,
         &all_slots,
-        crate::MACHINE_WAVE,
+        crate::PLAN_WAVE,
     );
     let mut mutated: arena::IdSet<MachineId> = arena::IdSet::new();
     let mut any_mutated = false;
     let mut local_dirty = local_only_dirty.to_vec();
+    let mut local_is_cleanup_only = false;
     let mut summary_dirty = summary_changed_dirty.to_vec();
-    let mut wave_plans: Vec<Option<Plan>> = Vec::with_capacity(crate::MACHINE_WAVE);
-    let mut from_settled: Vec<bool> = Vec::with_capacity(crate::MACHINE_WAVE);
+    let mut wave_plans: Vec<Option<Plan>> = Vec::with_capacity(crate::PLAN_WAVE);
+    let mut from_settled: Vec<bool> = Vec::with_capacity(crate::PLAN_WAVE);
     let mut stale_positions: Vec<usize> = Vec::new();
     let mut slot_to_wave_pos: Vec<u32> = vec![u32::MAX; count];
-    let mut apply_order: Vec<usize> = Vec::with_capacity(crate::MACHINE_WAVE);
+    let mut apply_order: Vec<usize> = Vec::with_capacity(crate::PLAN_WAVE);
     for wave in waves {
         wave_plans.clear();
         from_settled.clear();
         for &slot in &wave {
-            let pre = settled(&module.machines[slot], &module.types.structural_types);
+            let pre = pre_settled[slot].take();
             from_settled.push(pre.is_some());
             wave_plans.push(pre);
         }
         if wave_plans.iter().any(Option::is_none) {
             let next_carried = {
                 let module = &*module;
-                let mut walks = ModuleWalks::from_reusable_split(
-                    module,
-                    nominal_calls,
-                    carried.take(),
-                    &local_dirty,
-                    &summary_dirty,
-                );
+                let mut walks = if local_is_cleanup_only && summary_dirty.is_empty() {
+                    ModuleWalks::from_reusable_cleanup_only(
+                        module,
+                        nominal_calls,
+                        carried.take(),
+                        &local_dirty,
+                    )
+                } else {
+                    ModuleWalks::from_reusable_split(
+                        module,
+                        nominal_calls,
+                        carried.take(),
+                        &local_dirty,
+                        &summary_dirty,
+                    )
+                };
                 let fill = |(pos, planned): (usize, &mut Option<Plan>)| {
                     if planned.is_none() {
                         *planned = Some(plan(&walks, &module.machines[wave[pos]]));
@@ -292,11 +536,14 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                 } else {
                     wave_plans.iter_mut().enumerate().for_each(fill);
                 }
-                walks.evict_storage_wave();
+                if evict_between_waves {
+                    walks.evict_storage_wave();
+                }
                 walks.into_reusable()
             };
             carried = next_carried;
             local_dirty.clear();
+            local_is_cleanup_only = apply_local_is_cleanup_only;
             summary_dirty.clear();
         }
         // Order wave entries callees-first against intra-wave `reads` edges
@@ -429,7 +676,9 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                     let refreshed = map_ordered(parallel, &stale_positions, |&tail| {
                         (tail, plan(&walks, &module.machines[wave[tail]]))
                     });
-                    walks.evict_storage_wave();
+                    if evict_between_waves {
+                        walks.evict_storage_wave();
+                    }
                     (refreshed, walks.into_reusable())
                 };
                 carried = next_carried;
@@ -565,6 +814,7 @@ mod outcome_tests {
                     carried: None,
                     local_only_dirty: &[],
                     summary_changed_dirty: &[],
+                    apply_local_is_cleanup_only: false,
                 },
                 |machine, _| (machine.id == caller).then(|| vec![callee]),
                 |_, machine| {
@@ -609,6 +859,7 @@ mod outcome_tests {
                     carried: None,
                     local_only_dirty: &[],
                     summary_changed_dirty: &[],
+                    apply_local_is_cleanup_only: false,
                 },
                 |_, _| None,
                 |_walks, machine| {
@@ -659,6 +910,7 @@ mod outcome_tests {
                     carried: None,
                     local_only_dirty: &[],
                     summary_changed_dirty: &[],
+                    apply_local_is_cleanup_only: false,
                 },
                 |_, _| None,
                 |_walks, machine| {
@@ -693,6 +945,69 @@ mod outcome_tests {
                 dirty.is_empty(),
                 "AnalysisInvariant edit must leave carried analyses warm (parallel={parallel}): {dirty:?}"
             );
+        }
+    }
+
+    #[test]
+    fn sparse_unsettled_fast_path_replans_dependent_settled_callers_only_on_affects_callers() {
+        let dependent_caller = MachineId::new(1).unwrap();
+        let independent_caller = MachineId::new(2).unwrap();
+        let unsettled_callee = MachineId::new(16).unwrap();
+        for outcome in [ApplyOutcome::LocalOnly, ApplyOutcome::AffectsCallers] {
+            let mut module = TerminalModule::declarations();
+            for raw in 1..=16 {
+                module.machines.push(empty_machine(raw));
+            }
+            let dependent_replans = AtomicUsize::new(0);
+            let independent_replans = AtomicUsize::new(0);
+            let (_, dirty) = plan_then_apply_speculative_outcomes(
+                MachineOrderPass {
+                    module: &mut module,
+                    nominal_calls: &[],
+                    parallel: true,
+                    carried: None,
+                    local_only_dirty: &[],
+                    summary_changed_dirty: &[],
+                    apply_local_is_cleanup_only: true,
+                },
+                |machine, _| {
+                    if machine.id == unsettled_callee {
+                        None
+                    } else if machine.id == dependent_caller {
+                        Some(vec![unsettled_callee])
+                    } else {
+                        Some(Vec::new())
+                    }
+                },
+                |_, machine| {
+                    if machine.id == dependent_caller {
+                        dependent_replans.fetch_add(1, Ordering::Relaxed);
+                    } else if machine.id == independent_caller {
+                        independent_replans.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Vec::new()
+                },
+                |reads| Some(reads.as_slice()),
+                |machine, _| -> Result<ApplyOutcome, ()> {
+                    if machine.id == unsettled_callee {
+                        Ok(outcome)
+                    } else {
+                        Ok(ApplyOutcome::Unchanged)
+                    }
+                },
+            )
+            .expect("sparse planning succeeds");
+            assert_eq!(
+                dependent_replans.load(Ordering::Relaxed),
+                usize::from(outcome == ApplyOutcome::AffectsCallers)
+            );
+            assert_eq!(independent_replans.load(Ordering::Relaxed), 0);
+            if outcome == ApplyOutcome::LocalOnly {
+                assert!(dirty.contains(15));
+            } else {
+                // Re-planning the dependent caller already consumed slot 15 into `carried`.
+                assert!(dirty.is_empty());
+            }
         }
     }
 

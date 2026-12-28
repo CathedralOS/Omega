@@ -2,19 +2,14 @@
 // `Terminator::StructuralCase` dispatches so each arm establishes its active
 // case before component cleanup runs (`ownership.md`: "only the active sum payload").
 
-use crate::elaboration::plan_ledger::PlanLedger;
-use crate::lower::machine_order::ModuleWalks;
-use arena::IdTable;
-use semantic_vocabulary::{BlockId, EdgeId, MachineId, PlaceId, StructuralTypeId};
+use semantic_vocabulary::{BlockId, EdgeId, PlaceId, StructuralTypeId};
 use terminal_check_tables::edges::{Destination, EdgeRow};
 use terminal_check_tables::program::MachineSources;
-use terminal_check_tables::{CheckTables, Checked, MachineTables};
+use terminal_check_tables::{Checked, MachineTables};
 use terminal_psi::{
     Block, StructuralCaseSuccessorEdge, StructuralPathSegment, StructuralTypeDeclaration,
-    StructuralTypeShape, TerminalMachine, TerminalModule, TerminalRankedScc, Terminator,
+    StructuralTypeShape, TerminalMachine, TerminalRankedScc, Terminator,
 };
-use terminal_semantics::ReusableModuleAnalyses;
-use terminal_semantics::plain_affine::{Error, Plan, Site};
 
 /// Lookup and transitive cleanup flags for the frozen structural catalogue.
 /// Source order usually gives direct slots. Sparse identities use a sorted
@@ -111,7 +106,7 @@ impl CaseCleanup {
         Ok(index)
     }
 
-    fn machine_may_need_cleanup(&self, machine: &TerminalMachine) -> bool {
+    pub(crate) fn machine_may_need_cleanup(&self, machine: &TerminalMachine) -> bool {
         machine.structural_places.iter().any(|place| {
             // Only skip a walk when the declared type rules out case cleanup.
             // Unknown places still need the source-located ownership diagnostic.
@@ -123,200 +118,31 @@ impl CaseCleanup {
     }
 }
 
-/// Mutable module/tables/sources view shared across post-lowering storage walks.
-pub(crate) struct StorageModuleMut<'a> {
-    pub parallel: bool,
-    pub case_cleanup: &'a CaseCleanup,
-    pub module: &'a mut TerminalModule,
-    pub nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
-    pub tables: &'a mut CheckTables,
-    pub sources: &'a mut IdTable<MachineId, MachineSources>,
-}
-
-/// Expand every edge whose affine disposal needs an active sum case.
-/// When `only_machines` is `Some`, only machines whose slot index is listed are
-/// inspected (used for the post-displacement pass when only a known subset of
-/// machines changed).
-///
-/// A machine whose walk succeeds has no edge to expand, so `ledger` keeps that
-/// plan for the later storage passes and lets this pass skip machines that
-/// already hold one. `with_claims` names the slots whose plan must also carry
-/// claim rows; an empty slice asks for none.
-pub(crate) fn expand_unmatched_sums(
-    state: &mut StorageModuleMut<'_>,
-    mut carried: Option<ReusableModuleAnalyses>,
-    mut dirty: Vec<usize>,
-    only_machines: Option<&[usize]>,
-    ledger: &mut PlanLedger,
-    with_claims: &[bool],
-) -> Checked<(Option<ReusableModuleAnalyses>, Vec<usize>)> {
-    let StorageModuleMut {
-        parallel,
-        case_cleanup,
-        module,
-        nominal_calls,
-        tables,
-        sources,
-    } = state;
-    if only_machines.is_some_and(<[usize]>::is_empty) {
-        return Ok((carried, dirty));
-    }
-    if !case_cleanup.required.iter().any(|&flag| flag) {
-        return Ok((carried, dirty));
-    }
-    let machine_count = module.machines.len();
-    let eligible = |slot: usize| {
-        !ledger.holds(slot) && case_cleanup.machine_may_need_cleanup(&module.machines[slot])
-    };
-    let mut pending: Vec<usize> = match only_machines {
-        Some(allowed) => {
-            let mut slots = allowed.to_vec();
-            slots.sort_unstable();
-            slots.dedup();
-            if slots.last().is_some_and(|slot| *slot >= machine_count) {
-                return Err(terminal_check_tables::Refusal::at(
-                    terminal_check_tables::RefusalReason::ForeignIdentity,
-                    terminal_check_tables::RefusalSite::Program,
-                    "sum disposal names an absent machine slot",
-                ));
-            }
-            slots.retain(|&slot| eligible(slot));
-            slots
-        }
-        None => (0..machine_count).filter(|&slot| eligible(slot)).collect(),
-    };
-    let mut expanded_cases = Vec::new();
-    // A round walks every pending machine against one shared bundle, then
-    // expands the edge each refused walk named. Only the expanded machines are
-    // walked again. An expansion adds a case dispatch inside its own machine
-    // and changes no caller-visible summary, so machines of one round do not
-    // depend on each other's expansions.
-    while !pending.is_empty() {
-        let mut missing = Vec::new();
-        let waves = terminal_semantics::borrowed_storage::bottom_up_slot_waves(
-            module,
-            &pending,
-            crate::MACHINE_WAVE,
-        );
-        let mut walks = ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty);
-        for wave_slots in waves {
-            let plans = crate::lower::machine_order::map_ordered(*parallel, &wave_slots, |&slot| {
-                let wants_claims = with_claims.get(slot).copied().unwrap_or(false);
-                disposal_plan(&walks, module.machines[slot].id, wants_claims)
-            });
-            for (&slot, plan) in wave_slots.iter().zip(plans) {
-                match plan {
-                    DisposalPlan::Complete(plan) => ledger.deposit(slot, plan),
-                    DisposalPlan::MissingCase(case) => missing.push((slot, case)),
-                    // Roster planning reports these failures with source locations.
-                    DisposalPlan::Refused => continue,
-                }
-            }
-            walks.evict_storage_wave();
-        }
-        carried = walks.into_reusable();
-        dirty.clear();
-        if missing.len() > 1 && !missing.is_sorted_by_key(|(slot, _)| *slot) {
-            missing.sort_unstable_by_key(|(slot, _)| *slot);
-        }
-        for (slot, (edge, place, path, structural_type)) in missing {
-            let machine_id = module.machines[slot].id;
-            // An expansion preserves its original edge. Asking for that same
-            // place and path again means the dispatch failed to establish its case.
-            if expanded_cases.is_empty() {
-                expanded_cases.resize_with(machine_count, Vec::new);
-            }
-            let key = (edge, place, path.clone());
-            if expanded_cases[slot].contains(&key) {
-                return Err(crate::publication::identity(
-                    machine_id,
-                    "sum disposal did not establish the dispatched case",
-                ));
-            }
-            let type_slot = case_cleanup.slot(structural_type).ok_or_else(|| {
-                crate::publication::identity(
-                    machine_id,
-                    "sum disposal names an absent structural type",
-                )
-            })?;
-            let expanded = match (
-                tables.machines.get_mut(machine_id),
-                sources.get_mut(machine_id),
-            ) {
-                (Some(machine_tables), Some(machine_sources)) => expand_edge(
-                    &module.types.structural_types[type_slot],
-                    &mut module.machines[slot],
-                    machine_tables,
-                    machine_sources,
-                    edge,
-                    place,
-                    path,
-                ),
-                (None, _) | (_, None) => {
-                    return Err(crate::publication::identity(
-                        machine_id,
-                        "sum disposal needs machine tables and sources",
-                    ));
-                }
-            };
-            // Only a changed edge invalidates its machine. Unhandled edges keep
-            // their missing-case error for the source-located roster walk.
-            if expanded {
-                expanded_cases[slot].push(key);
-                dirty.push(slot);
-            }
-        }
-        ledger.withdraw(module, &dirty);
-        pending.clone_from(&dirty);
-    }
-    Ok((carried, dirty))
-}
-
-/// An edge whose disposal needs an active sum case, with the place, path
-/// and sum type it disposes.
-type MissingCase = (
-    EdgeId,
-    PlaceId,
-    Vec<StructuralPathSegment>,
-    StructuralTypeId,
-);
-
-/// What the ownership walk of one machine says about its sum disposals.
-enum DisposalPlan {
-    Complete(Box<Plan>), // The walk succeeded, so no edge needs an active case.
-    MissingCase(MissingCase),
-    Refused, // Refused for another reason, which storage planning reports later.
-}
-
-fn disposal_plan(walks: &ModuleWalks<'_>, machine: MachineId, with_claims: bool) -> DisposalPlan {
-    let plan = walks.affine(machine).and_then(|walks| {
-        if with_claims {
-            walks.plan_with_claims()
-        } else {
-            walks.plan()
-        }
-    });
-    match plan {
-        Ok(plan) => DisposalPlan::Complete(Box::new(plan)),
-        Err(Error::MissingActiveCase {
-            place,
-            path,
-            structural_type,
-            site: Some(Site::Edge(edge)),
-        }) => DisposalPlan::MissingCase((edge, place, path, structural_type)),
-        Err(
-            Error::MissingActiveCase {
-                site: None | Some(Site::Operation(_)),
-                ..
-            }
-            | Error::Unavailable(_)
-            | Error::LinearReplacement(_)
-            | Error::Unconsumed { .. }
-            | Error::Malformed { .. }
-            | Error::Unsupported { .. }
-            | Error::Violation { .. },
-        ) => DisposalPlan::Refused,
-    }
+/// Expands one unmatched sum disposal edge on `machine`, returning `true` when
+/// the edge was rewritten into an explicit `Terminator::StructuralCase` dispatch.
+pub(crate) fn expand_missing_case(
+    case_cleanup: &CaseCleanup,
+    structural_types: &[StructuralTypeDeclaration],
+    machine: &mut TerminalMachine,
+    machine_tables: &mut MachineTables,
+    machine_sources: &mut MachineSources,
+    edge: EdgeId,
+    place: PlaceId,
+    path: Vec<StructuralPathSegment>,
+    structural_type: StructuralTypeId,
+) -> Checked<bool> {
+    let type_slot = case_cleanup.slot(structural_type).ok_or_else(|| {
+        crate::publication::identity(machine.id, "sum disposal names an absent structural type")
+    })?;
+    Ok(expand_edge(
+        &structural_types[type_slot],
+        machine,
+        machine_tables,
+        machine_sources,
+        edge,
+        place,
+        path,
+    ))
 }
 
 fn expand_edge(

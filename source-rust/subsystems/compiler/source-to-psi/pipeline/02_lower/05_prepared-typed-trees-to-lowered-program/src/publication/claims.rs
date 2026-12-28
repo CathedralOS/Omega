@@ -532,7 +532,13 @@ pub(crate) fn publish(
         })
         .collect();
     let mut carried_out = carried;
-    for wave_slots in missing_slots.chunks(crate::MACHINE_WAVE) {
+    let evict_between_waves = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
+    let claim_wave = if evict_between_waves {
+        crate::MACHINE_WAVE
+    } else {
+        crate::ANALYSIS_WAVE
+    };
+    for wave_slots in missing_slots.chunks(claim_wave) {
         let (computed, returned_carried): (
             Vec<_>,
             Option<terminal_semantics::ReusableModuleAnalyses>,
@@ -550,7 +556,9 @@ pub(crate) fn publish(
                 wave_slots,
                 plan,
             );
-            walks.evict_storage_wave();
+            if evict_between_waves {
+                walks.evict_storage_wave();
+            }
             (out, walks.into_reusable())
         };
         carried_out = returned_carried;
