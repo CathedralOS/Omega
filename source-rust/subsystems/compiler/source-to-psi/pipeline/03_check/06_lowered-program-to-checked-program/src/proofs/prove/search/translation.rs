@@ -1237,51 +1237,95 @@ impl<'a> Prover<'a> {
         left: &IntegerMathTerm,
         right: &IntegerMathTerm,
     ) -> Option<ProofNode> {
-        let (term, upper) = match (left, right) {
+        let (term, limit_literal, upper) = match (left, right) {
             (IntegerMathTerm::IntegerLiteral(_), IntegerMathTerm::IntegerLiteral(_)) => {
                 return None;
             }
-            (term, IntegerMathTerm::IntegerLiteral(_)) => (term, true),
-            (IntegerMathTerm::IntegerLiteral(_), term) => (term, false),
+            (term, IntegerMathTerm::IntegerLiteral(literal)) => (term, *literal, true),
+            (IntegerMathTerm::IntegerLiteral(literal), term) => (term, *literal, false),
             _ => return None,
         };
+        let active_len = usize::from(self.active_equal_term_limit_len);
+        if self.active_equal_term_limits[..active_len].contains(&Some((upper, limit_literal)))
+            || active_len >= self.active_equal_term_limits.len()
+        {
+            return None;
+        }
         let math_eq_count = self.bound_facts().math_equalities().len();
-        for equation_index in 0..math_eq_count {
-            let index = self.bound_facts().math_equalities()[equation_index];
-            let Proposition::IntegerMathEqual(first, second) = self.facts[index].proposition()
-            else {
-                continue;
-            };
-            let other = if first == term {
-                second
-            } else if second == term {
-                first
-            } else {
-                continue;
-            };
-            if other == term {
-                continue;
+        if math_eq_count == 0 {
+            return None;
+        }
+        // BFS over the `IntegerMathEqual` component of `term` so every reachable
+        // equal term is tested at most once (`O(V + E)` instead of exponential
+        // DFS over equality cliques whose ancestor hits evict `failed_goals`).
+        let mut nodes: Vec<(IntegerMathTerm, Option<(usize, usize)>)> = vec![(term.clone(), None)];
+        let mut cursor = 0usize;
+        while cursor < nodes.len() {
+            let current = nodes[cursor].0.clone();
+            let math_eqs = self.bound_facts().math_equalities();
+            for &fact_index in math_eqs {
+                let Proposition::IntegerMathEqual(first, second) =
+                    self.facts[fact_index].proposition()
+                else {
+                    continue;
+                };
+                let next = if first == &current {
+                    second
+                } else if second == &current {
+                    first
+                } else {
+                    continue;
+                };
+                if nodes.iter().any(|(seen, _)| seen == next) {
+                    continue;
+                }
+                nodes.push((next.clone(), Some((cursor, fact_index))));
             }
-            let other = other.clone();
+            cursor += 1;
+        }
+        if nodes.len() <= 1 {
+            return None;
+        }
+        self.active_equal_term_limits[active_len] = Some((upper, limit_literal));
+        self.active_equal_term_limit_len = (active_len + 1) as u8;
+        let mut winning: Option<(usize, ProofNode)> = None;
+        for (node_index, (candidate, _)) in nodes.iter().enumerate().skip(1) {
             let subgoal = if upper {
-                Proposition::IntegerMathLessOrEqual(other, right.clone())
+                Proposition::IntegerMathLessOrEqual(candidate.clone(), right.clone())
             } else {
-                Proposition::IntegerMathLessOrEqual(left.clone(), other)
+                Proposition::IntegerMathLessOrEqual(left.clone(), candidate.clone())
             };
-            let Ok(relation) = self.prove_direct_subgoal(&subgoal) else {
-                continue;
+            if let Ok(relation) = self.prove_direct_subgoal(&subgoal) {
+                winning = Some((node_index, relation));
+                break;
+            }
+            if self.steps_exhausted {
+                break;
+            }
+        }
+        self.active_equal_term_limit_len = active_len as u8;
+        self.active_equal_term_limits[active_len] = None;
+        let (mut at, mut relation) = winning?;
+        let endpoint = if upper { 0 } else { 1 };
+        while let Some((parent, fact_index)) = nodes[at].1 {
+            let parent_term = &nodes[parent].0;
+            let conclusion = if upper {
+                Proposition::IntegerMathLessOrEqual(parent_term.clone(), right.clone())
+            } else {
+                Proposition::IntegerMathLessOrEqual(left.clone(), parent_term.clone())
             };
-            let equality = self.compound_order_fact(index);
-            return Some(node(
-                Proposition::IntegerMathLessOrEqual(left.clone(), right.clone()),
+            let equality = self.compound_order_fact(fact_index);
+            relation = node(
+                conclusion,
                 ProofRule::IntegerOrderSubstitution {
                     relation: Arc::new(relation),
                     equality: Arc::new(equality),
-                    endpoint: if upper { 0 } else { 1 },
+                    endpoint,
                 },
-            ));
+            );
+            at = parent;
         }
-        None
+        Some(relation)
     }
 }
 

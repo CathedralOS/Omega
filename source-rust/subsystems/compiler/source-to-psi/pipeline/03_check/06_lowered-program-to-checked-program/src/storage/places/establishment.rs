@@ -254,6 +254,42 @@ impl<'a> Storage<'a> {
             | StructuralPlaceKind::ProviderAttachment { .. }
             | StructuralPlaceKind::TrivialAffineLocal { .. } => return Ok(Vec::new()),
         };
+        let has_matching_predicate = |domain_id: semantic_vocabulary::StructuralDomainId| -> bool {
+            self.module
+                .structural_domain(domain_id)
+                .is_some_and(|decl| {
+                    decl.carrier == carrier
+                        && decl
+                            .predicate
+                            .as_ref()
+                            .is_some_and(|predicate| predicate.proposition != Proposition::Truth)
+                })
+        };
+        if owner.segments.is_empty() {
+            if whole.is_empty() {
+                return Ok(Vec::new());
+            }
+            if whole.len() == 1 {
+                let mut predicates = Vec::new();
+                if let Some(decl) = self.module.structural_domain(whole[0])
+                    && decl.carrier == carrier
+                    && let Some(predicate) = &decl.predicate
+                    && predicate.proposition != Proposition::Truth
+                {
+                    predicates.push(predicate);
+                }
+                return Ok(predicates);
+            }
+            if !whole.iter().copied().any(has_matching_predicate) {
+                return Ok(Vec::new());
+            }
+        } else if projected.is_empty()
+            || !projected.iter().any(|row| {
+                row.path.len() == owner.segments.len() && has_matching_predicate(row.domain)
+            })
+        {
+            return Ok(Vec::new());
+        }
         let mut domains = Vec::new();
         if owner.segments.is_empty() {
             domains.extend_from_slice(whole);

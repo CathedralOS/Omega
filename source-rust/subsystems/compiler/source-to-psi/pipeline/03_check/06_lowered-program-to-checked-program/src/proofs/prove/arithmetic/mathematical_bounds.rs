@@ -195,12 +195,38 @@ impl Prover<'_> {
     ) -> Option<ProofNode> {
         let mut pending = left.operands();
         pending.extend(right.operands());
+        if pending.is_empty() {
+            return None;
+        }
+        let (pos_diff, neg_diff) = if self.floor_only() {
+            (None, None)
+        } else {
+            let pos = proof_admission::integer_math_normal_form(&IntegerMathTerm::Subtract(
+                Box::new(right.clone()),
+                Box::new(left.clone()),
+            ));
+            let neg = proof_admission::integer_math_normal_form(&IntegerMathTerm::Subtract(
+                Box::new(left.clone()),
+                Box::new(right.clone()),
+            ));
+            (pos, neg)
+        };
+        let mut seen: Vec<&IntegerMathTerm> = Vec::new();
         while let Some(offset) = pending.pop() {
             pending.extend(offset.operands());
-            if offset == left || offset == right {
+            if offset == left || offset == right || seen.contains(&offset) {
                 continue;
             }
-            for (base, sum, extend_right) in [(left, right, true), (right, left, false)] {
+            seen.push(offset);
+            let offset_form = if self.floor_only() {
+                None
+            } else {
+                proof_admission::integer_math_normal_form(offset)
+            };
+            for (base, sum, extend_right, expected_form) in [
+                (left, right, true, pos_diff.as_ref()),
+                (right, left, false, neg_diff.as_ref()),
+            ] {
                 let matches = if self.floor_only() {
                     matches!(
                         sum,
@@ -209,6 +235,12 @@ impl Prover<'_> {
                                 || (first.as_ref() == offset && second.as_ref() == base)
                     )
                 } else {
+                    if let (Some(offset_nf), Some(expected_nf)) =
+                        (offset_form.as_ref(), expected_form)
+                        && offset_nf != expected_nf
+                    {
+                        continue;
+                    }
                     let translated =
                         IntegerMathTerm::Add(Box::new(base.clone()), Box::new(offset.clone()));
                     compare_integer_math_terms(&translated, sum).ok().flatten()
@@ -668,8 +700,10 @@ impl Prover<'_> {
         if !self.bound_facts().has_math_composed_order(direction) {
             return None;
         }
+        let composed_count = self.math_composed_order_facts(direction).len();
         let mut fallback = None;
-        for index in 0..self.facts.len() {
+        for slot in 0..composed_count {
+            let index = self.math_composed_order_facts(direction)[slot];
             let actual = match (self.facts[index].proposition(), direction) {
                 (
                     Proposition::IntegerMathLessOrEqual(left, _)
@@ -683,7 +717,7 @@ impl Prover<'_> {
                 ) => right,
                 _ => continue,
             };
-            if !matches!(actual, IntegerMathTerm::Add(..)) || actual == term {
+            if actual == term {
                 continue;
             }
             let actual = actual.clone();
@@ -775,84 +809,247 @@ impl Prover<'_> {
     /// If the two endpoints differ by a retained equality, translating that
     /// equality by their common offset preserves the bound. For example,
     /// `a + x == b` lets a bound on `b + y` bound `a + (x + y)`.
+    fn math_composed_order_facts(&self, direction: Direction) -> &[usize] {
+        let lists = self.math_composed_orders.get_or_init(|| {
+            let mut upper = Vec::new();
+            let mut lower = Vec::new();
+            for (index, fact) in self.facts.iter().enumerate() {
+                match fact.proposition() {
+                    Proposition::IntegerMathLessOrEqual(left, right)
+                    | Proposition::IntegerMathLessThan(left, right) => {
+                        if matches!(left, IntegerMathTerm::Add(..)) {
+                            upper.push(index);
+                        }
+                        if matches!(right, IntegerMathTerm::Add(..)) {
+                            lower.push(index);
+                        }
+                    }
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::Equal(..)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_)
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => {}
+                }
+            }
+            [upper.into_boxed_slice(), lower.into_boxed_slice()]
+        });
+        &lists[direction.index()]
+    }
+
+    fn equality_diff_index(&self) -> &EqualityDiffIndex {
+        self.math_equality_diffs.get_or_init(|| {
+            let mut entries: Vec<EqualityDiffEntry> = Vec::new();
+            let mut unnormalized: Vec<usize> = Vec::new();
+            for &index in self.integer_relation_facts() {
+                let fact = &self.facts[index];
+                let lifted;
+                let (first_term, second_term) = match fact.proposition() {
+                    Proposition::IntegerMathEqual(first_term, second_term) => {
+                        (first_term, second_term)
+                    }
+                    scalar @ Proposition::Equal(..) => {
+                        lifted = proof_admission::lift_fixed_integer_relation(scalar);
+                        let Some(Proposition::IntegerMathEqual(first_term, second_term)) = &lifted
+                        else {
+                            continue;
+                        };
+                        (first_term, second_term)
+                    }
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_)
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => continue,
+                };
+                let fwd = proof_admission::integer_math_normal_form(&IntegerMathTerm::Subtract(
+                    Box::new(second_term.clone()),
+                    Box::new(first_term.clone()),
+                ));
+                let rev = proof_admission::integer_math_normal_form(&IntegerMathTerm::Subtract(
+                    Box::new(first_term.clone()),
+                    Box::new(second_term.clone()),
+                ));
+                if let (Some(fwd_form), Some(rev_form)) = (fwd, rev) {
+                    entries.push(EqualityDiffEntry {
+                        fact_index: index,
+                        reversed: false,
+                        diff_form: fwd_form,
+                    });
+                    entries.push(EqualityDiffEntry {
+                        fact_index: index,
+                        reversed: true,
+                        diff_form: rev_form,
+                    });
+                } else {
+                    unnormalized.push(index);
+                }
+            }
+            Arc::new(EqualityDiffIndex {
+                entries: entries.into_boxed_slice(),
+                unnormalized: unnormalized.into_boxed_slice(),
+            })
+        })
+    }
+
+    fn try_translated_equality_candidate(
+        &self,
+        index: usize,
+        reversed: bool,
+        left: &IntegerMathTerm,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let fact = &self.facts[index];
+        let lifted;
+        let (first_term, second_term) = match fact.proposition() {
+            Proposition::IntegerMathEqual(first_term, second_term) => (first_term, second_term),
+            scalar @ Proposition::Equal(..) => {
+                lifted = proof_admission::lift_fixed_integer_relation(scalar);
+                let Some(Proposition::IntegerMathEqual(first_term, second_term)) = &lifted else {
+                    return None;
+                };
+                (first_term, second_term)
+            }
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => return None,
+        };
+        let (start, end) = if reversed {
+            (second_term, first_term)
+        } else {
+            (first_term, second_term)
+        };
+        let offset = IntegerMathTerm::Subtract(Box::new(left.clone()), Box::new(start.clone()));
+        let order = Proposition::IntegerMathLessOrEqual(start.clone(), end.clone());
+        let translation = self.prepare_mathematical_order_translation(&order, offset, goal)?;
+        let equality = fact.proof(&self.facts);
+        let relation = if let Proposition::Equal(equal_left, _) = &equality.conclusion {
+            let equality = if IntegerMathTerm::embed(equal_left.clone()).as_ref() == Some(start) {
+                equality
+            } else {
+                flip(equality).ok()?
+            };
+            super::ranges::lift_endpoint_order(weaken(equality).ok()?)?
+        } else {
+            let reflexive = self.closed(Proposition::IntegerMathLessOrEqual(
+                start.clone(),
+                start.clone(),
+            ))?;
+            node(
+                order,
+                ProofRule::IntegerOrderSubstitution {
+                    relation: Arc::new(reflexive),
+                    equality: Arc::new(equality),
+                    endpoint: 1,
+                },
+            )
+        };
+        Some(translation.apply(relation))
+    }
+
     fn translated_equality_order(
         &self,
         left: &IntegerMathTerm,
         right: &IntegerMathTerm,
     ) -> Option<ProofNode> {
         let goal = Proposition::IntegerMathLessOrEqual(left.clone(), right.clone());
-        for &index in self.integer_relation_facts() {
-            let fact = &self.facts[index];
-            let lifted;
-            let (first_term, second_term) = match fact.proposition() {
-                Proposition::IntegerMathEqual(first_term, second_term) => (first_term, second_term),
-                scalar @ Proposition::Equal(..) => {
-                    lifted = proof_admission::lift_fixed_integer_relation(scalar);
-                    let Some(Proposition::IntegerMathEqual(first_term, second_term)) = &lifted
-                    else {
-                        continue;
-                    };
-                    (first_term, second_term)
-                }
-                Proposition::Truth
-                | Proposition::Falsehood
-                | Proposition::Atom(_)
-                | Proposition::CpuSupports(_)
-                | Proposition::LessThan(..)
-                | Proposition::LessOrEqual(..)
-                | Proposition::IntegerMathLessThan(..)
-                | Proposition::IntegerMathLessOrEqual(..)
-                | Proposition::IeeeFloatComparison { .. }
-                | Proposition::ScalarIeeeFloatComparison { .. }
-                | Proposition::StructuralCaseMembership { .. }
-                | Proposition::Conjunction(_)
-                | Proposition::Disjunction(_)
-                | Proposition::Implication { .. }
-                | Proposition::ContentConservation(_)
-                | Proposition::FloatIntegerConversion(_)
-                | Proposition::IeeeFloatIntegerExact { .. }
-                | Proposition::IntegerIeeeFloatExact { .. }
-                | Proposition::DeclarationIdentity(_)
-                | Proposition::IsMere(_)
-                | Proposition::Squash(_)
-                | Proposition::Boxed(_)
-                | Proposition::Universal { .. }
-                | Proposition::PortWritten { .. }
-                | Proposition::ModelSpecificWritten { .. } => continue,
-            };
-            for (start, end) in [(first_term, second_term), (second_term, first_term)] {
-                let offset =
-                    IntegerMathTerm::Subtract(Box::new(left.clone()), Box::new(start.clone()));
-                let order = Proposition::IntegerMathLessOrEqual(start.clone(), end.clone());
-                let Some(translation) =
-                    self.prepare_mathematical_order_translation(&order, offset, &goal)
-                else {
-                    continue;
-                };
-                let equality = fact.proof(&self.facts);
-                let relation = if let Proposition::Equal(equal_left, _) = &equality.conclusion {
-                    let equality =
-                        if IntegerMathTerm::embed(equal_left.clone()).as_ref() == Some(start) {
-                            equality
-                        } else {
-                            flip(equality).ok()?
-                        };
-                    super::ranges::lift_endpoint_order(weaken(equality).ok()?)?
-                } else {
-                    let reflexive = self.closed(Proposition::IntegerMathLessOrEqual(
-                        start.clone(),
-                        start.clone(),
-                    ))?;
-                    node(
-                        order,
-                        ProofRule::IntegerOrderSubstitution {
-                            relation: Arc::new(reflexive),
-                            equality: Arc::new(equality),
-                            endpoint: 1,
-                        },
+        let index = self.equality_diff_index();
+        let goal_diff = proof_admission::integer_math_normal_form(&IntegerMathTerm::Subtract(
+            Box::new(right.clone()),
+            Box::new(left.clone()),
+        ));
+        if let Some(goal_form) = goal_diff {
+            for entry in index.entries.iter() {
+                if entry.diff_form == goal_form
+                    && let Some(proof) = self.try_translated_equality_candidate(
+                        entry.fact_index,
+                        entry.reversed,
+                        left,
+                        &goal,
                     )
-                };
-                return Some(translation.apply(relation));
+                {
+                    return Some(proof);
+                }
+            }
+            for &fact_index in index.unnormalized.iter() {
+                for reversed in [false, true] {
+                    if let Some(proof) =
+                        self.try_translated_equality_candidate(fact_index, reversed, left, &goal)
+                    {
+                        return Some(proof);
+                    }
+                }
+            }
+            return None;
+        }
+        for &fact_index in self.integer_relation_facts() {
+            for reversed in [false, true] {
+                if let Some(proof) =
+                    self.try_translated_equality_candidate(fact_index, reversed, left, &goal)
+                {
+                    return Some(proof);
+                }
             }
         }
         None
@@ -874,12 +1071,23 @@ impl Prover<'_> {
         for (common, smaller) in [(left_first, left_second), (left_second, left_first)] {
             for (other_common, larger) in [(right_first, right_second), (right_second, right_first)]
             {
-                if compare_integer_math_terms(common, other_common)
-                    .ok()
-                    .flatten()
-                    != Some(Ordering::Equal)
-                {
-                    continue;
+                if common != other_common {
+                    if matches!(
+                        common.as_ref(),
+                        IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_)
+                    ) && matches!(
+                        other_common.as_ref(),
+                        IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_)
+                    ) {
+                        continue;
+                    }
+                    if compare_integer_math_terms(common, other_common)
+                        .ok()
+                        .flatten()
+                        != Some(Ordering::Equal)
+                    {
+                        continue;
+                    }
                 }
                 if prefer_strict {
                     let strict =
@@ -1096,4 +1304,15 @@ impl FactRelation {
         }
         compare_integer_math_terms(actual, term).ok().flatten() == Some(Ordering::Equal)
     }
+}
+
+struct EqualityDiffEntry {
+    fact_index: usize,
+    reversed: bool,
+    diff_form: proof_admission::IntegerMathNormalForm,
+}
+
+pub(in crate::proofs::prove) struct EqualityDiffIndex {
+    entries: Box<[EqualityDiffEntry]>,
+    unnormalized: Box<[usize]>,
 }

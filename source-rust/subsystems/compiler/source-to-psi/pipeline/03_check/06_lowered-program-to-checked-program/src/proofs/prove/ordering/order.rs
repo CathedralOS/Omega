@@ -5,26 +5,45 @@ use super::super::*;
 
 impl<'a> Prover<'a> {
     /// Lift a same-carrier order without changing either operand.
+    /// Returns `(Some(proof), true)` on success, `(None, true)` when the lowered
+    /// scalar relation was already searched and failed (so `lifted_scalar_math_relation`
+    /// need not repeat the identical subgoal), and `(None, false)` when not applicable.
     pub(in crate::proofs::prove) fn carrier_order(
         &mut self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        let relation = lower_integer_math_relation(goal)?;
+        self.carrier_order_checked(goal).0
+    }
+
+    pub(in crate::proofs::prove) fn carrier_order_checked(
+        &mut self,
+        goal: &Proposition,
+    ) -> (Option<ProofNode>, bool) {
+        let Some(relation) = lower_integer_math_relation(goal) else {
+            return (None, false);
+        };
         let Proposition::LessOrEqual(left, _) = &relation else {
-            return None;
+            return (None, false);
         };
         // Compound carrier terms take the arithmetic route. A bare value
         // relation can use the existing branch and contract premises.
-        let unchanged = self.reflexive_eq(left)?;
-        let proof = self.prove_direct_subgoal(&relation).ok()?;
-        Some(node(
-            goal.clone(),
-            ProofRule::IntegerOrderSubstitution {
-                relation: Arc::new(proof),
-                equality: Arc::new(unchanged),
-                endpoint: 0,
-            },
-        ))
+        let Some(unchanged) = self.reflexive_eq(left) else {
+            return (None, false);
+        };
+        let Ok(proof) = self.prove_direct_subgoal(&relation) else {
+            return (None, true);
+        };
+        (
+            Some(node(
+                goal.clone(),
+                ProofRule::IntegerOrderSubstitution {
+                    relation: Arc::new(proof),
+                    equality: Arc::new(unchanged),
+                    endpoint: 0,
+                },
+            )),
+            true,
+        )
     }
 
     /// For an exact sum, a strict bound on either operand leaves room for

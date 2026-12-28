@@ -804,6 +804,17 @@ pub(crate) struct Prover<'a> {
     /// Integer relation fact indices built lazily only when a math-bound query
     /// cannot narrow candidates through `BoundFacts::value_facts`.
     integer_relation_facts: std::cell::OnceCell<Arc<[usize]>>,
+    /// Pre-normalized equality differences (`second - first`) cached once per
+    /// prover for `translated_equality_order`.
+    math_equality_diffs:
+        std::cell::OnceCell<Arc<arithmetic::mathematical_bounds::EqualityDiffIndex>>,
+    /// Fact indices of `IntegerMathLessOrEqual`/`IntegerMathLessThan` with an `Add`
+    /// endpoint per direction, built lazily once for `mathematical_composed_image`.
+    math_composed_orders: std::cell::OnceCell<[Box<[usize]>; 2]>,
+    /// Active `(upper, literal)` queries inside BFS `equal_term_order`, preventing
+    /// nested subgoals with the same limit from re-entering the same equality search.
+    active_equal_term_limits: [Option<(bool, semantic_vocabulary::IntegerMathLiteral)>; 8],
+    active_equal_term_limit_len: u8,
     /// Pre-parsed difference-constraint graph built lazily on first order
     /// search so repeated queries never re-parse facts or fan out through zero.
     order_graph: std::cell::OnceCell<ordering::premise_order::OrderGraph>,
@@ -1951,6 +1962,10 @@ impl<'a> Prover<'a> {
             order_contradiction: std::cell::OnceCell::new(),
             fact_relations: std::cell::OnceCell::new(),
             integer_relation_facts: std::cell::OnceCell::new(),
+            math_equality_diffs: std::cell::OnceCell::new(),
+            math_composed_orders: std::cell::OnceCell::new(),
+            active_equal_term_limits: [None; 8],
+            active_equal_term_limit_len: 0,
             facts_bounding: scratch.facts_bounding,
             arithmetic_image_table: scratch.arithmetic_image_table,
             order_graph: std::cell::OnceCell::new(),
@@ -2767,15 +2782,27 @@ impl<'a> Prover<'a> {
                     direct.err().unwrap_or("no proof")
                 });
         }
-        if (!self.branch || self.remaining_case_combinations > 0)
-            && (!self.bound_facts().all_disjunctions().is_empty()
+        if !self.branch || self.remaining_case_combinations > 0 {
+            let refuted_by_model = if !self.bound_facts().all_disjunctions().is_empty()
                 || (matches!(goal, Proposition::Falsehood)
                     && self.active_cuts.is_empty()
-                    && self.facts.len() >= 6))
-            && self.has_scalar_counterexample(goal)
-        {
-            self.found_scalar_counterexample = true;
-            return direct;
+                    && self.facts.len() >= 6)
+            {
+                self.has_scalar_counterexample(goal)
+            } else {
+                // When no local branch assumption or active cut is in scope, a
+                // concrete assignment verified against every original assumption
+                // and axiom mathematically rules out any derivation of `goal`
+                // (including `unreachable` and boolean/integer case splits).
+                !matches!(goal, Proposition::Falsehood)
+                    && self.assumptions.local.is_empty()
+                    && self.active_cuts.is_empty()
+                    && self.has_fast_scalar_counterexample(goal)
+            };
+            if refuted_by_model {
+                self.found_scalar_counterexample = true;
+                return direct;
+            }
         }
         let saved_child_ce = std::mem::replace(&mut self.child_counterexample_for_goal, false);
         if let Some(split) = self.split(goal) {
