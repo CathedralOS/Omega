@@ -1,0 +1,3168 @@
+// Demand-driven ExactPlace, StorageContent, and ValueOrigin closure for Stage 05.
+// 1:1 mirror of source-rust/.../05_prepared-typed-trees-to-lowered-program/src/lower/places/
+// ({contents.rs, contents/carrier_paths.rs, contents/default_contents.rs, establishment.rs, paths.rs})
+// and machine_order_and_ranking/ranking.rs (`demand_rank_path`) from #29756 (`84058f87f5c4`).
+//
+// Key invariants:
+// - `name_contents` never eagerly expands nested record fields or sum payloads.
+// - Projected qualifications are never eagerly interned; they apply lazily inside
+//   the fixed-point place walk only on exact places that were actually interned.
+// - `ReturnStructural` `ensures` and return qualifications seed demands onto each
+//   returned root via `name_result_clause_contents` without minting entry snapshots
+//   on `result_root`.
+// - `collect_alias_edges` emits symmetric forward/backward edges across
+//   `BlockParameter`, `MoveStructuralValue`, and `UpgradeMutability`, while keeping
+//   `EstablishReference { storage: None }` strict one-way (`source_prefix = [Referent]`).
+// - All tables are flat ZII `[copy]` slices (`reaches none`, zero `Unsafe`, fail-closed
+//   on unknown tags, conflicting scalar/sum demands, carrier mismatches, or capacity limits).
+
+use place_overlap.omg;
+use {psi_descriptor_locations}/descriptor_locations.omg as path;
+
+// Status codes (fail-closed on every non-zero error).
+public const DEMAND_OK: u32 = 0u32;
+public const DEMAND_ERR_CAPACITY: u32 = 1u32;
+public const DEMAND_ERR_INVALID_PLACE: u32 = 2u32;
+public const DEMAND_ERR_RIGID_FIELD: u32 = 3u32;
+public const DEMAND_ERR_CONFLICTING_SCALAR: u32 = 4u32;
+public const DEMAND_ERR_CONFLICTING_SUM: u32 = 5u32;
+public const DEMAND_ERR_UNKNOWN_TAG: u32 = 6u32;
+public const DEMAND_ERR_CARRIER_MISMATCH: u32 = 7u32;
+public const DEMAND_ERR_FUEL_EXHAUSTED: u32 = 8u32;
+
+// Value kinds for `name_contents`.
+public const VALUE_KIND_RIGID: u8 = 0u8;
+public const VALUE_KIND_SCALAR: u8 = 1u8;
+public const VALUE_KIND_RECORD: u8 = 2u8;
+
+// Structural type storage shapes.
+public const SHAPE_RECORD: u8 = 1u8;
+public const SHAPE_SUM: u8 = 2u8;
+public const SHAPE_FIXED_ARRAY: u8 = 3u8;
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 4u8;
+public const SHAPE_DESCRIPTOR_VIEW: u8 = 5u8;
+public const SHAPE_REFERENCE: u8 = 6u8;
+
+// ValueOrigin kinds tracked by Stage 05 lowering.
+public const ORIGIN_STORAGE_CONTENT: u8 = 1u8;
+public const ORIGIN_STORAGE_CASE: u8 = 2u8;
+public const ORIGIN_BLOCK_PARAMETER: u8 = 3u8;
+
+// Canonical scalar type identity for descriptor extent (`u64`).
+public const SCALAR_TYPE_U64: u32 = 1u32;
+
+// Incremental carrier-step kinds for `name_default_contents`.
+public const CARRIER_STEP_NONE: u8 = 0u8;
+public const CARRIER_STEP_STRUCTURAL: u8 = 1u8;
+public const CARRIER_STEP_CASE: u8 = 2u8;
+
+// Exhaustive transfer operation kinds for `collect_alias_edges`.
+public const TRANSFER_ESTABLISH_REFERENCE_NO_STORAGE: u8 = 1u8;
+public const TRANSFER_ESTABLISH_ACCESS_REFERENCE: u8 = 2u8;
+public const TRANSFER_UPGRADE_MUTABILITY: u8 = 3u8;
+public const TRANSFER_MOVE_STRUCTURAL_VALUE: u8 = 4u8;
+public const TRANSFER_MOVE_STRUCTURAL_FIELD: u8 = 5u8;
+public const TRANSFER_STRUCTURAL_LEAF_COPY: u8 = 6u8;
+public const TRANSFER_STRUCTURAL_CASE_LEAF_COPY: u8 = 7u8;
+public const TRANSFER_STORE_STRUCTURAL_FIELD: u8 = 8u8;
+public const TRANSFER_ESTABLISH_RECORD_FIELD: u8 = 9u8;
+public const TRANSFER_ESTABLISH_STRUCTURAL_ARRAY_ELEM: u8 = 10u8;
+public const TRANSFER_ESTABLISH_STRUCTURAL_CASE_FIELD: u8 = 11u8;
+public const TRANSFER_RETURN_STRUCTURAL: u8 = 12u8;
+public const TRANSFER_BLOCK_PARAMETER: u8 = 13u8;
+public const TRANSFER_ESTABLISH_REFERENCE_WITH_STORAGE: u8 = 14u8;
+
+public data StructuralTypeDesc [copy] {
+    type_id: u32;
+    shape: u8;
+    primitive_scalar: u32;
+    element_type: u32;
+    fields_start: u32;
+    fields_count: u32;
+    cases_start: u32;
+    cases_count: u32;
+    requires_obs_start: u32;
+    requires_obs_count: u32;
+    subtree_has_requires: bool8;
+}
+
+public data StructuralFieldDesc [copy] {
+    field_id: u64;
+    is_erased: bool8;
+    value_kind: u8;
+    scalar_or_structural_type: u32;
+}
+
+public data StructuralCaseDesc [copy] {
+    case_id: u64;
+    fields_start: u32;
+    fields_count: u32;
+}
+
+public data ObservationPathRow [copy] {
+    segments_start: u32;
+    segments_len: u32;
+    is_case_observation: bool8;
+    scalar_or_sum_type: u32;
+}
+
+public data DeclaredRootDesc [copy] {
+    root_place: u32;
+    structural_type: u32;
+    is_result_root: bool8;
+    may_have_defaults: bool8;
+    whole_obs_start: u32;
+    whole_obs_count: u32;
+    projected_start: u32;
+    projected_count: u32;
+}
+
+public data ProjectedQualificationRow [copy] {
+    path_start: u32;
+    path_len: u32;
+    leaf_carrier: u32;
+    obs_start: u32;
+    obs_count: u32;
+}
+
+public data TransferOpRow [copy] {
+    kind: u8;
+    first_root: u32;
+    first_path_start: u32;
+    first_path_len: u32;
+    second_root: u32;
+    second_path_start: u32;
+    second_path_len: u32;
+    has_extra_field: bool8;
+    extra_field_id: u64;
+    extra_index_or_case: u64;
+}
+
+public data AliasEdgeRow [copy] {
+    source_root: u32;
+    source_prefix_start: u32;
+    source_prefix_len: u32;
+    target_root: u32;
+    target_prefix_start: u32;
+    target_prefix_len: u32;
+}
+
+public data DemandedPlaceRow [copy] {
+    has_content: bool8;
+    content_scalar: u32;
+    has_case: bool8;
+    case_sum_type: u32;
+}
+
+public data ValueOriginRow [copy] {
+    kind: u8;
+    exact_place: u32;
+    type_id: u32;
+}
+
+public data CarrierStepRow [copy] {
+    kind: u8;
+    structural_type: u32;
+    case_id: u64;
+}
+
+public data PlaceLookupResult [copy] {
+    status: u32;
+    exact_place: u32;
+}
+
+public data AliasBuildResult [copy] {
+    status: u32;
+    edge_count: u64;
+    prefix_segment_count: u64;
+}
+
+public data DemandClosureState [copy] {
+    place_count: u64;
+    origin_count: u64;
+    demanded_content_count: u64;
+    demanded_case_count: u64;
+    lazy_projected_applied_count: u64;
+    returned_ensures_seeded_count: u64;
+    fixpoint_rounds: u64;
+}
+
+public data DemandClosureResult [copy] {
+    status: u32;
+    state: DemandClosureState;
+    alias_edge_count: u64;
+}
+
+// --- Flat ExactPlace interner (O(1) root lookup, O(degree) per-parent child chain) ---
+
+public machine intern_exact_root(
+    state: @mutable DemandClosureState,
+    places: @mutable [|place_overlap|::ExactPlaceNode],
+    root_to_exact: @mutable [u32],
+    first_child: @mutable [u32],
+    next_sibling: @mutable [u32],
+    demanded: @mutable [DemandedPlaceRow],
+    root_place: u32
+) -> PlaceLookupResult {
+    let outcome: PlaceLookupResult = match root_place == 0u32 {
+        true -> PlaceLookupResult { status: DEMAND_ERR_INVALID_PLACE, exact_place: 0u32 },
+        false -> {
+            let root_slot: u64 = (root_place - 1u32) as u64;
+            match root_slot >= root_to_exact.length {
+                true -> PlaceLookupResult { status: DEMAND_ERR_CAPACITY, exact_place: 0u32 },
+                false -> {
+                    let existing: u32 = root_to_exact[root_slot];
+                    match existing != 0u32 {
+                        true -> PlaceLookupResult { status: DEMAND_OK, exact_place: existing },
+                        false -> {
+                            let new_slot: u64 = state.place_count;
+                            match new_slot >= places.length || new_slot >= first_child.length || new_slot >= next_sibling.length || new_slot >= demanded.length
+                                    || new_slot >= 4294967294u64 {
+                                true -> PlaceLookupResult { status: DEMAND_ERR_CAPACITY, exact_place: 0u32 },
+                                false -> {
+                                    let new_id: u32 = (new_slot + 1u64) as u32;
+                                    places[new_slot] = |place_overlap|::ExactPlaceNode::Root { identifier: root_place };
+                                    first_child[new_slot] = 0u32;
+                                    next_sibling[new_slot] = 0u32;
+                                    demanded[new_slot] = DemandedPlaceRow { .. };
+                                    root_to_exact[root_slot] = new_id;
+                                    state.place_count = new_slot + 1u64;
+                                    PlaceLookupResult { status: DEMAND_OK, exact_place: new_id }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine intern_exact_projection(
+    state: @mutable DemandClosureState,
+    places: @mutable [|place_overlap|::ExactPlaceNode],
+    first_child: @mutable [u32],
+    next_sibling: @mutable [u32],
+    demanded: @mutable [DemandedPlaceRow],
+    parent_exact: u32,
+    segment: |path|::DescriptorPathSegment
+) -> PlaceLookupResult {
+    let outcome: PlaceLookupResult = match parent_exact == 0u32 {
+        true -> PlaceLookupResult { status: DEMAND_ERR_INVALID_PLACE, exact_place: 0u32 },
+        false -> {
+            let parent_slot: u64 = (parent_exact - 1u32) as u64;
+            match parent_slot >= state.place_count || parent_slot >= first_child.length || parent_slot >= places.length {
+                true -> PlaceLookupResult { status: DEMAND_ERR_INVALID_PLACE, exact_place: 0u32 },
+                false -> {
+                    let found: u32 = find_child(@places[..], @next_sibling[..], first_child[parent_slot], segment, state.place_count);
+                    match found != 0u32 {
+                        true -> PlaceLookupResult { status: DEMAND_OK, exact_place: found },
+                        false -> {
+                            let new_slot: u64 = state.place_count;
+                            match new_slot >= places.length || new_slot >= first_child.length || new_slot >= next_sibling.length || new_slot >= demanded.length
+                                    || new_slot >= 4294967294u64 {
+                                true -> PlaceLookupResult { status: DEMAND_ERR_CAPACITY, exact_place: 0u32 },
+                                false -> {
+                                    let new_id: u32 = (new_slot + 1u64) as u32;
+                                    places[new_slot] = |place_overlap|::ExactPlaceNode::Projection { parent: parent_exact - 1u32, segment: segment };
+                                    first_child[new_slot] = 0u32;
+                                    next_sibling[new_slot] = first_child[parent_slot];
+                                    first_child[parent_slot] = new_id;
+                                    demanded[new_slot] = DemandedPlaceRow { .. };
+                                    state.place_count = new_slot + 1u64;
+                                    PlaceLookupResult { status: DEMAND_OK, exact_place: new_id }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine find_child(
+        places: @[|place_overlap|::ExactPlaceNode],
+        next_sibling: @[u32],
+        cursor_id: u32,
+        target_segment: |path|::DescriptorPathSegment,
+        remaining_steps: u64
+    ) -> u32
+        terminates by remaining_steps
+    {
+        let outcome: u32 = match cursor_id == 0u32 || remaining_steps == 0u64 {
+            true -> 0u32,
+            false -> {
+                let cursor_slot: u64 = (cursor_id - 1u32) as u64;
+                match cursor_slot >= places.length || cursor_slot >= next_sibling.length {
+                    true -> 0u32,
+                    false ->
+                        match places[cursor_slot] {
+                            |place_overlap|::ExactPlaceNode::Root { .. } -> 0u32,
+                            |place_overlap|::ExactPlaceNode::Projection { parent as _, segment } ->
+                                match |path|::segment_eq(segment, target_segment) {
+                                    true -> cursor_id,
+                                    false -> find_child(places, next_sibling, next_sibling[cursor_slot], target_segment, remaining_steps - 1u64)
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine project_segment_slice(
+    state: @mutable DemandClosureState,
+    places: @mutable [|place_overlap|::ExactPlaceNode],
+    first_child: @mutable [u32],
+    next_sibling: @mutable [u32],
+    demanded: @mutable [DemandedPlaceRow],
+    base_exact: u32,
+    segments: @[|path|::DescriptorPathSegment],
+    segment_start: u64,
+    segment_count: u64,
+    segment_index: u64
+) -> PlaceLookupResult
+    requires segment_index <= segment_count
+    terminates by segment_count - segment_index
+{
+    let outcome: PlaceLookupResult = match segment_index >= segment_count {
+        true -> PlaceLookupResult { status: DEMAND_OK, exact_place: base_exact },
+        false -> {
+            match segment_start > segments.length || segment_index >= segments.length - segment_start {
+                true -> PlaceLookupResult { status: DEMAND_ERR_INVALID_PLACE, exact_place: 0u32 },
+                false -> {
+                    let step: PlaceLookupResult = intern_exact_projection(
+                        state,
+                        places,
+                        first_child,
+                        next_sibling,
+                        demanded,
+                        base_exact,
+                        segments[segment_start + segment_index]
+                    );
+                    match step.status != DEMAND_OK {
+                        true -> step,
+                        false ->
+                            project_segment_slice(
+                                state,
+                                places,
+                                first_child,
+                                next_sibling,
+                                demanded,
+                                step.exact_place,
+                                segments,
+                                segment_start,
+                                segment_count,
+                                segment_index + 1u64
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// --- Demand registration (`initial_content`, `initial_case`, ValueOrigin append) ---
+
+public machine initial_content(
+    state: @mutable DemandClosureState,
+    demanded: @mutable [DemandedPlaceRow],
+    origins: @mutable [ValueOriginRow],
+    exact_place: u32,
+    scalar_type: u32
+) -> u32 {
+    let outcome: u32 = match exact_place == 0u32 || scalar_type == 0u32 {
+        true -> DEMAND_ERR_INVALID_PLACE,
+        false -> {
+            let slot: u64 = (exact_place - 1u32) as u64;
+            match slot >= state.place_count || slot >= demanded.length {
+                true -> DEMAND_ERR_INVALID_PLACE,
+                false -> {
+                    let row: DemandedPlaceRow = demanded[slot];
+                    match row.has_content {
+                        true ->
+                            match row.content_scalar == scalar_type {
+                                true -> DEMAND_OK,
+                                false -> DEMAND_ERR_CONFLICTING_SCALAR
+                            },
+                        false ->
+                            match state.origin_count >= origins.length {
+                                true -> DEMAND_ERR_CAPACITY,
+                                false -> {
+                                    demanded[slot].has_content = true;
+                                    demanded[slot].content_scalar = scalar_type;
+                                    origins[state.origin_count] = ValueOriginRow {
+                                        kind: ORIGIN_STORAGE_CONTENT,
+                                        exact_place: exact_place,
+                                        type_id: scalar_type
+                                    };
+                                    state.origin_count = state.origin_count +| 1u64;
+                                    state.demanded_content_count = state.demanded_content_count +| 1u64;
+                                    DEMAND_OK
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine initial_case(
+    state: @mutable DemandClosureState,
+    demanded: @mutable [DemandedPlaceRow],
+    origins: @mutable [ValueOriginRow],
+    exact_place: u32,
+    sum_type: u32
+) -> u32 {
+    let outcome: u32 = match exact_place == 0u32 || sum_type == 0u32 {
+        true -> DEMAND_ERR_INVALID_PLACE,
+        false -> {
+            let slot: u64 = (exact_place - 1u32) as u64;
+            match slot >= state.place_count || slot >= demanded.length {
+                true -> DEMAND_ERR_INVALID_PLACE,
+                false -> {
+                    let row: DemandedPlaceRow = demanded[slot];
+                    match row.has_case {
+                        true ->
+                            match row.case_sum_type == sum_type {
+                                true -> DEMAND_OK,
+                                false -> DEMAND_ERR_CONFLICTING_SUM
+                            },
+                        false ->
+                            match state.origin_count >= origins.length {
+                                true -> DEMAND_ERR_CAPACITY,
+                                false -> {
+                                    demanded[slot].has_case = true;
+                                    demanded[slot].case_sum_type = sum_type;
+                                    origins[state.origin_count] = ValueOriginRow {
+                                        kind: ORIGIN_STORAGE_CASE,
+                                        exact_place: exact_place,
+                                        type_id: sum_type
+                                    };
+                                    state.origin_count = state.origin_count +| 1u64;
+                                    state.demanded_case_count = state.demanded_case_count +| 1u64;
+                                    DEMAND_OK
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine apply_observation_range(
+    state: @mutable DemandClosureState,
+    places: @mutable [|place_overlap|::ExactPlaceNode],
+    first_child: @mutable [u32],
+    next_sibling: @mutable [u32],
+    demanded: @mutable [DemandedPlaceRow],
+    origins: @mutable [ValueOriginRow],
+    base_exact: u32,
+    observations: @[ObservationPathRow],
+    observation_segments: @[|path|::DescriptorPathSegment],
+    obs_start: u64,
+    obs_count: u64,
+    obs_index: u64
+) -> u32
+    requires obs_index <= obs_count
+    terminates by obs_count - obs_index
+{
+    let outcome: u32 = match obs_index >= obs_count {
+        true -> DEMAND_OK,
+        false ->
+            match obs_start > observations.length || obs_index >= observations.length - obs_start {
+                true -> DEMAND_ERR_INVALID_PLACE,
+                false -> {
+                    let observation: ObservationPathRow = observations[obs_start + obs_index];
+                    let projected: PlaceLookupResult = project_segment_slice(
+                        state,
+                        places,
+                        first_child,
+                        next_sibling,
+                        demanded,
+                        base_exact,
+                        observation_segments,
+                        observation.segments_start as u64,
+                        observation.segments_len as u64,
+                        0u64
+                    );
+                    match projected.status != DEMAND_OK {
+                        true -> projected.status,
+                        false -> {
+                            let demand_status: u32 = match observation.is_case_observation {
+                                true -> initial_case(state, demanded, origins, projected.exact_place, observation.scalar_or_sum_type),
+                                false -> initial_content(state, demanded, origins, projected.exact_place, observation.scalar_or_sum_type)
+                            };
+                            match demand_status != DEMAND_OK {
+                                true -> demand_status,
+                                false ->
+                                    apply_observation_range(
+                                        state,
+                                        places,
+                                        first_child,
+                                        next_sibling,
+                                        demanded,
+                                        origins,
+                                        base_exact,
+                                        observations,
+                                        observation_segments,
+                                        obs_start,
+                                        obs_count,
+                                        obs_index + 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine find_structural_type_index(
+    types: @[StructuralTypeDesc],
+    type_id: u32
+) -> u64 {
+    let outcome: u64 = match type_id == 0u32 {
+        true -> types.length,
+        false -> {
+            let direct_slot: u64 = (type_id - 1u32) as u64;
+            match direct_slot < types.length && types[direct_slot].type_id == type_id {
+                true -> direct_slot,
+                false -> scan(types, type_id, 0u64)
+            }
+        }
+    };
+    outcome
+
+    machine scan(
+        types: @[StructuralTypeDesc],
+        type_id: u32,
+        entry_index: u64
+    ) -> u64
+        requires entry_index <= types.length
+        terminates by types.length - entry_index
+    {
+        transition {
+            entry_index >= types.length -> types.length,
+            types[entry_index].type_id == type_id -> entry_index,
+            _ -> scan(types, type_id, entry_index + 1u64)
+        }
+    }
+}
+
+// --- Demand-driven `name_contents` (mirrors `places/paths.rs` lines 348-402) ---
+// Never eagerly expands record fields or sum payload leaves.
+public machine name_contents(
+    state: @mutable DemandClosureState,
+    places: @mutable [|place_overlap|::ExactPlaceNode],
+    first_child: @mutable [u32],
+    next_sibling: @mutable [u32],
+    demanded: @mutable [DemandedPlaceRow],
+    origins: @mutable [ValueOriginRow],
+    types: @[StructuralTypeDesc],
+    observations: @[ObservationPathRow],
+    observation_segments: @[|path|::DescriptorPathSegment],
+    exact_place: u32,
+    value_kind: u8,
+    scalar_or_record_type: u32
+) -> u32 {
+    let outcome: u32 = match {
+        value_kind == VALUE_KIND_RIGID -> DEMAND_ERR_RIGID_FIELD,
+        value_kind == VALUE_KIND_SCALAR -> initial_content(state, demanded, origins, exact_place, scalar_or_record_type),
+        value_kind == VALUE_KIND_RECORD -> {
+            let type_slot: u64 = find_structural_type_index(types, scalar_or_record_type);
+            match type_slot >= types.length {
+                true -> DEMAND_ERR_INVALID_PLACE,
+                false -> {
+                    let descriptor: StructuralTypeDesc = types[type_slot];
+                    match descriptor.shape == SHAPE_PRIMITIVE_SCALAR {
+                        true -> initial_content(state, demanded, origins, exact_place, descriptor.primitive_scalar),
+                        false -> {
+                            let requires_status: u32 = match descriptor.requires_obs_count > 0u32 {
+                                true ->
+                                    apply_observation_range(
+                                        state,
+                                        places,
+                                        first_child,
+                                        next_sibling,
+                                        demanded,
+                                        origins,
+                                        exact_place,
+                                        observations,
+                                        observation_segments,
+                                        descriptor.requires_obs_start as u64,
+                                        descriptor.requires_obs_count as u64,
+                                        0u64
+                                    ),
+                                false -> DEMAND_OK
+                            };
+                            match requires_status != DEMAND_OK {
+                                true -> requires_status,
+                                false ->
+                                    match {
+                                        descriptor.shape == SHAPE_FIXED_ARRAY -> DEMAND_OK,
+                                        descriptor.shape == SHAPE_DESCRIPTOR_VIEW -> {
+                                            let extent: PlaceLookupResult = intern_exact_projection(
+                                                state,
+                                                places,
+                                                first_child,
+                                                next_sibling,
+                                                demanded,
+                                                exact_place,
+                                                |path|::seg_extent()
+                                            );
+                                            match extent.status != DEMAND_OK {
+                                                true -> extent.status,
+                                                false -> initial_content(state, demanded, origins, extent.exact_place, SCALAR_TYPE_U64)
+                                            }
+                                        },
+                                        descriptor.shape == SHAPE_RECORD || descriptor.shape == SHAPE_SUM || descriptor.shape == SHAPE_REFERENCE -> DEMAND_OK,
+                                        _ -> DEMAND_ERR_UNKNOWN_TAG
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> DEMAND_ERR_UNKNOWN_TAG
+    };
+    outcome
+}
+
+// --- `demand_rank_path` (mirrors `places/paths.rs` lines 317-347 + `ranking.rs`) ---
+// Demands only the targeted ranking scalar or extent leaf without expanding siblings.
+public machine demand_rank_path(
+    state: @mutable DemandClosureState,
+    places: @mutable [|place_overlap|::ExactPlaceNode],
+    root_to_exact: @mutable [u32],
+    first_child: @mutable [u32],
+    next_sibling: @mutable [u32],
+    demanded: @mutable [DemandedPlaceRow],
+    origins: @mutable [ValueOriginRow],
+    root_place: u32,
+    rank_segments: @[|path|::DescriptorPathSegment],
+    path_start: u64,
+    path_len: u64,
+    scalar_type: u32,
+    is_extent: bool8
+) -> u32 {
+    let root_lookup: PlaceLookupResult = intern_exact_root(state, places, root_to_exact, first_child, next_sibling, demanded, root_place);
+    let outcome: u32 = match root_lookup.status != DEMAND_OK {
+        true -> root_lookup.status,
+        false -> {
+            let walked: PlaceLookupResult = project_segment_slice(
+                state,
+                places,
+                first_child,
+                next_sibling,
+                demanded,
+                root_lookup.exact_place,
+                rank_segments,
+                path_start,
+                path_len,
+                0u64
+            );
+            match walked.status != DEMAND_OK {
+                true -> walked.status,
+                false ->
+                    match is_extent {
+                        true -> {
+                            let extent: PlaceLookupResult = intern_exact_projection(
+                                state,
+                                places,
+                                first_child,
+                                next_sibling,
+                                demanded,
+                                walked.exact_place,
+                                |path|::seg_extent()
+                            );
+                            match extent.status != DEMAND_OK {
+                                true -> extent.status,
+                                false -> initial_content(state, demanded, origins, extent.exact_place, scalar_type)
+                            }
+                        },
+                        false -> initial_content(state, demanded, origins, walked.exact_place, scalar_type)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// --- Explicit case test & match-arm scalar payload demand (`establishment.rs` + `paths.rs`) ---
+
+public machine demand_case_test(
+    state: @mutable DemandClosureState,
+    places: @mutable [|place_overlap|::ExactPlaceNode],
+    first_child: @mutable [u32],
+    next_sibling: @mutable [u32],
+    demanded: @mutable [DemandedPlaceRow],
+    origins: @mutable [ValueOriginRow],
+    types: @[StructuralTypeDesc],
+    observations: @[ObservationPathRow],
+    observation_segments: @[|path|::DescriptorPathSegment],
+    subject_place: u32,
+    sum_type: u32
+) -> u32 {
+    let case_status: u32 = initial_case(state, demanded, origins, subject_place, sum_type);
+    transition case_status != DEMAND_OK {
+        true -> case_status,
+        false ->
+            name_contents(
+                state,
+                places,
+                first_child,
+                next_sibling,
+                demanded,
+                origins,
+                types,
+                observations,
+                observation_segments,
+                subject_place,
+                VALUE_KIND_RECORD,
+                sum_type
+            )
+    }
+}
+
+public machine demand_match_arm_scalar_payload(
+    state: @mutable DemandClosureState,
+    places: @mutable [|place_overlap|::ExactPlaceNode],
+    first_child: @mutable [u32],
+    next_sibling: @mutable [u32],
+    demanded: @mutable [DemandedPlaceRow],
+    origins: @mutable [ValueOriginRow],
+    subject_place: u32,
+    sum_type: u32,
+    case_id: u64,
+    field_id: u64,
+    scalar_type: u32
+) -> u32 {
+    let case_status: u32 = initial_case(state, demanded, origins, subject_place, sum_type);
+    let outcome: u32 = match case_status != DEMAND_OK {
+        true -> case_status,
+        false -> {
+            let payload_place: PlaceLookupResult = intern_exact_projection(
+                state,
+                places,
+                first_child,
+                next_sibling,
+                demanded,
+                subject_place,
+                |path|::seg_case(case_id)
+            );
+            match payload_place.status != DEMAND_OK {
+                true -> payload_place.status,
+                false -> {
+                    let leaf_place: PlaceLookupResult = intern_exact_projection(
+                        state,
+                        places,
+                        first_child,
+                        next_sibling,
+                        demanded,
+                        payload_place.exact_place,
+                        |path|::seg_field(field_id)
+                    );
+                    match leaf_place.status != DEMAND_OK {
+                        true -> leaf_place.status,
+                        false -> {
+                            let content_status: u32 = initial_content(state, demanded, origins, leaf_place.exact_place, scalar_type);
+                            match content_status != DEMAND_OK {
+                                true -> content_status,
+                                false ->
+                                    match state.origin_count >= origins.length {
+                                        true -> DEMAND_ERR_CAPACITY,
+                                        false -> {
+                                            origins[state.origin_count] = ValueOriginRow {
+                                                kind: ORIGIN_BLOCK_PARAMETER,
+                                                exact_place: leaf_place.exact_place,
+                                                type_id: scalar_type
+                                            };
+                                            state.origin_count = state.origin_count +| 1u64;
+                                            DEMAND_OK
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// --- Symmetric & directional AliasEdge CSR collection (`carrier_paths.rs`) ---
+
+machine segments_equal_range(
+    pool_a: @[|path|::DescriptorPathSegment],
+    start_a: u64,
+    pool_b: @[|path|::DescriptorPathSegment],
+    start_b: u64,
+    count: u64,
+    entry_index: u64
+) -> bool8
+    requires entry_index <= count
+    terminates by count - entry_index
+{
+    let outcome: bool8 = match entry_index >= count {
+        true -> true,
+        false ->
+            match start_a > pool_a.length || entry_index >= pool_a.length - start_a || start_b > pool_b.length || entry_index >= pool_b.length - start_b {
+                true -> false,
+                false ->
+                    match |path|::segment_eq(pool_a[start_a + entry_index], pool_b[start_b + entry_index]) {
+                        false -> false,
+                        true -> segments_equal_range(pool_a, start_a, pool_b, start_b, count, entry_index + 1u64)
+                    }
+            }
+    };
+    outcome
+}
+
+machine append_prefix_segments(
+    source_pool: @[|path|::DescriptorPathSegment],
+    source_start: u64,
+    source_len: u64,
+    out_pool: @mutable [|path|::DescriptorPathSegment],
+    out_count: @mutable u64,
+    entry_index: u64
+) -> u32
+    requires entry_index <= source_len
+    terminates by source_len - entry_index
+{
+    let outcome: u32 = match entry_index >= source_len {
+        true -> DEMAND_OK,
+        false ->
+            match source_start > source_pool.length || entry_index >= source_pool.length - source_start {
+                true -> DEMAND_ERR_INVALID_PLACE,
+                false -> {
+                    let write_index: u64 = $out_count;
+                    match write_index >= out_pool.length {
+                        true -> DEMAND_ERR_CAPACITY,
+                        false -> {
+                            out_pool[write_index] = source_pool[source_start + entry_index];
+                            $out_count = write_index + 1u64;
+                            append_prefix_segments(source_pool, source_start, source_len, out_pool, out_count, entry_index + 1u64)
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine append_one_prefix_segment(
+    out_pool: @mutable [|path|::DescriptorPathSegment],
+    out_count: @mutable u64,
+    segment: |path|::DescriptorPathSegment
+) -> u32 {
+    let write_index: u64 = $out_count;
+    let outcome: u32 = match write_index >= out_pool.length {
+        true -> DEMAND_ERR_CAPACITY,
+        false -> {
+            out_pool[write_index] = segment;
+            $out_count = write_index + 1u64;
+            DEMAND_OK
+        }
+    };
+    outcome
+}
+
+machine push_raw_alias_edge(
+    raw_edges: @mutable [AliasEdgeRow],
+    raw_count: @mutable u64,
+    edge_pool: @[|path|::DescriptorPathSegment],
+    edge: AliasEdgeRow,
+    root_count: u64
+) -> u32 {
+    let is_self_identity: bool8 = edge.source_root == edge.target_root && edge.source_prefix_len == edge.target_prefix_len && segments_equal_range(
+        edge_pool,
+        edge.source_prefix_start as u64,
+        edge_pool,
+        edge.target_prefix_start as u64,
+        edge.source_prefix_len as u64,
+        0u64
+    );
+    let outcome: u32 = match {
+        edge.source_root == 0u32 || edge.target_root == 0u32 -> DEMAND_ERR_INVALID_PLACE,
+        (edge.source_root - 1u32) as u64 >= root_count || (edge.target_root - 1u32) as u64 >= root_count -> DEMAND_ERR_INVALID_PLACE,
+        is_self_identity -> DEMAND_OK,
+        $raw_count >= raw_edges.length -> DEMAND_ERR_CAPACITY,
+        _ -> {
+            let write_index: u64 = $raw_count;
+            raw_edges[write_index] = edge;
+            $raw_count = write_index + 1u64;
+            DEMAND_OK
+        }
+    };
+    outcome
+}
+
+public machine collect_alias_edges(
+    transfers: @[TransferOpRow],
+    transfer_count: u64,
+    transfer_segments: @[|path|::DescriptorPathSegment],
+    root_count: u64,
+    raw_edges: @mutable [AliasEdgeRow],
+    edge_segments: @mutable [|path|::DescriptorPathSegment],
+    edge_offsets: @mutable [u32],
+    sorted_edges: @mutable [AliasEdgeRow],
+    cursor_scratch: @mutable [u32]
+) -> AliasBuildResult {
+    let invalid: AliasBuildResult = AliasBuildResult {
+        status: DEMAND_ERR_CAPACITY,
+        edge_count: 0u64,
+        prefix_segment_count: 0u64
+    };
+    let outcome: AliasBuildResult = match transfer_count > transfers.length || root_count >= edge_offsets.length || root_count > cursor_scratch.length
+            || root_count >= 4294967294u64 {
+        true -> invalid,
+        false -> {
+            mutable raw_count: u64 = 0u64;
+            mutable prefix_count: u64 = 0u64;
+            let emit_status: u32 = emit_transfers(
+                transfers,
+                transfer_count,
+                transfer_segments,
+                root_count,
+                raw_edges,
+                @mutable raw_count,
+                edge_segments,
+                @mutable prefix_count,
+                0u64
+            );
+            match emit_status != DEMAND_OK {
+                true -> AliasBuildResult {
+                        status: emit_status,
+                        edge_count: 0u64,
+                        prefix_segment_count: 0u64
+                    },
+                false ->
+                    match raw_count > raw_edges.length || raw_count > sorted_edges.length || raw_count > 4294967294u64 {
+                        true -> invalid,
+                        false -> {
+                            let offsets_count: u64 = root_count + 1u64;
+                            zero_u32_slice(edge_offsets, offsets_count, 0u64);
+                            count_edges_by_source(@raw_edges[..], raw_count, edge_offsets, 0u64);
+                            prefix_sum_offsets(edge_offsets, root_count, 0u64, 0u32);
+                            copy_offsets_to_cursors(@edge_offsets[..], cursor_scratch, root_count, 0u64);
+                            scatter_edges(@raw_edges[..], raw_count, cursor_scratch, sorted_edges, 0u64);
+                            AliasBuildResult {
+                                status: DEMAND_OK,
+                                edge_count: raw_count,
+                                prefix_segment_count: prefix_count
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine emit_transfers(
+        transfers: @[TransferOpRow],
+        transfer_count: u64,
+        transfer_segments: @[|path|::DescriptorPathSegment],
+        root_count: u64,
+        raw_edges: @mutable [AliasEdgeRow],
+        raw_count: @mutable u64,
+        edge_segments: @mutable [|path|::DescriptorPathSegment],
+        prefix_count: @mutable u64,
+        entry_index: u64
+    ) -> u32
+        requires entry_index <= transfer_count && transfer_count <= transfers.length
+        terminates by transfer_count - entry_index
+    {
+        let outcome: u32 = match entry_index >= transfer_count {
+            true -> DEMAND_OK,
+            false -> {
+                let transfer: TransferOpRow = transfers[entry_index];
+                let step_status: u32 = emit_single_transfer(transfer, transfer_segments, root_count, raw_edges, raw_count, edge_segments, prefix_count);
+                match step_status != DEMAND_OK {
+                    true -> step_status,
+                    false ->
+                        emit_transfers(
+                            transfers,
+                            transfer_count,
+                            transfer_segments,
+                            root_count,
+                            raw_edges,
+                            raw_count,
+                            edge_segments,
+                            prefix_count,
+                            entry_index + 1u64
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine push_checked_alias_edge(
+        raw_edges: @mutable [AliasEdgeRow],
+        raw_count: @mutable u64,
+        edge_pool: @[|path|::DescriptorPathSegment],
+        source_root: u32,
+        source_prefix_start: u64,
+        source_prefix_len: u64,
+        target_root: u32,
+        target_prefix_start: u64,
+        target_prefix_len: u64,
+        root_count: u64
+    ) -> u32 {
+        transition source_prefix_start <= 4294967295u64 && source_prefix_len <= 4294967295u64 && target_prefix_start <= 4294967295u64 && target_prefix_len <= 4294967295u64 {
+            false -> DEMAND_ERR_CAPACITY,
+            true ->
+                push_raw_alias_edge(
+                    raw_edges,
+                    raw_count,
+                    edge_pool,
+                    AliasEdgeRow {
+                        source_root: source_root,
+                        source_prefix_start: source_prefix_start as u32,
+                        source_prefix_len: source_prefix_len as u32,
+                        target_root: target_root,
+                        target_prefix_start: target_prefix_start as u32,
+                        target_prefix_len: target_prefix_len as u32
+                    },
+                    root_count
+                )
+        }
+    }
+
+    machine emit_single_transfer(
+        transfer: TransferOpRow,
+        transfer_segments: @[|path|::DescriptorPathSegment],
+        root_count: u64,
+        raw_edges: @mutable [AliasEdgeRow],
+        raw_count: @mutable u64,
+        edge_segments: @mutable [|path|::DescriptorPathSegment],
+        prefix_count: @mutable u64
+    ) -> u32 {
+        let outcome: u32 = match {
+            transfer.kind == TRANSFER_ESTABLISH_REFERENCE_WITH_STORAGE -> DEMAND_OK,
+            transfer.kind == TRANSFER_ESTABLISH_REFERENCE_NO_STORAGE || transfer.kind == TRANSFER_ESTABLISH_ACCESS_REFERENCE -> {
+                // Strict one-way edge: result[Referent] -> source[source_path].
+                let source_start: u64 = $prefix_count;
+                let ref_status: u32 = append_one_prefix_segment(edge_segments, prefix_count, |path|::seg_referent());
+                match ref_status != DEMAND_OK {
+                    true -> ref_status,
+                    false -> {
+                        let target_start: u64 = $prefix_count;
+                        let copy_status: u32 = append_prefix_segments(
+                            transfer_segments,
+                            transfer.second_path_start as u64,
+                            transfer.second_path_len as u64,
+                            edge_segments,
+                            prefix_count,
+                            0u64
+                        );
+                        match copy_status != DEMAND_OK {
+                            true -> copy_status,
+                            false ->
+                                push_checked_alias_edge(
+                                    raw_edges,
+                                    raw_count,
+                                    @edge_segments[..],
+                                    transfer.first_root,
+                                    source_start,
+                                    1u64,
+                                    transfer.second_root,
+                                    target_start,
+                                    transfer.second_path_len as u64,
+                                    root_count
+                                )
+                        }
+                    }
+                }
+            },
+            transfer.kind == TRANSFER_UPGRADE_MUTABILITY || transfer.kind == TRANSFER_MOVE_STRUCTURAL_VALUE || transfer.kind == TRANSFER_BLOCK_PARAMETER -> {
+                // Symmetric edges:
+                // 1) second[second_path] -> first[]
+                // 2) first[] -> second[second_path]
+                let shared_prefix_start: u64 = $prefix_count;
+                let copy_status: u32 = append_prefix_segments(
+                    transfer_segments,
+                    transfer.second_path_start as u64,
+                    transfer.second_path_len as u64,
+                    edge_segments,
+                    prefix_count,
+                    0u64
+                );
+                match copy_status != DEMAND_OK {
+                    true -> copy_status,
+                    false -> {
+                        let forward_status: u32 = push_checked_alias_edge(
+                            raw_edges,
+                            raw_count,
+                            @edge_segments[..],
+                            transfer.second_root,
+                            shared_prefix_start,
+                            transfer.second_path_len as u64,
+                            transfer.first_root,
+                            0u64,
+                            0u64,
+                            root_count
+                        );
+                        match forward_status != DEMAND_OK {
+                            true -> forward_status,
+                            false ->
+                                push_checked_alias_edge(
+                                    raw_edges,
+                                    raw_count,
+                                    @edge_segments[..],
+                                    transfer.first_root,
+                                    0u64,
+                                    0u64,
+                                    transfer.second_root,
+                                    shared_prefix_start,
+                                    transfer.second_path_len as u64,
+                                    root_count
+                                )
+                        }
+                    }
+                }
+            },
+            transfer.kind == TRANSFER_MOVE_STRUCTURAL_FIELD || transfer.kind == TRANSFER_STRUCTURAL_LEAF_COPY || transfer.kind == TRANSFER_STRUCTURAL_CASE_LEAF_COPY -> {
+                // One-way: result[] -> source[source_path (+ optional field)].
+                let target_start: u64 = $prefix_count;
+                let copy_status: u32 = append_prefix_segments(
+                    transfer_segments,
+                    transfer.second_path_start as u64,
+                    transfer.second_path_len as u64,
+                    edge_segments,
+                    prefix_count,
+                    0u64
+                );
+                match copy_status != DEMAND_OK {
+                    true -> copy_status,
+                    false -> {
+                        let extra_status: u32 = match transfer.kind == TRANSFER_MOVE_STRUCTURAL_FIELD && transfer.has_extra_field {
+                            true -> append_one_prefix_segment(edge_segments, prefix_count, |path|::seg_field(transfer.extra_field_id)),
+                            false -> DEMAND_OK
+                        };
+                        match extra_status != DEMAND_OK {
+                            true -> extra_status,
+                            false -> {
+                                let total_len: u64 = $prefix_count -| target_start;
+                                push_checked_alias_edge(
+                                    raw_edges,
+                                    raw_count,
+                                    @edge_segments[..],
+                                    transfer.first_root,
+                                    0u64,
+                                    0u64,
+                                    transfer.second_root,
+                                    target_start,
+                                    total_len,
+                                    root_count
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            transfer.kind == TRANSFER_STORE_STRUCTURAL_FIELD -> {
+                // One-way: destination[dest_path (+ optional field)] -> value[value_path].
+                let source_start: u64 = $prefix_count;
+                let source_copy: u32 = append_prefix_segments(
+                    transfer_segments,
+                    transfer.first_path_start as u64,
+                    transfer.first_path_len as u64,
+                    edge_segments,
+                    prefix_count,
+                    0u64
+                );
+                match source_copy != DEMAND_OK {
+                    true -> source_copy,
+                    false -> {
+                        let extra_status: u32 = match transfer.has_extra_field {
+                            true -> append_one_prefix_segment(edge_segments, prefix_count, |path|::seg_field(transfer.extra_field_id)),
+                            false -> DEMAND_OK
+                        };
+                        match extra_status != DEMAND_OK {
+                            true -> extra_status,
+                            false -> {
+                                let source_len: u64 = $prefix_count -| source_start;
+                                let target_start: u64 = $prefix_count;
+                                let target_copy: u32 = append_prefix_segments(
+                                    transfer_segments,
+                                    transfer.second_path_start as u64,
+                                    transfer.second_path_len as u64,
+                                    edge_segments,
+                                    prefix_count,
+                                    0u64
+                                );
+                                match target_copy != DEMAND_OK {
+                                    true -> target_copy,
+                                    false ->
+                                        push_checked_alias_edge(
+                                            raw_edges,
+                                            raw_count,
+                                            @edge_segments[..],
+                                            transfer.first_root,
+                                            source_start,
+                                            source_len,
+                                            transfer.second_root,
+                                            target_start,
+                                            transfer.second_path_len as u64,
+                                            root_count
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            transfer.kind == TRANSFER_ESTABLISH_RECORD_FIELD -> {
+                // One-way: result[Field(field_id)] -> argument[arg_path].
+                let source_start: u64 = $prefix_count;
+                let field_status: u32 = append_one_prefix_segment(edge_segments, prefix_count, |path|::seg_field(transfer.extra_field_id));
+                match field_status != DEMAND_OK {
+                    true -> field_status,
+                    false -> {
+                        let target_start: u64 = $prefix_count;
+                        let target_copy: u32 = append_prefix_segments(
+                            transfer_segments,
+                            transfer.second_path_start as u64,
+                            transfer.second_path_len as u64,
+                            edge_segments,
+                            prefix_count,
+                            0u64
+                        );
+                        match target_copy != DEMAND_OK {
+                            true -> target_copy,
+                            false ->
+                                push_checked_alias_edge(
+                                    raw_edges,
+                                    raw_count,
+                                    @edge_segments[..],
+                                    transfer.first_root,
+                                    source_start,
+                                    1u64,
+                                    transfer.second_root,
+                                    target_start,
+                                    transfer.second_path_len as u64,
+                                    root_count
+                                )
+                        }
+                    }
+                }
+            },
+            transfer.kind == TRANSFER_ESTABLISH_STRUCTURAL_ARRAY_ELEM -> {
+                // One-way: result[FixedIndex(index)] -> element[elem_path].
+                let source_start: u64 = $prefix_count;
+                let index_status: u32 = append_one_prefix_segment(edge_segments, prefix_count, |path|::seg_fixed_index(transfer.extra_index_or_case));
+                match index_status != DEMAND_OK {
+                    true -> index_status,
+                    false -> {
+                        let target_start: u64 = $prefix_count;
+                        let target_copy: u32 = append_prefix_segments(
+                            transfer_segments,
+                            transfer.second_path_start as u64,
+                            transfer.second_path_len as u64,
+                            edge_segments,
+                            prefix_count,
+                            0u64
+                        );
+                        match target_copy != DEMAND_OK {
+                            true -> target_copy,
+                            false ->
+                                push_checked_alias_edge(
+                                    raw_edges,
+                                    raw_count,
+                                    @edge_segments[..],
+                                    transfer.first_root,
+                                    source_start,
+                                    1u64,
+                                    transfer.second_root,
+                                    target_start,
+                                    transfer.second_path_len as u64,
+                                    root_count
+                                )
+                        }
+                    }
+                }
+            },
+            transfer.kind == TRANSFER_ESTABLISH_STRUCTURAL_CASE_FIELD -> {
+                // One-way: result[Case(case_id), Field(field_id)] -> argument[arg_path].
+                let source_start: u64 = $prefix_count;
+                let case_status: u32 = append_one_prefix_segment(edge_segments, prefix_count, |path|::seg_case(transfer.extra_index_or_case));
+                match case_status != DEMAND_OK {
+                    true -> case_status,
+                    false -> {
+                        let field_status: u32 = append_one_prefix_segment(edge_segments, prefix_count, |path|::seg_field(transfer.extra_field_id));
+                        match field_status != DEMAND_OK {
+                            true -> field_status,
+                            false -> {
+                                let target_start: u64 = $prefix_count;
+                                let target_copy: u32 = append_prefix_segments(
+                                    transfer_segments,
+                                    transfer.second_path_start as u64,
+                                    transfer.second_path_len as u64,
+                                    edge_segments,
+                                    prefix_count,
+                                    0u64
+                                );
+                                match target_copy != DEMAND_OK {
+                                    true -> target_copy,
+                                    false ->
+                                        push_checked_alias_edge(
+                                            raw_edges,
+                                            raw_count,
+                                            @edge_segments[..],
+                                            transfer.first_root,
+                                            source_start,
+                                            2u64,
+                                            transfer.second_root,
+                                            target_start,
+                                            transfer.second_path_len as u64,
+                                            root_count
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            transfer.kind == TRANSFER_RETURN_STRUCTURAL ->
+                // One-way: result_root[] -> returned_source[].
+                push_raw_alias_edge(
+                    raw_edges,
+                    raw_count,
+                    @edge_segments[..],
+                    AliasEdgeRow {
+                        source_root: transfer.first_root,
+                        source_prefix_start: 0u32,
+                        source_prefix_len: 0u32,
+                        target_root: transfer.second_root,
+                        target_prefix_start: 0u32,
+                        target_prefix_len: 0u32
+                    },
+                    root_count
+                ),
+            _ -> DEMAND_ERR_UNKNOWN_TAG
+        };
+        outcome
+    }
+
+    machine zero_u32_slice(
+        buffer: @mutable [u32],
+        count: u64,
+        entry_index: u64
+    )
+        requires entry_index <= count && count <= buffer.length
+        terminates by count - entry_index
+    {
+        match entry_index >= count {
+            true -> {},
+            false -> {
+                buffer[entry_index] = 0u32;
+                zero_u32_slice(buffer, count, entry_index + 1u64)
+            }
+        };
+    }
+
+    machine count_edges_by_source(
+        raw_edges: @[AliasEdgeRow],
+        raw_count: u64,
+        edge_offsets: @mutable [u32],
+        entry_index: u64
+    )
+        requires entry_index <= raw_count && raw_count <= raw_edges.length
+        terminates by raw_count - entry_index
+    {
+        match entry_index >= raw_count {
+            true -> {},
+            false -> {
+                let source_root: u32 = raw_edges[entry_index].source_root;
+                let bucket_index: u64 = source_root as u64;
+                match source_root > 0u32 && bucket_index < edge_offsets.length {
+                    true -> {
+                        edge_offsets[bucket_index] = edge_offsets[bucket_index] +| 1u32;
+                    },
+                    false -> {}
+                };
+                count_edges_by_source(raw_edges, raw_count, edge_offsets, entry_index + 1u64)
+            }
+        };
+    }
+
+    machine prefix_sum_offsets(
+        edge_offsets: @mutable [u32],
+        root_count: u64,
+        slot_index: u64,
+        running_total: u32
+    )
+        requires slot_index <= root_count && root_count < edge_offsets.length
+        terminates by root_count - slot_index
+    {
+        match slot_index >= root_count {
+            true -> {},
+            false -> {
+                let next_index: u64 = slot_index + 1u64;
+                let next_total: u32 = running_total +| edge_offsets[next_index];
+                edge_offsets[next_index] = next_total;
+                prefix_sum_offsets(edge_offsets, root_count, next_index, next_total)
+            }
+        };
+    }
+
+    machine copy_offsets_to_cursors(
+        edge_offsets: @[u32],
+        cursors: @mutable [u32],
+        root_count: u64,
+        slot_index: u64
+    )
+        requires slot_index <= root_count && root_count <= edge_offsets.length && root_count <= cursors.length
+        terminates by root_count - slot_index
+    {
+        match slot_index >= root_count {
+            true -> {},
+            false -> {
+                cursors[slot_index] = edge_offsets[slot_index];
+                copy_offsets_to_cursors(edge_offsets, cursors, root_count, slot_index + 1u64)
+            }
+        };
+    }
+
+    machine scatter_edges(
+        raw_edges: @[AliasEdgeRow],
+        raw_count: u64,
+        cursors: @mutable [u32],
+        sorted_edges: @mutable [AliasEdgeRow],
+        entry_index: u64
+    )
+        requires entry_index <= raw_count && raw_count <= raw_edges.length
+        terminates by raw_count - entry_index
+    {
+        match entry_index >= raw_count {
+            true -> {},
+            false -> {
+                let edge: AliasEdgeRow = raw_edges[entry_index];
+                let slot_index: u64 = (edge.source_root -| 1u32) as u64;
+                match edge.source_root > 0u32 && slot_index < cursors.length {
+                    true -> {
+                        let destination: u64 = cursors[slot_index] as u64;
+                        match destination < sorted_edges.length {
+                            true -> {
+                                sorted_edges[destination] = edge;
+                                cursors[slot_index] = cursors[slot_index] +| 1u32;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scatter_edges(raw_edges, raw_count, cursors, sorted_edges, entry_index + 1u64)
+            }
+        };
+    }
+}
+
+// --- `name_result_clause_contents` (`default_contents.rs` lines 481-530) ---
+// Seeds `ensures` clauses and return qualifications directly onto each distinct
+// `ReturnStructural` source root without minting entry snapshots on `result_root`.
+public machine name_result_clause_contents(
+    state: @mutable DemandClosureState,
+    places: @mutable [|place_overlap|::ExactPlaceNode],
+    root_to_exact: @mutable [u32],
+    first_child: @mutable [u32],
+    next_sibling: @mutable [u32],
+    demanded: @mutable [DemandedPlaceRow],
+    origins: @mutable [ValueOriginRow],
+    declared_roots: @[DeclaredRootDesc],
+    returned_sources: @[u32],
+    returned_source_count: u64,
+    result_ensures_obs: @[ObservationPathRow],
+    result_ensures_count: u64,
+    result_qual_obs: @[ObservationPathRow],
+    result_qual_count: u64,
+    observation_segments: @[|path|::DescriptorPathSegment]
+) -> u32 {
+    let outcome: u32 = match returned_source_count > returned_sources.length || result_ensures_count > result_ensures_obs.length || result_qual_count > result_qual_obs.length {
+        true -> DEMAND_ERR_INVALID_PLACE,
+        false ->
+            match result_ensures_count == 0u64 && result_qual_count == 0u64 {
+                true -> DEMAND_OK,
+                false ->
+                    seed_sources(
+                        state,
+                        places,
+                        root_to_exact,
+                        first_child,
+                        next_sibling,
+                        demanded,
+                        origins,
+                        declared_roots,
+                        returned_sources,
+                        returned_source_count,
+                        result_ensures_obs,
+                        result_ensures_count,
+                        result_qual_obs,
+                        result_qual_count,
+                        observation_segments,
+                        0u64
+                    )
+            }
+    };
+    outcome
+
+    machine seen_earlier(
+        returned_sources: @[u32],
+        target_root: u32,
+        limit: u64,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= limit && limit <= returned_sources.length
+        terminates by limit - entry_index
+    {
+        transition {
+            entry_index >= limit -> false,
+            returned_sources[entry_index] == target_root -> true,
+            _ -> seen_earlier(returned_sources, target_root, limit, entry_index + 1u64)
+        }
+    }
+
+    machine root_is_declared(
+        declared_roots: @[DeclaredRootDesc],
+        target_root: u32
+    ) -> bool8 {
+        let slot: u64 = (target_root -| 1u32) as u64;
+        target_root > 0u32 && slot < declared_roots.length && declared_roots[slot].root_place == target_root
+    }
+
+    machine seed_sources(
+        state: @mutable DemandClosureState,
+        places: @mutable [|place_overlap|::ExactPlaceNode],
+        root_to_exact: @mutable [u32],
+        first_child: @mutable [u32],
+        next_sibling: @mutable [u32],
+        demanded: @mutable [DemandedPlaceRow],
+        origins: @mutable [ValueOriginRow],
+        declared_roots: @[DeclaredRootDesc],
+        returned_sources: @[u32],
+        returned_source_count: u64,
+        result_ensures_obs: @[ObservationPathRow],
+        result_ensures_count: u64,
+        result_qual_obs: @[ObservationPathRow],
+        result_qual_count: u64,
+        observation_segments: @[|path|::DescriptorPathSegment],
+        entry_index: u64
+    ) -> u32
+        requires entry_index <= returned_source_count && returned_source_count <= returned_sources.length
+        terminates by returned_source_count - entry_index
+    {
+        let outcome: u32 = match entry_index >= returned_source_count {
+            true -> DEMAND_OK,
+            false -> {
+                let source_root: u32 = returned_sources[entry_index];
+                match seen_earlier(returned_sources, source_root, entry_index, 0u64) || !root_is_declared(declared_roots, source_root) {
+                    true ->
+                        seed_sources(
+                            state,
+                            places,
+                            root_to_exact,
+                            first_child,
+                            next_sibling,
+                            demanded,
+                            origins,
+                            declared_roots,
+                            returned_sources,
+                            returned_source_count,
+                            result_ensures_obs,
+                            result_ensures_count,
+                            result_qual_obs,
+                            result_qual_count,
+                            observation_segments,
+                            entry_index + 1u64
+                        ),
+                    false -> {
+                        let actual: PlaceLookupResult = intern_exact_root(state, places, root_to_exact, first_child, next_sibling, demanded, source_root);
+                        match actual.status != DEMAND_OK {
+                            true -> actual.status,
+                            false -> {
+                                let ensures_status: u32 = apply_observation_range(
+                                    state,
+                                    places,
+                                    first_child,
+                                    next_sibling,
+                                    demanded,
+                                    origins,
+                                    actual.exact_place,
+                                    result_ensures_obs,
+                                    observation_segments,
+                                    0u64,
+                                    result_ensures_count,
+                                    0u64
+                                );
+                                match ensures_status != DEMAND_OK {
+                                    true -> ensures_status,
+                                    false -> {
+                                        let qual_status: u32 = apply_observation_range(
+                                            state,
+                                            places,
+                                            first_child,
+                                            next_sibling,
+                                            demanded,
+                                            origins,
+                                            actual.exact_place,
+                                            result_qual_obs,
+                                            observation_segments,
+                                            0u64,
+                                            result_qual_count,
+                                            0u64
+                                        );
+                                        match qual_status != DEMAND_OK {
+                                            true -> qual_status,
+                                            false -> {
+                                                state.returned_ensures_seeded_count = state.returned_ensures_seeded_count +| 1u64;
+                                                seed_sources(
+                                                    state,
+                                                    places,
+                                                    root_to_exact,
+                                                    first_child,
+                                                    next_sibling,
+                                                    demanded,
+                                                    origins,
+                                                    declared_roots,
+                                                    returned_sources,
+                                                    returned_source_count,
+                                                    result_ensures_obs,
+                                                    result_ensures_count,
+                                                    result_qual_obs,
+                                                    result_qual_count,
+                                                    observation_segments,
+                                                    entry_index + 1u64
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// --- Incremental carrier stepping & lineage helpers for `name_default_contents` ---
+
+machine step_carrier(
+    types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc],
+    cases: @[StructuralCaseDesc],
+    parent_step: CarrierStepRow,
+    segment: |path|::DescriptorPathSegment,
+    root_has_projected: bool8
+) -> CarrierStepRow {
+    let empty: CarrierStepRow = CarrierStepRow {
+        kind: CARRIER_STEP_NONE,
+        structural_type: 0u32,
+        case_id: 0u64
+    };
+    let outcome: CarrierStepRow = match {
+        parent_step.kind == CARRIER_STEP_NONE -> empty,
+        parent_step.kind == CARRIER_STEP_STRUCTURAL -> {
+            let type_slot: u64 = find_structural_type_index(types, parent_step.structural_type);
+            match type_slot >= types.length {
+                true -> empty,
+                false -> {
+                    let descriptor: StructuralTypeDesc = types[type_slot];
+                    match {
+                        segment.kind == |path|::SEG_FIELD && descriptor.shape == SHAPE_RECORD ->
+                            step_record_field(
+                                types,
+                                fields,
+                                descriptor.fields_start as u64,
+                                descriptor.fields_count as u64,
+                                segment.a,
+                                root_has_projected,
+                                0u64
+                            ),
+                        segment.kind == |path|::SEG_CASE && descriptor.shape == SHAPE_SUM ->
+                            match sum_has_case(cases, descriptor.cases_start as u64, descriptor.cases_count as u64, segment.a, 0u64) {
+                                true -> CarrierStepRow {
+                                        kind: CARRIER_STEP_CASE,
+                                        structural_type: parent_step.structural_type,
+                                        case_id: segment.a
+                                    },
+                                false -> empty
+                            },
+                        (segment.kind == |path|::SEG_FIXED_INDEX || segment.kind == |path|::SEG_RUNTIME_INDEX || segment.kind == |path|::SEG_ANY_ELEMENT) && (descriptor.shape == SHAPE_FIXED_ARRAY || descriptor.shape == SHAPE_DESCRIPTOR_VIEW) ->
+                            step_to_nested_type(types, descriptor.element_type, root_has_projected),
+                        _ -> empty
+                    }
+                }
+            }
+        },
+        parent_step.kind == CARRIER_STEP_CASE -> {
+            let type_slot: u64 = find_structural_type_index(types, parent_step.structural_type);
+            match type_slot >= types.length || segment.kind != |path|::SEG_FIELD {
+                true -> empty,
+                false -> {
+                    let descriptor: StructuralTypeDesc = types[type_slot];
+                    match descriptor.shape != SHAPE_SUM {
+                        true -> empty,
+                        false ->
+                            step_sum_case_field(
+                                types,
+                                fields,
+                                cases,
+                                descriptor.cases_start as u64,
+                                descriptor.cases_count as u64,
+                                parent_step.case_id,
+                                segment.a,
+                                root_has_projected,
+                                0u64
+                            )
+                    }
+                }
+            }
+        },
+        _ -> empty
+    };
+    outcome
+
+    machine step_to_nested_type(
+        types: @[StructuralTypeDesc],
+        nested_type: u32,
+        root_has_projected: bool8
+    ) -> CarrierStepRow {
+        let nested_slot: u64 = find_structural_type_index(types, nested_type);
+        let needs_walk: bool8 = nested_slot < types.length && (types[nested_slot].subtree_has_requires || root_has_projected);
+        transition needs_walk {
+            true -> CarrierStepRow {
+                    kind: CARRIER_STEP_STRUCTURAL,
+                    structural_type: nested_type,
+                    case_id: 0u64
+                },
+            false -> CarrierStepRow {
+                    kind: CARRIER_STEP_NONE,
+                    structural_type: 0u32,
+                    case_id: 0u64
+                }
+        }
+    }
+
+    machine step_record_field(
+        types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        start: u64,
+        count: u64,
+        target_field_id: u64,
+        root_has_projected: bool8,
+        entry_index: u64
+    ) -> CarrierStepRow
+        requires entry_index <= count
+        terminates by count - entry_index
+    {
+        let empty: CarrierStepRow = CarrierStepRow {
+            kind: CARRIER_STEP_NONE,
+            structural_type: 0u32,
+            case_id: 0u64
+        };
+        let outcome: CarrierStepRow = match entry_index >= count || start > fields.length || entry_index >= fields.length - start {
+            true -> empty,
+            false -> {
+                let field_desc: StructuralFieldDesc = fields[start + entry_index];
+                match field_desc.field_id == target_field_id && !field_desc.is_erased && field_desc.value_kind == VALUE_KIND_RECORD {
+                    true -> step_to_nested_type(types, field_desc.scalar_or_structural_type, root_has_projected),
+                    false -> step_record_field(types, fields, start, count, target_field_id, root_has_projected, entry_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine sum_has_case(
+        cases: @[StructuralCaseDesc],
+        start: u64,
+        count: u64,
+        target_case_id: u64,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= count
+        terminates by count - entry_index
+    {
+        transition {
+            entry_index >= count || start > cases.length || entry_index >= cases.length - start -> false,
+            cases[start + entry_index].case_id == target_case_id -> true,
+            _ -> sum_has_case(cases, start, count, target_case_id, entry_index + 1u64)
+        }
+    }
+
+    machine step_sum_case_field(
+        types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        cases: @[StructuralCaseDesc],
+        start: u64,
+        count: u64,
+        target_case_id: u64,
+        target_field_id: u64,
+        root_has_projected: bool8,
+        entry_index: u64
+    ) -> CarrierStepRow
+        requires entry_index <= count
+        terminates by count - entry_index
+    {
+        let empty: CarrierStepRow = CarrierStepRow {
+            kind: CARRIER_STEP_NONE,
+            structural_type: 0u32,
+            case_id: 0u64
+        };
+        let outcome: CarrierStepRow = match entry_index >= count || start > cases.length || entry_index >= cases.length - start {
+            true -> empty,
+            false -> {
+                let case_desc: StructuralCaseDesc = cases[start + entry_index];
+                match case_desc.case_id == target_case_id {
+                    true ->
+                        step_record_field(
+                            types,
+                            fields,
+                            case_desc.fields_start as u64,
+                            case_desc.fields_count as u64,
+                            target_field_id,
+                            root_has_projected,
+                            0u64
+                        ),
+                    false -> step_sum_case_field(types, fields, cases, start, count, target_case_id, target_field_id, root_has_projected, entry_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+data ExtractedLineage [copy] {
+    valid: bool8;
+    root: u32;
+    depth: u64;
+}
+
+machine extract_lineage_into(
+    places: @[|place_overlap|::ExactPlaceNode],
+    place_count: u64,
+    exact_slot: u64,
+    out_segments: @mutable [|path|::DescriptorPathSegment]
+) -> ExtractedLineage {
+    let invalid: ExtractedLineage = ExtractedLineage { valid: false, root: 0u32, depth: 0u64 };
+    let outcome: ExtractedLineage = match exact_slot >= place_count || place_count > places.length {
+        true -> invalid,
+        false -> {
+            let measured: ExtractedLineage = measure_depth(places, exact_slot, 0u64, place_count);
+            match !measured.valid || measured.depth > out_segments.length {
+                true -> invalid,
+                false ->
+                    match fill_segments(places, exact_slot, out_segments, measured.depth) {
+                        true -> measured,
+                        false -> invalid
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine measure_depth(
+        places: @[|place_overlap|::ExactPlaceNode],
+        slot_index: u64,
+        depth: u64,
+        remaining_steps: u64
+    ) -> ExtractedLineage
+        terminates by remaining_steps
+    {
+        let invalid: ExtractedLineage = ExtractedLineage { valid: false, root: 0u32, depth: 0u64 };
+        let outcome: ExtractedLineage = match remaining_steps == 0u64 || slot_index >= places.length {
+            true -> invalid,
+            false ->
+                match places[slot_index] {
+                    |place_overlap|::ExactPlaceNode::Root { identifier } -> ExtractedLineage { valid: true, root: identifier, depth: depth },
+                    |place_overlap|::ExactPlaceNode::Projection { parent, segment as _ } ->
+                        measure_depth(places, parent as u64, depth +| 1u64, remaining_steps - 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine fill_segments(
+        places: @[|place_overlap|::ExactPlaceNode],
+        slot_index: u64,
+        out_segments: @mutable [|path|::DescriptorPathSegment],
+        remaining_depth: u64
+    ) -> bool8
+        requires remaining_depth <= out_segments.length
+        terminates by remaining_depth
+    {
+        let outcome: bool8 = match {
+            remaining_depth == 0u64 -> true,
+            slot_index >= places.length -> false,
+            _ ->
+                match places[slot_index] {
+                    |place_overlap|::ExactPlaceNode::Root { .. } -> false,
+                    |place_overlap|::ExactPlaceNode::Projection { parent, segment } -> {
+                        out_segments[remaining_depth - 1u64] = segment;
+                        fill_segments(places, parent as u64, out_segments, remaining_depth - 1u64)
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+machine path_contains_referent(
+    segments: @[|path|::DescriptorPathSegment],
+    start: u64,
+    count: u64,
+    entry_index: u64
+) -> bool8
+    requires entry_index <= count
+    terminates by count - entry_index
+{
+    transition {
+        entry_index >= count || start > segments.length || entry_index >= segments.length - start -> false,
+        segments[start + entry_index].kind == |path|::SEG_REFERENT -> true,
+        _ -> path_contains_referent(segments, start, count, entry_index + 1u64)
+    }
+}
+
+// --- Full demand-driven `name_default_contents` closure (`default_contents.rs`) ---
+// 1) Seeds whole-root invariants eagerly (skipping `result_root`); never eagerly interns
+//    `entry.projected` paths.
+// 2) Seeds `ReturnStructural` `ensures` and return qualifications onto returned roots.
+// 3) Collects symmetric + directional CSR `AliasEdge`s.
+// 4) Runs fixed-point closure:
+//    (a) Walks newly interned places, lazily applying matching projected qualifications
+//        and nested carrier type invariants once via `seed_done`.
+//    (b) Propagates newly demanded scalar `content` and sum `case` entries across CSR
+//        `AliasEdge`s via worklist until quiescent.
+public machine name_default_contents(
+    state: @mutable DemandClosureState,
+    places: @mutable [|place_overlap|::ExactPlaceNode],
+    root_to_exact: @mutable [u32],
+    first_child: @mutable [u32],
+    next_sibling: @mutable [u32],
+    demanded: @mutable [DemandedPlaceRow],
+    origins: @mutable [ValueOriginRow],
+    types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc],
+    cases: @[StructuralCaseDesc],
+    declared_roots: @[DeclaredRootDesc],
+    root_count: u64,
+    projected_qualifications: @[ProjectedQualificationRow],
+    observations: @[ObservationPathRow],
+    observation_segments: @[|path|::DescriptorPathSegment],
+    returned_sources: @[u32],
+    returned_source_count: u64,
+    result_ensures_obs: @[ObservationPathRow],
+    result_ensures_count: u64,
+    result_qual_obs: @[ObservationPathRow],
+    result_qual_count: u64,
+    transfers: @[TransferOpRow],
+    transfer_count: u64,
+    transfer_segments: @[|path|::DescriptorPathSegment],
+    raw_edges: @mutable [AliasEdgeRow],
+    edge_segments: @mutable [|path|::DescriptorPathSegment],
+    edge_offsets: @mutable [u32],
+    sorted_edges: @mutable [AliasEdgeRow],
+    edge_cursors: @mutable [u32],
+    seed_done: @mutable [bool8],
+    place_roots: @mutable [u32],
+    place_carriers: @mutable [CarrierStepRow],
+    propagated_content: @mutable [u32],
+    propagated_case: @mutable [u32],
+    pending_slots: @mutable [u32],
+    segments_scratch: @mutable [|path|::DescriptorPathSegment]
+) -> DemandClosureResult {
+    let outcome: DemandClosureResult = match root_count > declared_roots.length {
+        true -> DemandClosureResult {
+                status: DEMAND_ERR_INVALID_PLACE,
+                state: $state,
+                alias_edge_count: 0u64
+            },
+        false -> {
+            // Phase 1: Seed whole-root invariants eagerly (skipping `result_root`),
+            // never eagerly interning projected qualification paths.
+            let whole_status: u32 = seed_whole_roots(
+                state,
+                places,
+                root_to_exact,
+                first_child,
+                next_sibling,
+                demanded,
+                origins,
+                types,
+                declared_roots,
+                root_count,
+                observations,
+                observation_segments,
+                seed_done,
+                0u64
+            );
+            match whole_status != DEMAND_OK {
+                true -> DemandClosureResult { status: whole_status, state: $state, alias_edge_count: 0u64 },
+                false -> {
+                    // Phase 2: Seed `ReturnStructural` ensures & return qualifications onto returned roots.
+                    let return_status: u32 = name_result_clause_contents(
+                        state,
+                        places,
+                        root_to_exact,
+                        first_child,
+                        next_sibling,
+                        demanded,
+                        origins,
+                        declared_roots,
+                        returned_sources,
+                        returned_source_count,
+                        result_ensures_obs,
+                        result_ensures_count,
+                        result_qual_obs,
+                        result_qual_count,
+                        observation_segments
+                    );
+                    match return_status != DEMAND_OK {
+                        true -> DemandClosureResult { status: return_status, state: $state, alias_edge_count: 0u64 },
+                        false -> {
+                            // Phase 3: Build CSR AliasEdge table over transfers.
+                            let alias_build: AliasBuildResult = collect_alias_edges(
+                                transfers,
+                                transfer_count,
+                                transfer_segments,
+                                root_count,
+                                raw_edges,
+                                edge_segments,
+                                edge_offsets,
+                                sorted_edges,
+                                edge_cursors
+                            );
+                            match alias_build.status != DEMAND_OK {
+                                true -> DemandClosureResult {
+                                        status: alias_build.status,
+                                        state: $state,
+                                        alias_edge_count: 0u64
+                                    },
+                                false -> {
+                                    // Phase 4: Fixed-point lazy projected qualification + alias demand propagation.
+                                    let max_rounds: u64 = places.length +| 4u64;
+                                    mutable next_place_slot: u64 = 0u64;
+                                    let fixpoint_status: u32 = run_fixpoint(
+                                        state,
+                                        places,
+                                        root_to_exact,
+                                        first_child,
+                                        next_sibling,
+                                        demanded,
+                                        origins,
+                                        types,
+                                        fields,
+                                        cases,
+                                        declared_roots,
+                                        root_count,
+                                        projected_qualifications,
+                                        observations,
+                                        observation_segments,
+                                        @edge_offsets[..],
+                                        @sorted_edges[..],
+                                        @edge_segments[..],
+                                        alias_build.edge_count,
+                                        seed_done,
+                                        place_roots,
+                                        place_carriers,
+                                        propagated_content,
+                                        propagated_case,
+                                        pending_slots,
+                                        segments_scratch,
+                                        @mutable next_place_slot,
+                                        max_rounds
+                                    );
+                                    DemandClosureResult {
+                                        status: fixpoint_status,
+                                        state: $state,
+                                        alias_edge_count: alias_build.edge_count
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine seed_whole_roots(
+        state: @mutable DemandClosureState,
+        places: @mutable [|place_overlap|::ExactPlaceNode],
+        root_to_exact: @mutable [u32],
+        first_child: @mutable [u32],
+        next_sibling: @mutable [u32],
+        demanded: @mutable [DemandedPlaceRow],
+        origins: @mutable [ValueOriginRow],
+        types: @[StructuralTypeDesc],
+        declared_roots: @[DeclaredRootDesc],
+        root_count: u64,
+        observations: @[ObservationPathRow],
+        observation_segments: @[|path|::DescriptorPathSegment],
+        seed_done: @mutable [bool8],
+        root_index: u64
+    ) -> u32
+        requires root_index <= root_count && root_count <= declared_roots.length
+        terminates by root_count - root_index
+    {
+        let outcome: u32 = match root_index >= root_count {
+            true -> DEMAND_OK,
+            false -> {
+                let entry: DeclaredRootDesc = declared_roots[root_index];
+                match entry.is_result_root || entry.root_place == 0u32 {
+                    true ->
+                        seed_whole_roots(
+                            state,
+                            places,
+                            root_to_exact,
+                            first_child,
+                            next_sibling,
+                            demanded,
+                            origins,
+                            types,
+                            declared_roots,
+                            root_count,
+                            observations,
+                            observation_segments,
+                            seed_done,
+                            root_index + 1u64
+                        ),
+                    false -> {
+                        let type_slot: u64 = find_structural_type_index(types, entry.structural_type);
+                        match type_slot >= types.length {
+                            true -> DEMAND_ERR_CARRIER_MISMATCH,
+                            false -> {
+                                let descriptor: StructuralTypeDesc = types[type_slot];
+                                let has_whole: bool8 = descriptor.requires_obs_count > 0u32 || entry.whole_obs_count > 0u32;
+                                match !has_whole {
+                                    true ->
+                                        seed_whole_roots(
+                                            state,
+                                            places,
+                                            root_to_exact,
+                                            first_child,
+                                            next_sibling,
+                                            demanded,
+                                            origins,
+                                            types,
+                                            declared_roots,
+                                            root_count,
+                                            observations,
+                                            observation_segments,
+                                            seed_done,
+                                            root_index + 1u64
+                                        ),
+                                    false -> {
+                                        let exact_res: PlaceLookupResult = intern_exact_root(
+                                            state,
+                                            places,
+                                            root_to_exact,
+                                            first_child,
+                                            next_sibling,
+                                            demanded,
+                                            entry.root_place
+                                        );
+                                        match exact_res.status != DEMAND_OK || exact_res.exact_place == 0u32 {
+                                            true ->
+                                                match exact_res.status != DEMAND_OK {
+                                                    true -> exact_res.status,
+                                                    false -> DEMAND_ERR_INVALID_PLACE
+                                                },
+                                            false -> {
+                                                let exact_slot: u64 = (exact_res.exact_place - 1u32) as u64;
+                                                match exact_slot >= seed_done.length {
+                                                    true -> DEMAND_ERR_CAPACITY,
+                                                    false -> {
+                                                        let step_status: u32 = match seed_done[exact_slot] {
+                                                            true -> DEMAND_OK,
+                                                            false -> {
+                                                                seed_done[exact_slot] = true;
+                                                                let type_status: u32 = apply_observation_range(
+                                                                    state,
+                                                                    places,
+                                                                    first_child,
+                                                                    next_sibling,
+                                                                    demanded,
+                                                                    origins,
+                                                                    exact_res.exact_place,
+                                                                    observations,
+                                                                    observation_segments,
+                                                                    descriptor.requires_obs_start as u64,
+                                                                    descriptor.requires_obs_count as u64,
+                                                                    0u64
+                                                                );
+                                                                match type_status != DEMAND_OK {
+                                                                    true -> type_status,
+                                                                    false ->
+                                                                        apply_observation_range(
+                                                                            state,
+                                                                            places,
+                                                                            first_child,
+                                                                            next_sibling,
+                                                                            demanded,
+                                                                            origins,
+                                                                            exact_res.exact_place,
+                                                                            observations,
+                                                                            observation_segments,
+                                                                            entry.whole_obs_start as u64,
+                                                                            entry.whole_obs_count as u64,
+                                                                            0u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        };
+                                                        match step_status != DEMAND_OK {
+                                                            true -> step_status,
+                                                            false ->
+                                                                seed_whole_roots(
+                                                                    state,
+                                                                    places,
+                                                                    root_to_exact,
+                                                                    first_child,
+                                                                    next_sibling,
+                                                                    demanded,
+                                                                    origins,
+                                                                    types,
+                                                                    declared_roots,
+                                                                    root_count,
+                                                                    observations,
+                                                                    observation_segments,
+                                                                    seed_done,
+                                                                    root_index + 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_fixpoint(
+        state: @mutable DemandClosureState,
+        places: @mutable [|place_overlap|::ExactPlaceNode],
+        root_to_exact: @mutable [u32],
+        first_child: @mutable [u32],
+        next_sibling: @mutable [u32],
+        demanded: @mutable [DemandedPlaceRow],
+        origins: @mutable [ValueOriginRow],
+        types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        cases: @[StructuralCaseDesc],
+        declared_roots: @[DeclaredRootDesc],
+        root_count: u64,
+        projected_qualifications: @[ProjectedQualificationRow],
+        observations: @[ObservationPathRow],
+        observation_segments: @[|path|::DescriptorPathSegment],
+        edge_offsets: @[u32],
+        sorted_edges: @[AliasEdgeRow],
+        edge_segments: @[|path|::DescriptorPathSegment],
+        alias_edge_count: u64,
+        seed_done: @mutable [bool8],
+        place_roots: @mutable [u32],
+        place_carriers: @mutable [CarrierStepRow],
+        propagated_content: @mutable [u32],
+        propagated_case: @mutable [u32],
+        pending_slots: @mutable [u32],
+        segments_scratch: @mutable [|path|::DescriptorPathSegment],
+        next_place_slot: @mutable u64,
+        remaining_rounds: u64
+    ) -> u32
+        terminates by remaining_rounds
+    {
+        let outcome: u32 = match remaining_rounds == 0u64 {
+            true -> DEMAND_ERR_FUEL_EXHAUSTED,
+            false -> {
+                state.fixpoint_rounds = state.fixpoint_rounds +| 1u64;
+                let place_walk_fuel: u64 = places.length +| 1u64;
+                let walk_status: u32 = scan_new_places(
+                    state,
+                    places,
+                    first_child,
+                    next_sibling,
+                    demanded,
+                    origins,
+                    types,
+                    fields,
+                    cases,
+                    declared_roots,
+                    root_count,
+                    projected_qualifications,
+                    observations,
+                    observation_segments,
+                    seed_done,
+                    place_roots,
+                    place_carriers,
+                    segments_scratch,
+                    next_place_slot,
+                    place_walk_fuel
+                );
+                match walk_status != DEMAND_OK {
+                    true -> walk_status,
+                    false -> {
+                        mutable progressed: bool8 = false;
+                        let alias_status: u32 = match alias_edge_count == 0u64 {
+                            true -> DEMAND_OK,
+                            false ->
+                                propagate_demands_over_aliases(
+                                    state,
+                                    places,
+                                    root_to_exact,
+                                    first_child,
+                                    next_sibling,
+                                    demanded,
+                                    origins,
+                                    declared_roots,
+                                    root_count,
+                                    edge_offsets,
+                                    sorted_edges,
+                                    edge_segments,
+                                    @place_roots[..],
+                                    propagated_content,
+                                    propagated_case,
+                                    pending_slots,
+                                    segments_scratch,
+                                    @mutable progressed
+                                )
+                        };
+                        match {
+                            alias_status != DEMAND_OK -> alias_status,
+                            !progressed && $next_place_slot >= state.place_count -> DEMAND_OK,
+                            _ ->
+                                run_fixpoint(
+                                    state,
+                                    places,
+                                    root_to_exact,
+                                    first_child,
+                                    next_sibling,
+                                    demanded,
+                                    origins,
+                                    types,
+                                    fields,
+                                    cases,
+                                    declared_roots,
+                                    root_count,
+                                    projected_qualifications,
+                                    observations,
+                                    observation_segments,
+                                    edge_offsets,
+                                    sorted_edges,
+                                    edge_segments,
+                                    alias_edge_count,
+                                    seed_done,
+                                    place_roots,
+                                    place_carriers,
+                                    propagated_content,
+                                    propagated_case,
+                                    pending_slots,
+                                    segments_scratch,
+                                    next_place_slot,
+                                    remaining_rounds - 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_new_places(
+        state: @mutable DemandClosureState,
+        places: @mutable [|place_overlap|::ExactPlaceNode],
+        first_child: @mutable [u32],
+        next_sibling: @mutable [u32],
+        demanded: @mutable [DemandedPlaceRow],
+        origins: @mutable [ValueOriginRow],
+        types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        cases: @[StructuralCaseDesc],
+        declared_roots: @[DeclaredRootDesc],
+        root_count: u64,
+        projected_qualifications: @[ProjectedQualificationRow],
+        observations: @[ObservationPathRow],
+        observation_segments: @[|path|::DescriptorPathSegment],
+        seed_done: @mutable [bool8],
+        place_roots: @mutable [u32],
+        place_carriers: @mutable [CarrierStepRow],
+        segments_scratch: @mutable [|path|::DescriptorPathSegment],
+        next_place_slot: @mutable u64,
+        remaining_steps: u64
+    ) -> u32
+        terminates by remaining_steps
+    {
+        let place_slot: u64 = $next_place_slot;
+        let outcome: u32 = match {
+            place_slot >= state.place_count -> DEMAND_OK,
+            remaining_steps == 0u64 -> DEMAND_ERR_FUEL_EXHAUSTED,
+            place_slot >= places.length || place_slot >= place_roots.length || place_slot >= place_carriers.length || place_slot >= seed_done.length || place_slot >= 4294967294u64 ->
+                DEMAND_ERR_CAPACITY,
+            _ -> {
+                $next_place_slot = place_slot + 1u64;
+                let exact_place: u32 = (place_slot + 1u64) as u32;
+                let origin: |place_overlap|::ExactPlaceNode = places[place_slot];
+                let step_status: u32 = process_interned_place(
+                    state,
+                    places,
+                    first_child,
+                    next_sibling,
+                    demanded,
+                    origins,
+                    types,
+                    fields,
+                    cases,
+                    declared_roots,
+                    root_count,
+                    projected_qualifications,
+                    observations,
+                    observation_segments,
+                    seed_done,
+                    place_roots,
+                    place_carriers,
+                    segments_scratch,
+                    place_slot,
+                    exact_place,
+                    origin
+                );
+                match step_status != DEMAND_OK {
+                    true -> step_status,
+                    false ->
+                        scan_new_places(
+                            state,
+                            places,
+                            first_child,
+                            next_sibling,
+                            demanded,
+                            origins,
+                            types,
+                            fields,
+                            cases,
+                            declared_roots,
+                            root_count,
+                            projected_qualifications,
+                            observations,
+                            observation_segments,
+                            seed_done,
+                            place_roots,
+                            place_carriers,
+                            segments_scratch,
+                            next_place_slot,
+                            remaining_steps - 1u64
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine process_interned_place(
+        state: @mutable DemandClosureState,
+        places: @mutable [|place_overlap|::ExactPlaceNode],
+        first_child: @mutable [u32],
+        next_sibling: @mutable [u32],
+        demanded: @mutable [DemandedPlaceRow],
+        origins: @mutable [ValueOriginRow],
+        types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        cases: @[StructuralCaseDesc],
+        declared_roots: @[DeclaredRootDesc],
+        root_count: u64,
+        projected_qualifications: @[ProjectedQualificationRow],
+        observations: @[ObservationPathRow],
+        observation_segments: @[|path|::DescriptorPathSegment],
+        seed_done: @mutable [bool8],
+        place_roots: @mutable [u32],
+        place_carriers: @mutable [CarrierStepRow],
+        segments_scratch: @mutable [|path|::DescriptorPathSegment],
+        place_slot: u64,
+        exact_place: u32,
+        origin: |place_overlap|::ExactPlaceNode
+    ) -> u32
+        requires place_slot < place_roots.length && place_slot < place_carriers.length && place_slot < seed_done.length
+    {
+        let empty_step: CarrierStepRow = CarrierStepRow {
+            kind: CARRIER_STEP_NONE,
+            structural_type: 0u32,
+            case_id: 0u64
+        };
+        let outcome: u32 = match origin {
+            |place_overlap|::ExactPlaceNode::Root { identifier } -> {
+                place_roots[place_slot] = identifier;
+                let root_slot: u64 = (identifier -| 1u32) as u64;
+                match identifier > 0u32 && root_slot < root_count && root_slot < declared_roots.length {
+                    true -> {
+                        let root_desc: DeclaredRootDesc = declared_roots[root_slot];
+                        let type_slot: u64 = find_structural_type_index(types, root_desc.structural_type);
+                        let needs_walk: bool8 = type_slot < types.length && (types[type_slot].subtree_has_requires || root_desc.projected_count > 0u32);
+                        place_carriers[place_slot] = match needs_walk {
+                            true -> CarrierStepRow {
+                                    kind: CARRIER_STEP_STRUCTURAL,
+                                    structural_type: root_desc.structural_type,
+                                    case_id: 0u64
+                                },
+                            false -> empty_step
+                        };
+                    },
+                    false -> {
+                        place_carriers[place_slot] = empty_step;
+                    }
+                };
+                DEMAND_OK
+            },
+            |place_overlap|::ExactPlaceNode::Projection { parent, segment } -> {
+                let parent_slot: u64 = parent as u64;
+                let root: u32 = match parent_slot < place_slot && parent_slot < place_roots.length {
+                    true -> place_roots[parent_slot],
+                    false -> extract_lineage_into(@places[..], state.place_count, place_slot, segments_scratch).root
+                };
+                place_roots[place_slot] = root;
+                let root_slot: u64 = (root -| 1u32) as u64;
+                match root == 0u32 || root_slot >= root_count || root_slot >= declared_roots.length {
+                    true -> {
+                        place_carriers[place_slot] = empty_step;
+                        DEMAND_OK
+                    },
+                    false -> {
+                        let root_desc: DeclaredRootDesc = declared_roots[root_slot];
+                        let next_step: CarrierStepRow = match parent_slot < place_slot && parent_slot < place_carriers.length && root_desc.may_have_defaults {
+                            true -> step_carrier(types, fields, cases, place_carriers[parent_slot], segment, root_desc.projected_count > 0u32),
+                            false -> empty_step
+                        };
+                        place_carriers[place_slot] = next_step;
+                        match root_desc.is_result_root || !root_desc.may_have_defaults || next_step.kind != CARRIER_STEP_STRUCTURAL || seed_done[place_slot] {
+                            true -> DEMAND_OK,
+                            false -> {
+                                seed_done[place_slot] = true;
+                                let carrier_slot: u64 = find_structural_type_index(types, next_step.structural_type);
+                                let type_obs_status: u32 = match carrier_slot < types.length && types[carrier_slot].requires_obs_count > 0u32 {
+                                    true ->
+                                        apply_observation_range(
+                                            state,
+                                            places,
+                                            first_child,
+                                            next_sibling,
+                                            demanded,
+                                            origins,
+                                            exact_place,
+                                            observations,
+                                            observation_segments,
+                                            types[carrier_slot].requires_obs_start as u64,
+                                            types[carrier_slot].requires_obs_count as u64,
+                                            0u64
+                                        ),
+                                    false -> DEMAND_OK
+                                };
+                                match type_obs_status != DEMAND_OK || root_desc.projected_count == 0u32 {
+                                    true -> type_obs_status,
+                                    false -> {
+                                        // Lazily match projected qualifications ONLY on this interned place!
+                                        let lineage_info: ExtractedLineage = extract_lineage_into(@places[..], state.place_count, place_slot, segments_scratch);
+                                        match !lineage_info.valid {
+                                            true -> DEMAND_ERR_INVALID_PLACE,
+                                            false ->
+                                                apply_matching_projected(
+                                                    state,
+                                                    places,
+                                                    first_child,
+                                                    next_sibling,
+                                                    demanded,
+                                                    origins,
+                                                    exact_place,
+                                                    next_step.structural_type,
+                                                    @segments_scratch[..],
+                                                    lineage_info.depth,
+                                                    projected_qualifications,
+                                                    root_desc.projected_start as u64,
+                                                    root_desc.projected_count as u64,
+                                                    observations,
+                                                    observation_segments,
+                                                    0u64
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine apply_matching_projected(
+        state: @mutable DemandClosureState,
+        places: @mutable [|place_overlap|::ExactPlaceNode],
+        first_child: @mutable [u32],
+        next_sibling: @mutable [u32],
+        demanded: @mutable [DemandedPlaceRow],
+        origins: @mutable [ValueOriginRow],
+        exact_place: u32,
+        carrier_type: u32,
+        actual_segments: @[|path|::DescriptorPathSegment],
+        actual_depth: u64,
+        projected_qualifications: @[ProjectedQualificationRow],
+        projected_start: u64,
+        projected_count: u64,
+        observations: @[ObservationPathRow],
+        observation_segments: @[|path|::DescriptorPathSegment],
+        entry_index: u64
+    ) -> u32
+        requires entry_index <= projected_count
+        terminates by projected_count - entry_index
+    {
+        let outcome: u32 = match entry_index >= projected_count {
+            true -> DEMAND_OK,
+            false ->
+                match projected_start > projected_qualifications.length || entry_index >= projected_qualifications.length - projected_start {
+                    true -> DEMAND_ERR_INVALID_PLACE,
+                    false -> {
+                        let qualified: ProjectedQualificationRow = projected_qualifications[projected_start + entry_index];
+                        let skip_referent: bool8 = path_contains_referent(observation_segments, qualified.path_start as u64, qualified.path_len as u64, 0u64);
+                        let path_matches: bool8 = !skip_referent && (qualified.path_len as u64) == actual_depth && segments_equal_range(
+                            observation_segments,
+                            qualified.path_start as u64,
+                            actual_segments,
+                            0u64,
+                            actual_depth,
+                            0u64
+                        );
+                        let step_status: u32 = match path_matches {
+                            false -> DEMAND_OK,
+                            true ->
+                                match qualified.leaf_carrier != 0u32 && qualified.leaf_carrier != carrier_type {
+                                    true -> DEMAND_ERR_CARRIER_MISMATCH,
+                                    false -> {
+                                        state.lazy_projected_applied_count = state.lazy_projected_applied_count +| 1u64;
+                                        apply_observation_range(
+                                            state,
+                                            places,
+                                            first_child,
+                                            next_sibling,
+                                            demanded,
+                                            origins,
+                                            exact_place,
+                                            observations,
+                                            observation_segments,
+                                            qualified.obs_start as u64,
+                                            qualified.obs_count as u64,
+                                            0u64
+                                        )
+                                    }
+                                }
+                        };
+                        match step_status != DEMAND_OK {
+                            true -> step_status,
+                            false ->
+                                apply_matching_projected(
+                                    state,
+                                    places,
+                                    first_child,
+                                    next_sibling,
+                                    demanded,
+                                    origins,
+                                    exact_place,
+                                    carrier_type,
+                                    actual_segments,
+                                    actual_depth,
+                                    projected_qualifications,
+                                    projected_start,
+                                    projected_count,
+                                    observations,
+                                    observation_segments,
+                                    entry_index + 1u64
+                                )
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine propagate_demands_over_aliases(
+        state: @mutable DemandClosureState,
+        places: @mutable [|place_overlap|::ExactPlaceNode],
+        root_to_exact: @mutable [u32],
+        first_child: @mutable [u32],
+        next_sibling: @mutable [u32],
+        demanded: @mutable [DemandedPlaceRow],
+        origins: @mutable [ValueOriginRow],
+        declared_roots: @[DeclaredRootDesc],
+        root_count: u64,
+        edge_offsets: @[u32],
+        sorted_edges: @[AliasEdgeRow],
+        edge_segments: @[|path|::DescriptorPathSegment],
+        place_roots: @[u32],
+        propagated_content: @mutable [u32],
+        propagated_case: @mutable [u32],
+        pending_slots: @mutable [u32],
+        segments_scratch: @mutable [|path|::DescriptorPathSegment],
+        progressed: @mutable bool8
+    ) -> u32 {
+        let demand_len: u64 = state.place_count;
+        let outcome: u32 = match demand_len > demanded.length || demand_len > propagated_content.length || demand_len > propagated_case.length
+                || demand_len > 4294967294u64 {
+            true -> DEMAND_ERR_CAPACITY,
+            false -> {
+                mutable pending_len: u64 = 0u64;
+                let seed_status: u32 = collect_pending(
+                    @demanded[..],
+                    @propagated_content[..],
+                    @propagated_case[..],
+                    pending_slots,
+                    @mutable pending_len,
+                    demand_len,
+                    0u64
+                );
+                match seed_status != DEMAND_OK {
+                    true -> seed_status,
+                    false -> {
+                        let work_fuel: u64 = (places.length *| 4u64) +| 16u64;
+                        drain_pending(
+                            state,
+                            places,
+                            root_to_exact,
+                            first_child,
+                            next_sibling,
+                            demanded,
+                            origins,
+                            declared_roots,
+                            root_count,
+                            edge_offsets,
+                            sorted_edges,
+                            edge_segments,
+                            place_roots,
+                            propagated_content,
+                            propagated_case,
+                            pending_slots,
+                            @mutable pending_len,
+                            segments_scratch,
+                            progressed,
+                            work_fuel
+                        )
+                    }
+                }
+            }
+        };
+        outcome
+
+        machine collect_pending(
+            demanded: @[DemandedPlaceRow],
+            propagated_content: @[u32],
+            propagated_case: @[u32],
+            pending_slots: @mutable [u32],
+            pending_len: @mutable u64,
+            demand_len: u64,
+            slot_index: u64
+        ) -> u32
+            requires slot_index <= demand_len && demand_len <= demanded.length && demand_len <= propagated_content.length
+            requires demand_len <= propagated_case.length && demand_len <= 4294967294u64
+            terminates by demand_len - slot_index
+        {
+            let outcome: u32 = match slot_index >= demand_len {
+                true -> DEMAND_OK,
+                false -> {
+                    let row: DemandedPlaceRow = demanded[slot_index];
+                    let content_new: bool8 = row.has_content && propagated_content[slot_index] != row.content_scalar;
+                    let case_new: bool8 = row.has_case && propagated_case[slot_index] != row.case_sum_type;
+                    match content_new || case_new {
+                        false -> collect_pending(demanded, propagated_content, propagated_case, pending_slots, pending_len, demand_len, slot_index + 1u64),
+                        true ->
+                            match $pending_len >= pending_slots.length {
+                                true -> DEMAND_ERR_CAPACITY,
+                                false -> {
+                                    let write_index: u64 = $pending_len;
+                                    pending_slots[write_index] = slot_index as u32;
+                                    $pending_len = write_index + 1u64;
+                                    collect_pending(demanded, propagated_content, propagated_case, pending_slots, pending_len, demand_len, slot_index + 1u64)
+                                }
+                            }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine drain_pending(
+            state: @mutable DemandClosureState,
+            places: @mutable [|place_overlap|::ExactPlaceNode],
+            root_to_exact: @mutable [u32],
+            first_child: @mutable [u32],
+            next_sibling: @mutable [u32],
+            demanded: @mutable [DemandedPlaceRow],
+            origins: @mutable [ValueOriginRow],
+            declared_roots: @[DeclaredRootDesc],
+            root_count: u64,
+            edge_offsets: @[u32],
+            sorted_edges: @[AliasEdgeRow],
+            edge_segments: @[|path|::DescriptorPathSegment],
+            place_roots: @[u32],
+            propagated_content: @mutable [u32],
+            propagated_case: @mutable [u32],
+            pending_slots: @mutable [u32],
+            pending_len: @mutable u64,
+            segments_scratch: @mutable [|path|::DescriptorPathSegment],
+            progressed: @mutable bool8,
+            remaining_steps: u64
+        ) -> u32
+            terminates by remaining_steps
+        {
+            let outcome: u32 = match {
+                $pending_len == 0u64 -> DEMAND_OK,
+                remaining_steps == 0u64 -> DEMAND_ERR_FUEL_EXHAUSTED,
+                _ -> {
+                    let top_index: u64 = $pending_len - 1u64;
+                    $pending_len = top_index;
+                    let slot: u64 = match top_index < pending_slots.length {
+                        true -> pending_slots[top_index] as u64,
+                        false -> state.place_count
+                    };
+                    match slot >= state.place_count || slot >= demanded.length || slot >= propagated_content.length || slot >= propagated_case.length {
+                        true -> DEMAND_ERR_CAPACITY,
+                        false -> {
+                            let row: DemandedPlaceRow = demanded[slot];
+                            let need_content: u32 = match row.has_content && propagated_content[slot] != row.content_scalar {
+                                true -> row.content_scalar,
+                                false -> 0u32
+                            };
+                            let need_case: u32 = match row.has_case && propagated_case[slot] != row.case_sum_type {
+                                true -> row.case_sum_type,
+                                false -> 0u32
+                            };
+                            match need_content == 0u32 && need_case == 0u32 {
+                                true ->
+                                    drain_pending(
+                                        state,
+                                        places,
+                                        root_to_exact,
+                                        first_child,
+                                        next_sibling,
+                                        demanded,
+                                        origins,
+                                        declared_roots,
+                                        root_count,
+                                        edge_offsets,
+                                        sorted_edges,
+                                        edge_segments,
+                                        place_roots,
+                                        propagated_content,
+                                        propagated_case,
+                                        pending_slots,
+                                        pending_len,
+                                        segments_scratch,
+                                        progressed,
+                                        remaining_steps - 1u64
+                                    ),
+                                false -> {
+                                    match need_content != 0u32 {
+                                        true -> {
+                                            propagated_content[slot] = need_content;
+                                        },
+                                        false -> {}
+                                    };
+                                    match need_case != 0u32 {
+                                        true -> {
+                                            propagated_case[slot] = need_case;
+                                        },
+                                        false -> {}
+                                    };
+                                    let lineage_info: ExtractedLineage = extract_lineage_into(@places[..], state.place_count, slot, segments_scratch);
+                                    let root: u32 = match slot < place_roots.length && place_roots[slot] != 0u32 {
+                                        true -> place_roots[slot],
+                                        false -> lineage_info.root
+                                    };
+                                    let root_slot: u64 = (root -| 1u32) as u64;
+                                    let next_root_slot: u64 = root_slot +| 1u64;
+                                    let edge_status: u32 = match !lineage_info.valid {
+                                        true -> DEMAND_ERR_INVALID_PLACE,
+                                        false ->
+                                            match root == 0u32 || root_slot >= root_count || root_slot >= edge_offsets.length || next_root_slot >= edge_offsets.length {
+                                                true -> DEMAND_OK,
+                                                false -> {
+                                                    let edge_start: u64 = edge_offsets[root_slot] as u64;
+                                                    let edge_end: u64 = edge_offsets[next_root_slot] as u64;
+                                                    match edge_start >= edge_end || edge_end > sorted_edges.length {
+                                                        true -> DEMAND_OK,
+                                                        false ->
+                                                            propagate_slot_edges(
+                                                                state,
+                                                                places,
+                                                                root_to_exact,
+                                                                first_child,
+                                                                next_sibling,
+                                                                demanded,
+                                                                origins,
+                                                                declared_roots,
+                                                                root_count,
+                                                                sorted_edges,
+                                                                edge_segments,
+                                                                @segments_scratch[..],
+                                                                lineage_info.depth,
+                                                                need_content,
+                                                                need_case,
+                                                                pending_slots,
+                                                                pending_len,
+                                                                progressed,
+                                                                edge_start,
+                                                                edge_end
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                    };
+                                    match edge_status != DEMAND_OK {
+                                        true -> edge_status,
+                                        false ->
+                                            drain_pending(
+                                                state,
+                                                places,
+                                                root_to_exact,
+                                                first_child,
+                                                next_sibling,
+                                                demanded,
+                                                origins,
+                                                declared_roots,
+                                                root_count,
+                                                edge_offsets,
+                                                sorted_edges,
+                                                edge_segments,
+                                                place_roots,
+                                                propagated_content,
+                                                propagated_case,
+                                                pending_slots,
+                                                pending_len,
+                                                segments_scratch,
+                                                progressed,
+                                                remaining_steps - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine propagate_slot_edges(
+            state: @mutable DemandClosureState,
+            places: @mutable [|place_overlap|::ExactPlaceNode],
+            root_to_exact: @mutable [u32],
+            first_child: @mutable [u32],
+            next_sibling: @mutable [u32],
+            demanded: @mutable [DemandedPlaceRow],
+            origins: @mutable [ValueOriginRow],
+            declared_roots: @[DeclaredRootDesc],
+            root_count: u64,
+            sorted_edges: @[AliasEdgeRow],
+            edge_segments: @[|path|::DescriptorPathSegment],
+            source_segments: @[|path|::DescriptorPathSegment],
+            source_depth: u64,
+            need_content: u32,
+            need_case: u32,
+            pending_slots: @mutable [u32],
+            pending_len: @mutable u64,
+            progressed: @mutable bool8,
+            edge_index: u64,
+            edge_end: u64
+        ) -> u32
+            requires edge_index <= edge_end && edge_end <= sorted_edges.length
+            terminates by edge_end - edge_index
+        {
+            let outcome: u32 = match edge_index >= edge_end {
+                true -> DEMAND_OK,
+                false -> {
+                    let edge: AliasEdgeRow = sorted_edges[edge_index];
+                    let prefix_len: u64 = edge.source_prefix_len as u64;
+                    let target_root_slot: u64 = (edge.target_root -| 1u32) as u64;
+                    let matches_prefix: bool8 = prefix_len <= source_depth && edge.target_root > 0u32 && target_root_slot < root_count && target_root_slot < declared_roots.length
+                        && declared_roots[target_root_slot].root_place == edge.target_root && segments_equal_range(
+                        source_segments,
+                        0u64,
+                        edge_segments,
+                        edge.source_prefix_start as u64,
+                        prefix_len,
+                        0u64
+                    );
+                    let step_status: u32 = match !matches_prefix {
+                        true -> DEMAND_OK,
+                        false -> {
+                            let target_root_res: PlaceLookupResult = intern_exact_root(
+                                state,
+                                places,
+                                root_to_exact,
+                                first_child,
+                                next_sibling,
+                                demanded,
+                                edge.target_root
+                            );
+                            match target_root_res.status != DEMAND_OK {
+                                true -> target_root_res.status,
+                                false -> {
+                                    let with_target_prefix: PlaceLookupResult = project_segment_slice(
+                                        state,
+                                        places,
+                                        first_child,
+                                        next_sibling,
+                                        demanded,
+                                        target_root_res.exact_place,
+                                        edge_segments,
+                                        edge.target_prefix_start as u64,
+                                        edge.target_prefix_len as u64,
+                                        0u64
+                                    );
+                                    match with_target_prefix.status != DEMAND_OK {
+                                        true -> with_target_prefix.status,
+                                        false -> {
+                                            let tail_len: u64 = source_depth - prefix_len;
+                                            let mapped_res: PlaceLookupResult = project_segment_slice(
+                                                state,
+                                                places,
+                                                first_child,
+                                                next_sibling,
+                                                demanded,
+                                                with_target_prefix.exact_place,
+                                                source_segments,
+                                                prefix_len,
+                                                tail_len,
+                                                0u64
+                                            );
+                                            match mapped_res.status != DEMAND_OK || mapped_res.exact_place == 0u32 {
+                                                true ->
+                                                    match mapped_res.status != DEMAND_OK {
+                                                        true -> mapped_res.status,
+                                                        false -> DEMAND_ERR_INVALID_PLACE
+                                                    },
+                                                false -> {
+                                                    let mapped_slot: u64 = (mapped_res.exact_place - 1u32) as u64;
+                                                    match mapped_slot >= demanded.length {
+                                                        true -> DEMAND_ERR_CAPACITY,
+                                                        false -> {
+                                                            mutable newly_demanded: bool8 = false;
+                                                            let existing_before: DemandedPlaceRow = demanded[mapped_slot];
+                                                            let content_status: u32 = match need_content != 0u32 && (!existing_before.has_content
+                                                                    || existing_before.content_scalar != need_content) {
+                                                                false -> DEMAND_OK,
+                                                                true -> {
+                                                                    let status: u32 = initial_content(
+                                                                        state,
+                                                                        demanded,
+                                                                        origins,
+                                                                        mapped_res.exact_place,
+                                                                        need_content
+                                                                    );
+                                                                    match status == DEMAND_OK {
+                                                                        true -> {
+                                                                            newly_demanded = true;
+                                                                        },
+                                                                        false -> {}
+                                                                    };
+                                                                    status
+                                                                }
+                                                            };
+                                                            match content_status != DEMAND_OK {
+                                                                true -> content_status,
+                                                                false -> {
+                                                                    let existing_after: DemandedPlaceRow = demanded[mapped_slot];
+                                                                    let case_status: u32 = match need_case != 0u32 && (!existing_after.has_case
+                                                                            || existing_after.case_sum_type != need_case) {
+                                                                        false -> DEMAND_OK,
+                                                                        true -> {
+                                                                            let status: u32 = initial_case(
+                                                                                state,
+                                                                                demanded,
+                                                                                origins,
+                                                                                mapped_res.exact_place,
+                                                                                need_case
+                                                                            );
+                                                                            match status == DEMAND_OK {
+                                                                                true -> {
+                                                                                    newly_demanded = true;
+                                                                                },
+                                                                                false -> {}
+                                                                            };
+                                                                            status
+                                                                        }
+                                                                    };
+                                                                    match {
+                                                                        case_status != DEMAND_OK -> case_status,
+                                                                        !newly_demanded -> DEMAND_OK,
+                                                                        $pending_len >= pending_slots.length -> DEMAND_ERR_CAPACITY,
+                                                                        _ -> {
+                                                                            let write_index: u64 = $pending_len;
+                                                                            pending_slots[write_index] = mapped_slot as u32;
+                                                                            $pending_len = write_index + 1u64;
+                                                                            $progressed = true;
+                                                                            DEMAND_OK
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    match step_status != DEMAND_OK {
+                        true -> step_status,
+                        false ->
+                            propagate_slot_edges(
+                                state,
+                                places,
+                                root_to_exact,
+                                first_child,
+                                next_sibling,
+                                demanded,
+                                origins,
+                                declared_roots,
+                                root_count,
+                                sorted_edges,
+                                edge_segments,
+                                source_segments,
+                                source_depth,
+                                need_content,
+                                need_case,
+                                pending_slots,
+                                pending_len,
+                                progressed,
+                                edge_index + 1u64,
+                                edge_end
+                            )
+                    }
+                }
+            };
+            outcome
+        }
+    }
+}

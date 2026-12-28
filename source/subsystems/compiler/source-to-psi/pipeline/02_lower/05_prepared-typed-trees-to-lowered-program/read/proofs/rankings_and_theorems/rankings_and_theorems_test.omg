@@ -136,6 +136,29 @@ public machine test_ranking_substitution_and_lexicographic()
         @mutable values[..]
     );
     assert_true(!bad_slot.ok);
+
+    // Demand-driven ranking target classification (`#29756` ranking.rs -> demand_rank_path).
+    let slot_struct: |rankings|::RankingDemandTarget = |rankings_and_theorems|::classify_ranking_demand_target(|rankings|::EXPR_SLOT, true);
+    assert_true(slot_struct.valid && slot_struct.demands_storage_path && !slot_struct.is_extent && !slot_struct.expands_whole_root);
+
+    let slot_scalar: |rankings|::RankingDemandTarget = |rankings_and_theorems|::classify_ranking_demand_target(|rankings|::EXPR_SLOT, false);
+    assert_true(slot_scalar.valid && !slot_scalar.demands_storage_path && !slot_scalar.expands_whole_root);
+
+    let field_target: |rankings|::RankingDemandTarget = |rankings_and_theorems|::classify_ranking_demand_target(|rankings|::EXPR_FIELD, true);
+    assert_true(field_target.valid && field_target.demands_storage_path && field_target.appends_field_step && !field_target.is_extent && !field_target.expands_whole_root);
+
+    let index_target: |rankings|::RankingDemandTarget = |rankings_and_theorems|::classify_ranking_demand_target(|rankings|::EXPR_INDEX, true);
+    assert_true(index_target.valid && index_target.demands_storage_path && index_target.appends_index_step && !index_target.is_extent && !index_target.expands_whole_root);
+
+    let length_target: |rankings|::RankingDemandTarget = |rankings_and_theorems|::classify_ranking_demand_target(|rankings|::EXPR_COLLECTION_MEASURE, true);
+    assert_true(length_target.valid && length_target.demands_storage_path && length_target.is_extent && !length_target.expands_whole_root);
+
+    // Negative fail-closed twins: non-structural field/index/length and unsupported Bool/unknown kinds.
+    assert_true(!|rankings_and_theorems|::classify_ranking_demand_target(|rankings|::EXPR_FIELD, false).valid);
+    assert_true(!|rankings_and_theorems|::classify_ranking_demand_target(|rankings|::EXPR_INDEX, false).valid);
+    assert_true(!|rankings_and_theorems|::classify_ranking_demand_target(|rankings|::EXPR_COLLECTION_MEASURE, false).valid);
+    assert_true(!|rankings_and_theorems|::classify_ranking_demand_target(|rankings|::EXPR_BOOL, true).valid);
+    assert_true(!|rankings_and_theorems|::classify_ranking_demand_target(99u64, true).valid);
 }
 
 public machine test_theorem_contracts_and_citations()
@@ -519,7 +542,7 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
         @mutable w_off[..],
         @mutable w_acc[..],
         @mutable work[..],
-        @mutable state [..]
+        @mutable state[..]
     );
     assert_true(fl_rec.status == |theorems|::THM_OK && fl_rec.leaf_count == 3u64 && fl_rec.invariant_count == 2u64);
     // Leaf 0: [10, 20], Leaf 1: [10, 21], Leaf 2: [11]
@@ -908,7 +931,7 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
         @mutable w_off[..],
         @mutable w_acc[..],
         @mutable work[..],
-        @mutable state [..]
+        @mutable state[..]
     );
     assert_true(flat_ok.status == |theorems|::THM_OK && flat_ok.leaf_count == 1u64 && flat_ok.path_arena_len == 80u64 && out_leaves[0u64].scalar_type == 42u64);
 
@@ -929,7 +952,7 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
         @mutable w_off[..],
         @mutable w_acc[..],
         @mutable work[0u64..64u64],
-        @mutable state [..]
+        @mutable state[..]
     );
     assert_true(flat_short.status == |theorems|::THM_FOREIGN);
 

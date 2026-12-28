@@ -48,6 +48,13 @@ public machine substitute_measure_slot(
     |rankings|::substitute_measure_slot(source, root_id, subject_id, out, frames, val_stack)
 }
 
+public machine classify_ranking_demand_target(
+    expr_kind: u64,
+    is_structural_input: bool8
+) -> |rankings|::RankingDemandTarget {
+    |rankings|::classify_ranking_demand_target(expr_kind, is_structural_input)
+}
+
 // theorems.omg
 
 public machine classify_theorem_source(
