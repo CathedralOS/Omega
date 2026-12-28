@@ -473,6 +473,7 @@ machine publish(
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
     bytes: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Probe the same checked publisher as the runner with mismatched
@@ -1107,6 +1108,7 @@ machine check_direct_selection(
     product: @Entry,
     product_ws: @|frontend|::Stage06Workspace
 )
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let table: @|symbols|::ResolvedSyntaxSideTable = @product_ws.resolved;

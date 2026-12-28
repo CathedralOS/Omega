@@ -231,6 +231,15 @@ machine render(
     };
     outcome
 
+    machine render_step_budget(
+        roots: @|parser|::ParsedRootItems
+    ) -> u64 {
+        transition roots.tables.type_references.count > |refs|::TYPE_NODE_CAPACITY {
+            true -> roots.tables.type_references.count *| 2u64,
+            false -> 2u64 * |refs|::TYPE_NODE_CAPACITY
+        }
+    }
+
     // Fast path (1 KiB vs 112 KiB): covers ordinary type spellings with zero syscalls.
     machine render_small(
         source: @[u8],
@@ -240,7 +249,7 @@ machine render(
     ) -> RenderAttempt {
         mutable stack: [Frame; SMALL_RENDER_STACK];
         stack[0] = Frame { node: node, .. };
-        visit(source, roots, pool, @mutable stack[..], 1, 2 * |refs|::TYPE_NODE_CAPACITY)
+        visit(source, roots, pool, @mutable stack[..], 1, render_step_budget(roots))
     }
 
     machine render_wide(
@@ -255,10 +264,7 @@ machine render(
             true -> roots.tables.type_references.count,
             false -> 256u64
         };
-        let step_budget: u64 = match roots.tables.type_references.count > |refs|::TYPE_NODE_CAPACITY {
-            true -> roots.tables.type_references.count *| 2u64,
-            false -> 2u64 * |refs|::TYPE_NODE_CAPACITY
-        };
+        let step_budget: u64 = render_step_budget(roots);
         let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<Frame>(initial_cap) {
             |dynamic_buffer|::CreateOutcome::Failed -> false,
             |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_stack } -> {
