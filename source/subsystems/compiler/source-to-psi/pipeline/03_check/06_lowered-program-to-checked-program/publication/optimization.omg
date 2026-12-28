@@ -87,27 +87,14 @@ public machine recheck_merge(
 public machine recheck_requires_cfg_or_affine(
     level: u8
 ) -> bool8 {
-    transition {
-        level == RECHECK_NONE -> false,
-        level == RECHECK_PROOFS -> false,
-        level == RECHECK_SCALAR_INPUTS -> false,
-        level == RECHECK_BRANCH_POLARITY -> false,
-        level == RECHECK_BODY -> true,
-        _ -> true
-    }
+    let reuse_eligible: bool8 = level == RECHECK_NONE || level == RECHECK_PROOFS || level == RECHECK_SCALAR_INPUTS || level == RECHECK_BRANCH_POLARITY;
+    !reuse_eligible
 }
 
 public machine recheck_requires_proofs(
     level: u8
 ) -> bool8 {
-    transition {
-        level == RECHECK_NONE -> false,
-        level == RECHECK_PROOFS -> true,
-        level == RECHECK_SCALAR_INPUTS -> true,
-        level == RECHECK_BRANCH_POLARITY -> true,
-        level == RECHECK_BODY -> true,
-        _ -> true
-    }
+    level != RECHECK_NONE
 }
 
 public machine is_plain_computational_scalar(
