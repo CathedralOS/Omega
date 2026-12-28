@@ -1,0 +1,18 @@
+machine join_arrays<T [copy], const Half: u64, const Full: u64>(
+    low_values: @[T; Half],
+    high_values: @[T; Half]
+) -> [T; Full]
+    requires Half + Half == Full
+{
+    mutable combined: [T; Full];
+    let lower: @mutable [T; Half] = @mutable combined[0..Half] as @mutable [T; Half];
+    $lower = $low_values;
+    let upper: @mutable [T; Half] = @mutable combined[Half..Full] as @mutable [T; Half];
+    $upper = $high_values;
+    combined
+}
+
+machine main() {
+    mutable values: [u8; 4];
+    _ = join_arrays::<u8, 4, 8>(@values, @values);
+}

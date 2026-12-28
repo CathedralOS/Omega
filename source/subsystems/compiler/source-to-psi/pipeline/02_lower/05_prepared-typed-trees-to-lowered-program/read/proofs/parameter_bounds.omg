@@ -1678,6 +1678,53 @@ machine const_uint_add(
     }
 }
 
+// All validated type alignments are at least one byte, even for an
+// empty record. This proves only a lower bound, never an exact alignment
+// or a positive size.
+machine alignment_lower_bound(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target: Target,
+    operator: |exprs|::BinaryOperator,
+    variable: u64,
+    constant: u64,
+    reversed: bool8,
+    program: @|lowered_program|::LoweredProgram
+) -> bool8 {
+    let bound: i128 = |ensures_and_linear|::natural(prepared, constant);
+    let strict: bool8 = operator in |exprs|::BinaryOperator::NotEqual || (!reversed && operator in |exprs|::BinaryOperator::Greater) || (reversed
+        && operator in |exprs|::BinaryOperator::Less);
+    let inclusive: bool8 = (!reversed && operator in |exprs|::BinaryOperator::GreaterOrEqual) || (reversed && operator in |exprs|::BinaryOperator::LessOrEqual);
+    let proved: bool8 = (strict && bound == 0i128) || (inclusive && bound >= 0i128 && bound <= 1i128);
+    let unsigned_operands: bool8 = variable < typed.expr_types.length && constant < typed.expr_types.length && |typed_syntax_side_table|::expr_types_get(
+        typed,
+        variable
+    ) == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::expr_types_get(typed, constant) == |typed_syntax_side_table|::TYPE_U64;
+    let outcome: bool8 = match target {
+        Target::Machine { machine_index, postcondition } if !postcondition && proved && unsigned_operands && machine_index < (program.machine_count as u64) && machine_index < program.machines.length -> {
+            let query: |embed_equations|::LayoutQueryInfo = |embed_equations|::detect_layout_query(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                true,
+                machine_index,
+                variable,
+                program
+            );
+            let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, query.type_id);
+            let primitive: |typed_syntax_side_table|::LayoutQueryResult = |typed_syntax_side_table|::primitive_layout_query(@typed.pool, query.type_id, true);
+            query.found && query.alignment && query.type_id != |typed_syntax_side_table|::TYPE_NONE && query.type_id <= typed.pool.count && ((primitive.known
+                && primitive.bytes >= 1u64) || kind == |typed_syntax_side_table|::TY_KIND_DATA || kind == |typed_syntax_side_table|::TY_KIND_ARRAY
+                || (kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && |typed_syntax_side_table|::valid_data_application(typed, query.type_id)))
+        },
+        _ -> false
+    };
+    outcome
+}
+
 machine compare(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
@@ -1722,6 +1769,8 @@ machine compare(
     let outcome: bool8 = match {
         variable >= resolved.expr_syms.length || variable >= resolved.result_owner.length || variable >= tables.expressions.nodes.length || constant >= tables.expressions.nodes.length || constant >= prepared.expr_const.length ->
             false,
+        builtin && sufficient_case == 0u32 && |exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Call && alignment_lower_bound(tables, resolved, typed, prepared, target, operator, variable, constant, reversed, program) ->
+            true,
         bound.kind == |prepared_syntax_side_table|::CONST_BOOL -> {
             let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
             let is_ne: bool8 = operator in |exprs|::BinaryOperator::NotEqual;

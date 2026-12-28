@@ -1,0 +1,33 @@
+data Buffer {
+    length: u64;
+}
+data Outcome {
+    case Ok(buffer: Buffer);
+    case Failed;
+}
+
+machine empty(
+) -> Outcome
+    ensures result in Outcome::Failed || result.buffer.length == 0u64
+{
+    Outcome::Ok { buffer: Buffer { length: 0u64 } }
+}
+
+machine fixed(
+) -> Outcome
+    ensures result in Outcome::Failed || result.buffer.length == 9u64
+{
+    Outcome::Ok { buffer: Buffer { length: 9u64 } }
+}
+
+machine allocate(
+    count: u64
+) -> Outcome
+    ensures result in Outcome::Failed || result.buffer.length == count
+{
+    transition {
+        count == 1u64 -> empty(),
+        9u64 == count -> fixed(),
+        _ -> Outcome::Failed
+    }
+}

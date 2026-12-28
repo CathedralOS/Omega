@@ -1,0 +1,27 @@
+data Outcome {
+    case Missing;
+    case Denied;
+    case Ready;
+}
+
+machine bounded(
+    needed: u64,
+    available: u64
+) -> u64
+    requires needed <= available
+{
+    needed
+}
+
+machine allocate(
+    incoming: Outcome,
+    needed: u64,
+    available: u64
+) -> u64 {
+    transition incoming {
+        Outcome::Missing -> 0,
+        Outcome::Denied if available > needed -> 0,
+        Outcome::Ready if available < needed -> 0,
+        _ -> bounded(needed, available)
+    }
+}

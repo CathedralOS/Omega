@@ -1,0 +1,28 @@
+data Mapping {
+    length: u64;
+    capacity: u64;
+}
+data Outcome {
+    case Failed;
+    case Ready(mapping: Mapping);
+}
+
+machine adopt(
+    mapping: Mapping,
+    needed: u64
+) -> u64
+    requires embed(needed) <= embed(mapping.length)
+{
+    needed
+}
+
+machine allocate(
+    incoming: Outcome,
+    needed: u64
+) -> u64 {
+    transition incoming {
+        Outcome::Failed -> 0,
+        Outcome::Ready { mapping } if mapping.capacity < needed -> 0,
+        Outcome::Ready { mapping } -> adopt(move mapping, needed)
+    }
+}

@@ -1,0 +1,21 @@
+data Storage {
+    count: u64;
+}
+data Buffer
+    requires self.length <= self.high_water, self.high_water <= self.run.count
+{
+    run: Storage;
+    length: u64;
+    high_water: u64;
+}
+
+machine shrink(
+    slot: @mutable Buffer,
+    new_length: u64
+) -> bool8
+    requires new_length <= slot.run.count
+    ensures slot.length == new_length
+{
+    slot.length = new_length;
+    true
+}

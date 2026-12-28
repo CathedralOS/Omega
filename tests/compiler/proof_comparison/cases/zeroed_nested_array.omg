@@ -1,0 +1,19 @@
+data Vector<T [copy], const Size: u64> [copy] {
+    bytes: [T; Size];
+}
+data Columns {
+    values: Vector<u8, 4>;
+}
+data Groups {
+    lane: Columns;
+}
+
+machine collect(
+    groups: @mutable Groups
+) {
+}
+
+machine main() {
+    mutable groups: Groups;
+    collect(@mutable groups);
+}

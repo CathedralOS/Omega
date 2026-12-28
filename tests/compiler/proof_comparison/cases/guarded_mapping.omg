@@ -1,0 +1,38 @@
+data Mapping {
+    base: address;
+    length: u64;
+}
+data Outcome {
+    case Missing;
+    case Denied;
+    case Ready(mapping: Mapping);
+}
+
+machine adopt<T>(
+    mapping: Mapping,
+    needed: u64
+) -> u64
+    requires embed(needed) <= embed(mapping.length), embed(mapping.base) % embed(align_of::<T>()) == 0
+{
+    needed
+}
+
+machine allocate<T>(
+    incoming: Outcome,
+    needed: u64,
+    alignment: u64
+) -> u64
+    requires alignment == align_of::<T>(), alignment > 0
+{
+    transition incoming {
+        Outcome::Missing -> 0,
+        Outcome::Denied -> 0,
+        Outcome::Ready { mapping } if mapping.length < needed || (mapping.base as u64) % alignment != 0u64 -> 0,
+        Outcome::Ready { mapping } -> adopt::<T>(move mapping, needed)
+    }
+}
+
+machine main() {
+    let incoming: Outcome = Outcome::Ready { mapping: Mapping { base: 8u64 as address, length: 32 } };
+    _ = allocate::<u64>(move incoming, 1, align_of::<u64>());
+}

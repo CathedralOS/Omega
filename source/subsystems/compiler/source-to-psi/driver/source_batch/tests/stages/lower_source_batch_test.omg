@@ -6700,6 +6700,34 @@ public machine test_zeroed_byte_fields_must_satisfy_every_observation()
     };
 }
 
+public machine test_applied_array_defaults_require_each_selected_element()
+    satisfies LocalEstablishmentTests::run
+    crashes? Trap
+{
+    match |envelope|::stage06_workspace_create() {
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as created } -> {
+            mutable work: |envelope|::Stage06Workspace = move created;
+            let distinct: @[u8] = "data Vector<T [copy], const Size: u64> [copy] { values: [T; Size]; } data Pair { first: Vector<u8, 8>; second: Vector<u32, 2>; } machine main() { mutable pair: Pair; inspect(@mutable pair); } machine inspect(pair: @mutable Pair) {}";
+            check(|envelope|::parse_through_check_text(distinct, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+            check(|lowered_program|::locals_at(@work.lowered, 0).defaulted);
+            let gated: @[u8] = "data Vector<T [copy], const Size: u64> [copy] { values: [T; Size]; } data Positive [copy] requires self.count > 0 { count: u8; } data Pair { first: Vector<u8, 8>; second: Vector<Positive, 2>; } machine main() { mutable pair: Pair; inspect(@mutable pair); } machine inspect(pair: @mutable Pair) {}";
+            check(|envelope|::parse_through_check_text(gated, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(!|lowered_program|::locals_at(@work.lowered, 0).defaulted);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
+            let specialized: @[u8] = "machine read<T [copy], const Size: u64>() -> T requires Size > 0 { mutable bytes: [T; Size]; bytes[0] } data Positive [copy] requires self.count > 0 { count: u8; } machine main() { _ = read::<Positive, 4>(); }";
+            check(|envelope|::parse_through_check_text(specialized, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
+            let constrained: @[u8] = "domain u8::Nonzero requires self > 0; data Vector<T [copy], const Size: u64> [copy] { values: [T; Size]; } data Pair { first: Vector<u8, 8>; second: Vector<u8 in Nonzero, 2>; } machine main() { mutable pair: Pair; inspect(@mutable pair); } machine inspect(pair: @mutable Pair) {}";
+            check(|envelope|::parse_through_check_text(constrained, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(!|lowered_program|::locals_at(@work.lowered, 0).defaulted);
+            |envelope|::stage06_workspace_release(move work);
+        }
+    };
+}
+
 public machine test_mutable_borrow_requires_a_zero_constructible_local()
     satisfies LocalEstablishmentTests::run
     crashes? Trap

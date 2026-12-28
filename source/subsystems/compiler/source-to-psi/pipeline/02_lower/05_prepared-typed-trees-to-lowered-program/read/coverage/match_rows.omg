@@ -1141,3 +1141,113 @@ machine bind_fields_large(
     };
     outcome
 }
+
+// A guarded selector must not create an edge that skips the guard
+// when earlier unconditional arms have excluded every competing case.
+// The coverage matrix still checks the complete original rows.
+public machine only_remaining_variant(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    dispatch: Dispatch,
+    offset: u32,
+    selector: Selector
+) -> bool8 {
+    let outcome: bool8 = match selector {
+        Selector::Variant { symbol, axis,.. } -> {
+            let symbol_id: u64 = symbol as u64;
+            match {
+                symbol_id == 0 || symbol_id > typed.variant_owner.length || axis >= dispatch.subjects.count || offset >= dispatch.arms.count -> false,
+                _ -> {
+                    let owner: u32 = |types|::variant_owner_get(typed, symbol_id - 1);
+                    match |lowered_program|::record_for(program, owner) {
+                        |lowered_program|::SourceRecord::Cases { first, count } -> {
+                            let start: u64 = first as u64;
+                            let end: u64 = start + (count as u64);
+                            count > 1 && count - 1 <= offset && end <= program.case_count && end <= program.cases.length && excludes_others(
+                                tables,
+                                resolved,
+                                typed,
+                                program,
+                                dispatch,
+                                offset,
+                                axis,
+                                symbol,
+                                start,
+                                end,
+                                false
+                            )
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    };
+    outcome
+
+    machine excludes_others(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @|lowered_program|::LoweredProgram,
+        dispatch: Dispatch,
+        offset: u32,
+        axis: u32,
+        symbol: u32,
+        start: u64,
+        end: u64,
+        found: bool8
+    ) -> bool8
+        terminates by end
+    {
+        let outcome: bool8 = match {
+            end <= start -> found,
+            end > program.cases.length -> false,
+            _ -> {
+                let variant: u32 = |lowered_program|::cases_at(program, end - 1).symbol;
+                match {
+                    variant == 0 -> false,
+                    variant != symbol && !unconditional_arm(tables, resolved, typed, dispatch, offset, axis, variant) -> false,
+                    _ -> excludes_others(tables, resolved, typed, program, dispatch, offset, axis, symbol, start, end - 1, found || variant == symbol)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine unconditional_arm(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        dispatch: Dispatch,
+        remaining: u32,
+        axis: u32,
+        variant: u32
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 {
+            true -> false,
+            false -> {
+                // A second selector, including a guard on this case or a
+                // test on another axis, means the arm can still miss.
+                mutable selectors: [Selector; 1];
+                mutable state: RowState;
+                read_into(tables, resolved, typed, dispatch, remaining - 1, @mutable selectors[..], @mutable state);
+                let head: Selector = selectors[0];
+                let covered: bool8 = match head {
+                    Selector::Variant { symbol, axis as position,.. } -> state.refusal == 0 && state.count == 1 && position == axis && symbol == variant,
+                    _ -> false
+                };
+                match covered {
+                    true -> true,
+                    false -> unconditional_arm(tables, resolved, typed, dispatch, remaining - 1, axis, variant)
+                }
+            }
+        };
+        outcome
+    }
+}

@@ -1,0 +1,26 @@
+data Storage {
+    count: u64;
+    other: u64;
+}
+data Buffer
+    requires self.length <= self.high_water, self.high_water <= self.run.count
+{
+    run: Storage;
+    length: u64;
+    high_water: u64;
+}
+
+machine replace(
+    next_buffer: Buffer,
+    live_count: u64
+) -> Buffer
+    requires live_count <= next_buffer.run.count
+{
+    let { run as next_run, length as _, high_water as _ } = move next_buffer;
+    let replacement: Buffer = Buffer {
+        run: move next_run,
+        length: live_count,
+        high_water: live_count
+    };
+    replacement
+}

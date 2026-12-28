@@ -1,0 +1,32 @@
+data Mapping {
+    base: address;
+}
+data Outcome {
+    case Failed;
+    case Ready(mapping: Mapping);
+}
+
+machine accept<T>(
+    mapping: Mapping
+) -> u64
+    requires embed(mapping.base) % embed(align_of::<T>()) == 0
+{
+    1
+}
+
+machine empty<T>(
+    incoming: Outcome
+) -> u64 {
+    let alignment: u64 = align_of::<T>();
+    let result: u64 = match incoming {
+        Outcome::Failed -> 0,
+        Outcome::Ready { mapping } if alignment == 0u64 || (mapping.base as u64) % alignment != 0u64 -> 0,
+        Outcome::Ready { mapping } -> accept::<T>(move mapping)
+    };
+    result
+}
+
+machine main() {
+    let incoming: Outcome = Outcome::Ready { mapping: Mapping { base: 8u64 as address } };
+    _ = empty::<u64>(move incoming);
+}

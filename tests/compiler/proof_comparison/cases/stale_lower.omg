@@ -1,0 +1,38 @@
+data Run [copy] {
+    count: u64;
+}
+
+data Buffer [copy] {
+    run: Run;
+}
+
+machine replace(
+    value: @mutable u64,
+    next: u64
+) {
+    $value = next;
+}
+
+machine forward(
+    slot: @mutable Buffer,
+    value: @mutable u64,
+    next: u64
+) -> bool8 {
+    let outcome: bool8 = match $value <= slot.run.count {
+        false -> false,
+        true -> {
+            replace(value, next);
+            set_extent(slot, $value)
+        }
+    };
+    outcome
+}
+
+machine set_extent(
+    slot: @mutable Buffer,
+    length: u64
+) -> bool8
+    requires length <= slot.run.count
+{
+    true
+}
