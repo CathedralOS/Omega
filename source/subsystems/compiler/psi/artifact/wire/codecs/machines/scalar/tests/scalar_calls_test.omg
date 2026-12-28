@@ -2988,3 +2988,118 @@ public machine test_cyclic_safe_locals_shared_views_and_call_sum_transfer_twins(
     sum_locals.slots[1].storage = 99;
     |fixtures|::require_true(!|homes|::transfer(@mutable sum_locals, 2, @structural_argument));
 }
+
+public machine test_mutable_record_borrow_through_array_field_twins()
+    satisfies ScalarCallsTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.total = 6;
+    locals.readable_parameters = |sets|::single(1);
+    locals.writable_parameters = |sets|::single(1);
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 100,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        first: 0,
+        count: 6,
+        ..
+    };
+    locals.member_count = 1;
+    locals.first_member[0] = 0;
+    locals.members[0] = |homes|::Member {
+        id: 10,
+        identity: 10,
+        storage: 200,
+        element_storage: 300,
+        nested: true,
+        array_rank: 1u8,
+        array_dims: [3u16, 0u16, 0u16, 0u16],
+        first: 0,
+        width: 6,
+        next: 1,
+        ..
+    };
+
+    // Mutable borrow of `table.rows[1]` (place=1, SEG_FIELD(10), SEG_FIXED_INDEX(1)).
+    mutable single_wire: [u8; 27];
+    single_wire[0] = 1u8;
+    single_wire[8] = |tags|::ACCESS_MUTABLE_BORROW;
+    single_wire[9] = 2u8;
+    single_wire[13] = |places|::SEG_FIELD;
+    single_wire[14] = 10u8;
+    single_wire[18] = |places|::SEG_FIXED_INDEX;
+    single_wire[19] = 1u8;
+
+    mutable records: |inputs|::Table;
+    mutable record_rows: [|inputs|::Input; 8];
+    mutable span: |inputs|::Span;
+    mutable pos: |cursor|::Cursor;
+    |fixtures|::require_true(|call_operands|::read_record_arguments(
+        @single_wire[..],
+        @mutable pos,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable span,
+        @mutable locals,
+        1u64,
+        |inputs|::Uses { .. }
+    ));
+    |fixtures|::require_true(pos.offset == single_wire.length && span.count == 1u16 && span.loans == 1u16);
+    |fixtures|::require_true(record_rows[0].projection.position == 3u64 && record_rows[0].projection.owner_width == 6u64 && record_rows[0].count == 2u64
+        && record_rows[0].storage == 300u64 && record_rows[0].access == |tags|::ACCESS_MUTABLE_BORROW);
+
+    // Negative twin 1: shared root `@Table` refuses `@mutable table.rows[1]`.
+    locals.writable_parameters = |sets|::PlaceSet { .. };
+    locals.readable_parameters = |sets|::single(1);
+    records.count = 0;
+    span = |inputs|::Span { .. };
+    pos.offset = 0;
+    |fixtures|::require_true(!|call_operands|::read_record_arguments(
+        @single_wire[..],
+        @mutable pos,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable span,
+        @mutable locals,
+        1u64,
+        |inputs|::Uses { .. }
+    ));
+
+    // Negative twin 2: out-of-bounds element index `table.rows[3]` fails closed.
+    locals.readable_parameters = |sets|::single(1);
+    locals.writable_parameters = |sets|::single(1);
+    single_wire[19] = 3u8;
+    records.count = 0;
+    span = |inputs|::Span { .. };
+    pos.offset = 0;
+    |fixtures|::require_true(!|call_operands|::read_record_arguments(
+        @single_wire[..],
+        @mutable pos,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable span,
+        @mutable locals,
+        1u64,
+        |inputs|::Uses { .. }
+    ));
+
+    // Negative twin 3: domain invariant intersecting `table.rows[1]` refuses mutable element borrow.
+    single_wire[19] = 1u8;
+    locals.domains.count = 1;
+    locals.domains.rows[0] = |homes|::Domain { first: 2, count: 2, .. };
+    records.count = 0;
+    span = |inputs|::Span { .. };
+    pos.offset = 0;
+    |fixtures|::require_true(!|call_operands|::read_record_arguments(
+        @single_wire[..],
+        @mutable pos,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable span,
+        @mutable locals,
+        1u64,
+        |inputs|::Uses { .. }
+    ));
+}

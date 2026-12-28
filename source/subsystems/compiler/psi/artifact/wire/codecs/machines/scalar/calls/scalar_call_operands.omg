@@ -185,16 +185,31 @@ machine pass_access(
             match {
                 place == 0 || place > locals.slots.length -> false,
                 status != |err|::CODEC_OK || path.len == 0 || path.len > path.segments.length -> false,
-                path.len >= 2 && path.len <= path.segments.length && path.segments[path.len - 1].tag == |paths|::SEG_FIXED_INDEX && source.access == |tags|::ACCESS_SHARED_BORROW && |local_records|::path_prefix_all_fields(@source.path, source.path.len - 1, 0) -> {
+                path.len >= 2 && path.len <= path.segments.length && path.segments[path.len - 1].tag == |paths|::SEG_FIXED_INDEX && (source.access == |tags|::ACCESS_SHARED_BORROW || source.access == |tags|::ACCESS_MUTABLE_BORROW) && |local_records|::path_prefix_all_fields(@source.path, source.path.len - 1, 0) -> {
                     let home: |local_records|::Place = locals.slots[place - 1];
                     let member: |local_records|::Member = |local_records|::copy_member(locals, place, @source.path);
-                    match home.live && home.referent == 0 && member.storage != 0 && member.width > 0 && member.first <= home.count && member.width <= home.count - member.first {
-                        false -> false,
-                        true -> {
-                            input.projection = |inputs|::Projection { position: member.first +| 1, owner_width: home.count, .. };
+                    let writable_blocked: bool8 = |inputs|::writable(source.access) && (home.case_count != 0 || home.extent != 0 || home.byte_view
+                        || home.primitive || member.case_count != 0 || intersects_domain(
+                        @locals.domains,
+                        home.first +| member.first,
+                        member.width,
+                        locals.domains.count
+                    ));
+                    match {
+                        !home.live || home.referent != 0 || writable_blocked -> false,
+                        member.storage == 0 || member.byte_view || member.width == 0 || member.first > home.count || member.width > home.count - member.first ->
+                            false,
+                        |inputs|::writable(source.access) && !|local_records|::pass_record(locals, place, source.access) -> false,
+                        _ -> {
+                            input.projection = |inputs|::Projection {
+                                position: member.first +| 1,
+                                owner_width: home.count,
+                                requirements: home.requirements
+                            };
                             input.count = member.width;
                             input.array_extent = 0;
                             input.storage = member.storage;
+                            input.primitive = |places|::ScalarTypeWire { .. };
                             true
                         }
                     }

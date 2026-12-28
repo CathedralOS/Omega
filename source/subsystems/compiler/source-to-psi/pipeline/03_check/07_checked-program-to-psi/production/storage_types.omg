@@ -2204,10 +2204,11 @@ machine members(
                         domain != 0 && (!|field_wire|::is_valid_nonempty_predicate_bits(bits) || !|views|::shared_bytes(@typed.pool, applied) || child == 0 || input.structural_types[child - 1].shape_tag != |type_wire|::TAG_BYTE_SEQUENCE) ->
                             Declaration::Unsupported,
                         _ -> {
-                            let inline_bytes: bool8 = view && child > 0 && input.structural_types[child - 1].shape_tag == |type_wire|::TAG_BYTE_SEQUENCE
+                            let is_scalar_field: bool8 = scalar_field(typed, applied);
+                            let inline_bytes: bool8 = !is_scalar_field && view && child > 0 && input.structural_types[child - 1].shape_tag == |type_wire|::TAG_BYTE_SEQUENCE
                                 && input.structural_types[child - 1].target_access == |declaration|::ACCESS_SHARED_BORROW;
-                            let inline_atomic: bool8 = child > 0 && input.structural_types[child - 1].shape_tag == |type_wire|::TAG_ATOMIC_CELL;
-                            let value: |field_wire|::FieldType = match child > 0 {
+                            let inline_atomic: bool8 = !is_scalar_field && child > 0 && input.structural_types[child - 1].shape_tag == |type_wire|::TAG_ATOMIC_CELL;
+                            let value: |field_wire|::FieldType = match child > 0 && !is_scalar_field {
                                 true -> {
                                     let row: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[child - 1];
                                     match application.owner != 0 && applied == field.type_id && row.id == child && ((view_owner == application.owner
