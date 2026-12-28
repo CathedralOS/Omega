@@ -38,6 +38,12 @@ unchecked predecessor has no usable range. [Projection checks](proofs/bounds/str
 follow each required range once and require the observed field to survive
 every incoming path. Only earlier completed joins may supply evidence.
 
+[Value origins](proofs/bounds/ordering/value_origins.omg) use the store
+instruction recorded on each local during [Stage 05 finalization](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md).
+The checker verifies the target local, type and source before following
+a unique store. For programs built or edited without finalization, it
+scans the owning machine and rejects ambiguous or malformed definitions.
+
 [Dominance](engine/dominance.omg) stores the three bitsets for each
 completed block as ranges in one growable word buffer. The ranges cover
 dominating blocks and the positive and negative branch outcomes that

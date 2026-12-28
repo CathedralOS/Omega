@@ -12,8 +12,12 @@ pass, then restores the caller's active pages.
 The [lowerer](lower/lower_syntax.omg) starts a shared
 [`LoweredProgram`](../../../representations/lowered-program/lowered_program_ir.omg).
 After the last machine, `finish_lowered_program` checks the
-[call graph and service ceilings](service_ceilings.omg). Only
-`ModuleResult::Complete` hands the program to Stage 06.
+[call graph and service ceilings](service_ceilings.omg). Then
+[`index_local_stores`](../../../representations/lowered-program/lowered_program_ir.omg)
+walks each machine's blocks once to record the unique store instruction
+on each local. Any second store makes the local ambiguous. Mutating the
+rows or reopening their mutable slices invalidates the index.
+Only `ModuleResult::Complete` hands the program to Stage 06.
 
 Whole modules include boundary traits declared at the root. An installed
 policy projects a callable from a larger module, so `finish_callable_projection`

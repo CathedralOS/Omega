@@ -117,6 +117,25 @@ data StoreSearch [copy] {
     ambiguous: bool8;
 }
 
+machine indexed_store_value(
+    program: @|lowered_program|::LoweredProgram,
+    local_id: u32
+) -> u32 {
+    let local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, (local_id as u64) -| 1);
+    let store: u64 = local.defining_store as u64;
+    let outcome: u32 = match store == 0 || store == 4294967295u64 || store > program.inst_count as u64 || store > program.insts.length {
+        true -> 0,
+        false -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, store - 1);
+            match row.op == |lowered_program|::OP_STORE_LOCAL && row.arg_a == local_id && row.type_id == local.type_id && row.arg_b != 0 && row.arg_b <= program.inst_count {
+                true -> row.arg_b,
+                false -> 0
+            }
+        }
+    };
+    outcome
+}
+
 // Locals are appended in machine order. Search for the owning span,
 // then inspect only that machine's blocks. Empty spans own no locals.
 public machine unique_store(
@@ -124,10 +143,15 @@ public machine unique_store(
     local_id: u32
 ) -> u32 {
     let end: u64 = program.machine_count as u64;
-    transition local_id > 0 && local_id <= program.local_count && local_id <= program.locals.length && end <= program.machines.length {
-        true -> find(program, local_id, 0, end),
+    let result_value: u32 = match local_id > 0 && local_id <= program.local_count && local_id <= program.locals.length && end <= program.machines.length {
+        true ->
+            match program.local_stores_indexed {
+                true -> indexed_store_value(program, local_id),
+                false -> find(program, local_id, 0, end)
+            },
         false -> 0
-    }
+    };
+    result_value
 
     machine find(
         program: @|lowered_program|::LoweredProgram,
@@ -186,10 +210,9 @@ machine scan_blocks_for_store(
     blocks.length
     terminates by block_end - block_index
 {
-    let outcome: StoreSearch = match block_index == block_end ||
-    state.ambiguous {
-        true ->
-        state, false -> {
+    let outcome: StoreSearch = match block_index == block_end || state.ambiguous {
+        true -> state,
+        false -> {
             let block_row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_index);
             let instruction_start: u64 = block_row.inst_start as u64;
             let instruction_count: u64 = block_row.inst_count as u64;
@@ -202,8 +225,7 @@ machine scan_blocks_for_store(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -217,10 +239,9 @@ machine scan_insts_for_store(
     requires inst_index <= inst_end && inst_end <= program.insts.length
     terminates by inst_end - inst_index
 {
-    let outcome: StoreSearch = match inst_index == inst_end ||
-    state.ambiguous {
-        true ->
-        state, false -> {
+    let outcome: StoreSearch = match inst_index == inst_end || state.ambiguous {
+        true -> state,
+        false -> {
             let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, inst_index);
             let next_state: StoreSearch = match row.op == |lowered_program|::OP_STORE_LOCAL && row.arg_a == local_id {
                 false -> state,
@@ -233,7 +254,6 @@ machine scan_insts_for_store(
             };
             scan_insts_for_store(program, local_id, inst_index + 1u64, inst_end, next_state)
         }
-    }
-    ;
+    };
     outcome
 }
