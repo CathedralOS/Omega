@@ -254,27 +254,6 @@ impl FixedActivationLayout {
                         Vec::new(),
                     )
                 } else {
-                    let mut retained_program = program.clone();
-                    for func in &mut retained_program.functions {
-                        if may_suspend.contains(func.machine) {
-                            func.calls
-                                .retain(|call_edge| may_suspend.contains(call_edge.target));
-                        }
-                    }
-                    let retained_body = derive_physical_stack_demand(
-                        &retained_program,
-                        StackEntry::Primary(entry.context.entry),
-                        vec![],
-                    )
-                    .map_err(|_| "split activation cannot bound retained call graph")?;
-                    let retained_stack = retained_body
-                        .ceiling_bytes()
-                        .ok_or("split activation needs a bounded retained call graph")?
-                        .checked_add(entry_overhead)
-                        .ok_or("split retained stack size overflows")?;
-                    let retained_alignment = u64::from(retained_body.stack_alignment())
-                        .max(u64::from(call.stack_alignment));
-
                     let shared_frame = frame.frame.shared_plan();
                     let mut shared_frame_functions_by_machine: Vec<(
                         semantic_vocabulary::MachineId,
@@ -303,13 +282,14 @@ impl FixedActivationLayout {
                         program_functions_by_machine.sort_unstable_by_key(|&(machine, _)| machine);
                     }
                     let mut seen_callees = SeenCalleeSet::default();
-                    let mut callee_program: Option<
-                        machine_code::physical_stack::PhysicalStackProgram,
-                    > = None;
                     let mut switches = Vec::new();
                     let mut max_exec: u64 = 0;
                     let mut exec_align: u64 = u64::from(call.stack_alignment);
-                    for &caller in retained_body.contributing_machines() {
+                    // Suspension propagates to all callers. Every path to a
+                    // suspending machine therefore stays on the retained stack.
+                    // Visit those callers in the full demand's machine order
+                    // while we can still follow their execution-stack calls.
+                    for &caller in body.contributing_machines() {
                         if !may_suspend.contains(caller) {
                             continue;
                         }
@@ -361,11 +341,12 @@ impl FixedActivationLayout {
                             if !seen_callees.insert(callee) {
                                 continue;
                             }
-                            let callee_prog = callee_program.get_or_insert_with(|| program.clone());
-                            callee_prog.entry = callee;
                             let callee_body = derive_physical_stack_demand(
-                                callee_prog,
-                                StackEntry::Primary(callee),
+                                &program,
+                                StackEntry::Cohort {
+                                    primary: entry.context.entry,
+                                    member: callee,
+                                },
                                 vec![],
                             )
                             .map_err(|_| "split activation cannot bound non-suspending callee")?;
@@ -383,6 +364,24 @@ impl FixedActivationLayout {
                             });
                         }
                     }
+                    // The switch sites now own the information we need from
+                    // the removed edges. Reuse the worker graph for its last query.
+                    let mut program = program;
+                    retain_suspending_calls(&mut program, &may_suspend);
+                    let retained_body = derive_physical_stack_demand(
+                        &program,
+                        StackEntry::Primary(entry.context.entry),
+                        vec![],
+                    )
+                    .map_err(|_| "split activation cannot bound retained call graph")?;
+                    let retained_stack = retained_body
+                        .ceiling_bytes()
+                        .ok_or("split activation needs a bounded retained call graph")?
+                        .checked_add(entry_overhead)
+                        .ok_or("split retained stack size overflows")?;
+                    let retained_alignment = u64::from(retained_body.stack_alignment())
+                        .max(u64::from(call.stack_alignment));
+
                     let exec_bytes = if max_exec == 0 {
                         0
                     } else {
@@ -496,6 +495,19 @@ impl FixedActivationLayout {
                 .and_then(|aligned| aligned.checked_add(self.stack_top))
                 .zip(base.checked_add(available))
                 .is_some_and(|(required, end)| required <= end)
+    }
+}
+
+fn retain_suspending_calls(
+    program: &mut machine_code::physical_stack::PhysicalStackProgram,
+    may_suspend: &arena::IdSet<semantic_vocabulary::MachineId>,
+) {
+    for function in &mut program.functions {
+        if may_suspend.contains(function.machine) {
+            function
+                .calls
+                .retain(|edge| may_suspend.contains(edge.target));
+        }
     }
 }
 
