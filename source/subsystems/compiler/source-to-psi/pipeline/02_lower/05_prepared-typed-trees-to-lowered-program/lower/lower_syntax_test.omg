@@ -23666,3 +23666,164 @@ public machine test_can_zero_specialized_fixed_array_twins()
         }
     };
 }
+
+public trait DeferredBodyLowerTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_stage05_lower_syntax_fails_closed_on_deferred_body()
+    satisfies DeferredBodyLowerTests::run
+    crashes? Trap
+{
+    match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move resolved_init;
+            init_test_resolved(@mutable resolved);
+            let fn_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "f");
+            let owner: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_MACHINE,
+                |resolved_syntax_side_table|::ROOT_SYMBOL,
+                fn_name,
+                true,
+                0,
+                0,
+                1
+            );
+            require_ok(owner > 0);
+            match |typed_syntax_side_table|::typed_syntax_side_table_create() {
+                |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = move typed_init;
+                    init_test_typed(@mutable typed);
+                    match |prepared_syntax_side_table|::prepared_syntax_side_table_create() {
+                        |prepared_syntax_side_table|::PreparedCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |prepared_syntax_side_table|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
+                            mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = move prepared_init;
+                            init_test_prepared(@mutable prepared);
+                            require_ok(|prepared_syntax_side_table|::register_monomorphic_spec(@mutable prepared, owner, 0, false) != |prepared_syntax_side_table|::SPEC_NONE);
+                            match |trees|::syntax_tree_tables_create() {
+                                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                                    mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                                    |trees|::clear(@mutable tables);
+                                    shrink_test_tables(@mutable tables);
+                                    tables.text.sources[0].generation = 1u32;
+                                    match |machines|::parameter_page_create() {
+                                        |machines|::ParameterPageCreateOutcome::Failed -> {
+                                            crash Trap;
+                                        },
+                                        |machines|::ParameterPageCreateOutcome::Ok { value as params_init } -> {
+                                            mutable parameters: |machines|::ParameterPage = move params_init;
+                                            shrink_test_parameters(@mutable parameters);
+                                            match |machines|::clause_page_create() {
+                                                |machines|::ClausePageCreateOutcome::Failed -> {
+                                                    crash Trap;
+                                                },
+                                                |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
+                                                    mutable clauses: |machines|::ClausePage = move clauses_init;
+                                                    shrink_test_clauses(@mutable clauses);
+                                                    mutable program: |lowered_program|::LoweredProgram = test_make_program();
+                                                    let declaration: |machines|::Machine = |machines|::Machine { .. };
+
+                                                    // Positive twin: Complete body summarizes & emits planned wave cleanly.
+                                                    |lowerer|::init_lowered_program(@mutable program);
+                                                    |fixtures|::prepare(@mutable tables.spellings, "f");
+                                                    program.summarizing = true;
+                                                    |lowerer|::lower_machine(
+                                                        "",
+                                                        @tables,
+                                                        @resolved,
+                                                        @typed,
+                                                        @prepared,
+                                                        @parameters,
+                                                        @clauses,
+                                                        declaration,
+                                                        owner,
+                                                        @mutable program
+                                                    );
+                                                    require_ok(|lowerer|::is_ok(@program) && program.machine_count == 1);
+
+                                                    // Negative twin A: marking owner Deferred makes lower_planned_instance fail closed without advancing wave_cursor.
+                                                    |resolved_syntax_side_table|::machine_bodies_set(
+                                                        @mutable resolved,
+                                                        (owner - 1) as u64,
+                                                        |resolved_syntax_side_table|::MachineBody::Deferred
+                                                    );
+                                                    program.summarizing = false;
+                                                    program.wave_end = 1;
+                                                    match |lowerer|::expr_value_map_create() {
+                                                        |lowerer|::ExprValueMapCreateOutcome::Failed -> {
+                                                            crash Trap;
+                                                        },
+                                                        |lowerer|::ExprValueMapCreateOutcome::Ok { values as vals_init } -> {
+                                                            mutable values: |lowerer|::ExprValueMap = move vals_init;
+                                                            |lowerer|::lower_planned_instance(
+                                                                "",
+                                                                @tables,
+                                                                @resolved,
+                                                                @typed,
+                                                                @prepared,
+                                                                @parameters,
+                                                                @clauses,
+                                                                declaration,
+                                                                @mutable values,
+                                                                @mutable program
+                                                            );
+                                                            require_ok(!|lowerer|::is_ok(@program));
+                                                            require_ok(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
+                                                            require_ok(program.refusal.related_symbol == owner);
+                                                            require_ok(program.wave_cursor == 0);
+                                                            |lowerer|::expr_value_map_release(move values);
+                                                        }
+                                                    };
+
+                                                    // Negative twin B: lower_machine fails closed directly when owner is Deferred.
+                                                    |lowerer|::init_lowered_program(@mutable program);
+                                                    |fixtures|::prepare(@mutable tables.spellings, "f");
+                                                    |lowerer|::lower_machine(
+                                                        "",
+                                                        @tables,
+                                                        @resolved,
+                                                        @typed,
+                                                        @prepared,
+                                                        @parameters,
+                                                        @clauses,
+                                                        declaration,
+                                                        owner,
+                                                        @mutable program
+                                                    );
+                                                    require_ok(!|lowerer|::is_ok(@program));
+                                                    require_ok(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
+                                                    require_ok(program.refusal.related_symbol == owner);
+
+                                                    |lowered_program|::lowered_program_release(move program);
+                                                    |machines|::clause_page_release(move clauses);
+                                                }
+                                            };
+                                            |machines|::parameter_page_release(move parameters);
+                                        }
+                                    };
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                }
+                            };
+                            |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+                        }
+                    };
+                    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+                }
+            };
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+}

@@ -281,6 +281,7 @@ machine build(
     _ = builder.tests.group::<|ingest_test|::IngestTests::run>();
     _ = builder.tests.group::<|parse_source_batch_test|::ParseSourceBatchTests::run>();
     _ = builder.tests.group::<|resolve_source_batch_test|::ResolveSourceBatchTests::run>();
+    _ = builder.tests.group::<|resolve_source_batch_test|::DeferredResolveBatchTests::run>();
     _ = builder.tests.group::<|implementation_arguments_test|::ImplementationArgumentTests::run>();
     _ = builder.tests.group::<|imported_domains_test|::ImportedDomainTests::run>();
     _ = builder.tests.group::<|query_headers_test|::QueryHeaderTests::run>();
@@ -307,6 +308,7 @@ machine build(
     _ = builder.tests.group::<|lower_source_batch_test|::ImportedApplicationTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::ProjectedLengthTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::MachineValueTests::run>();
+    _ = builder.tests.group::<|lower_source_batch_test|::DeferredLowerBatchTests::run>();
     _ = builder.tests.group::<|stream_source_batch_test|::StreamSourceBatchTests::run>();
     _ = builder.tests.group::<|wave_publication_test|::WavePublicationTests::run, |direct_call_overloads_test|::with_publication>();
     _ = builder.tests.group::<|foundation_import_test|::FoundationImportTests::run>();

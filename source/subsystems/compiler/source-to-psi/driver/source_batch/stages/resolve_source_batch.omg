@@ -104,9 +104,113 @@ machine resolve_file(
 // Demand belongs to the containing page. A conformance adds a name
 // scope, but does not turn a local implementation into an import.
 data MemberPass [copy] {
-    case Index(deferred: bool8);
     case Resolve(headers_only: bool8);
     case Resume;
+}
+
+// Propagate `MachineBody` and `call_demanded` state iteratively across all
+// transitive nested `KIND_STATE` machines of a deferred or resumed machine.
+// Fails closed if nesting exceeds the bounded work stack.
+machine set_nested_machine_bodies(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    root_symbol: u32,
+    state: |resolved_syntax_side_table|::MachineBody,
+    demanded: bool8
+) {
+    mutable pending: [u32; 64];
+    pending[0] = root_symbol;
+    walk(resolved, @mutable pending[..], 1u64, state, demanded, |resolved_syntax_side_table|::MAX_SYMBOLS);
+
+    machine walk(
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        pending: @mutable [u32],
+        depth: u64,
+        state: |resolved_syntax_side_table|::MachineBody,
+        demanded: bool8,
+        fuel: u64
+    )
+        requires depth <= pending.length
+        terminates by fuel
+    {
+        match depth == 0u64 || fuel == 0u64 || !|resolved_syntax_side_table|::is_ok(resolved) {
+            true -> {
+                match depth > 0u64 && fuel == 0u64 && |resolved_syntax_side_table|::is_ok(resolved) {
+                    true ->
+                        |resolved_syntax_side_table|::record_refusal(
+                            resolved,
+                            |resolved_syntax_side_table|::REFUSAL_DEPTH_LIMIT,
+                            0,
+                            0,
+                            pending[depth - 1u64],
+                            0
+                        ),
+                    false -> {}
+                };
+            },
+            false -> {
+                let parent_symbol: u32 = pending[depth - 1u64];
+                let next_depth: u64 = push_children(
+                    resolved,
+                    parent_symbol,
+                    |resolved_syntax_side_table|::SYMBOL_NONE,
+                    pending,
+                    depth - 1u64,
+                    state,
+                    demanded,
+                    |resolved_syntax_side_table|::MAX_SYMBOLS
+                );
+                walk(resolved, pending, next_depth, state, demanded, fuel - 1u64)
+            }
+        };
+    }
+
+    machine push_children(
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        parent_symbol: u32,
+        previous: u32,
+        pending: @mutable [u32],
+        depth: u64,
+        state: |resolved_syntax_side_table|::MachineBody,
+        demanded: bool8,
+        remaining: u64
+    ) -> u64
+        requires depth <= pending.length
+        ensures result <= pending.length
+        terminates by remaining
+    {
+        let child: u32 = |resolved_syntax_side_table|::next_child_symbol(resolved, parent_symbol, previous);
+        let outcome: u64 = match {
+            child == |resolved_syntax_side_table|::SYMBOL_NONE || remaining == 0u64 || !|resolved_syntax_side_table|::is_ok(resolved) -> depth,
+            (child as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS -> depth,
+            _ -> {
+                let slot: u64 = (child - 1u32) as u64;
+                let updated_depth: u64 = match |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_STATE {
+                    false -> depth,
+                    true -> {
+                        |resolved_syntax_side_table|::mark_cold(
+                            resolved,
+                            |resolved_syntax_side_table|::COLD_MACHINE_BODIES | |resolved_syntax_side_table|::COLD_CALL_DEMANDED,
+                            slot
+                        );
+                        |resolved_syntax_side_table|::machine_bodies_set(resolved, slot, state);
+                        |resolved_syntax_side_table|::call_demanded_set(resolved, slot, demanded);
+                        match depth < pending.length {
+                            true -> {
+                                pending[depth] = child;
+                                depth + 1u64
+                            },
+                            false -> {
+                                |resolved_syntax_side_table|::record_refusal(resolved, |resolved_syntax_side_table|::REFUSAL_DEPTH_LIMIT, 0, 0, child, 0);
+                                depth
+                            }
+                        }
+                    }
+                };
+                push_children(resolved, parent_symbol, child, pending, updated_depth, state, demanded, remaining - 1u64)
+            }
+        };
+        outcome
+    }
 }
 
 machine defer_machine(
@@ -123,6 +227,10 @@ machine defer_machine(
             );
             |resolved_syntax_side_table|::machine_bodies_set(resolved, (sym - 1) as u64, |resolved_syntax_side_table|::MachineBody::Deferred);
             |resolved_syntax_side_table|::call_demanded_set(resolved, (sym - 1) as u64, !declaration.boundary);
+            match declaration.nested_machines.count > 0u32 {
+                true -> set_nested_machine_bodies(resolved, sym, |resolved_syntax_side_table|::MachineBody::Deferred, !declaration.boundary),
+                false -> {}
+            };
         },
         false -> {}
     };
@@ -138,10 +246,12 @@ machine requested(
     ) in |resolved_syntax_side_table|::MachineBody::Requested
 }
 
-machine resume_machine(
+machine resume_machine_with_stack(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     members: @[|syntax_ids|::Identifier],
+    work_stack: @mutable |stage02_resolve|::WorkStack,
+    resumed_any: @mutable bool8,
     resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     sym: u32,
     declaration: |machine_decl|::Machine
@@ -151,9 +261,14 @@ machine resume_machine(
         true -> {
             // Mark before descending so a recursive reference cannot requeue it.
             resolved.outstanding_bodies = resolved.outstanding_bodies - 1;
+            $resumed_any = true;
             |resolved_syntax_side_table|::mark_cold(resolved, |resolved_syntax_side_table|::COLD_MACHINE_BODIES, (sym - 1) as u64);
             |resolved_syntax_side_table|::machine_bodies_set(resolved, (sym - 1) as u64, |resolved_syntax_side_table|::MachineBody::Complete);
-            |stage02_resolve|::resolve_machine_body(
+            match declaration.nested_machines.count > 0u32 {
+                true -> set_nested_machine_bodies(resolved, sym, |resolved_syntax_side_table|::MachineBody::Complete, false),
+                false -> {}
+            };
+            |stage02_resolve|::resolve_machine_body_with_stack(
                 source,
                 @roots.tables,
                 @roots.signatures,
@@ -162,17 +277,18 @@ machine resume_machine(
                 members,
                 declaration,
                 sym,
+                work_stack,
                 resolved
             );
         }
     };
 }
 
-machine resolve_members(
+machine index_conformance_members(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     members: @[|syntax_ids|::Identifier],
-    phase: MemberPass,
+    deferred: bool8,
     resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     provider: |machine_decl|::ConformanceItem,
     owner: u32,
@@ -188,48 +304,62 @@ machine resolve_members(
                 |inline_members|::Member::Invalid ->
                     |resolved_syntax_side_table|::record_refusal(resolved, |resolved_syntax_side_table|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                 |inline_members|::Member::Selection { slot, requirement } ->
-                    match phase in MemberPass::Index {
-                        true -> |stage02_resolve|::index_requirement_selection(source, @roots.tables, owner, requirement, slot, resolved),
-                        false -> {}
-                    },
+                    |stage02_resolve|::index_requirement_selection(source, @roots.tables, owner, requirement, slot, resolved),
                 |inline_members|::Member::Body { slot, declaration } -> {
+                    let symbol_id: u32 = |stage02_resolve|::index_machine_declaration(source, @roots.tables, members, owner, declaration, slot, false, resolved);
+                    match deferred {
+                        true -> defer_machine(resolved, symbol_id, declaration),
+                        false -> {}
+                    };
+                }
+            };
+            index_conformance_members(source, roots, members, deferred, resolved, provider, owner, offset + 1)
+        }
+    };
+}
+
+machine resolve_members_with_stack(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    members: @[|syntax_ids|::Identifier],
+    phase: MemberPass,
+    work_stack: @mutable |stage02_resolve|::WorkStack,
+    resumed_any: @mutable bool8,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    provider: |machine_decl|::ConformanceItem,
+    owner: u32,
+    offset: u32
+)
+    requires offset <= provider.members.count
+    terminates by provider.members.count - offset
+{
+    match offset < provider.members.count && |resolved_syntax_side_table|::is_ok(resolved) {
+        false -> {},
+        true -> {
+            match |inline_members|::read(roots, provider, offset) {
+                |inline_members|::Member::Invalid ->
+                    |resolved_syntax_side_table|::record_refusal(resolved, |resolved_syntax_side_table|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                |inline_members|::Member::Selection { .. } -> {},
+                |inline_members|::Member::Body { slot, declaration } -> {
+                    let symbol_id: u32 = |inline_members|::symbol(resolved, owner, slot);
                     match phase {
-                        MemberPass::Index { deferred } -> {
-                            let symbol_id: u32 = |stage02_resolve|::index_machine_declaration(
-                                source,
-                                @roots.tables,
-                                members,
-                                owner,
-                                declaration,
-                                slot,
-                                false,
-                                resolved
-                            );
-                            match deferred {
-                                true -> defer_machine(resolved, symbol_id, declaration),
-                                false -> {}
-                            };
-                        },
-                        MemberPass::Resume -> {
-                            let symbol_id: u32 = |inline_members|::symbol(resolved, owner, slot);
+                        MemberPass::Resume ->
                             match (symbol_id == |resolved_syntax_side_table|::SYMBOL_NONE) {
                                 true ->
                                     |resolved_syntax_side_table|::record_refusal(resolved, |resolved_syntax_side_table|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                                 false ->
                                     match (requested(resolved, symbol_id)) {
-                                        true -> resume_machine(source, roots, members, resolved, symbol_id, declaration),
+                                        true -> resume_machine_with_stack(source, roots, members, work_stack, resumed_any, resolved, symbol_id, declaration),
                                         false -> {}
                                     }
-                            };
-                        },
-                        MemberPass::Resolve { headers_only } -> {
-                            let symbol_id: u32 = |inline_members|::symbol(resolved, owner, slot);
+                            },
+                        MemberPass::Resolve { headers_only } ->
                             match {
                                 symbol_id == |resolved_syntax_side_table|::SYMBOL_NONE ->
                                     |resolved_syntax_side_table|::record_refusal(resolved, |resolved_syntax_side_table|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                                 |resolved_syntax_side_table|::body_deferred(resolved, symbol_id) -> {},
                                 headers_only ->
-                                    |stage02_resolve|::resolve_machine_header(
+                                    |stage02_resolve|::resolve_machine_header_with_stack(
                                         source,
                                         @roots.tables,
                                         @roots.signatures,
@@ -237,10 +367,11 @@ machine resolve_members(
                                         @roots.clauses,
                                         declaration,
                                         symbol_id,
+                                        work_stack,
                                         resolved
                                     ),
                                 _ ->
-                                    |stage02_resolve|::resolve_machine_body(
+                                    |stage02_resolve|::resolve_machine_body_with_stack(
                                         source,
                                         @roots.tables,
                                         @roots.signatures,
@@ -249,14 +380,14 @@ machine resolve_members(
                                         members,
                                         declaration,
                                         symbol_id,
+                                        work_stack,
                                         resolved
                                     )
                             }
-                        }
                     };
                 }
             };
-            resolve_members(source, roots, members, phase, resolved, provider, owner, offset + 1)
+            resolve_members_with_stack(source, roots, members, phase, work_stack, resumed_any, resolved, provider, owner, offset + 1)
         }
     };
 }
@@ -305,7 +436,7 @@ machine index_roots(
                     |stage02_resolve|::index_mathematical_definition(source, @roots.tables, declaration, declaration_index, resolved),
                 |parser|::Root::Conformance { declaration } -> {
                     let owner: u32 = |stage02_resolve|::index_conformance(source, @roots.tables, declaration, declaration_index, resolved);
-                    resolve_members(source, roots, members, MemberPass::Index { deferred: deferred }, resolved, declaration, owner, 0);
+                    index_conformance_members(source, roots, members, deferred, resolved, declaration, owner, 0);
                     owner
                 },
                 |parser|::Root::Trait { declaration } -> {
@@ -702,11 +833,23 @@ machine resolve_roots_with_stack(
                             ),
                         false -> {}
                     };
-                    resolve_requirements(source, roots, members, declaration, symbol_id, 0, resolved)
+                    resolve_requirements(source, roots, members, declaration, symbol_id, 0, work_stack, resolved)
                 },
                 |parser|::Root::Conformance { declaration } -> {
                     |stage02_resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, symbol_id, resolved);
-                    resolve_members(source, roots, members, MemberPass::Resolve { headers_only: headers_only }, resolved, declaration, symbol_id, 0);
+                    mutable ignored_resumed: bool8 = false;
+                    resolve_members_with_stack(
+                        source,
+                        roots,
+                        members,
+                        MemberPass::Resolve { headers_only: headers_only },
+                        work_stack,
+                        @mutable ignored_resumed,
+                        resolved,
+                        declaration,
+                        symbol_id,
+                        0
+                    );
                 },
                 |parser|::Root::Machine { declaration } -> {
                     |stage02_resolve|::resolve_machine_attachment(source, members, declaration, symbol_id, toolchain, resolved);
@@ -778,6 +921,7 @@ machine resolve_roots_with_stack(
         declaration: |machine_decl|::TraitDefinition,
         owner: u32,
         offset: u32,
+        work_stack: @mutable |stage02_resolve|::WorkStack,
         resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable
     )
         requires offset <= declaration.machines.count
@@ -801,7 +945,7 @@ machine resolve_roots_with_stack(
                             false ->
                                 |resolved_syntax_side_table|::record_refusal(resolved, |resolved_syntax_side_table|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                             true -> {
-                                |stage02_resolve|::resolve_machine_body(
+                                |stage02_resolve|::resolve_machine_body_with_stack(
                                     source,
                                     @roots.tables,
                                     @roots.signatures,
@@ -810,9 +954,10 @@ machine resolve_roots_with_stack(
                                     members,
                                     |machine_decl|::mach_items_get(@roots.signatures, slot),
                                     symbol,
+                                    work_stack,
                                     resolved
                                 );
-                                resolve_requirements(source, roots, members, declaration, owner, offset + 1, resolved)
+                                resolve_requirements(source, roots, members, declaration, owner, offset + 1, work_stack, resolved)
                             }
                         }
                     }
@@ -1865,18 +2010,49 @@ public machine resolve_imported_with_entry(
 ) -> ModuleResult
     reaches |virtual_memory|::OsPageMemory
 {
+    resolve_imported_with_entry_gated(
+        entry,
+        entry_file,
+        roots,
+        bytes,
+        additional,
+        selection,
+        |selected|::unrestricted_deferral_gate(),
+        imports,
+        entry_binding,
+        bindings,
+        resolved
+    )
+}
+
+public machine resolve_imported_with_entry_gated(
+    entry: @[u8],
+    entry_file: |custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    bytes: @[u8],
+    additional: |packed|::View,
+    selection: |selected|::SourceRoots,
+    gate: |selected|::DeferralGate,
+    imports: @[|selected|::SourceImportBinding],
+    entry_binding: @mutable ResolvedPage,
+    bindings: @mutable [ResolvedPage],
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable
+) -> ModuleResult
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: ModuleResult = match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed ->
             module_capacity(resolved, entry_file.source_id.index, |resolved_syntax_side_table|::CapacityTable::ParsedText, 0, 1),
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
             mutable scratch: |syntax|::ParsedText = move created_scratch;
-            let result: ModuleResult = resolve_imports(
+            let result: ModuleResult = resolve_import_view_gated(
                 entry,
                 entry_file,
                 roots,
                 bytes,
                 additional,
-                selection,
+                |selected|::root_view(@selection),
+                gate,
                 imports,
                 entry_binding,
                 bindings,
@@ -2059,6 +2235,40 @@ public machine resolve_import_view(
     owner_name: @[u8],
     scratch: @mutable |syntax|::ParsedText
 ) -> ModuleResult {
+    resolve_import_view_gated(
+        entry,
+        entry_file,
+        roots,
+        bytes,
+        additional,
+        selection,
+        |selected|::unrestricted_deferral_gate(),
+        imports,
+        entry_binding,
+        bindings,
+        resolved,
+        headers_only,
+        owner_name,
+        scratch
+    )
+}
+
+public machine resolve_import_view_gated(
+    entry: @[u8],
+    entry_file: |custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    bytes: @[u8],
+    additional: |packed|::View,
+    selection: |selected|::RootView,
+    gate: |selected|::DeferralGate,
+    imports: @[|selected|::SourceImportBinding],
+    entry_binding: @mutable ResolvedPage,
+    bindings: @mutable [ResolvedPage],
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    headers_only: bool8,
+    owner_name: @[u8],
+    scratch: @mutable |syntax|::ParsedText
+) -> ModuleResult {
     let count: u64 = |packed|::length(additional);
     transition count <= bindings.length {
         false -> module_capacity(resolved, entry_file.source_id.index, |resolved_syntax_side_table|::CapacityTable::SourcePages, bindings.length, count),
@@ -2070,6 +2280,7 @@ public machine resolve_import_view(
                 bytes,
                 additional,
                 selection,
+                gate,
                 imports,
                 entry_binding,
                 @mutable bindings[..count],
@@ -2234,6 +2445,7 @@ machine resolve_exact(
     bytes: @[u8],
     additional: |packed|::View,
     selection: |selected|::RootView,
+    gate: |selected|::DeferralGate,
     imports: @[|selected|::SourceImportBinding],
     entry_binding: @mutable ResolvedPage,
     bindings: @mutable [ResolvedPage],
@@ -2268,7 +2480,7 @@ machine resolve_exact(
         _ -> {
             resolved.deferred_bodies = match headers_only {
                 true -> |selected|::DeferredBodies::None,
-                false -> selection.deferred_bodies
+                false -> |selected|::gate_deferred_bodies(selection.deferred_bodies, gate)
             };
             resolved.has_file_selection = true;
             entry_binding.module_scope = |resolved_syntax_side_table|::ROOT_SYMBOL;
@@ -3620,6 +3832,9 @@ machine resolve_exact(
 
 // Drain any deferred machine or conformance bodies marked `Requested` after
 // initial resolution (for example, target-selected dependency providers).
+// Pre-scans each page's in-memory `root_syms` and conformance members so pages
+// without requested bodies skip `|packed|::read`, `load_binding`, and
+// `replace_occurrences`, and reuses one `WorkStack` across all wake waves.
 public machine complete_deferred_bodies(
     bytes: @[u8],
     pages: |packed|::View,
@@ -3631,13 +3846,77 @@ public machine complete_deferred_bodies(
     let outcome: ModuleResult = match {
         count > bindings.length -> module_capacity(resolved, 0, |resolved_syntax_side_table|::CapacityTable::SourcePages, bindings.length, count),
         resolved.outstanding_bodies == 0 -> ModuleResult::Complete,
-        _ -> {
-            let completed: ModuleResult = complete_bodies(bytes, pages, @mutable bindings[..count], resolved, scratch, resolved.symbol_count as u64);
-            unload_binding(resolved);
-            completed
-        }
+        _ -> complete_with_work_stack(bytes, pages, @mutable bindings[..count], resolved, scratch)
     };
     outcome
+
+    machine complete_with_work_stack(
+        bytes: @[u8],
+        pages: |packed|::View,
+        bindings: @mutable [ResolvedPage],
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        scratch: @mutable |syntax|::ParsedText
+    ) -> ModuleResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let completed: ModuleResult = match |stage02_resolve|::work_stack_create() {
+            |stage02_resolve|::WorkStackCreateOutcome::Failed { table, requested } -> {
+                |resolved_syntax_side_table|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, 0u32, 0u32);
+                ModuleResult::Refused { source_id: 0, refusal: resolved.refusal }
+            },
+            |stage02_resolve|::WorkStackCreateOutcome::Ok { stack as created_work_stack } -> {
+                mutable work_stack: |stage02_resolve|::WorkStack = move created_work_stack;
+                let wave_result: ModuleResult = complete_bodies(bytes, pages, bindings, resolved, scratch, @mutable work_stack, resolved.symbol_count as u64);
+                |stage02_resolve|::work_stack_release(move work_stack);
+                unload_binding(resolved);
+                wave_result
+            }
+        };
+        completed
+    }
+
+    machine conformance_has_requested_member(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        owner: u32,
+        previous: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let child: u32 = |resolved_syntax_side_table|::next_child_symbol(resolved, owner, previous);
+        let found: bool8 = match {
+            child == |resolved_syntax_side_table|::SYMBOL_NONE || remaining == 0u64 -> false,
+            (child as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(resolved, (child - 1u32) as u64) == |resolved_syntax_side_table|::KIND_MACHINE && requested(resolved, child) ->
+                true,
+            _ -> conformance_has_requested_member(resolved, owner, child, remaining - 1u64)
+        };
+        found
+    }
+
+    machine page_has_requested_body(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        root_syms: |resolved_syntax_side_table|::SymbolSpan,
+        root_index: u64
+    ) -> bool8
+        requires root_index <= root_syms.length
+        terminates by root_syms.length - root_index
+    {
+        let found: bool8 = match {
+            root_index >= root_syms.length || resolved.outstanding_bodies == 0 -> false,
+            _ -> {
+                let raw_id: u32 = symbol_at(resolved, root_syms, root_index);
+                let slot: u64 = (raw_id as u64) -| 1;
+                let is_conformance: bool8 = raw_id != 0 && slot < resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_CONFORMANCE;
+                match {
+                    requested(resolved, raw_id) -> true,
+                    is_conformance && conformance_has_requested_member(resolved, raw_id, |resolved_syntax_side_table|::SYMBOL_NONE, |resolved_syntax_side_table|::MAX_SYMBOLS) ->
+                        true,
+                    _ -> page_has_requested_body(resolved, root_syms, root_index + 1)
+                }
+            }
+        };
+        found
+    }
 
     machine complete_bodies(
         bytes: @[u8],
@@ -3645,6 +3924,7 @@ public machine complete_deferred_bodies(
         bindings: @mutable [ResolvedPage],
         resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         restored: @mutable |syntax|::ParsedText,
+        work_stack: @mutable |stage02_resolve|::WorkStack,
         fuel: u64
     ) -> ModuleResult
         terminates by fuel
@@ -3660,10 +3940,20 @@ public machine complete_deferred_bodies(
                     resolved.outstanding_bodies
                 ),
             _ -> {
-                let result: ModuleResult = complete_pages(bytes, pages, bindings, resolved, restored, 0);
-                match result in ModuleResult::Complete {
-                    false -> result,
-                    true -> complete_bodies(bytes, pages, bindings, resolved, restored, fuel - 1)
+                mutable wave_resumed: bool8 = false;
+                let result: ModuleResult = complete_pages(bytes, pages, bindings, resolved, restored, work_stack, @mutable wave_resumed, 0);
+                match {
+                    !(result in ModuleResult::Complete) -> result,
+                    resolved.outstanding_bodies == 0 -> ModuleResult::Complete,
+                    !wave_resumed ->
+                        module_capacity(
+                            resolved,
+                            0,
+                            |resolved_syntax_side_table|::CapacityTable::BodyDemands,
+                            resolved.symbol_count as u64,
+                            resolved.outstanding_bodies
+                        ),
+                    _ -> complete_bodies(bytes, pages, bindings, resolved, restored, work_stack, fuel - 1)
                 }
             }
         };
@@ -3676,6 +3966,8 @@ public machine complete_deferred_bodies(
         bindings: @mutable [ResolvedPage],
         resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         restored: @mutable |syntax|::ParsedText,
+        work_stack: @mutable |stage02_resolve|::WorkStack,
+        resumed_any: @mutable bool8,
         index: u64
     ) -> ModuleResult
         requires index <= bindings.length
@@ -3689,29 +3981,26 @@ public machine complete_deferred_bodies(
                 let source_id: u64 = |packed|::source_file(pages, index).source_id.index;
                 let end: u64 = start +| byte_length;
                 match {
-                    start > end || end > bytes.length || byte_length != end - start || !|packed|::read(pages, index, restored) ->
-                        ModuleResult::InvalidPage { index: index },
+                    start > end || end > bytes.length || byte_length != end - start -> ModuleResult::InvalidPage { index: index },
+                    bindings[index].module_scope == |resolved_syntax_side_table|::SYMBOL_NONE || !page_has_requested_body(resolved, bindings[index].root_syms, 0) ->
+                        complete_pages(bytes, pages, bindings, resolved, restored, work_stack, resumed_any, index + 1),
+                    !|packed|::read(pages, index, restored) -> ModuleResult::InvalidPage { index: index },
                     _ -> {
-                        match bindings[index].module_scope != |resolved_syntax_side_table|::SYMBOL_NONE {
-                            true -> {
-                                load_binding(@bindings[index], resolved);
-                                |resolved_syntax_side_table|::cover_expressions(resolved, restored.roots.tables.expressions.count);
-                                |resolved_syntax_side_table|::cover_syntax(resolved, syntax_extent(@restored.roots));
-                                let items: @[|parser|::Root] = |parser|::root_items_slice(@restored.roots);
-                                let count: u64 = restored.roots.count;
-                                match count <= items.length && count == bindings[index].root_syms.length {
-                                    true -> resume(@bytes[start..end], @restored.roots, @items[..count], bindings[index].root_syms, resolved, 0),
-                                    false ->
-                                        |resolved_syntax_side_table|::record_refusal(resolved, |resolved_syntax_side_table|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
-                                };
-                                replace_occurrences(@mutable bindings[index], resolved, restored.roots.tables.expressions.count);
-                                resolved.active_module = |resolved_syntax_side_table|::ROOT_SYMBOL;
-                            },
-                            false -> {}
+                        load_binding(@bindings[index], resolved);
+                        |resolved_syntax_side_table|::cover_expressions(resolved, restored.roots.tables.expressions.count);
+                        |resolved_syntax_side_table|::cover_syntax(resolved, syntax_extent(@restored.roots));
+                        let items: @[|parser|::Root] = |parser|::root_items_slice(@restored.roots);
+                        let count: u64 = restored.roots.count;
+                        match count <= items.length && count == bindings[index].root_syms.length {
+                            true ->
+                                resume(@bytes[start..end], @restored.roots, @items[..count], bindings[index].root_syms, resolved, work_stack, resumed_any, 0),
+                            false -> |resolved_syntax_side_table|::record_refusal(resolved, |resolved_syntax_side_table|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                         };
+                        replace_occurrences(@mutable bindings[index], resolved, restored.roots.tables.expressions.count);
+                        resolved.active_module = |resolved_syntax_side_table|::ROOT_SYMBOL;
                         match |resolved_syntax_side_table|::is_ok(resolved) {
                             false -> ModuleResult::Refused { source_id: source_id, refusal: resolved.refusal },
-                            true -> complete_pages(bytes, pages, bindings, resolved, restored, index + 1)
+                            true -> complete_pages(bytes, pages, bindings, resolved, restored, work_stack, resumed_any, index + 1)
                         }
                     }
                 }
@@ -3726,6 +4015,8 @@ public machine complete_deferred_bodies(
         items: @[|parser|::Root],
         symbols: |resolved_syntax_side_table|::SymbolSpan,
         resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        work_stack: @mutable |stage02_resolve|::WorkStack,
+        resumed_any: @mutable bool8,
         index: u64
     )
         requires index <= items.length && items.length == symbols.length
@@ -3749,7 +4040,16 @@ public machine complete_deferred_bodies(
                             true ->
                                 match root_entry {
                                     |parser|::Root::Machine { declaration } ->
-                                        resume_machine(source, roots, @|parser|::root_members_slice(roots)[..used], resolved, raw_id, declaration),
+                                        resume_machine_with_stack(
+                                            source,
+                                            roots,
+                                            @|parser|::root_members_slice(roots)[..used],
+                                            work_stack,
+                                            resumed_any,
+                                            resolved,
+                                            raw_id,
+                                            declaration
+                                        ),
                                     _ ->
                                         |resolved_syntax_side_table|::record_refusal(
                                             resolved,
@@ -3765,11 +4065,13 @@ public machine complete_deferred_bodies(
                                     true ->
                                         match root_entry {
                                             |parser|::Root::Conformance { declaration } ->
-                                                resolve_members(
+                                                resolve_members_with_stack(
                                                     source,
                                                     roots,
                                                     @|parser|::root_members_slice(roots)[..used],
                                                     MemberPass::Resume,
+                                                    work_stack,
+                                                    resumed_any,
                                                     resolved,
                                                     declaration,
                                                     raw_id,
@@ -3789,7 +4091,7 @@ public machine complete_deferred_bodies(
                                 }
                         }
                 };
-                resume(source, roots, items, symbols, resolved, index + 1)
+                resume(source, roots, items, symbols, resolved, work_stack, resumed_any, index + 1)
             }
         };
     }

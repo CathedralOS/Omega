@@ -49,6 +49,45 @@ public data DeferredBodies [copy] {
     case Imported;
 }
 
+// Fail-closed deferral gate mirroring Rust `compile_product/pipeline/resolution.rs`.
+// Installed/stdlib deferral is admitted only when neither `--verify` nor
+// `--floor-only` is active, a verified shipped stdlib proof ledger set is
+// present, review declarations are absent, and core runtime is not eagerly
+// included. Any violation fails closed to `DeferredBodies::None` so Stages
+// 02-04 check every body cold.
+public data DeferralGate [copy] {
+    verify: bool8;
+    floor_only: bool8;
+    stdlib_verified: bool8;
+    review_declarations: bool8;
+    include_core_runtime: bool8;
+}
+
+public machine unrestricted_deferral_gate(
+) -> DeferralGate {
+    DeferralGate { stdlib_verified: true, .. }
+}
+
+public machine gate_deferred_bodies(
+    requested: DeferredBodies,
+    gate: DeferralGate
+) -> DeferredBodies {
+    let admitted: DeferredBodies = match requested {
+        DeferredBodies::None -> DeferredBodies::None,
+        DeferredBodies::Imported ->
+            match gate.verify || gate.floor_only {
+                true -> DeferredBodies::None,
+                false -> DeferredBodies::Imported
+            },
+        DeferredBodies::Installed ->
+            match gate.verify || gate.floor_only || !gate.stdlib_verified || gate.review_declarations || gate.include_core_runtime {
+                true -> DeferredBodies::None,
+                false -> DeferredBodies::Installed
+            }
+    };
+    admitted
+}
+
 public data SourceRoots [copy] {
     deferred_bodies: DeferredBodies;
     // Additional pages start with shared declarations, followed by
@@ -85,6 +124,20 @@ public machine root_view<'rows>(
 ) -> RootView<'rows> {
     RootView {
         deferred_bodies: roots.deferred_bodies,
+        shared_count: roots.shared_count,
+        private_count: roots.private_count,
+        implementations: @roots.implementations[..],
+        namespace_count: roots.namespace_count,
+        namespaces: @roots.namespaces[..]
+    }
+}
+
+public machine root_view_gated<'rows>(
+    roots: @'rows SourceRoots,
+    gate: DeferralGate
+) -> RootView<'rows> {
+    RootView {
+        deferred_bodies: gate_deferred_bodies(roots.deferred_bodies, gate),
         shared_count: roots.shared_count,
         private_count: roots.private_count,
         implementations: @roots.implementations[..],
@@ -187,6 +240,16 @@ public machine selected_roots<'rows>(
         namespace_count: rows.namespaces.length,
         namespaces: |dynamic_buffer|::as_slice::<SourceNamespace>(@rows.namespaces)
     }
+}
+
+public machine selected_roots_gated<'rows>(
+    rows: @'rows SelectionRows,
+    deferred: DeferredBodies,
+    gate: DeferralGate,
+    shared_count: u64,
+    private_count: u64
+) -> RootView<'rows> {
+    selected_roots(rows, gate_deferred_bodies(deferred, gate), shared_count, private_count)
 }
 
 public data SelectedToolchainEntry [copy] {
