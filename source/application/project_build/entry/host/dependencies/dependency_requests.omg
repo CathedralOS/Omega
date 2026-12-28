@@ -532,40 +532,64 @@ machine retain_reach(
     {
         let failed: |sets|::ResolvedOptionsSummary = |sets|::ResolvedOptionsSummary { status: |sets|::OPT_ERR_CAPACITY, .. };
         let count: u64 = host.roots.catalog.count;
-        let outcome: |sets|::ResolvedOptionsSummary = match |dynamic_buffer|::allocate_zeroed::<u8>(count) {
-            |dynamic_buffer|::CreateOutcome::Failed -> failed,
-            |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_visited } -> {
-                mutable visited: |dynamic_buffer|::DynamicBuffer<u8> = move owned_visited;
-                match |dynamic_buffer|::allocate_zeroed::<u64>(count) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> {
-                        |dynamic_buffer|::release::<u8>(move visited);
-                        failed
-                    },
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_work } -> {
-                        mutable work: |dynamic_buffer|::DynamicBuffer<u64> = move owned_work;
-                        let resolved: |sets|::ResolvedOptionsSummary = |dependency_buffers|::resolve_registration_options_into(
-                            dependency_buffers,
-                            @host.roots.service_paths[..used],
-                            @host.roots.catalog.services[..],
-                            count,
-                            @host.roots.catalog.parents[..parents],
-                            @host.roots.options[..],
-                            host.roots.option_count,
-                            marker,
-                            marker_type,
-                            |dynamic_buffer|::as_mut_slice::<u8>(@mutable visited),
-                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable work),
-                            services,
-                            deferred,
-                            program_start,
-                            remap_start
-                        );
-                        |dynamic_buffer|::release::<u64>(move work);
-                        |dynamic_buffer|::release::<u8>(move visited);
-                        resolved
+        let outcome: |sets|::ResolvedOptionsSummary = match count <= 64u64 {
+            true -> {
+                mutable stack_visited: [u8; 64];
+                mutable stack_work: [u64; 64];
+                |dependency_buffers|::resolve_registration_options_into(
+                    dependency_buffers,
+                    @host.roots.service_paths[..used],
+                    @host.roots.catalog.services[..],
+                    count,
+                    @host.roots.catalog.parents[..parents],
+                    @host.roots.options[..],
+                    host.roots.option_count,
+                    marker,
+                    marker_type,
+                    @mutable stack_visited[..count],
+                    @mutable stack_work[..count],
+                    services,
+                    deferred,
+                    program_start,
+                    remap_start
+                )
+            },
+            false ->
+                match |dynamic_buffer|::allocate_zeroed::<u8>(count) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> failed,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_visited } -> {
+                        mutable visited: |dynamic_buffer|::DynamicBuffer<u8> = move owned_visited;
+                        match |dynamic_buffer|::allocate_zeroed::<u64>(count) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u8>(move visited);
+                                failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_work } -> {
+                                mutable work: |dynamic_buffer|::DynamicBuffer<u64> = move owned_work;
+                                let resolved: |sets|::ResolvedOptionsSummary = |dependency_buffers|::resolve_registration_options_into(
+                                    dependency_buffers,
+                                    @host.roots.service_paths[..used],
+                                    @host.roots.catalog.services[..],
+                                    count,
+                                    @host.roots.catalog.parents[..parents],
+                                    @host.roots.options[..],
+                                    host.roots.option_count,
+                                    marker,
+                                    marker_type,
+                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable visited),
+                                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable work),
+                                    services,
+                                    deferred,
+                                    program_start,
+                                    remap_start
+                                );
+                                |dynamic_buffer|::release::<u64>(move work);
+                                |dynamic_buffer|::release::<u8>(move visited);
+                                resolved
+                            }
+                        }
                     }
                 }
-            }
         };
         outcome
     }

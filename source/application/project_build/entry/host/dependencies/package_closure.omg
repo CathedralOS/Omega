@@ -582,6 +582,44 @@ public machine identity(
     }
 }
 
+data ExistingPackage [copy] {
+    case Missing;
+    case Matched;
+    case Conflict;
+}
+
+machine lookup_existing_package(
+    buffers: @ClosureBuffers,
+    count: u64,
+    start: u64,
+    key: @|graph|::PackageKeyDigest,
+    root: Root,
+    path: @[u8]
+) -> ExistingPackage {
+    let existing_packages: @[|graph|::PackageKeyDigest] = |dynamic_buffer|::as_slice::<|graph|::PackageKeyDigest>(@buffers.packages);
+    let existing_locs: @[Location] = |dynamic_buffer|::as_slice::<Location>(@buffers.locations);
+    let existing_paths: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.paths);
+    let outcome: ExistingPackage = match count > existing_packages.length || count > existing_locs.length || start > existing_paths.length {
+        true -> ExistingPackage::Conflict,
+        false -> {
+            let existing_index: u64 = |graph|::binary_search_package(@existing_packages[..count], key);
+            match existing_index < count {
+                false -> ExistingPackage::Missing,
+                true ->
+                    match same_root(existing_locs[existing_index].root, root) && |views|::view_bytes_equal(
+                            @existing_paths[..start],
+                            existing_locs[existing_index].text,
+                            path
+                        ) {
+                        true -> ExistingPackage::Matched,
+                        false -> ExistingPackage::Conflict
+                    }
+            }
+        }
+    };
+    outcome
+}
+
 machine insert(
     result: @mutable Closure,
     buffers: @mutable ClosureBuffers,
@@ -593,8 +631,10 @@ machine insert(
 {
     let count: u64 = result.count;
     let start: u64 = result.extent;
+    let existing: ExistingPackage = lookup_existing_package(buffers, count, start, @key, root, path);
     let outcome: bool8 = match {
-        count > buffers.packages.length || count > buffers.locations.length || start > buffers.paths.length -> false,
+        existing in ExistingPackage::Matched -> true,
+        existing in ExistingPackage::Conflict -> false,
         !ensure_package_capacity(buffers, count +| 1u64) -> false,
         _ -> {
             let mutable_packages: @mutable [|graph|::PackageKeyDigest] = |dynamic_buffer|::as_mut_slice::<|graph|::PackageKeyDigest>(@mutable buffers.packages);
@@ -605,15 +645,7 @@ machine insert(
                     let limit: u64 = |planner|::insert_sorted_digest(mutable_packages, count, key);
                     let index: u64 = |graph|::binary_search_package(@mutable_packages[..limit], @key);
                     match {
-                        index >= limit -> false,
-                        limit == count -> {
-                            let paths_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.paths);
-                            start <= paths_view.length && same_root(mutable_locs[index].root, root) && |views|::view_bytes_equal(
-                                @paths_view[..start],
-                                mutable_locs[index].text,
-                                path
-                            )
-                        },
+                        index >= limit || limit == count -> false,
                         _ -> {
                             |dynamic_buffer|::truncate::<u8>(@mutable buffers.paths, start);
                             match !|dynamic_buffer|::extend_bytes_in_place(@mutable buffers.paths, path) || index > count {
@@ -662,22 +694,90 @@ data Connect [copy] {
     case Connected(alias_offset: u64);
 }
 
+machine compare_bytes_lex(
+    left: @[u8],
+    right: @[u8]
+) -> i8 {
+    let limit: u64 = match left.length <= right.length {
+        true -> left.length,
+        false -> right.length
+    };
+    scan(left, right, limit, 0u64)
+
+    machine scan(
+        left: @[u8],
+        right: @[u8],
+        limit: u64,
+        offset: u64
+    ) -> i8
+        requires limit <= left.length && limit <= right.length && offset <= limit
+        terminates by limit - offset
+    {
+        let outcome: i8 = match {
+            offset < limit ->
+                match left[offset] < right[offset] {
+                    true -> -1i8,
+                    false ->
+                        match left[offset] > right[offset] {
+                            true -> 1i8,
+                            false -> scan(left, right, limit, offset + 1u64)
+                        }
+                },
+            left.length < right.length -> -1i8,
+            left.length > right.length -> 1i8,
+            _ -> 0i8
+        };
+        outcome
+    }
+}
+
+// `edges` is kept sorted in ascending `(requester, alias)` order by
+// `insert_sorted_edge`, so exact lookup runs in O(log E).
 machine find_edge(
     edges: @[|graph|::PackageDependencyEdge],
     aliases: @[u8],
     issuer: @|graph|::PackageKeyDigest,
     pool: @[u8],
     alias: |views|::FieldSpan,
-    index: u64
+    low: u64,
+    span: u64
 ) -> u64
-    requires index <= edges.length && alias.offset <= pool.length && alias.length <= pool.length - alias.offset
-    terminates by edges.length - index
+    requires low <= edges.length && alias.offset <= pool.length && alias.length <= pool.length - alias.offset
+    terminates by span
 {
-    let outcome: u64 = match {
-        index == edges.length -> 0,
-        |graph|::digest_cmp(@edges[index].requester, issuer) == 0i8 && edges[index].alias_len == alias.length && |views|::view_bytes_equal(aliases, |views|::FieldSpan { offset: edges[index].alias_offset, length: edges[index].alias_len }, @pool[alias.offset..alias.offset + alias.length]) ->
-            index + 1,
-        _ -> find_edge(edges, aliases, issuer, pool, alias, index + 1)
+    let outcome: u64 = match span == 0u64 {
+        true -> 0u64,
+        false -> {
+            let half: u64 = span / 2u64;
+            let middle: u64 = low +| half;
+            match {
+                half >= span || middle >= edges.length -> 0u64,
+                _ -> {
+                    let requester_cmp: i8 = |graph|::digest_cmp(@edges[middle].requester, issuer);
+                    let cmp: i8 = match requester_cmp != 0i8 {
+                        true -> requester_cmp,
+                        false -> {
+                            let alias_off: u64 = edges[middle].alias_offset;
+                            let alias_len: u64 = edges[middle].alias_len;
+                            let alias_end: u64 = alias_off +| alias_len;
+                            match alias_off <= alias_end && alias_end <= aliases.length && alias_end - alias_off == alias_len {
+                                false -> 2i8,
+                                true -> compare_bytes_lex(@aliases[alias_off..alias_end], @pool[alias.offset..alias.offset + alias.length])
+                            }
+                        }
+                    };
+                    let next_low: u64 = middle +| 1u64;
+                    let tail_span: u64 = span -| half;
+                    let remaining: u64 = tail_span -| 1u64;
+                    match {
+                        cmp == 0i8 -> next_low,
+                        cmp < 0i8 && remaining < span && next_low <= edges.length -> find_edge(edges, aliases, issuer, pool, alias, next_low, remaining),
+                        cmp == 1i8 -> find_edge(edges, aliases, issuer, pool, alias, low, half),
+                        _ -> 0u64
+                    }
+                }
+            }
+        }
     };
     outcome
 }
@@ -702,7 +802,7 @@ machine lookup_existing_edge(
     let edges_view: @[|graph|::PackageDependencyEdge] = |dynamic_buffer|::as_slice::<|graph|::PackageDependencyEdge>(@buffers.edges);
     let aliases_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.aliases);
     let found: u64 = match count <= edges_view.length && start <= aliases_view.length {
-        true -> find_edge(@edges_view[..count], @aliases_view[..start], @issuer, pool, alias, 0),
+        true -> find_edge(@edges_view[..count], @aliases_view[..start], @issuer, pool, alias, 0u64, count),
         false -> 0u64
     };
     let outcome: ExistingEdge = match found > 0 && found <= count && found <= edges_view.length {

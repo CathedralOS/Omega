@@ -46,6 +46,7 @@ use project_build/planning/product_usage.omg as usage;
 use project_build/queries/bundled_input.omg as bundled;
 use project_build/planning/child_input.omg as acquisition;
 use project_build/inputs/path_input.omg as local_child;
+use project_build/planning/hosted_imports.omg;
 use {build_entry}/host/dependencies/dependency_requests.omg as requests;
 use project_build/queries/local_query.omg;
 use {build_entry}/host/dependencies/staged_children.omg as children;
@@ -172,7 +173,8 @@ public data ChildWorkspace {
     execution: |activation|::InterpreterWorkspace;
     manifest: |planner|::ParsedBuildManifest;
     plan: |planner|::ValidatedBuildPlan;
-    used_retained_prelude: bool8;
+    prelude_choice: |build_sources|::PreludeChoice;
+    root_canonical: bool8;
 }
 
 public data ChildSlotBuffers [linear] {
@@ -2961,7 +2963,7 @@ public machine evaluate_build_with_grants(
         ) {
         false -> |plan_core|::BuildInputResult::InvalidSelection,
         true -> {
-            mutable root_used_prelude: bool8 = false;
+            mutable root_prelude_choice: |build_sources|::PreludeChoice = |build_sources|::PreludeChoice::Additional;
             let first: |plan_core|::BuildInputResult = evaluate_stage_in_scratch(
                 plan,
                 logical_path,
@@ -2977,7 +2979,7 @@ public machine evaluate_build_with_grants(
                 @mutable buffers.root_session,
                 @mutable buffers.build_prelude,
                 false,
-                @mutable root_used_prelude
+                @mutable root_prelude_choice
             );
             blocks? follow(
                 first,
@@ -3202,7 +3204,7 @@ machine evaluate_successor_in_scratch(
     crashes? Trap
     crashes? Abort
 {
-    mutable successor_used_prelude: bool8 = false;
+    mutable successor_prelude_choice: |build_sources|::PreludeChoice = |build_sources|::PreludeChoice::Additional;
     evaluate_retained_in_scratch(
         retained,
         path,
@@ -3229,7 +3231,7 @@ machine evaluate_successor_in_scratch(
         @mutable buffers.root_session,
         @mutable buffers.build_prelude,
         false,
-        @mutable successor_used_prelude
+        @mutable successor_prelude_choice
     )
 }
 
@@ -3248,7 +3250,7 @@ machine evaluate_child_in_scratch(
     root_vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
     build_prelude: @mutable |build_sources|::BuildPreludeBlock,
-    used_retained_prelude: @mutable bool8
+    prelude_choice: @mutable |build_sources|::PreludeChoice
 ) -> |plan_core|::BuildInputResult
     reaches |virtual_memory|::OsPageMemory
     terminates?
@@ -3282,7 +3284,7 @@ machine evaluate_child_in_scratch(
                 @mutable slabs.scratch,
                 |page_slabs|::borrow_bytes(@mutable slabs.product_pool),
                 |page_slabs|::slice_bytes(@slabs.successor_pool),
-                @($build_prelude)
+                build_prelude
             );
             evaluate_retained_in_scratch(
                 retained,
@@ -3300,7 +3302,7 @@ machine evaluate_child_in_scratch(
                 session_buffers,
                 build_prelude,
                 true,
-                used_retained_prelude
+                prelude_choice
             )
         }
     };
@@ -3323,7 +3325,7 @@ machine evaluate_retained_in_scratch<'library, 'plan, 'plan_bufs, 'candidates>(
     session_buffers: @mutable |installed|::SessionBuffers,
     build_prelude: @mutable |build_sources|::BuildPreludeBlock,
     allow_direct_prelude: bool8,
-    used_retained_prelude: @mutable bool8
+    prelude_choice: @mutable |build_sources|::PreludeChoice
 ) -> |plan_core|::BuildInputResult
     reaches |virtual_memory|::OsPageMemory
     terminates?
@@ -3347,7 +3349,7 @@ machine evaluate_retained_in_scratch<'library, 'plan, 'plan_bufs, 'candidates>(
                 session_buffers,
                 build_prelude,
                 allow_direct_prelude,
-                used_retained_prelude
+                prelude_choice
             ),
         |batch|::BatchResult::InvalidSource -> |plan_core|::BuildInputResult::InvalidSelection,
         |batch|::BatchResult::PageCapacity -> |plan_core|::BuildInputResult::Capacity,
@@ -3370,7 +3372,7 @@ machine evaluate_captured_in_scratch<'library, 'plan, 'plan_bufs, 'candidates>(
     session_buffers: @mutable |installed|::SessionBuffers,
     build_prelude: @mutable |build_sources|::BuildPreludeBlock,
     allow_direct_prelude: bool8,
-    used_retained_prelude: @mutable bool8
+    prelude_choice: @mutable |build_sources|::PreludeChoice
 ) -> |plan_core|::BuildInputResult
     reaches |virtual_memory|::OsPageMemory
     terminates?
@@ -3406,7 +3408,7 @@ machine evaluate_captured_in_scratch<'library, 'plan, 'plan_bufs, 'candidates>(
                         session_buffers,
                         build_prelude,
                         allow_direct_prelude,
-                        used_retained_prelude
+                        prelude_choice
                     )
             }
         }
@@ -3429,14 +3431,14 @@ machine evaluate_stage_in_scratch<'library, 'plan, 'plan_bufs, 'candidates>(
     session_buffers: @mutable |installed|::SessionBuffers,
     build_prelude: @mutable |build_sources|::BuildPreludeBlock,
     allow_direct_prelude: bool8,
-    used_retained_prelude: @mutable bool8
+    prelude_choice: @mutable |build_sources|::PreludeChoice
 ) -> |plan_core|::BuildInputResult
     reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    $used_retained_prelude = false;
+    $prelude_choice = |build_sources|::PreludeChoice::Additional;
     let direct: bool8 = allow_direct_prelude && !(supply in |installed_libraries|::Supply::Bundles);
     let outcome: |plan_core|::BuildInputResult = match |build_sources|::prepare_with_prelude(
             plan,
@@ -3455,11 +3457,13 @@ machine evaluate_stage_in_scratch<'library, 'plan, 'plan_bufs, 'candidates>(
                 |batch|::BatchResult::Refused { source_id, error } -> |plan_core|::BuildInputResult::ParseFailed { source_id: source_id, error: error },
                 |batch|::BatchResult::Complete { .. } -> |plan_core|::BuildInputResult::InvalidSelection
             },
-        |build_sources|::PrepareResult::Ready { use_prelude,.. } -> {
-            $used_retained_prelude = use_prelude;
-            let bound: |plan_core|::Libraries = match use_prelude {
-                true -> |plan_core|::Libraries::Selected,
-                false ->
+        |build_sources|::PrepareResult::Ready { choice,.. } -> {
+            $prelude_choice = choice;
+            let bound: |plan_core|::Libraries = match choice {
+                |build_sources|::PreludeChoice::Base -> |plan_core|::Libraries::Selected,
+                |build_sources|::PreludeChoice::Custom0 -> |plan_core|::Libraries::Selected,
+                |build_sources|::PreludeChoice::Custom1 -> |plan_core|::Libraries::Selected,
+                |build_sources|::PreludeChoice::Additional ->
                     |installed_libraries|::bind_libraries(
                         supply,
                         @runtime.dependencies.host,
@@ -3471,47 +3475,32 @@ machine evaluate_stage_in_scratch<'library, 'plan, 'plan_bufs, 'candidates>(
             };
             match bound in |plan_core|::Libraries::Selected {
                 false -> |plan_core|::BuildInputResult::LibraryFailure { reason: bound },
-                true ->
-                    match use_prelude {
-                        true ->
-                            finish_stage_in_scratch(
-                                plan,
-                                arguments,
-                                inputs,
-                                @build_prelude.block,
-                                @mutable slabs.additional_bindings,
-                                @mutable slabs.typed_pages,
-                                @mutable slabs.prepared_pages,
-                                @mutable slabs.scratch,
-                                |page_slabs|::slice_bytes(@slabs.product_pool),
-                                @mutable slabs.dec_scratch,
-                                frontend_workspace,
-                                publication,
-                                artifact,
-                                runtime,
-                                root_vm,
-                                session_buffers
-                            ),
-                        false ->
-                            finish_stage_in_scratch(
-                                plan,
-                                arguments,
-                                inputs,
-                                @slabs.additional,
-                                @mutable slabs.additional_bindings,
-                                @mutable slabs.typed_pages,
-                                @mutable slabs.prepared_pages,
-                                @mutable slabs.scratch,
-                                |page_slabs|::slice_bytes(@slabs.product_pool),
-                                @mutable slabs.dec_scratch,
-                                frontend_workspace,
-                                publication,
-                                artifact,
-                                runtime,
-                                root_vm,
-                                session_buffers
-                            )
-                    }
+                true -> {
+                    let chosen_block: @|packed|::Block = match choice {
+                        |build_sources|::PreludeChoice::Base -> @build_prelude.block,
+                        |build_sources|::PreludeChoice::Custom0 -> @build_prelude.custom_block_0,
+                        |build_sources|::PreludeChoice::Custom1 -> @build_prelude.custom_block_1,
+                        |build_sources|::PreludeChoice::Additional -> @slabs.additional
+                    };
+                    finish_stage_in_scratch(
+                        plan,
+                        arguments,
+                        inputs,
+                        chosen_block,
+                        @mutable slabs.additional_bindings,
+                        @mutable slabs.typed_pages,
+                        @mutable slabs.prepared_pages,
+                        @mutable slabs.scratch,
+                        |page_slabs|::slice_bytes(@slabs.product_pool),
+                        @mutable slabs.dec_scratch,
+                        frontend_workspace,
+                        publication,
+                        artifact,
+                        runtime,
+                        root_vm,
+                        session_buffers
+                    )
+                }
             }
         }
     };
@@ -4264,7 +4253,7 @@ machine evaluate_selected_with_artifact(
                         @mutable buffers.child_session,
                         @mutable buffers.build_prelude,
                         true,
-                        @mutable child.used_retained_prelude
+                        @mutable child.prelude_choice
                     )
                 }
             }
@@ -4300,7 +4289,7 @@ machine evaluate_selected_with_artifact(
                         child_vm,
                         @mutable buffers.child_session,
                         @mutable buffers.build_prelude,
-                        @mutable child.used_retained_prelude
+                        @mutable child.prelude_choice
                     );
                     finish_bundled_selection(
                         outcome,
@@ -5029,7 +5018,9 @@ machine capture_error(
                 |local_child|::Result::Unavailable -> "cannot open local dependency Build",
                 |local_child|::Result::InvalidSource { .. } -> "cannot parse local dependency Build",
                 |local_child|::Result::Capacity -> "local dependency exceeds hosted storage",
-                _ -> "invalid local dependency inventory"
+                |local_child|::Result::InvalidInventory -> "invalid local dependency inventory",
+                |local_child|::Result::Reused { .. } -> "invalid local dependency inventory",
+                |local_child|::Result::Captured { .. } -> "invalid local dependency inventory"
             },
         |acquisition|::Result::Cycle -> "cyclic package dependency",
         |acquisition|::Result::Changed -> "dependency Build input changed during capture",
@@ -5439,6 +5430,7 @@ machine select_child(
                         slot,
                         requester,
                         root,
+                        child.root_canonical,
                         base_directory,
                         @mutable child.scopes,
                         @mutable buffers.child_scopes,
@@ -5453,6 +5445,7 @@ machine select_child(
                         @mutable child_workspace.parsed,
                         @mutable child.inputs,
                         child_slabs,
+                        @mutable buffers.build_prelude,
                         @mutable buffers.child_candidates,
                         @mutable buffers.cursor_spellings
                     );
@@ -5543,12 +5536,12 @@ machine evaluate_and_accept_child(
 }
 
 machine capture_child_selections_for(
-    use_prelude: bool8,
+    prelude_choice: |build_sources|::PreludeChoice,
     owner: |provenance|::PackageKeyIdentity,
     target: u8,
     inputs: @|build_sources|::Workspace,
     product_pool: @[u8],
-    prelude_block: @|packed|::Block,
+    build_prelude: @|build_sources|::BuildPreludeBlock,
     slab_additional: @|packed|::Block,
     parsed: @mutable |syntax|::ParsedText,
     roots: @|parser|::ParsedRootItems,
@@ -5558,42 +5551,28 @@ machine capture_child_selections_for(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    transition use_prelude {
-        true ->
-            |child_selections|::capture(
-                owner,
-                target,
-                inputs,
-                product_pool,
-                prelude_block,
-                parsed,
-                roots,
-                @dependencies.providers,
-                @session_buffers.provider_names,
-                @session_buffers.returned_providers,
-                @dependencies.native,
-                @session_buffers.native_names,
-                @session_buffers.returned_native,
-                selections
-            ),
-        false ->
-            |child_selections|::capture(
-                owner,
-                target,
-                inputs,
-                product_pool,
-                slab_additional,
-                parsed,
-                roots,
-                @dependencies.providers,
-                @session_buffers.provider_names,
-                @session_buffers.returned_providers,
-                @dependencies.native,
-                @session_buffers.native_names,
-                @session_buffers.returned_native,
-                selections
-            )
-    }
+    let chosen_block: @|packed|::Block = match prelude_choice {
+        |build_sources|::PreludeChoice::Base -> @build_prelude.block,
+        |build_sources|::PreludeChoice::Custom0 -> @build_prelude.custom_block_0,
+        |build_sources|::PreludeChoice::Custom1 -> @build_prelude.custom_block_1,
+        |build_sources|::PreludeChoice::Additional -> slab_additional
+    };
+    |child_selections|::capture(
+        owner,
+        target,
+        inputs,
+        product_pool,
+        chosen_block,
+        parsed,
+        roots,
+        @dependencies.providers,
+        @session_buffers.provider_names,
+        @session_buffers.returned_providers,
+        @dependencies.native,
+        @session_buffers.native_names,
+        @session_buffers.returned_native,
+        selections
+    )
 }
 
 machine accept_child(
@@ -5660,12 +5639,12 @@ machine accept_child(
                             match length > 0 && length <= child.execution.product_text.length && !child.query.inputs.packages.requires_admission
                                     && (child.execution.dependencies.providers.count != 0 || child.execution.dependencies.native.count != 0 || child.execution.dependencies.host.roots.unsafe_enables != 0)
                                     && !capture_child_selections_for(
-                                    child.used_retained_prelude,
+                                    child.prelude_choice,
                                     |acquisition|::package_identity(@cursor_copy, @child.execution.product_text[..length]),
                                     target,
                                     @child.inputs,
                                     |page_slabs|::slice_bytes(@child_slabs.product_pool),
-                                    @buffers.build_prelude.block,
+                                    @buffers.build_prelude,
                                     @child_slabs.additional,
                                     @mutable query_slabs.scratch.parsed,
                                     @child_workspace.parsed.roots,
@@ -5874,6 +5853,7 @@ machine acquire_children(
             child.inventory.arguments.cursor.count = 0;
             child.inventory.arguments.cursor.used = 0;
             child.inventory.issue = |capture|::Issue::None;
+            child.root_canonical = blocks? |hosted_imports|::canonical(root);
             |scope|::reset(@mutable child.scopes, @mutable buffers.child_scopes, @mutable child.query.inputs.packages, @mutable buffers.child_packages);
             |dynamic_buffer|::clear::<u8>(@mutable buffers.cursor_spellings);
             child.execution.dependencies.last_activation = runtime.dependencies.last_activation;

@@ -2673,6 +2673,32 @@ public machine test_prepare_sources_into_and_entry_imports_copy()
     require_true(out_into.units.status == |prelude|::PRELUDE_CAPACITY);
     require_true(out_into.file_count == 0u64 && out_into.import_count == 0u64);
 
+    // Positive twin with an authored optional import exercising tiny-tier first pass.
+    mutable with_dep_imports: |authored|::EntryImports;
+    with_dep_imports.count = 1u64;
+    with_dep_imports.edges[0] = |authored|::Occurrence {
+        importer: |authored|::Importer::Authored { source_id: 0u64 },
+        ordinal: 0u64,
+        target: |authored|::Target::Installed { slot: |prelude|::PRELUDE_UNIT_COUNT + 1u64 }
+    };
+    |sources|::explicit(@mutable selection, 1u64);
+    |sources|::set(@mutable selection, 0u64, true);
+    let status_opt: u8 = |prelude|::prepare_sources_into(
+        @with_dep_imports,
+        decision,
+        0u64,
+        @mutable files[..],
+        1u64,
+        @mutable pool[..],
+        entry.length,
+        @mutable selection,
+        @mutable out_into
+    );
+    require_true(status_opt == |prelude|::PRELUDE_OK);
+    require_true(out_into.file_count == |prelude|::LOCAL_BASE + 1u64);
+    require_true(out_into.units.optional_ids[1] == |prelude|::LOCAL_BASE);
+    require_true(out_into.import_count >= 38u64);
+
     |prelude|::reset_prepared_sources(@mutable out_into);
     require_true(out_into.file_count == 0u64 && out_into.byte_count == 0u64 && out_into.import_count == 0u64);
 
