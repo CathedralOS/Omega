@@ -112,11 +112,15 @@ public machine declared_element(
         |projection|::whole(source) == 0 || source.access != expected_access -> 0,
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
         slice == 0 || (slice as u64) > map.ids.length || element == 0 || (element as u64) > map.ids.length -> 0,
-        |storage|::id_at(map, (slice as u64) - 1) != storage -> 0,
+        ty == 0 || (ty as u64) > map.ids.length -> 0,
+        |storage|::id_at(map, (slice as u64) - 1) != storage && |storage|::id_at(map, (ty as u64) - 1) != storage -> 0,
         _ -> {
             let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[storage - 1];
             let entry_id: u64 = |storage|::id_at(map, (element as u64) - 1);
-            match row.id == storage && row.shape_tag == |wire|::TAG_ELEMENT_VIEW && !row.has_target_access && row.target_type == entry_id && entry_id < storage {
+            let bare_slice_match: bool8 = |storage|::id_at(map, (slice as u64) - 1) == storage && !row.has_target_access;
+            let view_descriptor_match: bool8 = |storage|::id_at(map, (ty as u64) - 1) == storage && row.has_target_access && row.target_access == expected_access;
+            match row.id == storage && row.shape_tag == |wire|::TAG_ELEMENT_VIEW && (bare_slice_match || view_descriptor_match) && row.target_type == entry_id
+                    && entry_id < storage {
                 true -> entry_id,
                 false -> 0
             }
@@ -137,7 +141,9 @@ public machine length_tag(
     let valid: bool8 = match tag {
         |operations|::OP_FIXED_ARRAY_LENGTH -> |types|::type_kind(pool, |types|::reference_carrier(pool, ty)) == |types|::TY_KIND_ARRAY,
         |operations|::OP_BYTE_SEQUENCE_LENGTH -> |views|::byte_view_access(pool, ty) != 0,
-        |operations|::OP_ELEMENT_VIEW_LENGTH -> |views|::shared_byte_list(pool, ty),
+        |operations|::OP_ELEMENT_VIEW_LENGTH ->
+            |views|::shared_byte_list(pool, ty) || (|types|::type_kind(pool, ty) == |types|::TY_KIND_REFERENCE && |views|::byte_view_access(pool, ty) == 0
+                && |types|::type_kind(pool, |types|::type_data_a(pool, ty)) == |types|::TY_KIND_SLICE),
         _ -> false
     };
     transition {

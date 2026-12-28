@@ -4579,7 +4579,8 @@ public machine collection_length_tag(
                 row.id != storage -> 0,
                 row.shape_tag == |stype|::TAG_FIXED_ARRAY -> |structural_operation_encode|::OP_FIXED_ARRAY_LENGTH,
                 row.shape_tag == |stype|::TAG_BYTE_SEQUENCE && valid_borrowed_byte_view(row) -> |structural_operation_encode|::OP_BYTE_SEQUENCE_LENGTH,
-                shared_byte_list(input, row) -> |structural_operation_encode|::OP_ELEMENT_VIEW_LENGTH,
+                row.shape_tag == |stype|::TAG_ELEMENT_VIEW && row.target_type > 0 && row.target_type <= input.structural_type_count && (!row.has_target_access || row.target_access == |decl_tags|::ACCESS_SHARED_BORROW || row.target_access == |decl_tags|::ACCESS_MUTABLE_BORROW) ->
+                    |structural_operation_encode|::OP_ELEMENT_VIEW_LENGTH,
                 _ -> 0
             }
         }

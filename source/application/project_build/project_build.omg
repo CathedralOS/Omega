@@ -2716,7 +2716,16 @@ machine report_check_failure(
                             let p4: u64 = |source_tools|::append_u64_decimal(@mutable detail[..], p3, diagnostic.code as u64);
                             let p5: u64 = |source_tools|::append_bytes(@mutable detail[..], p4, ", machine=");
                             let p6: u64 = |source_tools|::append_u64_decimal(@mutable detail[..], p5, diagnostic.machine_slot);
-                            let p7: u64 = |source_tools|::append_bytes(@mutable detail[..], p6, ", inst=");
+                            let machine_name: @[u8] = |diagnostics|::symbol_name(workspace, diagnostic.symbol);
+                            let p6b: u64 = match machine_name.length > 0 {
+                                true -> {
+                                    let q0: u64 = |source_tools|::append_bytes(@mutable detail[..], p6, " `");
+                                    let q1: u64 = |source_tools|::append_bytes(@mutable detail[..], q0, machine_name);
+                                    |source_tools|::append_bytes(@mutable detail[..], q1, "`")
+                                },
+                                false -> p6
+                            };
+                            let p7: u64 = |source_tools|::append_bytes(@mutable detail[..], p6b, ", inst=");
                             let p8: u64 = |source_tools|::append_u64_decimal(@mutable detail[..], p7, diagnostic.inst);
                             let p9: u64 = |source_tools|::append_bytes(@mutable detail[..], p8, ", op=");
                             let p10: u64 = |source_tools|::append_u64_decimal(@mutable detail[..], p9, diagnostic.op as u64);
