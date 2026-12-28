@@ -4246,6 +4246,102 @@ public machine establish_projected_reference(
     outcome
 }
 
+public machine push_borrow_at(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    storage: u64,
+    address_value_id: u64
+) -> u64 {
+    let outcome: u64 = match {
+        producer == 0u64 || address_value_id == 0u64 || storage == 0u64 || storage > input.structural_type_count || storage > input.structural_types.length ->
+            0u64,
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[storage - 1u64];
+            let access_ok: bool8 = row.has_target_access && (row.target_access == |decl_tags|::ACCESS_SHARED_BORROW || row.target_access == |decl_tags|::ACCESS_MUTABLE_BORROW);
+            match row.id == storage && row.shape_tag == |stype|::TAG_REFERENCE && access_ok {
+                false -> 0u64,
+                true -> push_structural_home(input, producer, storage, |decl_tags|::MULTIPLICITY_AFFINE, 145u8, address_value_id, 0u32, 0u32)
+            }
+        }
+    };
+    outcome
+}
+
+public machine push_borrow_at_slice(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    storage: u64,
+    base_address_id: u64,
+    element_count_id: u64
+) -> u64 {
+    let slot: u64 = input.struct_op_count;
+    let outcome: u64 = match {
+        producer == 0u64 || base_address_id == 0u64 || element_count_id == 0u64 || storage == 0u64 || storage > input.structural_type_count || storage > input.structural_types.length || slot >= input.struct_ops.length ->
+            0u64,
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[storage - 1u64];
+            let access_ok: bool8 = row.has_target_access && (row.target_access == |decl_tags|::ACCESS_SHARED_BORROW || row.target_access == |decl_tags|::ACCESS_MUTABLE_BORROW);
+            let slice_shape_ok: bool8 = row.shape_tag == |stype|::TAG_ELEMENT_VIEW || (row.shape_tag == |stype|::TAG_BYTE_SEQUENCE && valid_borrowed_byte_view(row));
+            match row.id == storage && slice_shape_ok && access_ok {
+                false -> 0u64,
+                true -> {
+                    let place: u64 = push_structural_home(
+                        input,
+                        producer,
+                        storage,
+                        |decl_tags|::MULTIPLICITY_AFFINE,
+                        |bwire|::OP_BORROW_AT_BOUNDED_SLICE,
+                        base_address_id,
+                        0u32,
+                        0u32
+                    );
+                    match place != 0u64 {
+                        true -> {
+                            input.struct_ops[slot].id_b = element_count_id;
+                        },
+                        false -> {}
+                    };
+                    place
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine push_upgrade_mutability(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    storage: u64,
+    source: PublishedStructArg
+) -> u64 {
+    let first: u64 = input.struct_arg_count;
+    let seg_start: u64 = source.first_seg as u64;
+    let seg_count: u64 = source.seg_count as u64;
+    let outcome: u64 = match {
+        producer == 0u64 || storage == 0u64 || storage > input.structural_type_count || storage > input.structural_types.length -> 0u64,
+        source.place_id == 0u64 || source.access != |decl_tags|::ACCESS_SHARED_BORROW || seg_count > 16u64 || seg_start > input.path_seg_count || seg_count > input.path_seg_count - seg_start ->
+            0u64,
+        first >= input.struct_args.length || input.structural_place_count >= input.structural_places.length || input.struct_op_result_count >= input.struct_op_results.length || input.struct_op_count >= input.struct_ops.length || input.op_count >= input.ops.length -> {
+            input.exhausted = true;
+            0u64
+        },
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[storage - 1u64];
+            let shape_ok: bool8 = row.shape_tag == |stype|::TAG_REFERENCE || row.shape_tag == |stype|::TAG_ELEMENT_VIEW || row.shape_tag == |stype|::TAG_BYTE_SEQUENCE;
+            match row.id == storage && shape_ok && row.has_target_access && row.target_access == |decl_tags|::ACCESS_MUTABLE_BORROW {
+                false -> 0u64,
+                true -> {
+                    input.struct_args[first] = source;
+                    input.struct_arg_count = first + 1u64;
+                    push_structural_home(input, producer, storage, |decl_tags|::MULTIPLICITY_AFFINE, 146u8, 0u64, first as u32, 1u32)
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine push_structural_call(
     input: @mutable CanonicalPublishInput,
     producer: u64,

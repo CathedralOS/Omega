@@ -472,3 +472,189 @@ public machine test_extended_ops_fail_closed_without_partial_writes(
     );
     require_rejected(buffers, |canonical_publish|::PublishedStructOp { op_tag: 255u8,.. });
 }
+
+public machine test_native_borrow_ops_round_trip_and_refusals(
+    buffers: @mutable |codec_fixture|::PublishTestBufs
+)
+    satisfies ExtendedOperationEncodingTests::run
+    crashes? Trap
+{
+    |encoding_fixture|::reset_packed_encoding_input(@mutable buffers.input);
+
+    // Positive twins:
+    // 1. BorrowAt (145): tag(1) + address(8) = 9 bytes.
+    require_round_trip(
+        buffers,
+        |canonical_publish|::PublishedStructOp {
+            op_tag: |extended_operation_encoding|::OP_BORROW_AT,
+            result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+            id_a: 7u64,
+            ..
+        },
+        9u64
+    );
+    // 2. BorrowAt bounded slice (158): tag(1) + base(8) + count(8) = 17 bytes.
+    require_round_trip(
+        buffers,
+        |canonical_publish|::PublishedStructOp {
+            op_tag: |extended_operation_encoding|::OP_BORROW_AT_BOUNDED_SLICE,
+            result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+            id_a: 7u64,
+            id_b: 8u64,
+            ..
+        },
+        17u64
+    );
+    // 3. UpgradeMutability (146) whole SharedBorrow arg: tag(1) + arg(13) = 14 bytes.
+    require_round_trip(
+        buffers,
+        |canonical_publish|::PublishedStructOp {
+            op_tag: |extended_operation_encoding|::OP_UPGRADE_MUTABILITY,
+            result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        },
+        14u64
+    );
+    // 4. UpgradeMutability (146) projected SharedBorrow arg (1 SEG_FIELD = 5B): tag(1) + arg(18) = 19 bytes.
+    let projected_arg_slot: u64 = buffers.input.struct_arg_count;
+    match projected_arg_slot < buffers.input.struct_args.length {
+        true -> {
+            buffers.input.struct_args[projected_arg_slot] = |canonical_publish|::PublishedStructArg {
+                place_id: 15u64,
+                access: 2u8,
+                first_seg: 0u32,
+                seg_count: 1u32
+            };
+            buffers.input.struct_arg_count = projected_arg_slot + 1u64;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    require_round_trip(
+        buffers,
+        |canonical_publish|::PublishedStructOp {
+            op_tag: |extended_operation_encoding|::OP_UPGRADE_MUTABILITY,
+            result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+            first_a: projected_arg_slot as u32,
+            count_a: 1u32,
+            ..
+        },
+        19u64
+    );
+
+    // Negative twins: fail closed without writing bytes.
+    // BorrowAt (145) with zero address, stray id_b, or non-structural result kind.
+    require_rejected(
+        buffers,
+        |canonical_publish|::PublishedStructOp {
+            op_tag: |extended_operation_encoding|::OP_BORROW_AT,
+            result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+            ..
+        }
+    );
+    require_rejected(
+        buffers,
+        |canonical_publish|::PublishedStructOp {
+            op_tag: |extended_operation_encoding|::OP_BORROW_AT,
+            result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+            id_a: 7u64,
+            id_b: 8u64,
+            ..
+        }
+    );
+    require_rejected(
+        buffers,
+        |canonical_publish|::PublishedStructOp {
+            op_tag: |extended_operation_encoding|::OP_BORROW_AT,
+            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+            id_a: 7u64,
+            ..
+        }
+    );
+    // BorrowAt bounded slice (158) with missing count, stray id_c, or unit result.
+    require_rejected(
+        buffers,
+        |canonical_publish|::PublishedStructOp {
+            op_tag: |extended_operation_encoding|::OP_BORROW_AT_BOUNDED_SLICE,
+            result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+            id_a: 7u64,
+            ..
+        }
+    );
+    require_rejected(
+        buffers,
+        |canonical_publish|::PublishedStructOp {
+            op_tag: |extended_operation_encoding|::OP_BORROW_AT_BOUNDED_SLICE,
+            result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+            id_a: 7u64,
+            id_b: 8u64,
+            id_c: 9u64,
+            ..
+        }
+    );
+    require_rejected(
+        buffers,
+        |canonical_publish|::PublishedStructOp {
+            op_tag: |extended_operation_encoding|::OP_BORROW_AT_BOUNDED_SLICE,
+            result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
+            id_a: 7u64,
+            id_b: 8u64,
+            ..
+        }
+    );
+    // UpgradeMutability (146) with MutableBorrow arg (1), WriteOnlyBorrow arg (2), count_a == 0, stray id_a, or scalar result.
+    require_rejected(
+        buffers,
+        |canonical_publish|::PublishedStructOp {
+            op_tag: |extended_operation_encoding|::OP_UPGRADE_MUTABILITY,
+            result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+            first_a: 1u32,
+            count_a: 1u32,
+            ..
+        }
+    );
+    require_rejected(
+        buffers,
+        |canonical_publish|::PublishedStructOp {
+            op_tag: |extended_operation_encoding|::OP_UPGRADE_MUTABILITY,
+            result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+            first_a: 2u32,
+            count_a: 1u32,
+            ..
+        }
+    );
+    require_rejected(
+        buffers,
+        |canonical_publish|::PublishedStructOp {
+            op_tag: |extended_operation_encoding|::OP_UPGRADE_MUTABILITY,
+            result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+            first_a: 0u32,
+            count_a: 0u32,
+            ..
+        }
+    );
+    require_rejected(
+        buffers,
+        |canonical_publish|::PublishedStructOp {
+            op_tag: |extended_operation_encoding|::OP_UPGRADE_MUTABILITY,
+            result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+            id_a: 1u64,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        }
+    );
+    require_rejected(
+        buffers,
+        |canonical_publish|::PublishedStructOp {
+            op_tag: |extended_operation_encoding|::OP_UPGRADE_MUTABILITY,
+            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        }
+    );
+}
