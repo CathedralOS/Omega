@@ -823,6 +823,307 @@ machine close_read_tiered(
 // (including non-scalar types, services, schemas, declaration contracts, and
 // proof-sealed obligation sites). Fails closed on any envelope, optimization,
 // publication, evidence, catalog, entry, or resource refusal.
+public data CloseReadLargeScratch {
+    scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
+    calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
+    unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
+    callable_contracts: [|callable_contract|::CallableContractRow; |catalog|::MAX_MACHINES];
+    machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
+    declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
+}
+
+public machine resource_limit_refusal(
+) -> ModuleInspection {
+    ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit }
+}
+
+machine close_read_with_large(
+    artifact: @[u8],
+    layout: |records|::RecordLayout,
+    work: |loading|::LoadAccount,
+    identities: @mutable [|prefix|::IdentitySlot],
+    count: u64,
+    size: u64,
+    scratch_start: u64,
+    metadata: @|publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    machines: @mutable [|catalog|::MachineEntryRow],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
+    large: @mutable CloseReadLargeScratch
+) -> ModuleInspection
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
+    close_module_in_tables(
+        artifact,
+        layout,
+        work,
+        identities,
+        count,
+        size,
+        scratch_start,
+        metadata,
+        tables,
+        @mutable large.scalar_invariants[..],
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        @mutable large.calling_policy_requests[..],
+        @mutable large.unoptimized_behavior[..],
+        @mutable large.callable_contracts[..],
+        callable_descriptors,
+        @mutable large.machine_envelopes[..],
+        boundary_envelopes,
+        @mutable large.declaration_contracts[..],
+        machines,
+        @mutable large.descriptor_edges[..],
+        native_layouts
+    )
+}
+
+machine close_read_tiered_with_large(
+    artifact: @[u8],
+    layout: |records|::RecordLayout,
+    work: |loading|::LoadAccount,
+    identities: @mutable [|prefix|::IdentitySlot],
+    count: u64,
+    size: u64,
+    scratch_start: u64,
+    metadata: @|publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    machines: @mutable [|catalog|::MachineEntryRow],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
+    large: @mutable CloseReadLargeScratch
+) -> ModuleInspection
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
+    let outcome: ModuleInspection = match {
+        tables.expanded.layout.length <= 1048576u64 -> {
+            let small: ModuleInspection = close_read_small(
+                artifact,
+                layout,
+                work,
+                identities,
+                count,
+                size,
+                scratch_start,
+                metadata,
+                tables,
+                structural_types,
+                boundary_machines,
+                calling_abi_signatures,
+                callable_descriptors,
+                boundary_envelopes,
+                machines,
+                native_layouts
+            );
+            match is_collection_capacity_refusal(@small) {
+                false -> small,
+                true -> {
+                    let medium: ModuleInspection = close_read_medium(
+                        artifact,
+                        layout,
+                        work,
+                        identities,
+                        count,
+                        size,
+                        scratch_start,
+                        metadata,
+                        tables,
+                        structural_types,
+                        boundary_machines,
+                        calling_abi_signatures,
+                        callable_descriptors,
+                        boundary_envelopes,
+                        machines,
+                        native_layouts
+                    );
+                    match is_collection_capacity_refusal(@medium) {
+                        false -> medium,
+                        true ->
+                            close_read_with_large(
+                                artifact,
+                                layout,
+                                work,
+                                identities,
+                                count,
+                                size,
+                                scratch_start,
+                                metadata,
+                                tables,
+                                structural_types,
+                                boundary_machines,
+                                calling_abi_signatures,
+                                callable_descriptors,
+                                boundary_envelopes,
+                                machines,
+                                native_layouts,
+                                large
+                            )
+                    }
+                }
+            }
+        },
+        tables.expanded.layout.length <= 4194304u64 -> {
+            let medium: ModuleInspection = close_read_medium(
+                artifact,
+                layout,
+                work,
+                identities,
+                count,
+                size,
+                scratch_start,
+                metadata,
+                tables,
+                structural_types,
+                boundary_machines,
+                calling_abi_signatures,
+                callable_descriptors,
+                boundary_envelopes,
+                machines,
+                native_layouts
+            );
+            match is_collection_capacity_refusal(@medium) {
+                false -> medium,
+                true ->
+                    close_read_with_large(
+                        artifact,
+                        layout,
+                        work,
+                        identities,
+                        count,
+                        size,
+                        scratch_start,
+                        metadata,
+                        tables,
+                        structural_types,
+                        boundary_machines,
+                        calling_abi_signatures,
+                        callable_descriptors,
+                        boundary_envelopes,
+                        machines,
+                        native_layouts,
+                        large
+                    )
+            }
+        },
+        _ ->
+            close_read_with_large(
+                artifact,
+                layout,
+                work,
+                identities,
+                count,
+                size,
+                scratch_start,
+                metadata,
+                tables,
+                structural_types,
+                boundary_machines,
+                calling_abi_signatures,
+                callable_descriptors,
+                boundary_envelopes,
+                machines,
+                native_layouts,
+                large
+            )
+    };
+    outcome
+}
+
+public machine read_with_large_scratch(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    machines: @mutable [|catalog|::MachineEntryRow],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
+    large: @mutable CloseReadLargeScratch
+) -> ModuleInspection {
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
+        bytes,
+        limits,
+        identities,
+        declaration_scratch,
+        metadata,
+        @mutable tables.goals_scratch[..],
+        @mutable tables.expanded,
+        @mutable tables.evidence_rows[..]
+    );
+    let outcome: ModuleInspection = match inspection_records {
+        |records|::InspectionRecords::PendingModuleValidation { layout } -> {
+            let byte_length: u64 = tables.expanded.layout.length;
+            let count: u64 = layout.identity_count;
+            let capacity: u64 = identities.length;
+            match {
+                byte_length > tables.expanded.bytes.length -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
+                byte_length == 0u64 ->
+                    ModuleInspection::InvalidCatalog {
+                        status: |codec|::CODEC_ERR_UNEXPECTED_END,
+                        failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
+                        failed_offset: 0u64
+                    },
+                count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                _ -> {
+                    let scratch_start: u64 = capacity - count;
+                    match {
+                        count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                        _ -> {
+                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
+                            let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                            match {
+                                charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > tables.goals_scratch.length ->
+                                    ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                _ ->
+                                    close_read_tiered_with_large(
+                                        bytes,
+                                        layout,
+                                        charged.account,
+                                        identities,
+                                        count,
+                                        size,
+                                        scratch_start,
+                                        metadata,
+                                        tables,
+                                        structural_types,
+                                        boundary_machines,
+                                        calling_abi_signatures,
+                                        callable_descriptors,
+                                        boundary_envelopes,
+                                        machines,
+                                        native_layouts,
+                                        large
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+    };
+    outcome
+}
+
 public machine read(
     bytes: @[u8],
     limits: |closed|::PsiLoadLimits,

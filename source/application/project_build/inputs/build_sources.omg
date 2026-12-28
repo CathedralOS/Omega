@@ -158,6 +158,33 @@ public machine release_build_prelude(
     |packed|::block_release(move block);
 }
 
+machine replace_packed_block(
+    slot: @mutable |packed|::Block,
+    replacement: |packed|::Block
+) -> |packed|::Block
+    reaches none
+{
+    let previous: |packed|::Block = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+public machine release_build_prelude_in_place(
+    prelude: @mutable BuildPreludeBlock
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    prelude.prelude_ready = false;
+    prelude.dependency_ready = false;
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> {},
+        |packed|::BlockCreateOutcome::Ok { block as empty } -> {
+            let previous: |packed|::Block = replace_packed_block(@mutable prelude.block, move empty);
+            |packed|::block_release(move previous);
+        }
+    };
+}
+
 public data PrepareResult [copy] {
     case Ready(count: u64, use_prelude: bool8);
     case Refused(result: |batch|::BatchResult);

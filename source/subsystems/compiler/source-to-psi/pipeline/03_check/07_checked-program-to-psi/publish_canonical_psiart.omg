@@ -141,6 +141,7 @@ public data CanonicalPsiPublishWorkspace {
     published_native_bytes: [u8; |lowered_ir|::MAX_NATIVE_BINDING_BYTES];
     published_native_bytes_used: u64;
     reopen: |report|::ReopenWorkspace;
+    reopen_large: |report|::ReopenLargeScratch;
     input: |canonical_publish|::CanonicalPublishInput;
     boundaries: |boundary_calls|::Catalog;
     providers: |selected_providers|::Workspace;
@@ -1720,7 +1721,7 @@ machine encode_admitted(
                 vocabulary_marker: VOCABULARY_MARKER_V4,
                 program_fingerprint: published.fingerprint
             };
-            match |report|::reopen_publication_in(
+            match |report|::reopen_publication_in_with_large(
                     @output[..published.written],
                     @expected,
                     entry_id,
@@ -1729,7 +1730,8 @@ machine encode_admitted(
                     workspace.input.boundary_machine_count,
                     workspace.input.candidate_count,
                     workspace.input.interfaces.provider_count,
-                    @mutable workspace.reopen
+                    @mutable workspace.reopen,
+                    @mutable workspace.reopen_large
                 ) {
                 |report|::ReopenedPublication::Refused -> {
                     workspace.diagnostic_step = 10u8;

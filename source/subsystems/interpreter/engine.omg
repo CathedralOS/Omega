@@ -117,21 +117,26 @@ public machine read_catalog_for_execution(
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |storage|::CatalogBuffers
 ) -> |module_inspection|::ModuleInspection {
-    |module_inspection|::read_for_execution(
-        bytes,
-        limits,
-        identities,
-        declaration_scratch,
-        metadata,
-        tables,
-        |dynamic_buffer|::as_mut_slice::<|structural|::StructuralRow>(@mutable catalog_bufs.structural_types),
-        |dynamic_buffer|::as_mut_slice::<|access_calling|::BoundaryMachineRow>(@mutable catalog_bufs.boundary_machines),
-        |dynamic_buffer|::as_mut_slice::<|access_calling|::CallingAbiSignatureRow>(@mutable catalog_bufs.calling_abi_signatures),
-        |dynamic_buffer|::as_mut_slice::<|access_calling|::CallingPolicyRequestRow>(@mutable catalog_bufs.calling_policy_requests),
-        |dynamic_buffer|::as_mut_slice::<|callable|::CallableContractRow>(@mutable catalog_bufs.callable_contracts),
-        |dynamic_buffer|::as_mut_slice::<|callable|::MachineDescriptorRow>(@mutable catalog_bufs.callable_descriptors),
-        |dynamic_buffer|::as_mut_slice::<|catalog|::MachineEntryRow>(@mutable catalog_bufs.machines)
-    )
+    let outcome: |module_inspection|::ModuleInspection = match |storage|::ensure_catalog_buffers(catalog_bufs) {
+        false -> |module_inspection|::resource_limit_refusal(),
+        true ->
+            |module_inspection|::read_for_execution(
+                bytes,
+                limits,
+                identities,
+                declaration_scratch,
+                metadata,
+                tables,
+                |dynamic_buffer|::as_mut_slice::<|structural|::StructuralRow>(@mutable catalog_bufs.structural_types),
+                |dynamic_buffer|::as_mut_slice::<|access_calling|::BoundaryMachineRow>(@mutable catalog_bufs.boundary_machines),
+                |dynamic_buffer|::as_mut_slice::<|access_calling|::CallingAbiSignatureRow>(@mutable catalog_bufs.calling_abi_signatures),
+                |dynamic_buffer|::as_mut_slice::<|access_calling|::CallingPolicyRequestRow>(@mutable catalog_bufs.calling_policy_requests),
+                |dynamic_buffer|::as_mut_slice::<|callable|::CallableContractRow>(@mutable catalog_bufs.callable_contracts),
+                |dynamic_buffer|::as_mut_slice::<|callable|::MachineDescriptorRow>(@mutable catalog_bufs.callable_descriptors),
+                |dynamic_buffer|::as_mut_slice::<|catalog|::MachineEntryRow>(@mutable catalog_bufs.machines)
+            )
+    };
+    outcome
 }
 
 machine cont_op(

@@ -6796,6 +6796,12 @@ machine prepare_after_admission(
                         @buffers.root_session.returned_native,
                         @mutable buffers.child_selections
                     );
+                    // Child Build slabs, Build prelude syntax, and Build interpreter catalog
+                    // buffers are no longer read once Product capture and compilation start.
+                    |page_slabs|::release_reusable_slabs(child_slabs);
+                    |build_sources|::release_build_prelude_in_place(@mutable buffers.build_prelude);
+                    |installed|::release_session_catalog_buffers(@mutable buffers.root_session);
+                    |installed|::release_session_catalog_buffers(@mutable buffers.child_session);
                     let ready: bool8 = match {
                         !natives_ok -> fail_child(command, root_display, "invalid native binding declaration"),
                         stage.is_successor ->
@@ -9220,7 +9226,11 @@ public machine plan_target(
                     );
                     false
                 },
-                _ ->
+                _ -> {
+                    match !batch && !request.tests && !request.compare_tests {
+                        true -> |frontend|::stage06_release_build_analysis(workspace),
+                        false -> {}
+                    };
                     blocks? build_returned_product(
                         project,
                         subject_bytes,
@@ -9241,6 +9251,7 @@ public machine plan_target(
                         request,
                         @mutable slabs.pages.buffers
                     )
+                }
             }
         },
         plan.stage_selection.has_build_root || !(slabs.pages in BatchPages::Standalone) -> failure("omega: inconsistent Build storage"),

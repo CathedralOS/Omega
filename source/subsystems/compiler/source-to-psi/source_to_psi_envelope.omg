@@ -1566,6 +1566,107 @@ machine ensure_product_workspace(
 // Release the page-backed staged canonical publication columns once a Build
 // or failed Product check no longer needs them, returning faulted pages to
 // the OS immediately.
+machine replace_resolved_table(
+    slot: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    replacement: |resolved_syntax_side_table|::ResolvedSyntaxSideTable
+) -> |resolved_syntax_side_table|::ResolvedSyntaxSideTable
+    reaches none
+{
+    let previous: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+machine replace_typed_table(
+    slot: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    replacement: |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> |typed_syntax_side_table|::TypedSyntaxSideTable
+    reaches none
+{
+    let previous: |typed_syntax_side_table|::TypedSyntaxSideTable = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+machine replace_prepared_table(
+    slot: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    replacement: |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    reaches none
+{
+    let previous: |prepared_syntax_side_table|::PreparedSyntaxSideTable = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+machine replace_lowered_program(
+    slot: @mutable |lowered_program|::LoweredProgram,
+    replacement: |lowered_program|::LoweredProgram
+) -> |lowered_program|::LoweredProgram
+    reaches none
+{
+    let previous: |lowered_program|::LoweredProgram = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+machine replace_checked_verdict(
+    slot: @mutable |cverdict|::CheckedProgramVerdict,
+    replacement: |cverdict|::CheckedProgramVerdict
+) -> |cverdict|::CheckedProgramVerdict
+    reaches none
+{
+    let previous: |cverdict|::CheckedProgramVerdict = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+// Release all Build-phase analysis tables (`resolved`, `typed`, `prepared`,
+// `lowered`, `verdict`, `product`) while keeping `parsed` intact for callers
+// that still read Build declaration syntax during Product planning.
+public machine stage06_release_build_analysis(
+    workspace: @mutable Stage06Workspace
+)
+    reaches |vmem|::OsPageMemory
+{
+    stage06_release_product(workspace);
+    match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {},
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
+            let prev_resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = replace_resolved_table(@mutable workspace.resolved, move resolved);
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move prev_resolved);
+        }
+    };
+    match |typed_syntax_side_table|::typed_syntax_side_table_create() {
+        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> {},
+        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> {
+            let prev_typed: |typed_syntax_side_table|::TypedSyntaxSideTable = replace_typed_table(@mutable workspace.typed, move typed);
+            |typed_syntax_side_table|::typed_syntax_side_table_release(move prev_typed);
+        }
+    };
+    match |prepared_syntax_side_table|::prepared_syntax_side_table_create() {
+        |prepared_syntax_side_table|::PreparedCreateOutcome::Failed -> {},
+        |prepared_syntax_side_table|::PreparedCreateOutcome::Ok { prepared } -> {
+            let prev_prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = replace_prepared_table(@mutable workspace.prepared, move prepared);
+            |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prev_prepared);
+        }
+    };
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {},
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program } -> {
+            let prev_lowered: |lowered_program|::LoweredProgram = replace_lowered_program(@mutable workspace.lowered, move program);
+            |lowered_program|::lowered_program_release(move prev_lowered);
+        }
+    };
+    match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Failed -> {},
+        |cverdict|::VerdictCreateOutcome::Ok { verdict } -> {
+            let prev_verdict: |cverdict|::CheckedProgramVerdict = replace_checked_verdict(@mutable workspace.verdict, move verdict);
+            |cverdict|::verdict_release(move prev_verdict);
+        }
+    };
+}
+
 public machine stage06_release_product(
     workspace: @mutable Stage06Workspace
 )

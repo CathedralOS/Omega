@@ -111,6 +111,33 @@ public machine release(
     |decode|::release(move dec_scratch);
 }
 
+machine replace_page_storage(
+    slot: @mutable PageStorage,
+    replacement: PageStorage
+) -> PageStorage
+    reaches none
+{
+    let previous: PageStorage = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+public machine release_reusable_slabs(
+    slabs: @mutable PageStorage
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    match allocate_root() {
+        Allocation::Failed -> {},
+        Allocation::Ready { slabs as empty } -> {
+            let previous: PageStorage = replace_page_storage(slabs, move empty);
+            release(move previous);
+        }
+    };
+}
+
 public machine release_project(
     slabs: ProjectStorage
 )
