@@ -1,0 +1,47 @@
+// Package-private codec and opcode encoding test helpers for `backend_wasm`
+// tests that already depend on `binary/leb128.omg` and `binary/module_codec.omg`.
+
+use binary/leb128.omg;
+use binary/module_codec.omg;
+use lowering/atomics_and_memory64.omg;
+use wasm_test_support.omg;
+
+machine append_wasm_section(
+    output_bytes: @mutable [u8],
+    start_cursor: u64,
+    section_id: u8,
+    payload: @[u8],
+    payload_length: u64
+) -> u64
+    crashes? Trap
+{
+    |wasm_test_support|::require_true(payload_length <= payload.length);
+    |wasm_test_support|::require_true(payload_length <= 0xFFFFFFFFu64);
+    let after_id: u64 = |wasm_test_support|::append_byte(output_bytes, start_cursor, section_id);
+    let length_result: |leb128|::EncodeResult = |leb128|::encode_u32(output_bytes, after_id, payload_length as u32);
+    |wasm_test_support|::require_true(length_result.status == |leb128|::CODEC_OK);
+    |wasm_test_support|::append_bytes_slice(output_bytes, length_result.next_cursor, @payload[0u64..payload_length])
+}
+
+machine encode_wasm_op_checked(
+    scratch_bytes: @mutable [u8],
+    operation: |atomics_and_memory64|::WasmOp
+) -> u64
+    crashes? Trap
+{
+    let encoded: |leb128|::EncodeResult = |module_codec|::encode_wasm_op(scratch_bytes, 0u64, operation);
+    |wasm_test_support|::require_true(encoded.status == |leb128|::CODEC_OK);
+    encoded.next_cursor
+}
+
+machine require_encoded_simple_op(
+    scratch_bytes: @mutable [u8],
+    opcode_kind: u8,
+    expected_byte: u8
+)
+    crashes? Trap
+{
+    |wasm_test_support|::require_true(scratch_bytes.length >= 1u64);
+    let byte_length: u64 = encode_wasm_op_checked(scratch_bytes, |atomics_and_memory64|::wasm_op_simple(opcode_kind));
+    |wasm_test_support|::require_true(byte_length == 1u64 && scratch_bytes[0u64] == expected_byte);
+}

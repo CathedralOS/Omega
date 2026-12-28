@@ -1,12 +1,13 @@
-use wasm_envelope.omg as env;
-use wasm.omg as wasm_ep;
-use {backend_wasm_lower_ops}/lower_ops.omg as wasm_ops;
+use {backend_wasm_lower_ops}/lower_ops.omg;
 use {native_abstract_operations}/abstract_operation_program.omg;
 use lowering/atomics_and_memory64.omg;
-use lowering/cfg/graph.omg as cfgg;
-use lowering/cfg/structure.omg as cfgs;
-use lowering/cfg/cfg_stackifier.omg as cfgst;
-use lowering/lower_activation.omg as lact;
+use lowering/cfg/cfg_stackifier.omg;
+use lowering/cfg/graph.omg;
+use lowering/cfg/structure.omg;
+use lowering/lower_activation.omg;
+use wasm.omg as wasm_entrypoint;
+use wasm_envelope.omg;
+use wasm_test_support.omg;
 
 public trait WasmEnvelopeTests {
     machine run()
@@ -21,174 +22,224 @@ public machine run_wasm_envelope_test<const Test: WasmEnvelopeTestFn>()
     Test();
 }
 
-machine require_ok(
-    condition: bool8
+data LargeCfgStructureScratch {
+    plan_header: |structure|::PlanHeader;
+    plan_position: [u64; 2060];
+    plan_rows: [|structure|::Block; 2060];
+    plan_scopes: [|cfg_stackifier|::ScopeOpenEntry; 4120];
+    order_block: [u64; 2060];
+    order_position: [u64; 2060];
+    order_condition: [bool8; 2060];
+    order_edges: [|cfg_stackifier|::CfgEdgePair; 4120];
+    graph_nodes: [|graph|::Node; 2060];
+    graph_frames: [|graph|::Visit; 2060];
+    graph_reachable: [bool8; 2060];
+    graph_component: [u64; 2060];
+    graph_sizes: [u64; 2060];
+    graph_members: [u64; 2060];
+    predecessor_offsets: [u64; 2061];
+    predecessors: [u64; 4120];
+    loop_spans: [|cfg_stackifier|::ScopeSpan; 2060];
+    forward_spans: [|cfg_stackifier|::ScopeSpan; 2060];
+}
+
+machine run_structure_slices_bounded(
+    terminators: @[|abstract_operation_program|::AbstractTerminatorEntry],
+    scratch: @mutable LargeCfgStructureScratch,
+    scope_limit: u64,
+    edge_limit: u64,
+    offset_limit: u64
+) -> bool8
+    requires scope_limit <= 4120u64 && edge_limit <= 4120u64 && offset_limit <= 2061u64
+{
+    |wasm_entrypoint|::wasm_cfg_structure_slices(
+        terminators,
+        0u64,
+        0u64,
+        @mutable scratch.plan_header,
+        @mutable scratch.plan_position[..],
+        @mutable scratch.plan_rows[..],
+        @mutable scratch.plan_scopes[..scope_limit],
+        @mutable scratch.order_block[..],
+        @mutable scratch.order_position[..],
+        @mutable scratch.order_condition[..],
+        @mutable scratch.order_edges[..edge_limit],
+        @mutable scratch.graph_nodes[..],
+        @mutable scratch.graph_frames[..],
+        @mutable scratch.graph_reachable[..],
+        @mutable scratch.graph_component[..],
+        @mutable scratch.graph_sizes[..],
+        @mutable scratch.graph_members[..],
+        @mutable scratch.predecessor_offsets[..offset_limit],
+        @mutable scratch.predecessors[..],
+        @mutable scratch.loop_spans[..],
+        @mutable scratch.forward_spans[..]
+    )
+}
+
+machine require_closure_refusal(
+    spec: |wasm_envelope|::WasmClosureSpec,
+    expected_status: u64,
+    expected_checked_subpackages: u64
 )
     crashes? Trap
 {
-    transition condition {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
+    let outcome: |wasm_envelope|::WasmEnvelopeResult = |wasm_envelope|::admit_wasm_closure(spec);
+    |wasm_test_support|::require_true(outcome.status == expected_status && outcome.checked_subpackages == expected_checked_subpackages);
 }
 
 public machine test_validate_wasm_envelope()
     satisfies WasmEnvelopeTests::run
     crashes? Trap
 {
-    let ok: |env|::WasmEnvelopeResult = |env|::validate_wasm_envelope(true);
-    require_ok(ok.status == |env|::WASM_SUB_ENVELOPE_OK);
-    require_ok(ok.checked_subpackages == 4u64);
+    let admitted_result: |wasm_envelope|::WasmEnvelopeResult = |wasm_envelope|::validate_wasm_envelope(true);
+    |wasm_test_support|::require_true(admitted_result.status == |wasm_envelope|::WASM_SUB_ENVELOPE_OK && admitted_result.checked_subpackages == 4u64);
 
-    let disabled: |env|::WasmEnvelopeResult = |env|::validate_wasm_envelope(false);
-    require_ok(disabled.status == |env|::WASM_ENVELOPE_ERR_DISABLED);
-    require_ok(disabled.checked_subpackages == 0u64);
+    let disabled_result: |wasm_envelope|::WasmEnvelopeResult = |wasm_envelope|::validate_wasm_envelope(false);
+    |wasm_test_support|::require_true(disabled_result.status == |wasm_envelope|::WASM_ENVELOPE_ERR_DISABLED && disabled_result.checked_subpackages == 0u64);
 
     // Negative twin 1: missing required proc_exit fails closed in subpackage 1 (id_table_and_imports_exports).
-    mutable missing_exit_spec: |env|::WasmClosureSpec = |env|::default_wasm_closure_spec();
+    mutable missing_exit_spec: |wasm_envelope|::WasmClosureSpec = |wasm_envelope|::default_wasm_closure_spec();
     missing_exit_spec.include_proc_exit = false;
     missing_exit_spec.require_proc_exit = true;
-    let missing_exit_result: |env|::WasmEnvelopeResult = |env|::admit_wasm_closure(missing_exit_spec);
-    require_ok(missing_exit_result.status == |env|::WASM_ENVELOPE_ERR_IMPORT_PLAN);
-    require_ok(missing_exit_result.checked_subpackages == 0u64);
+    require_closure_refusal(missing_exit_spec, |wasm_envelope|::WASM_ENVELOPE_ERR_IMPORT_PLAN, 0u64);
 
     // Negative twin 2: duplicate boundary ID fails distinct-boundary entry count check.
-    mutable dup_boundary_spec: |env|::WasmClosureSpec = |env|::default_wasm_closure_spec();
-    dup_boundary_spec.boundary_id_b = dup_boundary_spec.boundary_id_a;
-    let dup_boundary_result: |env|::WasmEnvelopeResult = |env|::admit_wasm_closure(dup_boundary_spec);
-    require_ok(dup_boundary_result.status == |env|::WASM_ENVELOPE_ERR_IMPORT_PLAN);
-    require_ok(dup_boundary_result.checked_subpackages == 0u64);
+    mutable duplicate_boundary_spec: |wasm_envelope|::WasmClosureSpec = |wasm_envelope|::default_wasm_closure_spec();
+    duplicate_boundary_spec.boundary_id_b = duplicate_boundary_spec.boundary_id_a;
+    require_closure_refusal(duplicate_boundary_spec, |wasm_envelope|::WASM_ENVELOPE_ERR_IMPORT_PLAN, 0u64);
 
     // Negative twin 3: non-integer value kind for integer arithmetic fails closed in subpackage 2 (lower_ops).
-    mutable bad_arith_spec: |env|::WasmClosureSpec = |env|::default_wasm_closure_spec();
-    bad_arith_spec.arith_value_kind = |wasm_ops|::WASM_VALUE_F32;
-    let bad_arith_result: |env|::WasmEnvelopeResult = |env|::admit_wasm_closure(bad_arith_spec);
-    require_ok(bad_arith_result.status == |env|::WASM_ENVELOPE_ERR_OP_LOWERING);
-    require_ok(bad_arith_result.checked_subpackages == 1u64);
+    mutable bad_arithmetic_spec: |wasm_envelope|::WasmClosureSpec = |wasm_envelope|::default_wasm_closure_spec();
+    bad_arithmetic_spec.arith_value_kind = |lower_ops|::WASM_VALUE_F32;
+    require_closure_refusal(bad_arithmetic_spec, |wasm_envelope|::WASM_ENVELOPE_ERR_OP_LOWERING, 1u64);
 
     // Negative twin 4: out-of-bounds fixed element-view range fails closed in subpackage 2 (lower_ops).
-    mutable oob_range_spec: |env|::WasmClosureSpec = |env|::default_wasm_closure_spec();
-    oob_range_spec.range_end = 12u64;
-    oob_range_spec.fixed_length = 8u64;
-    let oob_range_result: |env|::WasmEnvelopeResult = |env|::admit_wasm_closure(oob_range_spec);
-    require_ok(oob_range_result.status == |env|::WASM_ENVELOPE_ERR_OP_LOWERING);
-    require_ok(oob_range_result.checked_subpackages == 1u64);
+    mutable out_of_bounds_range_spec: |wasm_envelope|::WasmClosureSpec = |wasm_envelope|::default_wasm_closure_spec();
+    out_of_bounds_range_spec.range_end = 12u64;
+    out_of_bounds_range_spec.fixed_length = 8u64;
+    require_closure_refusal(out_of_bounds_range_spec, |wasm_envelope|::WASM_ENVELOPE_ERR_OP_LOWERING, 1u64);
 
     // Negative twin 5: foreign shared library without start wrapper when required fails closed in subpackage 3.
-    mutable no_wrapper_spec: |env|::WasmClosureSpec = |env|::default_wasm_closure_spec();
+    mutable no_wrapper_spec: |wasm_envelope|::WasmClosureSpec = |wasm_envelope|::default_wasm_closure_spec();
     no_wrapper_spec.is_foreign_shared_library = true;
     no_wrapper_spec.require_start_wrapper = true;
-    let no_wrapper_result: |env|::WasmEnvelopeResult = |env|::admit_wasm_closure(no_wrapper_spec);
-    require_ok(no_wrapper_result.status == |env|::WASM_ENVELOPE_ERR_WRAPPER_POLICY);
-    require_ok(no_wrapper_result.checked_subpackages == 2u64);
+    require_closure_refusal(no_wrapper_spec, |wasm_envelope|::WASM_ENVELOPE_ERR_WRAPPER_POLICY, 2u64);
 
     // Negative twin 6: invalid 24-bit atomic scalar width fails closed in subpackage 4 (function_and_coroutine).
-    mutable bad_atomic_spec: |env|::WasmClosureSpec = |env|::default_wasm_closure_spec();
+    mutable bad_atomic_spec: |wasm_envelope|::WasmClosureSpec = |wasm_envelope|::default_wasm_closure_spec();
     bad_atomic_spec.atomic_bit_width = 24u64;
-    let bad_atomic_result: |env|::WasmEnvelopeResult = |env|::admit_wasm_closure(bad_atomic_spec);
-    require_ok(bad_atomic_result.status == |env|::WASM_ENVELOPE_ERR_ATOMIC_GEOMETRY);
-    require_ok(bad_atomic_result.checked_subpackages == 3u64);
+    require_closure_refusal(bad_atomic_spec, |wasm_envelope|::WASM_ENVELOPE_ERR_ATOMIC_GEOMETRY, 3u64);
 }
 
 public machine test_wired_all_wasm_direct_modules()
     satisfies WasmEnvelopeTests::run
     crashes? Trap
 {
-    require_ok(|env|::verify_wasm_direct_modules_readiness(128u32, 20u64, 1u8));
+    |wasm_test_support|::require_true(|wasm_envelope|::verify_wasm_direct_modules_readiness(128u32, 20u64, 1u8));
     // Negative twin: invalid section id (99) fails closed.
-    require_ok(!|env|::verify_wasm_direct_modules_readiness(128u32, 20u64, 99u8));
+    |wasm_test_support|::require_true(!|wasm_envelope|::verify_wasm_direct_modules_readiness(128u32, 20u64, 99u8));
 
     // Exercise CFG graph, structure, stackifier parallel copies, and activation layout.
-    let empty_terms: [|abstract_operation_program|::AbstractTerminatorEntry; 0] = [];
-    mutable ord_header: |cfgg|::OrderHeader;
-    mutable ord_block: [u64; 1];
-    mutable ord_position: [u64; 1];
-    mutable ord_condition: [bool8; 1];
-    mutable ord_edges: [|cfgst|::CfgEdgePair; 1];
-    mutable g_nodes: [|cfgg|::Node; 1];
-    mutable g_frames: [|cfgg|::Visit; 1];
-    mutable g_reach: [bool8; 1];
-    mutable g_comp: [u64; 1];
-    mutable g_sizes: [u64; 1];
-    mutable g_members: [u64; 1];
-    require_ok(!|wasm_ep|::wasm_cfg_order_slices(
-        @empty_terms[..],
+    let empty_terminators: [|abstract_operation_program|::AbstractTerminatorEntry; 0] = [];
+    mutable order_header: |graph|::OrderHeader;
+    mutable order_block: [u64; 1];
+    mutable order_position: [u64; 1];
+    mutable order_condition: [bool8; 1];
+    mutable order_edges: [|cfg_stackifier|::CfgEdgePair; 1];
+    mutable graph_nodes: [|graph|::Node; 1];
+    mutable graph_frames: [|graph|::Visit; 1];
+    mutable graph_reachable: [bool8; 1];
+    mutable graph_component: [u64; 1];
+    mutable graph_sizes: [u64; 1];
+    mutable graph_members: [u64; 1];
+    |wasm_test_support|::require_true(!|wasm_entrypoint|::wasm_cfg_order_slices(
+        @empty_terminators[..],
         0u64,
         0u64,
-        @mutable ord_header,
-        @mutable ord_block[..],
-        @mutable ord_position[..],
-        @mutable ord_condition[..],
-        @mutable ord_edges[..],
-        @mutable g_nodes[..],
-        @mutable g_frames[..],
-        @mutable g_reach[..],
-        @mutable g_comp[..],
-        @mutable g_sizes[..],
-        @mutable g_members[..]
+        @mutable order_header,
+        @mutable order_block[..],
+        @mutable order_position[..],
+        @mutable order_condition[..],
+        @mutable order_edges[..],
+        @mutable graph_nodes[..],
+        @mutable graph_frames[..],
+        @mutable graph_reachable[..],
+        @mutable graph_component[..],
+        @mutable graph_sizes[..],
+        @mutable graph_members[..]
     ));
-    mutable plan_header: |cfgs|::PlanHeader;
+    mutable plan_header: |structure|::PlanHeader;
     mutable plan_position: [u64; 1];
-    mutable plan_rows: [|cfgs|::Block; 1];
-    mutable plan_scopes: [|cfgst|::ScopeOpenEntry; 1];
-    mutable a_offsets: [u64; 2];
-    mutable a_preds: [u64; 1];
-    mutable a_loops: [|cfgst|::ScopeSpan; 1];
-    mutable a_forwards: [|cfgst|::ScopeSpan; 1];
-    require_ok(!|wasm_ep|::wasm_cfg_structure_slices(
-        @empty_terms[..],
+    mutable plan_rows: [|structure|::Block; 1];
+    mutable plan_scopes: [|cfg_stackifier|::ScopeOpenEntry; 1];
+    mutable predecessor_offsets: [u64; 2];
+    mutable predecessors: [u64; 1];
+    mutable loop_spans: [|cfg_stackifier|::ScopeSpan; 1];
+    mutable forward_spans: [|cfg_stackifier|::ScopeSpan; 1];
+    |wasm_test_support|::require_true(!|wasm_entrypoint|::wasm_cfg_structure_slices(
+        @empty_terminators[..],
         0u64,
         0u64,
         @mutable plan_header,
         @mutable plan_position[..],
         @mutable plan_rows[..],
         @mutable plan_scopes[..],
-        @mutable ord_block[..],
-        @mutable ord_position[..],
-        @mutable ord_condition[..],
-        @mutable ord_edges[..],
-        @mutable g_nodes[..],
-        @mutable g_frames[..],
-        @mutable g_reach[..],
-        @mutable g_comp[..],
-        @mutable g_sizes[..],
-        @mutable g_members[..],
-        @mutable a_offsets[..],
-        @mutable a_preds[..],
-        @mutable a_loops[..],
-        @mutable a_forwards[..]
+        @mutable order_block[..],
+        @mutable order_position[..],
+        @mutable order_condition[..],
+        @mutable order_edges[..],
+        @mutable graph_nodes[..],
+        @mutable graph_frames[..],
+        @mutable graph_reachable[..],
+        @mutable graph_component[..],
+        @mutable graph_sizes[..],
+        @mutable graph_members[..],
+        @mutable predecessor_offsets[..],
+        @mutable predecessors[..],
+        @mutable loop_spans[..],
+        @mutable forward_spans[..]
     ));
-    let empty_pairs: [|cfgst|::CopyPair; 0] = [];
+    let empty_pairs: [|cfg_stackifier|::CopyPair; 0] = [];
     mutable copy_operations: [|atomics_and_memory64|::WasmOp; 4];
-    let pcopy: |cfgst|::ParallelCopyResult = |wasm_ep|::wasm_emit_parallel_edge_copies(@empty_pairs[..], @mutable copy_operations[..]);
-    require_ok(pcopy.ok && pcopy.op_count == 0u64);
+    let parallel_copy_result: |cfg_stackifier|::ParallelCopyResult = |wasm_entrypoint|::wasm_emit_parallel_edge_copies(
+        @empty_pairs[..],
+        @mutable copy_operations[..]
+    );
+    |wasm_test_support|::require_true(parallel_copy_result.ok && parallel_copy_result.op_count == 0u64);
     let empty_sizes: [u64; 0] = [];
-    let coro: |lact|::WorkerCoroutineLayoutPlan = |wasm_ep|::wasm_compute_worker_coroutine_layout(1u64, @empty_sizes[..], 0u8, 0u64, 0u64, 0u64, 16u64);
-    require_ok(coro.ok);
+    let coroutine_layout: |lower_activation|::WorkerCoroutineLayoutPlan = |wasm_entrypoint|::wasm_compute_worker_coroutine_layout(
+        1u64,
+        @empty_sizes[..],
+        0u8,
+        0u64,
+        0u64,
+        0u64,
+        16u64
+    );
+    |wasm_test_support|::require_true(coroutine_layout.ok);
 }
 
 machine fill_large_loop_cfg(
-    terms: @mutable [|abstract_operation_program|::AbstractTerminatorEntry],
+    terminators: @mutable [|abstract_operation_program|::AbstractTerminatorEntry],
     block_index: u64,
-    count: u64
+    block_count: u64
 )
-    requires block_index <= count && count <= terms.length && count >= 4u64
-    terminates by count - block_index
+    requires block_index <= block_count && block_count <= terminators.length && block_count >= 4u64
+    terminates by block_count - block_index
 {
-    match block_index < count {
+    match block_index < block_count {
         false -> {},
         true -> {
             let terminator: |abstract_operation_program|::AbstractTerminatorEntry = match {
-                block_index == 0 || block_index == count - 2 ->
+                block_index == 0 || block_index == block_count - 2 ->
                     |abstract_operation_program|::AbstractTerminatorEntry {
                         terminator_kind: |abstract_operation_program|::ADMIT_TERM_BRANCH,
                         true_target_block: 2,
-                        false_target_block: count,
+                        false_target_block: block_count,
                         ..
                     },
-                block_index == count - 1 ->
+                block_index == block_count - 1 ->
                     |abstract_operation_program|::AbstractTerminatorEntry {
                         terminator_kind: |abstract_operation_program|::ADMIT_TERM_RETURN_UNIT,
                         ..
@@ -200,8 +251,8 @@ machine fill_large_loop_cfg(
                         ..
                     }
             };
-            terms[block_index] = terminator;
-            fill_large_loop_cfg(terms, block_index + 1, count)
+            terminators[block_index] = terminator;
+            fill_large_loop_cfg(terminators, block_index + 1, block_count)
         }
     };
 }
@@ -212,185 +263,97 @@ public machine test_wasm_cfg_slices_beyond_legacy_cap_and_reuse()
 {
     // 2060 blocks (> MAX_CFG_BLOCKS = 2048): block 0 branches to loop header 1 or exit 2059,
     // blocks 1..2058 form a 2058-block natural loop with backedge 2058 -> 1 and exit 2058 -> 2059.
-    mutable terms: [|abstract_operation_program|::AbstractTerminatorEntry; 2060];
-    fill_large_loop_cfg(@mutable terms[..], 0u64, 2060u64);
+    mutable terminators: [|abstract_operation_program|::AbstractTerminatorEntry; 2060];
+    fill_large_loop_cfg(@mutable terminators[..], 0u64, 2060u64);
 
-    mutable plan_header: |cfgs|::PlanHeader;
-    mutable plan_position: [u64; 2060];
-    mutable plan_rows: [|cfgs|::Block; 2060];
-    mutable plan_scopes: [|cfgst|::ScopeOpenEntry; 4120];
-    mutable ord_block: [u64; 2060];
-    mutable ord_position: [u64; 2060];
-    mutable ord_condition: [bool8; 2060];
-    mutable ord_edges: [|cfgst|::CfgEdgePair; 4120];
-    mutable nodes: [|cfgg|::Node; 2060];
-    mutable frames: [|cfgg|::Visit; 2060];
-    mutable reachable: [bool8; 2060];
-    mutable component: [u64; 2060];
-    mutable sizes: [u64; 2060];
-    mutable members: [u64; 2060];
-    mutable offsets: [u64; 2061];
-    mutable preds: [u64; 4120];
-    mutable loops: [|cfgst|::ScopeSpan; 2060];
-    mutable forwards: [|cfgst|::ScopeSpan; 2060];
-
-    require_ok(|wasm_ep|::wasm_cfg_structure_slices(
-        @terms[..],
-        0u64,
-        0u64,
-        @mutable plan_header,
-        @mutable plan_position[..],
-        @mutable plan_rows[..],
-        @mutable plan_scopes[..],
-        @mutable ord_block[..],
-        @mutable ord_position[..],
-        @mutable ord_condition[..],
-        @mutable ord_edges[..],
-        @mutable nodes[..],
-        @mutable frames[..],
-        @mutable reachable[..],
-        @mutable component[..],
-        @mutable sizes[..],
-        @mutable members[..],
-        @mutable offsets[..],
-        @mutable preds[..],
-        @mutable loops[..],
-        @mutable forwards[..]
-    ));
-    require_ok(plan_header.count == 2060u64);
-    require_ok(!plan_header.dispatch);
+    mutable scratch: LargeCfgStructureScratch;
+    |wasm_test_support|::require_true(run_structure_slices_bounded(@terminators[..], @mutable scratch, 4120u64, 4120u64, 2061u64));
+    |wasm_test_support|::require_true(scratch.plan_header.count == 2060u64 && !scratch.plan_header.dispatch);
     // Block 1 -> 2 is a fallthrough jump inside the 2058-block loop.
-    require_ok(|wasm_ep|::wasm_cfg_branch_depth_slices(plan_header, @plan_position[..], @plan_rows[..], 1u64, 2u64, false) == |cfgs|::FALLTHROUGH);
+    |wasm_test_support|::require_true(|wasm_entrypoint|::wasm_cfg_branch_depth_slices(
+        scratch.plan_header,
+        @scratch.plan_position[..],
+        @scratch.plan_rows[..],
+        1u64,
+        2u64,
+        false
+    ) == |structure|::FALLTHROUGH);
     // Block 2058 -> 1 is the loop backedge (depth == loop_height, conditional adds +1).
-    require_ok(|wasm_ep|::wasm_cfg_branch_depth_slices(plan_header, @plan_position[..], @plan_rows[..], 2058u64, 1u64, true) == 1u64);
+    |wasm_test_support|::require_true(|wasm_entrypoint|::wasm_cfg_branch_depth_slices(
+        scratch.plan_header,
+        @scratch.plan_position[..],
+        @scratch.plan_rows[..],
+        2058u64,
+        1u64,
+        true
+    ) == 1u64);
     // Block 2058 -> 2059 is adjacent (FALLTHROUGH when unconditional, depth 2 when conditional across inner loop + outer block).
-    require_ok(|wasm_ep|::wasm_cfg_branch_depth_slices(plan_header, @plan_position[..], @plan_rows[..], 2058u64, 2059u64, false) == |cfgs|::FALLTHROUGH);
-    require_ok(|wasm_ep|::wasm_cfg_branch_depth_slices(plan_header, @plan_position[..], @plan_rows[..], 2058u64, 2059u64, true) == 2u64);
+    |wasm_test_support|::require_true(|wasm_entrypoint|::wasm_cfg_branch_depth_slices(
+        scratch.plan_header,
+        @scratch.plan_position[..],
+        @scratch.plan_rows[..],
+        2058u64,
+        2059u64,
+        false
+    ) == |structure|::FALLTHROUGH);
+    |wasm_test_support|::require_true(|wasm_entrypoint|::wasm_cfg_branch_depth_slices(
+        scratch.plan_header,
+        @scratch.plan_position[..],
+        @scratch.plan_rows[..],
+        2058u64,
+        2059u64,
+        true
+    ) == 2u64);
     // Block 0 -> 2059 is a non-adjacent forward skip across the entire 2060-block CFG (depth 2 - height 1 = 1).
-    require_ok(|wasm_ep|::wasm_cfg_branch_depth_slices(plan_header, @plan_position[..], @plan_rows[..], 0u64, 2059u64, false) == 1u64);
+    |wasm_test_support|::require_true(|wasm_entrypoint|::wasm_cfg_branch_depth_slices(
+        scratch.plan_header,
+        @scratch.plan_position[..],
+        @scratch.plan_rows[..],
+        0u64,
+        2059u64,
+        false
+    ) == 1u64);
     // Negative twin: out-of-range destination returns NO_ENTRY_NODE.
-    require_ok(|wasm_ep|::wasm_cfg_branch_depth_slices(plan_header, @plan_position[..], @plan_rows[..], 0u64, 2060u64, false) == |cfgst|::NO_ENTRY_NODE);
+    |wasm_test_support|::require_true(|wasm_entrypoint|::wasm_cfg_branch_depth_slices(
+        scratch.plan_header,
+        @scratch.plan_position[..],
+        @scratch.plan_rows[..],
+        0u64,
+        2060u64,
+        false
+    ) == |cfg_stackifier|::NO_ENTRY_NODE);
 
     // Negative twins: undersized scopes, edges, and offsets slices fail closed.
-    require_ok(!|wasm_ep|::wasm_cfg_structure_slices(
-        @terms[..],
-        0u64,
-        0u64,
-        @mutable plan_header,
-        @mutable plan_position[..],
-        @mutable plan_rows[..],
-        @mutable plan_scopes[..0u64],
-        @mutable ord_block[..],
-        @mutable ord_position[..],
-        @mutable ord_condition[..],
-        @mutable ord_edges[..],
-        @mutable nodes[..],
-        @mutable frames[..],
-        @mutable reachable[..],
-        @mutable component[..],
-        @mutable sizes[..],
-        @mutable members[..],
-        @mutable offsets[..],
-        @mutable preds[..],
-        @mutable loops[..],
-        @mutable forwards[..]
-    ));
-    require_ok(!|wasm_ep|::wasm_cfg_structure_slices(
-        @terms[..],
-        0u64,
-        0u64,
-        @mutable plan_header,
-        @mutable plan_position[..],
-        @mutable plan_rows[..],
-        @mutable plan_scopes[..],
-        @mutable ord_block[..],
-        @mutable ord_position[..],
-        @mutable ord_condition[..],
-        @mutable ord_edges[..100u64],
-        @mutable nodes[..],
-        @mutable frames[..],
-        @mutable reachable[..],
-        @mutable component[..],
-        @mutable sizes[..],
-        @mutable members[..],
-        @mutable offsets[..],
-        @mutable preds[..],
-        @mutable loops[..],
-        @mutable forwards[..]
-    ));
-    require_ok(!|wasm_ep|::wasm_cfg_structure_slices(
-        @terms[..],
-        0u64,
-        0u64,
-        @mutable plan_header,
-        @mutable plan_position[..],
-        @mutable plan_rows[..],
-        @mutable plan_scopes[..],
-        @mutable ord_block[..],
-        @mutable ord_position[..],
-        @mutable ord_condition[..],
-        @mutable ord_edges[..],
-        @mutable nodes[..],
-        @mutable frames[..],
-        @mutable reachable[..],
-        @mutable component[..],
-        @mutable sizes[..],
-        @mutable members[..],
-        @mutable offsets[..2060u64],
-        @mutable preds[..],
-        @mutable loops[..],
-        @mutable forwards[..]
-    ));
+    |wasm_test_support|::require_true(!run_structure_slices_bounded(@terminators[..], @mutable scratch, 0u64, 4120u64, 2061u64));
+    |wasm_test_support|::require_true(!run_structure_slices_bounded(@terminators[..], @mutable scratch, 4120u64, 100u64, 2061u64));
+    |wasm_test_support|::require_true(!run_structure_slices_bounded(@terminators[..], @mutable scratch, 4120u64, 4120u64, 2060u64));
 
     // Scratch reuse check: immediately reuse the dirty 2060-block buffers for a 4-block irreducible CFG
     // (0 -> {1, 2}, 1 -> {2, 3}, 2 -> {1, 3}, 3 -> return) and verify dispatch fallback succeeds.
-    mutable irred_terms: [|abstract_operation_program|::AbstractTerminatorEntry; 4];
-    irred_terms[0u64] = |abstract_operation_program|::AbstractTerminatorEntry {
+    mutable irreducible_terminators: [|abstract_operation_program|::AbstractTerminatorEntry; 4];
+    irreducible_terminators[0u64] = |abstract_operation_program|::AbstractTerminatorEntry {
         terminator_kind: |abstract_operation_program|::ADMIT_TERM_BRANCH,
         true_target_block: 2u64,
         false_target_block: 3u64,
         ..
     };
-    irred_terms[1u64] = |abstract_operation_program|::AbstractTerminatorEntry {
+    irreducible_terminators[1u64] = |abstract_operation_program|::AbstractTerminatorEntry {
         terminator_kind: |abstract_operation_program|::ADMIT_TERM_BRANCH,
         true_target_block: 3u64,
         false_target_block: 4u64,
         ..
     };
-    irred_terms[2u64] = |abstract_operation_program|::AbstractTerminatorEntry {
+    irreducible_terminators[2u64] = |abstract_operation_program|::AbstractTerminatorEntry {
         terminator_kind: |abstract_operation_program|::ADMIT_TERM_BRANCH,
         true_target_block: 2u64,
         false_target_block: 4u64,
         ..
     };
-    irred_terms[3u64] = |abstract_operation_program|::AbstractTerminatorEntry {
+    irreducible_terminators[3u64] = |abstract_operation_program|::AbstractTerminatorEntry {
         terminator_kind: |abstract_operation_program|::ADMIT_TERM_RETURN_UNIT,
         ..
     };
 
-    require_ok(|wasm_ep|::wasm_cfg_structure_slices(
-        @irred_terms[..],
-        0u64,
-        0u64,
-        @mutable plan_header,
-        @mutable plan_position[..],
-        @mutable plan_rows[..],
-        @mutable plan_scopes[..],
-        @mutable ord_block[..],
-        @mutable ord_position[..],
-        @mutable ord_condition[..],
-        @mutable ord_edges[..],
-        @mutable nodes[..],
-        @mutable frames[..],
-        @mutable reachable[..],
-        @mutable component[..],
-        @mutable sizes[..],
-        @mutable members[..],
-        @mutable offsets[..],
-        @mutable preds[..],
-        @mutable loops[..],
-        @mutable forwards[..]
-    ));
-    require_ok(plan_header.count == 4u64);
-    require_ok(plan_header.dispatch);
+    |wasm_test_support|::require_true(run_structure_slices_bounded(@irreducible_terminators[..], @mutable scratch, 4120u64, 4120u64, 2061u64));
+    |wasm_test_support|::require_true(scratch.plan_header.count == 4u64 && scratch.plan_header.dispatch);
 }

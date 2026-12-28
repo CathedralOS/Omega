@@ -1,0 +1,442 @@
+// Package-private end-to-end emission, abstract-operation builder, validator,
+// and local-optimization test helpers for `wasm_test.omg` and
+// `wasm_float_and_minmax_test.omg`.
+
+use {native_abstract_operations}/abstract_operation_program.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use binary/memory_arena_and_validator.omg;
+use binary/module_codec.omg;
+use binary/validator_binary.omg;
+use emit.omg;
+use lowering/atomics_and_memory64.omg;
+use lowering/scalar/peephole.omg;
+use wasm_test_support.omg;
+
+data WasmEmitFixture {
+    program: |abstract_operation_program|::AbstractOperationProgram;
+    functions: [|abstract_operation_program|::AbstractFunctionEntry; 4];
+    blocks: [|abstract_operation_program|::AbstractBlockEntry; 4];
+    terminators: [|abstract_operation_program|::AbstractTerminatorEntry; 4];
+    operations: [|abstract_operation_program|::AbstractOperationEntry; 16];
+    bindings: [|abstract_operation_program|::ScalarBinding; 4];
+    arguments: [u32; 8];
+    scalar_types: [u8; 16];
+    workspace: |emit|::WasmWorkspace;
+    output_bytes: [u8; 8192];
+}
+
+data WasmOpValidationFixture {
+    function_types: [|module_codec|::WasmFuncTypeSpan; 18];
+    value_type_pool: [u8; 16];
+    locals_pool: [u8; 16];
+    operations_pool: [|atomics_and_memory64|::WasmOp; 32];
+    stack_values: [u8; 32];
+    control_frames: [|validator_binary|::ControlFrame; 33];
+}
+
+data WasmLocalOptScratch {
+    slots: [|peephole|::LocalPropSlot; 8];
+    scopes: [u32; 32];
+    dead_mask: [bool8; 32];
+}
+
+machine init_emit_fixture(
+    fixture: @mutable WasmEmitFixture,
+    function_count: u64,
+    block_count: u64,
+    operation_count: u64,
+    scalar_type_count: u64,
+    argument_count: u64
+) {
+    fixture.program.admitted = true;
+    fixture.program.target_arch = |abstract_operation_program|::TARGET_ARCH_WASM;
+    fixture.program.entry_machine_id = 1u64;
+    fixture.program.function_count = function_count;
+    fixture.program.block_count = block_count;
+    fixture.program.operation_count = operation_count;
+    fixture.program.scalar_types.count = scalar_type_count;
+    fixture.program.arguments.count = argument_count;
+    fixture.program.bindings.count = 0u64;
+}
+
+machine set_fixture_function(
+    fixture: @mutable WasmEmitFixture,
+    function_index: u64,
+    machine_id: u64,
+    entry_block_id: u32,
+    blocks_start: u32,
+    blocks_length: u32,
+    scalar_param_start: u32,
+    scalar_param_count: u32,
+    result_scalar_type: u8
+)
+    requires function_index < fixture.functions.length
+{
+    fixture.functions[function_index].row.machine_id = machine_id;
+    fixture.functions[function_index].row.entry_block_id = entry_block_id;
+    fixture.functions[function_index].row.blocks_start = blocks_start;
+    fixture.functions[function_index].row.blocks_len = blocks_length;
+    fixture.functions[function_index].signature.scalar_params = |abstract_operation_program|::scalar_type_span(scalar_param_start, scalar_param_count);
+    fixture.functions[function_index].signature.result_scalar_type = result_scalar_type;
+}
+
+machine set_fixture_block(
+    fixture: @mutable WasmEmitFixture,
+    block_index: u64,
+    block_id: u32,
+    operations_start: u32,
+    operations_length: u32,
+    return_value_id: u32
+)
+    requires block_index < fixture.
+    blocks.length && block_index < fixture.terminators.length
+{
+    fixture.blocks[block_index].row.block_id = block_id;
+    fixture.blocks[block_index].operations_start = operations_start;
+    fixture.blocks[block_index].operations_len = operations_length;
+    fixture.terminators[block_index] = |abstract_operation_program|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_operation_program|::ADMIT_TERM_RETURN_VALUE,
+        value_id: return_value_id,
+        ..
+    };
+}
+
+machine emit_fixture_program(
+    fixture: @mutable WasmEmitFixture,
+    core_entry: |emit|::CoreEntry,
+    export_name: @[u8]
+) -> |emit|::CompiledWasmModule
+    reaches |virtual_memory|::OsPageMemory
+{
+    |emit|::emit_program(
+        core_entry,
+        export_name,
+        @fixture.program,
+        @fixture.functions[..],
+        @fixture.blocks[..],
+        @fixture.terminators[..],
+        @fixture.operations[..],
+        @fixture.bindings[..],
+        @fixture.arguments[..],
+        @fixture.scalar_types[..],
+        @mutable fixture.workspace,
+        @mutable fixture.output_bytes[..]
+    )
+}
+
+machine emit_fixture_ok(
+    fixture: @mutable WasmEmitFixture,
+    core_entry: |emit|::CoreEntry,
+    export_name: @[u8]
+) -> |emit|::CompiledWasmModule
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let compiled: |emit|::CompiledWasmModule = emit_fixture_program(fixture, core_entry, export_name);
+    |wasm_test_support|::require_true(compiled.status == |emit|::WASM_COMPILE_OK && compiled.validator_status == |validator_binary|::VALIDATE_OK
+        && compiled.wasm_byte_length <= fixture.output_bytes.length);
+    compiled
+}
+
+machine abstract_op_const_int(
+    result_value_id: u64,
+    result_scalar_type: u8,
+    immediate_magnitude: u64
+) -> |abstract_operation_program|::AbstractOperationEntry {
+    |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: |abstract_operation_program|::ADMIT_OP_CONST_INT,
+        result_value_id: result_value_id,
+        result_scalar_type: result_scalar_type,
+        immediate_magnitude: immediate_magnitude,
+        ..
+    }
+}
+
+machine abstract_op_const_bits(
+    result_value_id: u64,
+    result_scalar_type: u8,
+    immediate_magnitude: u64,
+    immediate_negative: bool8
+) -> |abstract_operation_program|::AbstractOperationEntry {
+    |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: |abstract_operation_program|::ADMIT_OP_CONST_INT,
+        result_value_id: result_value_id,
+        result_scalar_type: result_scalar_type,
+        has_immediate: true,
+        immediate_magnitude: immediate_magnitude,
+        immediate_negative: immediate_negative,
+        ..
+    }
+}
+
+machine abstract_op_unary(
+    operation_kind: u8,
+    result_value_id: u64,
+    operand_value_id: u64,
+    result_scalar_type: u8
+) -> |abstract_operation_program|::AbstractOperationEntry {
+    |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: operation_kind,
+        result_value_id: result_value_id,
+        left_value_id: operand_value_id,
+        result_scalar_type: result_scalar_type,
+        ..
+    }
+}
+
+machine abstract_op_unary_imm(
+    operation_kind: u8,
+    result_value_id: u64,
+    operand_value_id: u64,
+    result_scalar_type: u8,
+    immediate_magnitude: u64
+) -> |abstract_operation_program|::AbstractOperationEntry {
+    |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: operation_kind,
+        result_value_id: result_value_id,
+        left_value_id: operand_value_id,
+        result_scalar_type: result_scalar_type,
+        immediate_magnitude: immediate_magnitude,
+        ..
+    }
+}
+
+machine abstract_op_binary(
+    operation_kind: u8,
+    result_value_id: u64,
+    left_value_id: u64,
+    right_value_id: u64,
+    result_scalar_type: u8
+) -> |abstract_operation_program|::AbstractOperationEntry {
+    |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: operation_kind,
+        result_value_id: result_value_id,
+        left_value_id: left_value_id,
+        right_value_id: right_value_id,
+        result_scalar_type: result_scalar_type,
+        ..
+    }
+}
+
+machine abstract_op_binary_imm(
+    operation_kind: u8,
+    result_value_id: u64,
+    left_value_id: u64,
+    right_value_id: u64,
+    result_scalar_type: u8,
+    immediate_magnitude: u64
+) -> |abstract_operation_program|::AbstractOperationEntry {
+    |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: operation_kind,
+        result_value_id: result_value_id,
+        left_value_id: left_value_id,
+        right_value_id: right_value_id,
+        result_scalar_type: result_scalar_type,
+        immediate_magnitude: immediate_magnitude,
+        ..
+    }
+}
+
+machine abstract_op_integer_arithmetic(
+    result_value_id: u64,
+    left_value_id: u64,
+    right_value_id: u64,
+    result_scalar_type: u8,
+    operator: u8,
+    overflow_policy: u8
+) -> |abstract_operation_program|::AbstractOperationEntry {
+    mutable operation: |abstract_operation_program|::AbstractOperationEntry = |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: |abstract_operation_program|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        result_value_id: result_value_id,
+        result_scalar_type: result_scalar_type,
+        left_value_id: left_value_id,
+        right_value_id: right_value_id,
+        ..
+    };
+    operation.arithmetic.operator = operator;
+    operation.arithmetic.policy = overflow_policy;
+    operation
+}
+
+machine abstract_op_shift(
+    result_value_id: u64,
+    left_value_id: u64,
+    right_value_id: u64,
+    result_scalar_type: u8,
+    count_type: u8,
+    shift_right: bool8
+) -> |abstract_operation_program|::AbstractOperationEntry {
+    |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: |abstract_operation_program|::ADMIT_OP_SHIFT,
+        result_value_id: result_value_id,
+        result_scalar_type: result_scalar_type,
+        left_value_id: left_value_id,
+        right_value_id: right_value_id,
+        shift_site: |abstract_operation_program|::IntegerShiftSite { count_type: count_type, right: shift_right },
+        ..
+    }
+}
+
+machine abstract_op_compare(
+    result_value_id: u64,
+    left_value_id: u64,
+    right_value_id: u64,
+    predicate: u8,
+    left_type: u8,
+    right_type: u8
+) -> |abstract_operation_program|::AbstractOperationEntry {
+    |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: |abstract_operation_program|::ADMIT_OP_COMPARE,
+        result_value_id: result_value_id,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_BOOL,
+        left_value_id: left_value_id,
+        right_value_id: right_value_id,
+        comparison: |abstract_operation_program|::ScalarComparison {
+            predicate: predicate,
+            left_type: left_type,
+            right_type: right_type
+        },
+        ..
+    }
+}
+
+machine abstract_op_call(
+    result_value_id: u64,
+    result_scalar_type: u8,
+    call_target_id: u64,
+    argument_start: u32,
+    argument_count: u32
+) -> |abstract_operation_program|::AbstractOperationEntry {
+    |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: |abstract_operation_program|::ADMIT_OP_CALL_MACHINE,
+        result_value_id: result_value_id,
+        result_scalar_type: result_scalar_type,
+        call_target_id: call_target_id,
+        arguments: |abstract_operation_program|::CallArgumentSpan { start: argument_start, count: argument_count },
+        ..
+    }
+}
+
+machine abstract_op_load_field(
+    result_value_id: u64,
+    result_scalar_type: u8,
+    base_value_id: u64,
+    byte_offset: u32,
+    access_bytes: u8
+) -> |abstract_operation_program|::AbstractOperationEntry {
+    |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: |abstract_operation_program|::ADMIT_OP_LOAD_FIELD,
+        result_value_id: result_value_id,
+        result_scalar_type: result_scalar_type,
+        left_value_id: base_value_id,
+        storage_byte_offset: byte_offset,
+        storage_access_bytes: access_bytes,
+        ..
+    }
+}
+
+machine abstract_op_store_field(
+    base_value_id: u64,
+    value_id: u64,
+    byte_offset: u32,
+    access_bytes: u8
+) -> |abstract_operation_program|::AbstractOperationEntry {
+    |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: |abstract_operation_program|::ADMIT_OP_STORE_FIELD,
+        left_value_id: base_value_id,
+        right_value_id: value_id,
+        storage_byte_offset: byte_offset,
+        storage_access_bytes: access_bytes,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_UNIT,
+        ..
+    }
+}
+
+machine abstract_op_frame_address(
+    result_value_id: u64,
+    local_storage_bytes: u32
+) -> |abstract_operation_program|::AbstractOperationEntry {
+    |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: |abstract_operation_program|::ADMIT_OP_FRAME_ADDRESS,
+        result_value_id: result_value_id,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
+        local_storage_bytes: local_storage_bytes,
+        ..
+    }
+}
+
+machine abstract_op_byte_sequence_equal(
+    result_value_id: u64,
+    left_value_id: u64,
+    right_value_id: u64,
+    argument_start: u32,
+    argument_count: u32
+) -> |abstract_operation_program|::AbstractOperationEntry {
+    |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: |abstract_operation_program|::ADMIT_OP_BYTE_SEQUENCE_EQUAL,
+        result_value_id: result_value_id,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_BOOL,
+        left_value_id: left_value_id,
+        right_value_id: right_value_id,
+        arguments: |abstract_operation_program|::CallArgumentSpan { start: argument_start, count: argument_count },
+        ..
+    }
+}
+
+machine private_linear_memory(
+    is_memory64: bool8
+) -> |emit|::LinearMemory {
+    |emit|::LinearMemory::Private {
+        layout: |memory_arena_and_validator|::WasmMemoryLayout { is_memory64: is_memory64, is_shared: false, .. }
+    }
+}
+
+machine validate_void_ops(
+    fixture: @mutable WasmOpValidationFixture,
+    local_count: u64,
+    operation_count: u64,
+    linear_memory: |emit|::LinearMemory
+) -> u8
+    requires local_count <= fixture.locals_pool.length && operation_count <= fixture.operations_pool.length
+{
+    |emit|::validate_function_wasm_ops(
+        |module_codec|::WasmFuncTypeSpan { .. },
+        0u64,
+        local_count,
+        0u64,
+        operation_count,
+        0u64,
+        linear_memory,
+        @fixture.function_types[..],
+        @fixture.value_type_pool[..],
+        @fixture.locals_pool[..],
+        @fixture.operations_pool[..],
+        @mutable fixture.stack_values[..],
+        @mutable fixture.control_frames[..]
+    )
+}
+
+machine optimize_test_locals(
+    operations: @mutable [|atomics_and_memory64|::WasmOp],
+    operation_count: u64,
+    parameter_count: u64,
+    locals_pool: @mutable [u8],
+    local_count: u64,
+    scratch: @mutable WasmLocalOptScratch
+) -> |peephole|::LocalOptResult
+    requires operation_count <= operations.length && local_count <= locals_pool.length
+    ensures result.ops_count <= operation_count && result.locals_count <= local_count
+{
+    |peephole|::optimize_function_locals_slice_in_place(
+        operations,
+        0u64,
+        operation_count,
+        parameter_count,
+        locals_pool,
+        0u64,
+        local_count,
+        @mutable scratch.slots[..],
+        @mutable scratch.scopes[..],
+        @mutable scratch.dead_mask[..]
+    )
+}

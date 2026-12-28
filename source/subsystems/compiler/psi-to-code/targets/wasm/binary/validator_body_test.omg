@@ -1,9 +1,10 @@
 // End-to-end tests for the Omega Wasm bytecode function-body and full-module
 // binary validator (`binary/validator_body.omg`).
 
-use binary/validator_body.omg as vbody;
+use binary/validator_body.omg;
 use binary/validator_sections.omg;
 use wasm.omg as entry;
+use wasm_test_support.omg;
 
 public data ValidatorBodyTestBufs {
     types: [|validator_sections|::FuncTypeSpan; 16];
@@ -15,7 +16,7 @@ public data ValidatorBodyTestBufs {
     export_spans: [|validator_sections|::ExportNameSpan; 32];
     locals_scratch: [u8; 64];
     val_stack: [u8; 128];
-    ctrl_stack: [|vbody|::BodyControlFrame; 32];
+    ctrl_stack: [|validator_body|::BodyControlFrame; 32];
     br_table_scratch: [u32; 32];
 }
 
@@ -35,25 +36,12 @@ public trait WasmValidatorBodyTests {
         crashes? Trap;
 }
 
-machine require_true(
-    condition: bool8
-)
-    crashes? Trap
-{
-    transition condition {
-        true -> {},
-        _ -> {
-            crash Trap;
-        }
-    }
-}
-
 machine run_validate(
     buffers: @mutable ValidatorBodyTestBufs,
     bytes: @[u8],
     expect_memory64: bool8,
     expected_imports: u64
-) -> |vbody|::ModuleValidateResult {
+) -> |validator_body|::ModuleValidateResult {
     |entry|::wasm_validate_binary_full(
         bytes,
         bytes.length,
@@ -73,6 +61,18 @@ machine run_validate(
     )
 }
 
+machine require_validation_status(
+    buffers: @mutable ValidatorBodyTestBufs,
+    bytes: @[u8],
+    expect_memory64: bool8,
+    expected_imports: u64,
+    expected_status: u8
+)
+    crashes? Trap
+{
+    |wasm_test_support|::require_true(run_validate(buffers, bytes, expect_memory64, expected_imports).status == expected_status);
+}
+
 public machine test_wasm_validator_full_module_core_simd_atomics_and_bulk_memory(
     bufs: @mutable ValidatorBodyTestBufs
 )
@@ -83,7 +83,7 @@ public machine test_wasm_validator_full_module_core_simd_atomics_and_bulk_memory
     // shared Memory32, Global, Export, DataCount, Code (locals, globals, loads,
     // if/else, 0xFE atomics, 0xFD SIMD v128.const/shuffle/any_true, 0xFC bulk
     // memory init/drop, direct call, return_call_indirect), and Data.
-    let full_mod: [u8; 161] = [
+    let full_module: [u8; 161] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x06u8, 0x01u8, 0x60u8, 0x01u8, 0x7Fu8, 0x01u8, 0x7Fu8, 0x03u8, 0x03u8, 0x02u8,
         0x00u8, 0x00u8, 0x04u8, 0x04u8, 0x01u8, 0x70u8, 0x00u8, 0x01u8, 0x05u8, 0x04u8, 0x01u8, 0x03u8, 0x01u8, 0x02u8, 0x06u8, 0x06u8, 0x01u8, 0x7Fu8, 0x01u8,
         0x41u8, 0x00u8, 0x0Bu8, 0x07u8, 0x05u8, 0x01u8, 0x01u8, 0x66u8, 0x00u8, 0x00u8, 0x0Cu8, 0x01u8, 0x01u8, 0x0Au8, 0x67u8, 0x02u8, 0x5Bu8, 0x01u8, 0x01u8,
@@ -95,24 +95,21 @@ public machine test_wasm_validator_full_module_core_simd_atomics_and_bulk_memory
         0x13u8, 0x00u8, 0x00u8, 0x0Bu8, 0x0Bu8, 0x03u8, 0x01u8, 0x01u8, 0x00u8
     ];
 
-    let outcome: |vbody|::ModuleValidateResult = run_validate(bufs, @full_mod[..], false, 0u64);
-    require_true(outcome.status == |vbody|::BODY_OK);
-    require_true(outcome.code_bodies_seen == 2u64);
-    require_true(outcome.sections_validated == 9u64);
+    let outcome: |validator_body|::ModuleValidateResult = run_validate(bufs, @full_module[..], false, 0u64);
+    |wasm_test_support|::require_true(outcome.status == |validator_body|::BODY_OK);
+    |wasm_test_support|::require_true(outcome.code_bodies_seen == 2u64);
+    |wasm_test_support|::require_true(outcome.sections_validated == 9u64);
 
     // Contract check: expect_memory64=true rejects wasm32 `i32.load` address operand in Code section,
     // and rejects a memory32-only module at contract check with MEMORY64_MISMATCH.
-    let res_m64_code: |vbody|::ModuleValidateResult = run_validate(bufs, @full_mod[..], true, 0u64);
-    require_true(res_m64_code.status == |vbody|::BODY_ERR_TYPE_MISMATCH);
-    let mem32_only: [u8; 13] = [
+    require_validation_status(bufs, @full_module[..], true, 0u64, |validator_body|::BODY_ERR_TYPE_MISMATCH);
+    let memory32_only: [u8; 13] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x05u8, 0x03u8, 0x01u8, 0x00u8, 0x01u8
     ];
-    let res_m64: |vbody|::ModuleValidateResult = run_validate(bufs, @mem32_only[..], true, 0u64);
-    require_true(res_m64.status == |vbody|::BODY_ERR_MEMORY64_MISMATCH);
+    require_validation_status(bufs, @memory32_only[..], true, 0u64, |validator_body|::BODY_ERR_MEMORY64_MISMATCH);
 
     // Contract check: expecting 1 import when module has 0 must fail with IMPORT_COUNT_MISMATCH.
-    let res_imp: |vbody|::ModuleValidateResult = run_validate(bufs, @full_mod[..], false, 1u64);
-    require_true(res_imp.status == |vbody|::BODY_ERR_IMPORT_COUNT_MISMATCH);
+    require_validation_status(bufs, @full_module[..], false, 1u64, |validator_body|::BODY_ERR_IMPORT_COUNT_MISMATCH);
 }
 
 public machine test_wasm_validator_body_rejects_br_table_rci_simd_and_atomic_errors(
@@ -122,48 +119,43 @@ public machine test_wasm_validator_body_rejects_br_table_rci_simd_and_atomic_err
     crashes? Trap
 {
     // Case 1: `br_table` targeting blocks of same arity (1) but mismatched types (i64 vs i32).
-    let bad_br_type: [u8; 40] = [
+    let mismatched_branch_table: [u8; 40] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x06u8, 0x01u8, 0x60u8, 0x01u8, 0x7Fu8, 0x01u8, 0x7Fu8, 0x03u8, 0x02u8, 0x01u8,
         0x00u8, 0x0Au8, 0x12u8, 0x01u8, 0x10u8, 0x00u8, 0x02u8, 0x7Eu8, 0x41u8, 0x07u8, 0x20u8, 0x00u8, 0x0Eu8, 0x01u8, 0x00u8, 0x01u8, 0x0Bu8, 0x1Au8, 0x41u8,
         0x00u8, 0x0Bu8
     ];
-    let second_module_validate_result: |vbody|::ModuleValidateResult = run_validate(bufs, @bad_br_type[..], false, 0u64);
-    require_true(second_module_validate_result.status == |vbody|::BODY_ERR_TYPE_MISMATCH);
+    require_validation_status(bufs, @mismatched_branch_table[..], false, 0u64, |validator_body|::BODY_ERR_TYPE_MISMATCH);
 
     // Case 2: Huge `br_table` count u32::MAX must reject with BODY_ERR_BR_TABLE_COUNT.
-    let huge_br: [u8; 30] = [
+    let oversized_branch_table: [u8; 30] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x04u8, 0x01u8, 0x60u8, 0x00u8, 0x00u8, 0x03u8, 0x02u8, 0x01u8, 0x00u8, 0x0Au8,
         0x0Au8, 0x01u8, 0x08u8, 0x00u8, 0x0Eu8, 0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8, 0x0Fu8, 0x0Bu8
     ];
-    let module_validate_result_2: |vbody|::ModuleValidateResult = run_validate(bufs, @huge_br[..], false, 0u64);
-    require_true(module_validate_result_2.status == |vbody|::BODY_ERR_BR_TABLE_COUNT);
+    require_validation_status(bufs, @oversized_branch_table[..], false, 0u64, |validator_body|::BODY_ERR_BR_TABLE_COUNT);
 
     // Case 3: `return_call_indirect` targeting an `externref` table must reject with BODY_ERR_BAD_TABLE_ELEM.
-    let bad_rci: [u8; 35] = [
+    let bad_return_call_indirect: [u8; 35] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x04u8, 0x01u8, 0x60u8, 0x00u8, 0x00u8, 0x03u8, 0x02u8, 0x01u8, 0x00u8, 0x04u8,
         0x04u8, 0x01u8, 0x6Fu8, 0x00u8, 0x01u8, 0x0Au8, 0x09u8, 0x01u8, 0x07u8, 0x00u8, 0x41u8, 0x00u8, 0x13u8, 0x00u8, 0x00u8, 0x0Bu8
     ];
-    let module_validate_result_3: |vbody|::ModuleValidateResult = run_validate(bufs, @bad_rci[..], false, 0u64);
-    require_true(module_validate_result_3.status == |vbody|::BODY_ERR_BAD_TABLE_ELEM);
+    require_validation_status(bufs, @bad_return_call_indirect[..], false, 0u64, |validator_body|::BODY_ERR_BAD_TABLE_ELEM);
 
     // Case 4: `atomic.fence 0x01` (non-zero reserved byte) must reject with BODY_ERR_BAD_ATOMIC_FENCE.
-    let bad_fence: [u8; 27] = [
+    let bad_atomic_fence: [u8; 27] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x04u8, 0x01u8, 0x60u8, 0x00u8, 0x00u8, 0x03u8, 0x02u8, 0x01u8, 0x00u8, 0x0Au8,
         0x07u8, 0x01u8, 0x05u8, 0x00u8, 0xFEu8, 0x03u8, 0x01u8, 0x0Bu8
     ];
-    let module_validate_result_4: |vbody|::ModuleValidateResult = run_validate(bufs, @bad_fence[..], false, 0u64);
-    require_true(module_validate_result_4.status == |vbody|::BODY_ERR_BAD_ATOMIC_FENCE);
+    require_validation_status(bufs, @bad_atomic_fence[..], false, 0u64, |validator_body|::BODY_ERR_BAD_ATOMIC_FENCE);
 
     // Case 5: `i8x16.shuffle` with lane 32 must reject with BODY_ERR_BAD_SIMD_LANE.
-    let bad_shuffle: [u8; 79] = [
+    let bad_shuffle_lane: [u8; 79] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x04u8, 0x01u8, 0x60u8, 0x00u8, 0x00u8, 0x03u8, 0x02u8, 0x01u8, 0x00u8, 0x0Au8,
         0x3Bu8, 0x01u8, 0x39u8, 0x00u8, 0xFDu8, 0x0Cu8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
         0x00u8, 0x00u8, 0x00u8, 0xFDu8, 0x0Cu8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
         0x00u8, 0x00u8, 0xFDu8, 0x0Du8, 32u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
         0x00u8, 0x1Au8, 0x0Bu8
     ];
-    let module_validate_result_5: |vbody|::ModuleValidateResult = run_validate(bufs, @bad_shuffle[..], false, 0u64);
-    require_true(module_validate_result_5.status == |vbody|::BODY_ERR_BAD_SIMD_LANE);
+    require_validation_status(bufs, @bad_shuffle_lane[..], false, 0u64, |validator_body|::BODY_ERR_BAD_SIMD_LANE);
 }
 
 public machine test_validator_requires_exact_natural_alignment_for_atomic_ops(
@@ -173,39 +165,39 @@ public machine test_validator_requires_exact_natural_alignment_for_atomic_ops(
     crashes? Trap
 {
     // 1. Valid wasm32 shared memory with naturally aligned i32.atomic.load (align=2) and memory.atomic.wait64 (align=3).
-    let ok_atomic32: [u8; 48] = [
+    let valid_atomic32: [u8; 48] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x04u8, 0x01u8, 0x60u8, 0x00u8, 0x00u8, 0x03u8, 0x02u8, 0x01u8, 0x00u8, 0x05u8,
         0x04u8, 0x01u8, 0x03u8, 0x01u8, 0x04u8, 0x0Au8, 0x16u8, 0x01u8, 0x14u8, 0x00u8, 0x41u8, 0x00u8, 0xFEu8, 0x10u8, 0x02u8, 0x00u8, 0x1Au8, 0x41u8, 0x00u8,
         0x42u8, 0x00u8, 0x42u8, 0x00u8, 0xFEu8, 0x02u8, 0x03u8, 0x00u8, 0x1Au8, 0x0Bu8
     ];
-    require_true(run_validate(bufs, @ok_atomic32[..], false, 0u64).status == |vbody|::BODY_OK);
-    mutable bad_atomic32: [u8; 48] = ok_atomic32;
+    require_validation_status(bufs, @valid_atomic32[..], false, 0u64, |validator_body|::BODY_OK);
+    mutable mutated_atomic32: [u8; 48] = valid_atomic32;
     // Negative 1: i32.atomic.load align=0 (under-aligned).
-    bad_atomic32[33u64] = 0x00u8;
-    require_true(run_validate(bufs, @bad_atomic32[..], false, 0u64).status == |vbody|::BODY_ERR_MEMARG_ALIGN);
+    mutated_atomic32[33u64] = 0x00u8;
+    require_validation_status(bufs, @mutated_atomic32[..], false, 0u64, |validator_body|::BODY_ERR_MEMARG_ALIGN);
     // Negative 2: i32.atomic.load align=1 (under-aligned).
-    bad_atomic32[33u64] = 0x01u8;
-    require_true(run_validate(bufs, @bad_atomic32[..], false, 0u64).status == |vbody|::BODY_ERR_MEMARG_ALIGN);
+    mutated_atomic32[33u64] = 0x01u8;
+    require_validation_status(bufs, @mutated_atomic32[..], false, 0u64, |validator_body|::BODY_ERR_MEMARG_ALIGN);
     // Negative 3: i32.atomic.load align=3 (over-aligned).
-    bad_atomic32[33u64] = 0x03u8;
-    require_true(run_validate(bufs, @bad_atomic32[..], false, 0u64).status == |vbody|::BODY_ERR_MEMARG_ALIGN);
+    mutated_atomic32[33u64] = 0x03u8;
+    require_validation_status(bufs, @mutated_atomic32[..], false, 0u64, |validator_body|::BODY_ERR_MEMARG_ALIGN);
     // Negative 4: memory.atomic.wait64 align=2 (under-aligned).
-    bad_atomic32[33u64] = 0x02u8;
-    bad_atomic32[44u64] = 0x02u8;
-    require_true(run_validate(bufs, @bad_atomic32[..], false, 0u64).status == |vbody|::BODY_ERR_MEMARG_ALIGN);
+    mutated_atomic32[33u64] = 0x02u8;
+    mutated_atomic32[44u64] = 0x02u8;
+    require_validation_status(bufs, @mutated_atomic32[..], false, 0u64, |validator_body|::BODY_ERR_MEMARG_ALIGN);
 
     // 2. Valid wasm64 shared memory with naturally aligned i32.atomic.load (align=2) and wait64 (align=3).
-    let ok_atomic64: [u8; 48] = [
+    let valid_atomic64: [u8; 48] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x04u8, 0x01u8, 0x60u8, 0x00u8, 0x00u8, 0x03u8, 0x02u8, 0x01u8, 0x00u8, 0x05u8,
         0x04u8, 0x01u8, 0x07u8, 0x01u8, 0x04u8, 0x0Au8, 0x16u8, 0x01u8, 0x14u8, 0x00u8, 0x42u8, 0x00u8, 0xFEu8, 0x10u8, 0x02u8, 0x00u8, 0x1Au8, 0x42u8, 0x00u8,
         0x42u8, 0x00u8, 0x42u8, 0x00u8, 0xFEu8, 0x02u8, 0x03u8, 0x00u8, 0x1Au8, 0x0Bu8
     ];
-    require_true(run_validate(bufs, @ok_atomic64[..], true, 0u64).status == |vbody|::BODY_OK);
+    require_validation_status(bufs, @valid_atomic64[..], true, 0u64, |validator_body|::BODY_OK);
     // Negative 5: wasm64 code body rejected under wasm32 contract with TYPE_MISMATCH,
     // and memory64-only module rejected at contract check with MEMORY64_MISMATCH.
-    require_true(run_validate(bufs, @ok_atomic64[..], false, 0u64).status == |vbody|::BODY_ERR_TYPE_MISMATCH);
-    let mem64_only: [u8; 13] = [
+    require_validation_status(bufs, @valid_atomic64[..], false, 0u64, |validator_body|::BODY_ERR_TYPE_MISMATCH);
+    let memory64_only: [u8; 13] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x05u8, 0x03u8, 0x01u8, 0x04u8, 0x01u8
     ];
-    require_true(run_validate(bufs, @mem64_only[..], false, 0u64).status == |vbody|::BODY_ERR_MEMORY64_MISMATCH);
+    require_validation_status(bufs, @memory64_only[..], false, 0u64, |validator_body|::BODY_ERR_MEMORY64_MISMATCH);
 }

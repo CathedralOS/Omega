@@ -1,7 +1,8 @@
 use lowering/atomics_and_memory64.omg;
-use lowering/memory_layout.omg as mlay;
+use lowering/memory_layout.omg;
 use lowering/operations/ops_boundary_and_records.omg;
 use wasm.omg as entry;
+use wasm_test_support.omg;
 
 public data OpsBoundaryTestBufs {
     ops: [|atomics_and_memory64|::WasmOp; 64];
@@ -25,17 +26,21 @@ public trait WasmOpsBoundaryTests {
         crashes? Trap;
 }
 
-machine require_ok(
-    condition: bool8
-)
-    crashes? Trap
-    ensures condition
-{
-    transition condition {
-        true -> {},
-        _ -> {
-            crash Trap;
-        }
+machine resident_custody_request(
+    operation: u8,
+    has_structural_result: bool8,
+    result_place: u64,
+    result_structural_type: u64,
+    has_known_layout: bool8,
+    layout_byte_size: u64
+) -> |ops_boundary_and_records|::ResidentCustodyRequest {
+    |ops_boundary_and_records|::ResidentCustodyRequest {
+        operation: operation,
+        has_structural_result: has_structural_result,
+        result_place: result_place,
+        result_structural_type: result_structural_type,
+        has_known_layout: has_known_layout,
+        layout_byte_size: layout_byte_size
     }
 }
 
@@ -58,13 +63,13 @@ public machine test_wasm_boundary_builtins_and_installed_lookup(
         boundary_id: 7u64,
         callee_machine_id: 101u64
     };
-    let hit: |ops_boundary_and_records|::InstalledCallLookup = |entry|::wasm_lookup_installed_call(@bufs.installed[0u64..2u64], 10u64, 3u64, 7u64);
-    require_ok(hit.found && hit.callee_machine_id == 101u64);
-    let miss: |ops_boundary_and_records|::InstalledCallLookup = |entry|::wasm_lookup_installed_call(@bufs.installed[0u64..2u64], 10u64, 4u64, 7u64);
-    require_ok(!miss.found);
+    let lookup_hit: |ops_boundary_and_records|::InstalledCallLookup = |entry|::wasm_lookup_installed_call(@bufs.installed[0u64..2u64], 10u64, 3u64, 7u64);
+    |wasm_test_support|::require_true(lookup_hit.found && lookup_hit.callee_machine_id == 101u64);
+    let lookup_miss: |ops_boundary_and_records|::InstalledCallLookup = |entry|::wasm_lookup_installed_call(@bufs.installed[0u64..2u64], 10u64, 4u64, 7u64);
+    |wasm_test_support|::require_true(!lookup_miss.found);
 
     // 2. WasmMemoryGrow with i32 result appends checked u64->i32 narrowing + LocalSet; without result appends Drop.
-    let mg_i32: |ops_boundary_and_records|::MemoryGrowBoundarySpec = |ops_boundary_and_records|::MemoryGrowBoundarySpec {
+    let memory_grow_i32_spec: |ops_boundary_and_records|::MemoryGrowBoundarySpec = |ops_boundary_and_records|::MemoryGrowBoundarySpec {
         is_memory64: false,
         delta_local: 0u32,
         old_pages_i64: 1u32,
@@ -74,10 +79,15 @@ public machine test_wasm_boundary_builtins_and_installed_lookup(
         result_val_type: |atomics_and_memory64|::VALTYPE_I32,
         dst_local: 4u32
     };
-    let r_mg_i32: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_boundary_memory_grow(@mutable bufs.ops[..], 0u64, mg_i32);
-    require_ok(r_mg_i32.ok && r_mg_i32.count >= 10u64 && bufs.ops[r_mg_i32.count - 2u64].kind == |atomics_and_memory64|::OP_I32_WRAP_I64 && bufs.ops[r_mg_i32.count - 1u64].kind == |atomics_and_memory64|::OP_LOCAL_SET);
+    let memory_grow_i32_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_boundary_memory_grow(
+        @mutable bufs.ops[..],
+        0u64,
+        memory_grow_i32_spec
+    );
+    |wasm_test_support|::require_true(memory_grow_i32_result.ok && memory_grow_i32_result.count >= 10u64 && bufs.ops[memory_grow_i32_result.count - 2u64].kind == |atomics_and_memory64|::OP_I32_WRAP_I64
+        && bufs.ops[memory_grow_i32_result.count - 1u64].kind == |atomics_and_memory64|::OP_LOCAL_SET);
 
-    let mg_drop: |ops_boundary_and_records|::MemoryGrowBoundarySpec = |ops_boundary_and_records|::MemoryGrowBoundarySpec {
+    let memory_grow_drop_spec: |ops_boundary_and_records|::MemoryGrowBoundarySpec = |ops_boundary_and_records|::MemoryGrowBoundarySpec {
         is_memory64: true,
         delta_local: 0u32,
         old_pages_i64: 1u32,
@@ -87,11 +97,15 @@ public machine test_wasm_boundary_builtins_and_installed_lookup(
         result_val_type: |atomics_and_memory64|::VALTYPE_I64,
         dst_local: 0u32
     };
-    let r_mg_drop: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_boundary_memory_grow(@mutable bufs.ops[..], 0u64, mg_drop);
-    require_ok(r_mg_drop.ok && r_mg_drop.count >= 1u64 && bufs.ops[r_mg_drop.count - 1u64].kind == |atomics_and_memory64|::OP_DROP);
+    let memory_grow_drop_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_boundary_memory_grow(
+        @mutable bufs.ops[..],
+        0u64,
+        memory_grow_drop_spec
+    );
+    |wasm_test_support|::require_true(memory_grow_drop_result.ok && memory_grow_drop_result.count >= 1u64 && bufs.ops[memory_grow_drop_result.count - 1u64].kind == |atomics_and_memory64|::OP_DROP);
 
     // 3. Atomic wait32 with i64 result appends I64ExtendI32S + LocalSet; notify with no result appends Drop; invalid kind fails closed.
-    let w32_spec: |ops_boundary_and_records|::AtomicBuiltinBoundarySpec = |ops_boundary_and_records|::AtomicBuiltinBoundarySpec {
+    let wait32_spec: |ops_boundary_and_records|::AtomicBuiltinBoundarySpec = |ops_boundary_and_records|::AtomicBuiltinBoundarySpec {
         builtin_kind: |ops_boundary_and_records|::BUILTIN_ATOMIC_WAIT32,
         is_memory64: false,
         addr_local: 0u32,
@@ -101,8 +115,9 @@ public machine test_wasm_boundary_builtins_and_installed_lookup(
         result_val_type: |atomics_and_memory64|::VALTYPE_I64,
         dst_local: 3u32
     };
-    let r_w32: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_boundary_atomic_builtin(@mutable bufs.ops[..], 0u64, w32_spec);
-    require_ok(r_w32.ok && r_w32.count >= 3u64 && bufs.ops[r_w32.count - 2u64].kind == |atomics_and_memory64|::OP_I64_EXTEND_I32_S && bufs.ops[r_w32.count - 1u64].kind == |atomics_and_memory64|::OP_LOCAL_SET);
+    let wait32_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_boundary_atomic_builtin(@mutable bufs.ops[..], 0u64, wait32_spec);
+    |wasm_test_support|::require_true(wait32_result.ok && wait32_result.count >= 3u64 && bufs.ops[wait32_result.count - 2u64].kind == |atomics_and_memory64|::OP_I64_EXTEND_I32_S
+        && bufs.ops[wait32_result.count - 1u64].kind == |atomics_and_memory64|::OP_LOCAL_SET);
 
     let notify_spec: |ops_boundary_and_records|::AtomicBuiltinBoundarySpec = |ops_boundary_and_records|::AtomicBuiltinBoundarySpec {
         builtin_kind: |ops_boundary_and_records|::BUILTIN_ATOMIC_NOTIFY,
@@ -114,24 +129,21 @@ public machine test_wasm_boundary_builtins_and_installed_lookup(
         result_val_type: |atomics_and_memory64|::VALTYPE_I32,
         dst_local: 0u32
     };
-    let r_ntf: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_boundary_atomic_builtin(@mutable bufs.ops[..], 0u64, notify_spec);
-    require_ok(r_ntf.ok && r_ntf.count >= 2u64 && bufs.ops[r_ntf.count - 2u64].subopcode == |atomics_and_memory64|::SUBOP_MEMORY_ATOMIC_NOTIFY
-        && bufs.ops[r_ntf.count - 1u64].kind == |atomics_and_memory64|::OP_DROP);
+    let notify_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_boundary_atomic_builtin(@mutable bufs.ops[..], 0u64, notify_spec);
+    |wasm_test_support|::require_true(notify_result.ok && notify_result.count >= 2u64 && bufs.ops[notify_result.count - 2u64].subopcode == |atomics_and_memory64|::SUBOP_MEMORY_ATOMIC_NOTIFY
+        && bufs.ops[notify_result.count - 1u64].kind == |atomics_and_memory64|::OP_DROP);
 
-    let bad_atomic: |ops_boundary_and_records|::AtomicBuiltinBoundarySpec = |ops_boundary_and_records|::AtomicBuiltinBoundarySpec {
+    let invalid_atomic_spec: |ops_boundary_and_records|::AtomicBuiltinBoundarySpec = |ops_boundary_and_records|::AtomicBuiltinBoundarySpec {
         builtin_kind: 99u8,
-        is_memory64: false,
-        addr_local: 0u32,
         operand_local: 1u32,
         timeout_local: 2u32,
-        has_scalar_result: false,
         result_val_type: |atomics_and_memory64|::VALTYPE_I32,
-        dst_local: 0u32
+        ..
     };
-    require_ok(!|entry|::wasm_emit_boundary_atomic_builtin(@mutable bufs.ops[..], 0u64, bad_atomic).ok);
+    |wasm_test_support|::require_true(!|entry|::wasm_emit_boundary_atomic_builtin(@mutable bufs.ops[..], 0u64, invalid_atomic_spec).ok);
 
     // 4. Direct call epilogue binds scalar or drops N results.
-    let r_call_bind: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_boundary_direct_call_epilogue(
+    let direct_call_bind_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_boundary_direct_call_epilogue(
         @mutable bufs.ops[..],
         0u64,
         5u32,
@@ -139,8 +151,9 @@ public machine test_wasm_boundary_builtins_and_installed_lookup(
         8u32,
         1u64
     );
-    require_ok(r_call_bind.ok && r_call_bind.count == 2u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_CALL && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_LOCAL_SET);
-    let r_call_drop: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_boundary_direct_call_epilogue(
+    |wasm_test_support|::require_true(direct_call_bind_result.ok && direct_call_bind_result.count == 2u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_CALL
+        && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_LOCAL_SET);
+    let direct_call_drop_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_boundary_direct_call_epilogue(
         @mutable bufs.ops[..],
         0u64,
         5u32,
@@ -148,7 +161,8 @@ public machine test_wasm_boundary_builtins_and_installed_lookup(
         0u32,
         2u64
     );
-    require_ok(r_call_drop.ok && r_call_drop.count == 3u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_DROP && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_DROP);
+    |wasm_test_support|::require_true(direct_call_drop_result.ok && direct_call_drop_result.count == 3u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_DROP
+        && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_DROP);
 }
 
 public machine test_wasm_record_inits_and_folded_arg_resolvers(
@@ -160,51 +174,44 @@ public machine test_wasm_record_inits_and_folded_arg_resolvers(
     // 1. Record field inits: uninitialized (0 ops) + zero-sized structural (0 ops) + i64 scalar (3 ops) + 16B structural (6 ops) = 9 ops.
     bufs.fields[0u64] = |ops_boundary_and_records|::RecordFieldInitSpec {
         kind: |ops_boundary_and_records|::FIELD_INIT_UNINITIALIZED,
-        dst_offset: 0u64,
         byte_size: 8u64,
-        val_or_src_local: 0u32,
-        src_offset: 0u64,
-        scalar_kind: 0u8,
-        int_bits: 0u16
+        ..
     };
     bufs.fields[1u64] = |ops_boundary_and_records|::RecordFieldInitSpec {
         kind: |ops_boundary_and_records|::FIELD_INIT_STRUCTURAL,
         dst_offset: 8u64,
-        byte_size: 0u64,
         val_or_src_local: 2u32,
         src_offset: 4u64,
-        scalar_kind: 0u8,
-        int_bits: 0u16
+        ..
     };
     bufs.fields[2u64] = |ops_boundary_and_records|::RecordFieldInitSpec {
         kind: |ops_boundary_and_records|::FIELD_INIT_SCALAR,
         dst_offset: 8u64,
         byte_size: 8u64,
         val_or_src_local: 3u32,
-        src_offset: 0u64,
-        scalar_kind: |mlay|::SCALAR_KIND_INT,
-        int_bits: 64u16
+        scalar_kind: |memory_layout|::SCALAR_KIND_INT,
+        int_bits: 64u16,
+        ..
     };
     bufs.fields[3u64] = |ops_boundary_and_records|::RecordFieldInitSpec {
         kind: |ops_boundary_and_records|::FIELD_INIT_STRUCTURAL,
         dst_offset: 16u64,
         byte_size: 16u64,
         val_or_src_local: 4u32,
-        src_offset: 0u64,
-        scalar_kind: 0u8,
-        int_bits: 0u16
+        ..
     };
-    let r_rec: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_record_field_inits(
+    let record_init_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_record_field_inits(
         @mutable bufs.ops[..],
         0u64,
         0u32,
         false,
         @bufs.fields[0u64..4u64]
     );
-    require_ok(r_rec.ok && r_rec.count == 9u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_STORE && bufs.ops[8u64].kind == |atomics_and_memory64|::OP_MEMORY_COPY);
+    |wasm_test_support|::require_true(record_init_result.ok && record_init_result.count == 9u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_STORE
+        && bufs.ops[8u64].kind == |atomics_and_memory64|::OP_MEMORY_COPY);
 
     // 2. Folded resolve_borrowed_target_ptr: Reference folds offset+ref_addr_offset into 2 ops (load + set), non-reference uses 1 or 3 ops.
-    let r_ref: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_resolve_borrowed_target_ptr(
+    let borrowed_reference_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_resolve_borrowed_target_ptr(
         @mutable bufs.ops[..],
         0u64,
         16u64,
@@ -213,10 +220,10 @@ public machine test_wasm_record_inits_and_folded_arg_resolvers(
         5u32,
         true
     );
-    require_ok(r_ref.ok && r_ref.count == 2u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_I64_LOAD && bufs.ops[0u64].mem_offset == 24u64
-        && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_LOCAL_SET);
+    |wasm_test_support|::require_true(borrowed_reference_result.ok && borrowed_reference_result.count == 2u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_I64_LOAD
+        && bufs.ops[0u64].mem_offset == 24u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_LOCAL_SET);
 
-    let r_val0: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_resolve_borrowed_target_ptr(
+    let borrowed_value0_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_resolve_borrowed_target_ptr(
         @mutable bufs.ops[..],
         0u64,
         0u64,
@@ -225,9 +232,9 @@ public machine test_wasm_record_inits_and_folded_arg_resolvers(
         5u32,
         false
     );
-    require_ok(r_val0.ok && r_val0.count == 1u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_LOCAL_SET);
+    |wasm_test_support|::require_true(borrowed_value0_result.ok && borrowed_value0_result.count == 1u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_LOCAL_SET);
 
-    let r_val12: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_resolve_borrowed_target_ptr(
+    let borrowed_value12_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_resolve_borrowed_target_ptr(
         @mutable bufs.ops[..],
         0u64,
         12u64,
@@ -236,10 +243,11 @@ public machine test_wasm_record_inits_and_folded_arg_resolvers(
         5u32,
         false
     );
-    require_ok(r_val12.ok && r_val12.count == 3u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I32_ADD && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_LOCAL_SET);
+    |wasm_test_support|::require_true(borrowed_value12_result.ok && borrowed_value12_result.count == 3u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I32_ADD
+        && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_LOCAL_SET);
 
     // 3. Folded resolve_slice_ptr_len uses LocalTee + folded offsets in exactly 6 ops.
-    let r_sl: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_resolve_slice_ptr_len(
+    let slice_resolve_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_resolve_slice_ptr_len(
         @mutable bufs.ops[..],
         0u64,
         16u64,
@@ -249,8 +257,8 @@ public machine test_wasm_record_inits_and_folded_arg_resolvers(
         9u32,
         false
     );
-    require_ok(r_sl.ok && r_sl.count == 6u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_LOCAL_TEE && bufs.ops[1u64].mem_offset == 16u64
-        && bufs.ops[4u64].mem_offset == 20u64);
+    |wasm_test_support|::require_true(slice_resolve_result.ok && slice_resolve_result.count == 6u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_LOCAL_TEE
+        && bufs.ops[1u64].mem_offset == 16u64 && bufs.ops[4u64].mem_offset == 20u64);
 }
 
 public machine test_resident_slice_descriptor(
@@ -267,26 +275,26 @@ public machine test_resident_slice_descriptor(
         elements: 14u32,
         is_memory64: false
     };
-    let short: |atomics_and_memory64|::EmitStreamResult = |ops_boundary_and_records|::emit_resident_slice(@mutable bufs.ops[..16u64], 1u64, view);
-    require_ok(!short.ok && short.count == 1u64);
-    let narrow: |atomics_and_memory64|::EmitStreamResult = |ops_boundary_and_records|::emit_resident_slice(@mutable bufs.ops[..17u64], 1u64, view);
-    require_ok(narrow.ok && narrow.count == 17u64);
-    require_ok(bufs.ops[1u64].kind == |atomics_and_memory64|::OP_LOCAL_GET && bufs.ops[1u64].imm_u32 == view.count);
-    require_ok(bufs.ops[3u64].imm_u64 == 4294967295u64 && bufs.ops[4u64].kind == |atomics_and_memory64|::OP_I64_GT_U);
-    require_ok(bufs.ops[6u64].kind == |atomics_and_memory64|::OP_UNREACHABLE && bufs.ops[9u64].kind == |atomics_and_memory64|::OP_I32_WRAP_I64);
-    require_ok(bufs.ops[10u64].kind == |atomics_and_memory64|::OP_LOCAL_SET && bufs.ops[10u64].imm_u32 == view.elements);
-    require_ok(bufs.ops[11u64].imm_u32 == view.descriptor && bufs.ops[12u64].imm_u32 == view.base);
-    require_ok(bufs.ops[13u64].kind == |atomics_and_memory64|::OP_I32_STORE && bufs.ops[13u64].mem_offset == 0u64);
-    require_ok(bufs.ops[14u64].imm_u32 == view.descriptor && bufs.ops[15u64].imm_u32 == view.elements);
-    require_ok(bufs.ops[16u64].kind == |atomics_and_memory64|::OP_I32_STORE && bufs.ops[16u64].mem_offset == 4u64);
+    let short_result: |atomics_and_memory64|::EmitStreamResult = |ops_boundary_and_records|::emit_resident_slice(@mutable bufs.ops[..16u64], 1u64, view);
+    |wasm_test_support|::require_true(!short_result.ok && short_result.count == 1u64);
+    let narrow_result: |atomics_and_memory64|::EmitStreamResult = |ops_boundary_and_records|::emit_resident_slice(@mutable bufs.ops[..17u64], 1u64, view);
+    |wasm_test_support|::require_true(narrow_result.ok && narrow_result.count == 17u64);
+    |wasm_test_support|::require_true(bufs.ops[1u64].kind == |atomics_and_memory64|::OP_LOCAL_GET && bufs.ops[1u64].imm_u32 == view.count);
+    |wasm_test_support|::require_true(bufs.ops[3u64].imm_u64 == 4294967295u64 && bufs.ops[4u64].kind == |atomics_and_memory64|::OP_I64_GT_U);
+    |wasm_test_support|::require_true(bufs.ops[6u64].kind == |atomics_and_memory64|::OP_UNREACHABLE && bufs.ops[9u64].kind == |atomics_and_memory64|::OP_I32_WRAP_I64);
+    |wasm_test_support|::require_true(bufs.ops[10u64].kind == |atomics_and_memory64|::OP_LOCAL_SET && bufs.ops[10u64].imm_u32 == view.elements);
+    |wasm_test_support|::require_true(bufs.ops[11u64].imm_u32 == view.descriptor && bufs.ops[12u64].imm_u32 == view.base);
+    |wasm_test_support|::require_true(bufs.ops[13u64].kind == |atomics_and_memory64|::OP_I32_STORE && bufs.ops[13u64].mem_offset == 0u64);
+    |wasm_test_support|::require_true(bufs.ops[14u64].imm_u32 == view.descriptor && bufs.ops[15u64].imm_u32 == view.elements);
+    |wasm_test_support|::require_true(bufs.ops[16u64].kind == |atomics_and_memory64|::OP_I32_STORE && bufs.ops[16u64].mem_offset == 4u64);
 
     view.is_memory64 = true;
-    let wide: |atomics_and_memory64|::EmitStreamResult = |ops_boundary_and_records|::emit_resident_slice(@mutable bufs.ops[..6u64], 0u64, view);
-    require_ok(wide.ok && wide.count == 6u64);
-    require_ok(bufs.ops[0u64].imm_u32 == view.descriptor && bufs.ops[1u64].imm_u32 == view.base);
-    require_ok(bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_STORE && bufs.ops[2u64].mem_offset == 0u64);
-    require_ok(bufs.ops[3u64].imm_u32 == view.descriptor && bufs.ops[4u64].imm_u32 == view.count);
-    require_ok(bufs.ops[5u64].kind == |atomics_and_memory64|::OP_I64_STORE && bufs.ops[5u64].mem_offset == 8u64);
+    let wide_result: |atomics_and_memory64|::EmitStreamResult = |ops_boundary_and_records|::emit_resident_slice(@mutable bufs.ops[..6u64], 0u64, view);
+    |wasm_test_support|::require_true(wide_result.ok && wide_result.count == 6u64);
+    |wasm_test_support|::require_true(bufs.ops[0u64].imm_u32 == view.descriptor && bufs.ops[1u64].imm_u32 == view.base);
+    |wasm_test_support|::require_true(bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_STORE && bufs.ops[2u64].mem_offset == 0u64);
+    |wasm_test_support|::require_true(bufs.ops[3u64].imm_u32 == view.descriptor && bufs.ops[4u64].imm_u32 == view.count);
+    |wasm_test_support|::require_true(bufs.ops[5u64].kind == |atomics_and_memory64|::OP_I64_STORE && bufs.ops[5u64].mem_offset == 8u64);
 }
 
 public machine test_resident_custody_transitions(
@@ -295,80 +303,59 @@ public machine test_resident_custody_transitions(
     satisfies WasmOpsBoundaryTests::run
     crashes? Trap
 {
-    require_ok(bufs.ops.length == 64u64);
+    |wasm_test_support|::require_true(bufs.ops.length == 64u64);
     // Positive twins: AdoptZeroed and RetirePlain with structural result and known zero-byte layout emit 0 ops.
-    let adopt_req: |ops_boundary_and_records|::ResidentCustodyRequest = |ops_boundary_and_records|::ResidentCustodyRequest {
-        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_ADOPT_ZEROED,
-        has_structural_result: true,
-        result_place: 42u64,
-        result_structural_type: 99u64,
-        has_known_layout: true,
-        layout_byte_size: 0u64
-    };
-    let adopt_res: |ops_boundary_and_records|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(adopt_req);
-    require_ok(adopt_res.status == |ops_boundary_and_records|::CUSTODY_OK && adopt_res.registered_place && adopt_res.place == 42u64 && adopt_res.structural_type == 99u64
-        && adopt_res.emitted_op_count == 0u64);
+    let adopt_result: |ops_boundary_and_records|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(resident_custody_request(
+        |ops_boundary_and_records|::CORE_RESIDENT_OP_ADOPT_ZEROED,
+        true,
+        42u64,
+        99u64,
+        true,
+        0u64
+    ));
+    |wasm_test_support|::require_true(adopt_result.status == |ops_boundary_and_records|::CUSTODY_OK && adopt_result.registered_place && adopt_result.place == 42u64
+        && adopt_result.structural_type == 99u64 && adopt_result.emitted_op_count == 0u64);
 
-    let retire_req: |ops_boundary_and_records|::ResidentCustodyRequest = |ops_boundary_and_records|::ResidentCustodyRequest {
-        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_RETIRE_PLAIN,
-        has_structural_result: true,
-        result_place: 77u64,
-        result_structural_type: 123u64,
-        has_known_layout: true,
-        layout_byte_size: 0u64
-    };
-    let retire_res: |ops_boundary_and_records|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(retire_req);
-    require_ok(retire_res.status == |ops_boundary_and_records|::CUSTODY_OK && retire_res.registered_place && retire_res.place == 77u64 && retire_res.structural_type == 123u64
-        && retire_res.emitted_op_count == 0u64);
+    let retire_result: |ops_boundary_and_records|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(resident_custody_request(
+        |ops_boundary_and_records|::CORE_RESIDENT_OP_RETIRE_PLAIN,
+        true,
+        77u64,
+        123u64,
+        true,
+        0u64
+    ));
+    |wasm_test_support|::require_true(retire_result.status == |ops_boundary_and_records|::CUSTODY_OK && retire_result.registered_place && retire_result.place == 77u64
+        && retire_result.structural_type == 123u64 && retire_result.emitted_op_count == 0u64);
 
-    // Negative twins: runtime-effect ops (ZeroInitialize, Relocate), unknown op, non-structural result, missing layout, and non-zero size fail closed.
-    let zero_init_res: |ops_boundary_and_records|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(|ops_boundary_and_records|::ResidentCustodyRequest {
-        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_ZERO_INITIALIZE,
-        has_structural_result: true,
-        result_place: 42u64,
-        result_structural_type: 99u64,
-        has_known_layout: true,
-        layout_byte_size: 0u64
-    });
-    require_ok(zero_init_res.status == |ops_boundary_and_records|::CUSTODY_ERR_UNSUPPORTED_OP && !zero_init_res.registered_place);
+    // Negative twins: runtime-effect ops (ZeroInitialize, Relocate), non-structural result, missing layout, and non-zero size fail closed.
+    require_custody_refusal(
+        resident_custody_request(|ops_boundary_and_records|::CORE_RESIDENT_OP_ZERO_INITIALIZE, true, 42u64, 99u64, true, 0u64),
+        |ops_boundary_and_records|::CUSTODY_ERR_UNSUPPORTED_OP
+    );
+    require_custody_refusal(
+        resident_custody_request(|ops_boundary_and_records|::CORE_RESIDENT_OP_RELOCATE, true, 42u64, 99u64, true, 0u64),
+        |ops_boundary_and_records|::CUSTODY_ERR_UNSUPPORTED_OP
+    );
+    require_custody_refusal(
+        resident_custody_request(|ops_boundary_and_records|::CORE_RESIDENT_OP_ADOPT_ZEROED, false, 42u64, 99u64, true, 0u64),
+        |ops_boundary_and_records|::CUSTODY_ERR_NON_STRUCTURAL_RESULT
+    );
+    require_custody_refusal(
+        resident_custody_request(|ops_boundary_and_records|::CORE_RESIDENT_OP_ADOPT_ZEROED, true, 42u64, 99u64, false, 0u64),
+        |ops_boundary_and_records|::CUSTODY_ERR_UNKNOWN_LAYOUT
+    );
+    require_custody_refusal(
+        resident_custody_request(|ops_boundary_and_records|::CORE_RESIDENT_OP_ADOPT_ZEROED, true, 42u64, 99u64, true, 8u64),
+        |ops_boundary_and_records|::CUSTODY_ERR_NON_ZERO_SIZE
+    );
 
-    let relocate_res: |ops_boundary_and_records|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(|ops_boundary_and_records|::ResidentCustodyRequest {
-        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_RELOCATE,
-        has_structural_result: true,
-        result_place: 42u64,
-        result_structural_type: 99u64,
-        has_known_layout: true,
-        layout_byte_size: 0u64
-    });
-    require_ok(relocate_res.status == |ops_boundary_and_records|::CUSTODY_ERR_UNSUPPORTED_OP && !relocate_res.registered_place);
-
-    let non_struct_res: |ops_boundary_and_records|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(|ops_boundary_and_records|::ResidentCustodyRequest {
-        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_ADOPT_ZEROED,
-        has_structural_result: false,
-        result_place: 42u64,
-        result_structural_type: 99u64,
-        has_known_layout: true,
-        layout_byte_size: 0u64
-    });
-    require_ok(non_struct_res.status == |ops_boundary_and_records|::CUSTODY_ERR_NON_STRUCTURAL_RESULT && !non_struct_res.registered_place);
-
-    let no_layout_res: |ops_boundary_and_records|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(|ops_boundary_and_records|::ResidentCustodyRequest {
-        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_ADOPT_ZEROED,
-        has_structural_result: true,
-        result_place: 42u64,
-        result_structural_type: 99u64,
-        has_known_layout: false,
-        layout_byte_size: 0u64
-    });
-    require_ok(no_layout_res.status == |ops_boundary_and_records|::CUSTODY_ERR_UNKNOWN_LAYOUT && !no_layout_res.registered_place);
-
-    let nonzero_res: |ops_boundary_and_records|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(|ops_boundary_and_records|::ResidentCustodyRequest {
-        operation: |ops_boundary_and_records|::CORE_RESIDENT_OP_ADOPT_ZEROED,
-        has_structural_result: true,
-        result_place: 42u64,
-        result_structural_type: 99u64,
-        has_known_layout: true,
-        layout_byte_size: 8u64
-    });
-    require_ok(nonzero_res.status == |ops_boundary_and_records|::CUSTODY_ERR_NON_ZERO_SIZE && !nonzero_res.registered_place);
+    machine require_custody_refusal(
+        request: |ops_boundary_and_records|::ResidentCustodyRequest,
+        expected_status: u8
+    )
+        crashes? Trap
+    {
+        let outcome: |ops_boundary_and_records|::ResidentCustodyResult = |entry|::wasm_lower_resident_custody_transition(request);
+        |wasm_test_support|::require_true(outcome.status == expected_status && !outcome.registered_place);
+    }
 }

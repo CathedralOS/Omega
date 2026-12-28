@@ -1,9 +1,9 @@
 use {native_abstract_operations}/abstract_operation_program.omg;
-use binary/leb128.omg;
-use binary/module_codec.omg;
 use lowering/atomics_and_memory64.omg;
 use lowering/operations/ops_views_and_refs.omg;
 use wasm.omg as entry;
+use wasm_test_support.omg;
+use binary/wasm_codec_test_support.omg;
 
 public data OpsViewsTestBufs {
     ops: [|atomics_and_memory64|::WasmOp; 64];
@@ -26,17 +26,36 @@ public trait WasmOpsViewsTests {
         crashes? Trap;
 }
 
-machine require_ok(
-    condition: bool8
-)
-    crashes? Trap
-    ensures condition
-{
-    transition condition {
-        true -> {},
-        _ -> {
-            crash Trap;
-        }
+machine integer_compare_request(
+    compare_kind: u8,
+    left_scalar_type: u8,
+    right_scalar_type: u8
+) -> |ops_views_and_refs|::IntCompareRequest {
+    |ops_views_and_refs|::IntCompareRequest {
+        cmp_kind: compare_kind,
+        left_scalar_type: left_scalar_type,
+        right_scalar_type: right_scalar_type,
+        left_local: 0u32,
+        right_local: 1u32,
+        dst_local: 2u32
+    }
+}
+
+machine byte_access_request(
+    is_memory64: bool8,
+    scalar_type: u8,
+    index_scalar_type: u8,
+    length_scalar_type: u8
+) -> |ops_views_and_refs|::ByteAccessRequest {
+    |ops_views_and_refs|::ByteAccessRequest {
+        is_memory64: is_memory64,
+        scalar_type: scalar_type,
+        src_desc_offset: 0u64,
+        index_local: 1u32,
+        index_scalar_type: index_scalar_type,
+        length_local: 2u32,
+        length_scalar_type: length_scalar_type,
+        tmp_i64_b: 5u32
     }
 }
 
@@ -47,42 +66,35 @@ public machine test_wasm_stride_scaling_and_new_opcodes(
     crashes? Trap
 {
     // Canonical binary encodings for newly added OP_I32_DIV_U (0x6E), OP_I32_LOAD (0x28), OP_I32_LOAD8_U (0x2D).
-    let e_div: |leb128|::EncodeResult = |module_codec|::encode_wasm_op(
+    |wasm_codec_test_support|::require_encoded_simple_op(@mutable bufs.bytes[..], |atomics_and_memory64|::OP_I32_DIV_U, 0x6Eu8);
+    let load32_length: u64 = |wasm_codec_test_support|::encode_wasm_op_checked(
         @mutable bufs.bytes[..],
-        0u64,
-        |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I32_DIV_U)
-    );
-    require_ok(e_div.status == |leb128|::CODEC_OK && e_div.next_cursor == 1u64 && bufs.bytes[0u64] == 0x6Eu8);
-    let e_ld: |leb128|::EncodeResult = |module_codec|::encode_wasm_op(
-        @mutable bufs.bytes[..],
-        0u64,
         |atomics_and_memory64|::wasm_op_mem(|atomics_and_memory64|::OP_I32_LOAD, 0u32, 4u64)
     );
-    require_ok(e_ld.status == |leb128|::CODEC_OK && e_ld.next_cursor == 3u64 && bufs.bytes[0u64] == 0x28u8 && bufs.bytes[2u64] == 4u8);
-    let e_ld8: |leb128|::EncodeResult = |module_codec|::encode_wasm_op(
+    |wasm_test_support|::require_true(load32_length == 3u64 && bufs.bytes[0u64] == 0x28u8 && bufs.bytes[2u64] == 4u8);
+    let load8_length: u64 = |wasm_codec_test_support|::encode_wasm_op_checked(
         @mutable bufs.bytes[..],
-        0u64,
         |atomics_and_memory64|::wasm_op_mem(|atomics_and_memory64|::OP_I32_LOAD8_U, 0u32, 0u64)
     );
-    require_ok(e_ld8.status == |leb128|::CODEC_OK && e_ld8.next_cursor == 3u64 && bufs.bytes[0u64] == 0x2Du8);
+    |wasm_test_support|::require_true(load8_length == 3u64 && bufs.bytes[0u64] == 0x2Du8);
 
     // Unit stride elides both mul and div_u completely (0 ops).
-    require_ok(|entry|::wasm_emit_stride_mul(1u64, false, @mutable bufs.ops[..], 0u64).count == 0u64);
-    require_ok(|entry|::wasm_emit_stride_div_u(1u64, true, @mutable bufs.ops[..], 0u64).count == 0u64);
+    |wasm_test_support|::require_true(|entry|::wasm_emit_stride_mul(1u64, false, @mutable bufs.ops[..], 0u64).count == 0u64);
+    |wasm_test_support|::require_true(|entry|::wasm_emit_stride_div_u(1u64, true, @mutable bufs.ops[..], 0u64).count == 0u64);
 
     // Power-of-two strides strength-reduce to shl / shr_u.
-    let emission_step_8: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_stride_mul(8u64, false, @mutable bufs.ops[..], 0u64);
-    require_ok(emission_step_8.ok && emission_step_8.count == 2u64 && bufs.ops[0u64].imm_u32 == 3u32 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I32_SHL);
+    let stride_mul8_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_stride_mul(8u64, false, @mutable bufs.ops[..], 0u64);
+    |wasm_test_support|::require_true(stride_mul8_result.ok && stride_mul8_result.count == 2u64 && bufs.ops[0u64].imm_u32 == 3u32 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I32_SHL);
 
-    let emission_step_16: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_stride_div_u(16u64, true, @mutable bufs.ops[..], 0u64);
-    require_ok(emission_step_16.ok && emission_step_16.count == 2u64 && bufs.ops[0u64].imm_u64 == 4u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I64_SHR_U);
+    let stride_div16_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_stride_div_u(16u64, true, @mutable bufs.ops[..], 0u64);
+    |wasm_test_support|::require_true(stride_div16_result.ok && stride_div16_result.count == 2u64 && bufs.ops[0u64].imm_u64 == 4u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I64_SHR_U);
 
     // Non-power-of-two strides emit mul / div_u.
-    let emission_step_12: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_stride_mul(12u64, false, @mutable bufs.ops[..], 0u64);
-    require_ok(emission_step_12.ok && emission_step_12.count == 2u64 && bufs.ops[0u64].imm_u32 == 12u32 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I32_MUL);
+    let stride_mul12_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_stride_mul(12u64, false, @mutable bufs.ops[..], 0u64);
+    |wasm_test_support|::require_true(stride_mul12_result.ok && stride_mul12_result.count == 2u64 && bufs.ops[0u64].imm_u32 == 12u32 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I32_MUL);
 
-    let emission_step_2: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_stride_div_u(12u64, false, @mutable bufs.ops[..], 0u64);
-    require_ok(emission_step_2.ok && emission_step_2.count == 2u64 && bufs.ops[0u64].imm_u32 == 12u32 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I32_DIV_U);
+    let stride_div12_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_stride_div_u(12u64, false, @mutable bufs.ops[..], 0u64);
+    |wasm_test_support|::require_true(stride_div12_result.ok && stride_div12_result.count == 2u64 && bufs.ops[0u64].imm_u32 == 12u32 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I32_DIV_U);
 }
 
 public machine test_wasm_mixed_sign_int_cmp_and_views_refs(
@@ -92,55 +104,56 @@ public machine test_wasm_mixed_sign_int_cmp_and_views_refs(
     crashes? Trap
 {
     // 1. Same-sign i32 < i32 emits 4 ops with i32.lt_s.
-    let req_same: |ops_views_and_refs|::IntCompareRequest = |ops_views_and_refs|::IntCompareRequest {
-        cmp_kind: |ops_views_and_refs|::INT_CMP_LESS_THAN,
-        left_scalar_type: |abstract_operation_program|::SCALAR_TYPE_I32,
-        right_scalar_type: |abstract_operation_program|::SCALAR_TYPE_I32,
-        left_local: 0u32,
-        right_local: 1u32,
-        dst_local: 2u32
-    };
-    let r_same: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_integer_comparison_op(req_same, @mutable bufs.ops[..], 0u64);
-    require_ok(r_same.ok && r_same.count == 4u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I32_LT_S);
+    let same_sign_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_integer_comparison_op(
+        integer_compare_request(
+            |ops_views_and_refs|::INT_CMP_LESS_THAN,
+            |abstract_operation_program|::SCALAR_TYPE_I32,
+            |abstract_operation_program|::SCALAR_TYPE_I32
+        ),
+        @mutable bufs.ops[..],
+        0u64
+    );
+    |wasm_test_support|::require_true(same_sign_result.ok && same_sign_result.count == 4u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I32_LT_S);
 
     // 2. Mixed-sign i32 < u32: unsigned i32.lt_u OR (left < 0) -> 8 ops.
-    let req_mix_lt: |ops_views_and_refs|::IntCompareRequest = |ops_views_and_refs|::IntCompareRequest {
-        cmp_kind: |ops_views_and_refs|::INT_CMP_LESS_THAN,
-        left_scalar_type: |abstract_operation_program|::SCALAR_TYPE_I32,
-        right_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U32,
-        left_local: 0u32,
-        right_local: 1u32,
-        dst_local: 2u32
-    };
-    let r_mix_lt: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_integer_comparison_op(req_mix_lt, @mutable bufs.ops[..], 0u64);
-    require_ok(r_mix_lt.ok && r_mix_lt.count == 8u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I32_LT_U && bufs.ops[6u64].kind == |atomics_and_memory64|::OP_I32_OR);
+    let mixed_less_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_integer_comparison_op(
+        integer_compare_request(
+            |ops_views_and_refs|::INT_CMP_LESS_THAN,
+            |abstract_operation_program|::SCALAR_TYPE_I32,
+            |abstract_operation_program|::SCALAR_TYPE_U32
+        ),
+        @mutable bufs.ops[..],
+        0u64
+    );
+    |wasm_test_support|::require_true(mixed_less_result.ok && mixed_less_result.count == 8u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I32_LT_U
+        && bufs.ops[6u64].kind == |atomics_and_memory64|::OP_I32_OR);
 
     // 3. Mixed-sign u64 == i32: i64.eq AND !(right < 0) -> 9 ops.
-    let req_mix_eq: |ops_views_and_refs|::IntCompareRequest = |ops_views_and_refs|::IntCompareRequest {
-        cmp_kind: |ops_views_and_refs|::INT_CMP_EQUAL,
-        left_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-        right_scalar_type: |abstract_operation_program|::SCALAR_TYPE_I32,
-        left_local: 0u32,
-        right_local: 1u32,
-        dst_local: 2u32
-    };
-    let r_mix_eq: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_integer_comparison_op(req_mix_eq, @mutable bufs.ops[..], 0u64);
-    require_ok(r_mix_eq.ok && r_mix_eq.count == 9u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_EQ && bufs.ops[6u64].kind == |atomics_and_memory64|::OP_I32_EQZ
-        && bufs.ops[7u64].kind == |atomics_and_memory64|::OP_I32_AND);
+    let mixed_equal_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_integer_comparison_op(
+        integer_compare_request(
+            |ops_views_and_refs|::INT_CMP_EQUAL,
+            |abstract_operation_program|::SCALAR_TYPE_U64,
+            |abstract_operation_program|::SCALAR_TYPE_I32
+        ),
+        @mutable bufs.ops[..],
+        0u64
+    );
+    |wasm_test_support|::require_true(mixed_equal_result.ok && mixed_equal_result.count == 9u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_EQ
+        && bufs.ops[6u64].kind == |atomics_and_memory64|::OP_I32_EQZ && bufs.ops[7u64].kind == |atomics_and_memory64|::OP_I32_AND);
 
     // Negative twin: non-integer scalar type fails closed.
-    let req_bad: |ops_views_and_refs|::IntCompareRequest = |ops_views_and_refs|::IntCompareRequest {
-        cmp_kind: |ops_views_and_refs|::INT_CMP_EQUAL,
-        left_scalar_type: |abstract_operation_program|::SCALAR_TYPE_BOOL,
-        right_scalar_type: |abstract_operation_program|::SCALAR_TYPE_I32,
-        left_local: 0u32,
-        right_local: 1u32,
-        dst_local: 2u32
-    };
-    require_ok(!|entry|::wasm_emit_integer_comparison_op(req_bad, @mutable bufs.ops[..], 0u64).ok);
+    |wasm_test_support|::require_true(!|entry|::wasm_emit_integer_comparison_op(
+        integer_compare_request(
+            |ops_views_and_refs|::INT_CMP_EQUAL,
+            |abstract_operation_program|::SCALAR_TYPE_BOOL,
+            |abstract_operation_program|::SCALAR_TYPE_I32
+        ),
+        @mutable bufs.ops[..],
+        0u64
+    ).ok);
 
     // 4. Fused single-trap subslice with stride=8 (uses shl 3, single If/Unreachable/End) on wasm64.
-    let req_sub: |ops_views_and_refs|::SubsliceRequest = |ops_views_and_refs|::SubsliceRequest {
+    let subslice_request: |ops_views_and_refs|::SubsliceRequest = |ops_views_and_refs|::SubsliceRequest {
         is_memory64: true,
         pointer_size: 8u64,
         stride: 8u64,
@@ -153,23 +166,29 @@ public machine test_wasm_mixed_sign_int_cmp_and_views_refs(
         tmp_i64_b: 6u32,
         dst_ptr_local: 7u32
     };
-    let r_sub: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_subslice_bounds_and_descriptor(req_sub, @mutable bufs.ops[..], 0u64);
-    require_ok(r_sub.ok && r_sub.count == 26u64 && bufs.ops[6u64].kind == |atomics_and_memory64|::OP_I32_OR && bufs.ops[7u64].kind == |atomics_and_memory64|::OP_IF);
-    require_ok(bufs.ops[13u64].kind == |atomics_and_memory64|::OP_I64_SHL && bufs.ops[25u64].kind == |atomics_and_memory64|::OP_I64_STORE);
+    let subslice_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_subslice_bounds_and_descriptor(
+        subslice_request,
+        @mutable bufs.ops[..],
+        0u64
+    );
+    |wasm_test_support|::require_true(subslice_result.ok && subslice_result.count == 26u64 && bufs.ops[6u64].kind == |atomics_and_memory64|::OP_I32_OR
+        && bufs.ops[7u64].kind == |atomics_and_memory64|::OP_IF);
+    |wasm_test_support|::require_true(bufs.ops[13u64].kind == |atomics_and_memory64|::OP_I64_SHL && bufs.ops[25u64].kind == |atomics_and_memory64|::OP_I64_STORE);
 
     // 5. Bounds-checked element view indexing with stride=4 on wasm32 uses shl 2.
-    let req_index: |ops_views_and_refs|::ViewIndexRequest = |ops_views_and_refs|::ViewIndexRequest {
+    let view_index_request: |ops_views_and_refs|::ViewIndexRequest = |ops_views_and_refs|::ViewIndexRequest {
         is_memory64: false,
         stride: 4u64,
         src_desc_offset: 0u64,
         index_local: 0u32,
         length_local: 1u32
     };
-    let r_idx: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_view_element_addr(req_index, @mutable bufs.ops[..], 0u64);
-    require_ok(r_idx.ok && r_idx.count == 11u64 && bufs.ops[6u64].kind == |atomics_and_memory64|::OP_I32_LOAD && bufs.ops[9u64].kind == |atomics_and_memory64|::OP_I32_SHL);
+    let view_index_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_view_element_addr(view_index_request, @mutable bufs.ops[..], 0u64);
+    |wasm_test_support|::require_true(view_index_result.ok && view_index_result.count == 11u64 && bufs.ops[6u64].kind == |atomics_and_memory64|::OP_I32_LOAD
+        && bufs.ops[9u64].kind == |atomics_and_memory64|::OP_I32_SHL);
 
     // 6. LocalTee-optimized EstablishByteSequenceLiteral (6 ops) & zero-scratch EstablishReference (1 op / 3 ops).
-    let r_lit: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_establish_byte_sequence_literal(
+    let literal_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_establish_byte_sequence_literal(
         1024u64,
         12u64,
         4u64,
@@ -178,12 +197,26 @@ public machine test_wasm_mixed_sign_int_cmp_and_views_refs(
         @mutable bufs.ops[..],
         0u64
     );
-    require_ok(r_lit.ok && r_lit.count == 6u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_LOCAL_TEE && bufs.ops[5u64].mem_offset == 4u64);
+    |wasm_test_support|::require_true(literal_result.ok && literal_result.count == 6u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_LOCAL_TEE
+        && bufs.ops[5u64].mem_offset == 4u64);
 
-    let r_ref0: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_establish_reference_direct(0u64, 0u64, false, @mutable bufs.ops[..], 0u64);
-    require_ok(r_ref0.ok && r_ref0.count == 1u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_I32_STORE);
-    let r_ref8: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_establish_reference_direct(8u64, 0u64, true, @mutable bufs.ops[..], 0u64);
-    require_ok(r_ref8.ok && r_ref8.count == 3u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I64_ADD && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_STORE);
+    let reference_zero_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_establish_reference_direct(
+        0u64,
+        0u64,
+        false,
+        @mutable bufs.ops[..],
+        0u64
+    );
+    |wasm_test_support|::require_true(reference_zero_result.ok && reference_zero_result.count == 1u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_I32_STORE);
+    let reference_offset8_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_establish_reference_direct(
+        8u64,
+        0u64,
+        true,
+        @mutable bufs.ops[..],
+        0u64
+    );
+    |wasm_test_support|::require_true(reference_offset8_result.ok && reference_offset8_result.count == 3u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I64_ADD
+        && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_STORE);
 }
 
 public machine test_wasm_byte_access_address_and_widths(
@@ -193,132 +226,124 @@ public machine test_wasm_byte_access_address_and_widths(
     crashes? Trap
 {
     // Width-preserving load/store opcodes for unsigned u8/u32/u64.
-    let ld_u8: |ops_views_and_refs|::ByteAccessOpcodeResult = |entry|::wasm_byte_access_load_opcode(|abstract_operation_program|::SCALAR_TYPE_U8);
-    let ld_u32: |ops_views_and_refs|::ByteAccessOpcodeResult = |entry|::wasm_byte_access_load_opcode(|abstract_operation_program|::SCALAR_TYPE_U32);
-    let ld_u64: |ops_views_and_refs|::ByteAccessOpcodeResult = |entry|::wasm_byte_access_load_opcode(|abstract_operation_program|::SCALAR_TYPE_U64);
-    require_ok(ld_u8.ok && ld_u8.opcode == |atomics_and_memory64|::OP_I32_LOAD8_U);
-    require_ok(ld_u32.ok && ld_u32.opcode == |atomics_and_memory64|::OP_I32_LOAD);
-    require_ok(ld_u64.ok && ld_u64.opcode == |atomics_and_memory64|::OP_I64_LOAD);
+    let load_u8: |ops_views_and_refs|::ByteAccessOpcodeResult = |entry|::wasm_byte_access_load_opcode(|abstract_operation_program|::SCALAR_TYPE_U8);
+    let load_u32: |ops_views_and_refs|::ByteAccessOpcodeResult = |entry|::wasm_byte_access_load_opcode(|abstract_operation_program|::SCALAR_TYPE_U32);
+    let load_u64: |ops_views_and_refs|::ByteAccessOpcodeResult = |entry|::wasm_byte_access_load_opcode(|abstract_operation_program|::SCALAR_TYPE_U64);
+    |wasm_test_support|::require_true(load_u8.ok && load_u8.opcode == |atomics_and_memory64|::OP_I32_LOAD8_U);
+    |wasm_test_support|::require_true(load_u32.ok && load_u32.opcode == |atomics_and_memory64|::OP_I32_LOAD);
+    |wasm_test_support|::require_true(load_u64.ok && load_u64.opcode == |atomics_and_memory64|::OP_I64_LOAD);
 
-    let st_u8: |ops_views_and_refs|::ByteAccessOpcodeResult = |entry|::wasm_byte_access_store_opcode(|abstract_operation_program|::SCALAR_TYPE_U8);
-    let st_u32: |ops_views_and_refs|::ByteAccessOpcodeResult = |entry|::wasm_byte_access_store_opcode(|abstract_operation_program|::SCALAR_TYPE_U32);
-    let st_u64: |ops_views_and_refs|::ByteAccessOpcodeResult = |entry|::wasm_byte_access_store_opcode(|abstract_operation_program|::SCALAR_TYPE_U64);
-    require_ok(st_u8.ok && st_u8.opcode == |atomics_and_memory64|::OP_I32_STORE8);
-    require_ok(st_u32.ok && st_u32.opcode == |atomics_and_memory64|::OP_I32_STORE);
-    require_ok(st_u64.ok && st_u64.opcode == |atomics_and_memory64|::OP_I64_STORE);
+    let store_u8: |ops_views_and_refs|::ByteAccessOpcodeResult = |entry|::wasm_byte_access_store_opcode(|abstract_operation_program|::SCALAR_TYPE_U8);
+    let store_u32: |ops_views_and_refs|::ByteAccessOpcodeResult = |entry|::wasm_byte_access_store_opcode(|abstract_operation_program|::SCALAR_TYPE_U32);
+    let store_u64: |ops_views_and_refs|::ByteAccessOpcodeResult = |entry|::wasm_byte_access_store_opcode(|abstract_operation_program|::SCALAR_TYPE_U64);
+    |wasm_test_support|::require_true(store_u8.ok && store_u8.opcode == |atomics_and_memory64|::OP_I32_STORE8);
+    |wasm_test_support|::require_true(store_u32.ok && store_u32.opcode == |atomics_and_memory64|::OP_I32_STORE);
+    |wasm_test_support|::require_true(store_u64.ok && store_u64.opcode == |atomics_and_memory64|::OP_I64_STORE);
 
     // Negative twins for opcode selection: signed, unsupported integer width, and non-integer fail closed.
-    require_ok(!|entry|::wasm_byte_access_load_opcode(|abstract_operation_program|::SCALAR_TYPE_I8).ok);
-    require_ok(!|entry|::wasm_byte_access_load_opcode(|abstract_operation_program|::SCALAR_TYPE_I32).ok);
-    require_ok(!|entry|::wasm_byte_access_load_opcode(|abstract_operation_program|::SCALAR_TYPE_I64).ok);
-    require_ok(!|entry|::wasm_byte_access_store_opcode(|abstract_operation_program|::SCALAR_TYPE_I32).ok);
-    require_ok(!|entry|::wasm_byte_access_load_opcode(|abstract_operation_program|::SCALAR_TYPE_BOOL).ok);
-    require_ok(!|entry|::wasm_byte_access_store_opcode(|abstract_operation_program|::SCALAR_TYPE_U16).ok);
+    |wasm_test_support|::require_true(!|entry|::wasm_byte_access_load_opcode(|abstract_operation_program|::SCALAR_TYPE_I8).ok);
+    |wasm_test_support|::require_true(!|entry|::wasm_byte_access_load_opcode(|abstract_operation_program|::SCALAR_TYPE_I32).ok);
+    |wasm_test_support|::require_true(!|entry|::wasm_byte_access_load_opcode(|abstract_operation_program|::SCALAR_TYPE_I64).ok);
+    |wasm_test_support|::require_true(!|entry|::wasm_byte_access_store_opcode(|abstract_operation_program|::SCALAR_TYPE_I32).ok);
+    |wasm_test_support|::require_true(!|entry|::wasm_byte_access_load_opcode(|abstract_operation_program|::SCALAR_TYPE_BOOL).ok);
+    |wasm_test_support|::require_true(!|entry|::wasm_byte_access_store_opcode(|abstract_operation_program|::SCALAR_TYPE_U16).ok);
 
     // Positive: u8 on wasm64 with u64 index/length skips remaining-extent subtraction (9 ops total).
-    let req_u8: |ops_views_and_refs|::ByteAccessRequest = |ops_views_and_refs|::ByteAccessRequest {
-        is_memory64: true,
-        scalar_type: |abstract_operation_program|::SCALAR_TYPE_U8,
-        src_desc_offset: 0u64,
-        index_local: 1u32,
-        index_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-        length_local: 2u32,
-        length_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-        tmp_i64_b: 5u32
-    };
-    let r_u8: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_byte_access_address(req_u8, @mutable bufs.ops[..], 0u64);
-    require_ok(r_u8.ok && r_u8.count == 9u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_GE_U && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_IF
-        && bufs.ops[6u64].kind == |atomics_and_memory64|::OP_I64_LOAD && bufs.ops[8u64].kind == |atomics_and_memory64|::OP_I64_ADD);
+    let access_u8_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_byte_access_address(
+        byte_access_request(
+            true,
+            |abstract_operation_program|::SCALAR_TYPE_U8,
+            |abstract_operation_program|::SCALAR_TYPE_U64,
+            |abstract_operation_program|::SCALAR_TYPE_U64
+        ),
+        @mutable bufs.ops[..],
+        0u64
+    );
+    |wasm_test_support|::require_true(access_u8_result.ok && access_u8_result.count == 9u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_GE_U
+        && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_IF && bufs.ops[6u64].kind == |atomics_and_memory64|::OP_I64_LOAD && bufs.ops[8u64].kind == |atomics_and_memory64|::OP_I64_ADD);
 
     // Positive: u32 on wasm64 emits full-extent check (index >= length || (length - index) < 4) -> 15 ops.
-    let req_u32: |ops_views_and_refs|::ByteAccessRequest = |ops_views_and_refs|::ByteAccessRequest {
-        is_memory64: true,
-        scalar_type: |abstract_operation_program|::SCALAR_TYPE_U32,
-        src_desc_offset: 0u64,
-        index_local: 1u32,
-        index_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-        length_local: 2u32,
-        length_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-        tmp_i64_b: 5u32
-    };
-    let r_u32: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_byte_access_address(req_u32, @mutable bufs.ops[..], 0u64);
-    require_ok(r_u32.ok && r_u32.count == 15u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_GE_U && bufs.ops[5u64].kind == |atomics_and_memory64|::OP_I64_SUB
-        && bufs.ops[6u64].kind == |atomics_and_memory64|::OP_I64_CONST && bufs.ops[6u64].imm_u64 == 4u64 && bufs.ops[7u64].kind == |atomics_and_memory64|::OP_I64_LT_U
-        && bufs.ops[8u64].kind == |atomics_and_memory64|::OP_I32_OR && bufs.ops[9u64].kind == |atomics_and_memory64|::OP_IF);
+    let access_u32_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_byte_access_address(
+        byte_access_request(
+            true,
+            |abstract_operation_program|::SCALAR_TYPE_U32,
+            |abstract_operation_program|::SCALAR_TYPE_U64,
+            |abstract_operation_program|::SCALAR_TYPE_U64
+        ),
+        @mutable bufs.ops[..],
+        0u64
+    );
+    |wasm_test_support|::require_true(access_u32_result.ok && access_u32_result.count == 15u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_GE_U
+        && bufs.ops[5u64].kind == |atomics_and_memory64|::OP_I64_SUB && bufs.ops[6u64].kind == |atomics_and_memory64|::OP_I64_CONST && bufs.ops[6u64].imm_u64 == 4u64
+        && bufs.ops[7u64].kind == |atomics_and_memory64|::OP_I64_LT_U && bufs.ops[8u64].kind == |atomics_and_memory64|::OP_I32_OR && bufs.ops[9u64].kind == |atomics_and_memory64|::OP_IF);
 
     // Positive: u64 on wasm32 with u64 index/length runs full-extent check (width 8) BEFORE checked u64->i32 narrowing.
-    let req_u64_m32: |ops_views_and_refs|::ByteAccessRequest = |ops_views_and_refs|::ByteAccessRequest {
-        is_memory64: false,
-        scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-        src_desc_offset: 0u64,
-        index_local: 1u32,
-        index_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-        length_local: 2u32,
-        length_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-        tmp_i64_b: 5u32
-    };
-    let r_u64: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_byte_access_address(req_u64_m32, @mutable bufs.ops[..], 0u64);
-    require_ok(r_u64.ok && r_u64.count == 23u64 && bufs.ops[6u64].imm_u64 == 8u64 && bufs.ops[12u64].kind == |atomics_and_memory64|::OP_I32_LOAD
-        && bufs.ops[21u64].kind == |atomics_and_memory64|::OP_I32_WRAP_I64 && bufs.ops[22u64].kind == |atomics_and_memory64|::OP_I32_ADD);
+    let access_u64_wasm32_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_byte_access_address(
+        byte_access_request(
+            false,
+            |abstract_operation_program|::SCALAR_TYPE_U64,
+            |abstract_operation_program|::SCALAR_TYPE_U64,
+            |abstract_operation_program|::SCALAR_TYPE_U64
+        ),
+        @mutable bufs.ops[..],
+        0u64
+    );
+    |wasm_test_support|::require_true(access_u64_wasm32_result.ok && access_u64_wasm32_result.count == 23u64 && bufs.ops[6u64].imm_u64 == 8u64
+        && bufs.ops[12u64].kind == |atomics_and_memory64|::OP_I32_LOAD && bufs.ops[21u64].kind == |atomics_and_memory64|::OP_I32_WRAP_I64 && bufs.ops[22u64].kind == |atomics_and_memory64|::OP_I32_ADD);
 
     // Positive: u64 on wasm32 with u32 index/length zero-extends to i64 for the bounds check and keeps i32 for address add.
-    let req_u32_idx: |ops_views_and_refs|::ByteAccessRequest = |ops_views_and_refs|::ByteAccessRequest {
-        is_memory64: false,
-        scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-        src_desc_offset: 0u64,
-        index_local: 1u32,
-        index_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U32,
-        length_local: 2u32,
-        length_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U32,
-        tmp_i64_b: 5u32
-    };
-    let r_u32_idx: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_byte_access_address(req_u32_idx, @mutable bufs.ops[..], 0u64);
-    require_ok(r_u32_idx.ok && r_u32_idx.count == 19u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I64_EXTEND_I32_U && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_I64_EXTEND_I32_U
-        && bufs.ops[18u64].kind == |atomics_and_memory64|::OP_I32_ADD);
+    let access_u32_index_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_byte_access_address(
+        byte_access_request(
+            false,
+            |abstract_operation_program|::SCALAR_TYPE_U64,
+            |abstract_operation_program|::SCALAR_TYPE_U32,
+            |abstract_operation_program|::SCALAR_TYPE_U32
+        ),
+        @mutable bufs.ops[..],
+        0u64
+    );
+    |wasm_test_support|::require_true(access_u32_index_result.ok && access_u32_index_result.count == 19u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I64_EXTEND_I32_U
+        && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_I64_EXTEND_I32_U && bufs.ops[18u64].kind == |atomics_and_memory64|::OP_I32_ADD);
 
     // Negative twins: signed scalar, unsupported width (u16), non-integer scalar, and non-integer index fail closed.
-    let bad_signed: |ops_views_and_refs|::ByteAccessRequest = |ops_views_and_refs|::ByteAccessRequest {
-        is_memory64: true,
-        scalar_type: |abstract_operation_program|::SCALAR_TYPE_I32,
-        src_desc_offset: 0u64,
-        index_local: 1u32,
-        index_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-        length_local: 2u32,
-        length_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-        tmp_i64_b: 5u32
-    };
-    let bad_u16: |ops_views_and_refs|::ByteAccessRequest = |ops_views_and_refs|::ByteAccessRequest {
-        is_memory64: true,
-        scalar_type: |abstract_operation_program|::SCALAR_TYPE_U16,
-        src_desc_offset: 0u64,
-        index_local: 1u32,
-        index_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-        length_local: 2u32,
-        length_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-        tmp_i64_b: 5u32
-    };
-    let bad_bool: |ops_views_and_refs|::ByteAccessRequest = |ops_views_and_refs|::ByteAccessRequest {
-        is_memory64: true,
-        scalar_type: |abstract_operation_program|::SCALAR_TYPE_BOOL,
-        src_desc_offset: 0u64,
-        index_local: 1u32,
-        index_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-        length_local: 2u32,
-        length_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-        tmp_i64_b: 5u32
-    };
-    let bad_idx: |ops_views_and_refs|::ByteAccessRequest = |ops_views_and_refs|::ByteAccessRequest {
-        is_memory64: true,
-        scalar_type: |abstract_operation_program|::SCALAR_TYPE_U8,
-        src_desc_offset: 0u64,
-        index_local: 1u32,
-        index_scalar_type: |abstract_operation_program|::SCALAR_TYPE_BOOL,
-        length_local: 2u32,
-        length_scalar_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-        tmp_i64_b: 5u32
-    };
-    require_ok(!|entry|::wasm_emit_byte_access_address(bad_signed, @mutable bufs.ops[..], 0u64).ok);
-    require_ok(!|entry|::wasm_emit_byte_access_address(bad_u16, @mutable bufs.ops[..], 0u64).ok);
-    require_ok(!|entry|::wasm_emit_byte_access_address(bad_bool, @mutable bufs.ops[..], 0u64).ok);
-    require_ok(!|entry|::wasm_emit_byte_access_address(bad_idx, @mutable bufs.ops[..], 0u64).ok);
+    |wasm_test_support|::require_true(!|entry|::wasm_emit_byte_access_address(
+        byte_access_request(
+            true,
+            |abstract_operation_program|::SCALAR_TYPE_I32,
+            |abstract_operation_program|::SCALAR_TYPE_U64,
+            |abstract_operation_program|::SCALAR_TYPE_U64
+        ),
+        @mutable bufs.ops[..],
+        0u64
+    ).ok);
+    |wasm_test_support|::require_true(!|entry|::wasm_emit_byte_access_address(
+        byte_access_request(
+            true,
+            |abstract_operation_program|::SCALAR_TYPE_U16,
+            |abstract_operation_program|::SCALAR_TYPE_U64,
+            |abstract_operation_program|::SCALAR_TYPE_U64
+        ),
+        @mutable bufs.ops[..],
+        0u64
+    ).ok);
+    |wasm_test_support|::require_true(!|entry|::wasm_emit_byte_access_address(
+        byte_access_request(
+            true,
+            |abstract_operation_program|::SCALAR_TYPE_BOOL,
+            |abstract_operation_program|::SCALAR_TYPE_U64,
+            |abstract_operation_program|::SCALAR_TYPE_U64
+        ),
+        @mutable bufs.ops[..],
+        0u64
+    ).ok);
+    |wasm_test_support|::require_true(!|entry|::wasm_emit_byte_access_address(
+        byte_access_request(
+            true,
+            |abstract_operation_program|::SCALAR_TYPE_U8,
+            |abstract_operation_program|::SCALAR_TYPE_BOOL,
+            |abstract_operation_program|::SCALAR_TYPE_U64
+        ),
+        @mutable bufs.ops[..],
+        0u64
+    ).ok);
 }

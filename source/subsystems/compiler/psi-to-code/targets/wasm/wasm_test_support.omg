@@ -1,0 +1,227 @@
+// Package-private leaf test assertion and byte-slice helpers for `backend_wasm`
+// unit tests. Intentionally imports nothing so lightweight test groups do not
+// pull heavy emitter or component-validator closures into their build graphs.
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine bytes_equal_at(
+    actual_bytes: @[u8],
+    start_offset: u64,
+    expected_bytes: @[u8]
+) -> bool8
+    requires start_offset <= actual_bytes.length
+    requires expected_bytes.length <= actual_bytes.length - start_offset
+{
+    compare_bytes(actual_bytes, start_offset, expected_bytes, 0u64)
+
+    machine compare_bytes(
+        actual: @[u8],
+        offset: u64,
+        expected: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires offset <= actual.length
+        requires expected.length <= actual.length - offset
+        requires byte_index <= expected.length
+        terminates by expected.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < expected.length {
+            false -> true,
+            true ->
+                match actual[offset + byte_index] == expected[byte_index] {
+                    false -> false,
+                    true -> compare_bytes(actual, offset, expected, byte_index + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+machine require_bytes_match(
+    actual_bytes: @[u8],
+    actual_length: u64,
+    expected_bytes: @[u8]
+)
+    crashes? Trap
+{
+    require_true(actual_length == expected_bytes.length);
+    require_true(actual_length <= actual_bytes.length);
+    require_true(bytes_equal_at(actual_bytes, 0u64, expected_bytes));
+}
+
+machine require_bytes_slice_at(
+    actual_bytes: @[u8],
+    actual_length: u64,
+    start_offset: u64,
+    expected_bytes: @[u8]
+)
+    crashes? Trap
+{
+    require_true(actual_length <= actual_bytes.length);
+    require_true(start_offset <= actual_length);
+    require_true(expected_bytes.length <= actual_length - start_offset);
+    require_true(start_offset <= actual_bytes.length);
+    require_true(expected_bytes.length <= actual_bytes.length - start_offset);
+    require_true(bytes_equal_at(actual_bytes, start_offset, expected_bytes));
+}
+
+machine bytes_contain_byte(
+    bytes: @[u8],
+    byte_length: u64,
+    target_byte: u8
+) -> bool8 {
+    let outcome: bool8 = match byte_length <= bytes.length {
+        false -> false,
+        true -> scan_byte(bytes, byte_length, 0u64, target_byte)
+    };
+    outcome
+
+    machine scan_byte(
+        data: @[u8],
+        limit: u64,
+        byte_index: u64,
+        needle: u8
+    ) -> bool8
+        requires limit <= data.length && byte_index <= limit
+        terminates by limit - byte_index
+    {
+        let found: bool8 = match byte_index < limit {
+            false -> false,
+            true ->
+                match data[byte_index] == needle {
+                    true -> true,
+                    false -> scan_byte(data, limit, byte_index + 1u64, needle)
+                }
+        };
+        found
+    }
+}
+
+machine bytes_contain_two_bytes(
+    bytes: @[u8],
+    byte_length: u64,
+    first_byte: u8,
+    second_byte: u8
+) -> bool8 {
+    let outcome: bool8 = match byte_length <= bytes.length {
+        false -> false,
+        true -> scan_pair(bytes, byte_length, first_byte, second_byte, 0u64)
+    };
+    outcome
+
+    machine scan_pair(
+        data: @[u8],
+        limit: u64,
+        first: u8,
+        second: u8,
+        byte_index: u64
+    ) -> bool8
+        requires limit <= data.length && byte_index <= limit
+        terminates by limit - byte_index
+    {
+        let found: bool8 = match limit < 2u64 || byte_index >= limit - 1u64 {
+            true -> false,
+            false ->
+                match data[byte_index] == first && data[byte_index + 1u64] == second {
+                    true -> true,
+                    false -> scan_pair(data, limit, first, second, byte_index + 1u64)
+                }
+        };
+        found
+    }
+}
+
+machine fill_bytes(
+    destination: @mutable [u8],
+    byte_count: u64,
+    fill_value: u8
+)
+    requires byte_count <= destination.length
+{
+    fill_loop(destination, 0u64, byte_count, fill_value);
+
+    machine fill_loop(
+        target: @mutable [u8],
+        byte_index: u64,
+        limit: u64,
+        value: u8
+    )
+        requires limit <= target.length && byte_index <= limit
+        terminates by limit - byte_index
+    {
+        match byte_index < limit {
+            false -> {},
+            true -> {
+                target [byte_index] = value;
+                fill_loop(target, byte_index + 1u64, limit, value)
+            }
+        };
+    }
+}
+
+machine append_byte(
+    output_bytes: @mutable [u8],
+    cursor: u64,
+    byte_value: u8
+) -> u64
+    crashes? Trap
+{
+    let outcome: u64 = match cursor < output_bytes.length {
+        true -> {
+            output_bytes[cursor] = byte_value;
+            cursor + 1u64
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    outcome
+}
+
+machine append_bytes_slice(
+    output_bytes: @mutable [u8],
+    output_cursor: u64,
+    source_bytes: @[u8]
+) -> u64
+    crashes? Trap
+{
+    copy_loop(output_bytes, output_cursor, source_bytes, 0u64)
+
+    machine copy_loop(
+        destination: @mutable [u8],
+        write_cursor: u64,
+        source: @[u8],
+        source_index: u64
+    ) -> u64
+        requires source_index <= source.length
+        terminates by source.length - source_index
+        crashes? Trap
+    {
+        let outcome: u64 = match source_index >= source.length {
+            true -> write_cursor,
+            false ->
+                match write_cursor < destination.length {
+                    true -> {
+                        destination[write_cursor] = source[source_index];
+                        copy_loop(destination, write_cursor + 1u64, source, source_index + 1u64)
+                    },
+                    false -> {
+                        crash Trap;
+                    }
+                }
+        };
+        outcome
+    }
+}

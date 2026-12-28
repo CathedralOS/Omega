@@ -1,9 +1,9 @@
-use binary/leb128.omg;
-use binary/module_codec.omg;
 use lowering/atomics_and_memory64.omg;
 use lowering/lower_activation.omg;
-use lowering/memory_layout.omg as mlay;
+use lowering/memory_layout.omg;
 use wasm.omg as entry;
+use wasm_test_support.omg;
+use binary/wasm_codec_test_support.omg;
 
 public data ActivationTestBufs {
     ops: [|atomics_and_memory64|::WasmOp; 64];
@@ -27,17 +27,21 @@ public trait WasmActivationTests {
         crashes? Trap;
 }
 
-machine require_ok(
-    condition: bool8
-)
-    crashes? Trap
-    ensures condition
-{
-    transition condition {
-        true -> {},
-        _ -> {
-            crash Trap;
-        }
+machine fixed_activation_spec(
+    action_kind: u8,
+    has_worker_function: bool8,
+    worker_function_index: u32,
+    is_memory64: bool8
+) -> |lower_activation|::FixedActivationCallSpec {
+    |lower_activation|::FixedActivationCallSpec {
+        action_kind: action_kind,
+        buf_ptr_local: 0u32,
+        buf_len_local: 1u32,
+        has_worker_func: has_worker_function,
+        worker_func_idx: worker_function_index,
+        out_tag_local: 2u32,
+        out_val_local: 3u32,
+        is_memory64: is_memory64
     }
 }
 
@@ -48,27 +52,24 @@ public machine test_wasm_activation_establish_split_merge_and_codec(
     crashes? Trap
 {
     // Verify canonical encodings for OP_I32_LOAD16_U (0x2F), OP_F32_STORE (0x38), OP_F64_STORE (0x39).
-    let e_ld16: |leb128|::EncodeResult = |module_codec|::encode_wasm_op(
+    let load16_length: u64 = |wasm_codec_test_support|::encode_wasm_op_checked(
         @mutable bufs.bytes[..],
-        0u64,
         |atomics_and_memory64|::wasm_op_mem(|atomics_and_memory64|::OP_I32_LOAD16_U, 0u32, 2u64)
     );
-    require_ok(e_ld16.status == |leb128|::CODEC_OK && e_ld16.next_cursor == 3u64 && bufs.bytes[0u64] == 0x2Fu8 && bufs.bytes[2u64] == 2u8);
-    let e_f32: |leb128|::EncodeResult = |module_codec|::encode_wasm_op(
+    |wasm_test_support|::require_true(load16_length == 3u64 && bufs.bytes[0u64] == 0x2Fu8 && bufs.bytes[2u64] == 2u8);
+    let f32_store_length: u64 = |wasm_codec_test_support|::encode_wasm_op_checked(
         @mutable bufs.bytes[..],
-        0u64,
         |atomics_and_memory64|::wasm_op_mem(|atomics_and_memory64|::OP_F32_STORE, 0u32, 8u64)
     );
-    require_ok(e_f32.status == |leb128|::CODEC_OK && e_f32.next_cursor == 3u64 && bufs.bytes[0u64] == 0x38u8);
-    let e_f64: |leb128|::EncodeResult = |module_codec|::encode_wasm_op(
+    |wasm_test_support|::require_true(f32_store_length == 3u64 && bufs.bytes[0u64] == 0x38u8);
+    let f64_store_length: u64 = |wasm_codec_test_support|::encode_wasm_op_checked(
         @mutable bufs.bytes[..],
-        0u64,
         |atomics_and_memory64|::wasm_op_mem(|atomics_and_memory64|::OP_F64_STORE, 0u32, 16u64)
     );
-    require_ok(e_f64.status == |leb128|::CODEC_OK && e_f64.next_cursor == 3u64 && bufs.bytes[0u64] == 0x39u8);
+    |wasm_test_support|::require_true(f64_store_length == 3u64 && bufs.bytes[0u64] == 0x39u8);
 
     // 1. Checked EstablishActivationClaim with bound = 4096 emits 47 ops on wasm32 and wasm64.
-    let est32: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_establish_activation_claim(
+    let establish32_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_establish_activation_claim(
         @mutable bufs.ops[..],
         0u64,
         0u32,
@@ -78,11 +79,11 @@ public machine test_wasm_activation_establish_split_merge_and_codec(
         3u32,
         false
     );
-    require_ok(est32.ok && est32.count == 47u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I32_GT_U && bufs.ops[23u64].kind == |atomics_and_memory64|::OP_I32_SHL
-        && bufs.ops[34u64].kind == |atomics_and_memory64|::OP_I32_SHR_U);
+    |wasm_test_support|::require_true(establish32_result.ok && establish32_result.count == 47u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I32_GT_U
+        && bufs.ops[23u64].kind == |atomics_and_memory64|::OP_I32_SHL && bufs.ops[34u64].kind == |atomics_and_memory64|::OP_I32_SHR_U);
 
     // 2. Wasm32 bound >= u32::MAX elides the truncating/redundant i32.gt_u bound check (35 ops).
-    let est32_wide: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_establish_activation_claim(
+    let establish32_wide_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_establish_activation_claim(
         @mutable bufs.ops[..],
         0u64,
         0u32,
@@ -92,10 +93,11 @@ public machine test_wasm_activation_establish_split_merge_and_codec(
         3u32,
         false
     );
-    require_ok(est32_wide.ok && est32_wide.count == 35u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_GLOBAL_GET && bufs.ops[5u64].kind == |atomics_and_memory64|::OP_LOCAL_TEE);
+    |wasm_test_support|::require_true(establish32_wide_result.ok && establish32_wide_result.count == 35u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_GLOBAL_GET
+        && bufs.ops[5u64].kind == |atomics_and_memory64|::OP_LOCAL_TEE);
 
     // 3. Wasm64 bound = 4 GiB keeps the 64-bit bound check (47 ops).
-    let est64_wide: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_establish_activation_claim(
+    let establish64_wide_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_establish_activation_claim(
         @mutable bufs.ops[..],
         0u64,
         0u32,
@@ -105,10 +107,11 @@ public machine test_wasm_activation_establish_split_merge_and_codec(
         3u32,
         true
     );
-    require_ok(est64_wide.ok && est64_wide.count == 47u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_GT_U && bufs.ops[23u64].kind == |atomics_and_memory64|::OP_I64_SHL);
+    |wasm_test_support|::require_true(establish64_wide_result.ok && establish64_wide_result.count == 47u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_GT_U
+        && bufs.ops[23u64].kind == |atomics_and_memory64|::OP_I64_SHL);
 
     // 4. Unchecked split (12 ops) & unchecked merge (6 ops).
-    let sp_u: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_split_activation_claim_unchecked(
+    let split_unchecked_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_split_activation_claim_unchecked(
         @mutable bufs.ops[..],
         0u64,
         0u32,
@@ -120,9 +123,10 @@ public machine test_wasm_activation_establish_split_merge_and_codec(
         6u32,
         false
     );
-    require_ok(sp_u.ok && sp_u.count == 12u64 && bufs.ops[6u64].kind == |atomics_and_memory64|::OP_I32_ADD && bufs.ops[10u64].kind == |atomics_and_memory64|::OP_I32_SUB);
+    |wasm_test_support|::require_true(split_unchecked_result.ok && split_unchecked_result.count == 12u64 && bufs.ops[6u64].kind == |atomics_and_memory64|::OP_I32_ADD
+        && bufs.ops[10u64].kind == |atomics_and_memory64|::OP_I32_SUB);
 
-    let mg_u: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_merge_activation_claim_unchecked(
+    let merge_unchecked_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_merge_activation_claim_unchecked(
         @mutable bufs.ops[..],
         0u64,
         0u32,
@@ -132,7 +136,7 @@ public machine test_wasm_activation_establish_split_merge_and_codec(
         5u32,
         true
     );
-    require_ok(mg_u.ok && mg_u.count == 6u64 && bufs.ops[4u64].kind == |atomics_and_memory64|::OP_I64_ADD);
+    |wasm_test_support|::require_true(merge_unchecked_result.ok && merge_unchecked_result.count == 6u64 && bufs.ops[4u64].kind == |atomics_and_memory64|::OP_I64_ADD);
 }
 
 public machine test_wasm_fixed_activation_calls_and_coro_header_helpers(
@@ -145,148 +149,145 @@ public machine test_wasm_fixed_activation_calls_and_coro_header_helpers(
     bufs.args[1u64] = 10u32;
 
     // 1. Prepare uses memory.fill 0 for MINIMUM_STATE_BUFFER_BYTES (9 guard + 4 fill + 4 tag/val + 1 end = 18 ops).
-    let prep_spec: |lower_activation|::FixedActivationCallSpec = |lower_activation|::FixedActivationCallSpec {
-        action_kind: |lower_activation|::FIXED_ACTION_PREPARE,
-        buf_ptr_local: 0u32,
-        buf_len_local: 1u32,
-        has_worker_func: false,
-        worker_func_idx: 0u32,
-        out_tag_local: 2u32,
-        out_val_local: 3u32,
-        is_memory64: false
-    };
-    let r_prep: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_fixed_activation_call(
+    let prepare_spec: |lower_activation|::FixedActivationCallSpec = fixed_activation_spec(|lower_activation|::FIXED_ACTION_PREPARE, false, 0u32, false);
+    let prepare_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_fixed_activation_call(
         @mutable bufs.ops[..],
         0u64,
-        prep_spec,
+        prepare_spec,
         @bufs.args[0u64..0u64]
     );
-    require_ok(r_prep.ok && r_prep.count == 18u64 && bufs.ops[12u64].kind == |atomics_and_memory64|::OP_PREFIXED && bufs.ops[12u64].subopcode == |atomics_and_memory64|::SUBOP_MEMORY_FILL);
+    |wasm_test_support|::require_true(prepare_result.ok && prepare_result.count == 18u64 && bufs.ops[12u64].kind == |atomics_and_memory64|::OP_PREFIXED
+        && bufs.ops[12u64].subopcode == |atomics_and_memory64|::SUBOP_MEMORY_FILL);
     // Verify memory.fill encodes to exact bulk-memory bytes: 0xFC 0x0B 0x00.
-    let e_fill: |leb128|::EncodeResult = |module_codec|::encode_wasm_op(@mutable bufs.bytes[..], 0u64, bufs.ops[12u64]);
-    require_ok(e_fill.status == |leb128|::CODEC_OK && e_fill.next_cursor == 3u64 && bufs.bytes[0u64] == 0xFCu8 && bufs.bytes[1u64] == 0x0Bu8 && bufs.bytes[2u64] == 0x00u8);
+    let fill_encoded_length: u64 = |wasm_codec_test_support|::encode_wasm_op_checked(@mutable bufs.bytes[..], bufs.ops[12u64]);
+    |wasm_test_support|::require_true(fill_encoded_length == 3u64 && bufs.bytes[0u64] == 0xFCu8 && bufs.bytes[1u64] == 0x0Bu8 && bufs.bytes[2u64] == 0x00u8);
 
     // 2. Park with arg forwards anchor local directly to out_val_local without reloading ANCHOR_OFFSET.
-    let park_spec: |lower_activation|::FixedActivationCallSpec = |lower_activation|::FixedActivationCallSpec {
-        action_kind: |lower_activation|::FIXED_ACTION_PARK,
-        buf_ptr_local: 0u32,
-        buf_len_local: 1u32,
-        has_worker_func: false,
-        worker_func_idx: 0u32,
-        out_tag_local: 2u32,
-        out_val_local: 3u32,
-        is_memory64: false
-    };
-    let r_park_argument: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_fixed_activation_call(
+    let park_spec: |lower_activation|::FixedActivationCallSpec = fixed_activation_spec(|lower_activation|::FIXED_ACTION_PARK, false, 0u32, false);
+    let park_with_argument_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_fixed_activation_call(
         @mutable bufs.ops[..],
         0u64,
         park_spec,
         @bufs.args[0u64..1u64]
     );
-    require_ok(r_park_argument.ok && r_park_argument.count == 26u64 && bufs.ops[23u64].kind == |atomics_and_memory64|::OP_LOCAL_GET && bufs.ops[23u64].imm_u32 == 9u32);
-    let r_park_noarg: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_fixed_activation_call(
+    |wasm_test_support|::require_true(park_with_argument_result.ok && park_with_argument_result.count == 26u64 && bufs.ops[23u64].kind == |atomics_and_memory64|::OP_LOCAL_GET
+        && bufs.ops[23u64].imm_u32 == 9u32);
+    let park_no_argument_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_fixed_activation_call(
         @mutable bufs.ops[..],
         0u64,
         park_spec,
         @bufs.args[0u64..0u64]
     );
-    require_ok(r_park_noarg.ok && r_park_noarg.count == 24u64 && bufs.ops[21u64].kind == |atomics_and_memory64|::OP_I64_LOAD);
+    |wasm_test_support|::require_true(park_no_argument_result.ok && park_no_argument_result.count == 24u64 && bufs.ops[21u64].kind == |atomics_and_memory64|::OP_I64_LOAD);
 
     // 3. Resume with arg forwards reply local directly; without arg loads REPLY_SLOT_OFFSET.
-    let res_spec: |lower_activation|::FixedActivationCallSpec = |lower_activation|::FixedActivationCallSpec {
-        action_kind: |lower_activation|::FIXED_ACTION_RESUME,
-        buf_ptr_local: 0u32,
-        buf_len_local: 1u32,
-        has_worker_func: false,
-        worker_func_idx: 0u32,
-        out_tag_local: 2u32,
-        out_val_local: 3u32,
-        is_memory64: true
-    };
+    let resume_spec: |lower_activation|::FixedActivationCallSpec = fixed_activation_spec(|lower_activation|::FIXED_ACTION_RESUME, false, 0u32, true);
     let resume_with_argument_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_fixed_activation_call(
         @mutable bufs.ops[..],
         0u64,
-        res_spec,
+        resume_spec,
         @bufs.args[0u64..1u64]
     );
-    require_ok(resume_with_argument_result.ok && resume_with_argument_result.count == 20u64 && bufs.ops[17u64].kind == |atomics_and_memory64|::OP_LOCAL_GET
+    |wasm_test_support|::require_true(resume_with_argument_result.ok && resume_with_argument_result.count == 20u64 && bufs.ops[17u64].kind == |atomics_and_memory64|::OP_LOCAL_GET
         && bufs.ops[17u64].imm_u32 == 9u32);
-    let r_res_noarg: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_fixed_activation_call(
+    let resume_no_argument_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_fixed_activation_call(
         @mutable bufs.ops[..],
         0u64,
-        res_spec,
+        resume_spec,
         @bufs.args[0u64..0u64]
     );
-    require_ok(r_res_noarg.ok && r_res_noarg.count == 18u64 && bufs.ops[15u64].kind == |atomics_and_memory64|::OP_I64_LOAD);
+    |wasm_test_support|::require_true(resume_no_argument_result.ok && resume_no_argument_result.count == 18u64 && bufs.ops[15u64].kind == |atomics_and_memory64|::OP_I64_LOAD);
 
     // 4. StepSplit with worker function calls worker with buf_ptr + 2 args and drops return value.
-    let step_spec: |lower_activation|::FixedActivationCallSpec = |lower_activation|::FixedActivationCallSpec {
-        action_kind: |lower_activation|::FIXED_ACTION_STEP_SPLIT,
-        buf_ptr_local: 0u32,
-        buf_len_local: 1u32,
-        has_worker_func: true,
-        worker_func_idx: 7u32,
-        out_tag_local: 2u32,
-        out_val_local: 3u32,
-        is_memory64: false
-    };
-    let r_step: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_fixed_activation_call(
+    let step_split_spec: |lower_activation|::FixedActivationCallSpec = fixed_activation_spec(|lower_activation|::FIXED_ACTION_STEP_SPLIT, true, 7u32, false);
+    let step_split_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_fixed_activation_call(
         @mutable bufs.ops[..],
         0u64,
-        step_spec,
+        step_split_spec,
         @bufs.args[0u64..2u64]
     );
-    require_ok(r_step.ok && r_step.count == 32u64 && bufs.ops[22u64].kind == |atomics_and_memory64|::OP_CALL && bufs.ops[22u64].imm_u32 == 7u32
-        && bufs.ops[23u64].kind == |atomics_and_memory64|::OP_DROP);
+    |wasm_test_support|::require_true(step_split_result.ok && step_split_result.count == 32u64 && bufs.ops[22u64].kind == |atomics_and_memory64|::OP_CALL
+        && bufs.ops[22u64].imm_u32 == 7u32 && bufs.ops[23u64].kind == |atomics_and_memory64|::OP_DROP);
 
     // 5. OpenLease (wasm32 extends i32->i64; wasm64 does not) and LeaseGet.
-    let ol_spec: |lower_activation|::FixedActivationCallSpec = |lower_activation|::FixedActivationCallSpec {
-        action_kind: |lower_activation|::FIXED_ACTION_OPEN_LEASE,
-        buf_ptr_local: 0u32,
-        buf_len_local: 1u32,
-        has_worker_func: false,
-        worker_func_idx: 0u32,
-        out_tag_local: 2u32,
-        out_val_local: 3u32,
-        is_memory64: false
-    };
-    let r_ol: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_fixed_activation_call(@mutable bufs.ops[..], 0u64, ol_spec, @bufs.args[0u64..0u64]);
-    require_ok(r_ol.ok && r_ol.count == 16u64 && bufs.ops[11u64].kind == |atomics_and_memory64|::OP_I64_EXTEND_I32_U);
+    let open_lease_spec: |lower_activation|::FixedActivationCallSpec = fixed_activation_spec(|lower_activation|::FIXED_ACTION_OPEN_LEASE, false, 0u32, false);
+    let open_lease_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_fixed_activation_call(
+        @mutable bufs.ops[..],
+        0u64,
+        open_lease_spec,
+        @bufs.args[0u64..0u64]
+    );
+    |wasm_test_support|::require_true(open_lease_result.ok && open_lease_result.count == 16u64 && bufs.ops[11u64].kind == |atomics_and_memory64|::OP_I64_EXTEND_I32_U);
 
     // 6. Coroutine header init uses single memory.fill (96 bytes) + 3 descriptor stores (18 ops on wasm32, 13 on wasm64).
-    let r_hdr32: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_init_coro_header(@mutable bufs.ops[..], 0u64, 0u32, 1u32, 2u32, 112u64, false);
-    require_ok(r_hdr32.ok && r_hdr32.count == 18u64 && bufs.ops[3u64].subopcode == |atomics_and_memory64|::SUBOP_MEMORY_FILL && bufs.ops[17u64].mem_offset == |lower_activation|::CORO_RETAINED_LEN_OFFSET);
-    let r_hdr64: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_init_coro_header(@mutable bufs.ops[..], 0u64, 0u32, 1u32, 2u32, 0u64, true);
-    require_ok(r_hdr64.ok && r_hdr64.count == 13u64 && bufs.ops[3u64].subopcode == |atomics_and_memory64|::SUBOP_MEMORY_FILL);
+    let header32_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_init_coro_header(
+        @mutable bufs.ops[..],
+        0u64,
+        0u32,
+        1u32,
+        2u32,
+        112u64,
+        false
+    );
+    |wasm_test_support|::require_true(header32_result.ok && header32_result.count == 18u64 && bufs.ops[3u64].subopcode == |atomics_and_memory64|::SUBOP_MEMORY_FILL
+        && bufs.ops[17u64].mem_offset == |lower_activation|::CORO_RETAINED_LEN_OFFSET);
+    let header64_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_init_coro_header(
+        @mutable bufs.ops[..],
+        0u64,
+        0u32,
+        1u32,
+        2u32,
+        0u64,
+        true
+    );
+    |wasm_test_support|::require_true(header64_result.ok && header64_result.count == 13u64 && bufs.ops[3u64].subopcode == |atomics_and_memory64|::SUBOP_MEMORY_FILL);
 
     // 7. Memory helpers: load_uint_to_i64, store_slice_field, zero_struct(0), copy_bytes, store_scalar_to_mem.
-    let r_ld2: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_load_uint_to_i64(@mutable bufs.ops[..], 0u64, 0u32, 4u64, 2u32);
-    require_ok(r_ld2.ok && r_ld2.count == 3u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I32_LOAD16_U && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_EXTEND_I32_U);
-    let r_ld8: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_load_uint_to_i64(@mutable bufs.ops[..], 0u64, 0u32, 8u64, 8u32);
-    require_ok(r_ld8.ok && r_ld8.count == 2u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I64_LOAD);
+    let load_u16_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_load_uint_to_i64(@mutable bufs.ops[..], 0u64, 0u32, 4u64, 2u32);
+    |wasm_test_support|::require_true(load_u16_result.ok && load_u16_result.count == 3u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I32_LOAD16_U
+        && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_EXTEND_I32_U);
+    let load_u64_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_load_uint_to_i64(@mutable bufs.ops[..], 0u64, 0u32, 8u64, 8u32);
+    |wasm_test_support|::require_true(load_u64_result.ok && load_u64_result.count == 2u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I64_LOAD);
 
-    let r_sl: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_store_slice_field(@mutable bufs.ops[..], 0u64, 0u32, 16u64, 1u32, 2u32, true);
-    require_ok(r_sl.ok && r_sl.count == 6u64 && bufs.ops[2u64].mem_offset == 16u64 && bufs.ops[5u64].mem_offset == 24u64);
+    let slice_store_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_store_slice_field(
+        @mutable bufs.ops[..],
+        0u64,
+        0u32,
+        16u64,
+        1u32,
+        2u32,
+        true
+    );
+    |wasm_test_support|::require_true(slice_store_result.ok && slice_store_result.count == 6u64 && bufs.ops[2u64].mem_offset == 16u64 && bufs.ops[5u64].mem_offset == 24u64);
 
-    require_ok(|entry|::wasm_emit_zero_struct(@mutable bufs.ops[..], 0u64, 0u32, 0u64, false).count == 0u64);
-    require_ok(|entry|::wasm_emit_copy_bytes(@mutable bufs.ops[..], 0u64, 0u32, 0u64, 1u32, 0u64, 0u64, false).count == 0u64);
+    |wasm_test_support|::require_true(|entry|::wasm_emit_zero_struct(@mutable bufs.ops[..], 0u64, 0u32, 0u64, false).count == 0u64);
+    |wasm_test_support|::require_true(|entry|::wasm_emit_copy_bytes(@mutable bufs.ops[..], 0u64, 0u32, 0u64, 1u32, 0u64, 0u64, false).count == 0u64);
 
-    let r_cp: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_copy_bytes(@mutable bufs.ops[..], 0u64, 0u32, 16u64, 1u32, 0u64, 32u64, false);
-    require_ok(r_cp.ok && r_cp.count == 6u64 && bufs.ops[5u64].kind == |atomics_and_memory64|::OP_MEMORY_COPY);
-    let e_cp: |leb128|::EncodeResult = |module_codec|::encode_wasm_op(@mutable bufs.bytes[..], 0u64, bufs.ops[5u64]);
-    require_ok(e_cp.status == |leb128|::CODEC_OK && e_cp.next_cursor == 4u64 && bufs.bytes[0u64] == 0xFCu8 && bufs.bytes[1u64] == 0x0Au8);
+    let copy_bytes_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_copy_bytes(
+        @mutable bufs.ops[..],
+        0u64,
+        0u32,
+        16u64,
+        1u32,
+        0u64,
+        32u64,
+        false
+    );
+    |wasm_test_support|::require_true(copy_bytes_result.ok && copy_bytes_result.count == 6u64 && bufs.ops[5u64].kind == |atomics_and_memory64|::OP_MEMORY_COPY);
+    let copy_encoded_length: u64 = |wasm_codec_test_support|::encode_wasm_op_checked(@mutable bufs.bytes[..], bufs.ops[5u64]);
+    |wasm_test_support|::require_true(copy_encoded_length == 4u64 && bufs.bytes[0u64] == 0xFCu8 && bufs.bytes[1u64] == 0x0Au8);
 
-    let r_sc: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_store_scalar_to_mem(
+    let scalar_store_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_store_scalar_to_mem(
         @mutable bufs.ops[..],
         0u64,
         0u32,
         8u64,
         1u32,
-        |mlay|::SCALAR_KIND_F64,
+        |memory_layout|::SCALAR_KIND_F64,
         64u16,
         false
     );
-    require_ok(r_sc.ok && r_sc.count == 3u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_F64_STORE);
+    |wasm_test_support|::require_true(scalar_store_result.ok && scalar_store_result.count == 3u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_F64_STORE);
     // Negative twin: invalid scalar kind fails closed.
-    require_ok(!|entry|::wasm_emit_store_scalar_to_mem(@mutable bufs.ops[..], 0u64, 0u32, 8u64, 1u32, 99u8, 64u16, false).ok);
+    |wasm_test_support|::require_true(!|entry|::wasm_emit_store_scalar_to_mem(@mutable bufs.ops[..], 0u64, 0u32, 8u64, 1u32, 99u8, 64u16, false).ok);
 }
