@@ -421,10 +421,16 @@ impl SelectedInstructionKind {
             Self::Bmi1BlsrI64 | Self::Bmi1TrailingZerosU64 => {
                 VALUE.width(Scalar64).cheap().x86(X86::Bmi1)
             }
+            Self::LzcntU64 => VALUE.width(Scalar64).cheap().x86(X86::Lzcnt),
+            Self::LzcntU32 => VALUE.width(Scalar32).cheap().x86(X86::Lzcnt),
+            Self::LeadingZerosNonZeroU64 => VALUE.width(Scalar64),
+            Self::LeadingZerosNonZeroU32 => VALUE.width(Scalar32),
+            Self::TrailingZerosNonZeroU64 => VALUE.width(Scalar64).cheap(),
+            Self::TrailingZerosNonZeroU32 => VALUE.width(Scalar32).cheap(),
             Self::Bmi1TrailingZerosU32 => VALUE.width(Scalar32).cheap().x86(X86::Bmi1),
             Self::Bmi2BzhiU64 => RIGHT_ZERO.width(Scalar64).cheap().x86(X86::Bmi2),
-            Self::Sse42CountOnesU64 => VALUE.width(Scalar64).x86(X86::Sse4_2),
-            Self::Sse42CountOnesU32 => VALUE.width(Scalar32).x86(X86::Sse4_2),
+            Self::Sse42CountOnesU64 => VALUE.width(Scalar64).x86(X86::Popcnt),
+            Self::Sse42CountOnesU32 => VALUE.width(Scalar32).x86(X86::Popcnt),
             Self::WrappingShiftLeftI64
             | Self::WrappingShiftRightI64
             | Self::WrappingShiftRightU64
@@ -1358,7 +1364,7 @@ mod tests {
             $( ($effect:ident, $schedule:ident) => [
                 $( $variant:ident $({ $($named:tt)* })? $(( $($tuple:tt)* ))? ),+ $(,)?
             ]; )+) => {{
-                let examples: [Kind; 659] = [
+                let examples: [Kind; 665] = [
                     $( $( $sample!($variant), )+ )+
                     $( $( Kind::$extra $fields, )+ )+
                 ];

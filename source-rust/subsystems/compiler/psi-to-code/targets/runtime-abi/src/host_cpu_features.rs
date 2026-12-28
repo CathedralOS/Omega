@@ -42,6 +42,13 @@ fn capture_features() -> Option<CpuFeatureSet> {
                     X86TargetFeature::Avx512Vnni => is_x86_feature_detected!("avx512vnni"),
                     X86TargetFeature::Bmi1 => is_x86_feature_detected!("bmi1"),
                     X86TargetFeature::Bmi2 => is_x86_feature_detected!("bmi2"),
+                    X86TargetFeature::Lzcnt => is_x86_feature_detected!("lzcnt"),
+                    X86TargetFeature::Popcnt => is_x86_feature_detected!("popcnt"),
+                    X86TargetFeature::Movbe => is_x86_feature_detected!("movbe"),
+                    X86TargetFeature::Adx => is_x86_feature_detected!("adx"),
+                    X86TargetFeature::Avx512Vbmi => is_x86_feature_detected!("avx512vbmi"),
+                    X86TargetFeature::Avx512Vbmi2 => is_x86_feature_detected!("avx512vbmi2"),
+                    X86TargetFeature::Avx512Bitalg => is_x86_feature_detected!("avx512bitalg"),
                 };
                 if supported {
                     features.with(feature)
@@ -52,22 +59,73 @@ fn capture_features() -> Option<CpuFeatureSet> {
     Some(CpuFeatureSet::X86_64(features))
 }
 
-#[cfg(target_arch = "aarch64")]
+// Share the native encoder's OS mappings. Rust's feature macros combine AES
+// with PMULL and can infer RDM on Windows without a processor feature ID.
+#[cfg(all(target_arch = "aarch64", target_os = "linux"))]
+fn host_supports(feature: target::Aarch64TargetFeature) -> bool {
+    unsafe extern "C" {
+        fn getauxval(entry: u64) -> u64;
+    }
+    let (entry, first_bit, count) = target::aarch64_linux_probe(feature);
+    let mask = ((1u64 << count) - 1) << first_bit;
+    // SAFETY: getauxval takes a scalar key and returns zero for an absent entry.
+    let observed = unsafe { getauxval(entry) };
+    observed & mask == mask
+}
+
+#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+fn host_supports(feature: target::Aarch64TargetFeature) -> bool {
+    use std::ffi::{c_char, c_void};
+    use std::mem::size_of_val;
+    unsafe extern "C" {
+        fn sysctlbyname(
+            name: *const c_char,
+            output: *mut c_void,
+            size: *mut usize,
+            input: *mut c_void,
+            input_size: usize,
+        ) -> i32;
+    }
+    let key = target::aarch64_macos_probe(feature);
+    let mut value = 0u32;
+    let mut size = size_of_val(&value);
+    // SAFETY: key is NUL terminated and the writable output has exactly size bytes.
+    let status = unsafe {
+        sysctlbyname(
+            key.as_ptr(),
+            (&raw mut value).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    status == 0 && size == size_of_val(&value) && value != 0
+}
+
+#[cfg(all(target_arch = "aarch64", target_os = "windows"))]
+fn host_supports(feature: target::Aarch64TargetFeature) -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        #[link_name = "IsProcessorFeaturePresent"]
+        fn is_processor_feature_present(processor_feature: u32) -> i32;
+    }
+    target::aarch64_windows_probe(feature).is_some_and(|processor_feature| {
+        // SAFETY: the input is a documented processor feature ID, passed by value.
+        unsafe { is_processor_feature_present(processor_feature) != 0 }
+    })
+}
+
+#[cfg(all(
+    target_arch = "aarch64",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 fn capture_features() -> Option<CpuFeatureSet> {
-    use std::arch::is_aarch64_feature_detected;
     use target::{Aarch64FeatureSet, Aarch64TargetFeature};
 
     let features = Aarch64TargetFeature::ALL.into_iter().fold(
         Aarch64FeatureSet::EMPTY,
         |features, feature| {
-            let supported = match feature {
-                Aarch64TargetFeature::Neon => is_aarch64_feature_detected!("neon"),
-                Aarch64TargetFeature::DotProd => is_aarch64_feature_detected!("dotprod"),
-                Aarch64TargetFeature::Pmull => is_aarch64_feature_detected!("pmull"),
-                Aarch64TargetFeature::Sha3 => is_aarch64_feature_detected!("sha3"),
-                Aarch64TargetFeature::Sve => is_aarch64_feature_detected!("sve"),
-            };
-            if supported {
+            if host_supports(feature) {
                 features.with(feature)
             } else {
                 features
@@ -77,7 +135,13 @@ fn capture_features() -> Option<CpuFeatureSet> {
     Some(CpuFeatureSet::Aarch64(features))
 }
 
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(not(any(
+    target_arch = "x86_64",
+    all(
+        target_arch = "aarch64",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    )
+)))]
 fn capture_features() -> Option<CpuFeatureSet> {
     None
 }
@@ -108,6 +172,14 @@ mod tests {
                     assert_eq!(
                         actual.contains(X86TargetFeature::Bmi2),
                         is_x86_feature_detected!("bmi2")
+                    );
+                    assert_eq!(
+                        actual.contains(X86TargetFeature::Lzcnt),
+                        is_x86_feature_detected!("lzcnt")
+                    );
+                    assert_eq!(
+                        actual.contains(X86TargetFeature::Popcnt),
+                        is_x86_feature_detected!("popcnt")
                     );
                 }
             }

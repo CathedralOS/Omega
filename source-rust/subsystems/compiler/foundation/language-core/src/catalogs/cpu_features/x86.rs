@@ -24,6 +24,13 @@ pub enum X86TargetFeature {
     Avx512Vnni,
     Bmi2,
     Bmi1,
+    Lzcnt,
+    Popcnt,
+    Movbe,
+    Adx,
+    Avx512Vbmi,
+    Avx512Vbmi2,
+    Avx512Bitalg,
 }
 
 impl X86TargetFeature {
@@ -50,10 +57,17 @@ impl X86TargetFeature {
             Self::Avx512Vnni => "Avx512Vnni",
             Self::Bmi1 => "Bmi1",
             Self::Bmi2 => "Bmi2",
+            Self::Lzcnt => "Lzcnt",
+            Self::Popcnt => "Popcnt",
+            Self::Movbe => "Movbe",
+            Self::Adx => "Adx",
+            Self::Avx512Vbmi => "Avx512Vbmi",
+            Self::Avx512Vbmi2 => "Avx512Vbmi2",
+            Self::Avx512Bitalg => "Avx512Bitalg",
         }
     }
 
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 28] = [
         Self::Sse2,
         Self::Sse3,
         Self::Ssse3,
@@ -75,6 +89,13 @@ impl X86TargetFeature {
         Self::Avx512Vnni,
         Self::Bmi2,
         Self::Bmi1,
+        Self::Lzcnt,
+        Self::Popcnt,
+        Self::Movbe,
+        Self::Adx,
+        Self::Avx512Vbmi,
+        Self::Avx512Vbmi2,
+        Self::Avx512Bitalg,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -100,6 +121,13 @@ impl X86TargetFeature {
             Self::CompareExchange16Bytes => "cmpxchg16b",
             Self::Bmi1 => "bmi1",
             Self::Bmi2 => "bmi2",
+            Self::Lzcnt => "lzcnt",
+            Self::Popcnt => "popcnt",
+            Self::Movbe => "movbe",
+            Self::Adx => "adx",
+            Self::Avx512Vbmi => "avx512_vbmi",
+            Self::Avx512Vbmi2 => "avx512_vbmi2",
+            Self::Avx512Bitalg => "avx512_bitalg",
         }
     }
 
@@ -128,6 +156,13 @@ impl X86TargetFeature {
             Self::Avx512Vnni => 19,
             Self::Bmi1 => 21,
             Self::Bmi2 => 20,
+            Self::Lzcnt => 22,
+            Self::Popcnt => 23,
+            Self::Movbe => 24,
+            Self::Adx => 25,
+            Self::Avx512Vbmi => 26,
+            Self::Avx512Vbmi2 => 27,
+            Self::Avx512Bitalg => 28,
         }
     }
 
@@ -185,6 +220,14 @@ impl X86FeatureSet {
         // pass computes the full transitive closure without a fixed-point loop.
         let mut bits = self.0;
         if (bits
+            & (X86TargetFeature::Avx512Vbmi.bit()
+                | X86TargetFeature::Avx512Vbmi2.bit()
+                | X86TargetFeature::Avx512Bitalg.bit()))
+            != 0
+        {
+            bits |= X86TargetFeature::Avx512bw.bit();
+        }
+        if (bits
             & (X86TargetFeature::Avx512bw.bit()
                 | X86TargetFeature::Avx512dq.bit()
                 | X86TargetFeature::Avx512Vnni.bit()
@@ -211,7 +254,7 @@ impl X86FeatureSet {
             bits |= X86TargetFeature::Sse4_2.bit();
         }
         if (bits & X86TargetFeature::Sse4_2.bit()) != 0 {
-            bits |= X86TargetFeature::Sse4_1.bit();
+            bits |= X86TargetFeature::Sse4_1.bit() | X86TargetFeature::Popcnt.bit();
         }
         if (bits & X86TargetFeature::Sse4_1.bit()) != 0 {
             bits |= X86TargetFeature::Ssse3.bit();
@@ -244,5 +287,67 @@ impl X86FeatureSet {
         X86TargetFeature::ALL
             .into_iter()
             .filter(move |&feature| self.contains(feature))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{X86FeatureSet, X86TargetFeature::*};
+    use crate::cpu_features::{CpuFeature, CpuFeatureArchitecture};
+
+    #[test]
+    fn scalar_and_avx512_extensions_round_trip_through_source_and_wire() {
+        for (feature, tag, source, name) in [
+            (Lzcnt, 22, "Lzcnt", "lzcnt"),
+            (Popcnt, 23, "Popcnt", "popcnt"),
+            (Movbe, 24, "Movbe", "movbe"),
+            (Adx, 25, "Adx", "adx"),
+            (Avx512Vbmi, 26, "Avx512Vbmi", "avx512_vbmi"),
+            (Avx512Vbmi2, 27, "Avx512Vbmi2", "avx512_vbmi2"),
+            (Avx512Bitalg, 28, "Avx512Bitalg", "avx512_bitalg"),
+        ] {
+            let wrapped = CpuFeature::X86_64(feature);
+            assert_eq!(wrapped.tags(), (0, tag));
+            assert_eq!(CpuFeature::from_tags(0, tag), Some(wrapped));
+            assert_eq!(feature.source_case(), source);
+            assert_eq!(
+                CpuFeature::from_source_case(CpuFeatureArchitecture::X86_64, source),
+                Some(wrapped)
+            );
+            assert_eq!(wrapped.name(), name);
+            assert_eq!(X86FeatureSet::from_feature(feature).0, 1 << (tag - 1));
+        }
+        assert_eq!(CpuFeature::from_tags(0, 29), None);
+    }
+
+    #[test]
+    fn scalar_claims_are_independent_and_byte_extensions_require_avx512bw() {
+        for feature in [Lzcnt, Popcnt, Movbe, Adx, Bmi1] {
+            let set = X86FeatureSet::from_feature(feature);
+            assert_eq!(set.with_implied(), set);
+        }
+        let sse42 = X86FeatureSet::from_feature(Sse4_2).with_implied();
+        assert!(sse42.contains(Popcnt));
+        assert!(
+            !X86FeatureSet::from_feature(Sse4_1)
+                .with_implied()
+                .contains(Popcnt)
+        );
+        assert!(
+            !X86FeatureSet::from_feature(Avx2)
+                .with_implied()
+                .contains(Lzcnt)
+        );
+        let byte_word = X86FeatureSet::from_feature(Avx512bw).with_implied();
+        assert!(
+            byte_word.contains(Avx512f) && byte_word.contains(Avx) && byte_word.contains(Popcnt)
+        );
+        for feature in [Avx512Vbmi, Avx512Vbmi2, Avx512Bitalg] {
+            assert_eq!(
+                X86FeatureSet::from_feature(feature).with_implied(),
+                byte_word.with(feature)
+            );
+            assert!(!byte_word.contains(feature));
+        }
     }
 }

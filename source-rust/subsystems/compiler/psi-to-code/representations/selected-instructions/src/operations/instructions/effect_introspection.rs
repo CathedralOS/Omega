@@ -166,6 +166,8 @@ macro_rules! with_plain_instruction_groups {
             (PURE_SCALAR_FLAGS_IF, ScalarAlu) => [
                 BitwiseAndI64, BitwiseAndI64Immediate { .. }, BitwiseOrI64,
                 BitwiseOrI64Immediate { .. }, BitwiseXorI64, BitwiseXorI64Immediate { .. },
+                LzcntU64, LzcntU32, LeadingZerosNonZeroU64, LeadingZerosNonZeroU32,
+                TrailingZerosNonZeroU64, TrailingZerosNonZeroU32,
                 Bmi1AndnI64, Bmi1BlsrI64, Bmi1TrailingZerosU32, Bmi1TrailingZerosU64, Bmi2BzhiU64,
                 CountOnesU32, CountOnesU64, ExactAddI64 { .. }, ExactAddI64Immediate { .. },
                 ExactSubtractI64 { .. }, ExactSubtractI64Immediate { .. }, ExtendIntegerWord(..), LeadingZerosU32,

@@ -617,6 +617,99 @@ fn bmi1_requires_a_guarantee_or_a_dominating_probe() {
 }
 
 #[test]
+fn scans_use_block_features_before_nonzero_proofs_and_keep_the_guard_at_joins() {
+    use operation_evidence::value_ranges::ValueRange;
+    use selected_instructions::SelectedValueRanges;
+    let target = NativeTarget::linux_x64();
+    let environment = register_environment::baseline_target_register_environment(target).unwrap();
+    for (feature, independent, guarded, hardware, nonzero) in [
+        (
+            Feature::Lzcnt,
+            Feature::Bmi1,
+            [Kind::LeadingZerosU32, Kind::LeadingZerosU64],
+            [Kind::LzcntU32, Kind::LzcntU64],
+            [Kind::LeadingZerosNonZeroU32, Kind::LeadingZerosNonZeroU64],
+        ),
+        (
+            Feature::Bmi1,
+            Feature::Lzcnt,
+            [Kind::TrailingZerosU32, Kind::TrailingZerosU64],
+            [Kind::Bmi1TrailingZerosU32, Kind::Bmi1TrailingZerosU64],
+            [Kind::TrailingZerosNonZeroU32, Kind::TrailingZerosNonZeroU64],
+        ),
+    ] {
+        let source = VirtualRegisterId(0);
+        let ranges = |min, max, refine| {
+            Some(Arc::new(SelectedValueRanges {
+                register_ranges: [(source, ValueRange::new(min, max).unwrap())].into(),
+                block_offsets: if refine {
+                    [0, 0, 1, 1].into()
+                } else {
+                    Arc::default()
+                },
+                block_entries: if refine {
+                    [(source, ValueRange::new(1, 1).unwrap())].into()
+                } else {
+                    Arc::default()
+                },
+            }))
+        };
+        let baseline = Feature::Sse2;
+        for (probe, deployment, facts, expected_true, expected_join) in [
+            (feature, baseline, None, hardware, guarded),
+            (
+                independent,
+                feature,
+                ranges(1, 1, false),
+                hardware,
+                hardware,
+            ),
+            (independent, Feature::Avx2, None, guarded, guarded),
+            (independent, baseline, ranges(0, 1, true), nonzero, guarded),
+            (independent, baseline, ranges(1, 1, false), nonzero, nonzero),
+            (independent, baseline, ranges(0, 1, false), guarded, guarded),
+            (
+                feature,
+                baseline,
+                ranges(1, 1_i128 << 32, false),
+                hardware,
+                [guarded[0], nonzero[1]],
+            ),
+            (feature, baseline, ranges(-12, -1, false), hardware, nonzero),
+        ] {
+            let mut function = guarded_diamond(probe);
+            for block in function.blocks.iter_mut().skip(1) {
+                for (instruction, kind) in block.instructions.iter_mut().zip(guarded) {
+                    instruction.kind = kind;
+                }
+            }
+            let mut plan = selected_instructions::test_support::placeholder_plan(1);
+            let input = Arc::make_mut(&mut plan);
+            input.target = target;
+            let mut contracts = native_contracts(target, input.entry)
+                .with_x86_deployment_features(X86FeatureSet::from_feature(deployment));
+            if let Some(facts) = facts {
+                contracts = contracts.with_selected_value_ranges(vec![(function.machine, facts)]);
+            }
+            input.functions = vec![function].into();
+            input.contracts = Arc::new(contracts);
+            assert_eq!(
+                select_x86_forms(&mut plan, &environment).unwrap(),
+                expected_true != guarded
+            );
+            for (index, expected) in [(1, expected_true), (2, expected_join)] {
+                let instructions = &plan.functions[0].blocks[index].instructions;
+                assert_eq!(
+                    instructions.iter().map(|row| row.kind).collect::<Vec<_>>(),
+                    expected
+                );
+            }
+            assert!(!select_x86_forms(&mut plan, &environment).unwrap());
+        }
+    }
+}
+
+#[test]
 fn vec256_classifies_sad_absolute_and_unsigned_extrema() {
     for kind in [
         Kind::PackedSadU8x32Reg,
@@ -754,7 +847,7 @@ fn guarded_evex_budget_stops_at_the_join() {
 }
 
 #[test]
-fn sse42_promotes_count_ones_u64_and_u32_under_sse42_or_avx2_and_dominating_probe() {
+fn popcnt_promotes_both_widths_under_direct_implied_or_dominating_features() {
     let target = NativeTarget::linux_x64();
     let environment = register_environment::baseline_target_register_environment(target).unwrap();
     let keys = environment.selected_keys();
@@ -842,7 +935,12 @@ fn sse42_promotes_count_ones_u64_and_u32_under_sse42_or_avx2_and_dominating_prob
             terminator,
         });
     }
-    for feature in [Feature::Sse2, Feature::Sse4_2, Feature::Avx2] {
+    for feature in [
+        Feature::Sse2,
+        Feature::Popcnt,
+        Feature::Sse4_2,
+        Feature::Avx2,
+    ] {
         let mut plan = selected_instructions::test_support::placeholder_plan(1);
         let input = Arc::make_mut(&mut plan);
         input.target = target;
@@ -865,7 +963,7 @@ fn sse42_promotes_count_ones_u64_and_u32_under_sse42_or_avx2_and_dominating_prob
         assert_eq!(kinds(1), fast);
         assert_eq!(
             kinds(2),
-            if matches!(feature, Feature::Sse4_2 | Feature::Avx2) {
+            if matches!(feature, Feature::Popcnt | Feature::Sse4_2 | Feature::Avx2) {
                 fast
             } else {
                 [Kind::CountOnesU32, Kind::CountOnesU64]

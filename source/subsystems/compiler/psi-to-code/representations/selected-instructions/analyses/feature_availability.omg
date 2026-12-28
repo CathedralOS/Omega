@@ -3,6 +3,9 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/feature_availability.rs` 1:1
 // using flat caller-owned slices, explicit fail-closed `Disabled` policy enforcement,
 // and zero fixed-capacity data arrays.
+
+use {compiler_foundation}/language-core/machine/cpu_features.omg as catalog;
+
 // 1-based X86TargetFeature wire tags matching `foundation/language-core/src/catalogs/cpu_features/x86.rs`.
 public const X86_FEAT_AVX: u8 = 1u8;
 public const X86_FEAT_FMA3: u8 = 2u8;
@@ -25,6 +28,13 @@ public const X86_FEAT_CMPXCHG16B: u8 = 18u8;
 public const X86_FEAT_AVX512_VNNI: u8 = 19u8;
 public const X86_FEAT_BMI2: u8 = 20u8;
 public const X86_FEAT_BMI1: u8 = 21u8;
+public const X86_FEAT_LZCNT: u8 = 22u8;
+public const X86_FEAT_POPCNT: u8 = 23u8;
+public const X86_FEAT_MOVBE: u8 = 24u8;
+public const X86_FEAT_ADX: u8 = 25u8;
+public const X86_FEAT_AVX512_VBMI: u8 = 26u8;
+public const X86_FEAT_AVX512_VBMI2: u8 = 27u8;
+public const X86_FEAT_AVX512_BITALG: u8 = 28u8;
 
 // 1-based Aarch64TargetFeature wire tags matching `foundation/language-core/src/catalogs/cpu_features/aarch64.rs`.
 public const AARCH64_FEAT_NEON: u8 = 1u8;
@@ -32,9 +42,17 @@ public const AARCH64_FEAT_DOTPROD: u8 = 2u8;
 public const AARCH64_FEAT_PMULL: u8 = 3u8;
 public const AARCH64_FEAT_SHA3: u8 = 4u8;
 public const AARCH64_FEAT_SVE: u8 = 5u8;
+public const AARCH64_FEAT_LSE: u8 = 6u8;
+public const AARCH64_FEAT_FP16: u8 = 7u8;
+public const AARCH64_FEAT_RDM: u8 = 8u8;
+public const AARCH64_FEAT_CRC32: u8 = 9u8;
+public const AARCH64_FEAT_AES: u8 = 10u8;
+public const AARCH64_FEAT_SHA2: u8 = 11u8;
+public const AARCH64_FEAT_I8MM: u8 = 12u8;
+public const AARCH64_FEAT_CSSC: u8 = 13u8;
 
-const X86_TAG_MAX: u8 = 21u8;
-const AARCH64_TAG_MAX: u8 = 5u8;
+const X86_TAG_MAX: u8 = |catalog|::X86_FEATURE_COUNT as u8;
+const AARCH64_TAG_MAX: u8 = |catalog|::AARCH64_FEATURE_COUNT as u8;
 
 public const POLICY_ARCH_NONE: u8 = 0u8;
 public const POLICY_ARCH_X86_64: u8 = 1u8;
@@ -189,52 +207,13 @@ public machine aarch64_baseline_bits(
     aarch64_feature_bit(AARCH64_FEAT_NEON)
 }
 
-// Exact top-down transitive closure matching `cpu_features/x86.rs::with_implied`.
+// Use the same prerequisite closure as deployment policy and the ISA probes.
 public machine x86_with_implied(
     raw_bits: u32
 ) -> u32
     reaches none
 {
-    let avx512_ext: u32 = x86_feature_bit(X86_FEAT_AVX512BW) | x86_feature_bit(X86_FEAT_AVX512DQ) | x86_feature_bit(X86_FEAT_AVX512_VNNI) | x86_feature_bit(X86_FEAT_AVX512VL);
-    let step1: u32 = match (raw_bits & avx512_ext) != 0u32 {
-        true -> raw_bits | x86_feature_bit(X86_FEAT_AVX512F),
-        false -> raw_bits
-    };
-    let step2: u32 = match (step1 & x86_feature_bit(X86_FEAT_AVX_VNNI)) != 0u32 {
-        true -> step1 | x86_feature_bit(X86_FEAT_AVX2),
-        false -> step1
-    };
-    let step3: u32 = match (step2 & x86_feature_bit(X86_FEAT_AVX512F)) != 0u32 {
-        true -> step2 | x86_feature_bit(X86_FEAT_AVX2) | x86_feature_bit(X86_FEAT_FMA3),
-        false -> step2
-    };
-    let avx_children: u32 = x86_feature_bit(X86_FEAT_AVX2) | x86_feature_bit(X86_FEAT_FMA3) | x86_feature_bit(X86_FEAT_F16C);
-    let step4: u32 = match (step3 & avx_children) != 0u32 {
-        true -> step3 | x86_feature_bit(X86_FEAT_AVX),
-        false -> step3
-    };
-    let step5: u32 = match (step4 & x86_feature_bit(X86_FEAT_AVX)) != 0u32 {
-        true -> step4 | x86_feature_bit(X86_FEAT_SSE4_2),
-        false -> step4
-    };
-    let step6: u32 = match (step5 & x86_feature_bit(X86_FEAT_SSE4_2)) != 0u32 {
-        true -> step5 | x86_feature_bit(X86_FEAT_SSE4_1),
-        false -> step5
-    };
-    let step7: u32 = match (step6 & x86_feature_bit(X86_FEAT_SSE4_1)) != 0u32 {
-        true -> step6 | x86_feature_bit(X86_FEAT_SSSE3),
-        false -> step6
-    };
-    let step8: u32 = match (step7 & x86_feature_bit(X86_FEAT_SSSE3)) != 0u32 {
-        true -> step7 | x86_feature_bit(X86_FEAT_SSE3),
-        false -> step7
-    };
-    let sse2_children: u32 = x86_feature_bit(X86_FEAT_SSE3) | x86_feature_bit(X86_FEAT_PCLMULQDQ);
-    let outcome: u32 = match (step8 & sse2_children) != 0u32 {
-        true -> step8 | x86_feature_bit(X86_FEAT_SSE2),
-        false -> step8
-    };
-    outcome
+    |catalog|::x86_feature_set_with_implied(|catalog|::X86FeatureSet { bits: raw_bits & |catalog|::X86_ALL_BITS }).bits
 }
 
 public machine aarch64_with_implied(
@@ -242,11 +221,7 @@ public machine aarch64_with_implied(
 ) -> u32
     reaches none
 {
-    let outcome: u32 = match raw_bits != 0u32 {
-        true -> raw_bits | aarch64_feature_bit(AARCH64_FEAT_NEON),
-        false -> 0u32
-    };
-    outcome
+    |catalog|::aarch64_feature_set_with_implied(|catalog|::Aarch64FeatureSet { bits: raw_bits & |catalog|::AARCH64_ALL_BITS }).bits
 }
 
 public machine policy_of(

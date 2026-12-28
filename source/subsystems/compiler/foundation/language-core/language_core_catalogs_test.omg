@@ -75,8 +75,8 @@ public machine test_cpu_features_x86_and_aarch64_metadata()
         |cpu_features|::x86_feature_name(|cpu_features|::X86_FEATURE_FMA3),
         "fma3"
     ) && bytes_equal(|cpu_features|::x86_feature_name(|cpu_features|::X86_FEATURE_CMPXCHG16B), "cmpxchg16b") && !|cpu_features|::x86_feature_from_tag(0u8).found
-        && !|cpu_features|::x86_feature_from_tag(22u8).found && !|cpu_features|::x86_feature_from_tag(255u8).found && !|cpu_features|::aarch64_feature_from_tag(0u8).found
-        && !|cpu_features|::aarch64_feature_from_tag(6u8).found && !|cpu_features|::cpu_feature_from_tags(2u8, 1u8).found && !|cpu_features|::cpu_feature_from_source_case(
+        && !|cpu_features|::x86_feature_from_tag(29u8).found && !|cpu_features|::x86_feature_from_tag(255u8).found && !|cpu_features|::aarch64_feature_from_tag(0u8).found
+        && !|cpu_features|::aarch64_feature_from_tag(14u8).found && !|cpu_features|::cpu_feature_from_tags(2u8, 1u8).found && !|cpu_features|::cpu_feature_from_source_case(
         |cpu_features|::CPU_ARCH_X86_64,
         "Fma3"
     ).found && !|cpu_features|::cpu_feature_from_name(|cpu_features|::CPU_ARCH_AARCH64, "sse2").found;
@@ -170,14 +170,14 @@ public machine test_cpu_features_x86_and_aarch64_metadata()
             let by_case: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_source_case(|cpu_features|::CPU_ARCH_AARCH64, source_case);
             let by_name: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_name(|cpu_features|::CPU_ARCH_AARCH64, feature_name);
 
-            let feature_ok: bool8 = source_case.length > 0u64 && feature_name.length > 0u64 && feature_tag >= 1u8 && feature_tag <= 5u8 && feature_bit != 0u32
-                && from_tag.found && from_tag.feature == feature_code && from_case.found && from_case.feature == feature_code && from_name.found
-                && from_name.feature == feature_code && tags.architecture_tag == 1u8 && tags.feature_tag == feature_tag && roundtrip.found && roundtrip.value.architecture == |cpu_features|::CPU_ARCH_AARCH64
-                && roundtrip.value.feature == feature_code && by_case.found && by_case.value.feature == feature_code && by_name.found && by_name.value.feature == feature_code
-                && bytes_equal(|cpu_features|::cpu_feature_name(wrapped), feature_name) && bytes_equal(
-                |cpu_features|::cpu_feature_source_case(wrapped),
-                source_case
-            );
+            let feature_ok: bool8 = source_case.length > 0u64 && feature_name.length > 0u64 && feature_tag >= 1u8 && feature_tag <= (|cpu_features|::AARCH64_FEATURE_COUNT as u8)
+                && feature_bit != 0u32 && from_tag.found && from_tag.feature == feature_code && from_case.found && from_case.feature == feature_code
+                && from_name.found && from_name.feature == feature_code && tags.architecture_tag == 1u8 && tags.feature_tag == feature_tag && roundtrip.found
+                && roundtrip.value.architecture == |cpu_features|::CPU_ARCH_AARCH64 && roundtrip.value.feature == feature_code && by_case.found
+                && by_case.value.feature == feature_code && by_name.found && by_name.value.feature == feature_code && bytes_equal(
+                |cpu_features|::cpu_feature_name(wrapped),
+                feature_name
+            ) && bytes_equal(|cpu_features|::cpu_feature_source_case(wrapped), source_case);
 
             require_true(feature_ok);
             walk_aarch64_features(feature_index + 1u64)
@@ -192,6 +192,25 @@ public machine test_cpu_feature_sets_implications_and_policies()
     // X86 implication closure tests.
     let empty_x86: |cpu_features|::X86FeatureSet = |cpu_features|::x86_feature_set_empty();
     let avx512bw_closed: |cpu_features|::X86FeatureSet = |cpu_features|::x86_feature_set_with_implied(|cpu_features|::x86_feature_set_from_feature(|cpu_features|::X86_FEATURE_AVX512BW));
+    let lzcnt: |cpu_features|::X86FeatureSet = |cpu_features|::x86_feature_set_from_feature(|cpu_features|::X86_FEATURE_LZCNT);
+    let popcnt: |cpu_features|::X86FeatureSet = |cpu_features|::x86_feature_set_from_feature(|cpu_features|::X86_FEATURE_POPCNT);
+    let sse42: |cpu_features|::X86FeatureSet = |cpu_features|::x86_feature_set_from_feature(|cpu_features|::X86_FEATURE_SSE4_2);
+    require_true(|cpu_features|::x86_feature_set_satisfies(sse42, popcnt));
+    require_true(!|cpu_features|::x86_feature_set_satisfies(popcnt, sse42));
+    require_true(!|cpu_features|::x86_feature_set_satisfies(|cpu_features|::x86_feature_set_from_feature(|cpu_features|::X86_FEATURE_BMI1), lzcnt));
+    require_true(!|cpu_features|::x86_feature_set_satisfies(avx512bw_closed, lzcnt));
+    require_true(|cpu_features|::x86_feature_set_satisfies(
+        |cpu_features|::x86_feature_set_from_feature(|cpu_features|::X86_FEATURE_AVX512_VBMI),
+        avx512bw_closed
+    ));
+    require_true(|cpu_features|::x86_feature_set_satisfies(
+        |cpu_features|::x86_feature_set_from_feature(|cpu_features|::X86_FEATURE_AVX512_VBMI2),
+        avx512bw_closed
+    ));
+    require_true(|cpu_features|::x86_feature_set_satisfies(
+        |cpu_features|::x86_feature_set_from_feature(|cpu_features|::X86_FEATURE_AVX512_BITALG),
+        avx512bw_closed
+    ));
     let avx_vnni_closed: |cpu_features|::X86FeatureSet = |cpu_features|::x86_feature_set_with_implied(|cpu_features|::x86_feature_set_from_feature(|cpu_features|::X86_FEATURE_AVX_VNNI));
     let f16c_closed: |cpu_features|::X86FeatureSet = |cpu_features|::x86_feature_set_with_implied(|cpu_features|::x86_feature_set_from_feature(|cpu_features|::X86_FEATURE_F16C));
     let pclmul_closed: |cpu_features|::X86FeatureSet = |cpu_features|::x86_feature_set_with_implied(|cpu_features|::x86_feature_set_from_feature(|cpu_features|::X86_FEATURE_PCLMULQDQ));
@@ -263,9 +282,10 @@ public machine test_cpu_feature_sets_implications_and_policies()
     let sve_only: |cpu_features|::Aarch64FeatureSet = |cpu_features|::aarch64_feature_set_from_feature(|cpu_features|::AARCH64_FEATURE_SVE);
     let missing_sve: |cpu_features|::Aarch64FeatureSet = |cpu_features|::aarch64_feature_set_missing_for(macos_arm, sve_only);
 
+    require_true(macos_arm.bits == 0x7efu32);
     let arm_ok: bool8 = |cpu_features|::aarch64_feature_set_is_empty(empty_arm) && |cpu_features|::aarch64_feature_set_is_empty(|cpu_features|::aarch64_feature_set_with_implied(empty_arm))
         && |cpu_features|::aarch64_feature_set_contains(|cpu_features|::aarch64_feature_set_with_implied(dotprod_only), |cpu_features|::AARCH64_FEATURE_NEON)
-        && |cpu_features|::aarch64_feature_set_count(macos_arm) == 4u64 && |cpu_features|::aarch64_feature_set_satisfies(macos_arm, dotprod_only)
+        && |cpu_features|::aarch64_feature_set_count(macos_arm) == 10u64 && |cpu_features|::aarch64_feature_set_satisfies(macos_arm, dotprod_only)
         && !|cpu_features|::aarch64_feature_set_satisfies(macos_arm, sve_only) && |cpu_features|::aarch64_feature_set_contains(
         missing_sve,
         |cpu_features|::AARCH64_FEATURE_SVE

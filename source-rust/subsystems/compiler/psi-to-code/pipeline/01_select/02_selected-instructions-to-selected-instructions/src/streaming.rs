@@ -23,9 +23,10 @@ use crate::selected_rewrites::structural_rewrites::{
 use crate::selected_rewrites::vector_promotion::{
     BaselineAddressingScratch, EncodedScalarAnalyzeScratch, EncodedScalarObservation,
     EncodedScalarPlan, PackedPromotionConfig, PackedPromotionWorkerScratch,
-    VZeroUpperFunctionSummary, VZeroUpperPlan, normalize_baseline_addressing_one,
-    observe_encoded_scalar_function, promote_and_simplify_one_function,
-    select_x86_forms_for_function, solve_encoded_scalar_plan, summarize_vzeroupper_function,
+    VZeroUpperFunctionSummary, VZeroUpperPlan, X86_FORM_FEATURES,
+    normalize_baseline_addressing_one, observe_encoded_scalar_function,
+    promote_and_simplify_one_function, select_x86_forms_for_function, solve_encoded_scalar_plan,
+    summarize_vzeroupper_function,
 };
 use crate::selected_rewrites::{
     CompactLiveRangeStageError, MachineContexts, SelectedOptimizationInput,
@@ -123,7 +124,7 @@ struct SolvedX86Features {
     promotion_entries: Vec<X86FeatureSet>,
     /// Entry features for late x86 passes (`Avx512f | Avx512bw | Avx2 | Bmi2`).
     late_x86_entries: Vec<X86FeatureSet>,
-    /// Entry features for `select_x86_forms` (`Avx | Bmi1 | Sse4_2`).
+    /// Entry features for `select_x86_forms` (see `X86_FORM_FEATURES`).
     x86_forms_entries: Vec<X86FeatureSet>,
     /// Entry features for `GraphSearch` (`Avx512vl`).
     graph_search_entries: Vec<X86FeatureSet>,
@@ -545,11 +546,7 @@ impl PreparedSelectedOptimization {
                 } else {
                     &pre_dispatch
                 },
-                &[
-                    X86TargetFeature::Avx,
-                    X86TargetFeature::Bmi1,
-                    X86TargetFeature::Sse4_2,
-                ],
+                X86_FORM_FEATURES,
             );
             let graph_search_entries =
                 solve_requested(&pre_dispatch, &[X86TargetFeature::Avx512vl]);

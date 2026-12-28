@@ -921,6 +921,8 @@ impl SelectedConstraintKeys {
                 multiply_add_i64 -> add_i64: [ShiftedAluI32, ShiftedAluI64],
                 multiply_add_i64 -> extend_integer_word: [ExtractBitsU64],
                 packed_copy_256_reg -> extend_integer_word: [
+                    LzcntU64, LzcntU32, LeadingZerosNonZeroU64, LeadingZerosNonZeroU32,
+                    TrailingZerosNonZeroU64, TrailingZerosNonZeroU32,
                     Bmi1TrailingZerosU64, Bmi1TrailingZerosU32, Bmi1BlsrI64, Sse42CountOnesU64,
                     Sse42CountOnesU32,
                 ],

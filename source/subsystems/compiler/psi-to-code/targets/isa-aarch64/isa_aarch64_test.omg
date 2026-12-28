@@ -3272,43 +3272,53 @@ machine check_el1_feature_for_destination(
     crashes? Trap
 {
     let encoded: |immediate_offset|::AppendBytesResult = |el1_cpu|::encode_el1_cpu_feature(feature, destination, output);
-    let expected_word_count: u64 = match feature == |aarch64_features|::AARCH64_FEAT_SVE {
-        true -> 9u64,
+    let scalar: bool8 = feature == |aarch64_features|::AARCH64_FEAT_LSE || feature == |aarch64_features|::AARCH64_FEAT_CRC32 || feature == |aarch64_features|::AARCH64_FEAT_CSSC;
+    let expected_word_count: u64 = match {
+        scalar -> 4u64,
+        feature == |aarch64_features|::AARCH64_FEAT_SVE -> 9u64,
         _ -> 8u64
     };
-    let expected_body_start: u64 = expected_word_count - 6u64;
     assert_true(encoded.ok && encoded.next_len == expected_word_count * 4u64);
-
     let register_word: u32 = destination as u32;
-    assert_true(word_at(@output[..], 0u64) == (0xd5381040u32 | register_word));
-
-    // Check TBZ gate instructions: index 1 tests bit 20; index 2 (SVE only) tests bit 16.
-    let gate_one: u32 = word_at(@output[..], 4u64);
-    assert_true((gate_one & 0xff00001fu32) == (0x36000000u32 | register_word));
-    assert_true(((gate_one >> 19u32) & 31u32) == 20u32);
-    assert_true(1u64 + (((gate_one >> 5u32) & 0x3fffu32) as u64) == expected_word_count - 1u64);
-
-    match feature == |aarch64_features|::AARCH64_FEAT_SVE {
+    let body_offset: u64 = match expected_word_count > 6u64 {
         true -> {
-            let gate_two: u32 = word_at(@output[..], 8u64);
-            assert_true((gate_two & 0xff00001fu32) == (0x36000000u32 | register_word));
-            assert_true(((gate_two >> 19u32) & 31u32) == 16u32);
-            assert_true(2u64 + (((gate_two >> 5u32) & 0x3fffu32) as u64) == expected_word_count - 1u64);
+            assert_true(word_at(@output[..], 0u64) == (0xd5381040u32 | register_word));
+            let gate_one: u32 = word_at(@output[..], 4u64);
+            assert_true((gate_one & 0xff00001fu32) == (0x36000000u32 | register_word));
+            assert_true(((gate_one >> 19u32) & 31u32) == 20u32);
+            assert_true(1u64 + (((gate_one >> 5u32) & 0x3fffu32) as u64) == expected_word_count - 1u64);
+            match feature == |aarch64_features|::AARCH64_FEAT_SVE {
+                true -> {
+                    let gate_two: u32 = word_at(@output[..], 8u64);
+                    assert_true((gate_two & 0xff00001fu32) == (0x36000000u32 | register_word));
+                    assert_true(((gate_two >> 19u32) & 31u32) == 16u32);
+                    assert_true(2u64 + (((gate_two >> 5u32) & 0x3fffu32) as u64) == expected_word_count - 1u64);
+                },
+                false -> {}
+            };
+            (expected_word_count - 6u64) * 4u64
         },
-        _ -> {}
+        false -> 0u64
     };
-
-    let body_offset: u64 = expected_body_start * 4u64;
     assert_true(word_at(@output[..], body_offset) == (0xd5200000u32 | (expected_identification << 5u32) | register_word));
     let extract_word: u32 = word_at(@output[..], body_offset + 4u64);
     assert_true(((extract_word >> 16u32) & 63u32) == expected_shift);
-    assert_true(((extract_word >> 10u32) & 63u32) == expected_shift + 3u32);
+    let field_end: u32 = match feature == |aarch64_features|::AARCH64_FEAT_FP16 {
+        true -> expected_shift + 7u32,
+        false -> expected_shift + 3u32
+    };
+    assert_true(((extract_word >> 10u32) & 63u32) == field_end);
     let compare_word: u32 = word_at(@output[..], body_offset + 8u64);
     assert_true(((compare_word >> 10u32) & 4095u32) == expected_threshold);
     let select_word: u32 = word_at(@output[..], body_offset + 12u64);
     assert_true(((select_word >> 12u32) & 15u32) == expected_inverse);
-    assert_true(word_at(@output[..], body_offset + 16u64) == 0x14000002u32);
-    assert_true(word_at(@output[..], body_offset + 20u64) == (0x52800000u32 | register_word));
+    match scalar {
+        true -> {},
+        false -> {
+            assert_true(word_at(@output[..], body_offset + 16u64) == 0x14000002u32);
+            assert_true(word_at(@output[..], body_offset + 20u64) == (0x52800000u32 | register_word));
+        }
+    };
 }
 
 machine check_el1_feature_all_destinations(
@@ -3360,16 +3370,25 @@ public machine test_el1_cpu_features_encoding(
     check_el1_feature_all_destinations(|aarch64_features|::AARCH64_FEAT_DOT_PROD, 0xc030u32, 44u32, 1u32, 3u32, 0u8, @mutable bufs.buf_a[..]);
     check_el1_feature_all_destinations(|aarch64_features|::AARCH64_FEAT_SHA3, 0xc030u32, 32u32, 1u32, 3u32, 0u8, @mutable bufs.buf_a[..]);
     check_el1_feature_all_destinations(|aarch64_features|::AARCH64_FEAT_SVE, 0xc020u32, 32u32, 1u32, 3u32, 0u8, @mutable bufs.buf_a[..]);
+    check_el1_feature_all_destinations(|aarch64_features|::AARCH64_FEAT_LSE, 0xc030u32, 20u32, 2u32, 3u32, 0u8, @mutable bufs.buf_a[..]);
+    check_el1_feature_all_destinations(|aarch64_features|::AARCH64_FEAT_FP16, 0xc020u32, 16u32, 17u32, 1u32, 0u8, @mutable bufs.buf_a[..]);
+    check_el1_feature_all_destinations(|aarch64_features|::AARCH64_FEAT_RDM, 0xc030u32, 28u32, 1u32, 3u32, 0u8, @mutable bufs.buf_a[..]);
+    check_el1_feature_all_destinations(|aarch64_features|::AARCH64_FEAT_CRC32, 0xc030u32, 16u32, 1u32, 3u32, 0u8, @mutable bufs.buf_a[..]);
+    check_el1_feature_all_destinations(|aarch64_features|::AARCH64_FEAT_AES, 0xc030u32, 4u32, 1u32, 3u32, 0u8, @mutable bufs.buf_a[..]);
+    check_el1_feature_all_destinations(|aarch64_features|::AARCH64_FEAT_SHA2, 0xc030u32, 12u32, 1u32, 3u32, 0u8, @mutable bufs.buf_a[..]);
+    check_el1_feature_all_destinations(|aarch64_features|::AARCH64_FEAT_I8MM, 0xc031u32, 52u32, 1u32, 3u32, 0u8, @mutable bufs.buf_a[..]);
+    check_el1_feature_all_destinations(|aarch64_features|::AARCH64_FEAT_CSSC, 0xc032u32, 52u32, 1u32, 3u32, 0u8, @mutable bufs.buf_a[..]);
 }
 
 machine check_hosted_probe_case(
     feature: u8,
+    elf_key: u32,
     elf_bit: u32,
     windows_flag: u32,
     macho_key: @[u8],
     output: @mutable [u8]
 )
-    requires output.length >= 352u64 && macho_key.length <= 31u64 && elf_bit <= 31u32 && windows_flag <= 128u32
+    requires output.length >= 352u64 && macho_key.length <= 31u64 && elf_bit <= 34u32 && windows_flag <= 128u32 && elf_key <= 26u32
     crashes? Trap
 {
     let linux_target: |target_profile|::NativeTarget = |target_profile|::target_linux_arm64();
@@ -3382,16 +3401,31 @@ machine check_hosted_probe_case(
     assert_true(word_at(@output[..], |cpu_probe|::PROBE_CALL_OFFSET) == 0x94000000u32);
     assert_true(word_at(@output[..], 0u64) == 0xd10ac3ffu32);
     assert_true(contains_word_in_buffer(@output[..], 88u64, 0xf94153ecu32, 0u64));
-    assert_true(word_at(@output[..], 29u64 * 4u64) == 0xd2800200u32);
-    assert_true(word_at(@output[..], 38u64 * 4u64) == (0xd3400000u32 | (elf_bit << 16u32) | (elf_bit << 10u32)));
+    assert_true(word_at(@output[..], 29u64 * 4u64) == (0xd2800000u32 | (elf_key << 5u32)));
+    match feature == |aarch64_features|::AARCH64_FEAT_FP16 {
+        true -> {
+            assert_true(word_at(@output[..], 38u64 * 4u64) == 0xd3492800u32);
+            assert_true(word_at(@output[..], 39u64 * 4u64) == 0x71000c1fu32);
+            assert_true(word_at(@output[..], 40u64 * 4u64) == 0x1a9f17e0u32);
+        },
+        false -> assert_true(word_at(@output[..], 38u64 * 4u64) == (0xd3400000u32 | (elf_bit << 16u32) | (elf_bit << 10u32)))
+    };
 
     // Windows COFF probe into x12.
     let windows_encoded: |cpu_probe|::CpuProbeEncodeResult = |cpu_probe|::encode_aarch64_cpu_probe(windows_target, feature, 0u32, 12u8, output);
     assert_true(windows_encoded.ok && windows_encoded.next_len == 352u64);
     assert_true(word_at(@output[..], |cpu_probe|::PROBE_CALL_OFFSET) == 0x94000000u32);
-    assert_true(word_at(@output[..], 0u64) == 0xd10ac3ffu32);
-    assert_true(contains_word_in_buffer(@output[..], 88u64, 0xf94153ecu32, 0u64));
-    assert_true(word_at(@output[..], 28u64 * 4u64) == (0x52800000u32 | (windows_flag << 5u32)));
+    match windows_flag == 0u32 {
+        true -> {
+            assert_true(word_at(@output[..], 0u64) == 0x5280000cu32);
+            assert_true(word_at(@output[..], 4u64) == 0x14000057u32);
+        },
+        false -> {
+            assert_true(word_at(@output[..], 0u64) == 0xd10ac3ffu32);
+            assert_true(contains_word_in_buffer(@output[..], 88u64, 0xf94153ecu32, 0u64));
+            assert_true(word_at(@output[..], 28u64 * 4u64) == (0x52800000u32 | (windows_flag << 5u32)));
+        }
+    };
 
     // macOS Mach-O probe into x12.
     let macos_encoded: |cpu_probe|::CpuProbeEncodeResult = |cpu_probe|::encode_aarch64_cpu_probe(macos_target, feature, 0u32, 12u8, output);
@@ -3409,11 +3443,19 @@ public machine test_hosted_cpu_probe_and_callback_field_encoding(
     satisfies IsaAarch64Tests::run
     crashes? Trap
 {
-    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_NEON, 1u32, 19u32, "hw.optional.neon", @mutable bufs.buf_a[..]);
-    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_DOT_PROD, 20u32, 43u32, "hw.optional.arm.FEAT_DotProd", @mutable bufs.buf_a[..]);
-    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_PMULL, 4u32, 30u32, "hw.optional.arm.FEAT_PMULL", @mutable bufs.buf_a[..]);
-    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_SHA3, 17u32, 64u32, "hw.optional.arm.FEAT_SHA3", @mutable bufs.buf_a[..]);
-    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_SVE, 22u32, 46u32, "hw.optional.arm.FEAT_SVE", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_NEON, 16u32, 1u32, 19u32, "hw.optional.neon", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_DOT_PROD, 16u32, 20u32, 43u32, "hw.optional.arm.FEAT_DotProd", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_PMULL, 16u32, 4u32, 30u32, "hw.optional.arm.FEAT_PMULL", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_SHA3, 16u32, 17u32, 64u32, "hw.optional.arm.FEAT_SHA3", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_SVE, 16u32, 22u32, 46u32, "hw.optional.arm.FEAT_SVE", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_LSE, 16u32, 8u32, 34u32, "hw.optional.arm.FEAT_LSE", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_FP16, 16u32, 9u32, 67u32, "hw.optional.arm.FEAT_FP16", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_RDM, 16u32, 12u32, 0u32, "hw.optional.arm.FEAT_RDM", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_CRC32, 16u32, 7u32, 31u32, "hw.optional.arm.FEAT_CRC32", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_AES, 16u32, 3u32, 30u32, "hw.optional.arm.FEAT_AES", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_SHA2, 16u32, 6u32, 30u32, "hw.optional.arm.FEAT_SHA256", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_I8MM, 26u32, 13u32, 66u32, "hw.optional.arm.FEAT_I8MM", @mutable bufs.buf_a[..]);
+    check_hosted_probe_case(|aarch64_features|::AARCH64_FEAT_CSSC, 26u32, 34u32, 0u32, "hw.optional.arm.FEAT_CSSC", @mutable bufs.buf_a[..]);
 
     // Reject non-AArch64 target, non-zero variant, invalid destination, and invalid feature.
     let bad_arch: |cpu_probe|::CpuProbeEncodeResult = |cpu_probe|::encode_aarch64_cpu_probe(

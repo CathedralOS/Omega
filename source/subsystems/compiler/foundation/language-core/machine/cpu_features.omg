@@ -41,6 +41,13 @@ public const X86_FEATURE_CMPXCHG16B: u8 = 17u8;
 public const X86_FEATURE_AVX512_VNNI: u8 = 18u8;
 public const X86_FEATURE_BMI2: u8 = 19u8;
 public const X86_FEATURE_BMI1: u8 = 20u8;
+public const X86_FEATURE_LZCNT: u8 = 21u8;
+public const X86_FEATURE_POPCNT: u8 = 22u8;
+public const X86_FEATURE_MOVBE: u8 = 23u8;
+public const X86_FEATURE_ADX: u8 = 24u8;
+public const X86_FEATURE_AVX512_VBMI: u8 = 25u8;
+public const X86_FEATURE_AVX512_VBMI2: u8 = 26u8;
+public const X86_FEATURE_AVX512_BITALG: u8 = 27u8;
 
 // Source feature cases index this table. Psi, target masks and
 // deployment identities use its one-based values.
@@ -65,19 +72,38 @@ public const X86_FEATURE_TAGS: [u8; X86_FEATURE_COUNT] = [
     18u8,
     19u8,
     20u8,
-    21u8
+    21u8,
+    22u8,
+    23u8,
+    24u8,
+    25u8,
+    26u8,
+    27u8,
+    28u8
 ];
 
-// --- Aarch64TargetFeature (exact `Aarch64TargetFeature::ALL` order, 0..=4) --
+// --- Aarch64TargetFeature (exact `Aarch64TargetFeature::ALL` order, 0..=12) --
 
 public const AARCH64_FEATURE_COUNT: u64 = |feature_tags|::AARCH64_FEATURE_COUNT;
 public const AARCH64_ALL_BITS: u32 = (1u32 << (AARCH64_FEATURE_COUNT as u32)) - 1u32;
+
+public const AARCH64_FEATURE_TAGS: [u8; AARCH64_FEATURE_COUNT] = [
+    1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8
+];
 
 public const AARCH64_FEATURE_NEON: u8 = 0u8;
 public const AARCH64_FEATURE_DOT_PROD: u8 = 1u8;
 public const AARCH64_FEATURE_PMULL: u8 = 2u8;
 public const AARCH64_FEATURE_SHA3: u8 = 3u8;
 public const AARCH64_FEATURE_SVE: u8 = 4u8;
+public const AARCH64_FEATURE_LSE: u8 = 5u8;
+public const AARCH64_FEATURE_FP16: u8 = 6u8;
+public const AARCH64_FEATURE_RDM: u8 = 7u8;
+public const AARCH64_FEATURE_CRC32: u8 = 8u8;
+public const AARCH64_FEATURE_AES: u8 = 9u8;
+public const AARCH64_FEATURE_SHA2: u8 = 10u8;
+public const AARCH64_FEATURE_I8MM: u8 = 11u8;
+public const AARCH64_FEATURE_CSSC: u8 = 12u8;
 
 // --- Records ----------------------------------------------------------------
 
@@ -175,6 +201,13 @@ public machine x86_feature_source_case(
         18u8 -> "Avx512Vnni",
         19u8 -> "Bmi2",
         20u8 -> "Bmi1",
+        21u8 -> "Lzcnt",
+        22u8 -> "Popcnt",
+        23u8 -> "Movbe",
+        24u8 -> "Adx",
+        25u8 -> "Avx512Vbmi",
+        26u8 -> "Avx512Vbmi2",
+        27u8 -> "Avx512Bitalg",
         _ -> ""
     }
 }
@@ -206,6 +239,13 @@ public machine x86_feature_name(
         18u8 -> "avx512_vnni",
         19u8 -> "bmi2",
         20u8 -> "bmi1",
+        21u8 -> "lzcnt",
+        22u8 -> "popcnt",
+        23u8 -> "movbe",
+        24u8 -> "adx",
+        25u8 -> "avx512_vbmi",
+        26u8 -> "avx512_vbmi2",
+        27u8 -> "avx512_bitalg",
         _ -> ""
     }
 }
@@ -438,10 +478,15 @@ public machine x86_feature_set_with_implied(
 ) -> X86FeatureSet
     reaches none
 {
-    let avx512_extensions: u32 = x86_feature_bit(X86_FEATURE_AVX512BW) | x86_feature_bit(X86_FEATURE_AVX512DQ) | x86_feature_bit(X86_FEATURE_AVX512_VNNI) | x86_feature_bit(X86_FEATURE_AVX512VL);
-    let after_avx512f: u32 = match (feature_set.bits & avx512_extensions) != 0u32 {
-        true -> feature_set.bits | x86_feature_bit(X86_FEATURE_AVX512F),
+    let bw_extensions: u32 = x86_feature_bit(X86_FEATURE_AVX512_VBMI) | x86_feature_bit(X86_FEATURE_AVX512_VBMI2) | x86_feature_bit(X86_FEATURE_AVX512_BITALG);
+    let after_bw: u32 = match (feature_set.bits & bw_extensions) != 0u32 {
+        true -> feature_set.bits | x86_feature_bit(X86_FEATURE_AVX512BW),
         false -> feature_set.bits
+    };
+    let avx512_extensions: u32 = x86_feature_bit(X86_FEATURE_AVX512BW) | x86_feature_bit(X86_FEATURE_AVX512DQ) | x86_feature_bit(X86_FEATURE_AVX512_VNNI) | x86_feature_bit(X86_FEATURE_AVX512VL);
+    let after_avx512f: u32 = match (after_bw & avx512_extensions) != 0u32 {
+        true -> after_bw | x86_feature_bit(X86_FEATURE_AVX512F),
+        false -> after_bw
     };
     let after_avx_vnni: u32 = match (after_avx512f & x86_feature_bit(X86_FEATURE_AVX_VNNI)) != 0u32 {
         true -> after_avx512f | x86_feature_bit(X86_FEATURE_AVX2),
@@ -461,7 +506,7 @@ public machine x86_feature_set_with_implied(
         false -> after_avx
     };
     let after_sse4_1: u32 = match (after_sse4_2 & x86_feature_bit(X86_FEATURE_SSE4_2)) != 0u32 {
-        true -> after_sse4_2 | x86_feature_bit(X86_FEATURE_SSE4_1),
+        true -> after_sse4_2 | x86_feature_bit(X86_FEATURE_SSE4_1) | x86_feature_bit(X86_FEATURE_POPCNT),
         false -> after_sse4_2
     };
     let after_ssse3: u32 = match (after_sse4_1 & x86_feature_bit(X86_FEATURE_SSE4_1)) != 0u32 {
@@ -515,6 +560,14 @@ public machine aarch64_feature_source_case(
         2u8 -> "Pmull",
         3u8 -> "Sha3",
         4u8 -> "Sve",
+        5u8 -> "Lse",
+        6u8 -> "Fp16",
+        7u8 -> "Rdm",
+        8u8 -> "Crc32",
+        9u8 -> "Aes",
+        10u8 -> "Sha2",
+        11u8 -> "I8mm",
+        12u8 -> "Cssc",
         _ -> ""
     }
 }
@@ -530,24 +583,27 @@ public machine aarch64_feature_name(
         2u8 -> "pmull",
         3u8 -> "sha3",
         4u8 -> "sve",
+        5u8 -> "lse",
+        6u8 -> "fp16",
+        7u8 -> "rdm",
+        8u8 -> "crc32",
+        9u8 -> "aes",
+        10u8 -> "sha2",
+        11u8 -> "i8mm",
+        12u8 -> "cssc",
         _ -> ""
     }
 }
-
-const AARCH64_FEATURE_TAG_NONE: u8 = 0u8;
 
 public machine aarch64_feature_tag(
     feature: u8
 ) -> u8
     reaches none
 {
-    transition feature {
-        0u8 -> 1u8,
-        1u8 -> 2u8,
-        2u8 -> 3u8,
-        3u8 -> 4u8,
-        4u8 -> 5u8,
-        _ -> AARCH64_FEATURE_TAG_NONE
+    let ordinal: u64 = feature as u64;
+    transition ordinal < AARCH64_FEATURE_COUNT {
+        true -> AARCH64_FEATURE_TAGS[ordinal],
+        false -> 0u8
     }
 }
 
@@ -556,9 +612,16 @@ public machine aarch64_feature_bit(
 ) -> u32
     reaches none
 {
-    let feature_tag: u8 = aarch64_feature_tag(feature);
-    transition feature_tag >= 1u8 && feature_tag <= 5u8 {
-        true -> (1u32 << ((feature_tag - 1u8) as u32)),
+    aarch64_tag_bit(aarch64_feature_tag(feature))
+}
+
+public machine aarch64_tag_bit(
+    tag: u8
+) -> u32
+    reaches none
+{
+    transition tag >= 1u8 && tag <= (AARCH64_FEATURE_COUNT as u8) {
+        true -> 1u32 << ((tag - 1u8) as u32),
         false -> 0u32
     }
 }
@@ -568,13 +631,10 @@ public machine aarch64_feature_from_tag(
 ) -> CpuFeatureCodeResult
     reaches none
 {
-    transition tag {
-        1u8 -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_NEON },
-        2u8 -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_DOT_PROD },
-        3u8 -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_PMULL },
-        4u8 -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_SHA3 },
-        5u8 -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_SVE },
-        _ -> CpuFeatureCodeResult { found: false, feature: 0u8 }
+    // AArch64 case ordinals and wire tags are in the same order.
+    transition tag >= 1u8 && tag <= (AARCH64_FEATURE_COUNT as u8) {
+        true -> CpuFeatureCodeResult { found: true, feature: tag - 1u8 },
+        false -> CpuFeatureCodeResult { .. }
     }
 }
 
@@ -583,15 +643,7 @@ public machine aarch64_feature_from_source_case(
 ) -> CpuFeatureCodeResult
     reaches none
 {
-    let outcome: CpuFeatureCodeResult = match {
-        bytes_equal(source_case_name, "Neon") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_NEON },
-        bytes_equal(source_case_name, "DotProd") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_DOT_PROD },
-        bytes_equal(source_case_name, "Pmull") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_PMULL },
-        bytes_equal(source_case_name, "Sha3") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_SHA3 },
-        bytes_equal(source_case_name, "Sve") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_SVE },
-        _ -> CpuFeatureCodeResult { found: false, feature: 0u8 }
-    };
-    outcome
+    lookup_aarch64_feature(source_case_name, true, 0)
 }
 
 public machine aarch64_feature_from_name(
@@ -599,15 +651,44 @@ public machine aarch64_feature_from_name(
 ) -> CpuFeatureCodeResult
     reaches none
 {
-    let outcome: CpuFeatureCodeResult = match {
-        bytes_equal(feature_name, "neon") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_NEON },
-        bytes_equal(feature_name, "dotprod") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_DOT_PROD },
-        bytes_equal(feature_name, "pmull") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_PMULL },
-        bytes_equal(feature_name, "sha3") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_SHA3 },
-        bytes_equal(feature_name, "sve") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_SVE },
-        _ -> CpuFeatureCodeResult { found: false, feature: 0u8 }
-    };
-    outcome
+    lookup_aarch64_feature(feature_name, false, 0)
+}
+
+machine lookup_aarch64_feature(
+    spelling: @[u8],
+    source_case: bool8,
+    ordinal: u64
+) -> CpuFeatureCodeResult
+    requires ordinal <= AARCH64_FEATURE_COUNT
+    reaches none
+    terminates by AARCH64_FEATURE_COUNT - ordinal
+{
+    transition ordinal < AARCH64_FEATURE_COUNT {
+        false -> CpuFeatureCodeResult { .. },
+        true -> lookup_aarch64_feature_advance(spelling, source_case, ordinal)
+    }
+
+    machine lookup_aarch64_feature_advance(
+        spelling: @[u8],
+        source_case: bool8,
+        ordinal: u64
+    ) -> CpuFeatureCodeResult
+        requires ordinal <= AARCH64_FEATURE_COUNT
+        reaches none
+        terminates by AARCH64_FEATURE_COUNT - ordinal
+        requires ordinal < AARCH64_FEATURE_COUNT
+    {
+        let feature: u8 = ordinal as u8;
+        let candidate: @[u8] = match source_case {
+            true -> aarch64_feature_source_case(feature),
+            false -> aarch64_feature_name(feature)
+        };
+        let selected_branch: bool8 = bytes_equal(spelling, candidate);
+        transition selected_branch {
+            true -> CpuFeatureCodeResult { found: true, feature: feature },
+            false -> lookup_aarch64_feature(spelling, source_case, ordinal + 1)
+        }
+    }
 }
 
 // --- Aarch64FeatureSet ------------------------------------------------------
@@ -631,7 +712,7 @@ public machine aarch64_feature_set_baseline_macos_arm64(
     reaches none
 {
     Aarch64FeatureSet {
-        bits: aarch64_feature_bit(AARCH64_FEATURE_NEON) | aarch64_feature_bit(AARCH64_FEATURE_DOT_PROD) | aarch64_feature_bit(AARCH64_FEATURE_PMULL) | aarch64_feature_bit(AARCH64_FEATURE_SHA3)
+        bits: aarch64_feature_bit(AARCH64_FEATURE_NEON) | aarch64_feature_bit(AARCH64_FEATURE_DOT_PROD) | aarch64_feature_bit(AARCH64_FEATURE_PMULL) | aarch64_feature_bit(AARCH64_FEATURE_SHA3) | aarch64_feature_bit(AARCH64_FEATURE_LSE) | aarch64_feature_bit(AARCH64_FEATURE_FP16) | aarch64_feature_bit(AARCH64_FEATURE_RDM) | aarch64_feature_bit(AARCH64_FEATURE_CRC32) | aarch64_feature_bit(AARCH64_FEATURE_AES) | aarch64_feature_bit(AARCH64_FEATURE_SHA2)
     }
 }
 

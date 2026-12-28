@@ -8,6 +8,14 @@ pub enum Aarch64TargetFeature {
     Pmull,
     Sha3,
     Sve,
+    Lse,
+    Fp16,
+    Rdm,
+    Crc32,
+    Aes,
+    Sha2,
+    I8mm,
+    Cssc,
 }
 
 impl Aarch64TargetFeature {
@@ -18,15 +26,31 @@ impl Aarch64TargetFeature {
             Self::Pmull => "Pmull",
             Self::Sha3 => "Sha3",
             Self::Sve => "Sve",
+            Self::Lse => "Lse",
+            Self::Fp16 => "Fp16",
+            Self::Rdm => "Rdm",
+            Self::Crc32 => "Crc32",
+            Self::Aes => "Aes",
+            Self::Sha2 => "Sha2",
+            Self::I8mm => "I8mm",
+            Self::Cssc => "Cssc",
         }
     }
 
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 13] = [
         Self::Neon,
         Self::DotProd,
         Self::Pmull,
         Self::Sha3,
         Self::Sve,
+        Self::Lse,
+        Self::Fp16,
+        Self::Rdm,
+        Self::Crc32,
+        Self::Aes,
+        Self::Sha2,
+        Self::I8mm,
+        Self::Cssc,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -36,6 +60,14 @@ impl Aarch64TargetFeature {
             Self::Pmull => "pmull",
             Self::Sha3 => "sha3",
             Self::Sve => "sve",
+            Self::Lse => "lse",
+            Self::Fp16 => "fp16",
+            Self::Rdm => "rdm",
+            Self::Crc32 => "crc32",
+            Self::Aes => "aes",
+            Self::Sha2 => "sha2",
+            Self::I8mm => "i8mm",
+            Self::Cssc => "cssc",
         }
     }
 
@@ -47,6 +79,14 @@ impl Aarch64TargetFeature {
             Self::Pmull => 3,
             Self::Sha3 => 4,
             Self::Sve => 5,
+            Self::Lse => 6,
+            Self::Fp16 => 7,
+            Self::Rdm => 8,
+            Self::Crc32 => 9,
+            Self::Aes => 10,
+            Self::Sha2 => 11,
+            Self::I8mm => 12,
+            Self::Cssc => 13,
         }
     }
 
@@ -63,12 +103,19 @@ impl Aarch64FeatureSet {
     pub const EMPTY: Self = Self(0);
     /// Architectural AArch64 baseline (AdvSIMD / NEON is mandatory in ARMv8-A).
     pub const BASELINE_AARCH64: Self = Self::from_feature(Aarch64TargetFeature::Neon);
-    /// Apple Silicon (`macos_arm64`) architectural baseline (ARMv8.4+ with DotProd, PMULL, SHA3).
+    /// Apple Silicon macOS starts at M1 (LLVM's apple-a14 model). Later
+    /// M-series cores retain these extensions. I8MM and CSSC came later.
     pub const BASELINE_MACOS_ARM64: Self = Self::from_slice(&[
         Aarch64TargetFeature::Neon,
         Aarch64TargetFeature::DotProd,
         Aarch64TargetFeature::Pmull,
         Aarch64TargetFeature::Sha3,
+        Aarch64TargetFeature::Lse,
+        Aarch64TargetFeature::Fp16,
+        Aarch64TargetFeature::Rdm,
+        Aarch64TargetFeature::Crc32,
+        Aarch64TargetFeature::Aes,
+        Aarch64TargetFeature::Sha2,
     ]);
 
     pub const fn from_feature(feature: Aarch64TargetFeature) -> Self {
@@ -132,5 +179,48 @@ impl Aarch64FeatureSet {
         Aarch64TargetFeature::ALL
             .into_iter()
             .filter(move |&feature| self.contains(feature))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{CpuFeature, CpuFeatureArchitecture};
+    use super::{Aarch64FeatureSet as Set, Aarch64TargetFeature as Feature};
+
+    #[test]
+    fn aarch64_tags_names_and_implications_round_trip() {
+        let cases = [
+            (Feature::Neon, "Neon", "neon"),
+            (Feature::DotProd, "DotProd", "dotprod"),
+            (Feature::Pmull, "Pmull", "pmull"),
+            (Feature::Sha3, "Sha3", "sha3"),
+            (Feature::Sve, "Sve", "sve"),
+            (Feature::Lse, "Lse", "lse"),
+            (Feature::Fp16, "Fp16", "fp16"),
+            (Feature::Rdm, "Rdm", "rdm"),
+            (Feature::Crc32, "Crc32", "crc32"),
+            (Feature::Aes, "Aes", "aes"),
+            (Feature::Sha2, "Sha2", "sha2"),
+            (Feature::I8mm, "I8mm", "i8mm"),
+            (Feature::Cssc, "Cssc", "cssc"),
+        ];
+        for (index, (feature, case, name)) in cases.into_iter().enumerate() {
+            let tag = (index + 1) as u8;
+            let cpu_feature = CpuFeature::Aarch64(feature);
+            assert_eq!(Feature::ALL[index], feature);
+            assert_eq!(feature.source_case(), case);
+            assert_eq!(feature.name(), name);
+            assert_eq!(cpu_feature.tags(), (1, tag));
+            assert_eq!(CpuFeature::from_tags(1, tag), Some(cpu_feature));
+            assert_eq!(
+                CpuFeature::from_source_case(CpuFeatureArchitecture::Aarch64, case),
+                Some(cpu_feature)
+            );
+            let singleton = Set::from_feature(feature);
+            assert_eq!(singleton.0, 1 << index);
+            assert_eq!(singleton.with_implied(), singleton.with(Feature::Neon));
+        }
+        assert_eq!(CpuFeature::from_tags(1, 0), None);
+        assert_eq!(CpuFeature::from_tags(1, 14), None);
     }
 }

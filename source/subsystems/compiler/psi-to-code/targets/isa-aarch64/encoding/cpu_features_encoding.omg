@@ -158,6 +158,14 @@ public machine macho_sysctl_name_for_feature(
         3u8 -> "hw.optional.arm.FEAT_PMULL",
         4u8 -> "hw.optional.arm.FEAT_SHA3",
         5u8 -> "hw.optional.arm.FEAT_SVE",
+        6u8 -> "hw.optional.arm.FEAT_LSE",
+        7u8 -> "hw.optional.arm.FEAT_FP16",
+        8u8 -> "hw.optional.arm.FEAT_RDM",
+        9u8 -> "hw.optional.arm.FEAT_CRC32",
+        10u8 -> "hw.optional.arm.FEAT_AES",
+        11u8 -> "hw.optional.arm.FEAT_SHA256",
+        12u8 -> "hw.optional.arm.FEAT_I8MM",
+        13u8 -> "hw.optional.arm.FEAT_CSSC",
         _ -> ""
     }
 }
@@ -165,28 +173,46 @@ public machine macho_sysctl_name_for_feature(
 machine windows_processor_feature_id(
     feature: u8
 ) -> u32
-    ensures result <= 64u32
+    ensures result <= 67u32
 {
     transition feature {
         1u8 -> 19u32,
         2u8 -> 43u32,
         3u8 -> 30u32,
         4u8 -> 64u32,
-        _ -> 46u32
+        5u8 -> 46u32,
+        6u8 -> 34u32,
+        7u8 -> 67u32,
+        8u8 -> 0u32,
+        9u8 -> 31u32,
+        10u8 -> 30u32,
+        11u8 -> 30u32,
+        12u8 -> 66u32,
+        13u8 -> 0u32,
+        _ -> 0u32
     }
 }
 
 machine elf_hwcap_bit(
     feature: u8
 ) -> u32
-    ensures result <= 31u32
+    ensures result <= 34u32
 {
     transition feature {
         1u8 -> 1u32,
         2u8 -> 20u32,
         3u8 -> 4u32,
         4u8 -> 17u32,
-        _ -> 22u32
+        5u8 -> 22u32,
+        6u8 -> 8u32,
+        7u8 -> 9u32,
+        8u8 -> 12u32,
+        9u8 -> 7u32,
+        10u8 -> 3u32,
+        11u8 -> 6u32,
+        12u8 -> 13u32,
+        13u8 -> 34u32,
+        _ -> 0u32
     }
 }
 
@@ -203,12 +229,13 @@ public machine encode_aarch64_cpu_probe(
 ) -> CpuProbeEncodeResult
     ensures result.next_len <= output.length
 {
-    let valid_feature: bool8 = feature == |aarch64_features|::AARCH64_FEAT_NEON || feature == |aarch64_features|::AARCH64_FEAT_DOT_PROD || feature == |aarch64_features|::AARCH64_FEAT_PMULL
-        || feature == |aarch64_features|::AARCH64_FEAT_SHA3 || feature == |aarch64_features|::AARCH64_FEAT_SVE;
+    let valid_feature: bool8 = |aarch64_features|::aarch64_feature_bit(feature) != 0u32;
+    let processor_feature: u32 = windows_processor_feature_id(feature);
+    let sysctl_name: @[u8] = macho_sysctl_name_for_feature(feature);
     let supported_format: bool8 = target.object_format == |target_profile|::FMT_ELF || target.object_format == |target_profile|::FMT_COFF || target.object_format == |target_profile|::FMT_MACHO;
 
     let outcome: CpuProbeEncodeResult = match {
-        target.architecture != |target_profile|::ARCH_AARCH64 || alternative_variant != 0u32 || !valid_feature || !supported_format ->
+        target.architecture != |target_profile|::ARCH_AARCH64 || alternative_variant != 0u32 || !valid_feature || !supported_format || sysctl_name.length > 31u64 || sysctl_name.length == 0u64 ->
             CpuProbeEncodeResult {
                 ok: false,
                 status: PROBE_ENCODE_ERR_ALTERNATIVE_MISMATCH,
@@ -224,6 +251,15 @@ public machine encode_aarch64_cpu_probe(
                 status: PROBE_ENCODE_ERR_BUFFER_TOO_SMALL,
                 next_len: 0u64
             },
+        target.object_format == |target_profile|::FMT_COFF && processor_feature == 0u32 -> {
+            // RDM and CSSC have no Windows probe. Preserve the fixed BL relocation
+            // at +144 but return false and branch over it without making a call.
+            write_word_at_index(output, 0u64, 0x52800000u32 | (destination as u32));
+            write_word_at_index(output, 1u64, 0x14000000u32 | (PROBE_TOTAL_WORDS - 1u32));
+            fill_nops_until(output, 2u64, 88u64);
+            write_word_at_index(output, 36u64, 0x94000000u32);
+            CpuProbeEncodeResult { ok: true, status: PROBE_ENCODE_OK, next_len: 352u64 }
+        },
         _ -> {
             // Stack frame layout:
             // [0,144) x0..x17, [144,160) LR/NZCV, [160,672) q0..q31,
@@ -237,14 +273,17 @@ public machine encode_aarch64_cpu_probe(
             // Words 0..27 emitted; word 28 starts target-specific call arguments.
             let after_arguments: u64 = match target.object_format {
                 0u8 -> {
-                    // ELF: preserve x18 and call getauxval(AT_HWCAP = 16).
+                    // ELF: preserve x18 and call getauxval(AT_HWCAP or AT_HWCAP2).
+                    let auxiliary_key: u32 = match feature == |aarch64_features|::AARCH64_FEAT_I8MM || feature == |aarch64_features|::AARCH64_FEAT_CSSC {
+                        true -> 26u32,
+                        false -> 16u32
+                    };
                     write_word_at_index(output, 28u64, 0xf90003f2u32 | (85u32 << 10u32));
-                    write_word_at_index(output, 29u64, 0xd2800200u32);
+                    write_word_at_index(output, 29u64, 0xd2800000u32 | (auxiliary_key << 5u32));
                     30u64
                 },
                 2u8 -> {
                     // COFF: IsProcessorFeaturePresent(processor_feature).
-                    let processor_feature: u32 = windows_processor_feature_id(feature);
                     write_word_at_index(output, 28u64, 0x52800000u32 | (processor_feature << 5u32));
                     29u64
                 },
@@ -270,8 +309,19 @@ public machine encode_aarch64_cpu_probe(
                 0u8 -> {
                     write_word_at_index(output, 37u64, 0xf94003f2u32 | (85u32 << 10u32)); // ldr x18, [sp, #680]
                     let bit: u32 = elf_hwcap_bit(feature);
-                    write_word_at_index(output, 38u64, 0xd3400000u32 | (bit << 16u32) | (bit << 10u32)); // ubfx x0, x0, #bit, #1
-                    39u64
+                    match feature == |aarch64_features|::AARCH64_FEAT_FP16 {
+                        true -> {
+                            // Require both FPHP and ASIMDHP.
+                            write_word_at_index(output, 38u64, 0xd3400000u32 | (bit << 16u32) | ((bit + 1u32) << 10u32));
+                            write_word_at_index(output, 39u64, 0x71000c1fu32); // cmp w0, #3
+                            write_word_at_index(output, 40u64, 0x1a9f17e0u32); // cset w0, eq
+                            41u64
+                        },
+                        false -> {
+                            write_word_at_index(output, 38u64, 0xd3400000u32 | (bit << 16u32) | (bit << 10u32));
+                            39u64
+                        }
+                    }
                 },
                 1u8 -> {
                     // Mach-O: success ? result : 0, then cmp w0, #0; cset w0, ne.
@@ -310,13 +360,7 @@ public machine encode_aarch64_cpu_probe(
             zero_bytes_range(output, trailing_start, 352u64);
 
             match target.object_format == |target_profile|::FMT_MACHO {
-                true -> {
-                    let sysctl_name: @[u8] = macho_sysctl_name_for_feature(feature);
-                    match sysctl_name.length <= 31u64 {
-                        true -> copy_sysctl_name(output, sysctl_name, 0u64),
-                        false -> {}
-                    }
-                },
+                true -> copy_sysctl_name(output, sysctl_name, 0u64),
                 false -> {}
             };
 

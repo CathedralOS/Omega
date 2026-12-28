@@ -516,7 +516,7 @@ mod loop_unroll;
 mod pair_memory;
 mod x86_forms;
 pub(crate) use x86_forms::{
-    select_x86_forms, select_x86_forms_for_function, select_x86_forms_in_place,
+    X86_FORM_FEATURES, select_x86_forms, select_x86_forms_for_function, select_x86_forms_in_place,
 };
 #[path = "scalar/scalar_immediates.rs"]
 mod scalar_immediates;

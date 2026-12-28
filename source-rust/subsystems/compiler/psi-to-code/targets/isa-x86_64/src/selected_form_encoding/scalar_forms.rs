@@ -231,7 +231,7 @@ fn append_lea_scaled_no_base(
     Ok(())
 }
 
-/// Which end of the operand a baseline bit scan counts from.
+/// Which end of the operand a bit scan counts from.
 #[derive(Clone, Copy)]
 enum BitScan {
     Leading,
@@ -264,7 +264,7 @@ fn append_bit_scan_opcode(
 ///
 /// `BSF`/`BSR` leave the destination undefined and set ZF when the source is zero, and the
 /// `F3`-prefixed `LZCNT`/`TZCNT` encodings silently decode as `BSR`/`BSF` on CPUs without
-/// ABM/BMI1. So the zero case is patched explicitly:
+/// LZCNT/BMI1. Only a proven nonzero input may skip the JNZ and MOV:
 ///
 /// ```text
 /// trailing:  bsf dst, src ; jnz +mov ; mov dst32, width
@@ -279,23 +279,26 @@ fn append_baseline_bit_scan(
     bytes: &mut Vec<u8>,
     scan: BitScan,
     is_64: bool,
+    guard_zero: bool,
     source: u8,
     destination: u8,
 ) {
     append_bit_scan_opcode(bytes, scan, is_64, source, destination);
     let width: u32 = if is_64 { 64 } else { 32 };
-    let zero_value = match scan {
-        BitScan::Trailing => width,
-        BitScan::Leading => 2 * width - 1,
-    };
     let extended = destination >= 8;
-    // JNZ skips the `mov r32, imm32` (5 bytes, 6 with REX.B).
-    bytes.extend([0x75, if extended { 6 } else { 5 }]);
-    if extended {
-        bytes.push(0x41);
+    if guard_zero {
+        let zero_value = match scan {
+            BitScan::Trailing => width,
+            BitScan::Leading => 2 * width - 1,
+        };
+        // JNZ skips the `mov r32, imm32` (5 bytes, 6 with REX.B).
+        bytes.extend([0x75, if extended { 6 } else { 5 }]);
+        if extended {
+            bytes.push(0x41);
+        }
+        bytes.push(0xb8 | (destination & 7));
+        bytes.extend(zero_value.to_le_bytes());
     }
-    bytes.push(0xb8 | (destination & 7));
-    bytes.extend(zero_value.to_le_bytes());
     if matches!(scan, BitScan::Leading) {
         if extended {
             bytes.push(0x41);
@@ -919,6 +922,16 @@ pub(crate) fn encode_unchecked_into(
                 registers[1],
             );
         }
+        Kind::LzcntU64 | Kind::LzcntU32 => {
+            bytes.push(0xf3);
+            append_bit_scan_opcode(
+                bytes,
+                BitScan::Leading,
+                matches!(kind, Kind::LzcntU64),
+                registers[0],
+                registers[1],
+            );
+        }
         Kind::Sse42CountOnesU64 | Kind::Sse42CountOnesU32 => {
             let is_64 = matches!(kind, Kind::Sse42CountOnesU64);
             let (source, destination) = (registers[0], registers[1]);
@@ -1000,20 +1013,28 @@ pub(crate) fn encode_unchecked_into(
                 bytes.extend([0x89, modrm(3, 0, destination)]);
             }
         }
-        Kind::TrailingZerosU64 | Kind::TrailingZerosU32 => {
+        Kind::TrailingZerosU64
+        | Kind::TrailingZerosU32
+        | Kind::TrailingZerosNonZeroU64
+        | Kind::TrailingZerosNonZeroU32 => {
             append_baseline_bit_scan(
                 bytes,
                 BitScan::Trailing,
-                matches!(kind, Kind::TrailingZerosU64),
+                matches!(kind, Kind::TrailingZerosU64 | Kind::TrailingZerosNonZeroU64),
+                matches!(kind, Kind::TrailingZerosU64 | Kind::TrailingZerosU32),
                 registers[0],
                 registers[1],
             );
         }
-        Kind::LeadingZerosU64 | Kind::LeadingZerosU32 => {
+        Kind::LeadingZerosU64
+        | Kind::LeadingZerosU32
+        | Kind::LeadingZerosNonZeroU64
+        | Kind::LeadingZerosNonZeroU32 => {
             append_baseline_bit_scan(
                 bytes,
                 BitScan::Leading,
-                matches!(kind, Kind::LeadingZerosU64),
+                matches!(kind, Kind::LeadingZerosU64 | Kind::LeadingZerosNonZeroU64),
+                matches!(kind, Kind::LeadingZerosU64 | Kind::LeadingZerosU32),
                 registers[0],
                 registers[1],
             );
@@ -1322,6 +1343,12 @@ fn scalar_operands(
         Kind::ExtendIntegerWord(_)
         | Kind::Bmi1TrailingZerosU64
         | Kind::Bmi1TrailingZerosU32
+        | Kind::LzcntU64
+        | Kind::LzcntU32
+        | Kind::LeadingZerosNonZeroU64
+        | Kind::LeadingZerosNonZeroU32
+        | Kind::TrailingZerosNonZeroU64
+        | Kind::TrailingZerosNonZeroU32
         | Kind::Bmi1BlsrI64
         | Kind::CountOnesU64
         | Kind::CountOnesU32

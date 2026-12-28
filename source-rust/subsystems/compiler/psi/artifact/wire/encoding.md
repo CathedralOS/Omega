@@ -171,6 +171,14 @@ independent of source case order. For example, x86-64 Bmi2 is `00 14` and
 Bmi1 is `00 15` in hexadecimal. Unknown architectures, zero tags and tags
 absent from the selected catalog are invalid.
 
+The following tags are decimal. The architecture byte remains part of the
+identity in both operations and propositions.
+
+| Architecture | Feature tags in ascending order |
+| --- | --- |
+| x86-64 (0) | 1 Avx, 2 Fma, 3 Sse2, 4 Sse3, 5 Ssse3, 6 Sse4_1, 7 Sse4_2, 8 Avx2, 9 Pclmulqdq, 10 Avx512f, 11 Avx512bw, 12 Avx512dq, 13 Avx512vl, 14 F16c, 15 AvxVnni, 16 AesNi, 17 ShaNi, 18 CompareExchange16Bytes, 19 Avx512Vnni, 20 Bmi2, 21 Bmi1, 22 Lzcnt, 23 Popcnt, 24 Movbe, 25 Adx, 26 Avx512Vbmi, 27 Avx512Vbmi2, 28 Avx512Bitalg |
+| AArch64 (1) | 1 Neon, 2 DotProd, 3 Pmull, 4 Sha3, 5 Sve, 6 Lse, 7 Fp16, 8 Rdm, 9 Crc32, 10 Aes, 11 Sha2, 12 I8mm, 13 Cssc |
+
 Marker 322 adds operation tag 158 for a bounded native slice borrow. The
 ordinary reference form keeps tag 145 and its single address operand.
 

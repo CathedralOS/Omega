@@ -343,6 +343,13 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
         v!(Bmi1TrailingZerosU64, ["r12", "r10"] => [0xf3, 0x4d, 0x0f, 0xbc, 0xd4]),
         v!(Bmi1TrailingZerosU32, ["rsi", "rax"] => [0xf3, 0x0f, 0xbc, 0xc6]),
         v!(Bmi1TrailingZerosU32, ["r9", "r9"] => [0xf3, 0x45, 0x0f, 0xbc, 0xc9]),
+        v!(LzcntU64, ["r12", "r10"] => [0xf3, 0x4d, 0x0f, 0xbd, 0xd4]),
+        v!(LzcntU32, ["rsi", "rax"] => [0xf3, 0x0f, 0xbd, 0xc6]),
+        v!(LzcntU32, ["r9", "r9"] => [0xf3, 0x45, 0x0f, 0xbd, 0xc9]),
+        v!(TrailingZerosNonZeroU64, ["r12", "r10"] => [0x4d, 0x0f, 0xbc, 0xd4]),
+        v!(TrailingZerosNonZeroU32, ["rsi", "rax"] => [0x0f, 0xbc, 0xc6]),
+        v!(LeadingZerosNonZeroU64, ["r12", "r10"] => [0x4d, 0x0f, 0xbd, 0xd4, 0x41, 0x83, 0xf2, 0x3f]),
+        v!(LeadingZerosNonZeroU32, ["rsi", "rax"] => [0x0f, 0xbd, 0xc6, 0x83, 0xf0, 0x1f]),
         v!(TrailingZerosU64, ["rsi", "rax"] => [0x48, 0x0f, 0xbc, 0xc6, 0x75, 0x05, 0xb8, 0x40, 0x00, 0x00, 0x00]),
         v!(TrailingZerosU32, ["rsi", "rax"] => [0x0f, 0xbc, 0xc6, 0x75, 0x05, 0xb8, 0x20, 0x00, 0x00, 0x00]),
         v!(LeadingZerosU64, ["rsi", "rax"] => [0x48, 0x0f, 0xbd, 0xc6, 0x75, 0x05, 0xb8, 0x7f, 0x00, 0x00, 0x00, 0x83, 0xf0, 0x3f]),
@@ -4179,21 +4186,63 @@ fn baseline_bit_counts_match_rust_for_every_one_hot_and_edge_input() {
         0x0000_0001_0000_0000,
     ];
     inputs.extend((0..64).map(|bit| 1_u64 << bit));
-    for (kind, family, is_64, leading) in [
+    for (kind, family, is_64, leading, guard_zero) in [
         (
             Kind::TrailingZerosU64,
             Family::TrailingZerosU64,
             true,
             false,
+            true,
         ),
         (
             Kind::TrailingZerosU32,
             Family::TrailingZerosU32,
             false,
             false,
+            true,
         ),
-        (Kind::LeadingZerosU64, Family::LeadingZerosU64, true, true),
-        (Kind::LeadingZerosU32, Family::LeadingZerosU32, false, true),
+        (
+            Kind::LeadingZerosU64,
+            Family::LeadingZerosU64,
+            true,
+            true,
+            true,
+        ),
+        (
+            Kind::LeadingZerosU32,
+            Family::LeadingZerosU32,
+            false,
+            true,
+            true,
+        ),
+        (
+            Kind::TrailingZerosNonZeroU64,
+            Family::TrailingZerosNonZeroU64,
+            true,
+            false,
+            false,
+        ),
+        (
+            Kind::TrailingZerosNonZeroU32,
+            Family::TrailingZerosNonZeroU32,
+            false,
+            false,
+            false,
+        ),
+        (
+            Kind::LeadingZerosNonZeroU64,
+            Family::LeadingZerosNonZeroU64,
+            true,
+            true,
+            false,
+        ),
+        (
+            Kind::LeadingZerosNonZeroU32,
+            Family::LeadingZerosNonZeroU32,
+            false,
+            true,
+            false,
+        ),
     ] {
         let key = Key { family, variant: 0 };
         let planned = catalog
@@ -4202,7 +4251,6 @@ fn baseline_bit_counts_match_rust_for_every_one_hot_and_edge_input() {
             .flat_map(|declaration| declaration.alternatives.iter())
             .find(|alternative| alternative.key == key)
             .unwrap();
-        let _ = planned;
         for (source_name, source_register, dest_name, dest_register) in [
             ("rsi", 6, "rax", 0),
             ("rax", 0, "rax", 0),
@@ -4214,11 +4262,16 @@ fn baseline_bit_counts_match_rust_for_every_one_hot_and_edge_input() {
             let ops = views(p, &[source_name, dest_name]);
             let encoded = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
             let bytes = encoded.bytes();
+            assert_eq!(encoded.footprint().encoded, planned.encoded);
+            assert_eq!(bytes.contains(&0x75), guard_zero, "JNZ for {kind:?}");
             assert!(
                 !bytes.contains(&0xf3),
                 "{kind:?} {source_name}->{dest_name}"
             );
             for &input in &inputs {
+                if !guard_zero && (if is_64 { input == 0 } else { input as u32 == 0 }) {
+                    continue;
+                }
                 let expected = match (is_64, leading) {
                     (true, true) => input.leading_zeros(),
                     (true, false) => input.trailing_zeros(),

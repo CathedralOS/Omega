@@ -13,7 +13,7 @@ Safe, 1-to-1 per-architecture SIMD wrappers over Omega's checked Layer 0 AArch64
 
 ## CPU-feature contracts
 
-AdvSIMD (`Feature::Neon`) is architectural baseline on all AArch64 targets (`linux_arm64`, `macos_arm64`, `windows_arm64`). Apple Silicon (`macos_arm64`) additionally guarantees `Feature::DotProd`, `Feature::Pmull`, and `Feature::Sha3` in its architectural baseline.
+All AArch64 targets (`linux_arm64`, `macos_arm64`, `windows_arm64`) guarantee AdvSIMD (`Feature::Neon`). The [Apple Silicon M1 baseline](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Target/AArch64/AArch64Processors.td#L1028-L1102) for `macos_arm64` also guarantees `DotProd`, `Pmull`, `Sha3`, `Lse`, `Fp16`, `Rdm`, `Crc32`, `Aes`, and `Sha2`. The [feature catalog](../../core/hardware/aarch64.omg) includes `Sve`, `I8mm`, and `Cssc` for targets that support them.
 
 Every optional extension wrapper declares its exact `requires |aarch64|::cpu_supports(|aarch64|::Feature::<Extension>)` precondition per [CPU-feature obligations](../../../../wiki/spec/language/assembly.md#cpu-feature-obligations). Callers on `linux_arm64` and `windows_arm64` can meet that obligation in three ways.
 

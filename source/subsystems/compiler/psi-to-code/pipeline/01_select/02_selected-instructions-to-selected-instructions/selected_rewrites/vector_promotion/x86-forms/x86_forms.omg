@@ -2,9 +2,14 @@
 // (`selected_rewrites/vector_promotion/x86_forms.rs`).
 // A feature probe only authorizes instructions on its proven successor paths.
 
-public const X86_FEAT_AVX: u32 = 1u32;
-public const X86_FEAT_BMI1: u32 = 2u32;
-public const X86_FEAT_SSE4_2: u32 = 4u32;
+use {backend_target}/features/x86_features.omg;
+use {selected_instruction_program}/ranges_and_sets/value_ranges.omg;
+
+public const X86_FEAT_AVX: u32 = 1u32 << ((|x86_features|::X86_FEAT_AVX - 1u8) as u32);
+public const X86_FEAT_BMI1: u32 = 1u32 << ((|x86_features|::X86_FEAT_BMI1 - 1u8) as u32);
+public const X86_FEAT_SSE4_2: u32 = 1u32 << ((|x86_features|::X86_FEAT_SSE4_2 - 1u8) as u32);
+public const X86_FEAT_LZCNT: u32 = 1u32 << ((|x86_features|::X86_FEAT_LZCNT - 1u8) as u32);
+public const X86_FEAT_POPCNT: u32 = 1u32 << ((|x86_features|::X86_FEAT_POPCNT - 1u8) as u32);
 
 public const X86_KIND_OTHER: u8 = 0u8;
 public const X86_KIND_TRAILING_ZEROS_U64: u8 = 1u8;
@@ -28,6 +33,14 @@ public const X86_KIND_PACKED_SSE_MATERIALIZE_ZERO: u8 = 18u8;
 public const X86_KIND_PACKED_VEX_SHL_UNIFORM_I16X8_REG: u8 = 19u8;
 public const X86_KIND_PACKED_VEX_SHL_U32X4_REG: u8 = 20u8;
 public const X86_KIND_PACKED_VEX_SRA_I32X4_REG: u8 = 21u8;
+public const X86_KIND_LEADING_ZEROS_U64: u8 = 22u8;
+public const X86_KIND_LEADING_ZEROS_U32: u8 = 23u8;
+public const X86_KIND_LZCNT_U64: u8 = 24u8;
+public const X86_KIND_LZCNT_U32: u8 = 25u8;
+public const X86_KIND_LEADING_ZEROS_NON_ZERO_U64: u8 = 26u8;
+public const X86_KIND_LEADING_ZEROS_NON_ZERO_U32: u8 = 27u8;
+public const X86_KIND_TRAILING_ZEROS_NON_ZERO_U64: u8 = 28u8;
+public const X86_KIND_TRAILING_ZEROS_NON_ZERO_U32: u8 = 29u8;
 
 public data X86InstRow [copy] {
     inst_id: u32;
@@ -52,6 +65,8 @@ public data BlsrPairMatch [copy] {
 public data X86BlockRewritePlan [copy] {
     changed: bool8;
     use_tzcnt: bool8;
+    use_lzcnt: bool8;
+    use_nonzero_scan: bool8;
     use_popcnt: bool8;
     use_vex_shift: bool8;
     use_blsr: bool8;
@@ -186,18 +201,7 @@ public machine has_x86_form_candidate(
     machine is_candidate_kind(
         kind: u8
     ) -> bool8 {
-        transition kind {
-            1u8 -> true,
-            2u8 -> true,
-            3u8 -> true,
-            4u8 -> true,
-            5u8 -> true,
-            6u8 -> true,
-            7u8 -> true,
-            8u8 -> true,
-            9u8 -> true,
-            _ -> false
-        }
+        (kind >= X86_KIND_TRAILING_ZEROS_U64 && kind <= X86_KIND_PACKED_SRA_I32X4_REG) || kind == X86_KIND_LEADING_ZEROS_U64 || kind == X86_KIND_LEADING_ZEROS_U32
     }
 
     machine scan_any(
@@ -219,184 +223,177 @@ public machine has_x86_form_candidate(
     }
 }
 
-public machine block_needs_x86_form_rewrite(
-    rows: @[X86InstRow],
-    features: u32
+// Exclude every multiple of 2^width, including an input whose upper
+// bits are nonzero but whose low word is zero. Comparing the high limbs
+// works for negative intervals as well.
+machine excludes_scan_zero(
+    range: |value_ranges|::OptValueRange,
+    wide: bool8
 ) -> bool8 {
-    let tz_hit: bool8 = x86_has_feature(features, X86_FEAT_BMI1) && has_kind_pair(rows, X86_KIND_TRAILING_ZEROS_U64, X86_KIND_TRAILING_ZEROS_U32, 0u64);
-    let pop_hit: bool8 = x86_has_feature(features, X86_FEAT_SSE4_2) && has_kind_pair(rows, X86_KIND_COUNT_ONES_U64, X86_KIND_COUNT_ONES_U32, 0u64);
-    let vex_hit: bool8 = x86_has_feature(features, X86_FEAT_AVX) && has_vex_shift(rows, 0u64);
-    let blsr_hit: bool8 = x86_has_feature(features, X86_FEAT_BMI1) && block_has_blsr_pair(rows);
-    let sse2_hit: bool8 = needs_sse2_fallback(rows, features);
-    tz_hit || pop_hit || vex_hit || blsr_hit || sse2_hit
+    let minimum: |value_ranges|::I128 = range.value.min;
+    let maximum: |value_ranges|::I128 = range.value.max;
+    let mask: u64 = match wide {
+        true -> 0xffffffffffffffffu64,
+        false -> 0xffffffffu64
+    };
+    range.some && minimum.hi == maximum.hi && minimum.lo <= maximum.lo && (minimum.lo & mask) != 0u64 && (minimum.lo & (~mask)) == (maximum.lo & (~mask))
+}
 
-    machine has_kind_pair(
-        items: @[X86InstRow],
-        k0: u8,
-        k1: u8,
-        index: u64
-    ) -> bool8
-        requires index <= items.length
-        terminates by items.length - index
-    {
-        let outcome: bool8 = match index >= items.length {
-            true -> false,
-            false ->
-                match items[index].kind == k0 || items[index].kind == k1 {
-                    true -> true,
-                    false -> has_kind_pair(items, k0, k1, index + 1u64)
-                }
-        };
-        outcome
+machine scan_form(
+    row: X86InstRow,
+    features: u32,
+    block_id: u32,
+    register_ranges: @[|value_ranges|::RegisterRangeEntry],
+    block_offsets: @[u32],
+    block_entries: @[|value_ranges|::RegisterRangeEntry]
+) -> u8 {
+    let leading: bool8 = row.kind == X86_KIND_LEADING_ZEROS_U64 || row.kind == X86_KIND_LEADING_ZEROS_U32;
+    let trailing: bool8 = row.kind == X86_KIND_TRAILING_ZEROS_U64 || row.kind == X86_KIND_TRAILING_ZEROS_U32;
+    let wide: bool8 = row.kind == X86_KIND_LEADING_ZEROS_U64 || row.kind == X86_KIND_TRAILING_ZEROS_U64;
+    let hardware: bool8 = (leading && x86_has_feature(features, X86_FEAT_LZCNT)) || (trailing && x86_has_feature(features, X86_FEAT_BMI1));
+    let candidate: bool8 = row.operand_count == 2u8 && (leading || trailing);
+    let selected: bool8 = match candidate && !hardware {
+        true -> {
+            let range: |value_ranges|::OptValueRange = |value_ranges|::range_at_block_slices(
+                register_ranges,
+                register_ranges.length,
+                block_offsets,
+                block_offsets.length,
+                block_entries,
+                block_entries.length,
+                row.op0_vreg,
+                block_id
+            );
+            excludes_scan_zero(range, wide)
+        },
+        false -> candidate && hardware
+    };
+    transition selected {
+        false -> row.kind,
+        true -> selected_scan(leading, wide, hardware)
     }
 
-    machine has_vex_shift(
-        items: @[X86InstRow],
-        index: u64
-    ) -> bool8
-        requires index <= items.length
-        terminates by items.length - index
-    {
-        let outcome: bool8 = match index >= items.length {
-            true -> false,
-            false -> {
-                let kind: u8 = items[index].kind;
-                let hit: bool8 = kind == X86_KIND_PACKED_SHL_UNIFORM_I16X8_REG || kind == X86_KIND_PACKED_SHL_U32X4_REG || kind == X86_KIND_PACKED_SRA_I32X4_REG;
-                match hit {
-                    true -> true,
-                    false -> has_vex_shift(items, index + 1u64)
+    machine selected_scan(
+        leading: bool8,
+        wide: bool8,
+        hardware: bool8
+    ) -> u8 {
+        let count: u8 = match leading {
+            true ->
+                match wide {
+                    true -> X86_KIND_LZCNT_U64,
+                    false -> X86_KIND_LZCNT_U32
+                },
+            false ->
+                match wide {
+                    true -> X86_KIND_BMI1_TZCNT_U64,
+                    false -> X86_KIND_BMI1_TZCNT_U32
                 }
-            }
         };
-        outcome
+        let scan: u8 = match leading {
+            true ->
+                match wide {
+                    true -> X86_KIND_LEADING_ZEROS_NON_ZERO_U64,
+                    false -> X86_KIND_LEADING_ZEROS_NON_ZERO_U32
+                },
+            false ->
+                match wide {
+                    true -> X86_KIND_TRAILING_ZEROS_NON_ZERO_U64,
+                    false -> X86_KIND_TRAILING_ZEROS_NON_ZERO_U32
+                }
+        };
+        transition hardware {
+            true -> count,
+            false -> scan
+        }
     }
 }
 
-// Rewrites a single basic block according to proven block-entry x86 features,
-// skipping `blsr` folding when `has_block_settlement` is set or when `temp`
-// is not single-def / single-use or carries a `fixed_view`.
+machine rewrite_single_kind(
+    row: X86InstRow,
+    features: u32,
+    block_id: u32,
+    register_ranges: @[|value_ranges|::RegisterRangeEntry],
+    block_offsets: @[u32],
+    block_entries: @[|value_ranges|::RegisterRangeEntry]
+) -> u8 {
+    let popcnt: bool8 = x86_has_feature(features, X86_FEAT_POPCNT);
+    let vex: bool8 = x86_has_feature(features, X86_FEAT_AVX);
+    transition {
+        popcnt && row.kind == X86_KIND_COUNT_ONES_U64 -> X86_KIND_SSE42_POPCNT_U64,
+        popcnt && row.kind == X86_KIND_COUNT_ONES_U32 -> X86_KIND_SSE42_POPCNT_U32,
+        !vex && row.kind == X86_KIND_PACKED_MATERIALIZE_ZERO -> X86_KIND_PACKED_SSE_MATERIALIZE_ZERO,
+        vex && row.kind == X86_KIND_PACKED_SHL_UNIFORM_I16X8_REG -> X86_KIND_PACKED_VEX_SHL_UNIFORM_I16X8_REG,
+        vex && row.kind == X86_KIND_PACKED_SHL_U32X4_REG -> X86_KIND_PACKED_VEX_SHL_U32X4_REG,
+        vex && row.kind == X86_KIND_PACKED_SRA_I32X4_REG -> X86_KIND_PACKED_VEX_SRA_I32X4_REG,
+        _ -> scan_form(row, features, block_id, register_ranges, block_offsets, block_entries)
+    }
+}
+
+public machine block_needs_x86_form_rewrite(
+    rows: @[X86InstRow],
+    features: u32,
+    block_id: u32,
+    register_ranges: @[|value_ranges|::RegisterRangeEntry],
+    block_offsets: @[u32],
+    block_entries: @[|value_ranges|::RegisterRangeEntry]
+) -> bool8 {
+    let available: u32 = |x86_features|::x86_set_with_implied(|x86_features|::X86FeatureSet { bits: features }).bits;
+    let has_pair: bool8 = (x86_has_feature(available, X86_FEAT_BMI1) && block_has_blsr_pair(rows)) || needs_sse2_fallback(rows, available);
+    transition has_pair {
+        true -> true,
+        false -> has_rewrite(rows, available, block_id, register_ranges, block_offsets, block_entries, 0u64)
+    }
+}
+
+machine has_rewrite(
+    rows: @[X86InstRow],
+    features: u32,
+    block_id: u32,
+    register_ranges: @[|value_ranges|::RegisterRangeEntry],
+    block_offsets: @[u32],
+    block_entries: @[|value_ranges|::RegisterRangeEntry],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
+        false -> false,
+        true -> {
+            let row: X86InstRow = rows[index];
+            let kind: u8 = rewrite_single_kind(row, features, block_id, register_ranges, block_offsets, block_entries);
+            match kind != row.kind {
+                true -> true,
+                false -> has_rewrite(rows, features, block_id, register_ranges, block_offsets, block_entries, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Rewrites a single basic block according to proven block-entry x86 features
+// and selected source ranges. Settlement blocks retain their original BLSR pair.
 public machine plan_x86_form_block_rewrite(
     rows: @[X86InstRow],
     features: u32,
+    block_id: u32,
+    register_ranges: @[|value_ranges|::RegisterRangeEntry],
+    block_offsets: @[u32],
+    block_entries: @[|value_ranges|::RegisterRangeEntry],
     has_block_settlement: bool8,
     use_counts: @[u32],
     def_counts: @[u32],
     out_rows: @mutable [X86InstRow]
 ) -> X86BlockRewritePlan {
-    let no_change: X86BlockRewritePlan = X86BlockRewritePlan {
-        changed: false,
-        use_tzcnt: false,
-        use_popcnt: false,
-        use_vex_shift: false,
-        use_blsr: false,
-        use_sse2: false,
-        blsr_folds: 0u64,
-        emitted_count: 0u64,
-        needs_renumber: false
-    };
-    let use_tzcnt: bool8 = x86_has_feature(features, X86_FEAT_BMI1) && any_kind(
-        rows,
-        X86_KIND_TRAILING_ZEROS_U64,
-        X86_KIND_TRAILING_ZEROS_U32,
-        X86_KIND_TRAILING_ZEROS_U64,
-        0u64
-    );
-    let use_popcnt: bool8 = x86_has_feature(features, X86_FEAT_SSE4_2) && any_kind(
-        rows,
-        X86_KIND_COUNT_ONES_U64,
-        X86_KIND_COUNT_ONES_U32,
-        X86_KIND_COUNT_ONES_U64,
-        0u64
-    );
-    let use_vex_shift: bool8 = x86_has_feature(features, X86_FEAT_AVX) && any_kind(
-        rows,
-        X86_KIND_PACKED_SHL_UNIFORM_I16X8_REG,
-        X86_KIND_PACKED_SHL_U32X4_REG,
-        X86_KIND_PACKED_SRA_I32X4_REG,
-        0u64
-    );
-    let use_blsr: bool8 = x86_has_feature(features, X86_FEAT_BMI1) && !has_block_settlement && block_has_blsr_pair(rows);
-    let use_sse2: bool8 = needs_sse2_fallback(rows, features);
-    let any_active: bool8 = use_tzcnt || use_popcnt || use_vex_shift || use_blsr || use_sse2;
-    transition !any_active || out_rows.length < rows.length {
-        true -> no_change,
-        false -> emit_pass(rows, use_tzcnt, use_popcnt, use_vex_shift, use_blsr, use_sse2, use_counts, def_counts, out_rows, 0u64, 0u64, 0u64, false)
-    }
-
-    machine any_kind(
-        items: @[X86InstRow],
-        k0: u8,
-        k1: u8,
-        k2: u8,
-        index: u64
-    ) -> bool8
-        requires index <= items.length
-        terminates by items.length - index
-    {
-        let outcome: bool8 = match index >= items.length {
-            true -> false,
-            false -> {
-                let kind: u8 = items[index].kind;
-                match kind == k0 || kind == k1 || kind == k2 {
-                    true -> true,
-                    false -> any_kind(items, k0, k1, k2, index + 1u64)
-                }
-            }
-        };
-        outcome
-    }
-
-    machine rewrite_single_kind(
-        kind: u8,
-        tzcnt: bool8,
-        popcnt: bool8,
-        vex: bool8,
-        sse2: bool8
-    ) -> u8 {
-        let outcome: u8 = match kind {
-            1u8 ->
-                match tzcnt {
-                    true -> X86_KIND_BMI1_TZCNT_U64,
-                    false -> kind
-                },
-            2u8 ->
-                match tzcnt {
-                    true -> X86_KIND_BMI1_TZCNT_U32,
-                    false -> kind
-                },
-            3u8 ->
-                match popcnt {
-                    true -> X86_KIND_SSE42_POPCNT_U64,
-                    false -> kind
-                },
-            4u8 ->
-                match popcnt {
-                    true -> X86_KIND_SSE42_POPCNT_U32,
-                    false -> kind
-                },
-            6u8 ->
-                match sse2 {
-                    true -> X86_KIND_PACKED_SSE_MATERIALIZE_ZERO,
-                    false -> kind
-                },
-            7u8 ->
-                match vex {
-                    true -> X86_KIND_PACKED_VEX_SHL_UNIFORM_I16X8_REG,
-                    false -> kind
-                },
-            8u8 ->
-                match vex {
-                    true -> X86_KIND_PACKED_VEX_SHL_U32X4_REG,
-                    false -> kind
-                },
-            9u8 ->
-                match vex {
-                    true -> X86_KIND_PACKED_VEX_SRA_I32X4_REG,
-                    false -> kind
-                },
-            _ -> kind
-        };
-        outcome
+    let available: u32 = |x86_features|::x86_set_with_implied(|x86_features|::X86FeatureSet { bits: features }).bits;
+    let use_blsr: bool8 = x86_has_feature(available, X86_FEAT_BMI1) && !has_block_settlement && block_has_blsr_pair(rows);
+    let use_sse2: bool8 = needs_sse2_fallback(rows, available);
+    let active: bool8 = use_blsr || use_sse2 || has_rewrite(rows, available, block_id, register_ranges, block_offsets, block_entries, 0u64);
+    let plan: X86BlockRewritePlan = X86BlockRewritePlan { changed: active, use_blsr: use_blsr, use_sse2: use_sse2, .. };
+    transition !active || out_rows.length < rows.length {
+        true -> X86BlockRewritePlan { .. },
+        false -> emit_pass(rows, available, block_id, register_ranges, block_offsets, block_entries, use_counts, def_counts, out_rows, 0u64, 0u64, plan)
     }
 
     machine can_fold_blsr(
@@ -422,121 +419,87 @@ public machine plan_x86_form_block_rewrite(
 
     machine emit_pass(
         items: @[X86InstRow],
-        tzcnt: bool8,
-        popcnt: bool8,
-        vex: bool8,
-        blsr: bool8,
-        sse2: bool8,
+        features: u32,
+        block_id: u32,
+        register_ranges: @[|value_ranges|::RegisterRangeEntry],
+        block_offsets: @[u32],
+        block_entries: @[|value_ranges|::RegisterRangeEntry],
         uses: @[u32],
         definitions: @[u32],
         destination: @mutable [X86InstRow],
         index: u64,
         output_length: u64,
-        folds: u64,
-        expand_pairs: bool8
+        plan: X86BlockRewritePlan
     ) -> X86BlockRewritePlan
         requires items.length <= destination.length && index <= items.length && output_length <= index
         terminates by items.length - index
     {
         let outcome: X86BlockRewritePlan = match index >= items.length {
-            true ->
-                X86BlockRewritePlan {
-                    changed: true,
-                    use_tzcnt: tzcnt,
-                    use_popcnt: popcnt,
-                    use_vex_shift: vex,
-                    use_blsr: blsr,
-                    use_sse2: sse2,
-                    blsr_folds: folds,
-                    emitted_count: output_length,
-                    needs_renumber: folds > 0u64 || expand_pairs
-                },
+            true -> {
+                mutable result_plan: X86BlockRewritePlan = plan;
+                result_plan.emitted_count = output_length;
+                result_plan
+            },
             false -> {
                 let first: X86InstRow = items[index];
-                let can_peek: bool8 = blsr && items.length >= 2u64 && index < items.length - 1u64;
-                match can_peek {
+                let can_peek: bool8 = plan.use_blsr && items.length >= 2u64 && index < items.length - 1u64;
+                let pair: BlsrPairMatch = match can_peek {
+                    true -> can_fold_blsr(first, items[index + 1u64], uses, definitions),
+                    false -> BlsrPairMatch { .. }
+                };
+                mutable next: X86BlockRewritePlan = plan;
+                match pair.matched && can_peek {
                     true -> {
-                        let second: X86InstRow = items[index + 1u64];
-                        let pair: BlsrPairMatch = can_fold_blsr(first, second, uses, definitions);
-                        match pair.matched {
-                            true -> {
-                                destination[output_length] = X86InstRow {
-                                    inst_id: second.inst_id,
-                                    kind: X86_KIND_BMI1_BLSR_I64,
-                                    operand_count: 2u8,
-                                    op0_vreg: pair.source_vreg,
-                                    op1_vreg: pair.dest_vreg,
-                                    op2_vreg: 0u32,
-                                    has_fixed_view: false,
-                                    is_unsigned_imm: false,
-                                    imm_u64: 0u64,
-                                    imm_i64: 0i64
-                                };
-                                emit_pass(
-                                    items,
-                                    tzcnt,
-                                    popcnt,
-                                    vex,
-                                    blsr,
-                                    sse2,
-                                    uses,
-                                    definitions,
-                                    destination,
-                                    index + 2u64,
-                                    output_length + 1u64,
-                                    folds +| 1u64,
-                                    expand_pairs
-                                )
-                            },
-                            false -> {
-                                let next_kind: u8 = rewrite_single_kind(first.kind, tzcnt, popcnt, vex, sse2);
-                                let next_expand: bool8 = expand_pairs || (sse2 && first.kind == X86_KIND_PACKED_FROM_GPR64_PAIR);
-                                destination[output_length] = X86InstRow {
-                                    inst_id: first.inst_id,
-                                    kind: next_kind,
-                                    operand_count: first.operand_count,
-                                    op0_vreg: first.op0_vreg,
-                                    op1_vreg: first.op1_vreg,
-                                    op2_vreg: first.op2_vreg,
-                                    has_fixed_view: first.has_fixed_view,
-                                    is_unsigned_imm: first.is_unsigned_imm,
-                                    imm_u64: first.imm_u64,
-                                    imm_i64: first.imm_i64
-                                };
-                                emit_pass(
-                                    items,
-                                    tzcnt,
-                                    popcnt,
-                                    vex,
-                                    blsr,
-                                    sse2,
-                                    uses,
-                                    definitions,
-                                    destination,
-                                    index + 1u64,
-                                    output_length + 1u64,
-                                    folds,
-                                    next_expand
-                                )
-                            }
-                        }
+                        destination[output_length] = X86InstRow {
+                            inst_id: items[index + 1u64].inst_id,
+                            kind: X86_KIND_BMI1_BLSR_I64,
+                            operand_count: 2u8,
+                            op0_vreg: pair.source_vreg,
+                            op1_vreg: pair.dest_vreg,
+                            ..
+                        };
+                        next.blsr_folds = plan.blsr_folds +| 1u64;
+                        next.needs_renumber = true;
+                        emit_pass(
+                            items,
+                            features,
+                            block_id,
+                            register_ranges,
+                            block_offsets,
+                            block_entries,
+                            uses,
+                            definitions,
+                            destination,
+                            index + 2u64,
+                            output_length + 1u64,
+                            next
+                        )
                     },
                     false -> {
-                        let next_kind: u8 = rewrite_single_kind(first.kind, tzcnt, popcnt, vex, sse2);
-                        let next_expand: bool8 = expand_pairs || (sse2 && first.kind == X86_KIND_PACKED_FROM_GPR64_PAIR);
-                        destination[output_length] = X86InstRow {
-                            inst_id: first.inst_id,
-                            kind: next_kind,
-                            operand_count: first.operand_count,
-                            op0_vreg: first.op0_vreg,
-                            op1_vreg: first.op1_vreg,
-                            op2_vreg: first.op2_vreg,
-                            has_fixed_view: first.has_fixed_view,
-                            is_unsigned_imm: first.is_unsigned_imm,
-                            imm_u64: first.imm_u64,
-                            imm_i64: first.imm_i64
-                        };
-                        emit_pass(items, tzcnt, popcnt, vex, blsr, sse2, uses, definitions, destination, index + 1u64, output_length + 1u64, folds, next_expand)
+                        let kind: u8 = rewrite_single_kind(first, features, block_id, register_ranges, block_offsets, block_entries);
+                        mutable rewritten: X86InstRow = first;
+                        rewritten.kind = kind;
+                        destination[output_length] = rewritten;
+                        next.use_lzcnt = plan.use_lzcnt || (kind != first.kind && (kind == X86_KIND_LZCNT_U64 || kind == X86_KIND_LZCNT_U32));
+                        next.use_tzcnt = plan.use_tzcnt || (kind != first.kind && (kind == X86_KIND_BMI1_TZCNT_U64 || kind == X86_KIND_BMI1_TZCNT_U32));
+                        next.use_popcnt = plan.use_popcnt || (kind != first.kind && (kind == X86_KIND_SSE42_POPCNT_U64 || kind == X86_KIND_SSE42_POPCNT_U32));
+                        next.use_nonzero_scan = plan.use_nonzero_scan || (kind != first.kind && kind >= X86_KIND_LEADING_ZEROS_NON_ZERO_U64 && kind <= X86_KIND_TRAILING_ZEROS_NON_ZERO_U32);
+                        next.use_vex_shift = plan.use_vex_shift || (kind != first.kind && kind >= X86_KIND_PACKED_VEX_SHL_UNIFORM_I16X8_REG && kind <= X86_KIND_PACKED_VEX_SRA_I32X4_REG);
+                        next.needs_renumber = plan.needs_renumber || (plan.use_sse2 && first.kind == X86_KIND_PACKED_FROM_GPR64_PAIR);
+                        emit_pass(
+                            items,
+                            features,
+                            block_id,
+                            register_ranges,
+                            block_offsets,
+                            block_entries,
+                            uses,
+                            definitions,
+                            destination,
+                            index + 1u64,
+                            output_length + 1u64,
+                            next
+                        )
                     }
                 }
             }

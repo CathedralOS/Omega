@@ -576,6 +576,7 @@ public machine test_aarch64_features(
     require_true(|aarch64_features|::aarch64_set_satisfies(dot, base));
     require_true(!|aarch64_features|::aarch64_set_satisfies(base, dot));
     require_true(|aarch64_features|::aarch64_set_missing_for(base, dot).bits == dot.bits);
+    require_true(mac_base.bits == 0x7efu32);
     require_true(|aarch64_features|::aarch64_set_satisfies(mac_base, dot));
     require_true(|aarch64_features|::aarch64_set_satisfies(mac_base, |aarch64_features|::aarch64_set_from_feature(|aarch64_features|::AARCH64_FEAT_PMULL)));
 
@@ -1315,7 +1316,7 @@ public machine test_simd_features(
         let empty_x86: |x86_features|::X86FeatureSet = |x86_features|::x86_set_empty();
         let all_x86: |x86_features|::X86FeatureSet = |x86_features|::X86FeatureSet { bits: |x86_features|::X86_SET_ALL_BITS };
         let empty_arm: |aarch64_features|::Aarch64FeatureSet = |aarch64_features|::aarch64_set_empty();
-        let all_arm: |aarch64_features|::Aarch64FeatureSet = |aarch64_features|::Aarch64FeatureSet { bits: 31u32 };
+        let all_arm: |aarch64_features|::Aarch64FeatureSet = |aarch64_features|::Aarch64FeatureSet { bits: |aarch64_features|::AARCH64_SET_ALL_BITS };
 
         let miss_x86_empty: |x86_features|::X86FeatureSet = |simd_features|::check_packed_primitive_missing_x86(oob_index, empty_x86);
         let miss_x86_all: |x86_features|::X86FeatureSet = |simd_features|::check_packed_primitive_missing_x86(oob_index, all_x86);
@@ -1324,8 +1325,8 @@ public machine test_simd_features(
 
         let miss_arm_empty: |aarch64_features|::Aarch64FeatureSet = |simd_features|::check_packed_primitive_missing_aarch64(oob_index, empty_arm);
         let miss_arm_all: |aarch64_features|::Aarch64FeatureSet = |simd_features|::check_packed_primitive_missing_aarch64(oob_index, all_arm);
-        require_true(!|aarch64_features|::aarch64_set_is_empty(miss_arm_empty) && miss_arm_empty.bits == 31u32);
-        require_true(!|aarch64_features|::aarch64_set_is_empty(miss_arm_all) && miss_arm_all.bits == 31u32);
+        require_true(!|aarch64_features|::aarch64_set_is_empty(miss_arm_empty) && miss_arm_empty.bits == |aarch64_features|::AARCH64_SET_ALL_BITS);
+        require_true(!|aarch64_features|::aarch64_set_is_empty(miss_arm_all) && miss_arm_all.bits == |aarch64_features|::AARCH64_SET_ALL_BITS);
 
         let chk_x86_empty: |simd_features|::X86PackedPrimitiveCheckResult = |simd_features|::check_packed_primitive_for_x86(oob_index, empty_x86);
         let chk_x86_all: |simd_features|::X86PackedPrimitiveCheckResult = |simd_features|::check_packed_primitive_for_x86(oob_index, all_x86);
@@ -1850,7 +1851,7 @@ public machine test_cpu_feature_policies(
     let cx16_implied: |x86_features|::X86FeatureSet = |x86_features|::x86_set_with_implied(|x86_features|::x86_set_from_feature(|x86_features|::X86_FEAT_COMPARE_EXCHANGE_16_BYTES));
     require_true(cx16_implied.bits == |x86_features|::x86_feature_bit(|x86_features|::X86_FEAT_COMPARE_EXCHANGE_16_BYTES));
 
-    // Verify Fma3 source_case is "Fma" (NOT "Fma3") and all x86 + 5 aarch64 features round-trip source_case and wire_tags.
+    // Check the Fma source spelling and round-trip both catalogs through source cases and wire tags.
     require_true(|target_profile|::bytes_eq(|x86_features|::x86_feature_source_case(|x86_features|::X86_FEAT_FMA3), "Fma"));
     require_true(|x86_features|::x86_feature_from_source_case("Fma") == |x86_features|::X86_FEAT_FMA3);
     require_true(|x86_features|::x86_feature_from_source_case("Fma3") == 0u8);
@@ -1861,8 +1862,8 @@ public machine test_cpu_feature_policies(
     check_all_x86_features(0u64);
     check_all_aarch64_features(0u64);
     require_true(!|cpu_feature_policies|::cpu_feature_is_valid(|cpu_feature_policies|::cpu_feature_from_wire_tags(2u8, 1u8)));
-    require_true(!|cpu_feature_policies|::cpu_feature_is_valid(|cpu_feature_policies|::cpu_feature_from_wire_tags(0u8, 22u8)));
-    require_true(!|cpu_feature_policies|::cpu_feature_is_valid(|cpu_feature_policies|::cpu_feature_from_wire_tags(1u8, 6u8)));
+    require_true(!|cpu_feature_policies|::cpu_feature_is_valid(|cpu_feature_policies|::cpu_feature_from_wire_tags(0u8, 29u8)));
+    require_true(!|cpu_feature_policies|::cpu_feature_is_valid(|cpu_feature_policies|::cpu_feature_from_wire_tags(1u8, 14u8)));
 
     machine check_all_x86_features(
         feature_index: u64
