@@ -1,5 +1,6 @@
 // Format 330 table framing. Lengths are checked against the caller's arena
 // before allocating any scratch. Only one page is live at a time.
+use {omega}/language/core/collections/slice.omg;
 use dictionary.omg as dict;
 use interval.omg as coder;
 use page.omg;
@@ -9,6 +10,14 @@ public data Read [copy] {
     ok: bool8;
     length: u64;
     next: u64;
+}
+
+// Monotonic dictionary epoch state carried by callers reusing a single
+// `dictionary: [u32]` across pages or tables. Invariant: every word in
+// `dictionary[0..cleared_slots]` holds a value `<= base`.
+public data DictEpoch [copy] {
+    base: u32;
+    cleared_slots: u64;
 }
 
 machine minimum(
@@ -27,18 +36,8 @@ machine copy_bytes(
     output: @mutable [u8],
     input: @[u8],
     count: u64
-) -> bool8
-    terminates by count
-{
-    let outcome: bool8 = match {
-        count > output.length || count > input.length -> false,
-        count == 0 -> true,
-        _ -> {
-            output[count - 1] = input[count - 1];
-            copy_bytes(output, input, count - 1)
-        }
-    };
-    outcome
+) -> bool8 {
+    |slice|::copy_bytes_range(input, output, 0u64, 0u64, count)
 }
 
 // Return the number of u32 slots a caller must supply for one active page.
@@ -51,18 +50,75 @@ public machine dictionary_slots(
 public const INLINE_BYTES: u64 = 128u64;
 public const MODEL_SLOTS: u64 = |coder|::MODEL_CELLS;
 
+machine clear_range(
+    words: @mutable [u32],
+    start: u64,
+    end: u64
+) -> bool8
+    requires start <= end
+    terminates by end - start
+{
+    let outcome: bool8 = match {
+        end > words.length -> false,
+        start == end -> true,
+        end >= 4u64 && start <= end - 4u64 -> {
+            let slot1: u64 = start + 1u64;
+            let slot2: u64 = start + 2u64;
+            let slot3: u64 = start + 3u64;
+            words[start] = 0u32;
+            words[slot1] = 0u32;
+            words[slot2] = 0u32;
+            words[slot3] = 0u32;
+            clear_range(words, start + 4u64, end)
+        },
+        _ -> {
+            words[start] = 0u32;
+            clear_range(words, start + 1u64, end)
+        }
+    };
+    outcome
+}
+
 machine clear(
     words: @mutable [u32],
     remaining: u64
-) -> bool8
-    terminates by remaining
-{
-    let outcome: bool8 = match {
-        remaining > words.length -> false,
-        remaining == 0 -> true,
-        _ -> {
-            words[remaining - 1] = 0;
-            clear(words, remaining - 1)
+) -> bool8 {
+    clear_range(words, 0u64, remaining)
+}
+
+machine prepare_dict_epoch(
+    dictionary: @mutable [u32],
+    slots: u64,
+    page_len: u64,
+    epoch: @mutable DictEpoch
+) -> bool8 {
+    let outcome: bool8 = match slots > dictionary.length || page_len > |page|::PAGE {
+        true -> false,
+        false -> {
+            let needs_wrap: bool8 = (epoch.base as u64) >= 4294967295u64 - page_len;
+            match needs_wrap {
+                true ->
+                    match clear_range(dictionary, 0u64, slots) {
+                        true -> {
+                            epoch.base = 0u32;
+                            epoch.cleared_slots = slots;
+                            true
+                        },
+                        false -> false
+                    },
+                false ->
+                    match slots > epoch.cleared_slots {
+                        true ->
+                            match clear_range(dictionary, epoch.cleared_slots, slots) {
+                                true -> {
+                                    epoch.cleared_slots = slots;
+                                    true
+                                },
+                                false -> false
+                            },
+                        false -> true
+                    }
+            }
         }
     };
     outcome
@@ -100,6 +156,28 @@ machine write_page_epoch(
     outcome
 }
 
+// Encodes one page using caller-owned monotonic dictionary epoch state so
+// repeated pages reuse `dictionary` in O(1) without zeroing 4 MiB per page.
+public machine write_page_with_epoch(
+    input: @[u8],
+    output: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8],
+    epoch: @mutable DictEpoch
+) -> u64 {
+    let slots: u64 = dictionary_slots(input.length);
+    let outcome: u64 = match input.length == 0 || input.length > |page|::PAGE || !prepare_dict_epoch(dictionary, slots, input.length, epoch) {
+        true -> 0u64,
+        false -> {
+            let written: u64 = write_page_epoch(input, output, dictionary, model, stream, epoch.base);
+            epoch.base = epoch.base +% (input.length as u32);
+            written
+        }
+    };
+    outcome
+}
+
 // A column may end with a short page even when its total is above the
 // inline threshold. The caller frames the total once, across all fragments.
 public machine write_page(
@@ -109,11 +187,26 @@ public machine write_page(
     model: @mutable [u32],
     stream: @mutable [u8]
 ) -> u64 {
-    let invalid: bool8 = input.length == 0 || input.length > |page|::PAGE || !clear(dictionary, dictionary_slots(input.length));
-    transition invalid {
-        true -> 0u64,
-        false -> write_page_epoch(input, output, dictionary, model, stream, 0u32)
-    }
+    mutable fresh_epoch: DictEpoch;
+    write_page_with_epoch(input, output, dictionary, model, stream, @mutable fresh_epoch)
+}
+
+public machine write_with_epoch(
+    input: @[u8],
+    output: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8],
+    epoch: @mutable DictEpoch
+) -> u64 {
+    let start: u64 = |varint|::put(output, 0, input.length);
+    let outcome: u64 = match {
+        start == 0 || start > output.length -> 0u64,
+        input.length > INLINE_BYTES -> write_pages_epoch(input, output, start, input.length, dictionary, model, stream, epoch),
+        !copy_bytes(@mutable output[start..], input, input.length) -> 0u64,
+        _ -> start +% input.length
+    };
+    outcome
 }
 
 public machine write(
@@ -123,21 +216,11 @@ public machine write(
     model: @mutable [u32],
     stream: @mutable [u8]
 ) -> u64 {
-    let start: u64 = |varint|::put(output, 0, input.length);
-    let outcome: u64 = match {
-        start == 0 || start > output.length -> 0u64,
-        input.length > INLINE_BYTES ->
-            match !clear(dictionary, dictionary_slots(input.length)) {
-                true -> 0u64,
-                false -> write_pages(input, output, start, input.length, dictionary, model, stream, 0u32, dictionary_slots(input.length))
-            },
-        !copy_bytes(@mutable output[start..], input, input.length) -> 0u64,
-        _ -> start +% input.length
-    };
-    outcome
+    mutable fresh_epoch: DictEpoch;
+    write_with_epoch(input, output, dictionary, model, stream, @mutable fresh_epoch)
 }
 
-machine write_pages(
+machine write_pages_epoch(
     input: @[u8],
     output: @mutable [u8],
     position: u64,
@@ -145,8 +228,7 @@ machine write_pages(
     dictionary: @mutable [u32],
     model: @mutable [u32],
     stream: @mutable [u8],
-    base: u32,
-    dict_slots: u64
+    epoch: @mutable DictEpoch
 ) -> u64
     terminates by remaining
 {
@@ -157,32 +239,13 @@ machine write_pages(
         _ -> {
             let start: u64 = input.length - remaining;
             let end: u64 = start +% length;
-            let page_base: u32 = match (base as u64) >= 4294967295u64 - length {
-                true ->
-                    match clear(dictionary, dict_slots) {
-                        true -> 0u32,
-                        false -> 4294967295u32
-                    },
-                false -> base
-            };
-            match start > end || end > input.length || page_base == 4294967295u32 {
+            match start > end || end > input.length {
                 true -> 0u64,
                 false -> {
-                    let written: u64 = write_page_epoch(@input[start..end], @mutable output[position..], dictionary, model, stream, page_base);
+                    let written: u64 = write_page_with_epoch(@input[start..end], @mutable output[position..], dictionary, model, stream, epoch);
                     match written == 0 || written > output.length - position {
                         true -> 0u64,
-                        false ->
-                            write_pages(
-                                input,
-                                output,
-                                position + written,
-                                remaining - length,
-                                dictionary,
-                                model,
-                                stream,
-                                page_base +% (length as u32),
-                                dict_slots
-                            )
+                        false -> write_pages_epoch(input, output, position + written, remaining - length, dictionary, model, stream, epoch)
                     }
                 }
             }
@@ -200,12 +263,13 @@ public machine decode_and_verify_page(
     clear(dictionary, dictionary_slots(output.length)) && |page|::decode_and_verify_page(input, output, dictionary, model, 0u32)
 }
 
-public machine read(
+public machine read_with_epoch(
     input: @[u8],
     output: @mutable [u8],
     dictionary: @mutable [u32],
     model: @mutable [u32],
-    stream: @mutable [u8]
+    stream: @mutable [u8],
+    epoch: @mutable DictEpoch
 ) -> Read {
     let size: |varint|::Number = |varint|::get(input, 0);
     let start: u64 = size.next;
@@ -213,11 +277,7 @@ public machine read(
     let outcome: Read = match {
         !size.ok || length > output.length || start > input.length -> Read { .. },
         length > INLINE_BYTES -> {
-            let slots: u64 = dictionary_slots(length);
-            let end: u64 = match !clear(dictionary, slots) {
-                true -> 0u64,
-                false -> read_pages(input, @mutable output[..length], start, length, dictionary, model, stream, 0u32, slots)
-            };
+            let end: u64 = read_pages_epoch(input, @mutable output[..length], start, length, dictionary, model, stream, epoch);
             Read { ok: end != 0, length: length, next: end }
         },
         length > input.length - start || !copy_bytes(output, @input[start..], length) -> Read { .. },
@@ -226,7 +286,18 @@ public machine read(
     outcome
 }
 
-machine read_pages(
+public machine read(
+    input: @[u8],
+    output: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8]
+) -> Read {
+    mutable fresh_epoch: DictEpoch;
+    read_with_epoch(input, output, dictionary, model, stream, @mutable fresh_epoch)
+}
+
+machine read_pages_epoch(
     input: @[u8],
     output: @mutable [u8],
     position: u64,
@@ -234,8 +305,7 @@ machine read_pages(
     dictionary: @mutable [u32],
     model: @mutable [u32],
     stream: @mutable [u8],
-    base: u32,
-    dict_slots: u64
+    epoch: @mutable DictEpoch
 ) -> u64
     terminates by remaining
 {
@@ -249,20 +319,17 @@ machine read_pages(
             let length: u64 = size.value;
             let offset: u64 = output.length - remaining;
             let end: u64 = offset +% count;
-            let page_base: u32 = match (base as u64) >= 4294967295u64 - count {
-                true ->
-                    match clear(dictionary, dict_slots) {
-                        true -> 0u32,
-                        false -> 4294967295u32
-                    },
-                false -> base
-            };
+            let slots: u64 = dictionary_slots(count);
             match {
-                !size.ok || start > input.length || length > input.length - start || page_base == 4294967295u32 -> 0u64,
+                !size.ok || start > input.length || length > input.length - start -> 0u64,
                 length < 4 || length < (count +% 255u64) / 256 -> 0u64,
                 end < offset || end > output.length -> 0u64,
-                !|page|::decode_and_verify_page(@input[start..start + length], @mutable output[offset..end], dictionary, model, page_base) -> 0u64,
-                _ -> read_pages(input, output, start + length, remaining - count, dictionary, model, stream, page_base +% (count as u32), dict_slots)
+                !prepare_dict_epoch(dictionary, slots, count, epoch) -> 0u64,
+                !|page|::decode_and_verify_page(@input[start..start + length], @mutable output[offset..end], dictionary, model, epoch.base) -> 0u64,
+                _ -> {
+                    epoch.base = epoch.base +% (count as u32);
+                    read_pages_epoch(input, output, start + length, remaining - count, dictionary, model, stream, epoch)
+                }
             }
         }
     };

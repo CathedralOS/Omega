@@ -511,6 +511,36 @@ public machine test_varint_operations_and_columns(
     );
     require_ok(col_len2 == col_len);
 
+    // Monotonic DictEpoch reuse across poisoned dictionary, varying table sizes, and epoch wraparound.
+    let dict_len: u64 = bufs.dictionary.length;
+    fill_u32(@mutable bufs.dictionary[..], 3735928559u32, dict_len);
+    mutable write_epoch: |packed|::DictEpoch;
+    mutable read_epoch: |packed|::DictEpoch;
+    mutable sizes: [u64; 5] = [64u64, 256u64, 2048u64, 512u64, 4096u64];
+    check_epoch_series(bufs, @sizes[..], @mutable write_epoch, @mutable read_epoch, 0u64);
+
+    // Near-wraparound epoch must trigger one full clear and remain bit-exact with fresh write/read.
+    mutable wrap_write_epoch: |packed|::DictEpoch = |packed|::DictEpoch { base: 4294967000u32, cleared_slots: 256u64 };
+    mutable wrap_read_epoch: |packed|::DictEpoch = |packed|::DictEpoch { base: 4294967000u32, cleared_slots: 256u64 };
+    check_epoch_series(bufs, @sizes[..], @mutable wrap_write_epoch, @mutable wrap_read_epoch, 0u64);
+
+    // Direct encode_uniform/decode_uniform roundtrip touches zero model cells and matches symbol/symbol_read.
+    mutable uniform_stream: [u8; 64];
+    mutable uniform_enc: |coder|::Interval = |coder|::encoder();
+    |coder|::encode_uniform(@mutable uniform_enc, @mutable uniform_stream[..], 0x5Au8);
+    |coder|::encode_uniform(@mutable uniform_enc, @mutable uniform_stream[..], 0xA5u8);
+    |coder|::encode_uniform(@mutable uniform_enc, @mutable uniform_stream[..], 0x00u8);
+    |coder|::encode_uniform(@mutable uniform_enc, @mutable uniform_stream[..], 0xFFu8);
+    |coder|::finish(@mutable uniform_enc, @mutable uniform_stream[..]);
+    require_ok(!uniform_enc.failed && uniform_enc.cursor >= 4u64 && uniform_enc.cursor <= uniform_stream.length);
+    let uniform_len: u64 = uniform_enc.cursor;
+    mutable uniform_dec: |coder|::Interval = |coder|::decoder(@uniform_stream[..uniform_len]);
+    require_ok(|coder|::decode_uniform(@mutable uniform_dec, @uniform_stream[..uniform_len]) == 0x5Au8);
+    require_ok(|coder|::decode_uniform(@mutable uniform_dec, @uniform_stream[..uniform_len]) == 0xA5u8);
+    require_ok(|coder|::decode_uniform(@mutable uniform_dec, @uniform_stream[..uniform_len]) == 0x00u8);
+    require_ok(|coder|::decode_uniform(@mutable uniform_dec, @uniform_stream[..uniform_len]) == 0xFFu8);
+    require_ok(|coder|::verify_exact_finish(uniform_dec, uniform_len));
+
     bufs.wire[col_len] = 0u8;
     require_ok(!|columns|::inspect(@bufs.wire[..col_len + 1]).ok);
     require_ok(!|columns|::read(
@@ -520,6 +550,75 @@ public machine test_varint_operations_and_columns(
         @mutable bufs.model[..],
         @mutable bufs.stream[..]
     ).ok);
+
+    machine fill_seeded(
+        dst: @mutable [u8],
+        seed: u64,
+        idx: u64
+    )
+        requires idx <= dst.length
+        terminates by dst.length - idx
+    {
+        match idx < dst.length {
+            true -> {
+                dst[idx] = (((idx *% (seed +% 7u64)) +% (idx / 13u64)) & 255u64) as u8;
+                fill_seeded(dst, seed, idx + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine check_epoch_series(
+        bufs: @mutable PackedTestBufs,
+        lengths: @[u64],
+        write_epoch: @mutable |packed|::DictEpoch,
+        read_epoch: @mutable |packed|::DictEpoch,
+        index: u64
+    )
+        requires index <= lengths.length
+        terminates by lengths.length - index
+        crashes? Trap
+    {
+        match index >= lengths.length {
+            true -> {},
+            false -> {
+                let count: u64 = lengths[index];
+                require_ok(count <= bufs.raw.length && count <= bufs.out.length);
+                fill_seeded(@mutable bufs.raw[..count], index *% 17u64, 0u64);
+                let epoch_written: u64 = |packed|::write_with_epoch(
+                    @bufs.raw[..count],
+                    @mutable bufs.wire[..],
+                    @mutable bufs.dictionary[..],
+                    @mutable bufs.model[..],
+                    @mutable bufs.stream[..],
+                    write_epoch
+                );
+                require_ok(epoch_written > 0u64 && epoch_written <= bufs.wire.length);
+                let epoch_decoded: |packed|::Read = |packed|::read_with_epoch(
+                    @bufs.wire[..epoch_written],
+                    @mutable bufs.out[..],
+                    @mutable bufs.dictionary[..],
+                    @mutable bufs.model[..],
+                    @mutable bufs.stream[..],
+                    read_epoch
+                );
+                require_ok(epoch_decoded.ok && epoch_decoded.length == count && epoch_decoded.next == epoch_written);
+                require_ok(bytes_same(@bufs.raw[..count], @bufs.out[..count], count));
+                // Compare bit-for-bit against fresh-dictionary write.
+                mutable reference_wire: [u8; 4096];
+                mutable fresh_dictionary: [u32; 32768];
+                let fresh_written: u64 = |packed|::write(
+                    @bufs.raw[..count],
+                    @mutable reference_wire[..],
+                    @mutable fresh_dictionary[..],
+                    @mutable bufs.model[..],
+                    @mutable bufs.stream[..]
+                );
+                require_ok(fresh_written == epoch_written && bytes_same(@reference_wire[..fresh_written], @bufs.wire[..epoch_written], epoch_written));
+                check_epoch_series(bufs, lengths, write_epoch, read_epoch, index + 1u64)
+            }
+        };
+    }
 
     machine fill_pattern(
         dst: @mutable [u8],

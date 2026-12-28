@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as words;
 use interval.omg as coder;
 use dictionary.omg as dict;
 
@@ -29,6 +30,7 @@ machine write_literals(
     stream: @mutable [u8],
     input: @[u8],
     position: u64,
+    prev_byte: u64,
     remaining: u64
 )
     terminates by remaining
@@ -39,8 +41,9 @@ machine write_literals(
             state.failed = true;
         },
         _ -> {
-            _ = |coder|::symbol(state, model, stream, previous(input, position), input[position]);
-            write_literals(state, model, stream, input, position + 1, remaining - 1)
+            let current_byte: u8 = input[position];
+            |coder|::encode_context(state, model, stream, prev_byte, current_byte);
+            write_literals(state, model, stream, input, position + 1, current_byte as u64, remaining - 1)
         }
     };
 }
@@ -63,14 +66,26 @@ machine sequence(
     let tag: u64 = minimum(extra, 15);
     let token: u8 = (((minimum(count, 15) <<% 4u64) | tag) & 255u64) as u8;
     let context: u64 = |coder|::token_context($state, last, start);
-    _ = |coder|::symbol(state, model, stream, context, token);
+    match context == |coder|::UNIFORM {
+        true -> {
+            |coder|::encode_uniform(state, stream, token);
+        },
+        false -> {
+            |coder|::encode_context(state, model, stream, context, token);
+        }
+    };
     match count >= 15 {
         true -> {
             _ = |coder|::number(state, model, stream, |coder|::LITERALS, count - 15);
         },
         false -> {}
     };
-    write_literals(state, model, stream, input, start, count);
+    match count > 0 {
+        true -> {
+            write_literals(state, model, stream, input, start, previous(input, start), count);
+        },
+        false -> {}
+    };
     match extra >= 15 {
         true -> {
             _ = |coder|::number(state, model, stream, |coder|::COPIES, extra - 15);
@@ -171,35 +186,13 @@ machine runs(
     };
 }
 
-machine read_literals(
-    state: @mutable |coder|::Interval,
-    model: @mutable [u32],
-    stream: @mutable [u8],
-    output: @mutable [u8],
-    position: u64,
-    remaining: u64
-) -> bool8
-    terminates by remaining
-{
-    let outcome: bool8 = match {
-        state.failed -> false,
-        remaining == 0 -> true,
-        position >= output.length -> false,
-        _ -> {
-            let context: u64 = previous(output, position);
-            output[position] = |coder|::symbol(state, model, stream, context, 0);
-            read_literals(state, model, stream, output, position + 1, remaining - 1)
-        }
-    };
-    outcome
-}
-
 machine read_literals_readonly(
     state: @mutable |coder|::Interval,
     model: @mutable [u32],
     stream: @[u8],
     output: @mutable [u8],
     position: u64,
+    prev_byte: u64,
     remaining: u64
 ) -> bool8
     terminates by remaining
@@ -209,9 +202,9 @@ machine read_literals_readonly(
         remaining == 0 -> true,
         position >= output.length -> false,
         _ -> {
-            let context: u64 = previous(output, position);
-            output[position] = |coder|::symbol_read(state, model, stream, context);
-            read_literals_readonly(state, model, stream, output, position + 1, remaining - 1)
+            let decoded: u8 = |coder|::decode_context(state, model, stream, prev_byte);
+            output[position] = decoded;
+            read_literals_readonly(state, model, stream, output, position + 1, decoded as u64, remaining - 1)
         }
     };
     outcome
@@ -223,6 +216,7 @@ machine verify_literals_readonly(
     stream: @[u8],
     output: @[u8],
     position: u64,
+    prev_byte: u64,
     remaining: u64
 )
     terminates by remaining
@@ -233,18 +227,18 @@ machine verify_literals_readonly(
             state.failed = true;
         },
         _ -> {
-            let context: u64 = previous(output, position);
-            let actual: u8 = |coder|::symbol_read(state, model, stream, context);
+            let actual: u8 = |coder|::decode_context(state, model, stream, prev_byte);
             match actual != output[position] {
                 true -> {
                     state.failed = true;
                 },
-                false -> verify_literals_readonly(state, model, stream, output, position + 1, remaining - 1)
+                false -> verify_literals_readonly(state, model, stream, output, position + 1, actual as u64, remaining - 1)
             }
         }
     };
 }
 
+// Copies a back-reference match, using 8-byte word transfers whenever non-overlapping.
 machine copy_run(
     output: @mutable [u8],
     position: u64,
@@ -256,6 +250,11 @@ machine copy_run(
     let outcome: bool8 = match {
         remaining == 0 -> true,
         position >= output.length || distance == 0 || distance > position -> false,
+        distance >= 8u64 && remaining >= 8u64 && output.length >= 8u64 && position <= output.length - 8u64 -> {
+            let word: u64 = |words|::load_u64_le(@output[..], position - distance);
+            |words|::store_u64_le(output, position, word);
+            copy_run(output, position + 8u64, distance, remaining - 8u64)
+        },
         _ -> {
             output[position] = output[position - distance];
             copy_run(output, position + 1, distance, remaining - 1)
@@ -269,10 +268,11 @@ public machine decode(
     model: @mutable [u32],
     output: @mutable [u8]
 ) -> bool8 {
-    mutable state: |coder|::Interval = |coder|::decoder(stream);
-    output.length <= PAGE && expand(@mutable state, model, stream, output, |dict|::initial(), 0, output.length) && |coder|::verify_exact_finish(
+    let readonly_stream: @[u8] = @stream[..];
+    mutable state: |coder|::Interval = |coder|::decoder(readonly_stream);
+    output.length <= PAGE && expand_readonly(@mutable state, model, readonly_stream, output, |dict|::initial(), 0, output.length) && |coder|::verify_exact_finish(
         state,
-        stream.length
+        readonly_stream.length
     )
 }
 
@@ -327,7 +327,10 @@ machine verify_sequence(
     let tag: u64 = minimum(extra, 15);
     let expected_token: u8 = (((minimum(count, 15) <<% 4u64) | tag) & 255u64) as u8;
     let context: u64 = |coder|::token_context($state, last, start);
-    let actual_token: u8 = |coder|::symbol_read(state, model, stream, context);
+    let actual_token: u8 = match context == |coder|::UNIFORM {
+        true -> |coder|::decode_uniform(state, stream),
+        false -> |coder|::decode_context(state, model, stream, context)
+    };
     match actual_token != expected_token {
         true -> {
             state.failed = true;
@@ -345,7 +348,12 @@ machine verify_sequence(
                 },
                 false -> {}
             };
-            verify_literals_readonly(state, model, stream, output, start, count);
+            match count > 0 {
+                true -> {
+                    verify_literals_readonly(state, model, stream, output, start, previous(output, start), count);
+                },
+                false -> {}
+            };
             match extra >= 15 {
                 true -> {
                     let extra_copy: u64 = |coder|::number_read(state, model, stream, |coder|::COPIES);
@@ -429,53 +437,6 @@ machine verify_runs(
     };
 }
 
-machine expand(
-    state: @mutable |coder|::Interval,
-    model: @mutable [u32],
-    stream: @mutable [u8],
-    output: @mutable [u8],
-    recent: |dict|::Recent,
-    last: u64,
-    remaining: u64
-) -> bool8
-    terminates by remaining
-{
-    let outcome: bool8 = match {
-        state.failed || remaining > output.length -> false,
-        remaining == 0 -> true,
-        _ -> {
-            let position: u64 = output.length - remaining;
-            let context: u64 = |coder|::token_context($state, last, position);
-            let token: u8 = |coder|::symbol(state, model, stream, context, 0);
-            let tag: u64 = (token & 15u8) as u64;
-            let count: u64 = match token >= 240u8 {
-                true -> 15u64 +% |coder|::number(state, model, stream, |coder|::LITERALS, 0),
-                false -> (token >> 4u8) as u64
-            };
-            match {
-                count > remaining || !read_literals(state, model, stream, output, position, count) -> false,
-                count == remaining -> tag == 0,
-                _ -> {
-                    let length: u64 = match tag == 15 {
-                        true -> 19u64 +% |coder|::number(state, model, stream, |coder|::COPIES, 0),
-                        false -> 4u64 +% tag
-                    };
-                    let offset: u64 = |coder|::number(state, model, stream, |coder|::DISTANCE +% 3u64 *% minimum(tag, 7), 0);
-                    let distance: u64 = |dict|::decode(recent, offset);
-                    let available: u64 = remaining - count;
-                    match {
-                        state.failed || length < 4 || length > 256 || length > available -> false,
-                        offset >= 4 && |dict|::contains (recent, distance) -> false,
-                        !copy_run(output, position +% count, distance, length) -> false,
-                        _ -> expand(state, model, stream, output, |dict|::promote(recent, offset), tag, available - length)
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
 machine expand_readonly(
     state: @mutable |coder|::Interval,
     model: @mutable [u32],
@@ -493,14 +454,21 @@ machine expand_readonly(
         _ -> {
             let position: u64 = output.length - remaining;
             let context: u64 = |coder|::token_context($state, last, position);
-            let token: u8 = |coder|::symbol_read(state, model, stream, context);
+            let token: u8 = match context == |coder|::UNIFORM {
+                true -> |coder|::decode_uniform(state, stream),
+                false -> |coder|::decode_context(state, model, stream, context)
+            };
             let tag: u64 = (token & 15u8) as u64;
             let count: u64 = match token >= 240u8 {
                 true -> 15u64 +% |coder|::number_read(state, model, stream, |coder|::LITERALS),
                 false -> (token >> 4u8) as u64
             };
+            let lit_ok: bool8 = match count == 0u64 {
+                true -> true,
+                false -> count <= remaining && read_literals_readonly(state, model, stream, output, position, previous(@output[..], position), count)
+            };
             match {
-                count > remaining || !read_literals_readonly(state, model, stream, output, position, count) -> false,
+                !lit_ok -> false,
                 count == remaining -> tag == 0,
                 _ -> {
                     let length: u64 = match tag == 15 {
@@ -564,16 +532,20 @@ machine expand_prefix_readonly(
             let position: u64 = output.length - remaining_needed;
             let remaining_page: u64 = page_len - position;
             let context: u64 = |coder|::token_context($state, last, position);
-            let token: u8 = |coder|::symbol_read(state, model, stream, context);
+            let token: u8 = match context == |coder|::UNIFORM {
+                true -> |coder|::decode_uniform(state, stream),
+                false -> |coder|::decode_context(state, model, stream, context)
+            };
             let tag: u64 = (token & 15u8) as u64;
             let count: u64 = match token >= 240u8 {
                 true -> 15u64 +% |coder|::number_read(state, model, stream, |coder|::LITERALS),
                 false -> (token >> 4u8) as u64
             };
+            let prev_byte: u64 = previous(@output[..], position);
             match {
                 state.failed || count > remaining_page -> false,
-                count >= remaining_needed -> read_literals_readonly(state, model, stream, output, position, remaining_needed),
-                !read_literals_readonly(state, model, stream, output, position, count) -> false,
+                count >= remaining_needed -> read_literals_readonly(state, model, stream, output, position, prev_byte, remaining_needed),
+                count > 0u64 && !read_literals_readonly(state, model, stream, output, position, prev_byte, count) -> false,
                 _ -> {
                     let length: u64 = match tag == 15 {
                         true -> 19u64 +% |coder|::number_read(state, model, stream, |coder|::COPIES),

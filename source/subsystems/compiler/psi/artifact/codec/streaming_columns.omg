@@ -24,6 +24,7 @@ data Column {
 
 data Compressor {
     page: |prefix|::PageScratch;
+    dict_epoch: |packed|::DictEpoch;
     encoded: u64;
 }
 
@@ -82,11 +83,18 @@ machine append_bytes(
 }
 
 machine encode_page(
-    page: @mutable |prefix|::PageScratch,
+    compressor: @mutable Compressor,
     input: @[u8],
     output: @mutable [u8]
 ) -> u64 {
-    |packed|::write_page(input, output, @mutable page.dictionary[..], @mutable page.model[..], @mutable page.stream[..])
+    |packed|::write_page_with_epoch(
+        input,
+        output,
+        @mutable compressor.page.dictionary[..],
+        @mutable compressor.page.model[..],
+        @mutable compressor.page.stream[..],
+        @mutable compressor.dict_epoch
+    )
 }
 
 machine flush_page(
@@ -99,7 +107,7 @@ machine flush_page(
     let outcome: bool8 = match start >= output.length || index >= column.pages.length {
         true -> false,
         false -> {
-            let size: u64 = encode_page(@mutable compressor.page, @column.pending[..], @mutable output[start..]);
+            let size: u64 = encode_page(compressor, @column.pending[..], @mutable output[start..]);
             match size == 0 || size > output.length - start {
                 true -> false,
                 false -> {
@@ -344,7 +352,7 @@ machine copy_pages(
 
 machine finish_column(
     column: @Column,
-    page: @mutable |prefix|::PageScratch,
+    compressor: @mutable Compressor,
     pages: @[u8],
     output: @mutable [u8],
     position: u64
@@ -372,7 +380,7 @@ machine finish_column(
                     }
                 },
                 _ -> {
-                    let length: u64 = encode_page(page, tail, @mutable output[next..]);
+                    let length: u64 = encode_page(compressor, tail, @mutable output[next..]);
                     match length == 0 || length > output.length - next {
                         true -> 0u64,
                         false -> next + length
@@ -392,14 +400,14 @@ public machine finish_pages(
     let outcome: u64 = match state.failed || state.emitted != state.expected || state.compressor.encoded > pages.length {
         true -> 0,
         false -> {
-            let blocks: u64 = finish_column(@state.machines, @mutable state.compressor.page, pages, output, 0);
+            let blocks: u64 = finish_column(@state.machines, @mutable state.compressor, pages, output, 0);
             let operations: u64 = match blocks == 0 {
                 true -> 0u64,
-                false -> finish_column(@state.blocks, @mutable state.compressor.page, pages, output, blocks)
+                false -> finish_column(@state.blocks, @mutable state.compressor, pages, output, blocks)
             };
             match operations == 0 {
                 true -> 0u64,
-                false -> finish_column(@state.operations, @mutable state.compressor.page, pages, output, operations)
+                false -> finish_column(@state.operations, @mutable state.compressor, pages, output, operations)
             }
         }
     };

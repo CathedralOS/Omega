@@ -120,6 +120,30 @@ public data CopyRun [copy] {
     length: u64;
 }
 
+// Finds the first differing little-endian byte lane (0..7) in a non-zero XOR word.
+machine first_diff_byte(
+    diff: u64
+) -> u64
+    ensures result <= 7u64
+{
+    let shift4: u64 = match (diff & 4294967295u64) == 0u64 {
+        true -> 4u64,
+        false -> 0u64
+    };
+    let reduced4: u64 = diff >>(shift4 * 8u64);
+    let shift2: u64 = match (reduced4 & 65535u64) == 0u64 {
+        true -> 2u64,
+        false -> 0u64
+    };
+    let reduced2: u64 = reduced4 >>(shift2 * 8u64);
+    let shift1: u64 = match (reduced2 & 255u64) == 0u64 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    shift4 + shift2 + shift1
+}
+
+// Extends a match up to 256 bytes using 8-byte word comparisons before a <8 byte tail.
 machine common(
     input: @[u8],
     position: u64,
@@ -130,16 +154,38 @@ machine common(
     terminates by 256u64 - length
 {
     let current: u64 = position +% length;
-    transition {
-        length == 256 || current >= input.length || current < distance -> length,
-        current - distance >= input.length || input[current] != input[current - distance] -> length,
-        _ -> common(input, position, distance, length + 1)
-    }
+    let outcome: u64 = match length == 256u64 || current >= input.length || current < distance {
+        true -> length,
+        false -> {
+            let prev_pos: u64 = current - distance;
+            match prev_pos >= input.length {
+                true -> length,
+                false ->
+                    match length <= 248u64 && input.length >= 8u64 && current <= input.length - 8u64 && prev_pos <= input.length - 8u64 {
+                        true -> {
+                            let diff: u64 = |words|::load_u64_le(input, current) ^ |words|::load_u64_le(input, prev_pos);
+                            match diff == 0u64 {
+                                true -> common(input, position, distance, length + 8u64),
+                                false -> length + first_diff_byte(diff)
+                            }
+                        },
+                        false ->
+                            match input[current] != input[prev_pos] {
+                                true -> length,
+                                false -> common(input, position, distance, length + 1u64)
+                            }
+                    }
+            }
+        }
+    };
+    outcome
 }
 
 machine search(
     input: @[u8],
     position: u64,
+    head4: u32,
+    has_head4: bool8,
     recent: Recent,
     table: @[u32],
     slots: Keys,
@@ -167,7 +213,7 @@ machine search(
                         true -> 8u64,
                         false -> 12u64
                     };
-                    search(input, position, recent, table, slots, best, next_probe, ahead, base)
+                    search(input, position, head4, has_head4, recent, table, slots, best, next_probe, ahead, base)
                 },
                 false -> {
                     let current_entry: u32 = base +% (((position +% 1u64) & 4294967295u64) as u32);
@@ -175,19 +221,42 @@ machine search(
                         true -> decode(recent, probe),
                         false -> (current_entry -% entry) as u64
                     };
-                    let matched: u64 = match candidate > 0 && candidate <= position {
-                        true -> common(input, position, candidate, 0),
-                        false -> 0u64
-                    };
                     let bonus: u64 = match !ahead && probe >= 4 && best.length >= 4 && encode(recent, best.distance) < 4 {
                         true -> 1u64,
                         false -> 0u64
+                    };
+                    let matched: u64 = match candidate > 0 && candidate <= position {
+                        false -> 0u64,
+                        true -> {
+                            let src_pos: u64 = position - candidate;
+                            match has_head4 && input.length >= 4u64 && src_pos <= input.length - 4u64 {
+                                true ->
+                                    match |words|::load_u32_le(input, src_pos) != head4 {
+                                        true -> 0u64,
+                                        false -> {
+                                            let threshold: u64 = best.length +% bonus;
+                                            let pos_tail: u64 = position +% threshold;
+                                            let src_tail: u64 = src_pos +% threshold;
+                                            let tail_mismatch: bool8 = match best.length >= 4u64 && pos_tail >= position && src_tail >= src_pos
+                                                    && pos_tail < input.length && src_tail < input.length {
+                                                true -> input[pos_tail] != input[src_tail],
+                                                false -> false
+                                            };
+                                            match tail_mismatch {
+                                                true -> 0u64,
+                                                false -> common(input, position, candidate, 4u64)
+                                            }
+                                        }
+                                    },
+                                false -> common(input, position, candidate, 0u64)
+                            }
+                        }
                     };
                     let next: CopyRun = match matched > best.length +% bonus {
                         true -> CopyRun { distance: candidate, length: matched },
                         false -> best
                     };
-                    search(input, position, recent, table, slots, next, probe + 1, ahead, base)
+                    search(input, position, head4, has_head4, recent, table, slots, next, probe + 1, ahead, base)
                 }
             }
         }
@@ -244,7 +313,12 @@ public machine select_copy_epoch(
 ) -> CopyRun {
     let empty: CopyRun = CopyRun { distance: 1, length: 0 };
     let slots: Keys = keys(input, position, buckets);
-    let best: CopyRun = search(input, position, recent, table, slots, empty, 0, false, base);
+    let has_head4: bool8 = input.length >= 4u64 && position <= input.length - 4u64;
+    let head4: u32 = match has_head4 {
+        true -> |words|::load_u32_le(input, position),
+        false -> 0u32
+    };
+    let best: CopyRun = search(input, position, head4, has_head4, recent, table, slots, empty, 0, false, base);
     let entry: u32 = base +% (((position +% 1u64) & 4294967295u64) as u32);
     let outcome: CopyRun = match {
         !insert(table, slots.short, entry) || !insert(table, slots.long, entry) -> CopyRun { distance: 0, length: 0 },
@@ -252,7 +326,12 @@ public machine select_copy_epoch(
         best.length >= 32 || position +% 9u64 > input.length -> best,
         _ -> {
             let next: u64 = position +% 1u64;
-            let ahead: CopyRun = search(input, next, recent, table, keys(input, next, buckets), empty, 4, true, base);
+            let has_next4: bool8 = input.length >= 4u64 && next <= input.length - 4u64;
+            let next4: u32 = match has_next4 {
+                true -> |words|::load_u32_le(input, next),
+                false -> 0u32
+            };
+            let ahead: CopyRun = search(input, next, next4, has_next4, recent, table, keys(input, next, buckets), empty, 4, true, base);
             match ahead.length > best.length +% 1u64 {
                 true -> empty,
                 false -> best
