@@ -5,8 +5,7 @@
 // checks the `Jump` constraint surface and `PreparedMachineEffectCatalog`
 // declarations, then selects the taken `SelectedSuccessor`.
 // `fold_selected_constant_branch` replaces the terminator with an unconditional
-// `SelectedTerminator::Jump`, invalidates selected value ranges for that
-// machine, and seals a `ValidatedConstantBranch` receipt.
+// `SelectedTerminator::Jump`, and seals a `ValidatedConstantBranch` receipt.
 //
 // Scope boundary: only folds the terminator to an unconditional jump; removing
 // the now-unused compare or unreachable blocks is left to downstream passes.
@@ -34,11 +33,6 @@ pub(crate) fn fold_selected_constant_branch(
         let mut transformed = source.selected_plan().clone();
         transformed.functions[function_index].blocks[admitted.block_index].terminator =
             admission::rewritten(&admitted);
-        let changed_machine = transformed.functions[function_index].machine;
-        crate::selected_rewrites::rewrites::invalidate_selected_value_ranges(
-            &mut transformed,
-            &[changed_machine],
-        );
         sealed!(ValidatedConstantBranch, ConstantBranchReceipt, source, transformed, function_index: function_index, branch: branch)
     });
     (result, work.used())

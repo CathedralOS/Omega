@@ -54,7 +54,7 @@ impl ConstantBatch {
         )
         .ok()?;
         // A broadcast can be constant-valued but still needs its scalar input.
-        if admitted.source_register.is_some()
+        if admitted.operands.len() != 1
             || !admitted.kind.is_pure_constant_rematerialization()
             || admitted.uses != 1
         {

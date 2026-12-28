@@ -635,6 +635,19 @@ pub(super) fn preferred_view_mask(
             choice,
         ));
     }
+    // A temporary can steal an incoming view through an alias (e.g. YMM0
+    // versus XMM0). Charge the directed conflicts, excluding the exact
+    // partner vote counted below.
+    let stolen_entry_views = |neighbor: usize, pair, common_mask: RegisterMask| {
+        let Some(view) = prepared.affinities.entry_view(neighbor) else {
+            return RegisterMask::EMPTY;
+        };
+        let view_index = usize::from(view.0);
+        if common_mask.contains(view_index) || !viable_masks[neighbor].contains(view_index) {
+            return RegisterMask::EMPTY;
+        }
+        conflicts.conflict_mask(pair, view) & search_mask
+    };
     let mut stolen_mask = RegisterMask::EMPTY;
     for (neighbor, pair) in conflicts.get_affinity_neighbors_with_pair(domain_index) {
         if !state.active[neighbor] {
@@ -642,17 +655,7 @@ pub(super) fn preferred_view_mask(
         }
         let neighbor_mask = viable_masks[neighbor];
         let common_mask = assigned_partner_mask[neighbor] & search_mask & neighbor_mask;
-        if let Some(view) = prepared.affinities.entry_view(neighbor) {
-            let view_index = usize::from(view.0);
-            if !common_mask.contains(view_index)
-                && (search_mask & neighbor_mask).contains(view_index)
-                && conflicts
-                    .conflict_mask(pair.reversed(), view)
-                    .contains(view_index)
-            {
-                stolen_mask.set(view_index);
-            }
-        }
+        stolen_mask |= stolen_entry_views(neighbor, pair, common_mask);
         if common_mask == RegisterMask::EMPTY {
             continue;
         }
@@ -695,16 +698,9 @@ pub(super) fn preferred_view_mask(
         }
         let neighbor_mask = viable_masks[neighbor];
         let common_mask = assigned_partner_mask[neighbor] & search_mask & neighbor_mask;
-        if let Some(view) = prepared.affinities.entry_view(neighbor) {
-            let view_index = usize::from(view.0);
-            if !common_mask.contains(view_index)
-                && (search_mask & neighbor_mask).contains(view_index)
-                && conflicts
-                    .conflict_mask(pair.reversed(), view)
-                    .contains(view_index)
-            {
-                stolen_by_view[view_index] = stolen_by_view[view_index].saturating_add(1);
-            }
+        for candidate in stolen_entry_views(neighbor, pair, common_mask).iter_ones() {
+            let count = &mut stolen_by_view[usize::from(candidate)];
+            *count = count.saturating_add(1);
         }
         if common_mask == RegisterMask::EMPTY {
             continue;

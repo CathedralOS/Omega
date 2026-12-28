@@ -23,6 +23,12 @@ use semantic_vocabulary::{
 const MAX_PURE_VEC_LIVE_AARCH64: usize = usize::MAX;
 const MAX_PURE_VEC_LIVE_X86_64: usize = usize::MAX;
 const MAX_ENTRY_VEC_PARAMS: usize = usize::MAX;
+// Cache only recoverable FP copies within a barrier-free block. Eviction
+// forgets a register, emitting no spill. A later use can reuse a float64
+// definition or must move bits from the GPR again. Longer reuse distances
+// also extend FP live ranges. Keep more room for arithmetic and packed
+// values in the 16-register XMM bank than in the 32-register NEON bank.
+// Vector-only definitions have no backing value and never enter this FIFO.
 const MAX_LIVE_GPR_SHADOWS_AARCH64: usize = 12;
 const MAX_LIVE_GPR_SHADOWS_X86_64: usize = 8;
 pub(super) const MAX_FLOAT64_BLOCK_PARAMS_AARCH64: usize = usize::MAX;
@@ -1045,17 +1051,12 @@ impl LiveFloatRegisters {
             scalar_type,
             vec_only: true,
         };
-        if self
-            .entry_entries
-            .last()
-            .is_none_or(|last| last.value <= value)
-        {
-            self.entry_entries.push(entry);
-        } else {
-            let insert_index = self
-                .entry_entries
-                .partition_point(|existing| existing.value <= value);
-            self.entry_entries.insert(insert_index, entry);
+        self.entry_entries.push(entry);
+        let last = self.entry_entries.len() - 1;
+        if last > 0 && self.entry_entries[last - 1].value > value {
+            let position =
+                self.entry_entries[..last].partition_point(|existing| existing.value <= value);
+            self.entry_entries[position..].rotate_right(1);
         }
     }
 
@@ -1129,6 +1130,41 @@ impl LiveFloatRegisters {
             scalar_type,
             vec_only,
         });
+    }
+}
+
+#[test]
+fn shadow_pressure_only_evicts_recoverable_copies() {
+    let scalar_type = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+    let value = |index| ValueId::new(index).unwrap();
+    for limit in [MAX_LIVE_GPR_SHADOWS_X86_64, MAX_LIVE_GPR_SHADOWS_AARCH64] {
+        let mut live = LiveFloatRegisters::default();
+        let site = ValueDefinitionSite::FunctionParameter(0);
+        live.insert_entry(value(100), VirtualRegisterId(100), site, scalar_type);
+        live.insert(value(101), VirtualRegisterId(101), site, scalar_type, true);
+        for index in 1..=limit + 1 {
+            live.insert_with_shadow_cap(
+                value(index as u64),
+                VirtualRegisterId(index as u32),
+                site,
+                scalar_type,
+                false,
+                limit,
+            );
+        }
+        assert_eq!(live.lookup(value(1)), None);
+        assert_eq!(
+            live.lookup(value(2)),
+            Some((VirtualRegisterId(2), scalar_type))
+        );
+        assert!(live.lookup(value(101)).is_some());
+        assert!(live.lookup(value(100)).is_some());
+        live.on_barrier();
+        assert!(live.lookup(value(2)).is_none());
+        assert!(live.lookup(value(101)).is_none());
+        assert!(live.lookup(value(100)).is_none());
+        live.begin_block();
+        assert!(live.lookup(value(100)).is_some());
     }
 }
 

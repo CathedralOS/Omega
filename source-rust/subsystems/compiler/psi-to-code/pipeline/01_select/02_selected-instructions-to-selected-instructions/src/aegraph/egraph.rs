@@ -1,6 +1,7 @@
 // Flat-arena acyclic e-graph (`AeGraph`) with open-addressed hash-consing,
 // acyclicity-preserving union-find, and sound interval propagation for `aegraph`.
 
+use super::wide::WideOp;
 use operation_evidence::value_ranges::ValueRange;
 use selected_instructions::{SelectI64Condition, ShiftDirection, ShiftedAluOp, VirtualRegisterId};
 
@@ -163,11 +164,12 @@ fn unsigned_field_range(input: Option<ValueRange>, shift: u8, width: u8) -> Opti
     }
 }
 
-/// Physical register file class tracked independently by the Sethi-Ullman DP.
+/// Value width for graph identity and emission. Both vector widths share physical registers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum RegFileClass {
     Gpr,
     Vec128,
+    Vec256,
 }
 
 /// Identifier for an equivalence class in [`AeGraph`].
@@ -178,7 +180,7 @@ pub(crate) struct EClassId(pub(crate) u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct ENodeId(pub(crate) u32);
 
-/// Pure, side-effect-free, non-trapping 64-bit scalar expression node.
+/// Pure, side-effect-free, non-trapping scalar or packed expression node.
 ///
 /// Every variant maps 1:1 to an already-encodable `SelectedInstructionKind` on
 /// AArch64 and/or x86-64 (target legality is gated during rewrites and cost
@@ -258,6 +260,10 @@ pub(crate) enum ENode {
     MaterializeBool(SelectI64Condition),
     /// Leaf 128-bit vector register defined outside the current pure DAG.
     ExternalVec(VirtualRegisterId),
+    /// External YMM value, distinct from the XMM and scalar leaves.
+    ExternalVec256(VirtualRegisterId),
+    /// The opcode includes any immediate. Unused children are always zero.
+    Wide(WideOp, [EClassId; 3]),
     /// 128-bit all-zero vector (`PackedMaterializeZero`: `movi v, #0` / `pxor xmm, xmm`).
     VecZero,
     /// 128-bit `i16x8` lane addition (commutative).
@@ -427,6 +433,8 @@ impl ENode {
             | Self::VecSraI32x4(..)
             | Self::VecSatAddI16x8(..)
             | Self::VecSatSubI16x8(..) => RegFileClass::Vec128,
+            Self::Wide(operation, _) if operation.result_is_xmm() => RegFileClass::Vec128,
+            Self::ExternalVec256(_) | Self::Wide(..) => RegFileClass::Vec256,
         }
     }
 
@@ -495,7 +503,9 @@ impl ENode {
             | Self::VecAddF64x2(..)
             | Self::VecSubF64x2(..)
             | Self::VecMulF64x2(..)
-            | Self::VecFmaF64x2 { .. } => None,
+            | Self::VecFmaF64x2 { .. }
+            | Self::Wide(..)
+            | Self::ExternalVec256(_) => None,
         }
     }
 
@@ -508,7 +518,9 @@ impl ENode {
             | Self::Const(_)
             | Self::MaterializeBool(_)
             | Self::ExternalVec(_)
+            | Self::ExternalVec256(_)
             | Self::VecZero => ([zero, zero, zero], 0),
+            Self::Wide(operation, children) => (children, operation.arity()),
             Self::MulImm(operand, _)
             | Self::AddImm(operand, _)
             | Self::SubImm(operand, _)
@@ -657,6 +669,17 @@ impl ENode {
             },
             Self::MaterializeBool(cond) => Self::MaterializeBool(cond),
             Self::ExternalVec(register) => Self::ExternalVec(register),
+            Self::ExternalVec256(register) => Self::ExternalVec256(register),
+            Self::Wide(operation, children) => {
+                let mut canonical = [EClassId(0); 3];
+                for index in 0..operation.arity() {
+                    canonical[index] = find(children[index]);
+                }
+                if operation.is_commutative() && canonical[0] > canonical[1] {
+                    canonical.swap(0, 1);
+                }
+                Self::Wide(operation, canonical)
+            }
             Self::VecZero => Self::VecZero,
             Self::VecAddI16x8(left, right) => {
                 let (first, second) = order_pair(left, right);
@@ -911,6 +934,17 @@ impl ENode {
                 mix(cond as u64);
                 mix(u64::from(true_val.0));
                 mix(u64::from(false_val.0));
+            }
+            Self::ExternalVec256(register) => {
+                mix(60);
+                mix(u64::from(register.0));
+            }
+            Self::Wide(operation, children) => {
+                mix(61);
+                mix(operation.hash_key());
+                for child in &children[..operation.arity()] {
+                    mix(u64::from(child.0));
+                }
             }
             Self::ExternalVec(register) => {
                 mix(22);
@@ -1585,7 +1619,7 @@ impl AeGraph {
         } else {
             None
         };
-        let is_vec_zero = matches!(canon, ENode::VecZero);
+        let is_vec_zero = matches!(canon, ENode::VecZero | ENode::Wide(WideOp::Zero, _));
         let (derived_range, derived_lane) = match self.derive_node_range(&canon) {
             Some((range, lane)) => (Some(range), lane),
             None => (None, VectorLaneWidth::Any),
@@ -1611,6 +1645,10 @@ impl AeGraph {
     pub(crate) fn add_equivalent(&mut self, target_class: EClassId, node: ENode) -> bool {
         let target = self.find(target_class);
         let canon = node.canonicalize(|child_class| self.find(child_class));
+
+        if self.node(self.class_nodes(target)[0]).reg_class() != canon.reg_class() {
+            return false;
+        }
 
         // O(1) fast path: during saturation most rewrites rediscover an e-node
         // already present in `target`, so skip the O(V+E) acyclicity DFS.
@@ -1670,7 +1708,7 @@ impl AeGraph {
         if let ENode::Const(constant) = canon {
             self.const_val[target.0 as usize] = Some(constant);
         }
-        if matches!(canon, ENode::VecZero) {
+        if matches!(canon, ENode::VecZero | ENode::Wide(WideOp::Zero, _)) {
             self.is_vec_zero[target.0 as usize] = true;
         }
         if let Some((range, lane)) = self.derive_node_range(&canon) {
@@ -1691,7 +1729,10 @@ impl AeGraph {
     pub(crate) fn union_acyclic(&mut self, first: EClassId, second: EClassId) -> bool {
         let first_root = self.find(first);
         let second_root = self.find(second);
-        if first_root == second_root {
+        if first_root == second_root
+            || self.node(self.class_nodes(first_root)[0]).reg_class()
+                != self.node(self.class_nodes(second_root)[0]).reg_class()
+        {
             return false;
         }
         let first_reaches_second = self.reaches_either(first_root, second_root, None);
@@ -2374,6 +2415,8 @@ impl AeGraph {
             | ENode::ShrUImm(..)
             | ENode::ShrSImm(..)
             | ENode::ExternalVec(_)
+            | ENode::ExternalVec256(_)
+            | ENode::Wide(..)
             | ENode::VecSraI16x8(..)
             | ENode::VecSraI32x4(..)
             | ENode::VecNarrowI16x8ToU8x8Sat(_)

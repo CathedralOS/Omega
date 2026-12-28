@@ -32,11 +32,6 @@ pub(crate) fn remove_dead_compare(
         &mut proposed.functions[function_index],
         |error| error,
     )?;
-    let changed_machine = proposed.functions[function_index].machine;
-    crate::selected_rewrites::rewrites::invalidate_selected_value_ranges(
-        &mut proposed,
-        &[changed_machine],
-    );
     Ok(
         sealed!(ValidatedDeadCompare, DeadCompareReceipt, source, proposed, function_index: function_index, compare: compare),
     )

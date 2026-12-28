@@ -1,6 +1,6 @@
 // Support module for `literal_fold::compute`: validates dense instruction/vreg
 // IDs across every function in a plan, derives and applies literal folds per
-// function, and invalidates selected value ranges for modified machines.
+// function, and remaps facts for surviving registers.
 
 use selected_instructions::{SelectedFunction, SelectedInstructionPlan};
 
@@ -18,7 +18,7 @@ pub(crate) fn derive_function_folds(
     let source_plan = selected.selected_plan();
     let mut transformed = source_plan.clone();
     let mut functions = Vec::with_capacity(source_plan.functions.len());
-    let mut changed_machines = Vec::new();
+    let mut updates = Vec::new();
 
     for (function_index, source) in source_plan.functions.iter().enumerate() {
         validate_dense_identifiers(function_index, source)?;
@@ -31,17 +31,25 @@ pub(crate) fn derive_function_folds(
                 &actions,
                 rows,
             )?;
-            changed_machines.push(source.machine);
+            if source_plan
+                .contracts
+                .selected_value_ranges(source.machine)
+                .is_some()
+            {
+                let mut removed: Vec<_> = actions.iter().map(|action| action.victim).collect();
+                updates.extend(crate::selected_rewrites::rewrites::remove_register_ranges(
+                    &source_plan.contracts,
+                    source.machine,
+                    &mut removed,
+                ));
+            }
         }
         functions.push(FunctionLiteralFold {
             machine: source.machine,
             actions,
         });
     }
-    crate::selected_rewrites::rewrites::invalidate_selected_value_ranges(
-        &mut transformed,
-        &changed_machines,
-    );
+    crate::selected_rewrites::rewrites::publish_range_updates(&mut transformed.contracts, updates);
 
     Ok((functions, transformed))
 }

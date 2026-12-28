@@ -21,8 +21,7 @@ pub(super) fn if_convert_diamonds_core(
     {
         return false;
     }
-    let literal_policy =
-        publication.map(|facts| literal_speculation::LiteralSpeculation::new(facts, ranges));
+    let literal_policy = publication.map(literal_speculation::LiteralSpeculation::new);
     let Some(select_key) = keys.select_i64 else {
         return false;
     };
@@ -246,9 +245,9 @@ pub(super) fn if_convert_diamonds_core(
             spill_referenced_vregs.insert(register);
         }
     }
-    let structural_used_vregs = &mut scratch.structural_used_vregs;
-    structural_used_vregs.clear();
-    structural_used_vregs.prepare_len(vreg_count);
+    let identity_bound_uses = &mut scratch.identity_bound_uses;
+    identity_bound_uses.clear();
+    identity_bound_uses.prepare_len(vreg_count);
     for block in function.blocks.iter() {
         for succ in terminator_successors(&block.terminator) {
             for sb in &succ.structural_bindings {
@@ -265,7 +264,7 @@ pub(super) fn if_convert_diamonds_core(
                         argument: register,
                         ..
                     } => {
-                        structural_used_vregs.insert(register);
+                        identity_bound_uses.insert(register);
                     }
                     selected_instructions::SelectedStructuralTransport::Address {
                         base: selected_instructions::SelectedAddressBase::Local(_),
@@ -283,7 +282,7 @@ pub(super) fn if_convert_diamonds_core(
                     pointer, ..
                 } = case.source
                 {
-                    structural_used_vregs.insert(pointer);
+                    identity_bound_uses.insert(pointer);
                 }
                 for payload in &case.payloads {
                     if let selected_instructions::SelectedCasePayloadTransport::Registers {
@@ -291,28 +290,31 @@ pub(super) fn if_convert_diamonds_core(
                         ..
                     } = payload.transport
                     {
-                        structural_used_vregs.insert(argument);
+                        identity_bound_uses.insert(argument);
                     }
                 }
             }
         }
     }
 
-    let mut next_inst_id = function
-        .blocks
-        .iter()
-        .flat_map(|block| {
-            block
-                .instructions
-                .iter()
-                .map(|instruction| instruction.id.0)
-                .chain(std::iter::once(
-                    terminator_instruction(&block.terminator).id.0,
-                ))
-        })
-        .max()
-        .unwrap_or(0)
-        .saturating_add(1);
+    let mut next_inst_id = 0;
+    let mut has_feature_probe = false;
+    for instruction in function.instructions_and_terminators() {
+        next_inst_id = next_inst_id.max(instruction.id.0.saturating_add(1));
+        // Join-parameter substitution and store forwarding rewrite all uses.
+        // An exact token must still name the operand checked at its source.
+        if crate::selected_rewrites::carries_exact_token(&instruction.kind) {
+            for register in instruction.vreg_uses() {
+                identity_bound_uses.insert(register);
+            }
+        }
+        has_feature_probe |= matches!(
+            instruction.kind,
+            SelectedInstructionKind::RegisterAccess {
+                operation: selected_instructions::RegisterOperation::CpuFeatureProbe(_),
+            }
+        );
+    }
 
     compute_flags_live_on_entry(&function.blocks, index_by_id, nzcv_units, block_states);
     let parameter_subst = &mut scratch.param_subst;
@@ -326,6 +328,8 @@ pub(super) fn if_convert_diamonds_core(
     let removed_scratch_vregs = &mut scratch.removed_scratch_vregs;
     removed_scratch_vregs.clear();
     let mut has_removed_scratch_vregs = false;
+    let speculated_definitions = &mut scratch.speculated_definitions;
+    speculated_definitions.clear();
     let mut changed = false;
 
     for header_idx in 0..function.blocks.len() {
@@ -376,6 +380,36 @@ pub(super) fn if_convert_diamonds_core(
             block_has_parameters,
         ) else {
             continue;
+        };
+        // A global interval for an arm-local definition need only hold
+        // when its own arm executes. Only query live-ins, including across
+        // multi-block arms and earlier conversions in the same pass.
+        let header_range = |register| {
+            let ranges = ranges?;
+            if multi_def_vregs.contains(&register) || speculated_definitions.contains(&register) {
+                return None;
+            }
+            let defines = |block_index: usize| {
+                function.blocks[block_index]
+                    .instructions
+                    .iter()
+                    .any(|instruction| {
+                        instruction.operands.iter().any(|operand| {
+                            operand.virtual_register == register
+                                && operand.access != RegisterOperandAccess::Use
+                        })
+                    })
+            };
+            if then_blocks
+                .iter()
+                .chain(else_blocks.iter())
+                .copied()
+                .any(defines)
+                || (join_idx != else_join_idx && (defines(join_idx) || defines(else_join_idx)))
+            {
+                return None;
+            }
+            ranges.range_at_block(register, function.blocks[header_idx].id)
         };
         if join_idx != else_join_idx {
             // Return-diamond if-conversion: both arms terminate in distinct
@@ -571,6 +605,7 @@ pub(super) fn if_convert_diamonds_core(
             let speculation_site = literal_policy
                 .as_ref()
                 .map(|policy| LiteralSpeculationSite {
+                    header_range: &header_range,
                     policy,
                     function: &*function,
                     header: header_idx,
@@ -599,6 +634,8 @@ pub(super) fn if_convert_diamonds_core(
                         ArmSpeculationContext {
                             literal: speculation_site.as_ref(),
                             ordered_difference_pair,
+                            header_range: &header_range,
+                            has_feature_probe,
                         },
                     )
                 })
@@ -815,6 +852,9 @@ pub(super) fn if_convert_diamonds_core(
                 }
             }
 
+            if ranges.is_some() {
+                record_speculated_definitions(speculated_definitions, &moved_then, &moved_else);
+            }
             let header = &mut function.blocks[header_idx];
             if let Some(cond_vreg) = zero_cmp_vreg {
                 header.instructions.extend(moved_then);
@@ -1119,6 +1159,7 @@ pub(super) fn if_convert_diamonds_core(
         let speculation_site = literal_policy
             .as_ref()
             .map(|policy| LiteralSpeculationSite {
+                header_range: &header_range,
                 policy,
                 function: &*function,
                 header: header_idx,
@@ -1149,6 +1190,8 @@ pub(super) fn if_convert_diamonds_core(
                         ArmSpeculationContext {
                             literal: speculation_site.as_ref(),
                             ordered_difference_pair,
+                            header_range: &header_range,
+                            has_feature_probe,
                         },
                     )
                 })
@@ -1158,12 +1201,13 @@ pub(super) fn if_convert_diamonds_core(
 
         // Check shared multi-def destinations across the two arms.
         let mut then_mdefs = SmallVregSet::new();
-        for &block_index in &then_blocks {
-            collect_arm_mdefs_into(arm_slice(block_index), multi_def_vregs, &mut then_mdefs);
-        }
         let mut else_mdefs = SmallVregSet::new();
-        for &block_index in &else_blocks {
-            collect_arm_mdefs_into(arm_slice(block_index), multi_def_vregs, &mut else_mdefs);
+        if !then_blocks.iter().all(|&block_index| {
+            collect_renamable_arm_defs(arm_slice(block_index), multi_def_vregs, &mut then_mdefs)
+        }) || !else_blocks.iter().all(|&block_index| {
+            collect_renamable_arm_defs(arm_slice(block_index), multi_def_vregs, &mut else_mdefs)
+        }) {
+            continue;
         }
         let mut shared_mdefs = SmallVregSet::new();
         shared_mdefs.extend(then_mdefs.iter().copied());
@@ -1470,6 +1514,9 @@ pub(super) fn if_convert_diamonds_core(
             None
         };
 
+        if ranges.is_some() {
+            record_speculated_definitions(speculated_definitions, &raw_then, &raw_else);
+        }
         let mut new_vregs = Vec::new();
         let mut elided_inst_ids: Vec<SelectedInstructionId> = Vec::new();
         let (mut moved_then, then_remap) = lower_arm_shared_defs(
@@ -1951,7 +1998,7 @@ pub(super) fn if_convert_diamonds_core(
                     !multi_def_vregs.contains(&parameter)
                         && !multi_def_vregs.contains(&argument)
                         && !spill_referenced_vregs.contains(&parameter)
-                        && !structural_used_vregs.contains(&parameter)
+                        && !identity_bound_uses.contains(&parameter)
                         && can_supply_edge_sv(argument)
                 }
             });
@@ -2010,7 +2057,7 @@ pub(super) fn if_convert_diamonds_core(
                             if destination != stored_vreg
                                 && !multi_def_vregs.contains(&destination)
                                 && !spill_referenced_vregs.contains(&destination)
-                                && !structural_used_vregs.contains(&destination)
+                                && !identity_bound_uses.contains(&destination)
                                 && !other_origin
                                 && vreg_info.get(&destination) == Some(&(gpr64_class, scalar_type))
                             {
@@ -2139,6 +2186,11 @@ pub(super) fn if_convert_diamonds_core(
         }
         block_states[header_idx].mark_touched();
         block_states[join_idx].mark_touched();
+        // Two direct header edges already reached this join. Replacing
+        // those bindings alone does not introduce a new predecessor.
+        if !then_blocks.is_empty() || !else_blocks.is_empty() {
+            block_states[join_idx].flags |= BLOCK_FLAG_REPLACED_PREDECESSOR;
+        }
         block_states[join_idx].pred_count = block_states[join_idx].pred_count.saturating_sub(1);
         changed = true;
     }
@@ -2177,6 +2229,20 @@ pub(super) fn if_convert_diamonds_core(
     }
 
     true
+}
+
+fn record_speculated_definitions(
+    definitions: &mut DenseIdSet<VirtualRegisterId>,
+    then_arm: &[SelectedInstruction],
+    else_arm: &[SelectedInstruction],
+) {
+    for instruction in then_arm.iter().chain(else_arm) {
+        for operand in &instruction.operands {
+            if operand.access != RegisterOperandAccess::Use {
+                definitions.insert(operand.virtual_register);
+            }
+        }
+    }
 }
 
 pub(super) fn resolve_subst_vreg(

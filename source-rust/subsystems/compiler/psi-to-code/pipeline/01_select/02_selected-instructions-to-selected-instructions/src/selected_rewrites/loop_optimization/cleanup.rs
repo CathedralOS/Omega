@@ -536,6 +536,9 @@ fn emit_widened_loop_returning_blocks(
         return None;
     };
     successor.block = wide_guard_id;
+    candidate
+        .header_setup
+        .emit(function, preheader_index, header_index);
     function.blocks.extend(new_blocks);
     function.memory_accesses.extend(wide_memory_accesses);
     Some((wide_guard_id, wide_body_id))

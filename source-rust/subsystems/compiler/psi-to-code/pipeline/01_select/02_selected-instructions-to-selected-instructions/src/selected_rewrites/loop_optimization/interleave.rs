@@ -464,6 +464,9 @@ pub(crate) fn emit_interleaved_loop(
         return None;
     };
     successor.block = group_guard_id;
+    candidate
+        .header_setup
+        .emit(function, preheader_index, header_index);
     function.blocks.extend(new_blocks);
     function.memory_accesses.extend(group_memory_accesses);
     Some(group_body_id)

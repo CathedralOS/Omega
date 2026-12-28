@@ -26,15 +26,16 @@ pub fn rematerialize_selected_runtime_value(
     budget: OptimizationWorkBudget,
     dominance: &BlockDominance,
 ) -> Result<ValidatedRuntimeRematerialization, RuntimeRematerializationError> {
-    rematerialize_selected_runtime_value_with_context(
+    let admitted = admission::admit(
         source,
         function_index,
         register,
         environment,
         budget,
         dominance,
-        None,
-    )
+        0,
+    )?;
+    rematerialize_admitted(source, function_index, admitted)
 }
 
 #[derive(Default)]
@@ -260,26 +261,21 @@ fn apply_owned_remat_template(
     Ok(())
 }
 
-pub(crate) fn rematerialize_selected_runtime_value_with_context(
+pub(crate) fn rematerialize_admitted(
     source: &impl ValidatedSelectedAnalysis,
     function_index: usize,
-    register: VirtualRegisterId,
-    environment: &ValidatedTargetRegisterEnvironment,
-    budget: OptimizationWorkBudget,
-    dominance: &BlockDominance,
-    admit_context: Option<&admission::BatchAdmitContext>,
+    admitted: admission::Admission<'_>,
 ) -> Result<ValidatedRuntimeRematerialization, RuntimeRematerializationError> {
-    let admitted = admission::admit_with_context(
-        source,
-        function_index,
-        register,
-        environment,
-        budget,
-        dominance,
-        0,
-        admit_context,
-    )?;
-    let mut transformed = source.selected_plan().clone();
+    let plan = source.selected_plan();
+    if !plan
+        .functions
+        .get(function_index)
+        .is_some_and(|function| std::ptr::eq(function, admitted.function))
+    {
+        return Err(RuntimeRematerializationError::SourceMismatch);
+    }
+    let register = admitted.victim.id;
+    let mut transformed = plan.clone();
     transformed.functions.function_parts_mut(
         function_index,
         |_local_storage_slots,
@@ -297,23 +293,24 @@ pub(crate) fn rematerialize_selected_runtime_value_with_context(
                  next_instruction: &mut u32,
                  next_register: &mut u32|
                  -> Result<(), RuntimeRematerializationError> {
-                    // Use the admitted template for every width. It preserves the
-                    // scalar or address input for broadcasts and read-only loads.
                     fixed_view_reuses.clear();
+                    let mut shared_unpinned = None;
                     for operand in operands {
                         if operand.virtual_register != register
                             || operand.access != RegisterOperandAccess::Use
                         {
                             continue;
                         }
-                        // If one instruction pins two uses of the same victim to the
-                        // same fixed physical view, reuse one copy so the two
-                        // regenerated registers do not interfere on that view.
-                        if let Some(view) = operand.fixed_view
-                            && let Some(&(_, existing)) = fixed_view_reuses
+                        // Repeated reads of a derived value need only one computation.
+                        // Distinct fixed views still require independent copies.
+                        let existing = match operand.fixed_view {
+                            Some(view) => fixed_view_reuses
                                 .iter()
                                 .find(|&&(reused_view, _)| reused_view == view)
-                        {
+                                .map(|&(_, register)| register),
+                            None => shared_unpinned,
+                        };
+                        if let Some(existing) = existing {
                             operand.virtual_register = existing;
                             continue;
                         }
@@ -324,6 +321,8 @@ pub(crate) fn rematerialize_selected_runtime_value_with_context(
                         instructions.push(materialization.instruction);
                         if let Some(view) = operand.fixed_view {
                             fixed_view_reuses.push((view, regenerated));
+                        } else if admitted.operands.len() > 1 {
+                            shared_unpinned = Some(regenerated);
                         }
                         operand.virtual_register = regenerated;
                     }

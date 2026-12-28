@@ -303,6 +303,16 @@ fn example_chain(target: NativeTarget, order: &[u32]) -> SelectedFunction {
 }
 
 #[test]
+fn long_call_fold_uses_the_pass_budget() {
+    let inputs: Vec<_> = (0..256).collect();
+    let mut function = example_chain(NativeTarget::linux_x64(), &inputs);
+    let budget = OptimizationWorkBudget::new(65_536, 4, 65_536, 4, 1).unwrap();
+    let mode = Mode::parse("ready").unwrap();
+    assert_eq!(apply(std::slice::from_mut(&mut function), mode, budget), 1);
+    assert_eq!(cost(&function).peak, 2);
+}
+
+#[test]
 fn hoisted_scratch_handles_large_and_mixed_function_batches() {
     let target = NativeTarget::windows_x64();
     let reversed_40: Vec<u32> = (0..40).rev().collect();
@@ -334,7 +344,10 @@ fn hoisted_scratch_handles_large_and_mixed_function_batches() {
 }
 
 pub(crate) fn load_fold() -> SelectedFunction {
-    let target = NativeTarget::linux_x64();
+    load_fold_for(NativeTarget::linux_x64(), 18)
+}
+
+fn load_fold_for(target: NativeTarget, loads: u32) -> SelectedFunction {
     let environment = baseline_target_register_environment(target).unwrap();
     let keys = environment.selected_keys();
     let mut function = example(target, [0, 1, 2, 3]);
@@ -370,7 +383,7 @@ pub(crate) fn load_fold() -> SelectedFunction {
         function.blocks[0].instructions.push(row);
         result.0
     };
-    for offset in 0..18 {
+    for offset in 0..loads {
         emit(
             Kind::Load64 {
                 byte_offset: offset * 8,
@@ -380,13 +393,119 @@ pub(crate) fn load_fold() -> SelectedFunction {
         );
     }
     let mut accumulator = emit(Kind::CopyI64, keys.copy_i64, &[1]);
-    for input in 2..=18 {
+    for input in 2..=loads {
         accumulator = emit(Kind::WrappingAddI64, keys.add_i64, &[accumulator, input]);
     }
     let terminal = terminator_instruction_mut(&mut function.blocks[0].terminator);
-    terminal.id = SelectedInstructionId(36);
+    terminal.id = SelectedInstructionId(2 * loads);
     terminal.operands[0].virtual_register = VirtualRegisterId(accumulator);
     function
+}
+
+// Put the fold between an ordinary preheader and a return block. Its base
+// pointer stays live after the last load only because of the back edge.
+fn in_loop(mut function: SelectedFunction, target: NativeTarget) -> SelectedFunction {
+    use selected_instructions::{SelectedBlockId, SelectedBlockOrigin};
+    use semantic_vocabulary::{BlockId, EdgeId};
+
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let mut preheader = caller_and_callee(&environment).caller.blocks[0].clone();
+    preheader.instructions.clear();
+    let mut body = function.blocks[0].clone();
+    let mut exit = body.clone();
+    exit.instructions.clear();
+    exit.id = SelectedBlockId(2);
+    exit.origin = SelectedBlockOrigin::Source(BlockId::new(3).unwrap());
+    let terminal = terminator_instruction_mut(&mut exit.terminator);
+    let result = terminal.operands[0].virtual_register;
+    let next = terminal.id.0 + 1;
+    let SelectedTerminator::Jump {
+        instruction: jump,
+        successor,
+    } = &mut preheader.terminator
+    else {
+        unreachable!()
+    };
+    jump.id = SelectedInstructionId(next);
+    body.id = successor.block;
+    body.origin = SelectedBlockOrigin::Source(successor.source_target);
+    body.instructions.push(instruction(
+        SelectedInstructionId(next + 1),
+        Kind::CompareI64Zero,
+        environment.constraint(keys.compare_i64_zero).unwrap(),
+        &[result],
+    ));
+    let mut when_nonzero = successor.clone();
+    when_nonzero.psi_edge = Some(EdgeId::new(102).unwrap());
+    let mut when_zero = successor.clone();
+    when_zero.block = exit.id;
+    when_zero.source_target = exit.source_block();
+    when_zero.psi_edge = Some(EdgeId::new(103).unwrap());
+    body.terminator = SelectedTerminator::ConditionalBranch {
+        instruction: instruction(
+            SelectedInstructionId(next + 2),
+            Kind::ConditionalBranchNonZero,
+            environment.constraint(keys.conditional_branch).unwrap(),
+            &[],
+        ),
+        when_nonzero,
+        when_zero,
+    };
+    function.blocks = vec![preheader, body, exit].into();
+    renumber_function(&mut function);
+    function
+}
+
+#[test]
+fn scalar_loop_schedule_counts_the_live_backedge_pointer_on_both_targets() {
+    for (target, limit) in [
+        (NativeTarget::linux_x64(), 14),
+        (NativeTarget::macos_arm64(), 28),
+    ] {
+        let mut fits = in_loop(load_fold_for(target, limit - 1), target);
+        let original = fits.clone();
+        assert_eq!(vector::schedule(&mut fits, target, 64), 0);
+        assert_eq!(fits, original);
+
+        let mut function = in_loop(load_fold_for(target, limit), target);
+        let original = function.clone();
+        assert_eq!(vector::schedule(&mut function, target, 64), 1, "{target:?}");
+        assert!(cost(&function).peak < cost(&original).peak);
+        for (before, after) in original.blocks.iter().zip(function.blocks.iter()) {
+            assert_eq!(before.terminator, after.terminator);
+        }
+        assert!(function.ids_are_positions());
+        assert_eq!(vector::schedule(&mut function, target, 64), 0);
+    }
+}
+
+#[test]
+fn window_certificate_rejects_illegal_permutations() {
+    use selected_instructions::scratch::StampSet;
+    let mut function = load_fold();
+    let rows = &mut function.blocks[0].instructions;
+    let mut arguments = StampSet::new();
+    let order: Vec<_> = (0..rows.len()).collect();
+    assert!(certificate::valid_window(rows, &order, &arguments));
+    for (left, right) in [(0, 1), (0, 18), (18, 19)] {
+        let mut reordered = order.clone();
+        reordered.swap(left, right);
+        assert!(!certificate::valid_window(rows, &reordered, &arguments));
+    }
+    let mut duplicate = order.clone();
+    duplicate[1] = 0;
+    assert!(!certificate::valid_window(rows, &duplicate, &arguments));
+    let mut earlier_copy = order.clone();
+    earlier_copy.swap(17, 18);
+    assert!(certificate::valid_window(rows, &earlier_copy, &arguments));
+    arguments.insert(rows[18].vreg_defs().next().unwrap().0);
+    assert!(!certificate::valid_window(rows, &earlier_copy, &arguments));
+    arguments.clear();
+    for row in &mut rows[17..=18] {
+        row.clobbers.push(register_model::RegisterUnitId(96));
+    }
+    assert!(!certificate::valid_window(rows, &earlier_copy, &arguments));
 }
 
 #[test]

@@ -3,8 +3,7 @@
 // producer whose output is already normalized to the extension's width (for
 // example narrow loads, prior extensions, boolean materializations, or in-range
 // literals). We leave the output register intact so downstream copy removal can
-// collapse it if local, invalidate selected value ranges for the modified
-// machine, and seal `ValidatedRedundantExtension`.
+// collapse it if local, and seal `ValidatedRedundantExtension`.
 
 pub(crate) mod admission;
 pub(crate) fn remove_selected_redundant_extension(
@@ -19,11 +18,6 @@ pub(crate) fn remove_selected_redundant_extension(
     let function = &mut transformed.functions[function_index];
     function.blocks[admitted.block_index].instructions[admitted.extension_index] =
         admission::rewritten(&admitted);
-    let changed_machine = function.machine;
-    crate::selected_rewrites::rewrites::invalidate_selected_value_ranges(
-        &mut transformed,
-        &[changed_machine],
-    );
     Ok(
         sealed!(ValidatedRedundantExtension, RedundantExtensionReceipt, source, transformed, function_index: function_index, extension: extension),
     )

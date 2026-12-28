@@ -358,6 +358,7 @@ pub(super) fn pack(
     constraints: &SelectedConstraintKeys,
     machine: &FunctionMachineContext,
     profile: Option<target::TargetProfile>,
+    ranges: &mut Option<Arc<SelectedValueRanges>>,
 ) {
     let mut facts = Facts {
         environment,
@@ -473,7 +474,9 @@ pub(super) fn pack(
                 access.instruction = instruction;
             }
         }
-        prune_dead_metadata(function);
-        renumber_function(function);
+        selected_instructions::compaction::compact_with_ranges(
+            function,
+            ranges.as_mut().map(Arc::make_mut),
+        );
     }
 }

@@ -97,6 +97,14 @@ pub struct RetainedFunctionStage05Snapshots {
     pub after_addressing_value_ranges: Option<Arc<SelectedValueRanges>>,
     pub after_structural: SelectedFunction,
     pub after_structural_value_ranges: Option<Arc<SelectedValueRanges>>,
+    // Only pair rewrites can change the structural output before allocation.
+    // Keep the result and its own ID space together, even if no proofs remain.
+    after_pair_rules: Option<RetainedPairRewrite>,
+}
+
+struct RetainedPairRewrite {
+    function: Arc<SelectedFunction>,
+    ranges: Option<Arc<SelectedValueRanges>>,
 }
 
 /// Output of streaming Stage 05 for one function.
@@ -410,7 +418,7 @@ impl PreparedSelectedOptimization {
                     || deployment.contains(X86TargetFeature::Avx2)
                     || deployment.contains(X86TargetFeature::Bmi2),
                 &self.base_contracts,
-                selected_value_ranges.map(Arc::as_ref),
+                &mut selected_value_ranges.cloned(),
                 config,
                 &self.register_environment,
                 self.merged_search_policy,
@@ -627,10 +635,10 @@ impl PreparedSelectedOptimization {
         if self.run_baseline_addressing
             && let Some(gpr64_class) = self.gpr64_class
         {
-            let mutated = normalize_baseline_addressing_one(
+            normalize_baseline_addressing_one(
                 &mut function,
                 &self.base_contracts,
-                selected_value_ranges.as_deref(),
+                &mut selected_value_ranges,
                 &self.register_environment,
                 &self.keys,
                 gpr64_class,
@@ -638,9 +646,6 @@ impl PreparedSelectedOptimization {
                 self.allow_address_offset_fold,
                 &mut scratch.baseline,
             );
-            if mutated {
-                selected_value_ranges = None;
-            }
         }
         let after_addressing_snapshot =
             capture_snapshots.then(|| (function.clone(), selected_value_ranges.clone()));
@@ -697,7 +702,7 @@ impl PreparedSelectedOptimization {
                         late_entry,
                         run_late_x86,
                         &self.base_contracts,
-                        selected_value_ranges.as_deref(),
+                        &mut selected_value_ranges,
                         config,
                         &self.register_environment,
                         self.merged_search_policy,
@@ -715,9 +720,7 @@ impl PreparedSelectedOptimization {
                             &self.keys,
                         );
                     }
-                    if mutated {
-                        selected_value_ranges = None;
-                    }
+                    structural_changed |= mutated;
                 }
                 StructuralRewrite::GraphSearch(policy) => {
                     if requires_assembly_sequence {
@@ -759,14 +762,19 @@ impl PreparedSelectedOptimization {
                                 emit_rows: scratch.emit_rows.as_ref(),
                             },
                         ) {
-                            selected_instructions::compaction::prune_dead_metadata(&mut function);
-                            selected_instructions::compaction::renumber_function(&mut function);
-                            selected_value_ranges = None;
+                            selected_instructions::compaction::compact_with_ranges(
+                                &mut function,
+                                selected_value_ranges.as_mut().map(Arc::make_mut),
+                            );
                         }
                     }
                 }
                 StructuralRewrite::ReductionReassociation
                 | StructuralRewrite::PressureAwareScheduling => {
+                    let before = (rewrite == StructuralRewrite::ReductionReassociation
+                        && selected_value_ranges.is_some()
+                        && !function.calls.is_empty())
+                    .then(|| function.blocks.clone());
                     let changed = crate::pressure_order::apply_with_capacity(
                         std::slice::from_mut(&mut function),
                         crate::pressure_order::Mode {
@@ -785,8 +793,15 @@ impl PreparedSelectedOptimization {
                             )
                         },
                     );
-                    if !changed.is_empty() {
-                        selected_value_ranges = None;
+                    if !changed.is_empty()
+                        && let Some(before) = before
+                        && let Some(ranges) = selected_value_ranges.as_mut()
+                    {
+                        crate::selected_rewrites::invalidate_reassociated_partials(
+                            &before,
+                            &function,
+                            Arc::make_mut(ranges),
+                        );
                     }
                 }
                 StructuralRewrite::LoopOptimization => {
@@ -797,15 +812,14 @@ impl PreparedSelectedOptimization {
                         .x86_features
                         .as_ref()
                         .map_or(X86FeatureSet::EMPTY, |f| f.loop_opt_entries[sorted_index]);
-                    if crate::selected_rewrites::loop_optimization::optimize_function_with_entry(
+                    crate::selected_rewrites::loop_optimization::optimize_function_with_entry(
                         &mut function,
                         entry,
                         &self.register_environment,
                         &self.base_contracts,
                         &mut scratch.machines,
-                    ) {
-                        selected_value_ranges = None;
-                    }
+                        &mut selected_value_ranges,
+                    );
                 }
             }
         }
@@ -820,12 +834,10 @@ impl PreparedSelectedOptimization {
             x86_forms_entry,
             &self.register_environment,
             &mut scratch.machines,
+            &mut selected_value_ranges,
         )
         .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
-        if specialized_x86 {
-            structural_changed = true;
-            selected_value_ranges = None;
-        }
+        structural_changed |= specialized_x86;
 
         selected_instructions::verify_selected_function_invariants(&function)
             .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
@@ -835,8 +847,16 @@ impl PreparedSelectedOptimization {
         let mut pair_rule_phase = None;
         let mut pair_rule_transformations = Vec::new();
         if let Some((phase, availability)) = self.executed_phase {
+            let contracts = match selected_value_ranges.take() {
+                Some(ranges) => Arc::new(
+                    (*self.base_contracts)
+                        .clone()
+                        .with_selected_value_ranges(vec![(function.machine, ranges)]),
+                ),
+                None => Arc::clone(&self.base_contracts),
+            };
             let single_plan = Arc::new(SelectedInstructionPlan {
-                contracts: Arc::clone(&self.base_contracts),
+                contracts,
                 psi: self.psi,
                 work_schedule: self.work_schedule,
                 target: self.target,
@@ -902,6 +922,9 @@ impl PreparedSelectedOptimization {
                     ranges.selected().shared_selected_plan()
                 }
             };
+            selected_value_ranges = rewritten_plan
+                .contracts
+                .shared_selected_value_ranges(rewritten_plan.functions[0].machine);
             function = Arc::unwrap_or_clone(rewritten_plan)
                 .functions
                 .take_functions()
@@ -913,6 +936,10 @@ impl PreparedSelectedOptimization {
             pair_rule_phase = Some(phase);
         }
 
+        if let Some(ranges) = selected_value_ranges.as_deref() {
+            selected_instructions::verify_selected_function_value_ranges(&function, ranges)
+                .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
+        }
         let instruction_count: u64 = function
             .blocks
             .iter()
@@ -934,6 +961,12 @@ impl PreparedSelectedOptimization {
                 after_addressing_value_ranges,
                 after_structural,
                 after_structural_value_ranges,
+                after_pair_rules: (!pair_rule_transformations.is_empty()).then(|| {
+                    RetainedPairRewrite {
+                        function: Arc::new(function.clone()),
+                        ranges: selected_value_ranges.clone(),
+                    }
+                }),
             }),
             _ => None,
         };
@@ -948,23 +981,42 @@ impl PreparedSelectedOptimization {
         })
     }
 
-    /// Assemble a full `RetainedSelection` snapshot for audit replay builds
-    /// (`retain_stage_inputs == true`) from per-function Stage 05 snapshots and
-    /// the finalized optimized `SelectedInstructionPlan`.
+    /// Keep the optimized snapshot at the selection boundary. Allocation may
+    /// already have added spill instructions or replaced register definitions
+    /// by the time the driver assembles the audit archive.
     pub fn assemble_retained_selection(
         &self,
         snapshots: Vec<RetainedFunctionStage05Snapshots>,
-        optimized: Arc<SelectedInstructionPlan>,
+        allocated: Arc<SelectedInstructionPlan>,
     ) -> Arc<crate::RetainedSelection> {
         let count = snapshots.len();
+        debug_assert_eq!(allocated.functions.len(), count);
+        debug_assert_eq!(allocated.entry, self.entry);
+        let has_pair_rewrites = snapshots
+            .iter()
+            .any(|snapshot| snapshot.after_pair_rules.is_some());
+        let mut changed_functions = Vec::new();
+        let mut optimized_ranges = Vec::new();
         let mut initial_fns = Vec::with_capacity(count);
         let mut initial_ranges = Vec::new();
         let mut addressing_fns = Vec::with_capacity(count);
         let mut addressing_ranges = Vec::new();
         let mut structural_fns = Vec::with_capacity(count);
         let mut structural_ranges = Vec::new();
-        for snap in snapshots {
+        for (index, snap) in snapshots.into_iter().enumerate() {
             let machine = snap.initial.machine;
+            if has_pair_rewrites {
+                let ranges = match snap.after_pair_rules {
+                    Some(RetainedPairRewrite { function, ranges }) => {
+                        changed_functions.push((index, function));
+                        ranges
+                    }
+                    None => snap.after_structural_value_ranges.clone(),
+                };
+                if let Some(ranges) = ranges {
+                    optimized_ranges.push((machine, ranges));
+                }
+            }
             if let Some(ranges) = snap.initial_value_ranges {
                 initial_ranges.push((machine, ranges));
             }
@@ -979,12 +1031,11 @@ impl PreparedSelectedOptimization {
             structural_fns.push(snap.after_structural);
         }
         let make_plan =
-            |functions: Vec<SelectedFunction>,
-             mut ranges: Vec<(MachineId, Arc<SelectedValueRanges>)>| {
-                if !ranges.is_sorted_by_key(|(machine, _)| *machine) {
-                    ranges.sort_unstable_by_key(|(machine, _)| *machine);
-                }
-                let contracts = if ranges.is_empty() {
+            |functions: selected_instructions::SelectedFunctions,
+             ranges: Vec<(MachineId, Arc<SelectedValueRanges>)>| {
+                let contracts = if ranges.is_empty()
+                    && self.base_contracts.all_selected_value_ranges().is_empty()
+                {
                     Arc::clone(&self.base_contracts)
                 } else {
                     Arc::new(
@@ -999,13 +1050,22 @@ impl PreparedSelectedOptimization {
                     target: self.target,
                     entry: self.entry,
                     contracts,
-                    functions: functions.into(),
+                    functions,
                 })
             };
-        let selected = make_plan(initial_fns, initial_ranges);
+        let selected = make_plan(initial_fns.into(), initial_ranges);
         let after_simd = Arc::clone(&selected);
-        let after_addressing = make_plan(addressing_fns, addressing_ranges);
-        let after_structural = make_plan(structural_fns, structural_ranges);
+        let after_addressing = make_plan(addressing_fns.into(), addressing_ranges);
+        let after_structural = make_plan(structural_fns.into(), structural_ranges);
+        let optimized = if has_pair_rewrites {
+            let mut functions = after_structural.functions.clone();
+            for (index, function) in changed_functions {
+                assert!(functions.replace_shared(index, function));
+            }
+            make_plan(functions, optimized_ranges)
+        } else {
+            Arc::clone(&after_structural)
+        };
         Arc::new(crate::RetainedSelection {
             selected,
             after_simd,

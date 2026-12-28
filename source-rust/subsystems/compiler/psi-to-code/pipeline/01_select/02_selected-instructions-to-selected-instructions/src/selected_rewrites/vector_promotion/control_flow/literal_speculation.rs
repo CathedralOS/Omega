@@ -46,18 +46,13 @@ const MAX_DEFINITION_CHAIN: usize = 8;
 
 pub(super) struct LiteralSpeculation<'a> {
     facts: &'a target_vocabulary::NativePublicationFacts,
-    ranges: Option<&'a selected_instructions::SelectedValueRanges>,
     speculated: Cell<u8>,
 }
 
 impl<'a> LiteralSpeculation<'a> {
-    pub(super) fn new(
-        facts: &'a target_vocabulary::NativePublicationFacts,
-        ranges: Option<&'a selected_instructions::SelectedValueRanges>,
-    ) -> Self {
+    pub(super) fn new(facts: &'a target_vocabulary::NativePublicationFacts) -> Self {
         Self {
             facts,
-            ranges,
             speculated: Cell::new(0),
         }
     }
@@ -75,6 +70,8 @@ pub(super) struct LiteralSpeculationSite<'a, 'b> {
     pub(super) header: usize,
     /// Instruction index in `header` before which arm instructions are spliced.
     pub(super) insertion_limit: usize,
+    pub(super) header_range:
+        &'a dyn Fn(VirtualRegisterId) -> Option<operation_evidence::value_ranges::ValueRange>,
 }
 
 struct LoadShape {
@@ -219,9 +216,7 @@ impl LiteralSpeculationSite<'_, '_> {
     }
 
     fn ranges_at_header(&self, register: VirtualRegisterId) -> Option<(i128, i128)> {
-        let ranges = self.policy.ranges?;
-        let header = self.function.blocks.get(self.header)?;
-        let range = ranges.range_at_block(register, header.id)?;
+        let range = (self.header_range)(register)?;
         Some((range.min, range.max))
     }
 

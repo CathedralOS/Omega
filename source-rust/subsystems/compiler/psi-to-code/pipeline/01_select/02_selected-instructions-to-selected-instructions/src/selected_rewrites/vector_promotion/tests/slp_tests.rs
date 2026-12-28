@@ -89,6 +89,7 @@ fn run(
         &constraints,
         &machine,
         contracts.profile(),
+        &mut None,
     );
     selected_instructions::verify_selected_function_invariants(function).unwrap();
 }

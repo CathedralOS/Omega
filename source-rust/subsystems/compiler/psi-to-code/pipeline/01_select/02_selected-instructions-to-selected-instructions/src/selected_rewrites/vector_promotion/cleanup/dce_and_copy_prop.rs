@@ -1,6 +1,7 @@
 // Fixed-point copy propagation, frame-load CSE, and dead instruction/edge-binding removal.
 
 use super::*;
+use crate::selected_rewrites::carries_exact_token;
 
 /// Offsets prove non-overlap only relative to the very same address.
 /// A different pointer can alias any byte of the stored interval.
@@ -1554,22 +1555,7 @@ fn run_dce_and_copy_prop(
                                 }
                             }
                         }
-                        let is_exact_arithmetic = matches!(
-                            inst.kind,
-                            SelectedInstructionKind::ExactAddI64 { .. }
-                                | SelectedInstructionKind::ExactSubtractI64 { .. }
-                                | SelectedInstructionKind::ExactMultiplyI64 { .. }
-                                | SelectedInstructionKind::ExactAddI64Immediate { .. }
-                                | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
-                                | SelectedInstructionKind::ExactMultiplyI64Immediate { .. }
-                                | SelectedInstructionKind::ExactDivideU64 { .. }
-                                | SelectedInstructionKind::ExactDivideI64 { .. }
-                                | SelectedInstructionKind::ExactRemainderU64 { .. }
-                                | SelectedInstructionKind::ExactRemainderI64 { .. }
-                                | SelectedInstructionKind::ExactShiftLeftI64 { .. }
-                                | SelectedInstructionKind::ExactShiftRightI64 { .. }
-                                | SelectedInstructionKind::ExactShiftRightU64 { .. }
-                        );
+                        let is_exact_arithmetic = carries_exact_token(&inst.kind);
                         for (op_pos, op) in inst.operands.iter_mut().enumerate() {
                             let is_tied_source = if op_pos < 64 {
                                 (tied_mask & (1u64 << op_pos)) != 0

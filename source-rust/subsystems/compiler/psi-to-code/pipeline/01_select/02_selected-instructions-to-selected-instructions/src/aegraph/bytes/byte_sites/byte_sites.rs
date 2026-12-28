@@ -18,7 +18,7 @@ use super::{
     Architecture, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
     terminator_instruction,
 };
-use selected_instructions::SelectedInstructionPlan;
+use selected_instructions::{SelectedBlockId, SelectedInstructionPlan};
 use std::fmt::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -395,7 +395,7 @@ fn excluded_producers_supply_evidence_without_joining_the_region() {
 // instruction ID and all claimed operation IDs even for excluded sites.
 fn roster(
     function: &SelectedFunction,
-    classify: impl Fn(bool, &SelectedInstruction) -> char,
+    classify: impl Fn(bool, SelectedBlockId, &SelectedInstruction) -> char,
 ) -> String {
     let mut sites = String::new();
     for block in &function.blocks {
@@ -408,7 +408,7 @@ fn roster(
             let kind = if std::ptr::eq(instruction, terminator) {
                 't'
             } else {
-                classify(settled, instruction)
+                classify(settled, block.id, instruction)
             };
             write!(sites, "{kind}{}", instruction.id.0).unwrap();
             for operation in &instruction.provenance.operations {
@@ -454,7 +454,7 @@ pub(super) fn function_snapshot(
 
 fn record_function(serial: usize, function: &SelectedFunction) -> String {
     let machine = function.machine.get();
-    let sites = roster(function, |_, _| 'i');
+    let sites = roster(function, |_, _, _| 'i');
     eprintln!("DAGFUNC1 {serial} {machine} {sites}");
     sites
 }
@@ -495,7 +495,7 @@ fn snapshot(plan: &SelectedInstructionPlan, input: Option<usize>) -> usize {
 pub(super) fn bypass(arch: Architecture, function: &SelectedFunction, reason: char) {
     let serial = next();
     let machine = function.machine.get();
-    let sites = roster(function, |_, _| reason);
+    let sites = roster(function, |_, _, _| reason);
     if invocations::enabled() {
         invocations::visit(serial, function);
     }
@@ -506,13 +506,13 @@ pub(super) fn inventory(
     arch: Architecture,
     function: &SelectedFunction,
     ranges: Option<&super::MachineValueRanges>,
-    admitted: impl Fn(&SelectedInstruction) -> bool,
+    admitted: impl Fn(SelectedBlockId, &SelectedInstruction) -> bool,
 ) -> usize {
-    let sites = roster(function, |settled, instruction| {
+    let sites = roster(function, |settled, block, instruction| {
         if settled {
             return 's';
         }
-        if !admitted(instruction) {
+        if !admitted(block, instruction) {
             return 'b';
         }
         let reads = matches!(instruction.kind, SelectedInstructionKind::SelectI64 { .. });

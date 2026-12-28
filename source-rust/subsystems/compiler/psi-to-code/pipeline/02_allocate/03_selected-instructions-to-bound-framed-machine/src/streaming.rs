@@ -284,6 +284,7 @@ impl StreamedFunctionAllocationFacts {
 /// `function`, `machine_rows`, and `protocol` immediately afterward.
 pub struct AllocatedFunctionHandoff {
     pub function: Arc<SelectedFunction>,
+    pub value_ranges: Option<Arc<selected_instructions::SelectedValueRanges>>,
     pub machine_rows: MachineRows,
     pub protocol: PlannedFrameFunction,
     pub ipra_clobbers: Option<(MachineId, Vec<RegisterUnitId>)>,
@@ -566,6 +567,7 @@ impl PreparedAllocationSession {
         &self,
         function_index: usize,
         selected_fn: Arc<SelectedFunction>,
+        value_ranges: Option<Arc<selected_instructions::SelectedValueRanges>>,
         use_vex_xmm_saves: bool,
         ipra: &StreamedIpraClobberTable,
         ipra_eligible: bool,
@@ -626,6 +628,7 @@ impl PreparedAllocationSession {
         // 3. Post-allocation invariant verification on this function.
         verify_streamed_function_invariants(
             &self.contracts,
+            value_ranges.as_deref(),
             &final_fn,
             &ranges,
             &homes,
@@ -951,6 +954,7 @@ impl PreparedAllocationSession {
 
         Ok(AllocatedFunctionHandoff {
             function: final_fn,
+            value_ranges,
             machine_rows,
             protocol,
             ipra_clobbers,

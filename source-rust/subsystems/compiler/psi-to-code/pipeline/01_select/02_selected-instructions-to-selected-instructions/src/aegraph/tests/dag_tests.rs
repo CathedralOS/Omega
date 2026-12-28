@@ -46,6 +46,7 @@ fn consumers_read_the_live_copy_after_its_input_can_be_overwritten() {
                     entry_ranges: &[None; 5],
                     entry_range_lanes: None,
                     is_vec128: &[false; 5],
+                    is_vec256: &[false; 5],
                     emit_rows: &rows,
                     model: &TargetCostModel::for_architecture(target.architecture),
                     gpr64_class: register_class,
@@ -102,6 +103,7 @@ fn overlapping_inputs_can_use_a_proved_literal_or_keep_the_preservation_move() {
                     entry_ranges: &[None; 5],
                     entry_range_lanes: None,
                     is_vec128: &[false; 5],
+                    is_vec256: &[false; 5],
                     emit_rows: &rows,
                     model: &TargetCostModel::for_architecture(target.architecture),
                     gpr64_class: register_class,
@@ -172,6 +174,7 @@ fn a_shared_internal_literal_does_not_prevent_a_shorter_subtraction() {
                 entry_ranges: &[None; 5],
                 entry_range_lanes: None,
                 is_vec128: &[false; 5],
+                is_vec256: &[false; 5],
                 emit_rows: &rows,
                 model: &TargetCostModel::for_architecture(target.architecture),
                 gpr64_class: register_class,
@@ -231,6 +234,7 @@ fn repeated_small_literals_can_copy_the_first_destination_on_x86() {
                 entry_ranges: &[None; 3],
                 entry_range_lanes: None,
                 is_vec128: &[false; 3],
+                is_vec256: &[false; 3],
                 emit_rows: &rows,
                 model: &TargetCostModel::for_architecture(target.architecture),
                 gpr64_class: register_class,
@@ -285,6 +289,7 @@ fn repeated_live_outputs_charge_the_preservation_copy() {
                 entry_ranges: &[None; 3],
                 entry_range_lanes: None,
                 is_vec128: &[false; 3],
+                is_vec256: &[false; 3],
                 emit_rows: &rows,
                 model: &TargetCostModel::for_architecture(target.architecture),
                 gpr64_class: class,
@@ -622,6 +627,8 @@ fn arm64_immediate_graph_preserves_magnitudes_and_register_alternatives() {
             &[0, 1],
             &[true; 2],
             &[false; 2],
+            &[false; 2],
+            target::X86FeatureSet::EMPTY,
             &[false; 2],
             &[],
             &[],
@@ -1066,12 +1073,13 @@ fn bounded_search_consumes_current_ranges_and_invalidates_rewritten_registers() 
                 .collect::<Vec<_>>();
             if redundant {
                 assert_eq!(kinds, [Kind::BitwiseNotI64]);
-                assert!(
-                    output
-                        .contracts
-                        .selected_value_ranges(output.entry)
-                        .is_none()
-                );
+                let preserved = output
+                    .contracts
+                    .selected_value_ranges(output.entry)
+                    .expect("surviving entry parameter range must be preserved across aegraph");
+                selected_instructions::verify_selected_function_value_ranges(rewritten, preserved)
+                    .unwrap();
+                assert_eq!(preserved, &selected_input_range(input, upper));
             } else {
                 assert_eq!(kinds, [Kind::ZeroExtendU8, Kind::BitwiseNotI64]);
             }
@@ -1147,8 +1155,8 @@ fn baseline_rebuild_keeps_ranges_only_for_unchanged_functions() {
             Some(&selected_input_range(0, 256))
         );
 
-        // Explicit graph selection rewrites only function 0, dropping its ranges
-        // while keeping the unchanged entry function's ranges intact.
+        // Explicit graph selection rewrites only function 0, keeping its
+        // surviving entry parameter ranges intact alongside the unchanged entry.
         let custody = StagedOptimizedCustodyCore {
             psi: program.plan.psi,
             target,
@@ -1167,12 +1175,12 @@ fn baseline_rebuild_keeps_ranges_only_for_unchanged_functions() {
         assert!(
             matches!(&rewritten.blocks[0].instructions[..], [row] if row.kind == Kind::BitwiseNotI64)
         );
-        assert!(
-            output
-                .contracts
-                .selected_value_ranges(rewritten.machine)
-                .is_none()
-        );
+        let preserved = output
+            .contracts
+            .selected_value_ranges(rewritten.machine)
+            .expect("rewritten function keeps valid surviving entry parameter ranges");
+        selected_instructions::verify_selected_function_value_ranges(rewritten, preserved).unwrap();
+        assert_eq!(preserved, &selected_input_range(0, 255));
         assert_eq!(
             output.function(original.entry),
             original.function(original.entry)

@@ -200,6 +200,7 @@ fn place_with_scratch(blocks: &[(&[u32], Exit)], scratch: u32) -> FunctionFragme
         Some(crate::post_alloc_opt::PlacementContext {
             controls,
             contracts: None,
+            value_ranges: None,
             next_machine: None,
             preserve_unwritten_volatiles: false,
             ipra_enabled: false,
@@ -1062,6 +1063,7 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
         Some(crate::post_alloc_opt::PlacementContext {
             controls: &mut unguarded_controls,
             contracts: Some(&contracts),
+            value_ranges: None,
             next_machine: None,
             preserve_unwritten_volatiles: false,
             ipra_enabled: false,
@@ -1088,6 +1090,7 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
         Some(crate::post_alloc_opt::PlacementContext {
             controls: &mut replay_controls,
             contracts: Some(&contracts),
+            value_ranges: None,
             next_machine: None,
             preserve_unwritten_volatiles: true,
             ipra_enabled: true,
@@ -1102,6 +1105,7 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
         Some(crate::post_alloc_opt::PlacementContext {
             controls: &mut guarded_controls,
             contracts: Some(&contracts),
+            value_ranges: None,
             next_machine: None,
             preserve_unwritten_volatiles: true,
             ipra_enabled: true,
@@ -1148,6 +1152,7 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
         Some(crate::post_alloc_opt::PlacementContext {
             controls: &mut lanes_unguarded_controls,
             contracts: Some(&contracts),
+            value_ranges: None,
             next_machine: None,
             preserve_unwritten_volatiles: false,
             ipra_enabled: false,
@@ -1173,6 +1178,7 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
         Some(crate::post_alloc_opt::PlacementContext {
             controls: &mut lanes_replay_controls,
             contracts: Some(&contracts),
+            value_ranges: None,
             next_machine: None,
             preserve_unwritten_volatiles: true,
             ipra_enabled: true,
@@ -1187,6 +1193,7 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
         Some(crate::post_alloc_opt::PlacementContext {
             controls: &mut lanes_guarded_controls,
             contracts: Some(&contracts),
+            value_ranges: None,
             next_machine: None,
             preserve_unwritten_volatiles: true,
             ipra_enabled: true,

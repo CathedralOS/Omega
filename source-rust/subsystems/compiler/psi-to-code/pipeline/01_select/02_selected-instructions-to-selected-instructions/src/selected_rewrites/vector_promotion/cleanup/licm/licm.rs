@@ -461,10 +461,18 @@ pub(super) struct LicmScratch {
     loop_defs: StampMap<()>,
     invariant_header_params: StampMap<VirtualRegisterId>,
     cse_remap: StampMap<VirtualRegisterId>,
+    speculated_definitions: StampSet,
     hoisted_mem_insts: StampSet,
     deleted_mem_insts: StampSet,
     non_ephemeral_gprs: StampSet,
     num_gpr_vregs: usize,
+}
+
+impl LicmScratch {
+    /// Query original IDs before compacting after a successful hoist.
+    pub(super) fn invalidated(&self, register: VirtualRegisterId) -> bool {
+        self.speculated_definitions.contains(register.0)
+    }
 }
 
 /// Optional publication facts and reusable scratch workspace for
@@ -582,6 +590,7 @@ pub(super) fn hoist_scalar_bits(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    ranges: Option<&mut SelectedValueRanges>,
 ) -> bool {
     if function.blocks.len() < 2
         || !function.blocks.iter().any(|block| {
@@ -601,41 +610,27 @@ pub(super) fn hoist_scalar_bits(
     else {
         return false;
     };
-    hoist_invariants(
-        function,
-        environment,
-        vector_class,
-        |_| 0,
-        is_multi_def,
-        Motion::ScalarBits,
-        &FunctionMachineContext::baseline(function, environment),
-    )
-}
-
-fn hoist_invariants(
-    function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    vec128_class: RegisterClassId,
-    slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
-    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-    motion: Motion,
-    machine: &FunctionMachineContext,
-) -> bool {
     let mut scratch = LicmScratch::default();
-    hoist_invariants_outcome(
+    let machine = FunctionMachineContext::baseline(function, environment);
+    let (outcome, _) = hoist_invariants_outcome(
         function,
         HoistInputs {
             environment,
             publication: None,
-            vec128_class,
-            motion,
-            machine,
+            vec128_class: vector_class,
+            motion: Motion::ScalarBits,
+            machine: &machine,
         },
-        slot_size_of,
+        |_| 0,
         is_multi_def,
         &mut scratch,
-    )
-    .0 == HoistOutcome::Changed
+    );
+    if outcome == HoistOutcome::Changed
+        && let Some(ranges) = ranges
+    {
+        ranges.remap_registers(|old| (!scratch.invalidated(old)).then_some(old));
+    }
+    outcome == HoistOutcome::Changed
 }
 
 fn hoist_invariants_outcome(
@@ -645,6 +640,7 @@ fn hoist_invariants_outcome(
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     scratch: &mut LicmScratch,
 ) -> (HoistOutcome, Option<InitialHoistCfgData>) {
+    scratch.speculated_definitions.clear();
     let HoistInputs {
         environment,
         publication,
@@ -1559,6 +1555,21 @@ fn hoist_invariants_outcome(
                 );
                 let mut keep = Vec::with_capacity(function.blocks[b].instructions.len());
                 let mut to_hoist = Vec::new();
+                // The preheader always enters the loop header. A value from
+                // a conditional body or beyond a potential trap may have
+                // depended on a guard that no longer precedes its definition.
+                let mut hoist = |instruction: SelectedInstruction, guaranteed: bool| {
+                    if !guaranteed {
+                        for operand in &instruction.operands {
+                            if operand.access == RegisterOperandAccess::Def {
+                                scratch
+                                    .speculated_definitions
+                                    .insert(operand.virtual_register.0);
+                            }
+                        }
+                    }
+                    to_hoist.push(instruction);
+                };
                 let mut pending_local_provs: Vec<SelectedInstructionProvenance> = Vec::new();
                 let mut left_provs = Vec::new();
                 let mut header_prefix_non_trapping = b == header;
@@ -1967,7 +1978,7 @@ fn hoist_invariants_outcome(
                         } else if let Some(operation) = inlined_literal_op {
                             inst.provenance.operations.push(operation);
                         }
-                        to_hoist.push(inst);
+                        hoist(inst, header_prefix_non_trapping);
                         if !is_ephemeral_vec_gpr {
                             hoisted_scalar_count += 1;
                             if defines_gpr {
@@ -2125,7 +2136,7 @@ fn hoist_invariants_outcome(
                                 hoisted_vec_loads.insert(cse_key, dst_vreg);
                                 hoisted_mem_insts.insert(inst.id.0);
                                 any_hoisted_mem = true;
-                                to_hoist.push(inst);
+                                hoist(inst, header_prefix_non_trapping);
                                 hoisted_vec_load_count += 1;
                                 hoisted_any = true;
                                 total_changed = true;
@@ -2284,7 +2295,7 @@ fn hoist_invariants_outcome(
                                     hoisted_scalar_loads.insert(cse_key, dst_vreg);
                                     hoisted_mem_insts.insert(inst.id.0);
                                     any_hoisted_mem = true;
-                                    to_hoist.push(inst);
+                                    hoist(inst, header_prefix_non_trapping);
                                     hoisted_scalar_load_count += 1;
                                     hoisted_gpr_count += 1;
                                     hoisted_any = true;

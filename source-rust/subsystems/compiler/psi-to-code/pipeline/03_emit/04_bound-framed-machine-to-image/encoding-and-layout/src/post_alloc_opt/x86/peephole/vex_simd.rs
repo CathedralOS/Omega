@@ -97,7 +97,7 @@ pub(in crate::post_alloc_opt) fn classify_vex_simd_mem(bytes: &[u8]) -> Option<V
             0 => 0,
             1 => i64::from(addr.disp[0] as i8),
             4 => i64::from(i32::from_le_bytes(addr.disp)),
-            _ => return Some(VexMemEffect::StoreOther),
+            _ => return None,
         };
         let size = vex.vector_bytes();
         let disp = if vex.evex && addr.disp_len == 1 {
@@ -106,6 +106,11 @@ pub(in crate::post_alloc_opt) fn classify_vex_simd_mem(bytes: &[u8]) -> Option<V
             disp
         };
         return Some(VexMemEffect::StoreSp { offset: disp, size });
+    }
+    // StoreOther may preserve private frame slots. An indexed RSP store
+    // has no known range and can overwrite any of them.
+    if addr.gpr_reads() & (1 << 4) != 0 {
+        return None;
     }
     Some(VexMemEffect::StoreOther)
 }

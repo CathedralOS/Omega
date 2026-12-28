@@ -5,13 +5,14 @@ use super::*;
 
 pub(super) fn inline_call_site(
     caller: &mut AbstractFunction,
-    block_index: usize,
-    op_idx: usize,
+    site: &InlineSite,
     callee: &AbstractFunction,
     caller_roots: &mut DenseIdMap<PlaceId, StructuralWindowRoot>,
     structural_types: &[StructuralTypeDeclaration],
     allocator: &mut IdAllocator,
 ) -> Option<isize> {
+    let block_index = site.block_index;
+    let op_idx = site.operation_index;
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "only Call and StructuralCall operations can be spliced as inlined calls"
@@ -60,6 +61,8 @@ pub(super) fn inline_call_site(
         &outcome,
         CallOutcome::Scalar { value, .. } if value_pinned_by_boundary_evidence(caller, *value)
     );
+    // This only selects the straight-line splice. Branching helpers use
+    // fresh blocks and a continuation with explicit result bindings below.
     let single_block_splice = !scalar_result_pinned
         && callee.blocks.len() == 1
         && match callee.blocks[0].operations.last() {
@@ -102,16 +105,6 @@ pub(super) fn inline_call_site(
     };
 
     let call_site_op = caller.blocks[block_index].operations[op_idx].psi_operation();
-    let materialized_parameters = if call_site_op.is_some() {
-        compatibility::collect_materializable_shared_borrow_params(
-            callee,
-            &structural_args,
-            caller_roots,
-            structural_types,
-        )
-    } else {
-        DenseIdMap::new()
-    };
 
     let mut value_map: DenseIdMap<ValueId, ValueId> = DenseIdMap::new();
     for (param, &arg) in callee.parameters.iter().zip(&scalar_args) {
@@ -124,7 +117,7 @@ pub(super) fn inline_call_site(
         OperationId,
         StructuralOperationResult,
         &StructuralArgument,
-    )> = Vec::new();
+    )> = Vec::with_capacity(site.copies.count());
     let call_origin = call_site_op.map(|call_op| {
         caller
             .inlined_origins
@@ -136,16 +129,8 @@ pub(super) fn inline_call_site(
             })
     });
     for (param, arg) in callee.structural_parameters.iter().zip(&structural_args) {
-        if materialized_parameters.contains_key(&param.place) {
-            if let Some((_, existing_result, _)) =
-                pending_materialized_copies
-                    .iter()
-                    .find(|(_, existing_result, existing_arg)| {
-                        existing_result.structural_type == param.structural_type
-                            && existing_arg.place == arg.place
-                            && existing_arg.path == arg.path
-                    })
-            {
+        if let Some(&copy_index) = site.copies.by_parameter.get(&param.place) {
+            if let Some((_, existing_result, _)) = pending_materialized_copies.get(copy_index) {
                 place_map.insert(param.place, PlaceSubst::Fresh(existing_result.place));
                 continue;
             }

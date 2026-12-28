@@ -6,6 +6,309 @@ use selected_instructions::{
 use target::{CpuFeature, X86FeatureSet, X86TargetFeature as Feature};
 
 #[test]
+fn streamed_address_fold_keeps_shift_proof_through_if_conversion_graph_search_and_bmi1() {
+    check_streamed_shift(false);
+}
+
+#[test]
+fn second_diamond_round_still_has_the_remapped_header_count() {
+    check_streamed_shift(true);
+}
+
+fn check_streamed_shift(nested_return: bool) {
+    use super::super::fixtures::{
+        block_from_raw_ids, entry_origin, plain_virtual_register, result_origin, return_terminator,
+        scratch_origin, successor_from_raw_ids,
+    };
+    use crate::streaming::PreparedSelectedOptimization;
+    use operation_evidence::value_ranges::ValueRange;
+    use optimization_core::{Optimization, OptimizationSelections, OptimizationWorkBudget};
+    use selected_instructions::{
+        SelectedValueRanges, StagedOptimizedCustodyCore, verify_selected_function_value_ranges,
+    };
+
+    let target = NativeTarget::linux_x64();
+    let environment = register_environment::baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let unsigned = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let row = |id, kind, key, operands: &[VirtualRegisterId]| {
+        instruction(
+            SelectedInstructionId(id),
+            kind,
+            environment.constraint(key).unwrap(),
+            operands,
+        )
+    };
+    let input = VirtualRegisterId(0);
+    let address = VirtualRegisterId(1);
+    let count = VirtualRegisterId(2);
+    let shifted = VirtualRegisterId(3);
+    let zero = VirtualRegisterId(4);
+    let redundant = VirtualRegisterId(5);
+    let slot = LocalStorageSlotId::Structural {
+        operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+        place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+    };
+    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let mut shift = row(
+        7,
+        Kind::ExactShiftRightU64 {
+            obligation,
+            accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+        },
+        keys.shift_i64,
+        &[input, count, shifted],
+    );
+    shift.provenance.obligations.push(obligation);
+    // Folding the frame address deletes v1 and moves the count from v2
+    // to v1. Only its header refinement proves the shift safe on both paths.
+    let mut function = base_function(
+        vec![SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 8,
+            alignment: 8,
+            reason: selected_instructions::StackSlotReason::for_test_slot(slot),
+        }],
+        vec![
+            plain_virtual_register(input, class, unsigned, entry_origin(0, 1)),
+            plain_virtual_register(address, class, unsigned, scratch_origin(0, 0)),
+            plain_virtual_register(count, class, unsigned, result_origin(4, 2)),
+            plain_virtual_register(shifted, class, unsigned, result_origin(7, 3)),
+            plain_virtual_register(zero, class, unsigned, scratch_origin(1, 0)),
+            plain_virtual_register(redundant, class, unsigned, scratch_origin(2, 2)),
+        ],
+        vec![
+            row(
+                0,
+                Kind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                keys.frame_address.unwrap(),
+                &[address],
+            ),
+            row(
+                1,
+                Kind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(0),
+                },
+                keys.materialize_i64,
+                &[zero],
+            ),
+            row(
+                2,
+                Kind::WrappingAddI64,
+                keys.add_i64,
+                &[input, zero, redundant],
+            ),
+            row(
+                3,
+                Kind::Store {
+                    byte_offset: 0,
+                    byte_size: 4,
+                },
+                keys.store.unwrap(),
+                &[address, redundant],
+            ),
+            row(
+                4,
+                Kind::TrailingZerosU64,
+                keys.extend_integer_word,
+                &[input, count],
+            ),
+            row(5, Kind::CompareI64Zero, keys.compare_i64_zero, &[count]),
+        ],
+        SelectedInstructionId(6),
+        keys.return_unit,
+    );
+    function.blocks[0].terminator = SelectedTerminator::ConditionalBranch {
+        instruction: row(
+            6,
+            Kind::ConditionalBranchNonZero,
+            keys.conditional_branch,
+            &[],
+        ),
+        when_nonzero: successor_from_raw_ids(1, 2, 1),
+        when_zero: successor_from_raw_ids(2, 3, 2),
+    };
+    function.blocks.push(block_from_raw_ids(
+        1,
+        2,
+        vec![shift],
+        return_terminator(row(8, Kind::ReturnScalar, keys.return_i64, &[shifted]), 3),
+    ));
+    function.blocks.push(block_from_raw_ids(
+        2,
+        3,
+        vec![],
+        return_terminator(row(9, Kind::ReturnScalar, keys.return_i64, &[input]), 4),
+    ));
+    if nested_return {
+        // Only the inner branch has two return arms on the first pass.
+        // Once it collapses the outer shift must use the surviving header
+        // refinement, even after removal of both nested return blocks.
+        function.blocks[2].instructions.push(row(
+            9,
+            Kind::CompareI64Zero,
+            keys.compare_i64_zero,
+            &[input],
+        ));
+        function.blocks[2].terminator = SelectedTerminator::ConditionalBranch {
+            instruction: row(
+                10,
+                Kind::ConditionalBranchNonZero,
+                keys.conditional_branch,
+                &[],
+            ),
+            when_nonzero: successor_from_raw_ids(3, 4, 4),
+            when_zero: successor_from_raw_ids(4, 5, 5),
+        };
+        for block in [3, 4] {
+            function.blocks.push(block_from_raw_ids(
+                block,
+                u64::from(block + 1),
+                vec![],
+                return_terminator(
+                    row(block + 8, Kind::ReturnScalar, keys.return_i64, &[input]),
+                    u64::from(block + 3),
+                ),
+            ));
+        }
+    }
+    let base = ValueRange::new(0, 64).unwrap();
+    let refined = ValueRange::new(0, 63).unwrap();
+    let ranges = Arc::new(SelectedValueRanges {
+        register_ranges: [
+            (input, ValueRange::new(1, u64::MAX.into()).unwrap()),
+            (count, base),
+        ]
+        .into(),
+        block_offsets: std::iter::once(0)
+            .chain(std::iter::repeat_n(1, function.blocks.len()))
+            .collect(),
+        block_entries: [(count, refined)].into(),
+    });
+    let plan = selected_instructions::test_support::placeholder_plan(1);
+    let selections = OptimizationSelections::new([
+        Optimization::SelectedScalarCleanup,
+        Optimization::SelectedBoundedExactExtraction,
+    ])
+    .unwrap();
+    let custody = StagedOptimizedCustodyCore {
+        psi: plan.psi,
+        target,
+        entry: function.machine,
+        selection: selections.identity(),
+        budget_per_pass: OptimizationWorkBudget::new(65536, 8, 65536, 4, 1).unwrap(),
+        optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([2; 32]),
+        work_schedule: plan.work_schedule,
+        register_environment: environment.identity(),
+    };
+    let contracts = native_contracts(target, function.machine).with_x86_deployment_features(
+        X86FeatureSet::from_feature(Feature::Bmi1).with(Feature::Bmi2),
+    );
+    let session = PreparedSelectedOptimization::prepare(
+        target,
+        plan.psi,
+        function.machine,
+        plan.work_schedule,
+        custody.optimization_unit,
+        custody,
+        environment,
+        selections,
+        custody.budget_per_pass,
+        Arc::new(contracts),
+        vec![function.machine],
+        false,
+    )
+    .unwrap();
+    let output = session
+        .optimize_function(
+            0,
+            function,
+            Some(ranges),
+            true,
+            &mut session.new_worker_scratch(),
+        )
+        .unwrap();
+    let snapshots = output.snapshots.unwrap();
+    assert_eq!(snapshots.after_addressing.blocks.len(), 1);
+    assert!(
+        snapshots
+            .after_addressing
+            .instructions()
+            .any(|row| matches!(row.kind, Kind::Store32Frame { .. }))
+    );
+    assert!(
+        snapshots
+            .after_addressing
+            .instructions()
+            .any(|row| matches!(row.kind, Kind::SelectI64 { .. }))
+    );
+    assert!(snapshots.after_addressing.instructions().any(|row| {
+        matches!(row.kind, Kind::Bmi2ExactShiftI64 { .. })
+            && row.provenance.obligations == [obligation]
+    }));
+    // Graph extraction reduces the stored input + 0 to input.
+    let has_add = |function: &SelectedFunction| {
+        function
+            .instructions()
+            .any(|row| row.kind == Kind::WrappingAddI64)
+    };
+    assert!(has_add(&snapshots.after_addressing));
+    assert!(!has_add(&snapshots.after_structural));
+    assert!(
+        output
+            .function
+            .instructions()
+            .any(|row| row.kind == Kind::Bmi1TrailingZerosU64)
+    );
+    let mut allocated = (*plan).clone();
+    allocated.entry = output.function.machine;
+    allocated.functions = vec![output.function.clone()].into();
+    let retained = session.assemble_retained_selection(vec![snapshots], Arc::new(allocated));
+    assert!(Arc::ptr_eq(&retained.optimized, &retained.after_structural));
+    for (function, ranges) in [
+        (
+            &retained.after_addressing.functions[0],
+            retained
+                .after_addressing
+                .contracts
+                .shared_selected_value_ranges(output.function.machine),
+        ),
+        (
+            &retained.optimized.functions[0],
+            retained
+                .optimized
+                .contracts
+                .shared_selected_value_ranges(output.function.machine),
+        ),
+        (&output.function, output.final_value_ranges),
+    ] {
+        let ranges = ranges.unwrap();
+        verify_selected_function_value_ranges(function, &ranges).unwrap();
+        let count_after = function
+            .instructions()
+            .find(|row| {
+                matches!(
+                    row.kind,
+                    Kind::TrailingZerosU64 | Kind::Bmi1TrailingZerosU64
+                )
+            })
+            .unwrap()
+            .operands[1]
+            .virtual_register;
+        assert_ne!(count_after, count);
+        assert_eq!(ranges.register_range(count_after), Some(base));
+        assert_eq!(
+            ranges.range_at_block(count_after, function.entry_block),
+            Some(refined)
+        );
+    }
+}
+
+#[test]
 fn bmi2_releases_cl_and_allows_either_input_to_be_the_result_without_writing_flags() {
     let environment =
         register_environment::baseline_target_register_environment(NativeTarget::windows_x64())

@@ -22,7 +22,127 @@ pub struct SelectedValueRanges {
     pub block_entries: Arc<[(VirtualRegisterId, ValueRange)]>,
 }
 
+// Only needed for out-of-order declarations. Partition by the highest
+// differing bit of the u32 keys. Each entry is visited at most 32 times,
+// independent of the register domain size, with no domain-sized allocation.
+fn order_permuted_ranges(entries: &mut [(VirtualRegisterId, ValueRange)]) {
+    let Some(&(first, _)) = entries.first() else {
+        return;
+    };
+    let differences = entries
+        .iter()
+        .fold(0, |bits, (register, _)| bits | (register.0 ^ first.0));
+    if differences == 0 {
+        return;
+    }
+    let mask = 1u32 << (31 - differences.leading_zeros());
+    let mut split = 0;
+    for index in 0..entries.len() {
+        let (register, _) = entries[index];
+        if register.0 & mask == 0 {
+            entries.swap(split, index);
+            split += 1;
+        }
+    }
+    let (low, high) = entries.split_at_mut(split);
+    order_permuted_ranges(low);
+    order_permuted_ranges(high);
+}
+
 impl SelectedValueRanges {
+    /// Apply an injective compaction map to both global and block-local facts.
+    /// Removed registers and definitions whose meaning changed map to None.
+    pub fn remap_registers(
+        &mut self,
+        map: impl Fn(VirtualRegisterId) -> Option<VirtualRegisterId>,
+    ) {
+        let remap = |entries: &[(VirtualRegisterId, ValueRange)],
+                     output: &mut Vec<(VirtualRegisterId, ValueRange)>| {
+            let start = output.len();
+            output.extend(
+                entries
+                    .iter()
+                    .filter_map(|&(register, range)| Some((map(register)?, range))),
+            );
+            // Dense compaction preserves order. An unsorted declaration table
+            // can permute IDs, in which case restore order within this row.
+            let row = &mut output[start..];
+            if !row.is_sorted_by_key(|entry| entry.0) {
+                order_permuted_ranges(row);
+            }
+            debug_assert!(row.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        };
+        let changed =
+            |&(register, _): &(VirtualRegisterId, ValueRange)| map(register) != Some(register);
+        if self.register_ranges.iter().any(changed) {
+            let mut registers = Vec::with_capacity(self.register_ranges.len());
+            remap(&self.register_ranges, &mut registers);
+            self.register_ranges = registers.into();
+        }
+        if self.block_entries.iter().any(changed) {
+            let mut entries = Vec::with_capacity(self.block_entries.len());
+            let mut offsets = Vec::with_capacity(self.block_offsets.len());
+            offsets.push(0);
+            for window in self.block_offsets.windows(2) {
+                remap(
+                    &self.block_entries[window[0] as usize..window[1] as usize],
+                    &mut entries,
+                );
+                offsets.push(entries.len() as u32);
+            }
+            self.block_entries = entries.into();
+            self.block_offsets = offsets.into();
+        }
+    }
+
+    /// Rebuild CSR rows in destination order. Both callbacks take pre-rewrite
+    /// IDs. A new block has no incoming proof, even if its number was reused.
+    pub fn remap_blocks(
+        &mut self,
+        new_block_count: usize,
+        map: impl Fn(SelectedBlockId) -> Option<SelectedBlockId>,
+        widened: impl Fn(SelectedBlockId) -> bool,
+    ) {
+        if self.block_offsets.is_empty() {
+            return;
+        }
+        // The common append-only case can share the entire entry table.
+        if new_block_count + 1 >= self.block_offsets.len()
+            && (0..self.block_offsets.len() - 1).all(|index| {
+                let old = SelectedBlockId(index as u32);
+                map(old) == Some(old) && !widened(old)
+            })
+        {
+            if new_block_count + 1 != self.block_offsets.len() {
+                let mut offsets = self.block_offsets.to_vec();
+                offsets.resize(new_block_count + 1, self.block_entries.len() as u32);
+                self.block_offsets = offsets.into();
+            }
+            return;
+        }
+        let mut rows = vec![&[][..]; new_block_count];
+        for (index, offsets) in self.block_offsets.windows(2).enumerate() {
+            if offsets[0] == offsets[1] {
+                continue;
+            }
+            let old = SelectedBlockId(index as u32);
+            if let Some(new) = map(old)
+                && !widened(old)
+            {
+                rows[new.0 as usize] = self.block_refinements(old);
+            }
+        }
+        let mut offsets = Vec::with_capacity(new_block_count + 1);
+        let mut entries = Vec::with_capacity(self.block_entries.len());
+        offsets.push(0);
+        for row in rows {
+            entries.extend_from_slice(row);
+            offsets.push(entries.len() as u32);
+        }
+        self.block_offsets = offsets.into();
+        self.block_entries = entries.into();
+    }
+
     pub fn is_empty(&self) -> bool {
         self.register_ranges.is_empty() && self.block_entries.is_empty()
     }
@@ -143,6 +263,63 @@ impl SelectedValueRanges {
             }
         }
         Ok(())
+    }
+}
+
+impl SelectedValueRanges {
+    /// The loop vectorizer appends guards, vector bodies and scalar tails.
+    /// Existing blocks keep their IDs. Writebacks into scalar induction and
+    /// reduction registers create extra definitions, while the original scalar
+    /// test (including any bound materialization) merely moves to the tail.
+    pub fn after_loop_vectorization(
+        &mut self,
+        function: &SelectedFunction,
+        original_blocks: usize,
+    ) {
+        if function.blocks.len() == original_blocks {
+            return;
+        }
+        let mut redefined = vec![false; function.virtual_registers.len()];
+        let mut widened = vec![false; original_blocks];
+        for block in function.blocks.iter().skip(original_blocks) {
+            let terminator = crate::terminator_instruction(&block.terminator);
+            for instruction in block.instructions.iter().chain(std::iter::once(terminator)) {
+                for register in instruction.vreg_defs() {
+                    if !matches!(
+                        function.virtual_register(register).map(|row| row.origin),
+                        Some(crate::VirtualRegisterOrigin::InstructionResult {
+                            instruction: original, ..
+                        }) if original == instruction.id
+                    ) {
+                        redefined[register.0 as usize] = true;
+                    }
+                }
+            }
+            if !self.block_entries.is_empty() {
+                for edge in crate::terminator_successors(&block.terminator) {
+                    if let Some(target) = widened.get_mut(edge.block.0 as usize) {
+                        *target = true;
+                    }
+                }
+            }
+        }
+        self.remap_registers(|register| (!redefined[register.0 as usize]).then_some(register));
+        self.remap_blocks(function.blocks.len(), Some, |block| {
+            widened[block.0 as usize]
+        });
+    }
+}
+
+impl crate::SelectedProgramContracts {
+    pub fn shared_selected_value_ranges(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+    ) -> Option<Arc<SelectedValueRanges>> {
+        let entries = self.all_selected_value_ranges();
+        let index = entries
+            .binary_search_by_key(&machine, |entry| entry.0)
+            .ok()?;
+        Some(Arc::clone(&entries[index].1))
     }
 }
 
@@ -508,5 +685,122 @@ mod tests {
             inverted_and_unsorted.verify_invariants(),
             Err("selected value range has inverted interval bounds")
         );
+    }
+
+    #[test]
+    fn remapping_preserves_row_boundaries_and_permuted_register_order() {
+        let first = VirtualRegisterId(0);
+        let second = VirtualRegisterId(1);
+        let base = ValueRange::new(0, 100).unwrap();
+        let low = ValueRange::new(0, 10).unwrap();
+        let high = ValueRange::new(90, 100).unwrap();
+        let mut ranges = SelectedValueRanges {
+            register_ranges: [(first, base), (second, high)].into(),
+            block_offsets: [0, 1, 2, 4].into(),
+            block_entries: [(first, low), (first, high), (first, low), (second, high)].into(),
+        };
+        ranges.remap_registers(|old| Some(VirtualRegisterId(1 - old.0)));
+        ranges.remap_blocks(
+            3,
+            |old| match old.0 {
+                2 => Some(SelectedBlockId(0)),
+                1 => Some(SelectedBlockId(2)),
+                _ => None,
+            },
+            |old| old.0 == 1,
+        );
+        ranges.verify_invariants().unwrap();
+        assert_eq!(&*ranges.register_ranges, &[(first, high), (second, base)]);
+        assert_eq!(&*ranges.block_entries, &[(first, high), (second, low)]);
+        assert_eq!(&*ranges.block_offsets, &[0, 2, 2, 2]);
+        ranges.remap_blocks(5, Some, |_| false);
+        assert_eq!(&*ranges.block_offsets, &[0, 2, 2, 2, 2, 2]);
+        assert_eq!(
+            ranges.range_at_block(second, SelectedBlockId(4)),
+            Some(base)
+        );
+    }
+
+    #[test]
+    fn vector_tail_retains_moved_definitions_and_forgets_writebacks_and_widened_edges() {
+        use crate::{SelectedOperand, SelectedSuccessor, SelectedSuccessorRole};
+        use register_model::RegisterOperandAccess;
+
+        let mut function = sample_function_with_two_registers();
+        let counter = VirtualRegisterId(0);
+        let bound = VirtualRegisterId(1);
+        let materialization = SelectedInstructionId(1);
+        Arc::make_mut(&mut function.contracts).virtual_registers[1].origin =
+            VirtualRegisterOrigin::InstructionResult {
+                source_value: ValueId::new(2).unwrap(),
+                instruction: materialization,
+            };
+        let mut exit = function.blocks[0].clone();
+        exit.id = SelectedBlockId(1);
+        let make_definition = |instruction, register| SelectedInstruction {
+            id: instruction,
+            kind: SelectedInstructionKind::MaterializeI64 {
+                value: semantic_vocabulary::IntegerValue::Unsigned(32),
+            },
+            operands: [SelectedOperand {
+                operand: 0,
+                virtual_register: register,
+                access: RegisterOperandAccess::Def,
+                class: RegisterClassId(0),
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }]
+            .into(),
+            ..crate::terminator_instruction(&exit.terminator).clone()
+        };
+        let tail = SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: exit.origin,
+            instructions: vec![
+                make_definition(SelectedInstructionId(2), counter),
+                make_definition(materialization, bound),
+            ],
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::Jump,
+                    ..crate::terminator_instruction(&exit.terminator).clone()
+                },
+                successor: SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(EdgeId::new(2).unwrap()),
+                    block: exit.id,
+                    source_target: BlockId::new(1).unwrap(),
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        };
+        function.blocks.push(exit);
+        function.blocks.push(tail);
+        let base = ValueRange::new(0, 63).unwrap();
+        let narrow = ValueRange::new(16, 32).unwrap();
+        let mut ranges = SelectedValueRanges {
+            register_ranges: Arc::from([(counter, base), (bound, base)]),
+            block_offsets: Arc::from([0, 2, 3]),
+            block_entries: Arc::from([(counter, narrow), (bound, narrow), (bound, narrow)]),
+        };
+
+        ranges.after_loop_vectorization(&function, 2);
+        assert_eq!(
+            verify_selected_function_value_ranges(&function, &ranges),
+            Ok(())
+        );
+        assert_eq!(&*ranges.block_offsets, &[0, 1, 1, 1]);
+        assert_eq!(ranges.range_at_block(counter, SelectedBlockId(0)), None);
+        assert_eq!(
+            ranges.range_at_block(bound, SelectedBlockId(0)),
+            Some(narrow)
+        );
+        assert_eq!(ranges.range_at_block(bound, SelectedBlockId(1)), Some(base));
+        assert_eq!(ranges.range_at_block(bound, SelectedBlockId(2)), Some(base));
     }
 }

@@ -6,7 +6,7 @@
 // scaled immediate on AArch64; signed 32-bit displacement on x86-64). If
 // admitted under the work budget, `fold_selected_address` rewrites the consumer
 // in place to read the base register directly with the combined displacement,
-// invalidates cached selected value ranges for that machine, and seals a
+// and seals a
 // `ValidatedAddressFold` receipt.
 //
 // Scope boundary: this pass only folds within a single basic block from the
@@ -28,11 +28,6 @@ pub(crate) fn fold_selected_address(
     let rewritten = admission::rewritten(&admitted);
     let access = rewritten.id;
     function.blocks[admitted.block_index].instructions[admitted.consumer_index] = rewritten;
-    let changed_machine = function.machine;
-    crate::selected_rewrites::rewrites::invalidate_selected_value_ranges(
-        &mut transformed,
-        &[changed_machine],
-    );
     Ok(
         sealed!(ValidatedAddressFold, AddressFoldReceipt, source, transformed, function_index: function_index, access: access),
     )

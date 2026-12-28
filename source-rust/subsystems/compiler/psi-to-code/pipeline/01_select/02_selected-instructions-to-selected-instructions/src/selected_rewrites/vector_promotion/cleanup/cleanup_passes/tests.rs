@@ -1587,6 +1587,89 @@ fn fold_known_widths_elides_zero_extend_u32_after_rotate_and_swap_bytes() {
 }
 
 #[test]
+fn selected_width_proofs_respect_block_scope_multiple_definitions_and_abi_normalization() {
+    use operation_evidence::value_ranges::ValueRange;
+    use selected_instructions::{SelectedInstructionKind as Kind, SelectedValueRanges};
+
+    let environment = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+    let keys = environment.selected_keys();
+    let row = environment.constraint(keys.copy_i64).unwrap();
+    let class = row.operands[0].class;
+    let word = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let byte = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let source = VirtualRegisterId(0);
+    let raw = VirtualRegisterId(1);
+    let mut carrier = entry_virtual_register(raw, class, byte, ValueId::new(2).unwrap(), 1);
+    carrier.entry_fixed_view = Some(register_model::RegisterViewId(0));
+    let mut registers = vec![
+        entry_virtual_register(source, class, word, ValueId::new(1).unwrap(), 0),
+        carrier,
+    ];
+    let mut extend = |input, kind, instruction| {
+        let result = VirtualRegisterId(registers.len() as u32);
+        let id = SelectedInstructionId(instruction);
+        registers.push(scratch_virtual_register(result, class, word, id, 1));
+        plain_instruction(
+            id,
+            kind,
+            keys.copy_i64,
+            make_operands(row, &[input, result]).into(),
+        )
+    };
+    let blocks = vec![
+        block_from_raw_ids(
+            0,
+            1,
+            vec![
+                extend(raw, Kind::ZeroExtendU8, 0),
+                extend(source, Kind::SignExtendI8, 1),
+            ],
+            return_unit_terminator(2, keys.return_unit, 1),
+        ),
+        block_from_raw_ids(
+            1,
+            2,
+            vec![
+                extend(source, Kind::SignExtendI8, 3),
+                extend(source, Kind::ZeroExtendU8, 4),
+            ],
+            return_unit_terminator(5, keys.return_unit, 2),
+        ),
+    ];
+    let mut function = SelectedFunction {
+        contracts: std::sync::Arc::new(empty_contracts(MachineId::new(1).unwrap(), registers)),
+        entry_block: SelectedBlockId(0),
+        blocks: blocks.into(),
+    };
+    let selected = SelectedValueRanges {
+        register_ranges: [(source, ValueRange::new(0, 255).unwrap())].into(),
+        block_offsets: [0, 1, 1].into(),
+        block_entries: [(source, ValueRange::new(0, 127).unwrap())].into(),
+    };
+    let proofs = Some(crate::aegraph::EntryRanges::with_selected(&selected));
+    assert!(!fold_known_widths(
+        &mut function,
+        &environment,
+        &keys,
+        |register| register == source,
+        proofs,
+        false
+    ));
+    assert!(fold_known_widths(
+        &mut function,
+        &environment,
+        &keys,
+        |_| false,
+        proofs,
+        false
+    ));
+    assert_eq!(function.blocks[0].instructions[0].kind, Kind::ZeroExtendU8);
+    assert_eq!(function.blocks[0].instructions[1].kind, Kind::CopyI64);
+    assert_eq!(function.blocks[1].instructions[0].kind, Kind::SignExtendI8);
+    assert_eq!(function.blocks[1].instructions[1].kind, Kind::CopyI64);
+}
+
+#[test]
 fn fold_known_widths_propagates_block_parameter_widths_and_fails_closed() {
     let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
     let keys = env.selected_keys();

@@ -325,6 +325,10 @@ impl FunctionValidationContext<'_> {
                 Some(crate::post_alloc_opt::PlacementContext {
                     controls: &mut resolved_controls,
                     contracts: self.options.contracts,
+                    value_ranges: self
+                        .options
+                        .contracts
+                        .and_then(|contracts| contracts.selected_value_ranges(reordered.machine)),
                     next_machine,
                     preserve_unwritten_volatiles,
                     ipra_enabled: self.options.run_ipra,

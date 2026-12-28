@@ -13,7 +13,9 @@
 // `mode.reassociate` is enabled, any remaining budget is offered to
 // `feedback::plan` for loop-carried XOR input exchanges.
 //
-// The DAG scheduler also handles scalar and packed integer windows in loop bodies.
+// The independent DAG scheduler handles scalar and packed integer windows
+// within any block. It checks a permutation certificate, then requires a
+// lower peak in the pressured bank with no regression in the other bank.
 // The separate call rewrite only handles closed, single-block, direct-call
 // scalar reductions (no memory accesses, outgoing stack arguments, boundary
 // settlements, or foreign calls) and never converts checked, saturating, or
@@ -51,6 +53,20 @@ pub(crate) mod tests;
 const DEFINED_BIT: u32 = 1u32 << 31;
 const USE_COUNT_MASK: u32 = !DEFINED_BIT;
 const NO_DEFINITION: u32 = u32::MAX;
+
+/// Leave room for address, copy and legalization temporaries in the
+/// baseline banks. The admitted register environment can lower either limit.
+pub(crate) fn scheduling_limits(target: target::NativeTarget) -> (u16, u16) {
+    use target::Architecture;
+    match target.architecture {
+        Architecture::X86_64 => (14, 14),
+        Architecture::Aarch64 => (28, 30),
+        Architecture::Alpha
+        | Architecture::Wasm32
+        | Architecture::Wasm64
+        | Architecture::Riscv64 => (0, 0),
+    }
+}
 
 #[derive(Default)]
 struct PressureOrderScratch {
@@ -102,10 +118,10 @@ pub(crate) fn apply_with_capacity(
         discovery::report(functions);
     }
     let mut changed = Vec::new();
-    let mut remaining = budget.commits().min(64);
-    let mut visits = budget.rule_evaluations().min(65_536);
-    let mut candidates = budget.candidates().min(256);
-    let mut checks = budget.validation_steps().min(65_536);
+    let mut remaining = budget.commits();
+    let mut visits = budget.rule_evaluations();
+    let mut candidates = budget.candidates();
+    let mut checks = budget.validation_steps();
     let mut scratch = PressureOrderScratch::default();
     for original in functions.iter_mut() {
         let record = |reason: &str| {
@@ -123,13 +139,15 @@ pub(crate) fn apply_with_capacity(
             break;
         }
         visits -= 1;
-        if original.blocks.len() != 1 || original.calls.len() < 2 || original.calls.len() > 128 {
+        // Only a closed reduction may cross a call. The block-local DAG
+        // pass below visits the whole batch independently of this shape.
+        if original.blocks.len() != 1 || original.calls.len() < 2 {
             record("shape");
             continue;
         }
         let length = original.blocks[0].instructions.len();
         let extent = (length + original.virtual_registers.len()) as u64;
-        if length > 1024 || extent > 4096 || extent > visits || extent > checks {
+        if extent > visits || extent > checks {
             record("size_or_budget");
             continue;
         }
@@ -155,7 +173,10 @@ pub(crate) fn apply_with_capacity(
         }
         let old = cost_with_scratch(original, &mut scratch.reg_state);
         let new = cost_with_scratch(&candidate, &mut scratch.reg_state);
-        if new.peak > old.peak || new.crossings > old.crossings {
+        if new.peak > old.peak
+            || new.crossings > old.crossings
+            || (mode.schedule && new.peak == old.peak && new.crossings == old.crossings)
+        {
             record("pressure");
             continue;
         }
@@ -201,8 +222,7 @@ pub(crate) fn apply_with_capacity(
             }
             visits -= 1;
             let registers = function.virtual_registers.len();
-            if !(2..=dag::MAX_REGISTERS).contains(&registers)
-                || function.blocks.len() > 128
+            if registers < 2
                 || !function.boundary_settlements.is_empty()
                 || !function.normalized_foreign_calls.is_empty()
             {
@@ -215,7 +235,7 @@ pub(crate) fn apply_with_capacity(
                     .iter()
                     .map(|block| block.instructions.len())
                     .sum::<usize>();
-            if extent > 4096 || extent as u64 > visits {
+            if extent as u64 > visits {
                 continue;
             }
             visits -= extent as u64;
@@ -402,7 +422,6 @@ fn plan_with_scratch(
             .take_while(|row| row.kind == rows[start].kind)
             .count();
     if end - start < 2
-        || end - start > 127
         || !rows[..start].iter().all(|row| {
             matches!(
                 row.kind,

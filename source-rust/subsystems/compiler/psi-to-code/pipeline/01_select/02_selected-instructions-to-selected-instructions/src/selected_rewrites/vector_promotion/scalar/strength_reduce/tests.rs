@@ -1506,6 +1506,61 @@ fn strength_reduce_power_of_two_multiplies_to_shift_on_x86_and_aarch64() {
             ]
         };
 
+        // An exact bound in the current block can prove a variable factor.
+        // A two-element interval does not justify that rewrite.
+        for upper in [8, 9] {
+            let mut registers = make_mul_vregs();
+            registers[1].origin = entry_origin(1, 2);
+            registers[2].origin = scratch_origin(0, 2);
+            let mut product = build_function(
+                registers,
+                vec![instruction_from_constraint_row(
+                    SelectedInstructionId(0),
+                    SelectedInstructionKind::WrappingMultiplyI64,
+                    keys.multiply_i64,
+                    super::make_operands(
+                        mul_row,
+                        &[
+                            VirtualRegisterId(0),
+                            VirtualRegisterId(1),
+                            VirtualRegisterId(2),
+                        ],
+                    )
+                    .into(),
+                    mul_row,
+                )],
+                VirtualRegisterId(2),
+                SelectedInstructionId(1),
+            );
+            let ranges = SelectedValueRanges {
+                register_ranges: Default::default(),
+                block_offsets: [0, 1].into(),
+                block_entries: [(
+                    VirtualRegisterId(1),
+                    operation_evidence::value_ranges::ValueRange::new(8, upper).unwrap(),
+                )]
+                .into(),
+            };
+            assert_eq!(
+                super::reduce_products_with_ranges(
+                    &mut product,
+                    &env,
+                    &keys,
+                    gpr_class,
+                    Some(&ranges)
+                ),
+                upper == 8
+            );
+            assert_eq!(
+                product.blocks[0].instructions[0].kind,
+                if upper == 8 {
+                    SelectedInstructionKind::ShiftLeftI64Immediate { shift: 3 }
+                } else {
+                    SelectedInstructionKind::WrappingMultiplyI64
+                }
+            );
+        }
+
         // Positive twins: WrappingMultiplyI64 by 2, 4, 8, 64 lowers to ShiftLeftI64Immediate.
         for (factor, expected_shift) in [(2u64, 1u8), (4, 2), (8, 3), (64, 6)] {
             let mut function = build_function(

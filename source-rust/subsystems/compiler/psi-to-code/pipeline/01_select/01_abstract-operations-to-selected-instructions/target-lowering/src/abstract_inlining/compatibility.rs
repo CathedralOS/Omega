@@ -478,12 +478,20 @@ pub(super) struct CallerScanState {
     pub(super) start_op: usize,
 }
 
+pub(super) struct InlineSite {
+    pub(super) block_index: usize,
+    pub(super) operation_index: usize,
+    pub(super) callee_index: usize,
+    pub(super) local_bytes: u64,
+    pub(super) copies: BorrowCopies,
+}
+
 pub(super) fn find_next_inline_site(
     caller: &AbstractFunction,
     context: InlineSearchContext<'_>,
     scan: CallerScanState,
     caller_roots: &mut Option<DenseIdMap<PlaceId, StructuralWindowRoot>>,
-) -> Option<(usize, usize, usize)> {
+) -> Option<InlineSite> {
     let InlineSearchContext {
         read_slots,
         caller_idx,
@@ -571,27 +579,17 @@ pub(super) fn find_next_inline_site(
             {
                 continue;
             }
-            if !facts.within_budget(
-                callee,
-                layouts,
-                call_site_counts[callee_idx],
-                mode,
-                caller_ops,
-                caller_local_bytes,
-            ) {
-                continue;
-            }
-            // An indexed argument can introduce a materialized copy even
-            // for a callee with no local storage. Keep the extended accessor
-            // budget for calls that substitute their borrow directly.
-            let operations = facts.op_count(callee);
-            if caller_ops + operations > CALLER_MAX_OPS
-                && (operations > TINY_WRAPPER_MAX_OPS || callee.blocks.len() > 4)
-                && structural_args
-                    .iter()
-                    .any(|argument| path_has_runtime_index(&argument.path))
-                && !facts.is_simd_or_bitop(callee)
-            {
+            let within_budget = |candidate: &mut CalleeInlineFacts| {
+                candidate.within_budget(
+                    callee,
+                    layouts,
+                    call_site_counts[callee_idx],
+                    mode,
+                    caller_ops,
+                    caller_local_bytes,
+                )
+            };
+            if !within_budget(&mut facts) {
                 continue;
             }
             if !facts.is_sound(
@@ -604,16 +602,38 @@ pub(super) fn find_next_inline_site(
                 continue;
             }
             let roots = caller_roots.get_or_insert_with(|| collect_caller_window_roots(caller));
+            let Some(copies) =
+                plan_borrow_copies(callee, structural_args, roots, structural_types, layouts)
+            else {
+                continue;
+            };
+            // The first check rejects costly callees before scanning their
+            // uses. Only a call introducing actual copies changes these costs.
+            if copies.count() != 0
+                && (copies
+                    .charge(&mut facts, callee, layouts, caller_local_bytes)
+                    .is_none()
+                    || !within_budget(&mut facts))
+            {
+                continue;
+            }
             if !call_site_arguments_compatible(
                 callee,
                 structural_args,
                 call_result_multiplicity,
                 roots,
                 structural_types,
+                &copies,
             ) {
                 continue;
             }
-            return Some((block_index, op_idx, callee_idx));
+            return Some(InlineSite {
+                block_index,
+                operation_index: op_idx,
+                callee_index: callee_idx,
+                local_bytes: facts.local_bytes(callee, layouts),
+                copies,
+            });
         }
     }
     None
@@ -753,7 +773,6 @@ fn callee_place_multiplicity(
     None
 }
 
-const MAX_MATERIALIZED_SHARED_BORROW_BYTES: u32 = 64;
 const MAX_PLAIN_COPY_TYPE_DEPTH: usize = 16;
 
 fn path_has_runtime_index(path: &[StructuralPathSegment]) -> bool {
@@ -835,31 +854,6 @@ fn plain_copyable_value_bytes(
         | StructuralTypeShape::AtomicCell(_)
         | StructuralTypeShape::TypeParameter => None,
     }
-}
-
-fn plain_copyable_aggregate_bytes(
-    structural_types: &[StructuralTypeDeclaration],
-    callee: &AbstractFunction,
-    parameter_place: PlaceId,
-    type_id: StructuralTypeId,
-) -> Option<u32> {
-    let declaration = find_structural_type(structural_types, type_id)?;
-    if !matches!(
-        declaration.shape,
-        StructuralTypeShape::Record { .. } | StructuralTypeShape::FixedArray { .. }
-    ) {
-        return None;
-    }
-    let structural_bytes = plain_copyable_value_bytes(structural_types, type_id, 0)?;
-    let reported_bytes = callee
-        .place_facts
-        .binary_search_by_key(&parameter_place, |fact| fact.place)
-        .ok()
-        .map(|index| callee.place_facts[index].byte_size)
-        .filter(|bytes| *bytes > 0)
-        .unwrap_or(structural_bytes);
-    (reported_bytes > 0 && reported_bytes <= MAX_MATERIALIZED_SHARED_BORROW_BYTES)
-        .then_some(reported_bytes)
 }
 
 fn is_materializable_shared_borrow_path(
@@ -1384,13 +1378,73 @@ fn callee_param_materialization_eligibility(
     (needs_materialization, forbids_materialization)
 }
 
-pub(super) fn collect_materializable_shared_borrow_params(
+/// The same indexed argument can feed several parameters. Plan one copy,
+/// count its storage once, and use the same index during splicing.
+#[derive(Default)]
+pub(super) struct BorrowCopies {
+    pub(super) by_parameter: DenseIdMap<PlaceId, usize>,
+    pub(super) bytes: u64,
+    slots: Box<[(u32, u16)]>,
+}
+
+fn append_slot(offset: u64, byte_size: u32, alignment: u16) -> Option<u64> {
+    if !alignment.is_power_of_two() {
+        return None;
+    }
+    offset
+        .checked_next_multiple_of(u64::from(alignment))?
+        .checked_add(u64::from(byte_size))
+}
+
+impl BorrowCopies {
+    pub(super) fn count(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub(super) fn charge(
+        &self,
+        facts: &mut CalleeInlineFacts,
+        callee: &AbstractFunction,
+        layouts: &StructuralLayoutResolver<'_>,
+        caller_local_bytes: u64,
+    ) -> Option<()> {
+        if self.slots.is_empty() {
+            return Some(());
+        }
+        // Copies precede the remapped locals. Compute both the standalone
+        // frame and its growth at this caller offset, including padding
+        // between slots. Retain any higher cost charged by nested inlining.
+        let mut frame_end = self.bytes;
+        let mut caller_end = caller_local_bytes;
+        for &(byte_size, alignment) in &self.slots {
+            caller_end = append_slot(caller_end, byte_size, alignment)?;
+        }
+        let minimum_end = caller_end.checked_add(facts.local_bytes(callee, layouts))?;
+        for type_id in callee_local_types(callee) {
+            let shape = layouts.shape(type_id).ok()?;
+            frame_end = append_slot(frame_end, shape.byte_size, shape.alignment)?;
+            caller_end = append_slot(caller_end, shape.byte_size, shape.alignment)?;
+        }
+        facts.op_count = Some(facts.op_count(callee).checked_add(self.count())?);
+        facts.local_frame_bytes = Some(frame_end);
+        facts.local_bytes = Some(
+            caller_end
+                .max(minimum_end)
+                .checked_sub(caller_local_bytes)?,
+        );
+        Some(())
+    }
+}
+
+pub(super) fn plan_borrow_copies(
     callee: &AbstractFunction,
     structural_arguments: &[StructuralArgument],
     caller_roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
     structural_types: &[StructuralTypeDeclaration],
-) -> DenseIdMap<PlaceId, ()> {
-    let mut materialized = DenseIdMap::new();
+    layouts: &StructuralLayoutResolver<'_>,
+) -> Option<BorrowCopies> {
+    let mut copies = BorrowCopies::default();
+    let mut sources = Vec::new();
     for (parameter, argument) in callee
         .structural_parameters
         .iter()
@@ -1405,13 +1459,11 @@ pub(super) fn collect_materializable_shared_borrow_params(
         {
             continue;
         }
-        if plain_copyable_aggregate_bytes(
-            structural_types,
-            callee,
-            parameter.place,
-            parameter.structural_type,
-        )
-        .is_none()
+        let type_id = parameter.structural_type;
+        if !matches!(
+            find_structural_type(structural_types, type_id)?.shape,
+            StructuralTypeShape::Record { .. } | StructuralTypeShape::FixedArray { .. }
+        ) || plain_copyable_value_bytes(structural_types, type_id, 0).is_none()
         {
             continue;
         }
@@ -1428,11 +1480,31 @@ pub(super) fn collect_materializable_shared_borrow_params(
         }
         let (needs_materialization, forbids_materialization) =
             callee_param_materialization_eligibility(callee, parameter.place, structural_types);
-        if needs_materialization && !forbids_materialization {
-            materialized.insert(parameter.place, ());
+        if !needs_materialization || forbids_materialization {
+            continue;
         }
+        let source = (type_id, argument.place, argument.path.as_slice());
+        let index =
+            if let Some(index) = sources.iter().position(|(existing, _)| *existing == source) {
+                index
+            } else {
+                // Place classification can omit padding or report zero. Only
+                // resolved storage geometry gives the cost of the new local.
+                let shape = layouts.shape(type_id).ok()?;
+                if shape.byte_size == 0 {
+                    return None;
+                }
+                copies.bytes = append_slot(copies.bytes, shape.byte_size, shape.alignment)?;
+                if copies.bytes > MAX_INLINED_CALLEE_FRAME_BYTES {
+                    return None;
+                }
+                sources.push((source, (shape.byte_size, shape.alignment)));
+                sources.len() - 1
+            };
+        copies.by_parameter.insert(parameter.place, index);
     }
-    materialized
+    copies.slots = sources.into_iter().map(|(_, slot)| slot).collect();
+    Some(copies)
 }
 
 pub(super) fn call_site_arguments_compatible(
@@ -1441,13 +1513,8 @@ pub(super) fn call_site_arguments_compatible(
     call_result_multiplicity: Option<terminal_psi::StructuralMultiplicity>,
     caller_roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
     structural_types: &[StructuralTypeDeclaration],
+    copies: &BorrowCopies,
 ) -> bool {
-    let materialized_parameters = collect_materializable_shared_borrow_params(
-        callee,
-        structural_arguments,
-        caller_roots,
-        structural_types,
-    );
     let mut param_arg_by_place: DenseIdMap<
         PlaceId,
         (&StructuralParameterDeclaration, &StructuralArgument),
@@ -1457,7 +1524,7 @@ pub(super) fn call_site_arguments_compatible(
         .iter()
         .zip(structural_arguments)
     {
-        if materialized_parameters.contains_key(&parameter.place) {
+        if copies.by_parameter.contains_key(&parameter.place) {
             continue;
         }
         if let Some(param_decl) = find_structural_type(structural_types, parameter.structural_type)

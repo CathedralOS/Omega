@@ -2,7 +2,12 @@
 // bookkeeping, and spill/split/rematerialization ranking for recovery.
 
 use super::*;
+use crate::allocation::rewrites::runtime_rematerialization::{admission, rewrite};
 use crate::register_mask::RegisterMask;
+
+#[cfg(test)]
+#[path = "../../../rewrites/runtime_rematerialization/pressure_tests.rs"]
+mod pressure_tests;
 
 pub(crate) struct FailedDomain<'ranges> {
     function: usize,
@@ -705,13 +710,6 @@ pub(super) fn candidate_position<Priority: Ord + Copy>(
         .map(|(position, _)| position)
 }
 
-const REMAT_UNCACHED: u8 = 0;
-const REMAT_NONE: u8 = 1;
-const REMAT_CHEAP_IMMEDIATE: u8 = 2;
-const REMAT_IMMEDIATE: u8 = 3;
-const REMAT_CHEAP_FRAME_ADDRESS: u8 = 4;
-const REMAT_FRAME_ADDRESS: u8 = 5;
-
 pub(super) struct FunctionRoster {
     pub(super) priorities: Vec<VirtualRegisterId>, // Optional frontier-search override ordering.
     function: usize,
@@ -720,10 +718,9 @@ pub(super) struct FunctionRoster {
     pos_by_reg: Vec<u32>, // Maps VirtualRegisterId -> index in `entries`; `u32::MAX` marks removed or non-candidate registers.
     split_inadmissible_bits: Vec<u64>, // Dense bitset indexed by VirtualRegisterId; avoids retrying known-inadmissible splits.
     remat_inadmissible_bits: Vec<u64>, // Dense bitset indexed by VirtualRegisterId; avoids retrying known-inadmissible rematerializations.
-    /// Cached per-register `RematerializableKind` (`REMAT_*`) populated once
-    /// while `BlockLookup` is warm so spill iterations never rebuild block
-    /// lookups just to check defining instruction kinds.
-    remat_kind_by_reg: Vec<u8>,
+    /// An empty slot has not been classified or is already excluded by
+    /// `remat_inadmissible_bits`. Cache the kind while block lookups are warm.
+    remat_kind_by_reg: Vec<Option<RematerializableKind>>,
     /// Whether every active roster entry's fixed-definition status has been
     /// prefiltered; when `Some(0)`, no candidate can split.
     remaining_split_candidates: Option<usize>,
@@ -769,7 +766,7 @@ impl FunctionRoster {
             return roster;
         };
         let register_position_count = roster.pos_by_reg.len();
-        roster.remat_kind_by_reg = vec![REMAT_NONE; register_position_count];
+        roster.remat_kind_by_reg = vec![None; register_position_count];
         // Precompute fixed-definition flags and dense instruction locations in a
         // single O(I) pass over `body.blocks` instead of calling `has_fixed_definition`
         // and `instruction_block` (each an O(B) scan over `OnceLock` entries) per register.
@@ -824,32 +821,17 @@ impl FunctionRoster {
             } else {
                 roster.mark_split_inadmissible_raw(reg);
             }
-            match rematerializable_kind(
+            let kind = rematerializable_kind(
                 body,
                 roster.architecture,
                 reg,
                 instruction_locations.as_deref(),
-            ) {
-                Some(RematerializableKind::CheapImmediate) => {
-                    roster.remat_kind_by_reg[reg.0 as usize] = REMAT_CHEAP_IMMEDIATE;
-                    remat_count += 1;
-                }
-                Some(RematerializableKind::Immediate) => {
-                    roster.remat_kind_by_reg[reg.0 as usize] = REMAT_IMMEDIATE;
-                    remat_count += 1;
-                }
-                Some(RematerializableKind::CheapFrameAddress) => {
-                    roster.remat_kind_by_reg[reg.0 as usize] = REMAT_CHEAP_FRAME_ADDRESS;
-                    remat_count += 1;
-                }
-                Some(RematerializableKind::FrameAddress) => {
-                    roster.remat_kind_by_reg[reg.0 as usize] = REMAT_FRAME_ADDRESS;
-                    remat_count += 1;
-                }
-                None => {
-                    roster.remat_kind_by_reg[reg.0 as usize] = REMAT_NONE;
-                    roster.mark_remat_inadmissible_raw(reg);
-                }
+            );
+            roster.remat_kind_by_reg[reg.0 as usize] = kind;
+            if kind.is_some() {
+                remat_count += 1;
+            } else {
+                roster.mark_remat_inadmissible_raw(reg);
             }
         }
         roster.remaining_split_candidates = Some(split_count);
@@ -963,29 +945,14 @@ impl FunctionRoster {
         register: VirtualRegisterId,
     ) -> Option<RematerializableKind> {
         let register_index = register.0 as usize;
-        if let Some(&tag) = self.remat_kind_by_reg.get(register_index)
-            && tag != REMAT_UNCACHED
-        {
-            return match tag {
-                REMAT_CHEAP_IMMEDIATE => Some(RematerializableKind::CheapImmediate),
-                REMAT_IMMEDIATE => Some(RematerializableKind::Immediate),
-                REMAT_CHEAP_FRAME_ADDRESS => Some(RematerializableKind::CheapFrameAddress),
-                REMAT_FRAME_ADDRESS => Some(RematerializableKind::FrameAddress),
-                _ => None,
-            };
+        if let Some(&Some(kind)) = self.remat_kind_by_reg.get(register_index) {
+            return Some(kind);
+        }
+        if register_index >= self.remat_kind_by_reg.len() {
+            self.remat_kind_by_reg.resize(register_index + 1, None);
         }
         let kind = rematerializable_kind(body, self.architecture, register, None);
-        if register_index >= self.remat_kind_by_reg.len() {
-            self.remat_kind_by_reg
-                .resize(register_index + 1, REMAT_UNCACHED);
-        }
-        self.remat_kind_by_reg[register_index] = match kind {
-            Some(RematerializableKind::CheapImmediate) => REMAT_CHEAP_IMMEDIATE,
-            Some(RematerializableKind::Immediate) => REMAT_IMMEDIATE,
-            Some(RematerializableKind::CheapFrameAddress) => REMAT_CHEAP_FRAME_ADDRESS,
-            Some(RematerializableKind::FrameAddress) => REMAT_FRAME_ADDRESS,
-            None => REMAT_NONE,
-        };
+        self.remat_kind_by_reg[register_index] = kind;
         kind
     }
 
@@ -1019,42 +986,96 @@ impl FunctionRoster {
                 }
             }
             if self.remaining_remat_candidates.is_some() {
-                if register_index >= self.remat_kind_by_reg.len() {
-                    self.remat_kind_by_reg
-                        .resize(register_index + 1, REMAT_UNCACHED);
-                }
-                match rematerializable_kind(body, self.architecture, register, None) {
-                    Some(RematerializableKind::CheapImmediate) => {
-                        self.remat_kind_by_reg[register_index] = REMAT_CHEAP_IMMEDIATE;
-                        if let Some(count) = &mut self.remaining_remat_candidates {
-                            *count += 1;
-                        }
+                if self.cached_remat_kind(body, register).is_some() {
+                    if let Some(count) = &mut self.remaining_remat_candidates {
+                        *count += 1;
                     }
-                    Some(RematerializableKind::Immediate) => {
-                        self.remat_kind_by_reg[register_index] = REMAT_IMMEDIATE;
-                        if let Some(count) = &mut self.remaining_remat_candidates {
-                            *count += 1;
-                        }
-                    }
-                    Some(RematerializableKind::CheapFrameAddress) => {
-                        self.remat_kind_by_reg[register_index] = REMAT_CHEAP_FRAME_ADDRESS;
-                        if let Some(count) = &mut self.remaining_remat_candidates {
-                            *count += 1;
-                        }
-                    }
-                    Some(RematerializableKind::FrameAddress) => {
-                        self.remat_kind_by_reg[register_index] = REMAT_FRAME_ADDRESS;
-                        if let Some(count) = &mut self.remaining_remat_candidates {
-                            *count += 1;
-                        }
-                    }
-                    None => {
-                        self.remat_kind_by_reg[register_index] = REMAT_NONE;
-                        self.mark_remat_inadmissible_raw(register);
-                    }
+                } else {
+                    self.mark_remat_inadmissible_raw(register);
                 }
             }
         }
+    }
+}
+
+/// The weighted count alone cannot distinguish a single inner-loop access
+/// from several outer-loop accesses. Include both sides of a transfer, but
+/// never charge a value just for being live through an inner loop.
+struct SpillAccessDepths<'ranges> {
+    blocks: std::borrow::Cow<'ranges, [u32]>,
+    transfers: Box<[u32]>,
+}
+
+impl<'ranges> SpillAccessDepths<'ranges> {
+    fn new(domain: &FailedDomain<'ranges>, roster: &FunctionRoster) -> Self {
+        use std::borrow::Cow;
+
+        let blocks = match domain.index {
+            Some(index) => Cow::Borrowed(index.topology.depths.as_slice()),
+            None => {
+                Cow::Owned(super::candidates::compute_loop_topology(domain.ranges, None).depths)
+            }
+        };
+        if !blocks.iter().any(|&depth| depth > 1) {
+            return Self {
+                blocks: Cow::Borrowed(&[]),
+                transfers: Box::new([]),
+            };
+        }
+        // Index transfers once for the active roster, and only when the
+        // function actually transfers a value in a nested loop.
+        let mut transfers = Vec::new();
+        for transfer in &domain.ranges.edge_transfers {
+            for (register, block) in [
+                (transfer.argument, transfer.source),
+                (transfer.parameter, transfer.target),
+            ] {
+                let depth = blocks.get(block.0 as usize).copied().unwrap_or(0);
+                if depth > 1
+                    && let Some(position) = roster.active_position(register)
+                {
+                    if transfers.is_empty() {
+                        transfers.resize(roster.entries.len(), 1);
+                    }
+                    let slot = &mut transfers[position as usize];
+                    *slot = (*slot).max(depth);
+                }
+            }
+        }
+        Self {
+            blocks,
+            transfers: transfers.into_boxed_slice(),
+        }
+    }
+
+    fn deepest(
+        &self,
+        ranges: &FunctionLiveRanges,
+        range: Option<&selected_instructions::VirtualLiveRange>,
+        position: u32,
+    ) -> u32 {
+        let mut deepest = self.transfers.get(position as usize).copied().unwrap_or(1);
+        if let Some(range) = range {
+            for occurrence in ranges.occurrences(range) {
+                let block = ranges
+                    .block_domain_at(occurrence.point)
+                    .map(|domain| domain.block)
+                    .or_else(|| {
+                        ranges
+                            .fragments(range)
+                            .iter()
+                            .find(|fragment| {
+                                fragment.start <= occurrence.point
+                                    && occurrence.point < fragment.end
+                            })
+                            .map(|fragment| fragment.block)
+                    });
+                if let Some(&depth) = block.and_then(|block| self.blocks.get(block.0 as usize)) {
+                    deepest = deepest.max(depth);
+                }
+            }
+        }
+        deepest
     }
 }
 
@@ -1064,6 +1085,7 @@ struct SpillCandidateRank {
     indirect: bool, // True when the candidate only shares a component with a neighbor, not direct interference.
     zero_relief: bool, // True for single-step def->use temps whose spill cannot reduce register pressure.
     has_outside_views: bool, // True when the candidate has legal physical units outside `failed_unit_mask` (e.g. caller-saved temps vs a call-crossing callee-saved shortage).
+    deepest_access: u32,
     next_use: Option<(u32, u64)>,
     weighted_uses: u64,
     static_accesses: u32,
@@ -1085,8 +1107,9 @@ impl Ord for SpillCandidateRank {
         // 2. Multi-step live ranges precede zero-relief single-step temps
         //    (adjacent def -> use whose spill cannot break interference and
         //    adds an immediate store-to-load-forwarding stall).
-        // 3. After any local next-use preference, compare weighted access
-        //    costs per live point using exact u128 cross-multiplication.
+        // 3. Among equally useful victims on x86-64, protect deeper accesses
+        //    before considering next use and weighted cost per live point.
+        //    Otherwise a 64-point span can erase an 8x nesting penalty.
         // 4. Tie-break: unplaced domain members, higher direct relief, longer
         //    live range, deterministic VirtualRegisterId.
         let self_span = self.live_points.clamp(1, MAX_RELIEF_SPAN);
@@ -1095,6 +1118,7 @@ impl Ord for SpillCandidateRank {
             .cmp(&other.indirect)
             .then_with(|| self.zero_relief.cmp(&other.zero_relief))
             .then_with(|| self.has_outside_views.cmp(&other.has_outside_views))
+            .then_with(|| self.deepest_access.cmp(&other.deepest_access))
             .then_with(|| other.next_use.cmp(&self.next_use))
             .then_with(|| {
                 let left_operand = u128::from(self.weighted_uses) * u128::from(other_span);
@@ -1189,23 +1213,41 @@ pub(super) fn select_spill(
     let mut preferred = None;
     let mut ordinary = None;
     let mut best: Option<(SpillCandidateRank, VirtualRegisterId)> = None;
+    let mut access_depths = None;
     domain.visit_overlapping_registers_with_direct_relief(|reg, direct_relief| {
-        if roster.active_position(reg).is_some() {
+        if let Some(position) = roster.active_position(reg) {
             let is_member = domain.members.binary_search(&reg).is_ok();
             let live_points = domain.live_points_of(reg);
             let occurrences = domain.occurrence_count_of(reg);
             let loop_uses = domain.loop_uses_of(reg);
+            // A nested access contributes at least eight units in
+            // candidates::loop_depth_weight. Smaller totals are unambiguous.
+            let nested = if rank_by_density && loop_uses >= 8 {
+                let depths =
+                    access_depths.get_or_insert_with(|| SpillAccessDepths::new(domain, roster));
+                (!depths.blocks.is_empty()).then_some(depths)
+            } else {
+                None
+            };
+            let range = if nested.is_some() || site.is_some() {
+                super::next_use::range_for(domain.ranges, reg)
+            } else {
+                None
+            };
             let key = SpillCandidateRank {
                 extra_occurrences: occurrences.saturating_sub(2),
                 indirect: direct_relief == 0,
                 zero_relief: domain.is_zero_relief(reg),
                 has_outside_views: domain.has_outside_views(reg),
+                deepest_access: nested
+                    .map_or(u32::from(rank_by_density && loop_uses > 0), |depths| {
+                        depths.deepest(domain.ranges, range, position)
+                    }),
                 // Prefer values only needed after loop exits. Within the
                 // same loop, the x86-64 spill rewrites the entire range:
                 // a distant next use can still mean many reloads per trip.
                 next_use: site.as_ref().and_then(|site| {
-                    let range = super::next_use::range_for(domain.ranges, reg)?;
-                    let (exits, steps) = site.distance(range)?;
+                    let (exits, steps) = site.distance(range?)?;
                     Some((exits, if rank_by_density { 0 } else { steps }))
                 }),
                 weighted_uses: loop_uses,
@@ -1245,6 +1287,161 @@ pub(super) fn select_spill(
     Some((roster.function, selected, pressure_block))
 }
 
+#[test]
+fn x86_protects_sparse_inner_accesses_against_short_outer_and_cold_ranges() {
+    use register_model::{RegisterClassId, RegisterOperandAccess};
+    use selected_instructions::{
+        BlockPointDomain, EdgeRegisterTransfer, LiveRangeEdgeConnector, LiveRangeFragment,
+        LiveRangePoint, LiveRangeSlice, LivenessPosition, SelectedBlockId, SelectedInstructionId,
+        VirtualInterference, VirtualLiveRange, VirtualOccurrence,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, MachineId};
+
+    let inner = VirtualRegisterId(0);
+    let outer = VirtualRegisterId(1);
+    let cold = VirtualRegisterId(2);
+    let class = RegisterClassId(0);
+    let failure = crate::allocation::RegisterHomeError::NoCompatibleHome {
+        function: 0,
+        register: inner.0,
+    };
+    let occurrence = |point, access| VirtualOccurrence {
+        position: LivenessPosition(point),
+        point: LiveRangePoint(point),
+        instruction: SelectedInstructionId(point),
+        operand: 0,
+        access,
+    };
+    let fragment = |block, start, end| LiveRangeFragment {
+        block: SelectedBlockId(block),
+        start: LiveRangePoint(start),
+        end: LiveRangePoint(end),
+    };
+    let connector = |source, target| LiveRangeEdgeConnector {
+        source: SelectedBlockId(source),
+        target: SelectedBlockId(target),
+        terminator: SelectedInstructionId((source + 1) * 32 - 1),
+        polarity_ordinal: 0,
+        psi_edge: None,
+    };
+    let range = |virtual_register, start, count, fragments, edge_connectors| VirtualLiveRange {
+        virtual_register,
+        class,
+        occurrences: LiveRangeSlice::from_parts(start, count),
+        fixed_constraints: LiveRangeSlice::EMPTY,
+        fragments,
+        edge_connectors,
+    };
+    // The preheader defines the invariant. Blocks 1..=3 form the outer
+    // loop, and block 2 loops back to itself. One inner read costs 8/64
+    // by density, less than the short outer temporary's 2/8.
+    let mut ranges = FunctionLiveRanges {
+        machine: MachineId::new(1).unwrap(),
+        block_domains: (0..4)
+            .map(|block| BlockPointDomain {
+                block: SelectedBlockId(block),
+                source_block: BlockId::new(u64::from(block) + 1).unwrap(),
+                start: LiveRangePoint(block * 32),
+                end: LiveRangePoint((block + 1) * 32),
+            })
+            .collect(),
+        virtual_registers: vec![
+            range(
+                inner,
+                4,
+                2,
+                LiveRangeSlice::from_parts(0, 4),
+                LiveRangeSlice::from_parts(0, 5),
+            ),
+            range(
+                outer,
+                2,
+                2,
+                LiveRangeSlice::from_parts(4, 1),
+                LiveRangeSlice::EMPTY,
+            ),
+            range(
+                cold,
+                0,
+                2,
+                LiveRangeSlice::from_parts(5, 1),
+                LiveRangeSlice::EMPTY,
+            ),
+        ],
+        virtual_occurrences: Box::new([
+            occurrence(1, RegisterOperandAccess::Def),
+            occurrence(8, RegisterOperandAccess::Use),
+            occurrence(34, RegisterOperandAccess::Def),
+            occurrence(41, RegisterOperandAccess::Use),
+            occurrence(3, RegisterOperandAccess::Def),
+            occurrence(76, RegisterOperandAccess::Use),
+        ]),
+        virtual_fragments: Box::new([
+            fragment(0, 3, 32),
+            fragment(1, 32, 64),
+            fragment(2, 64, 96),
+            fragment(3, 96, 128),
+            fragment(1, 34, 42),
+            fragment(0, 1, 9),
+        ]),
+        virtual_edge_connectors: Box::new([
+            connector(0, 1),
+            connector(1, 2),
+            connector(2, 2),
+            connector(2, 3),
+            connector(3, 1),
+        ]),
+        virtual_fixed_constraints: Box::new([]),
+        tied_pairs: vec![],
+        edge_transfers: vec![],
+        copy_affinities: vec![],
+        consecutive_tuples: vec![],
+        early_clobbers: vec![],
+        architectural_units: vec![],
+        arch_actions: Box::new([]),
+        arch_fragments: Box::new([]),
+        arch_edge_connectors: Box::new([]),
+        interference: vec![
+            VirtualInterference {
+                lower: inner,
+                higher: outer,
+            },
+            VirtualInterference {
+                lower: inner,
+                higher: cold,
+            },
+        ]
+        .into(),
+    };
+    let check_order = |ranges: &FunctionLiveRanges| {
+        let index = BatchFunctionIndex::new(ranges);
+        for lookup in [Some(&index), None] {
+            let domain = FailedDomain::in_function(0, ranges, lookup, inner);
+            let mut roster = FunctionRoster::new(0, vec![(0, outer), (0, cold), (0, inner)])
+                .for_target(target::Architecture::X86_64);
+            for expected in [cold, outer, inner] {
+                assert_eq!(
+                    select_spill(&failure, &roster, Some(&domain)),
+                    Some((0, expected, None))
+                );
+                roster.remove_register(expected);
+            }
+        }
+    };
+    check_order(&ranges);
+    // Keep the same pressure but consume the invariant on the back edge.
+    ranges.virtual_registers[0].occurrences = LiveRangeSlice::from_parts(4, 1);
+    ranges.edge_transfers.push(EdgeRegisterTransfer {
+        source: SelectedBlockId(2),
+        target: SelectedBlockId(2),
+        argument: inner,
+        parameter: VirtualRegisterId(3),
+        class,
+        psi_edge: EdgeId::new(1).unwrap(),
+    });
+    check_order(&ranges);
+}
+
 type ColdHeadroomKey = (
     std::cmp::Reverse<usize>,
     std::cmp::Reverse<usize>,
@@ -1264,13 +1461,30 @@ fn insert_cold_headroom_candidate(
     if top.len() == limit && key >= top[limit - 1].0 {
         return;
     }
-    let insert_pos = top.partition_point(|&(existing_key, _)| existing_key < key);
-    if top.len() < limit {
-        top.insert(insert_pos, (key, register));
-    } else if insert_pos < limit {
+    if top.len() == limit {
         top.pop();
-        top.insert(insert_pos, (key, register));
     }
+    let position = top.partition_point(|&(existing_key, _)| existing_key < key);
+    top.push((key, register));
+    top[position..].rotate_right(1);
+}
+
+#[test]
+fn cold_headroom_keeps_the_best_bounded_prefix_in_order() {
+    use std::cmp::Reverse;
+
+    let mut top = Vec::new();
+    for register in [5, 2, 3, 4, 1, 6].map(VirtualRegisterId) {
+        let key = (Reverse(1), Reverse(1), Reverse(8), register);
+        insert_cold_headroom_candidate(&mut top, 3, key, register);
+        assert!(top.len() <= 3);
+    }
+    assert_eq!(
+        top.into_iter()
+            .map(|(_, register)| register.0)
+            .collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
 }
 
 /// Selects up to `limit` cold (`loop_uses == 0`), active, non-zero-relief
@@ -1429,7 +1643,7 @@ pub(super) fn admissible_rematerialization_batched(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     budget: OptimizationWorkBudget,
     dominance: &mut Option<BlockDominance>,
-    pending_remats: &mut crate::allocation::rewrites::runtime_rematerialization::rewrite::PendingRematBatch,
+    pending_remats: &mut rewrite::PendingRematBatch,
     allow_queue: bool,
 ) -> Result<Option<RematChoice>, RuntimeSpillAllocationError> {
     let candidates = ranked_rematerializations(domain, scope, roster, selected, environment);
@@ -1440,11 +1654,9 @@ pub(super) fn admissible_rematerialization_batched(
     let admit_context = if cand_len >= 2 {
         let function_index = candidates[0].1.0;
         let plan = selected.selected_plan();
-        plan.functions.get(function_index).and_then(|function| {
-            crate::allocation::rewrites::runtime_rematerialization::admission::BatchAdmitContext::build(
-                plan, function, budget,
-            )
-        })
+        plan.functions
+            .get(function_index)
+            .and_then(|function| admission::BatchAdmitContext::build(plan, function, budget))
     } else {
         None
     };
@@ -1452,53 +1664,30 @@ pub(super) fn admissible_rematerialization_batched(
         let step_dom = step_dominance(dominance, selected, function)?;
         let can_queue = allow_queue
             && (pending_remats.is_empty() || pending_remats.function() == Some(function));
-        if can_queue {
-            match crate::allocation::rewrites::runtime_rematerialization::admission::admit_with_context(
-                selected,
-                function,
-                register,
-                environment,
-                budget,
-                step_dom,
-                pending_remats.added_uses(),
-                admit_context.as_ref(),
-            ) {
-                Ok(admitted) if admitted.can_batch_zero_input() => {
-                    pending_remats.push(function, admitted.into_owned_template());
-                    return Ok(Some(RematChoice::Queued((function, register))));
-                }
-                Ok(_) => {
-                    if let Ok(remat) = crate::allocation::rewrites::runtime_rematerialization::rewrite::rematerialize_selected_runtime_value_with_context(
-                        selected,
-                        function,
-                        register,
-                        environment,
-                        budget,
-                        step_dom,
-                        admit_context.as_ref(),
-                    ) {
-                        return Ok(Some(RematChoice::Applied((function, register), remat)));
-                    }
-                    roster.mark_remat_inadmissible(register);
-                }
-                Err(_) => {
-                    roster.mark_remat_inadmissible(register);
-                }
-            }
+        let pending_uses = if can_queue {
+            pending_remats.added_uses()
         } else {
-            match crate::allocation::rewrites::runtime_rematerialization::rewrite::rematerialize_selected_runtime_value_with_context(
-                selected,
-                function,
-                register,
-                environment,
-                budget,
-                step_dom,
-                admit_context.as_ref(),
-            ) {
-                Ok(remat) => return Ok(Some(RematChoice::Applied((function, register), remat))),
-                Err(_) => roster.mark_remat_inadmissible(register),
+            0
+        };
+        if let Ok(admitted) = admission::admit_with_context(
+            selected,
+            function,
+            register,
+            environment,
+            budget,
+            step_dom,
+            pending_uses,
+            admit_context.as_ref(),
+        ) {
+            if can_queue && admitted.can_batch_zero_input() {
+                pending_remats.push(function, admitted.into_owned_template());
+                return Ok(Some(RematChoice::Queued((function, register))));
+            }
+            if let Ok(remat) = rewrite::rematerialize_admitted(selected, function, admitted) {
+                return Ok(Some(RematChoice::Applied((function, register), remat)));
             }
         }
+        roster.mark_remat_inadmissible(register);
     }
     Ok(None)
 }
@@ -1627,12 +1816,16 @@ pub(super) fn ranked_rematerializations(
         let max_occs = match kind {
             RematerializableKind::CheapImmediate => MAX_PREEMPTIVE_CHEAP_IMM_OCCURRENCES,
             RematerializableKind::Immediate => MAX_PREEMPTIVE_IMM_OCCURRENCES,
-            RematerializableKind::CheapFrameAddress => MAX_PREEMPTIVE_CHEAP_FRAME_ADDR_OCCURRENCES,
+            RematerializableKind::CheapFrameAddress | RematerializableKind::CheapScalar => {
+                MAX_PREEMPTIVE_CHEAP_FRAME_ADDR_OCCURRENCES
+            }
             RematerializableKind::FrameAddress => MAX_PREEMPTIVE_FRAME_ADDR_OCCURRENCES,
         };
         let single_instruction = matches!(
             kind,
-            RematerializableKind::CheapImmediate | RematerializableKind::CheapFrameAddress
+            RematerializableKind::CheapImmediate
+                | RematerializableKind::CheapFrameAddress
+                | RematerializableKind::CheapScalar
         ) && body
             .virtual_register(reg)
             .is_some_and(|value| Some(value.class) == x86_gpr);
@@ -1669,6 +1862,7 @@ enum RematerializableKind {
     CheapImmediate,
     Immediate,
     CheapFrameAddress,
+    CheapScalar,
     FrameAddress,
 }
 
@@ -1678,7 +1872,7 @@ impl RematerializableKind {
         match self {
             Self::CheapImmediate => 0,
             Self::Immediate => 1,
-            Self::CheapFrameAddress => 2,
+            Self::CheapFrameAddress | Self::CheapScalar => 2,
             Self::FrameAddress => 3,
         }
     }
@@ -1721,7 +1915,7 @@ pub(super) fn cheap_frame(
 ) -> bool {
     matches!(
         rematerializable_kind(body, architecture, register, None),
-        Some(RematerializableKind::CheapFrameAddress)
+        Some(RematerializableKind::CheapFrameAddress | RematerializableKind::CheapScalar)
     )
 }
 
@@ -1771,13 +1965,8 @@ fn rematerializable_kind(
         .get(instruction_index)?;
     use selected_instructions::{RematerializationClass as Class, SelectedInstructionKind as Kind};
     match defined.kind.rematerialization_class() {
-        Class::None
-            if crate::allocation::rewrites::runtime_rematerialization::single_lea_offset(
-                architecture,
-                defined.kind,
-            ) =>
-        {
-            Some(RematerializableKind::CheapFrameAddress)
+        Class::None if admission::x86_scalar_input_count(architecture, defined.kind).is_some() => {
+            Some(RematerializableKind::CheapScalar)
         }
         Class::PackedMaterializeZero
         | Class::PackedMaterializeZero256

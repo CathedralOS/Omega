@@ -149,6 +149,7 @@ impl PostAllocScratch {
 pub(crate) struct PlacementContext<'a, 'controls> {
     pub controls: &'a mut crate::pgo_layout::ResolvedControls<'controls>, // Mutable so AArch64 loop rotation and bound pruning can record new branch forms.
     pub contracts: Option<&'a selected_instructions::SelectedProgramContracts>, // Deployment features and ABI scratch-register queries.
+    pub value_ranges: Option<&'a selected_instructions::SelectedValueRanges>, // Live per-function proved integer ranges carried linearly through allocation.
     pub next_machine: Option<semantic_vocabulary::MachineId>, // Immediately following function in `.text` when adjacent-tail elision is enabled.
     pub preserve_unwritten_volatiles: bool, // True for IPRA callees whose callers may keep live values in unwritten caller-saved registers.
     pub ipra_enabled: bool, // True when InterproceduralRegisterAllocation is active so callers may keep caller-saved registers live across direct internal calls.
@@ -265,6 +266,7 @@ fn optimize_fragment_into(
     let ipra_enabled = placement
         .as_ref()
         .is_some_and(|context| context.ipra_enabled);
+    let _value_ranges = placement.as_ref().and_then(|context| context.value_ranges);
     let (writable_gprs, writable_vectors) =
         if architecture == Architecture::Aarch64 && preserve_unwritten_volatiles {
             let (written_gprs, written_vectors) = aarch64_written_registers(fragment);
@@ -381,6 +383,7 @@ fn optimize_fragment_into(
     scratch.live_after_row.clear();
     scratch.aarch64_words.clear();
     scratch.x86_live_after.clear();
+    let mut blocks_changed = false;
     for (block_index, block) in fragment.blocks.iter_mut().enumerate() {
         let block_liveness = scratch.liveness.blocks.get(block_index);
         let block_live_out = block_liveness.map(|b| b.live_out).unwrap_or(
@@ -399,7 +402,7 @@ fn optimize_fragment_into(
         } else {
             None
         };
-        changed |= optimize_block(
+        blocks_changed |= optimize_block(
             &mut block.instructions,
             architecture,
             block_live_out,
@@ -416,6 +419,20 @@ fn optimize_fragment_into(
             &mut scratch.x86_live_after,
             &mut scratch.sched,
             block_row_transfers,
+        );
+    }
+    // Address folding can turn an indirect store into a frame store. Dead
+    // writes and scheduling can also expose a reload across region boundaries.
+    // The edges are still intact here. Recompute slot agreement on the new
+    // instructions, retaining the original address-escape evidence.
+    changed |= blocks_changed;
+    if blocks_changed && spill_reload::has_stack_reload(fragment, architecture) {
+        changed |= scratch.forward_reload.forward_reloads(
+            fragment,
+            architecture,
+            &successors,
+            &escape,
+            &mut scratch.foreign_sites,
         );
     }
     changed |= elide_fallthrough_jumps(fragment);
@@ -1846,6 +1863,7 @@ fn optimize_block(
         start = end;
     }
 
+    changed |= spill_reload::remove_overwritten_stores(rows, architecture, foreign_sites, escape);
     changed
 }
 

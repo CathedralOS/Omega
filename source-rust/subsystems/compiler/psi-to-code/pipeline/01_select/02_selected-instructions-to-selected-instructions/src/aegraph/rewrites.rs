@@ -5,6 +5,7 @@ use operation_evidence::value_ranges::ValueRange;
 use selected_instructions::{SelectI64Condition, ShiftDirection, ShiftedAluOp};
 
 use super::egraph::{AeGraph, EClassId, ENode, ENodeId, VectorLaneWidth};
+use super::wide::{WideAlgebra, WideOp};
 
 /// Statically known outcome of an architectural compare immediately preceding a
 /// pure region (`CompareI64`, `CompareI64Zero`, or `CompareI64Immediate`).
@@ -63,6 +64,7 @@ pub(crate) struct TargetRewriteCaps {
     pub(crate) has_vec_sra_narrow_u8x8: bool,
     /// Whether `PackedMaterializeZero` (`movi v, #0` / `pxor xmm, xmm`) is available.
     pub(crate) has_vec_zero: bool,
+    pub(crate) has_wide_zero: bool,
     /// Whether `PackedAddI16x8Reg` (`add.8h` / `vpaddw`) is available.
     pub(crate) has_vec_add_i16x8: bool,
     /// Whether `PackedSubI16x8Reg` (`sub.8h` / `vpsubw`) is available.
@@ -1303,7 +1305,34 @@ impl SaturateScratch {
                 }
             }
 
-            ENode::ExternalVec(_) | ENode::VecZero => {}
+            ENode::ExternalVec(_) | ENode::ExternalVec256(_) | ENode::VecZero => {}
+            ENode::Wide(operation, [left, right, _]) => {
+                // Only integer identities are exact here. IEEE operations retain
+                // their operand order, NaN payloads and individual rounding steps.
+                use WideAlgebra::*;
+                let algebra = operation.algebra();
+                if matches!(algebra, Ordered | Commutative) {
+                    return;
+                }
+                let left_zero = graph.is_vec_zero(left);
+                let right_zero = graph.is_vec_zero(right);
+                let same = left == right;
+                let zero_result = match algebra {
+                    Sub | Xor => same,
+                    And | Mul => left_zero || right_zero,
+                    AndNot => same || right_zero,
+                    Add | Or | MinMax | Commutative | Ordered => false,
+                };
+                if zero_result && caps.has_wide_zero {
+                    equivs.push((class, ENode::Wide(WideOp::Zero, [EClassId(0); 3])));
+                } else if (left_zero && matches!(algebra, Add | Xor | Or | AndNot))
+                    || (same && matches!(algebra, Or | And | MinMax))
+                {
+                    unions.push((class, right));
+                } else if right_zero && matches!(algebra, Add | Xor | Or | Sub) {
+                    unions.push((class, left));
+                }
+            }
 
             ENode::VecAddI16x8(left, right) => {
                 if graph.is_vec_zero(left) {

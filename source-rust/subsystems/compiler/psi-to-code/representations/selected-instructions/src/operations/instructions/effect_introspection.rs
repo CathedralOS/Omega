@@ -27,7 +27,7 @@ pub enum RematerializationClass {
     MaterializeI64,
     /// Zero-input scalar IEEE float constant (`MaterializeScalarFloatImmediate`).
     MaterializeScalarFloatImmediate,
-    /// Zero-input 128-bit zero vector (`PackedMaterializeZero`).
+    /// Zero-input 128-bit zero vector (including the legacy SSE form).
     PackedMaterializeZero,
     /// Zero-input 256-bit zero vector (`PackedMaterializeZero256`).
     PackedMaterializeZero256,
@@ -114,6 +114,7 @@ effect_presets! {
     READ_INCOMING_FRAME: { rematerialization: RematerializationClass::IncomingFrameLoad } .. READ_MEM;
     READ_PACKED_RO: { rematerialization: RematerializationClass::ReadOnlyPackedLoad } .. READ_MEM;
     PURE_PACKED: { pure_packed_dce: true } .. NONE;
+    PURE_PACKED_FLAGS: { touches_flags: true } .. PURE_PACKED;
     PURE_PACKED_LICM: { licm_hoistable: true } .. PURE_PACKED;
     PACKED_ZERO_128: { rematerialization: RematerializationClass::PackedMaterializeZero } .. PURE_PACKED_LICM;
     PACKED_ZERO_256: { rematerialization: RematerializationClass::PackedMaterializeZero256 } .. PURE_PACKED_LICM;
@@ -154,8 +155,7 @@ macro_rules! with_plain_instruction_groups {
             (READ_FLAGS, ScalarLoad) => [
                 AddMemI64 { .. }, CompareMemI64 { .. }, CompareMemI64Immediate { .. },
             ];
-            (PURE_SCALAR_LICM, ScalarLea) => [AddShiftedLeftI64 { .. }];
-            (PURE_SCALAR_IF, ScalarLea) => [AddressOffset { .. }];
+            (PURE_SCALAR_IF, ScalarLea) => [AddShiftedLeftI64 { .. }, AddressOffset { .. }];
             (CALL_BARRIER, CallOrBarrier) => [
                 AtomicAccess { .. }, AtomicFence, CallAggregate { .. }, CallScalar { .. },
                 CallUnit { .. }, NormalizedForeignCall { .. },
@@ -168,7 +168,7 @@ macro_rules! with_plain_instruction_groups {
                 BitwiseOrI64Immediate { .. }, BitwiseXorI64, BitwiseXorI64Immediate { .. },
                 Bmi1AndnI64, Bmi1BlsrI64, Bmi1TrailingZerosU32, Bmi1TrailingZerosU64, Bmi2BzhiU64,
                 CountOnesU32, CountOnesU64, ExactAddI64 { .. }, ExactAddI64Immediate { .. },
-                ExactSubtractI64 { .. }, ExactSubtractI64Immediate { .. }, LeadingZerosU32,
+                ExactSubtractI64 { .. }, ExactSubtractI64Immediate { .. }, ExtendIntegerWord(..), LeadingZerosU32,
                 LeadingZerosU64, Sse42CountOnesU32, Sse42CountOnesU64, TrailingZerosU32,
                 TrailingZerosU64, WrappingAddI64, WrappingAddI64Immediate { .. },
                 WrappingSubtractI64, WrappingSubtractI64Immediate { .. },
@@ -180,7 +180,7 @@ macro_rules! with_plain_instruction_groups {
                 WrappingShiftLeftI64, WrappingShiftRightI64, WrappingShiftRightU64,
             ];
             (PURE_SCALAR_IF, ScalarAlu) => [
-                BitwiseNotI64, ExtendIntegerWord(..), SignExtendI16, SignExtendI32, SignExtendI8,
+                BitwiseNotI64, SignExtendI16, SignExtendI32, SignExtendI8,
                 SwapBytesU32, SwapBytesU64, ZeroExtendU16, ZeroExtendU32, ZeroExtendU8,
             ];
             (LICM_IF_ONLY, ScalarShift) => [Bmi2ExactShiftI64 { .. }];
@@ -192,7 +192,7 @@ macro_rules! with_plain_instruction_groups {
                 ConditionalBranchU64LessOrEqual, ConditionalBranchU64LessThan,
                 ConditionalBranchZero,
             ];
-            (PURE_SCALAR_LICM, ScalarMove) => [ByteViewAddress];
+            (PURE_SCALAR_IF, ScalarMove) => [ByteViewAddress];
             (READ_FLAGS, CallOrBarrier) => [CompareByteSequences, ScanByteSequence { .. }];
             (PURE_FLAG_SETTER, ScalarAlu) => [
                 CompareI64, CompareI64Immediate { .. }, CompareI64Zero,
@@ -228,7 +228,7 @@ macro_rules! with_plain_instruction_groups {
                 ExactShiftLeftI64 { .. }, ExactShiftRightI64 { .. }, ExactShiftRightU64 { .. },
             ];
             (PURE_PACKED_LICM, ScalarFpMove) => [Float64ToVector128, Vector128ToFloat64];
-            (MAY_TRAP, CallOrBarrier) => [FloatResultPolicy { .. }];
+            (MAY_TRAP_FLAGS, CallOrBarrier) => [FloatResultPolicy { .. }];
             (CALL_BARRIER_FLOW, CallOrBarrier) => [InvokeNoNormal { .. }, TailCall { .. }];
             (FLOW_ONLY, Branch) => [Jump];
             (READ_MEM, ScalarLoad) => [
@@ -237,7 +237,7 @@ macro_rules! with_plain_instruction_groups {
             ];
             (PURE_I64_IMM, ScalarMove) => [MaterializeI64 { .. }];
             (PURE_FLOAT_IMM, ScalarFpMove) => [MaterializeScalarFloatImmediate { .. }];
-            (PURE_SCALAR_LICM, ScalarMadd) => [MultiplyAddI64];
+            (PURE_SCALAR_IF, ScalarMadd) => [MultiplyAddI64];
             (PURE_SCALAR_FLAGS_LICM, ScalarMul) => [MultiplyHighI64, MultiplyHighU64];
             (PURE_PACKED, VecIntAlu) => [
                 PackedAbsDiffI16x16Reg, PackedAbsDiffI16x8Reg, PackedAbsI16x16Reg,
@@ -383,7 +383,7 @@ macro_rules! with_plain_instruction_groups {
                 PackedInterleave4U8x8RegsToMem, PackedStore128Indexed { .. },
                 PackedStore256Indexed { .. }, PackedStore32Indexed, PackedStore64Indexed { .. },
             ];
-            (PACKED_ZERO_128, VecZero) => [PackedMaterializeZero];
+            (PACKED_ZERO_128, VecZero) => [PackedMaterializeZero, PackedSseMaterializeZero];
             (PACKED_ZERO_256, VecZero) => [PackedMaterializeZero256];
             (PACKED_ZERO_512, VecZero) => [PackedMaterializeZero512];
             (WRITE_MEM, VecGprTransfer) => [
@@ -470,7 +470,6 @@ macro_rules! with_plain_instruction_groups {
                 PackedSaturatingAddU8x16, PackedSaturatingSubI16x8, PackedSaturatingSubI8x16,
                 PackedSaturatingSubU16x8, PackedSaturatingSubU8x16,
             ];
-            (PURE_PACKED, VecZero) => [PackedSseMaterializeZero];
             (WRITE_MEM, VecWidenHigh) => [
                 PackedWidenAddHighU8x16ToI16x8, PackedWidenHighI16x8ToI32x4,
             ];
@@ -594,10 +593,29 @@ impl SelectedInstructionKind {
             Self::StreamingCopy => WRITE_FLAGS_BARRIER,
             Self::PackedBroadcastGpr { .. } | Self::PackedBroadcastGpr256 { .. } => PURE_BROADCAST_LICM,
             Self::PackedBroadcastGpr512 { .. } => PURE_BROADCAST_NO_LICM,
-            Self::ScalarFloatBinaryReg { .. }
-            | Self::ScalarFloatUnaryReg { .. }
-            | Self::ScalarFloatCompareReg { .. }
-            | Self::PackedIntegerBinary512 { .. }
+            // Directed rounding can save MXCSR through temporary stack memory.
+            // A trapping conversion must retain its crash site even if its result dies.
+            Self::NearestIeeeFloatArithmetic { form }
+            | Self::ScalarFloatBinaryReg { form }
+            | Self::ScalarFloatUnaryReg { form }
+            | Self::ScalarFloatCompareReg { form } => {
+                if form.operation.rounding_direction().is_some() {
+                    TRAP_BARRIER
+                } else if crate::ieee_float_arithmetic_is_trapping(form) {
+                    MAY_TRAP_FLAGS
+                } else if matches!(self, Self::ScalarFloatUnaryReg { .. }) {
+                    PURE_PACKED
+                } else {
+                    PURE_PACKED_FLAGS
+                }
+            }
+            Self::FloatResultPolicy { form } if !form.can_trap() => PURE_PACKED_FLAGS,
+            // x86 can lower a zero immediate to a flag-clobbering XOR.
+            Self::MaterializeI64 {
+                value: semantic_vocabulary::IntegerValue::Signed(0)
+                    | semantic_vocabulary::IntegerValue::Unsigned(0),
+            } => InstructionEffect { touches_flags: true, ..PURE_I64_IMM },
+            Self::PackedIntegerBinary512 { .. }
             | Self::PackedIntegerUnary512 { .. }
             | Self::PackedSseBinary128Reg { .. }
             | Self::PackedSseUnary128Reg { .. } => PURE_PACKED,
@@ -606,7 +624,7 @@ impl SelectedInstructionKind {
                     SelectedImageAddressReference::ByteLiteral { .. }
                     | SelectedImageAddressReference::InlinedByteLiteral { .. },
             } => PURE_IMAGE_ADDR,
-            Self::NearestIeeeFloatArithmetic { .. } | Self::ImageAddress { .. } => NONE,
+            Self::ImageAddress { .. } => NONE,
             // Slot-bearing variants (22).
             Self::HostedWriteByteI32 { .. }
             | Self::SaveFloatingControl { .. }

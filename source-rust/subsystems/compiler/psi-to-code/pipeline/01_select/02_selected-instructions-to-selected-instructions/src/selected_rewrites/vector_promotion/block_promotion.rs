@@ -73,7 +73,6 @@ pub(super) fn promote_bmi2_shifts_with_entries(
     let Some(shift_row) = environment.constraint(keys.add_i64) else {
         return;
     };
-    use selected_instructions::instructions::Bmi2ShiftDirection as Dir;
     for_each_proven_x86_block(
         functions,
         entries,
@@ -81,68 +80,104 @@ pub(super) fn promote_bmi2_shifts_with_entries(
         environment,
         target::X86TargetFeature::Bmi2,
         |block| {
-            for inst in &mut block.instructions {
-                #[allow(
-                    clippy::wildcard_enum_match_arm,
-                    reason = "subset dispatch over variable shift kinds in 600+ variant SelectedInstructionKind"
-                )]
-                let replacement = match inst.kind {
-                    SelectedInstructionKind::WrappingShiftLeftI64 => {
-                        Some(SelectedInstructionKind::Bmi2WrappingShiftI64 {
-                            direction: Dir::Left,
-                        })
-                    }
-                    SelectedInstructionKind::WrappingShiftRightU64 => {
-                        Some(SelectedInstructionKind::Bmi2WrappingShiftI64 {
-                            direction: Dir::RightLogical,
-                        })
-                    }
-                    SelectedInstructionKind::WrappingShiftRightI64 => {
-                        Some(SelectedInstructionKind::Bmi2WrappingShiftI64 {
-                            direction: Dir::RightArithmetic,
-                        })
-                    }
-                    SelectedInstructionKind::ExactShiftLeftI64 {
-                        obligation,
-                        accepted_fact,
-                    } => Some(SelectedInstructionKind::Bmi2ExactShiftI64 {
-                        direction: Dir::Left,
-                        obligation,
-                        accepted_fact,
-                    }),
-                    SelectedInstructionKind::ExactShiftRightU64 {
-                        obligation,
-                        accepted_fact,
-                    } => Some(SelectedInstructionKind::Bmi2ExactShiftI64 {
-                        direction: Dir::RightLogical,
-                        obligation,
-                        accepted_fact,
-                    }),
-                    SelectedInstructionKind::ExactShiftRightI64 {
-                        obligation,
-                        accepted_fact,
-                    } => Some(SelectedInstructionKind::Bmi2ExactShiftI64 {
-                        direction: Dir::RightArithmetic,
-                        obligation,
-                        accepted_fact,
-                    }),
-                    _ => None,
-                };
-                if let Some(new_kind) = replacement {
-                    inst.kind = new_kind;
-                    inst.constraint = shift_row.key;
-                    for operand in &mut inst.operands {
-                        operand.fixed_view = None;
-                        operand.early_clobber = false;
-                        operand.tied_to = None;
-                    }
-                    inst.implicit_uses = (shift_row.implicit_uses).as_slice().into();
-                    inst.implicit_defs = (shift_row.implicit_defs).as_slice().into();
-                    inst.clobbers = (shift_row.clobbers).as_slice().into();
-                }
-            }
+            promote_block_shifts(block, shift_row);
         },
     );
+}
+
+/// Untie variable shifts before speculation only for a deployment guarantee.
+/// A branch-local CPU probe can authorize the late rewrite but cannot
+/// authorize hoisting an instruction above the probe.
+pub(super) fn prepare_diamond_shifts(
+    function: &mut SelectedFunction,
+    deployment: target::X86FeatureSet,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+) -> bool {
+    if environment.target().architecture != target::Architecture::X86_64
+        || !deployment.contains(target::X86TargetFeature::Bmi2)
+        || function.blocks.len() < 3
+    {
+        return false;
+    }
+    let Some(shift_row) = environment.constraint(keys.add_i64) else {
+        return false;
+    };
+    let mut changed = false;
+    for block in &mut function.blocks {
+        changed |= promote_block_shifts(block, shift_row);
+    }
+    changed
+}
+
+fn promote_block_shifts(
+    block: &mut SelectedBlock,
+    shift_row: &RegisterInstructionConstraint,
+) -> bool {
+    use selected_instructions::instructions::Bmi2ShiftDirection as Dir;
+    let mut changed = false;
+    for inst in &mut block.instructions {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over variable shift kinds in 600+ variant SelectedInstructionKind"
+        )]
+        let replacement = match inst.kind {
+            SelectedInstructionKind::WrappingShiftLeftI64 => {
+                Some(SelectedInstructionKind::Bmi2WrappingShiftI64 {
+                    direction: Dir::Left,
+                })
+            }
+            SelectedInstructionKind::WrappingShiftRightU64 => {
+                Some(SelectedInstructionKind::Bmi2WrappingShiftI64 {
+                    direction: Dir::RightLogical,
+                })
+            }
+            SelectedInstructionKind::WrappingShiftRightI64 => {
+                Some(SelectedInstructionKind::Bmi2WrappingShiftI64 {
+                    direction: Dir::RightArithmetic,
+                })
+            }
+            SelectedInstructionKind::ExactShiftLeftI64 {
+                obligation,
+                accepted_fact,
+            } => Some(SelectedInstructionKind::Bmi2ExactShiftI64 {
+                direction: Dir::Left,
+                obligation,
+                accepted_fact,
+            }),
+            SelectedInstructionKind::ExactShiftRightU64 {
+                obligation,
+                accepted_fact,
+            } => Some(SelectedInstructionKind::Bmi2ExactShiftI64 {
+                direction: Dir::RightLogical,
+                obligation,
+                accepted_fact,
+            }),
+            SelectedInstructionKind::ExactShiftRightI64 {
+                obligation,
+                accepted_fact,
+            } => Some(SelectedInstructionKind::Bmi2ExactShiftI64 {
+                direction: Dir::RightArithmetic,
+                obligation,
+                accepted_fact,
+            }),
+            _ => None,
+        };
+        if let Some(new_kind) = replacement {
+            changed = true;
+            inst.kind = new_kind;
+            inst.constraint = shift_row.key;
+            for operand in &mut inst.operands {
+                operand.fixed_view = None;
+                operand.early_clobber = false;
+                operand.tied_to = None;
+            }
+            inst.implicit_uses = (shift_row.implicit_uses).as_slice().into();
+            inst.implicit_defs = (shift_row.implicit_defs).as_slice().into();
+            inst.clobbers = (shift_row.clobbers).as_slice().into();
+        }
+    }
+    changed
 }
 
 /// Upgrade surviving scalar byte-copy and zero-fill loops where AVX2 is proved.
@@ -607,7 +642,7 @@ pub(super) fn alloc_value_id(next_value_id: &mut u64) -> ValueId {
 
 pub(super) enum PromotionMode<'a> {
     Explicit(
-        Option<crate::aegraph::EntryRanges<'a>>,
+        &'a mut Option<Arc<SelectedValueRanges>>,
         Option<(
             &'a selected_instructions::SelectedProgramContracts,
             &'a mut FunctionMachineContext,
@@ -966,15 +1001,23 @@ pub(super) fn promote_function(
     let compaction_scratch = &mut scratch.compaction;
     let reconcile_scratch = &mut scratch.reconcile;
     let mut baseline;
-    let (proved_value_ranges, fold_rotates, publication, machine) = match mode {
+    let (selected_value_ranges, program, publication, machine) = match mode {
         PromotionMode::Explicit(ranges, Some((program, machine))) => {
-            (ranges, true, Some(program.publication()), machine)
+            (ranges, Some(program), Some(program.publication()), machine)
         }
         PromotionMode::Explicit(ranges, None) => {
             baseline = FunctionMachineContext::baseline(function, environment);
-            (ranges, true, None, &mut baseline)
+            (ranges, None, None, &mut baseline)
         }
     };
+    let fold_rotates = true;
+    let initial_ranges = program.and_then(|contracts| {
+        crate::aegraph::EntryRanges::for_streamed_machine(
+            contracts,
+            function.machine,
+            selected_value_ranges.as_deref(),
+        )
+    });
     let mut op_mask = scan_function_op_mask(function);
     let initial_has_probe = (op_mask & OP_CPU_PROBE) != 0;
     let has_foreign_call = (op_mask & OP_FOREIGN_CALL) != 0;
@@ -987,7 +1030,7 @@ pub(super) fn promote_function(
                 environment,
                 keys,
                 gpr64_class,
-                proved_value_ranges,
+                proved_value_ranges: initial_ranges,
                 model: &model,
                 machine,
                 known_has_candidate: (op_mask & OP_AEGRAPH_PURE) != 0,
@@ -995,14 +1038,7 @@ pub(super) fn promote_function(
             },
         );
         if changed {
-            selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                function,
-                compaction_scratch,
-            );
-            selected_instructions::compaction::renumber_function_with_scratch(
-                function,
-                compaction_scratch,
-            );
+            compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         }
         let cfg_is_acyclic = !cfg_has_cycle_with_scratch(
             function,
@@ -1014,10 +1050,18 @@ pub(super) fn promote_function(
         return Ok((changed, cfg_is_acyclic));
     }
 
-    let original_parameters = proved_value_ranges
+    // In debug builds, independently cross-check ABI identity against the
+    // full compaction maps used below. This does not restrict results to inputs.
+    let original_parameters = initial_ranges
+        .filter(|_| cfg!(debug_assertions))
         .and_then(crate::aegraph::EntryRanges::selected)
         .filter(|ranges| !ranges.register_ranges.is_empty())
-        .map(|_| crate::aegraph::EntryRanges::snapshot_parameters(function));
+        .map(|ranges| {
+            (
+                ranges.clone(),
+                crate::aegraph::EntryRanges::snapshot_parameters(function),
+            )
+        });
     let mut mutated = false;
     slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_set);
     let multi_def_vregs = multi_def_set;
@@ -1094,14 +1138,7 @@ pub(super) fn promote_function(
             |_| false,
             reconcile_scratch,
         );
-        selected_instructions::compaction::prune_dead_metadata_with_scratch(
-            function,
-            compaction_scratch,
-        );
-        selected_instructions::compaction::renumber_function_with_scratch(
-            function,
-            compaction_scratch,
-        );
+        compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
             function,
             cfg_cleanup_scratch,
@@ -1129,14 +1166,7 @@ pub(super) fn promote_function(
             |_| false,
             reconcile_scratch,
         );
-        selected_instructions::compaction::prune_dead_metadata_with_scratch(
-            function,
-            compaction_scratch,
-        );
-        selected_instructions::compaction::renumber_function_with_scratch(
-            function,
-            compaction_scratch,
-        );
+        compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
     slot_sizes.clear();
@@ -1287,6 +1317,10 @@ pub(super) fn promote_function(
         (false, true, licm::HoistOutcome::Acyclic)
     };
     if licm1_outcome == licm::HoistOutcome::Changed {
+        if let Some(ranges) = selected_value_ranges.as_mut() {
+            Arc::make_mut(ranges)
+                .remap_registers(|old| (!licm_scratch.invalidated(old)).then_some(old));
+        }
         mutated = true;
         machine_fresh = false;
         dirty_for_machine = true;
@@ -1481,14 +1515,7 @@ pub(super) fn promote_function(
             |id| mem_delete.contains(&id),
             reconcile_scratch,
         );
-        selected_instructions::compaction::prune_dead_metadata_with_scratch(
-            function,
-            compaction_scratch,
-        );
-        selected_instructions::compaction::renumber_function_with_scratch(
-            function,
-            compaction_scratch,
-        );
+        compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
     }
 
     // Contract empty EdgeTransfer/Jump blocks left by vector promotion and merge
@@ -1588,14 +1615,7 @@ pub(super) fn promote_function(
                 |_| false,
                 reconcile_scratch,
             );
-            selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                function,
-                compaction_scratch,
-            );
-            selected_instructions::compaction::renumber_function_with_scratch(
-                function,
-                compaction_scratch,
-            );
+            compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         } else {
             slot_analysis::collect_multi_def_vregs_into(
                 function,
@@ -1765,14 +1785,7 @@ pub(super) fn promote_function(
                 |_| false,
                 reconcile_scratch,
             );
-            selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                function,
-                compaction_scratch,
-            );
-            selected_instructions::compaction::renumber_function_with_scratch(
-                function,
-                compaction_scratch,
-            );
+            compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         }
     } else if mid_dce_changed || movemask_fused {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
@@ -1814,14 +1827,7 @@ pub(super) fn promote_function(
                 |_| false,
                 reconcile_scratch,
             );
-            selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                function,
-                compaction_scratch,
-            );
-            selected_instructions::compaction::renumber_function_with_scratch(
-                function,
-                compaction_scratch,
-            );
+            compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         } else {
             multi_def_fresh = true;
         }
@@ -1833,7 +1839,13 @@ pub(super) fn promote_function(
     // if-conversion and addressing-mode folding so constant induction indices
     // expose immediate-offset loads/stores and load/store pairing.
     if !cfg_is_acyclic
-        && loop_unroll::unroll_tiny_constant_loops(function, environment, keys, gpr64_class)
+        && loop_unroll::unroll_with_ranges(
+            function,
+            environment,
+            keys,
+            gpr64_class,
+            selected_value_ranges,
+        )
     {
         machine_fresh = false;
         cfg_mutated = true;
@@ -1862,14 +1874,7 @@ pub(super) fn promote_function(
             |_| false,
             reconcile_scratch,
         );
-        selected_instructions::compaction::prune_dead_metadata_with_scratch(
-            function,
-            compaction_scratch,
-        );
-        selected_instructions::compaction::renumber_function_with_scratch(
-            function,
-            compaction_scratch,
-        );
+        compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
     }
 
     // If-convert simple side-effect-free scalar diamonds/triangles to `SelectI64`
@@ -1879,6 +1884,12 @@ pub(super) fn promote_function(
     let mut diamond_if_converted = false;
     let mut flag_or_ccmp_folded = false;
     if function.blocks.len() >= 3 && (op_mask & OP_COND_BRANCH) != 0 {
+        mutated |= prepare_diamond_shifts(
+            function,
+            machine.deployment_x86_features(),
+            environment,
+            keys,
+        );
         for _ in 0..6 {
             if !if_convert::if_convert_diamonds_in(
                 function,
@@ -1888,16 +1899,14 @@ pub(super) fn promote_function(
                 if_convert::IfConvertOptions {
                     publication,
                     scratch: Some(if_convert_scratch),
-                    ..Default::default()
+                    ranges: selected_value_ranges.as_deref(),
                 },
             ) {
                 break;
             }
             diamond_if_converted = true;
-            selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                function,
-                compaction_scratch,
-            );
+            invalidate_hoisted_ranges(selected_value_ranges, if_convert_scratch);
+            compaction_scratch.prune(function, selected_value_ranges.as_mut().map(Arc::make_mut));
             crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
                 function,
                 cfg_cleanup_scratch,
@@ -1955,14 +1964,7 @@ pub(super) fn promote_function(
             |_| false,
             reconcile_scratch,
         );
-        selected_instructions::compaction::prune_dead_metadata_with_scratch(
-            function,
-            compaction_scratch,
-        );
-        selected_instructions::compaction::renumber_function_with_scratch(
-            function,
-            compaction_scratch,
-        );
+        compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         op_mask = scan_function_op_mask(function);
     } else if flag_or_ccmp_folded {
         mutated = true;
@@ -1990,14 +1992,7 @@ pub(super) fn promote_function(
                 reconcile_scratch,
             );
         }
-        selected_instructions::compaction::prune_dead_metadata_with_scratch(
-            function,
-            compaction_scratch,
-        );
-        selected_instructions::compaction::renumber_function_with_scratch(
-            function,
-            compaction_scratch,
-        );
+        compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         op_mask = scan_function_op_mask(function);
     }
 
@@ -2032,6 +2027,10 @@ pub(super) fn promote_function(
             },
         ) == licm::HoistOutcome::Changed
         {
+            if let Some(ranges) = selected_value_ranges.as_mut() {
+                Arc::make_mut(ranges)
+                    .remap_registers(|old| (!licm_scratch.invalidated(old)).then_some(old));
+            }
             mutated = true;
             machine_fresh = false;
             multi_def_fresh = false;
@@ -2063,14 +2062,7 @@ pub(super) fn promote_function(
                 |_| false,
                 reconcile_scratch,
             );
-            selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                function,
-                compaction_scratch,
-            );
-            selected_instructions::compaction::renumber_function_with_scratch(
-                function,
-                compaction_scratch,
-            );
+            compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
             op_mask = scan_function_op_mask(function);
         }
     }
@@ -2112,15 +2104,28 @@ pub(super) fn promote_function(
                 row.push((true, consumer_id));
             },
         );
-    let remapped = original_parameters
-        .as_ref()
-        .and_then(|(before_machine, before_params)| {
-            proved_value_ranges?.remap_parameters_from_snapshot(
-                *before_machine,
-                before_params,
-                function,
-            )
-        });
+    let proved_value_ranges = program.and_then(|contracts| {
+        crate::aegraph::EntryRanges::for_streamed_machine(
+            contracts,
+            function.machine,
+            selected_value_ranges.as_deref(),
+        )
+    });
+    if let Some((original, (machine_id, parameters))) = original_parameters
+        && let Some(entry) = proved_value_ranges
+        && let Some(expected) = entry
+            .with_remapped_parameters(Some(&original))
+            .and_then(|before| {
+                before.remap_parameters_from_snapshot(machine_id, &parameters, function)
+            })
+    {
+        debug_assert!(expected.register_ranges.iter().all(|&(register, range)| {
+            selected_value_ranges
+                .as_deref()
+                .and_then(|current| current.register_range(register))
+                == Some(range)
+        }));
+    }
     let (should_run_aegraph, has_pure_aeg) = {
         #[cfg(not(feature = "dag-bytes"))]
         {
@@ -2187,8 +2192,7 @@ pub(super) fn promote_function(
                 environment,
                 keys,
                 gpr64_class,
-                proved_value_ranges: proved_value_ranges
-                    .and_then(|ranges| ranges.with_remapped_parameters(remapped.as_ref())),
+                proved_value_ranges,
                 model: &model,
                 machine,
                 known_has_candidate: has_pure_aeg,
@@ -2220,11 +2224,12 @@ pub(super) fn promote_function(
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
     let mul_reduced = (op_mask & OP_MULTIPLY) != 0
-        && strength_reduce::strength_reduce_constant_multiplies(
+        && strength_reduce::reduce_products_with_ranges(
             function,
             environment,
             keys,
             gpr64_class,
+            selected_value_ranges.as_deref(),
         );
     let shift_fused = ((op_mask & OP_SHIFT_IMM) != 0 || mul_reduced)
         && strength_reduce::fuse_shifted_alu_and_adds(function, environment, keys, gpr64_class);
@@ -2319,10 +2324,7 @@ pub(super) fn promote_function(
             |_| false,
             reconcile_scratch,
         );
-        selected_instructions::compaction::prune_dead_metadata_with_scratch(
-            function,
-            compaction_scratch,
-        );
+        compaction_scratch.prune(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         let mut post_addr_if_converted = false;
         if folded_address && function.blocks.len() >= 3 && (op_mask & OP_COND_BRANCH) != 0 {
             for _ in 0..6 {
@@ -2334,16 +2336,15 @@ pub(super) fn promote_function(
                     if_convert::IfConvertOptions {
                         publication,
                         scratch: Some(if_convert_scratch),
-                        ..Default::default()
+                        ranges: selected_value_ranges.as_deref(),
                     },
                 ) {
                     break;
                 }
                 post_addr_if_converted = true;
-                selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                    function,
-                    compaction_scratch,
-                );
+                invalidate_hoisted_ranges(selected_value_ranges, if_convert_scratch);
+                compaction_scratch
+                    .prune(function, selected_value_ranges.as_mut().map(Arc::make_mut));
                 crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
                     function,
                     cfg_cleanup_scratch,
@@ -2396,10 +2397,8 @@ pub(super) fn promote_function(
                     |_| false,
                     reconcile_scratch,
                 );
-                selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                    function,
-                    compaction_scratch,
-                );
+                compaction_scratch
+                    .prune(function, selected_value_ranges.as_mut().map(Arc::make_mut));
             }
         }
         if !post_addr_if_converted
@@ -2437,15 +2436,9 @@ pub(super) fn promote_function(
                 |_| false,
                 reconcile_scratch,
             );
-            selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                function,
-                compaction_scratch,
-            );
+            compaction_scratch.prune(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         }
-        selected_instructions::compaction::renumber_function_with_scratch(
-            function,
-            compaction_scratch,
-        );
+        compaction_scratch.renumber(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         if is_aarch64 || keys.branch_if_zero.is_some() {
             op_mask = scan_function_op_mask(function);
         }
@@ -2458,14 +2451,7 @@ pub(super) fn promote_function(
         | (is_aarch64 && pair_memory::pair_aarch64_loads_and_stores(function, environment, keys))
     {
         mutated = true;
-        selected_instructions::compaction::prune_dead_metadata_with_scratch(
-            function,
-            compaction_scratch,
-        );
-        selected_instructions::compaction::renumber_function_with_scratch(
-            function,
-            compaction_scratch,
-        );
+        compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
     }
 
     // Fuse trailing `CompareI64Zero` / `CompareI64Immediate(0)` + `b.eq`/`b.ne`
@@ -2476,14 +2462,7 @@ pub(super) fn promote_function(
         && cleanup::fuse_compare_zero_branches(function, environment, keys)
     {
         mutated = true;
-        selected_instructions::compaction::prune_dead_metadata_with_scratch(
-            function,
-            compaction_scratch,
-        );
-        selected_instructions::compaction::renumber_function_with_scratch(
-            function,
-            compaction_scratch,
-        );
+        compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
     }
     Ok((mutated, cfg_is_acyclic))
 }

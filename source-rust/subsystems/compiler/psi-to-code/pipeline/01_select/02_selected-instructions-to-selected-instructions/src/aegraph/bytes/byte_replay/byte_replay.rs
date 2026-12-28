@@ -50,7 +50,10 @@ pub(super) fn graph(key: &str) -> Graph {
                     assert!(!opcode.is_empty() && latency.parse::<u32>().is_ok());
                     let mut fields = edges.split(',');
                     let cost = bytes(fields.next().unwrap());
-                    assert_eq!(matches!(opcode, "input" | "vector"), cost == Some(0));
+                    assert_eq!(
+                        matches!(opcode, "input" | "vector" | "vector256"),
+                        cost == Some(0)
+                    );
                     let children: Vec<usize> = fields.map(|child| child.parse().unwrap()).collect();
                     assert!(children.len() <= 3 && (cost != Some(0) || children.is_empty()));
                     Choice {
@@ -214,13 +217,30 @@ fn windows_compiler_scalar_cycle_with_an_independent_zero_vector() {
 }
 
 #[test]
+fn xmm_and_ymm_share_the_placement_bank() {
+    let mut region = graph("0,1 vector~0@0|vector256~0@0");
+    let prices = charge_outputs(&mut region, 3, "x86_64");
+    let relaxed = solve(&region, 100).unwrap();
+    let (answer, placement) =
+        super::byte_placement::minimum(&region, &relaxed, ",0,0", prices, 100, 1000)
+            .unwrap()
+            .unwrap();
+    assert_eq!(answer.bytes, 12);
+    assert_eq!(placement.saved.len(), 1);
+}
+
+#[test]
 fn inconsistent_bank_or_missing_scratch_price_cannot_certify_a_placement() {
     use super::byte_placement::minimum;
     let prices = CopyBytes {
         scalar: 3,
         vector: None,
     };
-    for key in ["0,1 vector~0@0|vector~0@0", "0 input~0@0;vector~0@0"] {
+    for key in [
+        "0,1 vector~0@0|vector~0@0",
+        "0 input~0@0;vector~0@0",
+        "0 vector~0@0;vector256~0@0",
+    ] {
         let region = graph(key);
         let relaxed = solve(&region, 100).unwrap();
         assert_eq!(

@@ -16,6 +16,7 @@ use calling_conventions::CallingPolicy;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instruction_analyses::FunctionMachineContext;
 use selected_instruction_analyses::access_footprint::analyze_loop_access_footprints;
+use std::sync::Arc;
 
 use selected_instruction_analyses::loop_optimization::legality::LoopVectorBank;
 use selected_instruction_analyses::loop_optimization::{
@@ -26,7 +27,9 @@ use selected_instruction_analyses::loop_optimization::{
     pairing::select_paired_evaluation, plan_loop_versioning,
 };
 use selected_instruction_analyses::simd_cost::SimdProfile;
-use selected_instructions::{SelectedBlockId, SelectedFunction, SelectedProgramContracts};
+use selected_instructions::{
+    SelectedBlockId, SelectedFunction, SelectedProgramContracts, SelectedValueRanges,
+};
 use target::{Architecture, CpuFeature, ObjectFormat, X86TargetFeature};
 #[cfg(test)]
 use target::{TargetCpuFeaturePolicies, X86FeatureSet};
@@ -103,12 +106,31 @@ pub(crate) fn optimize_function_with_entry(
     environment: &ValidatedTargetRegisterEnvironment,
     contracts: &SelectedProgramContracts,
     machines: &mut super::MachineContexts<'_>,
+    ranges: &mut Option<Arc<SelectedValueRanges>>,
 ) -> bool {
+    optimize_loops(
+        function,
+        entry,
+        environment,
+        Some(contracts),
+        Some(machines),
+        ranges,
+    ) > 0
+}
+
+fn optimize_loops(
+    function: &mut SelectedFunction,
+    entry: target::X86FeatureSet,
+    environment: &ValidatedTargetRegisterEnvironment,
+    contracts: Option<&SelectedProgramContracts>,
+    machines: Option<&mut super::MachineContexts<'_>>,
+    ranges: &mut Option<Arc<SelectedValueRanges>>,
+) -> usize {
     let is_checked_assembly = contracts
-        .function_abi(function.machine)
+        .and_then(|program| program.function_abi(function.machine))
         .is_some_and(|abi| abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some());
     if is_checked_assembly {
-        return false;
+        return 0;
     }
     let is_x86_64 = environment.target().architecture == Architecture::X86_64;
     let allow_runtime_versioning = is_x86_64
@@ -118,20 +140,28 @@ pub(crate) fn optimize_function_with_entry(
         );
     let mut function_rewritten = 0usize;
     let structural = function.contracts.structural.clone();
-    if is_x86_64 && let Some(machine) = machines.for_function(function, entry) {
+    if is_x86_64
+        && let Some(machines) = machines
+        && let Some(machine) = machines.for_function(function, entry)
+    {
         let report = optimize_with_machine(
             function,
             structural.as_ref(),
             environment,
             machine,
             allow_runtime_versioning,
+            ranges,
         );
         function_rewritten += report.widened_loops;
     }
-    let scalar_report =
-        scalar_loop::optimize_function_scalar_loops(function, structural.as_ref(), environment);
+    let scalar_report = scalar_loop::optimize_function_scalar_loops(
+        function,
+        structural.as_ref(),
+        environment,
+        ranges,
+    );
     function_rewritten += scalar_report.total_rewritten();
-    function_rewritten > 0
+    function_rewritten
 }
 
 /// Analyze and optionally widen all qualifying counted 128- or 256-bit loops across
@@ -141,15 +171,9 @@ pub(crate) fn optimize_program_loops(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
     contracts: Option<&SelectedProgramContracts>,
-) -> (usize, Vec<semantic_vocabulary::MachineId>) {
+) -> (usize, Vec<super::rewrites::RangeUpdate>) {
     let mut total_widened = 0usize;
     let mut changed = Vec::new();
-    let is_x86_64 = environment.target().architecture == Architecture::X86_64;
-    let allow_runtime_versioning = is_x86_64
-        && matches!(
-            environment.target().object_format,
-            ObjectFormat::Elf | ObjectFormat::MachO | ObjectFormat::Coff
-        );
     let entries = FunctionMachineContext::entry_features(
         functions,
         contracts,
@@ -163,35 +187,21 @@ pub(crate) fn optimize_program_loops(
     );
     let mut machines = contracts.map(|program| super::MachineContexts::new(program, environment));
     for (function, entry) in functions.iter_mut().zip(entries) {
-        let is_checked_assembly = contracts
-            .and_then(|program_contracts| program_contracts.function_abi(function.machine))
-            .is_some_and(|abi| {
-                abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
-            });
-        if is_checked_assembly {
-            continue;
-        }
-        let mut function_rewritten = 0usize;
-        let structural = function.contracts.structural.clone();
-        if is_x86_64
-            && let Some(machines) = &mut machines
-            && let Some(machine) = machines.for_function(function, entry)
+        let mut ranges =
+            contracts.and_then(|program| program.shared_selected_value_ranges(function.machine));
+        let function_rewritten = optimize_loops(
+            function,
+            entry,
+            environment,
+            contracts,
+            machines.as_mut(),
+            &mut ranges,
+        );
+        total_widened += function_rewritten;
+        if function_rewritten > 0
+            && let Some(ranges) = ranges
         {
-            let report = optimize_with_machine(
-                function,
-                structural.as_ref(),
-                environment,
-                machine,
-                allow_runtime_versioning,
-            );
-            function_rewritten += report.widened_loops;
-        }
-        let scalar_report =
-            scalar_loop::optimize_function_scalar_loops(function, structural.as_ref(), environment);
-        function_rewritten += scalar_report.total_rewritten();
-        if function_rewritten > 0 {
-            changed.push(function.machine);
-            total_widened += function_rewritten;
+            changed.push((function.machine, ranges));
         }
     }
     (total_widened, changed)
@@ -243,6 +253,7 @@ pub(crate) fn optimize_function_loops_with_versioning(
         environment,
         &mut machine,
         allow_runtime_versioning,
+        &mut None,
     )
 }
 
@@ -252,7 +263,9 @@ fn optimize_with_machine(
     environment: &ValidatedTargetRegisterEnvironment,
     machine: &mut FunctionMachineContext,
     allow_runtime_versioning: bool,
+    ranges: &mut Option<Arc<SelectedValueRanges>>,
 ) -> FunctionLoopOptimizationReport {
+    let original_blocks = function.blocks.len();
     let discovered = discover_counted_vector_loops(function);
     let mut report = FunctionLoopOptimizationReport::default();
     if discovered.is_empty() {
@@ -320,8 +333,11 @@ fn optimize_with_machine(
     }
 
     if report.widened_loops > 0 {
-        selected_instructions::compaction::prune_dead_metadata(function);
-        selected_instructions::compaction::renumber_function(function);
+        let mut ranges = ranges.as_mut().map(Arc::make_mut);
+        if let Some(ranges) = ranges.as_deref_mut() {
+            ranges.after_loop_vectorization(function, original_blocks);
+        }
+        selected_instructions::compaction::compact_with_ranges(function, ranges);
     }
 
     report
@@ -544,8 +560,7 @@ pub(crate) fn optimize_function_loops(
     }
 
     if report.widened_loops > 0 {
-        selected_instructions::compaction::prune_dead_metadata(function);
-        selected_instructions::compaction::renumber_function(function);
+        selected_instructions::compaction::compact_with_ranges(function, None);
     }
 
     report

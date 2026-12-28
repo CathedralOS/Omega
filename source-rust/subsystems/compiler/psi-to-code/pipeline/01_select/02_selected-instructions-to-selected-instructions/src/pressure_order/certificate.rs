@@ -11,6 +11,66 @@ use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 
 const NO_SOURCE: u32 = u32::MAX;
 
+/// A DAG plan names original rows, so the only permitted change is order.
+/// Check inversions directly, independently of the planner's dependency
+/// bitsets. No row in a window reads implicit units, so only the final
+/// clobber of each architectural unit is observable outside the window.
+pub(super) fn valid_window(
+    rows: &[selected_instructions::SelectedInstruction],
+    order: &[usize],
+    edge_arguments: &selected_instructions::scratch::StampSet,
+) -> bool {
+    if order.len() != rows.len() {
+        return false;
+    }
+    let mut rank = vec![usize::MAX; rows.len()];
+    for (position, &original) in order.iter().enumerate() {
+        if original >= rows.len() || rank[original] != usize::MAX {
+            return false;
+        }
+        rank[original] = position;
+    }
+    for (index, row) in rows.iter().enumerate() {
+        if !super::dag::movable(row)
+            || row
+                .vreg_defs()
+                .any(|value| edge_arguments.contains(value.0))
+        {
+            return false;
+        }
+        for (earlier, prior) in rows[..index].iter().enumerate() {
+            if rank[earlier] < rank[index] {
+                continue;
+            }
+            if (super::dag::load(row.kind) && super::dag::load(prior.kind))
+                || prior
+                    .vreg_defs()
+                    .any(|output| row.vreg_uses().any(|input| output == input))
+                || row.vreg_defs().any(|output| {
+                    prior
+                        .operands
+                        .iter()
+                        .any(|operand| operand.virtual_register == output)
+                })
+            {
+                return false;
+            }
+        }
+        for unit in &row.clobbers {
+            if !rows[index + 1..]
+                .iter()
+                .any(|other| other.clobbers.contains(unit))
+                && order[rank[index] + 1..]
+                    .iter()
+                    .any(|&other| rows[other].clobbers.contains(unit))
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 pub(super) fn valid(
     before: &SelectedFunction,

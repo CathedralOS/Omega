@@ -438,6 +438,183 @@ fn build_vector_loop_function(
     }
 }
 
+pub(super) fn extend_header_bound(
+    function: &mut SelectedFunction,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+) {
+    let mut compare = function.blocks[1].instructions.pop().unwrap();
+    let original = compare.operands[1].virtual_register;
+    let result = VirtualRegisterId(u32::try_from(function.virtual_registers.len()).unwrap());
+    let instruction = function.blocks.maximum_instruction_id().unwrap().0 + 1;
+    function.virtual_registers.push(VirtualRegister {
+        id: result,
+        class: compare.operands[1].class,
+        scalar_type: u64_type(),
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: SelectedInstructionId(instruction),
+            operand: 1,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    });
+    compare.operands[1].virtual_register = result;
+    function.blocks[1].instructions = vec![
+        inst(
+            instruction,
+            SelectedInstructionKind::ZeroExtendU32,
+            environment.selected_keys().copy_i64,
+            &[original, result],
+            environment,
+        ),
+        compare,
+    ];
+}
+
+fn vector_loop_with_extended_bound(
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+) -> SelectedFunction {
+    let mut function = build_vector_loop_function(
+        environment,
+        None,
+        4,
+        4,
+        SelectedInstructionKind::PackedAddF32x4Reg,
+        environment.selected_keys().packed_add_f32x4_reg.unwrap(),
+    );
+    extend_header_bound(&mut function, environment);
+    function
+}
+
+#[test]
+fn vector_loop_computes_the_extended_bound_before_entering_the_wide_guard() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let mut function = vector_loop_with_extended_bound(&environment);
+    let report = optimize_function_loops(
+        &mut function,
+        Some(&disjoint_contract()),
+        &environment,
+        LoopFeatureAvailability::GuaranteedAvx2,
+    );
+    assert_eq!(report.widened_loops, 1);
+    let setup = function.blocks[0].instructions.last().unwrap();
+    assert_eq!(setup.kind, SelectedInstructionKind::ZeroExtendU32);
+    let bound = setup.operands[1].virtual_register;
+    assert_eq!(function.blocks[1].instructions.len(), 1);
+    assert_eq!(
+        function.blocks[1].instructions[0].operands[1].virtual_register,
+        bound
+    );
+    let SelectedTerminator::Jump { successor, .. } = &function.blocks[0].terminator else {
+        panic!("expected preheader jump");
+    };
+    assert_ne!(successor.block, function.blocks[1].id);
+    let guard = &function.blocks[function.block_index(successor.block).unwrap()];
+    assert_eq!(guard.instructions[0].operands[1].virtual_register, bound);
+    verify_selected_function_invariants_with_scratch(
+        &function,
+        &mut SelectedInvariantScratch::default(),
+    )
+    .unwrap();
+}
+
+fn append_index_copy(
+    function: &mut SelectedFunction,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+) {
+    let index = function.blocks[1].instructions[1].operands[0].virtual_register;
+    let mut temporary = function.virtual_registers.last().unwrap().clone();
+    temporary.id = VirtualRegisterId(u32::try_from(function.virtual_registers.len()).unwrap());
+    temporary.origin = VirtualRegisterOrigin::InstructionScratch {
+        instruction: SelectedInstructionId(12),
+        operand: 1,
+    };
+    function.blocks[1].instructions.push(inst(
+        12,
+        SelectedInstructionKind::CopyI64,
+        environment.selected_keys().copy_i64,
+        &[index, temporary.id],
+        environment,
+    ));
+    function.virtual_registers.push(temporary);
+}
+
+#[test]
+fn flag_preserving_index_copy_stays_in_the_cleanup_header() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let mut function = vector_loop_with_extended_bound(&environment);
+    append_index_copy(&mut function, &environment);
+    let report = optimize_function_loops(
+        &mut function,
+        Some(&disjoint_contract()),
+        &environment,
+        LoopFeatureAvailability::GuaranteedAvx2,
+    );
+    assert_eq!(report.widened_loops, 1);
+    let header = &function.blocks[1].instructions;
+    assert_eq!(header[0].kind, SelectedInstructionKind::CompareI64);
+    assert_eq!(header[1].kind, SelectedInstructionKind::CopyI64);
+    assert_eq!(
+        header[0].operands[0].virtual_register,
+        header[1].operands[0].virtual_register
+    );
+}
+
+#[test]
+fn counted_header_rejects_effects_carried_bounds_and_a_flag_clobber_after_compare() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = environment.selected_keys();
+    let base = vector_loop_with_extended_bound(&environment);
+    let index = base.blocks[1].instructions[1].operands[0].virtual_register;
+    let bound = base.blocks[1].instructions[1].operands[1].virtual_register;
+    let mut store = base.clone();
+    store.blocks[1].instructions.push(inst(
+        12,
+        SelectedInstructionKind::StoreIndexed {
+            byte_offset: 0,
+            byte_size: 8,
+            scale: 8,
+        },
+        keys.store_indexed.unwrap(),
+        &[VirtualRegisterId(0), index, VirtualRegisterId(3)],
+        &environment,
+    ));
+    store.blocks[1].instructions.rotate_right(1);
+
+    let mut recurrence = base.clone();
+    recurrence.blocks[1].instructions[0] = inst(
+        11,
+        SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
+        keys.add_i64_immediate,
+        &[bound, bound],
+        &environment,
+    );
+    let mut varying = base.clone();
+    varying.blocks[1].instructions[0].operands[0].virtual_register = index;
+    let mut clobber = base;
+    append_index_copy(&mut clobber, &environment);
+    let destination = clobber.blocks[1].instructions[2].operands[1].virtual_register;
+    clobber.blocks[1].instructions[2] = inst(
+        12,
+        SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
+        keys.add_i64_immediate,
+        &[index, destination],
+        &environment,
+    );
+
+    for mut function in [store, recurrence, varying, clobber] {
+        let before = function.clone();
+        let report = optimize_function_loops(
+            &mut function,
+            Some(&disjoint_contract()),
+            &environment,
+            LoopFeatureAvailability::GuaranteedAvx2,
+        );
+        assert_eq!(report.widened_loops, 0);
+        assert!(report.decisions.is_empty());
+        assert_eq!(function, before);
+    }
+}
+
 #[test]
 fn portable_128b_contiguous_loop_widens_to_ymm_with_avx2_and_preserves_invariants() {
     let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();

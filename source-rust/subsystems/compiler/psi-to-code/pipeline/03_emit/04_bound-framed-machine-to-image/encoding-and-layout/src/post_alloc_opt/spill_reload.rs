@@ -1352,6 +1352,85 @@ fn is_rewritable_row(
         && (foreign_sites.is_empty() || !foreign_sites.matches_row(row))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StackMove {
+    Load,
+    Store,
+}
+
+/// Only whole, single-instruction GPR moves with an unmodified stack base.
+fn stack_move(
+    bytes: &[u8],
+    architecture: Architecture,
+    direction: StackMove,
+) -> Option<(u8, SlotKey)> {
+    match architecture {
+        Architecture::X86_64 => match_x86_64_stack_operand(
+            bytes,
+            match direction {
+                StackMove::Load => 0x8b,
+                StackMove::Store => 0x89,
+            },
+        ),
+        Architecture::Aarch64 => {
+            let access = match_single_mem_op(read_u32_le(bytes)?)?;
+            if access.is_load != (direction == StackMove::Load)
+                || access.class != SingleRegClass::X
+                || access.rn != u32::from(AARCH64_SP)
+                || access.rt >= 31
+            {
+                return None;
+            }
+            Some((access.rt as u8, SlotKey::new(access.offset, 8)?))
+        }
+        Architecture::Riscv64
+        | Architecture::Alpha
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => None,
+    }
+}
+
+pub(super) fn has_stack_reload(fragment: &FunctionFragment, architecture: Architecture) -> bool {
+    fragment
+        .instructions()
+        .any(|row| stack_move(&row.bytes, architecture, StackMove::Load).is_some())
+}
+
+/// A second full store to the same private slot kills the first. Never
+/// infer that a trailing store is dead just because the block ends.
+pub(super) fn remove_overwritten_stores(
+    rows: &mut [FunctionFragmentInstructionSpan],
+    architecture: Architecture,
+    foreign_sites: &ForeignSiteSet,
+    escape: &StackEscapeInfo,
+) -> bool {
+    let mut changed = false;
+    let mut previous: Option<(usize, SlotKey)> = None;
+    for index in 0..rows.len() {
+        let row = &rows[index];
+        if !is_rewritable_row(row, foreign_sites) {
+            previous = None;
+            continue;
+        }
+        if row.bytes.is_empty() {
+            continue;
+        }
+        let Some((_, slot)) = stack_move(&row.bytes, architecture, StackMove::Store) else {
+            previous = None;
+            continue;
+        };
+        if let Some((prior, prior_slot)) = previous
+            && prior_slot == slot
+            && escape.is_slot_non_escaping(slot)
+        {
+            rows[prior].bytes.clear();
+            changed = true;
+        }
+        previous = Some((index, slot));
+    }
+    changed
+}
+
 fn step_row_analyze(
     row: &FunctionFragmentInstructionSpan,
     state: &mut SlotState,
@@ -1437,55 +1516,35 @@ fn step_row_rewrite(
         return false;
     }
 
-    if is_rewritable_row(row, foreign_sites) {
+    if is_rewritable_row(row, foreign_sites)
+        && let Some((destination, key)) = stack_move(&row.bytes, architecture, StackMove::Load)
+    {
+        // A dword store establishes only the low bits. Even a
+        // same-register reload must zero the high half.
+        if key.size.get() == 8 && state.get(usize::from(destination)) == Some(key) {
+            row.bytes.clear();
+            return true;
+        }
+        let source = state.find_reg_holding(key, register_count);
+        state.set(usize::from(destination), Some(key));
+        let Some(source) = source else {
+            return false;
+        };
         match architecture {
             Architecture::X86_64 => {
-                if let Some((destination, key)) = match_x86_64_stack_operand(&row.bytes, 0x8b) {
-                    // A dword store establishes only the low bits. Even a
-                    // same-register reload must zero the high half.
-                    if key.size.get() == 8 && state.get(usize::from(destination)) == Some(key) {
-                        row.bytes.clear();
-                        return true;
-                    }
-                    if let Some(source) = state.find_reg_holding(key, register_count) {
-                        encode_x86_64_copy(source, destination, key.size.get(), &mut row.bytes);
-                        state.set(usize::from(destination), Some(key));
-                        return true;
-                    }
-                    state.set(usize::from(destination), Some(key));
-                    return false;
-                }
+                encode_x86_64_copy(source, destination, key.size.get(), &mut row.bytes);
             }
             Architecture::Aarch64 => {
-                if let Some(word) = read_u32_le(&row.bytes)
-                    && let Some(mem_op) = match_single_mem_op(word)
-                    && mem_op.is_load
-                    && mem_op.class == SingleRegClass::X
-                    && mem_op.rn == u32::from(AARCH64_SP)
-                    && mem_op.rt < 31
-                    && let Some(key) = SlotKey::new(mem_op.offset, 8)
-                {
-                    let destination = mem_op.rt as u8;
-                    if state.get(usize::from(destination)) == Some(key) {
-                        row.bytes.clear();
-                        return true;
-                    }
-                    if let Some(source) = state.find_reg_holding(key, register_count) {
-                        let mov = encode_aarch64_mov_x(destination, source);
-                        row.bytes.clear();
-                        row.bytes.extend_from_slice(&mov.to_le_bytes());
-                        state.set(usize::from(destination), Some(key));
-                        return true;
-                    }
-                    state.set(usize::from(destination), Some(key));
-                    return false;
-                }
+                let mov = encode_aarch64_mov_x(destination, source);
+                row.bytes.clear();
+                row.bytes.extend_from_slice(&mov.to_le_bytes());
             }
             Architecture::Riscv64
             | Architecture::Alpha
             | Architecture::Wasm32
-            | Architecture::Wasm64 => {}
+            | Architecture::Wasm64 => unreachable!("no stack moves on this target"),
         }
+        return true;
     }
 
     match architecture {
@@ -1616,6 +1675,11 @@ fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeIn
         }) => {
             state.invalidate_overlapping_slot(offset, size);
         }
+        // An indexed stack store can reach even a private slot without
+        // first materializing its address in another register.
+        MemAccess::Store(MemLoc::Unknown) if decoded.reads & (1u128 << X86_RSP) != 0 => {
+            state.clear();
+        }
         MemAccess::Store(_) => {
             state.keep_only_non_escaping(escape);
         }
@@ -1662,6 +1726,7 @@ fn step_aarch64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeI
         }) => {
             state.invalidate_overlapping_slot(offset, size);
         }
+        MemAccess::Store(MemLoc::Unknown) if decoded.reads & REG_SP != 0 => state.clear(),
         MemAccess::Store(_) => {
             state.keep_only_non_escaping(escape);
         }

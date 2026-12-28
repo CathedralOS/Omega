@@ -189,6 +189,7 @@ pub(crate) fn verify_selected_value_ranges_contracts(
 
 pub(crate) fn verify_streamed_function_invariants(
     contracts: &selected_instructions::SelectedProgramContracts,
+    value_ranges: Option<&selected_instructions::SelectedValueRanges>,
     function: &SelectedFunction,
     ranges: &FunctionLiveRanges,
     homes: &FunctionRegisterHomes,
@@ -198,7 +199,9 @@ pub(crate) fn verify_streamed_function_invariants(
 ) -> Result<(), PostAllocationInvariantError> {
     verify_selected_function_invariants_with_scratch(function, &mut scratch.selected)
         .map_err(PostAllocationInvariantError::Selected)?;
-    if let Some(value_ranges) = contracts.selected_value_ranges(function.machine) {
+    if let Some(value_ranges) =
+        value_ranges.or_else(|| contracts.selected_value_ranges(function.machine))
+    {
         verify_selected_function_value_ranges(function, value_ranges)
             .map_err(PostAllocationInvariantError::Selected)?;
     }

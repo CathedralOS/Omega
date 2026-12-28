@@ -2,6 +2,7 @@
 // (including same-home interference across tied operands and edge bindings)
 // and rewrites the function in place, redensifying virtual register IDs.
 
+use crate::selected_rewrites::carries_exact_token;
 use crate::selected_rewrites::successors::terminator_successors;
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -317,22 +318,7 @@ pub(crate) fn admit<'source>(
             if instruction_slot_mentions(instruction, output) {
                 return Err(CopyRemovalError::UnsupportedUse);
             }
-            let is_exact_arithmetic = matches!(
-                instruction.kind,
-                SelectedInstructionKind::ExactAddI64 { .. }
-                    | SelectedInstructionKind::ExactSubtractI64 { .. }
-                    | SelectedInstructionKind::ExactMultiplyI64 { .. }
-                    | SelectedInstructionKind::ExactAddI64Immediate { .. }
-                    | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
-                    | SelectedInstructionKind::ExactMultiplyI64Immediate { .. }
-                    | SelectedInstructionKind::ExactDivideU64 { .. }
-                    | SelectedInstructionKind::ExactDivideI64 { .. }
-                    | SelectedInstructionKind::ExactRemainderU64 { .. }
-                    | SelectedInstructionKind::ExactRemainderI64 { .. }
-                    | SelectedInstructionKind::ExactShiftLeftI64 { .. }
-                    | SelectedInstructionKind::ExactShiftRightI64 { .. }
-                    | SelectedInstructionKind::ExactShiftRightU64 { .. }
-            );
+            let is_exact_arithmetic = carries_exact_token(&instruction.kind);
             for (operand_index, operand) in instruction.operands.iter().enumerate() {
                 if operand.virtual_register != output {
                     continue;

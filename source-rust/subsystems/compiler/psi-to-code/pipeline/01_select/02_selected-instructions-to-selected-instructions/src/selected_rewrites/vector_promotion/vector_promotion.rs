@@ -1,9 +1,14 @@
 use super::MachineContexts;
+use crate::selected_rewrites::rewrites::{RangeUpdate, publish_range_updates};
 use crate::selected_rewrites::successors::{
     terminator_successor_blocks, terminator_successors, terminator_successors_mut,
 };
 use selected_instruction_analyses::FunctionMachineContext;
+use selected_instructions::SelectedValueRanges;
+#[cfg(test)]
+use selected_instructions::compaction::prune_dead_metadata;
 use selected_instructions::scratch::StampMap;
+use std::sync::Arc;
 #[path = "vectors/slp.rs"]
 mod slp;
 // We lift memory-based `Packed*` selected instructions into register-resident
@@ -41,7 +46,7 @@ use register_model::{
     RegisterClassId, RegisterConstraintKey, RegisterInstructionConstraint, RegisterOperandAccess,
 };
 use selected_instructions::compaction::{
-    EdgeRegister, block_instructions, prune_dead_metadata, renumber_function, successor_registers,
+    EdgeRegister, block_instructions, renumber_function, successor_registers,
 };
 use selected_instructions::{
     FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockId, SelectedBlockOrigin,
@@ -83,7 +88,7 @@ fn is_checked_assembly_function(
 pub(super) struct PromotionFacts {
     external_win64: bool,
     late_x86_rewrites: bool,
-    may_have_mutated: bool,
+    ranges: Option<Arc<SelectedValueRanges>>,
 }
 
 fn has_feature_probe(function: &SelectedFunction) -> bool {
@@ -118,13 +123,12 @@ pub(crate) fn promote_and_simplify(
 
 /// Runs `PackedVectorPromotion` without taking `SelectedFunction` snapshots
 /// (which would bump `Arc` strong counts and trigger CoW clones on every
-/// mutation), returning a fail-closed list of machines whose
-/// `selected_value_ranges` must be invalidated.
+/// mutation). Publish compacted facts alongside the corresponding bodies.
 pub(crate) fn promote_and_simplify_functions(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
     options: PromoteAndSimplifyOptions<'_>,
-) -> Result<Vec<semantic_vocabulary::MachineId>, StructuralRewriteError> {
+) -> Result<Vec<RangeUpdate>, StructuralRewriteError> {
     let PromoteAndSimplifyOptions {
         contracts,
         search_policy,
@@ -179,7 +183,11 @@ pub(crate) fn promote_and_simplify_functions(
         block_promotion::PromoteScratch,
     ),
                (index, function): (usize, &mut SelectedFunction)| {
-        let mut facts = PromotionFacts::default();
+        let mut facts = PromotionFacts {
+            ranges: contracts
+                .and_then(|program| program.shared_selected_value_ranges(function.machine)),
+            ..Default::default()
+        };
         let mut isa = LoopIsa::Unavailable;
         let admitted = if let (Some(program), Some(machines)) = (contracts, machines) {
             let Some(machine) = machines.for_function(function, entries[index]) else {
@@ -198,31 +206,34 @@ pub(crate) fn promote_and_simplify_functions(
             if program.allows_auto_vectorization() {
                 isa = LoopIsa::for_target(program.profile(), machine.deployment_x86_features());
                 if slp::has_candidates(function) {
-                    slp::pack(function, environment, &keys, machine, program.profile());
+                    slp::pack(
+                        function,
+                        environment,
+                        &keys,
+                        machine,
+                        program.profile(),
+                        &mut facts.ranges,
+                    );
                     machine.refresh(function);
-                    facts.may_have_mutated = true;
                 }
             }
             Some((program, machine))
         } else {
             None
         };
-        let ranges = contracts.and_then(|contracts| {
-            crate::aegraph::EntryRanges::for_machine(contracts, function.machine)
-        });
-        let (promoted_mutated, cfg_is_acyclic) = promote_function(
+
+        let (_, cfg_is_acyclic) = promote_function(
             function,
             environment,
             &keys,
             &packed_keys,
             vec128_class,
             gpr64_class,
-            PromotionMode::Explicit(ranges, admitted),
+            PromotionMode::Explicit(&mut facts.ranges, admitted),
             search_policy,
             aegraph_emit_rows.as_ref(),
             promote_scratch,
         )?;
-        facts.may_have_mutated |= promoted_mutated;
         // Inlining and packed promotion can expose a sign extension that
         // selection saw as a conversion helper. The original scalar path
         // remains responsible for the last partial vector.
@@ -232,6 +243,7 @@ pub(crate) fn promote_and_simplify_functions(
             };
             // Clone only the optional structural contract instead of `Arc::clone(&function.contracts)`
             // so `vectorize_scalar_loops` does not trigger a full CoW clone of the contract chunk.
+            let original_blocks = function.blocks.len();
             let structural = function.contracts.structural.clone();
             vectorize_scalar_loops(
                 function,
@@ -247,7 +259,11 @@ pub(crate) fn promote_and_simplify_functions(
                 }
                 VectorizationError::MalformedLoop => StructuralRewriteError::custody(),
             })?;
-            facts.may_have_mutated = true;
+            if function.blocks.len() != original_blocks
+                && let Some(ranges) = facts.ranges.as_mut()
+            {
+                Arc::make_mut(ranges).after_loop_vectorization(function, original_blocks);
+            }
         }
         // On AArch64, NEON is architecturally baseline; upgrade surviving scalar
         // `CopyBytes` loops to 64-byte NEON `VectorCopyBytes` in functions admitted
@@ -257,7 +273,6 @@ pub(crate) fn promote_and_simplify_functions(
             && let Some(vector_copy_key) = keys.vector_copy_bytes
             && let Some(vector_copy_row) = environment.constraint(vector_copy_key)
         {
-            let mut promoted_copy = false;
             for block in &mut function.blocks {
                 for inst in &mut block.instructions {
                     if inst.kind == SelectedInstructionKind::CopyBytes {
@@ -266,11 +281,9 @@ pub(crate) fn promote_and_simplify_functions(
                         inst.implicit_uses = (vector_copy_row.implicit_uses.as_slice()).into();
                         inst.implicit_defs = (vector_copy_row.implicit_defs.as_slice()).into();
                         inst.clobbers = (vector_copy_row.clobbers.as_slice()).into();
-                        promoted_copy = true;
                     }
                 }
             }
-            facts.may_have_mutated |= promoted_copy;
         }
         // A probe can establish caller or local facts even in a function
         // that contains no candidate instruction of its own.
@@ -308,12 +321,10 @@ pub(crate) fn promote_and_simplify_functions(
             Ok(())
         })
         .collect::<Result<Vec<_>, StructuralRewriteError>>()?;
-    let mut ran_late_x86 = false;
     if let Some(contracts) = contracts
         && environment.target().architecture == target::Architecture::X86_64
         && facts.iter().any(|function| function.late_x86_rewrites)
     {
-        ran_late_x86 = true;
         let late_entries = FunctionMachineContext::entry_features(
             functions,
             Some(contracts),
@@ -324,7 +335,14 @@ pub(crate) fn promote_and_simplify_functions(
                 X86TargetFeature::Bmi2,
             ],
         );
-        zmm::promote_with_entries(functions, &late_entries, contracts, environment, &keys)?;
+        zmm::promote_with_entries(
+            functions,
+            &late_entries,
+            contracts,
+            environment,
+            &keys,
+            facts.iter_mut().map(|fact| &mut fact.ranges),
+        )?;
         promote_avx_byte_loops_with_entries(
             functions,
             &late_entries,
@@ -340,35 +358,12 @@ pub(crate) fn promote_and_simplify_functions(
             &keys,
         );
     }
-    let ran_vzeroupper = facts.iter().any(|function| function.external_win64);
     insert_module_late_vzeroupper(functions, &facts, contracts, environment, &keys);
-    let track_ranges = contracts
-        .is_some_and(|contract_table| !contract_table.all_selected_value_ranges().is_empty());
-    if !track_ranges {
-        return Ok(Vec::new());
-    }
-    // Fail-closed: invalidate any machine whose body may have been touched by
-    // codec specialization, main promotion, late x86 passes, or `VZeroUpper`.
-    let has_encoded = |function: &SelectedFunction| {
-        function.blocks.iter().any(|block| {
-            block.instructions.iter().any(|inst| {
-                matches!(
-                    inst.kind,
-                    SelectedInstructionKind::LoadEncodedScalar
-                        | SelectedInstructionKind::StoreEncodedScalar
-                )
-            })
-        })
-    };
-    let changed = functions
+    Ok(functions
         .iter()
-        .zip(&facts)
-        .filter(|(function, fact)| {
-            fact.may_have_mutated || ran_late_x86 || ran_vzeroupper || has_encoded(function)
-        })
-        .map(|(function, _)| function.machine)
-        .collect();
-    Ok(changed)
+        .zip(facts)
+        .filter_map(|(function, fact)| fact.ranges.map(|ranges| (function.machine, ranges)))
+        .collect())
 }
 
 #[derive(Default)]
@@ -466,284 +461,27 @@ pub(crate) fn normalize_baseline_addressing(
         !selections.contains(optimization_core::Optimization::SelectedAddressOffsetFold);
     let contracts = std::sync::Arc::clone(&program.plan.contracts);
     use worker_budget::prelude::*;
-    let scratch = || {
-        (
-            if_convert::IfConvertScratch::default(),
-            crate::selected_rewrites::cfg_cleanup::CfgCleanupScratch::default(),
-            BaselineScratch::default(),
-            ScratchRows::default(),
-            address_mode_fold::AddressFoldScratch::default(),
-            address_cse::AddressCseScratch::default(),
-            selected_instructions::compaction::CompactionScratch::default(),
-            cleanup::ReconcileScratch::default(),
-        )
-    };
-    // Mutate disjoint rows directly. The roster detaches only shared storage
-    // when a validator has retained the original selection.
-    let plan = std::sync::Arc::make_mut(&mut program.plan);
-    let target_arch = environment.target().architecture;
-    let is_aarch64 = target_arch == target::Architecture::Aarch64;
-    let is_x86_64 = target_arch == target::Architecture::X86_64;
+    let plan = Arc::make_mut(&mut program.plan);
     let functions: Vec<_> = plan.functions.iter_mut().collect();
-    let changes = functions.into_par_iter().map_init(scratch, |workspace, function| {
-        let (
-            if_convert_scratch,
-            cfg_cleanup_scratch,
-            baseline,
-            mem_remap,
-            address_fold_scratch,
-            address_cse_scratch,
-            compaction_scratch,
-            reconcile_scratch,
-        ) = workspace;
-        let mut any_changed = false;
-        if is_checked_assembly_function(Some(&contracts), function.machine) {
-            return None;
-        }
-        let proved_value_ranges =
-            crate::aegraph::EntryRanges::for_machine(&contracts, function.machine);
-        let mut changed = false;
-        baseline.refresh_definitions(function);
-        if address_fold_scratch.fold_load_store_addressing_modes(
-            function,
-            environment,
-            &keys,
-            gpr64_class,
-            &|register| baseline.multiple.contains(register.0),
-            allow_address_offset_fold,
-        ) {
-            changed = true;
-        }
-        if is_aarch64
-            && allow_address_offset_fold
-            && address_cse::split_aarch64_large_address_offsets(function, environment)
-        {
-            changed = true;
-        }
-        mem_remap.clear();
-        if changed {
-            baseline.refresh_definitions(function);
-        }
-        if is_x86_64
-            && address_mode_fold::fold_x86_scalar_memory_alu_operands_in(
-                address_fold_scratch,
+    let changes = functions
+        .into_par_iter()
+        .map_init(BaselineAddressingScratch::default, |scratch, function| {
+            let mut ranges = contracts.shared_selected_value_ranges(function.machine);
+            normalize_baseline_addressing_one(
                 function,
+                &contracts,
+                &mut ranges,
                 environment,
                 &keys,
-                |register| baseline.multiple.contains(register.0),
-                |load_id, consumer_id| {
-                    let row = mem_remap.row(load_id);
-                    row.clear();
-                    row.push((true, consumer_id));
-                },
-            )
-        {
-            changed = true;
-        }
-        if is_aarch64 {
-            for (old_id, entry) in
-                cleanup::pair_aarch64_packed_128_frame_transfers(function, environment, &keys)
-            {
-                mem_remap.row(old_id).push(entry);
-                changed = true;
-            }
-        }
-        if changed {
-            any_changed = true;
-            baseline.run_dce(function);
-            cleanup::reconcile_memory_accesses_with_scratch(
-                function,
-                |id| mem_remap.get(&id),
-                |_| false,
-                reconcile_scratch,
+                gpr64_class,
+                normalize_scalar,
+                allow_address_offset_fold,
+                scratch,
             );
-            selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                function,
-                compaction_scratch,
-            );
-            selected_instructions::compaction::renumber_function_with_scratch(
-                function,
-                compaction_scratch,
-            );
-        }
-        if normalize_scalar {
-            let mut if_converted = false;
-            for _ in 0..4 {
-                // Both addressing cleanup and an earlier conversion can
-                // invalidate the selector's register and block numbers.
-                let ranges = proved_value_ranges
-                    .filter(|_| !changed && !if_converted)
-                    .and_then(crate::aegraph::EntryRanges::selected);
-                if !if_convert::if_convert_diamonds_in(
-                    function,
-                    environment,
-                    &keys,
-                    gpr64_class,
-                    if_convert::IfConvertOptions {
-                        ranges,
-                        // The baseline addressing path carries no publication facts.
-                        publication: None,
-                        scratch: Some(if_convert_scratch),
-                    },
-                ) {
-                    break;
-                }
-                if_converted = true;
-                selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                    function,
-                    compaction_scratch,
-                );
-                crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
-                    function,
-                    cfg_cleanup_scratch,
-                );
-                crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
-                    function,
-                    cfg_cleanup_scratch,
-                );
-            }
-            if if_converted {
-                if_convert::fold_select_flag_reuse(function, environment, &keys);
-                if ccmp::fold_select_chains_to_ccmp(function, environment, &keys) {
-                    if_convert::fold_select_flag_reuse(function, environment, &keys);
-                }
-                baseline.run_dce(function);
-                cleanup::reconcile_memory_accesses_with_scratch(
-                    function,
-                    |_| None,
-                    |_| false,
-                    reconcile_scratch,
-                );
-                selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                    function,
-                    compaction_scratch,
-                );
-                cleanup::fuse_compare_zero_branches(function, environment, &keys);
-                selected_instructions::compaction::renumber_function_with_scratch(
-                    function,
-                    compaction_scratch,
-                );
-                any_changed = true;
-            }
-            if loop_unroll::unroll_tiny_constant_loops(function, environment, &keys, gpr64_class) {
-                baseline.run_dce(function);
-                cleanup::reconcile_memory_accesses_with_scratch(
-                    function,
-                    |_| None,
-                    |_| false,
-                    reconcile_scratch,
-                );
-                selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                    function,
-                    compaction_scratch,
-                );
-                selected_instructions::compaction::renumber_function_with_scratch(
-                    function,
-                    compaction_scratch,
-                );
-                any_changed = true;
-            }
-            let strength_reduced =
-                strength_reduce::strength_reduce_constant_multiplies(
-                    function,
-                    environment,
-                    &keys,
-                    gpr64_class,
-                ) | strength_reduce::fuse_shifted_alu_and_adds(
-                    function,
-                    environment,
-                    &keys,
-                    gpr64_class,
-                ) | strength_reduce::fold_range_checks(function, environment, &keys, gpr64_class);
-            if strength_reduced {
-                baseline.run_dce(function);
-                cleanup::reconcile_memory_accesses_with_scratch(
-                    function,
-                    |_| None,
-                    |_| false,
-                    reconcile_scratch,
-                );
-                selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                    function,
-                    compaction_scratch,
-                );
-                selected_instructions::compaction::renumber_function_with_scratch(
-                    function,
-                    compaction_scratch,
-                );
-                any_changed = true;
-            }
-            if address_cse::cse_same_block_address_offsets_and_immediates_with_scratch(
-                function,
-                None,
-                address_cse_scratch,
-            ) {
-                selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                    function,
-                    compaction_scratch,
-                );
-                selected_instructions::compaction::renumber_function_with_scratch(
-                    function,
-                    compaction_scratch,
-                );
-                any_changed = true;
-            }
-            baseline.refresh_definitions(function);
-            if licm::hoist_scalar_bits(function, environment, |register| {
-                baseline.multiple.contains(register.0)
-            }) {
-                selected_instructions::compaction::renumber_function_with_scratch(
-                    function,
-                    compaction_scratch,
-                );
-                any_changed = true;
-            }
-            if cleanup::eliminate_redundant_extensions(
-                function,
-                environment,
-                &keys,
-                |register| baseline.multiple.contains(register.0),
-                proved_value_ranges,
-            ) {
-                baseline.run_dce(function);
-                cleanup::reconcile_memory_accesses_with_scratch(
-                    function,
-                    |_| None,
-                    |_| false,
-                    reconcile_scratch,
-                );
-                selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                    function,
-                    compaction_scratch,
-                );
-                selected_instructions::compaction::renumber_function_with_scratch(
-                    function,
-                    compaction_scratch,
-                );
-                any_changed = true;
-            }
-        }
-        if byte_store_fusion::fuse_with_scratch(function, environment, &keys, baseline)
-            | (is_aarch64
-                && pair_memory::pair_aarch64_loads_and_stores(function, environment, &keys))
-        {
-            selected_instructions::compaction::prune_dead_metadata_with_scratch(
-                function,
-                compaction_scratch,
-            );
-            selected_instructions::compaction::renumber_function_with_scratch(
-                function,
-                compaction_scratch,
-            );
-            any_changed = true;
-        }
-        (any_changed && proved_value_ranges.and_then(crate::aegraph::EntryRanges::selected).is_some()).then_some(function.machine)
-    }).collect_vec();
-    let mut changed: Vec<_> = changes.into_iter().flatten().collect();
-    if !changed.is_empty() {
-        changed.sort_unstable();
-        plan.contracts = std::sync::Arc::new(contracts.without_selected_value_ranges_for(&changed));
-    }
+            ranges.map(|ranges| (function.machine, ranges))
+        })
+        .collect_vec();
+    publish_range_updates(&mut plan.contracts, changes.into_iter().flatten());
     Ok(())
 }
 
@@ -1019,6 +757,8 @@ impl PackedPromotionConfig {
 
 #[derive(Default)]
 pub(crate) struct BaselineAddressingScratch {
+    compaction: selected_instructions::compaction::CompactionScratch,
+    reconcile: cleanup::ReconcileScratch,
     if_convert: if_convert::IfConvertScratch,
     cfg_cleanup: crate::selected_rewrites::cfg_cleanup::CfgCleanupScratch,
     baseline: BaselineScratch,
@@ -1033,12 +773,12 @@ pub(crate) struct PackedPromotionWorkerScratch {
 }
 
 /// Runs `normalize_baseline_addressing` for a single streamed function.
-/// Returns `true` if `function` was mutated (invalidating its `SelectedValueRanges`).
+/// Compaction uses the same ID maps for instructions and proofs.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn normalize_baseline_addressing_one(
     function: &mut SelectedFunction,
     contracts: &selected_instructions::SelectedProgramContracts,
-    selected_value_ranges: Option<&selected_instructions::SelectedValueRanges>,
+    selected_value_ranges: &mut Option<Arc<SelectedValueRanges>>,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
@@ -1046,9 +786,6 @@ pub(crate) fn normalize_baseline_addressing_one(
     allow_address_offset_fold: bool,
     scratch: &mut BaselineAddressingScratch,
 ) -> bool {
-    if is_checked_assembly_function(Some(contracts), function.machine) {
-        return false;
-    }
     let BaselineAddressingScratch {
         if_convert: if_convert_scratch,
         cfg_cleanup: cfg_cleanup_scratch,
@@ -1056,13 +793,15 @@ pub(crate) fn normalize_baseline_addressing_one(
         mem_remap,
         address_fold: address_fold_scratch,
         address_cse: address_cse_scratch,
+        compaction: compaction_scratch,
+        reconcile: reconcile_scratch,
     } = scratch;
-    let proved_value_ranges = crate::aegraph::EntryRanges::for_streamed_machine(
-        contracts,
-        function.machine,
-        selected_value_ranges,
-    );
+    let is_aarch64 = environment.target().architecture == target::Architecture::Aarch64;
+    let is_x86_64 = environment.target().architecture == target::Architecture::X86_64;
     let mut any_changed = false;
+    if is_checked_assembly_function(Some(contracts), function.machine) {
+        return false;
+    }
     let mut changed = false;
     baseline.refresh_definitions(function);
     if address_fold_scratch.fold_load_store_addressing_modes(
@@ -1075,7 +814,8 @@ pub(crate) fn normalize_baseline_addressing_one(
     ) {
         changed = true;
     }
-    if allow_address_offset_fold
+    if is_aarch64
+        && allow_address_offset_fold
         && address_cse::split_aarch64_large_address_offsets(function, environment)
     {
         changed = true;
@@ -1084,39 +824,51 @@ pub(crate) fn normalize_baseline_addressing_one(
     if changed {
         baseline.refresh_definitions(function);
     }
-    if address_mode_fold::fold_x86_scalar_memory_alu_operands_in(
-        address_fold_scratch,
-        function,
-        environment,
-        keys,
-        |register| baseline.multiple.contains(register.0),
-        |load_id, consumer_id| {
-            let row = mem_remap.row(load_id);
-            row.clear();
-            row.push((true, consumer_id));
-        },
-    ) {
+    if is_x86_64
+        && address_mode_fold::fold_x86_scalar_memory_alu_operands_in(
+            address_fold_scratch,
+            function,
+            environment,
+            keys,
+            |register| baseline.multiple.contains(register.0),
+            |load_id, consumer_id| {
+                let row = mem_remap.row(load_id);
+                row.clear();
+                row.push((true, consumer_id));
+            },
+        )
+    {
         changed = true;
     }
-    for (old_id, entry) in
-        cleanup::pair_aarch64_packed_128_frame_transfers(function, environment, keys)
-    {
-        mem_remap.row(old_id).push(entry);
-        changed = true;
+    if is_aarch64 {
+        for (old_id, entry) in
+            cleanup::pair_aarch64_packed_128_frame_transfers(function, environment, keys)
+        {
+            mem_remap.row(old_id).push(entry);
+            changed = true;
+        }
     }
     if changed {
         any_changed = true;
         baseline.run_dce(function);
-        reconcile_memory_accesses_with(function, |id| mem_remap.get(&id), |_| false);
-        prune_dead_metadata(function);
-        renumber_function(function);
+        cleanup::reconcile_memory_accesses_with_scratch(
+            function,
+            |id| mem_remap.get(&id),
+            |_| false,
+            reconcile_scratch,
+        );
+        compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
     }
     if normalize_scalar {
+        any_changed |= block_promotion::prepare_diamond_shifts(
+            function,
+            contracts.x86_deployment_features().with_implied(),
+            environment,
+            keys,
+        );
         let mut if_converted = false;
         for _ in 0..4 {
-            let ranges = proved_value_ranges
-                .filter(|_| !changed && !if_converted)
-                .and_then(crate::aegraph::EntryRanges::selected);
+            let ranges = selected_value_ranges.as_deref();
             if !if_convert::if_convert_diamonds_in(
                 function,
                 environment,
@@ -1124,6 +876,7 @@ pub(crate) fn normalize_baseline_addressing_one(
                 gpr64_class,
                 if_convert::IfConvertOptions {
                     ranges,
+                    // The baseline addressing path carries no publication facts.
                     publication: None,
                     scratch: Some(if_convert_scratch),
                 },
@@ -1131,7 +884,8 @@ pub(crate) fn normalize_baseline_addressing_one(
                 break;
             }
             if_converted = true;
-            prune_dead_metadata(function);
+            invalidate_hoisted_ranges(selected_value_ranges, if_convert_scratch);
+            compaction_scratch.prune(function, selected_value_ranges.as_mut().map(Arc::make_mut));
             crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
                 function,
                 cfg_cleanup_scratch,
@@ -1147,25 +901,42 @@ pub(crate) fn normalize_baseline_addressing_one(
                 if_convert::fold_select_flag_reuse(function, environment, keys);
             }
             baseline.run_dce(function);
-            reconcile_memory_accesses_with(function, |_| None, |_| false);
-            prune_dead_metadata(function);
+            cleanup::reconcile_memory_accesses_with_scratch(
+                function,
+                |_| None,
+                |_| false,
+                reconcile_scratch,
+            );
+            compaction_scratch.prune(function, selected_value_ranges.as_mut().map(Arc::make_mut));
             cleanup::fuse_compare_zero_branches(function, environment, keys);
-            renumber_function(function);
+            compaction_scratch
+                .renumber(function, selected_value_ranges.as_mut().map(Arc::make_mut));
             any_changed = true;
         }
-        if loop_unroll::unroll_tiny_constant_loops(function, environment, keys, gpr64_class) {
+        if loop_unroll::unroll_with_ranges(
+            function,
+            environment,
+            keys,
+            gpr64_class,
+            selected_value_ranges,
+        ) {
             baseline.run_dce(function);
-            reconcile_memory_accesses_with(function, |_| None, |_| false);
-            prune_dead_metadata(function);
-            renumber_function(function);
+            cleanup::reconcile_memory_accesses_with_scratch(
+                function,
+                |_| None,
+                |_| false,
+                reconcile_scratch,
+            );
+            compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
             any_changed = true;
         }
         let strength_reduced =
-            strength_reduce::strength_reduce_constant_multiplies(
+            strength_reduce::reduce_products_with_ranges(
                 function,
                 environment,
                 keys,
                 gpr64_class,
+                selected_value_ranges.as_deref(),
             ) | strength_reduce::fuse_shifted_alu_and_adds(
                 function,
                 environment,
@@ -1174,9 +945,13 @@ pub(crate) fn normalize_baseline_addressing_one(
             ) | strength_reduce::fold_range_checks(function, environment, keys, gpr64_class);
         if strength_reduced {
             baseline.run_dce(function);
-            reconcile_memory_accesses_with(function, |_| None, |_| false);
-            prune_dead_metadata(function);
-            renumber_function(function);
+            cleanup::reconcile_memory_accesses_with_scratch(
+                function,
+                |_| None,
+                |_| false,
+                reconcile_scratch,
+            );
+            compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
             any_changed = true;
         }
         if address_cse::cse_same_block_address_offsets_and_immediates_with_scratch(
@@ -1184,15 +959,18 @@ pub(crate) fn normalize_baseline_addressing_one(
             None,
             address_cse_scratch,
         ) {
-            prune_dead_metadata(function);
-            renumber_function(function);
+            compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
             any_changed = true;
         }
         baseline.refresh_definitions(function);
-        if licm::hoist_scalar_bits(function, environment, |register| {
-            baseline.multiple.contains(register.0)
-        }) {
-            renumber_function(function);
+        if licm::hoist_scalar_bits(
+            function,
+            environment,
+            |register| baseline.multiple.contains(register.0),
+            selected_value_ranges.as_mut().map(Arc::make_mut),
+        ) {
+            compaction_scratch
+                .renumber(function, selected_value_ranges.as_mut().map(Arc::make_mut));
             any_changed = true;
         }
         if cleanup::eliminate_redundant_extensions(
@@ -1200,23 +978,46 @@ pub(crate) fn normalize_baseline_addressing_one(
             environment,
             keys,
             |register| baseline.multiple.contains(register.0),
-            proved_value_ranges,
+            crate::aegraph::EntryRanges::for_streamed_machine(
+                contracts,
+                function.machine,
+                selected_value_ranges.as_deref(),
+            ),
         ) {
             baseline.run_dce(function);
-            reconcile_memory_accesses_with(function, |_| None, |_| false);
-            prune_dead_metadata(function);
-            renumber_function(function);
+            cleanup::reconcile_memory_accesses_with_scratch(
+                function,
+                |_| None,
+                |_| false,
+                reconcile_scratch,
+            );
+            compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
             any_changed = true;
         }
     }
     if byte_store_fusion::fuse_with_scratch(function, environment, keys, baseline)
-        | pair_memory::pair_aarch64_loads_and_stores(function, environment, keys)
+        | (is_aarch64 && pair_memory::pair_aarch64_loads_and_stores(function, environment, keys))
     {
-        prune_dead_metadata(function);
-        renumber_function(function);
+        compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         any_changed = true;
     }
     any_changed
+}
+
+// Hoisted instructions execute on paths outside the guard that justified
+// their original result intervals. The join may also acquire new predecessors.
+fn invalidate_hoisted_ranges(
+    ranges: &mut Option<Arc<SelectedValueRanges>>,
+    scratch: &if_convert::IfConvertScratch,
+) {
+    if let Some(ranges) = ranges.as_mut().map(Arc::make_mut) {
+        ranges.remap_registers(|old| (!scratch.invalidated(old)).then_some(old));
+        if !ranges.block_entries.is_empty() {
+            ranges.remap_blocks(ranges.block_offsets.len() - 1, Some, |old| {
+                scratch.widened(old)
+            });
+        }
+    }
 }
 
 pub(crate) struct StreamedPromotionOutcome {
@@ -1235,7 +1036,7 @@ pub(crate) fn promote_and_simplify_one_function(
     late_x86_entry_features: target::X86FeatureSet,
     run_late_x86: bool,
     contracts: &selected_instructions::SelectedProgramContracts,
-    selected_value_ranges: Option<&selected_instructions::SelectedValueRanges>,
+    selected_value_ranges: &mut Option<Arc<SelectedValueRanges>>,
     config: &PackedPromotionConfig,
     environment: &ValidatedTargetRegisterEnvironment,
     search_policy: Option<crate::aegraph::dp_extract::SearchPolicy>,
@@ -1274,6 +1075,7 @@ pub(crate) fn promote_and_simplify_one_function(
                     &config.keys,
                     machine,
                     contracts.profile(),
+                    selected_value_ranges,
                 );
                 machine.refresh(function);
                 outcome.may_have_mutated = true;
@@ -1281,11 +1083,7 @@ pub(crate) fn promote_and_simplify_one_function(
         }
         Some((contracts, machine))
     };
-    let ranges = crate::aegraph::EntryRanges::for_streamed_machine(
-        contracts,
-        function.machine,
-        selected_value_ranges,
-    );
+
     let (promoted_mutated, cfg_is_acyclic) = promote_function(
         function,
         environment,
@@ -1293,7 +1091,7 @@ pub(crate) fn promote_and_simplify_one_function(
         &config.packed_keys,
         config.vec128_class,
         config.gpr64_class,
-        PromotionMode::Explicit(ranges, admitted),
+        PromotionMode::Explicit(selected_value_ranges, admitted),
         search_policy,
         aegraph_emit_rows,
         &mut scratch.promote,
@@ -1303,6 +1101,7 @@ pub(crate) fn promote_and_simplify_one_function(
         use selected_instruction_analyses::auto_vectorize::{
             LoopPass, VectorizationError, vectorize_scalar_loops,
         };
+        let original_blocks = function.blocks.len();
         let structural = function.contracts.structural.clone();
         vectorize_scalar_loops(
             function,
@@ -1318,6 +1117,11 @@ pub(crate) fn promote_and_simplify_one_function(
             }
             VectorizationError::MalformedLoop => StructuralRewriteError::custody(),
         })?;
+        if function.blocks.len() != original_blocks
+            && let Some(ranges) = selected_value_ranges.as_mut()
+        {
+            Arc::make_mut(ranges).after_loop_vectorization(function, original_blocks);
+        }
         outcome.may_have_mutated = true;
     }
     if environment.target().architecture == target::Architecture::Aarch64
@@ -1347,6 +1151,7 @@ pub(crate) fn promote_and_simplify_one_function(
             contracts,
             environment,
             &config.keys,
+            std::iter::once(selected_value_ranges),
         )?;
         promote_avx_byte_loops_with_entries(
             std::slice::from_mut(function),

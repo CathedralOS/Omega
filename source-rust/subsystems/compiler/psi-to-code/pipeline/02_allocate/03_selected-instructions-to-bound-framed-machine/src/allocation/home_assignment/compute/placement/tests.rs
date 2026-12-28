@@ -1889,6 +1889,247 @@ fn aarch64_entry_copy_chain_keeps_the_argument_view_unless_it_interferes() {
     }
 }
 
+fn set_candidate_views(
+    legality: &mut FunctionAllocationLegality,
+    ranges: &mut FunctionLiveRanges,
+    physical: &ValidatedPhysicalRegisterModel,
+    register: usize,
+    views: &[RegisterViewId],
+) {
+    let class = physical.model().view(views[0]).unwrap().class;
+    let span = legality.virtual_registers[register].spans.start as usize;
+    legality.virtual_registers[register].class = class;
+    ranges.virtual_registers[register].class = class;
+    let mut candidates = views.to_vec();
+    candidates.sort_unstable();
+    legality.spans[span].candidates_id = FunctionAllocationLegality::intern_candidate_set(
+        &mut legality.candidate_sets,
+        &candidates.into(),
+    );
+}
+
+fn incoming_argument(
+    physical: &ValidatedPhysicalRegisterModel,
+    parameter_index: usize,
+    view: RegisterViewId,
+) -> selected_instructions::VirtualRegister {
+    use selected_instructions::{VirtualRegister, VirtualRegisterOrigin};
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, ValueId};
+    let register = physical.model().view(view).unwrap();
+    VirtualRegister {
+        id: VirtualRegisterId(parameter_index as u32),
+        class: register.class,
+        scalar_type: ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, register.bits).unwrap(),
+        ),
+        origin: VirtualRegisterOrigin::EntryParameter {
+            source_value: ValueId::new(parameter_index as u64 + 1).unwrap(),
+            parameter_index,
+        },
+        definition_site: None,
+        entry_fixed_view: Some(view),
+    }
+}
+
+#[test]
+fn entry_snapshots_coalesce_across_permuted_loop_parameters_and_vector_aliases() {
+    let windows = NativeTarget::windows_x64();
+    let system_v = &["rdi", "rsi", "rdx", "rcx", "r8", "r9", "r10"][..];
+    let xmm = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4"][..];
+    let ymm = &["ymm0", "ymm1", "ymm2", "ymm3", "ymm4"][..];
+    let native = &["rcx", "rdx", "r8", "r9", "r10"][..];
+    let neon = &["q0", "q1", "q2", "q3", "q4"][..];
+    let mut scratch = PlacementScratch::default();
+    // The last view is scratch. A temporary interferes with all loop
+    // parameters and wins the first MRV tie, before either snapshot.
+    for (target, bank, temporary_bank) in [
+        (windows, native, native),
+        (windows, system_v, system_v),
+        (NativeTarget::linux_x64(), system_v, system_v),
+        (windows, xmm, ymm),
+        (NativeTarget::linux_x64(), ymm, xmm),
+        (NativeTarget::linux_arm64(), neon, neon),
+    ] {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let physical = environment.physical();
+        let views = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| physical.model().view_named(name).unwrap().id)
+                .collect::<Vec<_>>()
+        };
+        let candidates = views(bank);
+        let temporaries = views(temporary_bank);
+        let count = candidates.len() - 1;
+        let temporary = 3 * count;
+        let total = temporary + 1 + count;
+        let (mut legality, mut ranges) =
+            build_synthetic_function(&environment, 1, total as u32, 8, 1);
+        let mut function = synthetic_selected_function(Vec::new());
+        for (index, &incoming) in candidates[..count].iter().enumerate() {
+            function
+                .virtual_registers
+                .push(incoming_argument(physical, index, incoming));
+            set_candidate_views(&mut legality, &mut ranges, physical, index, &[incoming]);
+        }
+        for index in count..total {
+            let pool = if index == temporary {
+                &temporaries
+            } else {
+                &candidates
+            };
+            set_candidate_views(&mut legality, &mut ranges, physical, index, pool);
+        }
+        for lower in temporary..total {
+            for higher in lower + 1..total {
+                ranges.interference.push(VirtualInterference {
+                    lower: VirtualRegisterId(lower as u32),
+                    higher: VirtualRegisterId(higher as u32),
+                });
+            }
+        }
+        for rotation in 0..count {
+            ranges.copy_affinities.clear();
+            for index in 0..count {
+                let parameter = temporary + 1 + (index + rotation) % count;
+                let chain = [index, count + index, 2 * count + index, parameter];
+                for pair in chain.windows(2) {
+                    ranges.copy_affinities.push(copy(
+                        ranges.copy_affinities.len() as u32,
+                        pair[0] as u32,
+                        pair[1] as u32,
+                    ));
+                }
+            }
+            let homes = place_function(
+                PlacementInputs {
+                    function: 0,
+                    legality: &legality,
+                    ranges: &ranges,
+                    selected: Some(&function),
+                    physical,
+                    avoid_mask: RegisterMask::EMPTY,
+                    avoid_views: &[],
+                },
+                None,
+                &mut scratch,
+            )
+            .unwrap()
+            .assignments;
+            assert_eq!(
+                homes[temporary].view, temporaries[count],
+                "{target:?}, {bank:?}"
+            );
+            for edge in &ranges.copy_affinities {
+                assert_eq!(
+                    homes[edge.source.0 as usize].view, homes[edge.destination.0 as usize].view,
+                    "{target:?}, {bank:?}, rotation {rotation}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn windows_leaf_temporaries_prefer_volatile_gp_and_vector_views() {
+    let environment = baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
+    let physical = environment.physical();
+    let view = |name| physical.model().view_named(name).unwrap().id;
+    for (volatile, preserved) in [
+        ("r10", "rbx"),
+        ("r11", "rbp"),
+        ("r10", "rdi"),
+        ("r11", "rsi"),
+        ("xmm5", "xmm6"),
+        ("xmm5", "xmm15"),
+    ] {
+        let (mut legality, mut ranges) = build_synthetic_function(&environment, 1, 1, 2, 1);
+        set_candidate_views(
+            &mut legality,
+            &mut ranges,
+            physical,
+            0,
+            &[view(preserved), view(volatile)],
+        );
+        let homes = compute_function(0, &legality, &ranges, None, physical, None).unwrap();
+        assert_eq!(
+            homes.assignments[0].view,
+            view(volatile),
+            "{volatile} vs {preserved}"
+        );
+    }
+}
+
+#[test]
+fn x86_entry_hint_stops_at_ipra_avoidance_call_clobbers_and_interference() {
+    let environment = baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
+    let physical = environment.physical();
+    let view = |name| physical.model().view_named(name).unwrap().id;
+    let incoming = view("rcx");
+    let saved = view("rbx");
+    let mut scratch = PlacementScratch::default();
+    let (mut legality, mut ranges) = build_synthetic_function(&environment, 1, 4, 8, 1);
+    let mut function = synthetic_selected_function(Vec::new());
+    function
+        .virtual_registers
+        .push(incoming_argument(physical, 0, incoming));
+    set_candidate_views(&mut legality, &mut ranges, physical, 0, &[incoming]);
+    for index in 1..4 {
+        set_candidate_views(
+            &mut legality,
+            &mut ranges,
+            physical,
+            index,
+            &[incoming, saved, view("r10")],
+        );
+    }
+    let place = |legality: &FunctionAllocationLegality,
+                 ranges: &FunctionLiveRanges,
+                 avoid_mask,
+                 scratch: &mut PlacementScratch| {
+        place_function(
+            PlacementInputs {
+                function: 0,
+                legality,
+                ranges,
+                selected: Some(&function),
+                physical,
+                avoid_mask,
+                avoid_views: &[],
+            },
+            None,
+            scratch,
+        )
+        .unwrap()
+        .assignments
+    };
+    let protected = RegisterMask::bit(usize::from(incoming.0));
+    let homes = place(&legality, &ranges, protected, &mut scratch);
+    assert_eq!(homes[0].view, incoming);
+    assert!((0..4).all(|domain| scratch.affinities.entry_view(domain).is_none()));
+    // A call crossing the second snapshot excludes every volatile home.
+    set_candidate_views(&mut legality, &mut ranges, physical, 2, &[saved]);
+    let homes = place(&legality, &ranges, RegisterMask::EMPTY, &mut scratch);
+    assert_eq!(homes[2].view, saved);
+    assert_eq!(scratch.affinities.entry_view(1), Some(incoming));
+    assert_eq!(scratch.affinities.entry_view(3), None);
+    set_candidate_views(
+        &mut legality,
+        &mut ranges,
+        physical,
+        2,
+        &[incoming, saved, view("r10")],
+    );
+    ranges.interference.push(VirtualInterference {
+        lower: VirtualRegisterId(1),
+        higher: VirtualRegisterId(2),
+    });
+    let homes = place(&legality, &ranges, RegisterMask::EMPTY, &mut scratch);
+    assert_ne!(homes[1].view, homes[2].view);
+    assert_eq!(homes[2].view, view("r10"));
+    assert_eq!(scratch.affinities.entry_view(3), None);
+}
+
 #[test]
 fn placement_scratch_reuse_matches_fresh_across_heterogeneous_functions() {
     let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();

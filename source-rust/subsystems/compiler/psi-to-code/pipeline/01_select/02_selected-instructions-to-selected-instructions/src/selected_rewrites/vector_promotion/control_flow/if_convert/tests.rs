@@ -4,7 +4,9 @@ use super::super::fixtures::*;
 use super::arm_lowering_and_branch_extract::*;
 use super::diamond_rewrite::*;
 use super::*;
+use operation_evidence::value_ranges::ValueRange;
 use operation_operands::values::ValueBinding;
+use selected_instructions::SelectedValueRanges;
 
 #[test]
 fn resolved_subst_targets_tracks_chain_endpoints_in_linear_time() {
@@ -197,6 +199,346 @@ fn test_function(
         }),
         entry_block: SelectedBlockId(0),
         blocks: SelectedBlocks::from(blocks),
+    }
+}
+
+fn convert_arithmetic_return(
+    target: target::NativeTarget,
+    scalar_type: ScalarType,
+    kind: SelectedInstructionKind,
+    ranges: &SelectedValueRanges,
+    prepare: impl FnOnce(&mut SelectedFunction),
+) -> bool {
+    use SelectedInstructionKind as Kind;
+    use selected_instruction_analyses::rewriting::instruction;
+    let environment = register_environment::baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let general = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let row = |id, operation, key, operands: &[VirtualRegisterId]| {
+        instruction(
+            SelectedInstructionId(id),
+            operation,
+            environment.constraint(key).unwrap(),
+            operands,
+        )
+    };
+    let input = VirtualRegisterId(0);
+    let right = VirtualRegisterId(1);
+    let output = VirtualRegisterId(2);
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "test only builds binary arithmetic arms"
+    )]
+    let key = match kind {
+        Kind::ExactShiftLeftI64 { .. }
+        | Kind::ExactShiftRightI64 { .. }
+        | Kind::ExactShiftRightU64 { .. } => keys.shift_i64,
+        Kind::ExactSubtractI64 { .. } => keys.subtract_i64,
+        Kind::ExactAddI64 { .. }
+        | Kind::Bmi2WrappingShiftI64 { .. }
+        | Kind::Bmi2ExactShiftI64 { .. } => keys.add_i64,
+        _ => panic!("unexpected arithmetic fixture {kind:?}"),
+    };
+    let mut arm = row(2, kind, key, &[input, right, output]);
+    if !matches!(kind, Kind::Bmi2WrappingShiftI64 { .. }) {
+        arm.provenance
+            .obligations
+            .push(semantic_vocabulary::ObligationId::new(1).unwrap());
+    }
+    let mut function = test_function(
+        vec![
+            plain_virtual_register(input, general, scalar_type, entry_origin(0, 1)),
+            plain_virtual_register(right, general, scalar_type, entry_origin(1, 2)),
+            plain_virtual_register(output, general, scalar_type, result_origin(2, 3)),
+        ],
+        vec![],
+        vec![
+            block_from_raw_ids(
+                0,
+                1,
+                vec![row(
+                    0,
+                    Kind::CompareI64Zero,
+                    keys.compare_i64_zero,
+                    &[input],
+                )],
+                SelectedTerminator::ConditionalBranch {
+                    instruction: row(
+                        1,
+                        Kind::ConditionalBranchNonZero,
+                        keys.conditional_branch,
+                        &[],
+                    ),
+                    when_nonzero: successor_from_raw_ids(1, 2, 1),
+                    when_zero: successor_from_raw_ids(2, 3, 2),
+                },
+            ),
+            block_from_raw_ids(
+                1,
+                2,
+                vec![arm],
+                return_terminator(row(3, Kind::ReturnScalar, keys.return_i64, &[output]), 3),
+            ),
+            block_from_raw_ids(
+                2,
+                3,
+                vec![],
+                return_terminator(row(4, Kind::ReturnScalar, keys.return_i64, &[input]), 4),
+            ),
+        ],
+    );
+    prepare(&mut function);
+    ranges.verify_for_function(&function).unwrap();
+    let mut scratch = IfConvertScratch::default();
+    let converted = if_convert_diamonds_in(
+        &mut function,
+        &environment,
+        &keys,
+        general,
+        IfConvertOptions {
+            ranges: Some(ranges),
+            scratch: Some(&mut scratch),
+            ..Default::default()
+        },
+    );
+    if converted {
+        assert_eq!(function.blocks.len(), 1);
+        assert!(
+            function
+                .instructions()
+                .any(|row| matches!(row.kind, Kind::SelectI64 { .. }))
+        );
+        assert!(function.instructions().any(|row| row.kind == kind
+            && (matches!(kind, Kind::Bmi2WrappingShiftI64 { .. })
+                || row.provenance.obligations
+                    == [semantic_vocabulary::ObligationId::new(1).unwrap()])));
+        assert!(scratch.invalidated(output));
+        assert!(!scratch.invalidated(right));
+        assert!(!scratch.widened(SelectedBlockId(0)));
+    }
+    converted
+}
+
+#[test]
+fn exact_shift_speculation_requires_a_header_count_and_untied_operands() {
+    use SelectedInstructionKind as Kind;
+    use selected_instructions::instructions::Bmi2ShiftDirection;
+    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]);
+    let direction = Bmi2ShiftDirection::RightArithmetic;
+    let arm_shift = Kind::ExactShiftRightI64 {
+        obligation,
+        accepted_fact,
+    };
+    let bmi_shift = Kind::Bmi2ExactShiftI64 {
+        direction,
+        obligation,
+        accepted_fact,
+    };
+    let arm_target = target::NativeTarget::macos_arm64();
+    let x86_target = target::NativeTarget::linux_x64();
+    let counts = |minimum, maximum, in_header| SelectedValueRanges {
+        register_ranges: [(VirtualRegisterId(2), ValueRange::new(0, 4).unwrap())].into(),
+        block_offsets: if in_header {
+            [0, 1, 1, 1]
+        } else {
+            [0, 0, 1, 1]
+        }
+        .into(),
+        block_entries: [(
+            VirtualRegisterId(1),
+            ValueRange::new(minimum, maximum).unwrap(),
+        )]
+        .into(),
+    };
+    for (target, shift) in [(arm_target, arm_shift), (x86_target, bmi_shift)] {
+        for (minimum, maximum, in_header, expected) in [
+            (0, 63, true, true),
+            (-1, 63, true, false),
+            (0, 64, true, false),
+            (0, 63, false, false),
+        ] {
+            assert_eq!(
+                convert_arithmetic_return(
+                    target,
+                    test_i64_scalar(),
+                    shift,
+                    &counts(minimum, maximum, in_header),
+                    |_| {}
+                ),
+                expected,
+                "{target:?}, {minimum}..={maximum}, header={in_header}"
+            );
+        }
+        assert!(!convert_arithmetic_return(
+            target,
+            test_i64_scalar(),
+            shift,
+            &counts(0, 63, true),
+            |function| {
+                function.blocks[1].instructions[0]
+                    .provenance
+                    .obligations
+                    .push(semantic_vocabulary::ObligationId::new(2).unwrap());
+            }
+        ));
+    }
+    assert!(!convert_arithmetic_return(
+        x86_target,
+        test_i64_scalar(),
+        bmi_shift,
+        &counts(0, 63, true),
+        |function| {
+            function.blocks[1].instructions[0].operands[2].tied_to = Some(0);
+        }
+    ));
+    let narrow_signed = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 8).unwrap());
+    for (minimum, maximum, expected) in [(-64, 63, true), (-65, 63, false), (-64, 64, false)] {
+        let mut ranges = counts(0, 1, true);
+        ranges.register_ranges = [(
+            VirtualRegisterId(0),
+            ValueRange::new(minimum, maximum).unwrap(),
+        )]
+        .into();
+        assert_eq!(
+            convert_arithmetic_return(
+                x86_target,
+                narrow_signed,
+                Kind::Bmi2ExactShiftI64 {
+                    direction: Bmi2ShiftDirection::Left,
+                    obligation,
+                    accepted_fact,
+                },
+                &ranges,
+                |_| {},
+            ),
+            expected,
+        );
+    }
+    // The baseline x86 shift requires CL. A BMI2 wrapping shift is
+    // already total even without a valid-count interval.
+    assert!(!convert_arithmetic_return(
+        x86_target,
+        test_i64_scalar(),
+        arm_shift,
+        &counts(0, 63, true),
+        |_| {}
+    ));
+    assert!(convert_arithmetic_return(
+        x86_target,
+        test_i64_scalar(),
+        Kind::Bmi2WrappingShiftI64 { direction },
+        &counts(-1, 64, true),
+        |_| {}
+    ));
+
+    // On the taken edge, the count is a copy of the zero input. Its
+    // single-definition interval does not apply on the opposite edge.
+    let local_count = SelectedValueRanges {
+        register_ranges: [(VirtualRegisterId(1), ValueRange::new(0, 0).unwrap())].into(),
+        block_offsets: Default::default(),
+        block_entries: Default::default(),
+    };
+    assert!(!convert_arithmetic_return(
+        arm_target,
+        test_i64_scalar(),
+        arm_shift,
+        &local_count,
+        |function| {
+            let environment =
+                register_environment::baseline_target_register_environment(arm_target).unwrap();
+            let keys = environment.selected_keys();
+            let SelectedTerminator::ConditionalBranch {
+                when_nonzero,
+                when_zero,
+                ..
+            } = &mut function.blocks[0].terminator
+            else {
+                unreachable!()
+            };
+            std::mem::swap(when_zero, when_nonzero);
+            function.virtual_registers[1].origin = result_origin(5, 2);
+            let copy = selected_instruction_analyses::rewriting::instruction(
+                SelectedInstructionId(5),
+                Kind::CopyI64,
+                environment.constraint(keys.copy_i64).unwrap(),
+                &[VirtualRegisterId(0), VirtualRegisterId(1)],
+            );
+            let arm = &mut function.blocks[1].instructions;
+            arm.push(copy);
+            arm.swap(0, 1);
+        }
+    ));
+}
+
+#[test]
+fn exact_arithmetic_speculation_checks_signed_unsigned_and_narrow_endpoints() {
+    use SelectedInstructionKind as Kind;
+    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]);
+    let add = Kind::ExactAddI64 {
+        obligation,
+        accepted_fact,
+    };
+    let subtract = Kind::ExactSubtractI64 {
+        obligation,
+        accepted_fact,
+    };
+    let shift = Kind::ExactShiftLeftI64 {
+        obligation,
+        accepted_fact,
+    };
+    let right_shift = Kind::ExactShiftRightU64 {
+        obligation,
+        accepted_fact,
+    };
+    let signed = test_i64_scalar();
+    let unsigned = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let narrow = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let signed_max = i128::from(i64::MAX);
+    let signed_min = i128::from(i64::MIN);
+    let unsigned_max = i128::from(u64::MAX);
+    for (operation, scalar_type, left, right, expected) in [
+        (add, signed, (0, signed_max - 1), (0, 1), true),
+        (add, signed, (0, signed_max), (0, 1), false),
+        (add, unsigned, (0, signed_max), (0, 1), true),
+        (add, unsigned, (0, unsigned_max), (0, 1), false),
+        (subtract, signed, (signed_min, 0), (0, 1), false),
+        (subtract, signed, (0, signed_max), (-1, 0), false),
+        (subtract, unsigned, (1, unsigned_max), (0, 1), true),
+        (subtract, unsigned, (0, unsigned_max), (0, 1), false),
+        (shift, signed, (-1, 0), (0, 63), true),
+        (shift, signed, (-1, 1), (0, 63), false),
+        (shift, unsigned, (0, 1), (0, 63), true),
+        (right_shift, narrow, (0, 255), (0, 7), true),
+        (right_shift, narrow, (0, 255), (0, 8), false),
+    ] {
+        let ranges = SelectedValueRanges {
+            register_ranges: [
+                (
+                    VirtualRegisterId(0),
+                    ValueRange::new(left.0, left.1).unwrap(),
+                ),
+                (
+                    VirtualRegisterId(1),
+                    ValueRange::new(right.0, right.1).unwrap(),
+                ),
+            ]
+            .into(),
+            block_offsets: Default::default(),
+            block_entries: Default::default(),
+        };
+        assert_eq!(
+            convert_arithmetic_return(
+                target::NativeTarget::macos_arm64(),
+                scalar_type,
+                operation,
+                &ranges,
+                |_| {}
+            ),
+            expected,
+            "{operation:?} {scalar_type:?} {left:?} {right:?}"
+        );
     }
 }
 
@@ -887,6 +1229,55 @@ fn shared_mdef_copy_elision_preserves_pre_branch_value_across_war_overwrite() {
         vec![header, then_block, else_block, join_block],
     );
 
+    // A shift reading the original d1 keeps its operand when speculated.
+    // Reading d1 after the arm writes it would rename the checked operand.
+    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let ranges = SelectedValueRanges {
+        register_ranges: [(VirtualRegisterId(0), ValueRange::new(0, 63).unwrap())].into(),
+        block_offsets: Default::default(),
+        block_entries: Default::default(),
+    };
+    for read_after_write in [false, true] {
+        let mut candidate = selected_function.clone();
+        let mut shift = selected_instruction_analyses::rewriting::instruction(
+            SelectedInstructionId(5),
+            SelectedInstructionKind::ExactShiftRightI64 {
+                obligation,
+                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                    [2; 32],
+                ),
+            },
+            selection_environment.constraint(keys.shift_i64).unwrap(),
+            &[
+                VirtualRegisterId(1),
+                VirtualRegisterId(0),
+                VirtualRegisterId(2),
+            ],
+        );
+        shift.provenance.obligations.push(obligation);
+        let arm = &mut candidate.blocks[1].instructions;
+        arm[0] = shift;
+        if read_after_write {
+            arm.swap(0, 1);
+        }
+        let changed = if_convert_diamonds_in(
+            &mut candidate,
+            &selection_environment,
+            &keys,
+            integer_register_class,
+            IfConvertOptions {
+                ranges: Some(&ranges),
+                ..Default::default()
+            },
+        );
+        assert_eq!(changed, !read_after_write);
+        let shift = candidate
+            .instructions()
+            .find(|row| row.id == SelectedInstructionId(5))
+            .unwrap();
+        assert_eq!(shift.operands[0].virtual_register, VirtualRegisterId(1));
+    }
+
     assert!(if_convert_diamonds(
         &mut selected_function,
         &selection_environment,
@@ -1112,6 +1503,39 @@ fn diamond_refuses_substituting_multidef_or_spilled_join_parameter() {
             .any(|r| r.id == VirtualRegisterId(2)),
         "clean single-def join param should substitute and be removed"
     );
+
+    // A checked use in the join pins its parameter without blocking
+    // conversion of the preceding diamond.
+    let mut checked = build_case(false, false);
+    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let mut shift = selected_instruction_analyses::rewriting::instruction(
+        SelectedInstructionId(6),
+        SelectedInstructionKind::ExactShiftRightI64 {
+            obligation,
+            accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]),
+        },
+        env.constraint(keys.shift_i64).unwrap(),
+        &[
+            VirtualRegisterId(2),
+            VirtualRegisterId(1),
+            VirtualRegisterId(3),
+        ],
+    );
+    shift.provenance.obligations.push(obligation);
+    checked
+        .virtual_registers
+        .push(test_vreg(3, gpr, result_origin(6, 4)));
+    checked.blocks[3].instructions.push(shift);
+    let SelectedTerminator::Return { instruction, .. } = &mut checked.blocks[3].terminator else {
+        unreachable!()
+    };
+    instruction.operands[0].virtual_register = VirtualRegisterId(3);
+    assert!(if_convert_diamonds(&mut checked, &env, &keys, gpr));
+    assert_eq!(
+        checked.blocks[1].instructions[0].operands[0].virtual_register,
+        VirtualRegisterId(2)
+    );
+    assert!(checked.virtual_register(VirtualRegisterId(2)).is_some());
 
     // Negative twin 1: multi-def argument redefined in join must NOT be substituted.
     let mut multidef = build_case(true, false);

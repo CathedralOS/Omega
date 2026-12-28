@@ -100,6 +100,9 @@ pub use instructions::{
     VectorMemoryRole, VectorOpMetadata, VectorWidthBits, float_bit_transfer_properties,
     ieee_float_arithmetic_is_trapping, instruction_position, is_float_bit_transfer,
 };
+pub use instructions::{
+    AlgebraicProperties, ObligationSafety, OperandValueWidth, RematTier, ZeroIdentity,
+};
 pub use invariants::{
     SelectedFunctionInvariantError, SelectedInvariantScratch, verify_selected_function_invariants,
     verify_selected_function_invariants_with_scratch, verify_selected_function_value_ranges,

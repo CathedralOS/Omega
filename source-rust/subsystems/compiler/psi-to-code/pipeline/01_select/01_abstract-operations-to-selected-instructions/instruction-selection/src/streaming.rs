@@ -23,7 +23,7 @@ use crate::instruction_selection::selection::construction::caller_ranges::{
     self, CallerFacts, Updates as CallerRangeUpdates,
 };
 use crate::instruction_selection::selection::construction::{
-    needs_wide_reselect, scan_plan_streaming_facts,
+    needs_wide_reselect, scan_plan_streaming_facts, vectorize_deferred_loops,
 };
 use crate::instruction_selection::selection::foreign_scalar_backings::{
     BackingAnalysis, BackingProof, ForeignScalarBackings, ForeignScalarBackingsIndex,
@@ -1027,18 +1027,13 @@ impl PreparedSelectionSession {
         if self.defer_loops {
             let mut loop_input = bound;
             loop_input.x86_deployment_features = self.dispatch_entries[sorted_index];
-            let original_blocks = bundle.function.blocks.len();
-            scalar_graph::vectorize_selected_loops(
-                &mut bundle.function,
+            vectorize_deferred_loops(
+                &mut bundle,
                 &loop_input,
                 constraints,
                 &self.register_environment,
-                None,
             )
             .map_err(OptimizedSelectionPipelineError::Selection)?;
-            if bundle.function.blocks.len() != original_blocks {
-                bundle.transport.selected_value_ranges = None;
-            }
         }
 
         if defer_contracts.provenance || defer_contracts.structural {

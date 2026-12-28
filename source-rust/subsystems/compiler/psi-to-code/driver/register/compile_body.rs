@@ -727,6 +727,7 @@ pub(crate) fn stream_physical_body(
                                 alloc_ref.allocate_and_frame_function(
                                     sorted_index,
                                     Arc::new(opt_out.function),
+                                    opt_out.final_value_ranges,
                                     opt_ref.use_vex_xmm_saves(sorted_index),
                                     ipra_ref,
                                     sched.ipra_eligible,
@@ -763,6 +764,7 @@ pub(crate) fn stream_physical_body(
                                 emit_ref.encode_and_emit_function(
                                     sorted_index,
                                     &handoff.function,
+                                    handoff.value_ranges.as_deref(),
                                     &handoff.machine_rows,
                                     &handoff.facts.layout,
                                     handoff.protocol.recipe(),
@@ -808,12 +810,14 @@ pub(crate) fn stream_physical_body(
                     // Drop heavy per-function Stage 06 outputs immediately before next function!
                     let allocation::streaming::AllocatedFunctionHandoff {
                         function,
+                        value_ranges,
                         machine_rows,
                         protocol,
                         ipra_clobbers,
                         facts,
                     } = handoff;
                     drop(function);
+                    drop(value_ranges);
                     drop(machine_rows);
                     drop(protocol);
 

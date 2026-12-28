@@ -1,9 +1,9 @@
 // Score native SIMD schedules and measure placed scalar pressure with
 // the same backward dependency and liveness walk.
 
+use super::super::wide::WideOp;
 use super::{
-    AeGraph, DpExtraction, EClassId, ENode, InstructionSchedulingClass, OpCost, PortPressure,
-    ScheduleEntry, TargetCostModel,
+    AeGraph, DpExtraction, EClassId, ENode, OpCost, PortPressure, ScheduleEntry, TargetCostModel,
 };
 use selected_instructions::{SelectedInstruction, SelectedInstructionKind, VirtualRegisterId};
 
@@ -13,6 +13,7 @@ struct Schedule {
     port_pressure: PortPressure, // Per-port Q12 execution pressure and total uops (each producer counted once).
     live: usize,                 // Currently live values during the backward walk.
     peak: usize,                 // High-water mark of `live`, fed into the vector spill estimate.
+    gpr_inputs: u16,             // Broadcast sources are live-ins, outside the vector bank.
 }
 
 impl Schedule {
@@ -24,6 +25,18 @@ impl Schedule {
             self.peak = self.peak.max(self.live);
         }
         *tail = (*tail).max(latency.saturating_add(1));
+    }
+
+    fn require_source(&mut self, tail: &mut u32, latency: u32, gpr_input: bool) {
+        if gpr_input {
+            // All scalar inputs of a SIMD region are live simultaneously at entry.
+            if *tail == 0 {
+                self.gpr_inputs = self.gpr_inputs.saturating_add(1);
+                *tail = 1;
+            }
+        } else {
+            self.require(tail, latency);
+        }
     }
 
     fn producer(&mut self, tail: &mut u32, operation: ScheduleEntry) -> u32 {
@@ -44,7 +57,7 @@ impl Schedule {
                 .table
                 .simd
                 .port_issue_quarter_cycles(&self.port_pressure),
-            0,
+            self.gpr_inputs,
             u16::try_from(self.peak).unwrap_or(u16::MAX),
         )
     }
@@ -92,7 +105,10 @@ pub(super) fn graph_score(
     for &class in schedule.iter().rev() {
         let cost = plan.class_cost(graph, class).expect("scheduled producer");
         let node = graph.node(cost.best_node);
-        if matches!(node, ENode::ExternalVec(_)) {
+        if matches!(
+            node,
+            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_)
+        ) {
             continue;
         }
         let latency = work.producer(
@@ -100,8 +116,13 @@ pub(super) fn graph_score(
             model.node_schedule_entry(node),
         );
         let (children, count) = node.children();
+        let from_gpr = matches!(node, ENode::Wide(WideOp::Broadcast { .. }, _));
         for &child in &children[..count] {
-            work.require(&mut tails[graph.find_const(child).0 as usize], latency);
+            work.require_source(
+                &mut tails[graph.find_const(child).0 as usize],
+                latency,
+                from_gpr,
+            );
         }
     }
     work.score(model)
@@ -110,39 +131,45 @@ pub(super) fn graph_score(
 /// Graph construction and emission record each arithmetic cost in order.
 /// Placement may insert copies anywhere, so charge them at their actual
 /// positions and count their scratch registers through the last use.
+/// Reject any increase in estimated YMM spills before comparing cycle costs.
 pub(in super::super) fn placed_score(
     model: &TargetCostModel,
     instructions: &[SelectedInstruction],
     arithmetic: &[OpCost],
     outputs: &[(VirtualRegisterId, usize)],
     tails: &mut [u32],
-) -> Option<u32> {
+) -> Option<((u16, u32), usize)> {
     if instructions.len() < arithmetic.len() {
         return None;
     }
     let mut costs = arithmetic.iter().rev();
     let work = placed_schedule(instructions, outputs, tails, |instruction| {
-        if instruction.kind == SelectedInstructionKind::PackedCopy128Reg {
-            let base = model.table.simd.entry(InstructionSchedulingClass::VecCopy);
-            let copy = model.table.simd.copy;
-            Some(ScheduleEntry::new(
-                copy.latency as u16,
-                copy.cycles_per_issue_quarter_cycles,
-                base.uops,
-                base.execution_port_mask,
-            ))
+        let base = model.table.simd.instruction_entry(instruction.kind);
+        let cost = if matches!(
+            instruction.kind,
+            SelectedInstructionKind::PackedCopy128Reg | SelectedInstructionKind::PackedCopy256Reg
+        ) {
+            model.table.simd.copy
         } else {
-            let cost = costs.next().copied()?;
-            let base = model.table.simd.instruction_entry(instruction.kind);
-            Some(ScheduleEntry::new(
-                cost.latency as u16,
-                cost.cycles_per_issue_quarter_cycles,
-                base.uops,
-                base.execution_port_mask,
-            ))
-        }
+            costs.next().copied()?
+        };
+        Some(ScheduleEntry::new(
+            cost.latency as u16,
+            cost.cycles_per_issue_quarter_cycles,
+            base.uops,
+            base.execution_port_mask,
+        ))
     })?;
-    costs.next().is_none().then(|| work.score(model))
+    costs.next().is_none().then(|| {
+        let excess = if model.wide_region {
+            u16::try_from(work.peak)
+                .unwrap_or(u16::MAX)
+                .saturating_sub(model.target_vec_reg_budget)
+        } else {
+            0
+        };
+        ((excess, work.score(model)), work.peak)
+    })
 }
 
 pub(in super::super) fn placed_gpr_pressure(
@@ -173,8 +200,16 @@ fn placed_schedule(
             &mut tails[destination.virtual_register.0 as usize],
             operation,
         );
+        let from_gpr = matches!(
+            instruction.kind,
+            SelectedInstructionKind::PackedBroadcastGpr256 { .. }
+        );
         for source in sources {
-            work.require(&mut tails[source.virtual_register.0 as usize], latency);
+            work.require_source(
+                &mut tails[source.virtual_register.0 as usize],
+                latency,
+                from_gpr,
+            );
         }
         Some(())
     });
@@ -197,11 +232,76 @@ mod tests {
     use target::Architecture;
 
     fn fixed_width_bytes(node: ENode) -> Option<u32> {
-        Some(if matches!(node, ENode::ExternalVec(_)) {
-            0
-        } else {
-            4
-        })
+        Some(
+            if matches!(node, ENode::ExternalVec(_) | ENode::ExternalVec256(_)) {
+                0
+            } else {
+                4
+            },
+        )
+    }
+
+    #[test]
+    fn unpriced_avx2_alternative_uses_the_simd_bottleneck() {
+        let mut graph = AeGraph::with_capacity(4);
+        let input = graph.add(ENode::ExternalVec256(VirtualRegisterId(0)));
+        let result = graph.add(ENode::Wide(WideOp::XorU8x32, [input, input, EClassId(0)]));
+        let zero = ENode::Wide(WideOp::Zero, [EClassId(0); 3]);
+        assert!(graph.add_equivalent(result, zero));
+        let model = TargetCostModel::for_architecture(Architecture::X86_64).for_wide_region();
+        let mut route = Err("unreported");
+        let plan = DpExtraction::solve_recorded(
+            &graph,
+            &model,
+            &[result],
+            |_| true,
+            |node| (node != zero).then_some(0),
+            Some(&mut route),
+        )
+        .unwrap();
+        assert_eq!(route, Err("simd_bottleneck"));
+        assert_eq!(
+            graph.node(plan.class_cost(&graph, result).unwrap().best_node),
+            zero
+        );
+    }
+
+    #[test]
+    fn broadcast_sources_use_the_gpr_bank_and_live_vectors_share_one_budget() {
+        let mut graph = AeGraph::with_capacity(6);
+        let scalar = graph.add(ENode::External(VirtualRegisterId(0)));
+        let narrow = graph.add(ENode::ExternalVec(VirtualRegisterId(1)));
+        let broadcast = graph.add(ENode::Wide(
+            WideOp::Broadcast { lane_bytes: 4 },
+            [scalar, EClassId(0), EClassId(0)],
+        ));
+        let roots = [narrow, broadcast];
+        let mut model = TargetCostModel::for_architecture(Architecture::X86_64).for_wide_region();
+        let plan = DpExtraction::solve_roots(&graph, &model, &roots);
+        let schedule = plan.schedule_roots(&graph, &roots);
+        let cycles = model
+            .table
+            .simd
+            .instruction_entry(SelectedInstructionKind::PackedBroadcastGpr256 { lane_bytes: 4 })
+            .op_cost()
+            .latency;
+        model.target_vec_reg_budget = 2;
+        model.target_reg_budget = 1;
+        assert_eq!(
+            graph_score(&graph, &plan, &model, &schedule, &roots),
+            cycles * 4
+        );
+        model.target_reg_budget = 0;
+        assert_eq!(
+            graph_score(&graph, &plan, &model, &schedule, &roots),
+            (cycles + model.spill_penalty_per_reg) * 4
+        );
+        model.target_reg_budget = 1;
+        model.target_vec_reg_budget = 1;
+        assert_eq!(
+            graph_score(&graph, &plan, &model, &schedule, &roots),
+            (cycles + model.vec_spill_penalty_per_reg) * 4
+        );
     }
 
     #[test]
@@ -268,7 +368,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             placed_score(&model, &[copy], &[], &outputs, &mut tails),
-            Some(4)
+            Some(((0, 4), 1))
         );
         assert_eq!(tails, [0; 6]);
         let add = rows.vec.add_u32x4;
@@ -286,6 +386,7 @@ mod tests {
                     entry_ranges: &[None; 6],
                     entry_range_lanes: None,
                     is_vec128: &[true; 6],
+                    is_vec256: &[false; 6],
                     emit_rows: &rows,
                     model: &model,
                     gpr64_class: gpr,
@@ -416,6 +517,7 @@ mod tests {
                     entry_ranges: &vec![None; capacity],
                     entry_range_lanes: None,
                     is_vec128: &vec![true; capacity],
+                    is_vec256: &vec![false; capacity],
                     emit_rows: &rows,
                     model: &model,
                     gpr64_class: gpr,
@@ -479,6 +581,7 @@ mod tests {
                         entry_ranges: &[None; 3],
                         entry_range_lanes: None,
                         is_vec128: &[true; 3],
+                        is_vec256: &[false; 3],
                         emit_rows: &rows,
                         model: &TargetCostModel::for_target(target),
                         gpr64_class: gpr,

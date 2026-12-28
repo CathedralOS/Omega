@@ -15,7 +15,6 @@
 //   stores) interleave two independent iterations with fresh temporary registers.
 // - Unproved aliasing stores fail closed (`KeepScalar`).
 
-use crate::selected_rewrites::successors::terminator_successors;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
 use selected_instruction_analyses::loop_optimization::{
@@ -25,14 +24,15 @@ use selected_instructions::{
     MemoryEffect, SelectedBlock, SelectedBlockId, SelectedConstraintKeys, SelectedFunction,
     SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
     SelectedInstructionProvenance, SelectedMemoryAccess, SelectedOperand, SelectedSuccessor,
-    SelectedTerminator, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
-    terminator_instruction,
+    SelectedTerminator, SelectedValueRanges, VirtualRegister, VirtualRegisterId,
+    VirtualRegisterOrigin, terminator_instruction,
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, PlaceId, ScalarType};
+use std::sync::Arc;
 use target::Architecture;
 use target_vocabulary::LegalizedStructuralContract;
 
-use super::counted_loop::{LoopBound, block_index};
+use super::counted_loop::{HeaderSetup, LoopBound, block_index, counted_loops};
 use super::widening::widen_lane_equivalent_instruction;
 
 /// Certified associative and commutative 64-bit modular integer reduction
@@ -88,6 +88,7 @@ pub(crate) struct CertifiedReductionAccumulator {
 pub(crate) struct ScalarCountedLoop {
     pub(crate) preheader_block: SelectedBlockId,
     pub(crate) header_block: SelectedBlockId,
+    header_setup: HeaderSetup,
     pub(crate) body_block: SelectedBlockId,
     pub(crate) induction_variable: VirtualRegisterId,
     pub(crate) step: u64,
@@ -135,8 +136,8 @@ impl ScalarLoopOptimizationReport {
 }
 
 /// Coordinate with `vector_promotion::loop_unroll` so early full expansion of
-/// tiny constant-bound loops (`2..=8`) does not destroy a widenable 128-bit
-/// vector loop before `SelectedLoopOptimization` can widen it to AVX2.
+/// constant-bound loops within the full unroller’s instruction budget does not
+/// destroy a 128-bit loop before `SelectedLoopOptimization` can widen it to AVX2.
 pub(crate) fn should_defer_tiny_unroll_to_loop_optimization(
     function: &SelectedFunction,
     body_block_indices: &[usize],
@@ -186,7 +187,9 @@ pub(crate) fn optimize_function_scalar_loops(
     function: &mut SelectedFunction,
     structural: Option<&LegalizedStructuralContract>,
     environment: &ValidatedTargetRegisterEnvironment,
+    ranges: &mut Option<Arc<SelectedValueRanges>>,
 ) -> ScalarLoopOptimizationReport {
+    let original_blocks = function.blocks.len();
     let keys = environment.selected_keys();
     let candidates = discover_counted_scalar_loops(function);
     let mut report = ScalarLoopOptimizationReport::default();
@@ -212,6 +215,11 @@ pub(crate) fn optimize_function_scalar_loops(
         }
     }
 
+    if function.blocks.len() != original_blocks
+        && let Some(ranges) = ranges
+    {
+        Arc::make_mut(ranges).after_loop_vectorization(function, original_blocks);
+    }
     report
 }
 
@@ -267,134 +275,34 @@ pub(crate) fn classify_scalar_loop(
 
 /// Discover all canonical single-header counted scalar loops in `function`.
 pub(crate) fn discover_counted_scalar_loops(function: &SelectedFunction) -> Vec<ScalarCountedLoop> {
-    let mut predecessor_counts = vec![0usize; function.blocks.len()];
-    let mut predecessors: Vec<Vec<SelectedBlockId>> = vec![Vec::new(); function.blocks.len()];
-    for block in &function.blocks {
-        for successor in terminator_successors(&block.terminator) {
-            if let Some(target_index) = block_index(function, successor.block) {
-                predecessor_counts[target_index] += 1;
-                predecessors[target_index].push(block.id);
-            }
-        }
-    }
-
-    let mut loops = Vec::new();
-    for (header_index, header) in function.blocks.iter().enumerate() {
-        if predecessor_counts[header_index] != 2 {
-            continue;
-        }
-        if function
-            .boundary_settlements
-            .iter()
-            .any(|settlement| settlement.block == header.id)
-        {
-            continue;
-        }
-        let Some((induction_variable, bound, body_successor, exit_successor)) =
-            match_header_branch(header)
-        else {
-            continue;
-        };
-        let body_id = body_successor.block;
-        let exit_id = exit_successor.block;
-        if body_id == header.id || exit_id == header.id || body_id == exit_id {
-            continue;
-        }
-        if !body_successor.bindings.is_empty()
-            || !exit_successor.bindings.is_empty()
-            || !body_successor.structural_bindings.is_empty()
-            || !exit_successor.structural_bindings.is_empty()
-        {
-            continue;
-        }
-        let Some(body_index) = block_index(function, body_id) else {
-            continue;
-        };
-        if predecessor_counts[body_index] != 1 {
-            continue;
-        }
-        if function
-            .boundary_settlements
-            .iter()
-            .any(|settlement| settlement.block == body_id)
-        {
-            continue;
-        }
-        let body = &function.blocks[body_index];
-        let SelectedTerminator::Jump {
-            successor: latch, ..
-        } = &body.terminator
-        else {
-            continue;
-        };
-        if latch.block != header.id
-            || !latch.bindings.is_empty()
-            || !latch.structural_bindings.is_empty()
-        {
-            continue;
-        }
-
-        let Some(&preheader_id) = predecessors[header_index]
-            .iter()
-            .find(|&&pred| pred != body_id)
-        else {
-            continue;
-        };
-        let Some(preheader_index) = block_index(function, preheader_id) else {
-            continue;
-        };
-        let SelectedTerminator::Jump {
-            successor: preheader_jump,
-            ..
-        } = &function.blocks[preheader_index].terminator
-        else {
-            continue;
-        };
-        if preheader_jump.block != header.id
-            || !preheader_jump.bindings.is_empty()
-            || !preheader_jump.structural_bindings.is_empty()
-        {
-            continue;
-        }
-
-        let Some((step_instruction_index, next_iv, step)) =
-            find_induction_step(body, induction_variable)
-        else {
-            continue;
-        };
-        if step == 0 || next_iv != induction_variable || step.checked_mul(2).is_none() {
-            continue;
-        }
-
-        let Some(analysis) = analyze_scalar_body(
-            function,
-            body,
-            header.id,
-            induction_variable,
-            step,
-            step_instruction_index,
-        ) else {
-            continue;
-        };
-
-        loops.push(ScalarCountedLoop {
-            preheader_block: preheader_id,
-            header_block: header.id,
-            body_block: body_id,
-            induction_variable,
-            step,
-            step_instruction_index,
-            bound,
-            certified_reductions: analysis.certified_reductions,
-            has_ordered_carried_dependence: analysis.has_ordered_carried_dependence,
-            has_stores: analysis.has_stores,
-            has_overlapping_stride: analysis.has_overlapping_stride,
-            destination_place: analysis.destination_place,
-            source_places: analysis.source_places,
-        });
-    }
-
-    loops
+    counted_loops(function)
+        .filter_map(|control| {
+            let analysis = analyze_scalar_body(
+                function,
+                control.body,
+                control.header_block,
+                control.induction_variable,
+                control.step,
+                control.step_instruction_index,
+            )?;
+            Some(ScalarCountedLoop {
+                preheader_block: control.preheader_block,
+                header_block: control.header_block,
+                header_setup: control.header_setup,
+                body_block: control.body.id,
+                induction_variable: control.induction_variable,
+                step: control.step,
+                step_instruction_index: control.step_instruction_index,
+                bound: control.bound,
+                certified_reductions: analysis.certified_reductions,
+                has_ordered_carried_dependence: analysis.has_ordered_carried_dependence,
+                has_stores: analysis.has_stores,
+                has_overlapping_stride: analysis.has_overlapping_stride,
+                destination_place: analysis.destination_place,
+                source_places: analysis.source_places,
+            })
+        })
+        .collect()
 }
 
 struct ScalarBodyAnalysis {
@@ -622,82 +530,6 @@ fn is_pure_binary_reduction_update(
     }
     (lhs.virtual_register == accumulator && rhs.virtual_register != accumulator)
         || (rhs.virtual_register == accumulator && lhs.virtual_register != accumulator)
-}
-
-fn match_header_branch(
-    header: &SelectedBlock,
-) -> Option<(
-    VirtualRegisterId,
-    LoopBound,
-    &SelectedSuccessor,
-    &SelectedSuccessor,
-)> {
-    let SelectedTerminator::ConditionalBranchU64LessThan {
-        when_less,
-        when_not_less,
-        ..
-    } = &header.terminator
-    else {
-        return None;
-    };
-    let compare = header.instructions.last()?;
-    if header.instructions.len() != 1 {
-        return None;
-    }
-    #[allow(clippy::wildcard_enum_match_arm)]
-    match compare.kind {
-        SelectedInstructionKind::CompareI64 => {
-            let [lhs, rhs] = compare.operands.as_slice() else {
-                return None;
-            };
-            Some((
-                lhs.virtual_register,
-                LoopBound::Runtime(rhs.virtual_register),
-                when_less,
-                when_not_less,
-            ))
-        }
-        SelectedInstructionKind::CompareI64Immediate { immediate } => {
-            let [lhs] = compare.operands.as_slice() else {
-                return None;
-            };
-            let IntegerValue::Unsigned(limit_u128) = immediate else {
-                return None;
-            };
-            let limit = u64::try_from(limit_u128).ok()?;
-            Some((
-                lhs.virtual_register,
-                LoopBound::Constant(limit),
-                when_less,
-                when_not_less,
-            ))
-        }
-        _ => None,
-    }
-}
-
-fn find_induction_step(
-    body: &SelectedBlock,
-    induction_variable: VirtualRegisterId,
-) -> Option<(usize, VirtualRegisterId, u64)> {
-    let mut found = None;
-    for (index, instruction) in body.instructions.iter().enumerate() {
-        if let SelectedInstructionKind::WrappingAddI64Immediate { offset } = instruction.kind
-            && offset > 0
-            && instruction.operands.len() == 2
-            && instruction.operands[0].virtual_register == induction_variable
-        {
-            if found.is_some() {
-                return None;
-            }
-            found = Some((
-                index,
-                instruction.operands[1].virtual_register,
-                offset as u64,
-            ));
-        }
-    }
-    found
 }
 
 fn structural_place(function: &SelectedFunction, register: VirtualRegisterId) -> Option<PlaceId> {
@@ -1269,6 +1101,9 @@ fn emit_scalar_loop_inner(
     {
         successor.block = entry_target;
     }
+    candidate
+        .header_setup
+        .emit(function, preheader_index, header_index);
 
     if !wide_memory_accesses.is_empty() {
         std::sync::Arc::make_mut(&mut function.contracts)
@@ -1399,6 +1234,7 @@ mod tests {
 
     #[test]
     fn certified_integer_reduction_splits_into_two_independent_accumulators_and_combines() {
+        use operation_evidence::value_ranges::ValueRange;
         let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
         let keys = environment.selected_keys();
         let gpr_class = environment.constraint(keys.add_i64).unwrap().operands[0].class;
@@ -1600,7 +1436,30 @@ mod tests {
             blocks: SelectedBlocks::from(vec![preheader, header, body, exit]),
         };
 
-        let report = optimize_function_scalar_loops(&mut function, None, &environment);
+        let base = ValueRange::new(0, 64).unwrap();
+        let header_limit = ValueRange::new(0, 32).unwrap();
+        let positive_limit = ValueRange::new(1, 32).unwrap();
+        let mut ranges = Some(Arc::new(SelectedValueRanges {
+            register_ranges: Arc::from([(limit_register, base)]),
+            block_offsets: Arc::from([0, 0, 1, 2, 2]),
+            block_entries: Arc::from([
+                (limit_register, header_limit),
+                (limit_register, positive_limit),
+            ]),
+        }));
+        let report = optimize_function_scalar_loops(&mut function, None, &environment, &mut ranges);
+        let ranges = ranges.unwrap();
+        selected_instructions::verify_selected_function_value_ranges(&function, &ranges).unwrap();
+        // The new epilogue reaches the old header. The old body still only
+        // executes through the original header's successful comparison.
+        assert_eq!(
+            ranges.range_at_block(limit_register, SelectedBlockId(1)),
+            Some(base)
+        );
+        assert_eq!(
+            ranges.range_at_block(limit_register, SelectedBlockId(2)),
+            Some(positive_limit)
+        );
         assert_eq!(report.certified_reduction_loops, 1);
         assert_eq!(report.interleaved_scalar_loops, 0);
         assert_eq!(report.sequentially_duplicated_loops, 0);
@@ -1815,7 +1674,7 @@ mod tests {
             blocks: SelectedBlocks::from(vec![preheader, header, body, exit]),
         };
 
-        let report = optimize_function_scalar_loops(&mut function, None, &environment);
+        let report = optimize_function_scalar_loops(&mut function, None, &environment, &mut None);
         assert_eq!(report.certified_reduction_loops, 0);
         assert_eq!(report.sequentially_duplicated_loops, 1);
 
@@ -1837,9 +1696,7 @@ mod tests {
             .expect("sequentially duplicated IEEE-754 loop must satisfy invariants");
     }
 
-    #[test]
-    fn independent_scalar_copy_loop_interleaves_when_disjoint_and_refuses_when_unproved() {
-        let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    fn scalar_copy_loop(environment: &ValidatedTargetRegisterEnvironment) -> SelectedFunction {
         let keys = environment.selected_keys();
         let contract = disjoint_contract();
         let gpr_class = environment.constraint(keys.add_i64).unwrap().operands[0].class;
@@ -1908,12 +1765,12 @@ mod tests {
             work: Vec::new(),
         };
 
-        let base_function = SelectedFunction {
+        SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance::default(),
-                structural: Some(contract.clone()),
+                structural: Some(contract),
                 structural_block_parameters: Vec::new(),
                 local_storage_slots: Vec::new(),
                 outgoing_arguments: Vec::new(),
@@ -1935,7 +1792,7 @@ mod tests {
                         },
                         keys.materialize_i64,
                         &[iv_reg],
-                        &environment,
+                        environment,
                     )],
                     terminator: SelectedTerminator::Jump {
                         instruction: inst(
@@ -1943,7 +1800,7 @@ mod tests {
                             SelectedInstructionKind::Jump,
                             keys.jump,
                             &[],
-                            &environment,
+                            environment,
                         ),
                         successor: edge(1),
                     },
@@ -1956,7 +1813,7 @@ mod tests {
                         SelectedInstructionKind::CompareI64,
                         keys.compare_i64,
                         &[iv_reg, limit_register],
-                        &environment,
+                        environment,
                     )],
                     terminator: SelectedTerminator::ConditionalBranchU64LessThan {
                         instruction: inst(
@@ -1964,7 +1821,7 @@ mod tests {
                             SelectedInstructionKind::ConditionalBranchU64LessThan,
                             keys.conditional_branch,
                             &[],
-                            &environment,
+                            environment,
                         ),
                         when_less: edge(2),
                         when_not_less: edge(3),
@@ -1984,7 +1841,7 @@ mod tests {
                             },
                             keys.load_indexed.unwrap(),
                             &[source_pointer, iv_reg, temporary_register],
-                            &environment,
+                            environment,
                         ),
                         inst(
                             5,
@@ -1995,14 +1852,14 @@ mod tests {
                             },
                             keys.store_indexed.unwrap(),
                             &[destination_pointer, iv_reg, temporary_register],
-                            &environment,
+                            environment,
                         ),
                         inst(
                             6,
                             SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
                             keys.add_i64_immediate,
                             &[iv_reg, iv_reg],
-                            &environment,
+                            environment,
                         ),
                     ],
                     terminator: SelectedTerminator::Jump {
@@ -2011,7 +1868,7 @@ mod tests {
                             SelectedInstructionKind::Jump,
                             keys.jump,
                             &[],
-                            &environment,
+                            environment,
                         ),
                         successor: edge(1),
                     },
@@ -2026,24 +1883,79 @@ mod tests {
                             SelectedInstructionKind::ReturnUnit,
                             keys.return_unit,
                             &[],
-                            &environment,
+                            environment,
                         ),
                         psi_return_edge: EdgeId::new(2).unwrap(),
                     },
                 },
             ]),
-        };
+        }
+    }
+
+    #[test]
+    fn scalar_loop_hoists_a_bound_from_a_two_instruction_header() {
+        let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let mut function = scalar_copy_loop(&environment);
+        super::super::tests::extend_header_bound(&mut function, &environment);
+        let contract = disjoint_contract();
+
+        let mut varying_bound = function.clone();
+        let index = varying_bound.blocks[1].instructions[1].operands[0].virtual_register;
+        varying_bound.blocks[1].instructions[0].operands[0].virtual_register = index;
+        let original = varying_bound.clone();
+        let report = optimize_function_scalar_loops(
+            &mut varying_bound,
+            Some(&contract),
+            &environment,
+            &mut None,
+        );
+        assert_eq!(report.total_rewritten(), 0);
+        assert_eq!(varying_bound, original);
+
+        let mut early_step = function.clone();
+        early_step.blocks[2].instructions.swap(1, 2);
+        let original = early_step.clone();
+        let report = optimize_function_scalar_loops(
+            &mut early_step,
+            Some(&contract),
+            &environment,
+            &mut None,
+        );
+        assert_eq!(report.total_rewritten(), 0);
+        assert_eq!(early_step, original);
+
+        let report =
+            optimize_function_scalar_loops(&mut function, Some(&contract), &environment, &mut None);
+        assert_eq!(report.interleaved_scalar_loops, 1);
+        assert_eq!(
+            function.blocks[0].instructions.last().unwrap().kind,
+            SelectedInstructionKind::ZeroExtendU32
+        );
+        assert_eq!(function.blocks[1].instructions.len(), 1);
+        verify_selected_function_invariants_with_scratch(
+            &function,
+            &mut SelectedInvariantScratch::default(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn independent_scalar_copy_loop_interleaves_when_disjoint_and_refuses_when_unproved() {
+        let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let contract = disjoint_contract();
+        let base_function = scalar_copy_loop(&environment);
 
         // Without Stage-03 disjointness proof -> fail-closed (KeepScalar).
         let mut unproved = base_function.clone();
-        let unproved_report = optimize_function_scalar_loops(&mut unproved, None, &environment);
+        let unproved_report =
+            optimize_function_scalar_loops(&mut unproved, None, &environment, &mut None);
         assert_eq!(unproved_report.total_rewritten(), 0);
         assert_eq!(unproved, base_function);
 
         // With Stage-03 disjointness proof -> IndependentInterleave2 + invariants pass.
         let mut disjoint = base_function;
         let disjoint_report =
-            optimize_function_scalar_loops(&mut disjoint, Some(&contract), &environment);
+            optimize_function_scalar_loops(&mut disjoint, Some(&contract), &environment, &mut None);
         assert_eq!(disjoint_report.interleaved_scalar_loops, 1);
 
         let mut scratch = SelectedInvariantScratch::default();

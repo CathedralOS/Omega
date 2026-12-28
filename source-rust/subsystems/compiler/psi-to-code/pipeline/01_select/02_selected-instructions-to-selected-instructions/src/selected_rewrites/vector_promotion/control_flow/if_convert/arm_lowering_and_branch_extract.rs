@@ -4,6 +4,7 @@
 use super::super::literal_speculation::LiteralSpeculationSite;
 use super::diamond_rewrite::{collect_resolved_subst_targets, resolve_subst_vreg};
 use super::*;
+use operation_evidence::value_ranges::ValueRange;
 use selected_instructions::{
     SelectI64Condition, SelectedCasePayloadTransport, SelectedStructuralTransport,
 };
@@ -233,6 +234,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn is_unconditionally_total_i
 pub(super) struct ArmSpeculationContext<'a, 'b> {
     pub(super) literal: Option<&'a LiteralSpeculationSite<'b, 'b>>,
     pub(super) ordered_difference_pair: Option<(VirtualRegisterId, VirtualRegisterId)>,
+    pub(super) header_range: &'a dyn Fn(VirtualRegisterId) -> Option<ValueRange>,
+    pub(super) has_feature_probe: bool,
 }
 
 pub(super) fn ordered_difference_compared_pair(
@@ -286,9 +289,13 @@ fn is_ordered_difference_exact_subtract(
     };
     let matches_pair = (left.virtual_register == lhs && right.virtual_register == rhs)
         || (left.virtual_register == rhs && right.virtual_register == lhs);
-    if !matches_pair {
-        return false;
-    }
+    matches_pair && owns_only_obligation(instruction, obligation)
+}
+
+fn owns_only_obligation(
+    instruction: &SelectedInstruction,
+    obligation: semantic_vocabulary::ObligationId,
+) -> bool {
     match (
         instruction.provenance.obligations.as_slice(),
         instruction.provenance.inlined_obligations(),
@@ -299,6 +306,114 @@ fn is_ordered_difference_exact_subtract(
         }
         _ => false,
     }
+}
+
+/// Check the operation on the entire header domain. An arm's accepted
+/// obligation alone says nothing about the values on the opposite edge.
+fn speculation_preserves_obligations(
+    instruction: &SelectedInstruction,
+    vreg_info: &DenseIdMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
+    speculation: &ArmSpeculationContext<'_, '_>,
+) -> bool {
+    use SelectedInstructionKind as Kind;
+    use selected_instructions::instructions::Bmi2ShiftDirection;
+
+    // A runtime CPU probe may have established BMI2 on the arm alone.
+    // With no probe, an already selected BMI2 form has entry evidence.
+    if speculation.has_feature_probe
+        && matches!(
+            instruction.kind,
+            Kind::Bmi2ExactShiftI64 { .. } | Kind::Bmi2WrappingShiftI64 { .. }
+        )
+    {
+        return false;
+    }
+    let (Kind::ExactAddI64 { obligation, .. }
+    | Kind::ExactSubtractI64 { obligation, .. }
+    | Kind::ExactShiftLeftI64 { obligation, .. }
+    | Kind::ExactShiftRightI64 { obligation, .. }
+    | Kind::ExactShiftRightU64 { obligation, .. }
+    | Kind::Bmi2ExactShiftI64 { obligation, .. }) = instruction.kind
+    else {
+        // Wrapping shifts are total and have no count obligation. Any
+        // additional obligation on one must still block speculation.
+        return !instruction.provenance.has_any_obligations()
+            || is_unconditionally_total_imm_shift(&instruction.kind);
+    };
+    if is_ordered_difference_exact_subtract(instruction, speculation.ordered_difference_pair) {
+        return true;
+    }
+    let [left, right, output] = instruction.operands.as_slice() else {
+        return false;
+    };
+    if left.access != RegisterOperandAccess::Use
+        || right.access != RegisterOperandAccess::Use
+        || output.access != RegisterOperandAccess::Def
+        || !owns_only_obligation(instruction, obligation)
+    {
+        return false;
+    }
+    let Some(&(_, scalar_type @ ScalarType::Integer(integer))) =
+        vreg_info.get(&output.virtual_register)
+    else {
+        return false;
+    };
+    let (Some(carrier), Some(width)) = (ValueRange::from_scalar_type(scalar_type), integer.bits())
+    else {
+        return false;
+    };
+    if vreg_info.get(&left.virtual_register) != vreg_info.get(&output.virtual_register) {
+        return false;
+    }
+    let Some(right_range) = (speculation.header_range)(right.virtual_register) else {
+        return false;
+    };
+    if matches!(
+        instruction.kind,
+        Kind::ExactAddI64 { .. } | Kind::ExactSubtractI64 { .. }
+    ) {
+        let Some(left_range) = (speculation.header_range)(left.virtual_register) else {
+            return false;
+        };
+        if vreg_info.get(&right.virtual_register) != vreg_info.get(&output.virtual_register)
+            || left_range.intersect(carrier) != Some(left_range)
+            || right_range.intersect(carrier) != Some(right_range)
+        {
+            return false;
+        }
+        // Both inputs fit their <=64-bit carrier, so i128 holds the
+        // untruncated extrema, including unsigned subtraction below zero.
+        let (minimum, maximum) = if matches!(instruction.kind, Kind::ExactAddI64 { .. }) {
+            (
+                left_range.min + right_range.min,
+                left_range.max + right_range.max,
+            )
+        } else {
+            (
+                left_range.min - right_range.max,
+                left_range.max - right_range.min,
+            )
+        };
+        return minimum >= carrier.min && maximum <= carrier.max;
+    }
+    if right_range.min < 0 || right_range.max >= i128::from(width) {
+        return false;
+    }
+    // Left shift also needs a representable result at the largest
+    // possible count. Arithmetic right shift gives the signed lower limit.
+    let left_shift = matches!(
+        instruction.kind,
+        Kind::ExactShiftLeftI64 { .. }
+            | Kind::Bmi2ExactShiftI64 {
+                direction: Bmi2ShiftDirection::Left,
+                ..
+            }
+    );
+    !left_shift
+        || (speculation.header_range)(left.virtual_register).is_some_and(|value| {
+            value.min >= carrier.min >> right_range.max
+                && value.max <= carrier.max >> right_range.max
+        })
 }
 
 pub(super) fn successor_is_plain(succ: &selected_instructions::SelectedSuccessor) -> bool {
@@ -481,12 +596,7 @@ pub(super) fn arm_instructions_are_safe_with_limits(
             .is_some_and(|site| site.admits(instruction));
         if !speculative_literal_load
             && (mem_access_insts.contains(&instruction.id)
-                || (instruction.provenance.has_any_obligations()
-                    && !is_unconditionally_total_imm_shift(&instruction.kind)
-                    && !is_ordered_difference_exact_subtract(
-                        instruction,
-                        speculation.ordered_difference_pair,
-                    )))
+                || !speculation_preserves_obligations(instruction, vreg_info, &speculation))
         {
             return false;
         }
@@ -673,20 +783,30 @@ pub(super) fn arm_instructions_are_safe(
     )
 }
 
-pub(super) fn collect_arm_mdefs_into(
+/// Lowering an arm redirects each multi-def write to a scratch register
+/// (or to a copy source). Only uses following that write are renamed.
+pub(super) fn collect_renamable_arm_defs(
     instructions: &[SelectedInstruction],
     multi_def_vregs: &DenseIdSet<VirtualRegisterId>,
-    output_virtual_registers: &mut SmallVregSet,
-) {
+    written: &mut SmallVregSet,
+) -> bool {
     for instruction in instructions {
+        if crate::selected_rewrites::carries_exact_token(&instruction.kind)
+            && instruction
+                .vreg_uses()
+                .any(|register| written.contains(&register))
+        {
+            return false;
+        }
         for operand in &instruction.operands {
             if operand.access == RegisterOperandAccess::Def
                 && multi_def_vregs.contains(&operand.virtual_register)
             {
-                output_virtual_registers.insert(operand.virtual_register);
+                written.insert(operand.virtual_register);
             }
         }
     }
+    true
 }
 
 pub(super) fn arm_has_mdef(

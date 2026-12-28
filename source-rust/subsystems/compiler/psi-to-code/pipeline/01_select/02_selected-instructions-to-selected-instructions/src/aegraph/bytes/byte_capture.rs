@@ -175,12 +175,22 @@ impl Capture {
                     ("input".into(), Some(0))
                 } else if let ENode::ExternalVec(_) = node {
                     ("vector".into(), Some(0))
+                } else if let ENode::ExternalVec256(_) = node {
+                    ("vector256".into(), Some(0))
                 } else {
                     let bytes = node_bytes(graph, rows, node);
                     // Keep opcode, transforms and immediate bits. Edges are
                     // stored separately, with sharing and operand order.
                     let shape = node.canonicalize(|_| EClassId(0));
-                    let name = format!("{shape:?}")
+                    // A YMM extraction or horizontal sum produces an XMM result.
+                    let prefix = if matches!(shape, ENode::Wide(..))
+                        && shape.reg_class() == RegFileClass::Vec128
+                    {
+                        "Vec"
+                    } else {
+                        ""
+                    };
+                    let name = format!("{prefix}{shape:?}")
                         .replace("EClassId(0)", "_")
                         .replace(' ', "");
                     (name, bytes)
@@ -193,7 +203,10 @@ impl Capture {
                 return;
             }
             for (position, (name, bytes, node_id, node)) in alternatives.into_iter().enumerate() {
-                if let ENode::External(source) | ENode::ExternalVec(source) = node {
+                if let ENode::External(source)
+                | ENode::ExternalVec(source)
+                | ENode::ExternalVec256(source) = node
+                {
                     let Some(last) = scratch.orig_last_ext_use_at(source.0 as usize) else {
                         return;
                     };

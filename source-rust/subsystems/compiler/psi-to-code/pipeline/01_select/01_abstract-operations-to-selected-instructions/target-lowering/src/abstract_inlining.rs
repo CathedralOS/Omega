@@ -56,6 +56,8 @@ const SMALL_LEAF_CALLER_MAX_OPS: usize = 32768;
 /// 4 KiB so cold fallback buffers never hoist giant stack probes into hot callers.
 const MAX_INLINED_CALLEE_FRAME_BYTES: u64 = 4096;
 const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 4096;
+// Repeated sites duplicate local storage. Charge the actual layout of each
+// new indexed-borrow copy here too, even if selection can later alias it.
 const MAX_REPEATED_INLINE_LOCAL_BYTES: u64 = 512;
 const MAX_CALLER_LOCAL_BYTES: u64 = 8192;
 
@@ -444,33 +446,29 @@ pub(crate) fn inline_acyclic_calls(
                 },
                 &mut caller_roots,
             );
-            let Some((block_idx, op_idx, callee_idx)) = next_site else {
+            let Some(site) = next_site else {
                 break;
             };
-            let Some(callee_ref) = read_slots[callee_idx].as_ref() else {
+            let Some(callee_ref) = read_slots[site.callee_index].as_ref() else {
                 break;
             };
-            let callee_local_bytes = read_facts[callee_idx]
-                .local_bytes
-                .unwrap_or_else(|| callee_non_vector_local_bytes(callee_ref, &layouts));
             let allocator = id_allocator.get_or_insert_with(|| IdAllocator::from_function(caller));
             let roots_ref = caller_roots
                 .as_mut()
                 .expect("caller roots initialized before inline_call_site");
             if let Some(op_delta) = inline_call_site(
                 caller,
-                block_idx,
-                op_idx,
+                &site,
                 callee_ref,
                 roots_ref,
                 structural_types,
                 allocator,
             ) {
                 changed = true;
-                cursor_block = block_idx;
-                cursor_op = op_idx;
+                cursor_block = site.block_index;
+                cursor_op = site.operation_index;
                 caller_ops = (caller_ops as isize + op_delta).max(0) as usize;
-                caller_local_bytes = caller_local_bytes.saturating_add(callee_local_bytes);
+                caller_local_bytes = caller_local_bytes.saturating_add(site.local_bytes);
             } else {
                 break;
             }
@@ -488,7 +486,9 @@ pub(crate) fn inline_acyclic_calls(
         let ops = function_op_count(caller);
         let is_simd = is_simd_or_bitop_function(caller);
         let has_loop = function_has_cfg_loop(caller);
-        let local_bytes = callee_non_vector_local_bytes(caller, &layouts);
+        // Reclassification can make an existing vector place memory-backed.
+        // Also retain the aligned costs of copies introduced at inline sites.
+        let local_bytes = caller_local_bytes.max(callee_non_vector_local_bytes(caller, &layouts));
         let sound = !excluded_machines.contains_key(&caller.machine)
             && callee_is_sound_to_inline(
                 caller,
@@ -1123,19 +1123,23 @@ fn callee_local_frame_bytes(
     layouts: &StructuralLayoutResolver<'_>,
 ) -> u64 {
     let mut total: u64 = 0;
-    for fact in function.place_facts.iter() {
+    for type_id in callee_local_types(function) {
+        let Ok(shape) = layouts.shape(type_id) else {
+            return u64::MAX;
+        };
+        total = total.saturating_add(u64::from(shape.byte_size));
+    }
+    total
+}
+
+fn callee_local_types(function: &AbstractFunction) -> impl Iterator<Item = StructuralTypeId> + '_ {
+    function.place_facts.iter().filter_map(|fact| {
         let is_parameter = function
             .structural_parameters
             .iter()
-            .any(|param| param.place == fact.place);
-        if !is_parameter {
-            let Ok(shape) = layouts.shape(fact.structural_type) else {
-                return u64::MAX;
-            };
-            total = total.saturating_add(u64::from(shape.byte_size));
-        }
-    }
-    total
+            .any(|parameter| parameter.place == fact.place);
+        (!is_parameter).then_some(fact.structural_type)
+    })
 }
 
 fn is_read_accessor(function: &AbstractFunction) -> bool {
@@ -1340,11 +1344,9 @@ mod remapper;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-use compatibility::call_site_arguments_compatible;
 use compatibility::{
-    CallerScanState, InlineSearchContext, callee_is_sound_to_inline, find_next_inline_site,
-    operation_structural_result, try_convert_path_to_canonical,
+    CallerScanState, InlineSearchContext, InlineSite, callee_is_sound_to_inline,
+    find_next_inline_site, operation_structural_result, try_convert_path_to_canonical,
 };
 use inline_site::{
     fold_impossible_cpu_feature_probes, inline_call_site, merge_trivial_jump_blocks,
