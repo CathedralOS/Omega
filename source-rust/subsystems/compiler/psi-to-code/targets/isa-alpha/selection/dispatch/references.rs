@@ -35,6 +35,34 @@ impl Selector<'_> {
             .map_err(|_| format!("unclosed Alpha scalar type for place {place:?}"))
     }
 
+    pub(super) fn type_is_wide_scalar(&self, type_id: StructuralTypeId) -> bool {
+        let Some(resolver) = self.resolver.as_ref() else {
+            return false;
+        };
+        resolver.declaration(type_id).ok().is_some_and(|decl| {
+            matches!(
+                decl.shape,
+                StructuralTypeShape::PrimitiveScalar(scalar)
+                    if ClosedScalarType::try_from(scalar)
+                        .ok()
+                        .is_some_and(integer::is_wide_integer)
+            )
+        })
+    }
+
+    pub(super) fn type_is_wide_scalar_reference(&self, type_id: StructuralTypeId) -> bool {
+        let Some(resolver) = self.resolver.as_ref() else {
+            return false;
+        };
+        resolver.declaration(type_id).ok().is_some_and(|decl| {
+            matches!(
+                decl.shape,
+                StructuralTypeShape::Reference { referent, .. }
+                    if self.type_is_wide_scalar(referent)
+            )
+        })
+    }
+
     pub(super) fn type_is_scalar_reference(&self, type_id: StructuralTypeId) -> bool {
         let Some(resolver) = self.resolver.as_ref() else {
             return false;
@@ -46,7 +74,13 @@ impl Selector<'_> {
                     if resolver
                         .declaration(referent)
                         .ok()
-                        .is_some_and(|inner| matches!(inner.shape, StructuralTypeShape::PrimitiveScalar(_)))
+                        .is_some_and(|inner| matches!(
+                            inner.shape,
+                            StructuralTypeShape::PrimitiveScalar(scalar)
+                                if !ClosedScalarType::try_from(scalar)
+                                    .ok()
+                                    .is_some_and(integer::is_wide_integer)
+                        ))
             )
         })
     }

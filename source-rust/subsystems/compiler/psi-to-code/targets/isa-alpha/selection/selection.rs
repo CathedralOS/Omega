@@ -417,12 +417,27 @@ pub(crate) fn select_with_descriptors(
         })
         .transpose()?;
 
+    let wide_scalar_type = |ty: StructuralTypeId| -> Option<ClosedScalarType> {
+        structural_geometry.as_ref().and_then(|(resolver, _)| {
+            let decl = resolver.declaration(ty).ok()?;
+            let StructuralTypeShape::PrimitiveScalar(scalar) = decl.shape else {
+                return None;
+            };
+            let closed = ClosedScalarType::try_from(scalar).ok()?;
+            integer::is_wide_integer(closed).then_some(closed)
+        })
+    };
     let is_primitive_scalar_type = |ty: StructuralTypeId| -> bool {
         structural_geometry.as_ref().is_some_and(|(resolver, _)| {
-            resolver
-                .declaration(ty)
-                .ok()
-                .is_some_and(|decl| matches!(decl.shape, StructuralTypeShape::PrimitiveScalar(_)))
+            resolver.declaration(ty).ok().is_some_and(|decl| {
+                matches!(
+                    decl.shape,
+                    StructuralTypeShape::PrimitiveScalar(scalar)
+                        if !ClosedScalarType::try_from(scalar)
+                            .ok()
+                            .is_some_and(integer::is_wide_integer)
+                )
+            })
         })
     };
     let is_scalar_reference_type = |ty: StructuralTypeId| -> bool {
@@ -474,7 +489,11 @@ pub(crate) fn select_with_descriptors(
                     )?;
                     meta.param_pointer = true;
                     if parameter.target.shape.class == ValueClass::BorrowedScalarReference {
-                        meta.scalar_ref_descriptor = true;
+                        if let Some(wide) = wide_scalar_type(parameter.target.structural_type) {
+                            meta.primitive_scalar = Some(wide);
+                        } else {
+                            meta.scalar_ref_descriptor = true;
+                        }
                     }
                     if parameter.target.access == StructuralAccess::SharedBorrow {
                         meta.readonly_param = true;
@@ -571,6 +590,9 @@ pub(crate) fn select_with_descriptors(
                     WORD_BYTES as usize,
                 )?;
                 meta.param_pointer = true;
+                if let Some(wide) = wide_scalar_type(param.structural_type) {
+                    meta.primitive_scalar = Some(wide);
+                }
                 if param.access == StructuralAccess::SharedBorrow {
                     meta.readonly_param = true;
                 }
