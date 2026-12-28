@@ -329,14 +329,18 @@ machine push_struct_field_exprs(
         _ -> {
             let struct_literal_field: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, slot);
             let symbol: u32 = |records|::literal_field(source, tables, resolved, owner, struct_literal_field);
-            let expected: u32 = match symbol == 0 || |records|::unspecialized_generic_data(resolved, typed, receiver) {
+            let declared: u32 = match symbol == 0 {
                 true -> |typed_syntax_side_table|::TYPE_NONE,
                 false -> |records|::field_type(resolved, typed, receiver, symbol)
+            };
+            let expected: u32 = match symbol == 0 || |records|::unspecialized_generic_data(resolved, typed, receiver) {
+                true -> |typed_syntax_side_table|::TYPE_NONE,
+                false -> declared
             };
             // The finishing pass checks the cast at its receiving field.
             let operand: |relocation|::PageHandle = |record_casts|::byte_operand(
                 @tables.expressions,
-                |record_casts|::operand(@tables.expressions, struct_literal_field.value)
+                |record_casts|::local_field_operand(tables, resolved, symbol, declared, struct_literal_field.value, typed)
             );
             push_expr_work(stack, WORK_EXPR_EXPAND, operand, expected, 0u32, typed);
             push_struct_field_exprs(source, tables, resolved, owner, receiver, span, remaining - 1, stack, typed)
@@ -434,6 +438,7 @@ machine push_condition(
 
 machine push_result(
     expressions: @|exprs|::ExpressionTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     expression: |relocation|::PageHandle,
     expected: u32,
     machine_symbol: u32,
@@ -443,7 +448,7 @@ machine push_result(
     // construction_destinations.rs::land_destination checks an entry run
     // against the declared destination after typing its actual operand.
     let operand: |relocation|::PageHandle = match expected != |typed_syntax_side_table|::TYPE_NONE {
-        true -> |record_casts|::operand(expressions, expression),
+        true -> |record_casts|::local_result_operand(expressions, resolved, expected, expression, typed),
         false -> expression
     };
     match expected != |typed_syntax_side_table|::TYPE_NONE {
@@ -458,6 +463,7 @@ machine push_result(
 // destination check after the operand, with the guard first on the stack.
 machine push_exit(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     guard: |flow|::TransitionGuardNode,
     target: |relocation|::PageHandle,
     expected: u32,
@@ -474,7 +480,7 @@ machine push_exit(
             let exit: |flow|::TransitionTargetNode = |flow|::stmt_targets_get(@tables.statements, index - 1);
             match exit in |flow|::TransitionTargetNode::Terminal {
                 true -> {},
-                false -> push_result(@tables.expressions, |flow|::target_expression(exit), expected, machine_symbol, stack, typed)
+                false -> push_result(@tables.expressions, resolved, |flow|::target_expression(exit), expected, machine_symbol, stack, typed)
             };
         }
     };
@@ -624,6 +630,7 @@ machine push_dispatch_children(
 // Resume one arm at a time to keep dispatch scratch proportional to nesting.
 machine expand_dispatch_arm(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     work: ExprWorkItem,
     machine_symbol: u32,
     stack: @mutable ExprWorkStack,
@@ -643,7 +650,7 @@ machine expand_dispatch_arm(
                         true -> push_expr_work(stack, WORK_DISPATCH_ARM, work.handle, work.expected_type, work.index + 1, typed),
                         false -> {}
                     };
-                    push_exit(tables, arm.guard, arm.target, work.expected_type, machine_symbol, stack, typed);
+                    push_exit(tables, resolved, arm.guard, arm.target, work.expected_type, machine_symbol, stack, typed);
                     push_patterns(tables, true, dispatch.subjects, arm.patterns, arm.patterns.count, stack, typed);
                 }
             }

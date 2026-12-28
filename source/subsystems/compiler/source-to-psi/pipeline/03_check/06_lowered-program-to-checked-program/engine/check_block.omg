@@ -103,6 +103,7 @@ machine check_block(
     let icount: u64 = block.inst_count as u64;
     workspace.pending_fields.count = 0;
     |check_workspace|::clear_partial_moves(workspace);
+    |value_transfer|::seed_restorable_partial_moves(program, local_start as u64, local_count as u64, machine_idx, states, workspace);
     |check_workspace|::clear_active_loans(workspace);
 
     match ibase <= |lowered_program|::MAX_LOWERED_INSTS && icount <= |lowered_program|::MAX_LOWERED_INSTS - ibase {
@@ -131,7 +132,7 @@ machine check_block(
     match block.terminator_kind != |lowered_program|::TERM_CRASH {
         true -> {
             |field_restoration|::finish(@workspace.pending_fields, machine_idx, block_id, verdict);
-            |value_transfer|::finish_partial_moves(program, block.terminator_kind, block_id, block_local_slot, ibase +| icount, workspace, verdict);
+            |value_transfer|::finish_partial_moves(program, block.terminator_kind, block_id, block_local_slot, ibase +| icount, states, workspace, verdict);
         },
         false -> {}
     };

@@ -465,7 +465,8 @@ machine call_bool_guard_difference_bound(
                             |lowered_program|::ScalarGuard::NotEqual { .. } -> DifferenceBound { .. },
                             |lowered_program|::ScalarGuard::NoWrap { .. } -> DifferenceBound { .. },
                             |lowered_program|::ScalarGuard::LinearRelation { .. } -> DifferenceBound { .. },
-                            |lowered_program|::ScalarGuard::SubConstUpper { .. } -> DifferenceBound { .. }
+                            |lowered_program|::ScalarGuard::SubConstUpper { .. } -> DifferenceBound { .. },
+                            |lowered_program|::ScalarGuard::QuotientUpper { .. } -> DifferenceBound { .. }
                         }
                 };
                 match found.proved {

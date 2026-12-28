@@ -36,8 +36,10 @@ public machine operand(
             true -> {
                 match |exprs|::expr_nodes_get(table, current_index - 1) {
                     |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < table.cast_expressions.length -> {
-                        let inner: |spans|::PageHandle = |exprs|::expr_cast_expressions_get(table, cast_slot as u64).value;
-                        match |semantics|::cast_form_has_entry(|exprs|::expr_cast_expressions_get(table, cast_slot as u64).form) && inner.arena_index < current.arena_index {
+                        let expression: |exprs|::TableCastExpression = |exprs|::expr_cast_expressions_get(table, cast_slot as u64);
+                        let inner: |spans|::PageHandle = expression.value;
+                        match |semantics|::cast_form_has_entry(expression.form) && expression.semantic_domain.name.qualifier.kind == |identifiers|::IDENT_KIND_MISSING
+                                && inner.arena_index < current.arena_index {
                             true -> walk(table, outer, inner),
                             false -> outer
                         }
@@ -183,6 +185,50 @@ machine is_data_symbol(
     let outcome: bool8 = match symbol > 0u32 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
         false -> false,
         true -> |symbols|::symbol_kind_get(resolved, (symbol - 1u32) as u64) == |symbols|::KIND_DATA
+    };
+    outcome
+}
+
+machine is_local_record_carrier(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    expected: u32,
+    typed: @|types|::TypedSyntaxSideTable
+) -> bool8 {
+    let kind: u8 = |types|::type_kind(@typed.pool, expected);
+    let is_record: bool8 = expected != |types|::TYPE_NONE && (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE);
+    let outcome: bool8 = match is_record {
+        true -> local_data(resolved, |types|::type_data_a(@typed.pool, expected)),
+        false -> false
+    };
+    outcome
+}
+
+public machine local_field_operand(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    field: u32,
+    declared_carrier: u32,
+    outer: |spans|::PageHandle,
+    typed: @|types|::TypedSyntaxSideTable
+) -> |spans|::PageHandle {
+    let dest: |spans|::PageHandle = field_destination(tables, resolved, field);
+    let outcome: |spans|::PageHandle = match dest.arena_index != 0u32 && is_local_record_carrier(resolved, declared_carrier, typed) {
+        true -> operand(@tables.expressions, outer),
+        false -> outer
+    };
+    outcome
+}
+
+public machine local_result_operand(
+    expressions: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    expected: u32,
+    outer: |spans|::PageHandle,
+    typed: @|types|::TypedSyntaxSideTable
+) -> |spans|::PageHandle {
+    let outcome: |spans|::PageHandle = match is_local_record_carrier(resolved, expected, typed) {
+        true -> operand(expressions, outer),
+        false -> outer
     };
     outcome
 }

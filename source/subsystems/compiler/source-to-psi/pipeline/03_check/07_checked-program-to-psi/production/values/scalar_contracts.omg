@@ -279,7 +279,8 @@ machine emit_param_embedded_sums(
                     |lowered_program|::ScalarGuard::NotEqual { .. } -> true,
                     |lowered_program|::ScalarGuard::NoWrap { .. } -> true,
                     |lowered_program|::ScalarGuard::LinearRelation { .. } -> true,
-                    |lowered_program|::ScalarGuard::SubConstUpper { .. } -> true
+                    |lowered_program|::ScalarGuard::SubConstUpper { .. } -> true,
+                    |lowered_program|::ScalarGuard::QuotientUpper { .. } -> true
                 }
         };
         outcome

@@ -3310,6 +3310,7 @@ machine proves_poly_le(
                                     active
                                 ))
                             },
+                            |lowered_program|::ScalarGuard::QuotientUpper { .. } -> false,
                             |lowered_program|::ScalarGuard::SubConstUpper { value, upper, delta } -> {
                                 let val_p: ValPoly = guard_subject_to_poly(value);
                                 let up_p: ValPoly = guard_subject_to_poly(upper);

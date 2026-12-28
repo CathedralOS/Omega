@@ -509,7 +509,7 @@ machine check_fields(
             };
             let declared: u32 = field_type(resolved, typed, receiver, field_symbol);
             let expected_type: u32 = |input_indices|::bind_fields(@tables.expressions, resolved, base, count, fields, declared, typed);
-            let operand: |relocation|::PageHandle = |record_casts|::operand(@tables.expressions, field_init.value);
+            let operand: |relocation|::PageHandle = |record_casts|::local_field_operand(tables, resolved, field_symbol, declared, field_init.value, typed);
             match operand.arena_index != field_init.value.arena_index {
                 true ->
                     |domains|::check_record_cast(

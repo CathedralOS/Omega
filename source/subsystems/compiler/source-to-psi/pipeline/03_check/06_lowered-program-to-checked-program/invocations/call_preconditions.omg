@@ -1046,7 +1046,7 @@ machine prove_upper_worklist(
                             let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, a_init - 1u64);
                             match {
                                 instruction.op == |lowered_program|::OP_CALL -> {
-                                    let any_ok: bool8 = call_any_upper_bound_holds_direct(
+                                    let any_ok: bool8 = call_upper_chain_holds_direct(
                                         program,
                                         facts,
                                         workspace,
@@ -1054,7 +1054,7 @@ machine prove_upper_worklist(
                                         item.block_idx,
                                         item.block,
                                         carrier,
-                                        instruction,
+                                        a_init as u32,
                                         right,
                                         right_length,
                                         strict,
@@ -1289,6 +1289,18 @@ machine call_any_upper_bound_holds_direct(
                 let row_basic: bool8 = row.owner == callee_slot && !row.has_sentinel && row.field_offset == 0u32 && row.offset == 0u64 && up_local > pstart
                     && parameter_offset < (callee.param_count as u64) && argument_position < (program.arg_count as u64) && argument_position < program.args.length
                     && |lowered_program|::args_at(program, argument_position) != 0u32;
+                let arg_val: u32 = match row_basic {
+                    true -> |lowered_program|::args_at(program, argument_position),
+                    false -> 0u32
+                };
+                let arg_init: u32 = match row_basic && !row.is_length {
+                    true -> |branch_bounds|::unique_immutable_init(program, arg_val),
+                    false -> 0u32
+                };
+                let arg_is_col_len: bool8 = arg_init != 0u32 && (arg_init as u64) <= program.insts.length && |lowered_program|::insts_at(
+                    program,
+                    (arg_init as u64) - 1u64
+                ).op == |lowered_program|::OP_COLLECTION_LENGTH && |lowered_program|::insts_at(program, (arg_init as u64) - 1u64).arg_a != 0u32;
                 let matched: bool8 = row_basic && (comparison_holds_direct(
                     program,
                     facts,
@@ -1298,12 +1310,26 @@ machine call_any_upper_bound_holds_direct(
                     block,
                     carrier,
                     argument_relation,
-                    |lowered_program|::args_at(program, argument_position),
+                    arg_val,
                     row.is_length,
                     right,
                     right_length,
                     verdict
-                ) || (want_strict && !row.strict && !row.is_length && value_strictly_below_by_caller_guards(
+                ) || (arg_is_col_len && comparison_holds_direct(
+                    program,
+                    facts,
+                    workspace,
+                    caller_machine_idx,
+                    block_idx,
+                    block,
+                    carrier,
+                    argument_relation,
+                    |lowered_program|::insts_at(program, (arg_init as u64) - 1u64).arg_a,
+                    true,
+                    right,
+                    right_length,
+                    verdict
+                )) || (want_strict && !row.strict && !row.is_length && value_strictly_below_by_caller_guards(
                     program,
                     facts,
                     caller_machine_idx,
@@ -1333,6 +1359,179 @@ machine call_any_upper_bound_holds_direct(
                             index + 1u64,
                             limit
                         )
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine call_upper_chain_holds_direct(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    caller_machine_idx: u32,
+    block_idx: u32,
+    block: u64,
+    carrier: u32,
+    start_call_id: u32,
+    right: u32,
+    right_length: bool8,
+    want_strict: bool8,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    mutable work: [u32; 8];
+    work[0] = start_call_id;
+    walk_chain(program, facts, workspace, caller_machine_idx, block_idx, block, carrier, right, right_length, want_strict, verdict, @mutable work, 1u64, 16u64)
+
+    machine enqueue_nested_calls(
+        program: @|lowered_program|::LoweredProgram,
+        callee: |lowered_program|::LoweredMachine,
+        callee_slot: u64,
+        call_inst: |lowered_program|::LoweredInst,
+        work: @mutable [u32; 8],
+        count: u64,
+        index: u64,
+        limit: u64
+    ) -> u64
+        requires count <= 8u64 && index <= limit && limit <= |lowered_program|::MAX_RESULT_UPPER_BOUNDS
+        ensures result <= 8u64
+        terminates by limit - index
+    {
+        let outcome: u64 = match index >= limit || count >= 8u64 {
+            true -> count,
+            false -> {
+                let row: |lowered_program|::ResultUpperBound = |lowered_program|::result_upper_bounds_at(program, index);
+                let up_local: u64 = row.param_local as u64;
+                let pstart: u64 = callee.param_start as u64;
+                let param_off: u64 = (up_local -| pstart) -| 1u64;
+                let arg_pos: u64 = (call_inst.arg_b as u64) +| param_off;
+                let row_ok: bool8 = row.owner == callee_slot && !row.has_sentinel && !row.is_length && row.field_offset == 0u32 && row.offset == 0u64
+                    && row.sub_param_local == 0u32 && up_local > pstart && param_off < (callee.param_count as u64) && arg_pos < (program.arg_count as u64)
+                    && arg_pos < program.args.length && |lowered_program|::args_at(program, arg_pos) != 0u32;
+                let nested_init: u32 = match row_ok {
+                    true -> |branch_bounds|::unique_immutable_init(program, |lowered_program|::args_at(program, arg_pos)),
+                    false -> 0u32
+                };
+                let is_call: bool8 = nested_init != 0u32 && (nested_init as u64) <= program.insts.length && |lowered_program|::insts_at(
+                    program,
+                    (nested_init as u64) - 1u64
+                ).op == |lowered_program|::OP_CALL;
+                let next_count: u64 = match is_call && count < 8u64 {
+                    true -> {
+                        work[count] = nested_init;
+                        count + 1u64
+                    },
+                    false -> count
+                };
+                enqueue_nested_calls(program, callee, callee_slot, call_inst, work, next_count, index + 1u64, limit)
+            }
+        };
+        outcome
+    }
+
+    machine walk_chain(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        caller_machine_idx: u32,
+        block_idx: u32,
+        block: u64,
+        carrier: u32,
+        right: u32,
+        right_length: bool8,
+        want_strict: bool8,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        work: @mutable [u32; 8],
+        count: u64,
+        fuel: u64
+    ) -> bool8
+        requires count <= 8u64
+        terminates by fuel
+    {
+        let outcome: bool8 = match count == 0u64 || fuel == 0u64 {
+            true -> false,
+            false -> {
+                let top: u64 = count - 1u64;
+                let cur_id: u32 = work[top];
+                let cur_u64: u64 = cur_id as u64;
+                match cur_u64 == 0u64 || cur_u64 > program.insts.length || |lowered_program|::insts_at(program, cur_u64 - 1u64).op != |lowered_program|::OP_CALL {
+                    true ->
+                        walk_chain(
+                            program,
+                            facts,
+                            workspace,
+                            caller_machine_idx,
+                            block_idx,
+                            block,
+                            carrier,
+                            right,
+                            right_length,
+                            want_strict,
+                            verdict,
+                            work,
+                            top,
+                            fuel - 1u64
+                        ),
+                    false -> {
+                        let call_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cur_u64 - 1u64);
+                        let direct: bool8 = call_any_upper_bound_holds_direct(
+                            program,
+                            facts,
+                            workspace,
+                            caller_machine_idx,
+                            block_idx,
+                            block,
+                            carrier,
+                            call_inst,
+                            right,
+                            right_length,
+                            want_strict,
+                            verdict
+                        );
+                        match direct {
+                            true -> true,
+                            false -> {
+                                let cid: u64 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+                                let limit: u64 = match program.result_upper_bound_count <= |lowered_program|::MAX_RESULT_UPPER_BOUNDS {
+                                    true -> program.result_upper_bound_count,
+                                    false -> |lowered_program|::MAX_RESULT_UPPER_BOUNDS
+                                };
+                                let next_count: u64 = match cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length
+                                        || cid > program.machine_meta.length || |lowered_program|::residual_ensures_at(program, cid - 1u64) || limit == 0u64
+                                        || |lowered_program|::machines_at(program, cid - 1u64).return_type != call_inst.type_id || call_inst.type_id != carrier {
+                                    true -> top,
+                                    false ->
+                                        enqueue_nested_calls(
+                                            program,
+                                            |lowered_program|::machines_at(program, cid - 1u64),
+                                            cid - 1u64,
+                                            call_inst,
+                                            work,
+                                            top,
+                                            0u64,
+                                            limit
+                                        )
+                                };
+                                walk_chain(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    caller_machine_idx,
+                                    block_idx,
+                                    block,
+                                    carrier,
+                                    right,
+                                    right_length,
+                                    want_strict,
+                                    verdict,
+                                    work,
+                                    next_count,
+                                    fuel - 1u64
+                                )
+                            }
+                        }
+                    }
                 }
             }
         };
@@ -1811,7 +2010,7 @@ machine comparison_holds_direct(
         // ordered pair. Match the original receiver and the actual upper argument.
         carrier == |lowered_types|::TYPE_U64 && !eff_left_length && relation in |lowered_program|::ParameterRelation::LessOrEqual && block < workspace.dominators.length && effective_left_initializer > 0 && effective_left_initializer <= (program.inst_count as u64) && effective_left_initializer <= program.insts.length && |lowered_program|::insts_at(program, effective_left_initializer - 1).op == |lowered_program|::OP_FIELD_READ && |lowered_program|::insts_at(program, effective_left_initializer - 1).imm_u64 == 0 && |lowered_program|::insts_at(program, effective_left_initializer - 1).type_id == carrier && |lowered_program|::insts_at(program, effective_left_initializer - 1).arg_b < 4294967295 && |record_limits|::proves(program, facts, verdict, match eff_right_length && eff_right > 0u32 { true -> |check_workspace|::collection_length_at(workspace, (eff_right as u64) - 1u64), false -> |cverdict|::Interval { .. } }, caller_machine_idx, |lowered_program|::insts_at(program, effective_left_initializer - 1).arg_a, |lowered_program|::insts_at(program, effective_left_initializer - 1).arg_b +| 1, 0, eff_right, eff_right_length, |check_workspace|::branches_slice(workspace), @incoming_dominators.positive, @incoming_dominators.negative) ->
             true,
-        carrier == |lowered_types|::TYPE_U64 && !eff_left_length && relation in |lowered_program|::ParameterRelation::LessOrEqual && block < workspace.dominators.length && |guards|::call_result_field_values_ordered(program, facts, eff_left, eff_right, eff_right_length, |check_workspace|::branches_slice(workspace), @incoming_dominators.positive, @incoming_dominators.negative) ->
+        carrier == |lowered_types|::TYPE_U64 && !eff_left_length && relation in |lowered_program|::ParameterRelation::LessOrEqual && block < workspace.dominators.length && (|guards|::call_result_field_values_ordered(program, facts, verdict, eff_left, eff_right, eff_right_length, |check_workspace|::branches_slice(workspace), @incoming_dominators.positive, @incoming_dominators.negative) || |guards|::call_result_field_sum_values_ordered(program, facts, verdict, eff_left, eff_right, eff_right_length)) ->
             true,
         relation in |lowered_program|::ParameterRelation::LessOrEqual && |guards|::values_ordered_in_guards(program, facts, caller_machine_idx, carrier, eff_left, eff_left_length, eff_right, eff_right_length) ->
             true,
