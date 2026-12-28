@@ -721,6 +721,69 @@ machine diff_bound_field_order_holds(
     outcome
 }
 
+machine nested_field_order_holds(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    caller_machine_idx: u32,
+    block_local: u64,
+    call: |lowered_program|::LoweredInst,
+    carrier: u32,
+    lower: |lowered_program|::GuardSubject,
+    upper: |lowered_program|::GuardSubject,
+    upper_prefix: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let low_arg: u32 = actual(program, call, lower);
+    let up_arg: u32 = actual(program, call, upper);
+    let upper_path: |lowered_program|::FieldPath = |lowered_program|::FieldPath { field: upper.field, prefix: upper_prefix };
+    let by_branch: bool8 = low_arg != 0u32 && up_arg != 0u32 && (branch_proves_ordered_path(
+        program,
+        facts,
+        history,
+        branches,
+        positive,
+        true,
+        low_arg,
+        lower.field,
+        false,
+        up_arg,
+        upper_path,
+        false,
+        false
+    ) || branch_proves_ordered_path(program, facts, history, branches, negative, false, low_arg, lower.field, false, up_arg, upper_path, false, false));
+    let by_embed: bool8 = match !by_branch && carrier == |types|::TYPE_U64 && low_arg != 0u32 && up_arg != 0u32 && upper_prefix != 0u32 && (upper_prefix as u64) <= (program.field_prefix_count as u64)
+            && (upper_prefix as u64) <= program.field_prefixes.length {
+        false -> false,
+        true -> {
+            let parent: |lowered_program|::FieldPath = |lowered_program|::field_prefixes_at(program, (upper_prefix as u64) - 1u64);
+            let packed_upper: u32 = match parent.prefix == 0u32 && parent.field != 0u32 && upper.field != 0u32 {
+                true -> |lowered_program|::embed_field_encode_2(parent.field - 1u32, upper.field - 1u32),
+                false -> 0u32
+            };
+            packed_upper != 0u32 && |embed_equations|::proves_subject_le(
+                program,
+                facts,
+                verdict,
+                workspace,
+                caller_machine_idx,
+                block_local,
+                low_arg,
+                lower.field,
+                false,
+                up_arg,
+                packed_upper,
+                false
+            )
+        }
+    };
+    by_branch || by_embed
+}
+
 machine projected_field_order_holds(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -1497,6 +1560,22 @@ public machine admits(
                     actual(program, call, upper),
                     upper.field,
                     upper.is_length
+                )) || (upper_prefix != 0u32 && lower.field != 0u32 && upper.field != 0u32 && !lower.is_length && !upper.is_length && nested_field_order_holds(
+                    program,
+                    facts,
+                    history,
+                    verdict,
+                    workspace,
+                    caller_machine_idx,
+                    block_local,
+                    call,
+                    guard.carrier,
+                    lower,
+                    upper,
+                    upper_prefix,
+                    branches,
+                    positive,
+                    negative
                 )),
             |lowered_program|::ScalarGuard::LengthBound { value, collection, strict } ->
                 guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && ((collection.field == 0 && ((!strict && |result_field_limit|::argument_bound(
@@ -7275,7 +7354,7 @@ public machine immutable_arguments_ordered(
     let outcome: bool8 = match {
         carrier == 0u32 || instruction(program, lower_value).type_id != carrier || !immutable_parameter(program, facts, lower) -> false,
         immutable_parameter(program, facts, upper) -> subject_le_direct(program, machine_idx, carrier, lower, upper),
-        upper_field == 0u32 || lower.field != 0u32 -> false,
+        upper_field == 0u32 -> false,
         _ -> {
             let parent: |lowered_program|::GuardSubject = value_guard_subject(program, facts, upper_value, false);
             parent.field != 0u32 && immutable_parameter(program, facts, parent) && parameter_field_order(
@@ -7283,6 +7362,7 @@ public machine immutable_arguments_ordered(
                 machine_idx,
                 carrier,
                 lower.local,
+                lower.field,
                 parent.local,
                 parent.field,
                 upper_field
@@ -7333,22 +7413,36 @@ public machine parameter_le_preserved_field(
         false -> {
             let parameter: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, (receiver as u64) - 1u64);
             let input: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, (value as u64) - 1u64);
+            let input_ok: bool8 = input.is_param && !input.is_mutable && |types|::type_kind(@facts.pool, input.type_id) == |types|::TY_KIND_INT;
             // A mutable reference grants write access. The path check below
             // proves that this particular field still has its entry value.
-            parameter.is_param && |types|::type_kind(@facts.pool, parameter.type_id) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
-                @facts.pool,
-                parameter.type_id
-            ) == |types|::REF_ACCESS_MUTABLE && input.is_param && !input.is_mutable && |types|::type_kind(@facts.pool, input.type_id) == |types|::TY_KIND_INT
-                && parameter_field_order(program, machine_idx, input.type_id, value, receiver, outer_field, child_field) && |field_bounds|::ref_param_path_unmodified(
+            let ref_param_ok: bool8 = input_ok && parameter.is_param && |types|::type_kind(@facts.pool, parameter.type_id) == |types|::TY_KIND_REFERENCE
+                && |types|::type_data_b(@facts.pool, parameter.type_id) == |types|::REF_ACCESS_MUTABLE && parameter_field_order(
                 program,
-                facts,
                 machine_idx,
-                block,
-                before,
+                input.type_id,
+                value,
+                0u32,
                 receiver,
-                outer_field as u64,
+                outer_field,
                 child_field
-            )
+            ) && |field_bounds|::ref_param_path_unmodified(program, facts, machine_idx, block, before, receiver, outer_field as u64, child_field);
+            let local_copy_kind: u8 = |types|::type_kind(@facts.pool, parameter.type_id as u32);
+            let local_copy_param: u32 = match !ref_param_ok && input_ok && !parameter.is_param && parameter.is_mutable && child_field == 0u32
+                    && (local_copy_kind == |types|::TY_KIND_DATA || local_copy_kind == |types|::TY_KIND_GENERIC_INSTANCE) {
+                true -> |field_bounds|::mutable_copy_of_param_unmodified(program, facts, block, before, receiver, parameter.type_id as u32, outer_field as u64),
+                false -> 0u32
+            };
+            ref_param_ok || (local_copy_param != 0u32 && parameter_field_order(
+                program,
+                machine_idx,
+                input.type_id,
+                value,
+                0u32,
+                local_copy_param,
+                outer_field,
+                0u32
+            ))
         }
     };
     outcome
@@ -7361,6 +7455,7 @@ machine parameter_field_order(
     machine_idx: u32,
     carrier: u32,
     value: u32,
+    value_field: u32,
     receiver: u32,
     outer_field: u32,
     child_field: u32
@@ -7375,6 +7470,7 @@ machine parameter_field_order(
         machine_idx,
         carrier,
         value,
+        value_field,
         receiver,
         outer_field,
         child_field,
@@ -7388,6 +7484,7 @@ machine parameter_field_order(
         machine_idx: u32,
         carrier: u32,
         value: u32,
+        value_field: u32,
         receiver: u32,
         outer_field: u32,
         child_field: u32,
@@ -7403,7 +7500,8 @@ machine parameter_field_order(
                 let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1u64);
                 let found: bool8 = guard.machine_id == machine_idx && guard.carrier == carrier && match guard.predicate {
                     |lowered_program|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
-                        lower.local == value && lower.field == 0u32 && !lower.is_length && upper.local == receiver && !upper.is_length && match {
+                        lower.local == value && lower.field == value_field && !lower.is_length && upper.local == receiver && !upper.is_length
+                            && match {
                             child_field == 0u32 -> upper_prefix == 0u32 && upper.field == outer_field,
                             upper_prefix == 0u32 || upper_prefix > program.field_prefix_count || (upper_prefix as u64) > program.field_prefixes.length -> false,
                             _ -> {
@@ -7419,7 +7517,8 @@ machine parameter_field_order(
                 };
                 match found {
                     true -> true,
-                    false -> matches_order(program, machine_idx, carrier, value, receiver, outer_field, child_field, indexed, next, remaining - 1u64)
+                    false ->
+                        matches_order(program, machine_idx, carrier, value, value_field, receiver, outer_field, child_field, indexed, next, remaining - 1u64)
                 }
             }
         };
@@ -12106,7 +12205,7 @@ machine eg_atom_proves_ordered(
         up_arg,
         up_path,
         up_len,
-        instruction(program, low_arg).type_id
+        instruction(program, arg_a).type_id
     )) || (ok_rl && eg_same_value_or_field(program, facts, history, arg_b, low_arg, low_field, low_len) && ordered_upper_matches(
         program,
         facts,
@@ -12115,7 +12214,7 @@ machine eg_atom_proves_ordered(
         up_arg,
         up_path,
         up_len,
-        instruction(program, low_arg).type_id
+        instruction(program, arg_b).type_id
     ))
 }
 
@@ -12244,7 +12343,11 @@ machine branch_proves_ordered_path(
                 let item: EgConjunctItem = stack[count - 1u64];
                 let rest: u64 = count - 1u64;
                 let immutable_initializer: u32 = |bounds|::unique_immutable_init(program, item.expr_id);
-                let instruction_row: |lowered_program|::LoweredInst = instruction(program, immutable_initializer);
+                let instruction_row: |lowered_program|::LoweredInst = |result_fields|::normal_binary(
+                    program,
+                    immutable_initializer as u64,
+                    instruction(program, immutable_initializer)
+                );
                 match {
                     instruction_row.op == |lowered_program|::OP_LOG_NOT && instruction_row.arg_a != 0u32 && rest < stack.length -> {
                         stack[rest] = EgConjunctItem { expr_id: instruction_row.arg_a, truth: !item.truth };

@@ -9733,14 +9733,25 @@ machine proves_ensures_field_bounds(
                     bound.byte_domain_mask != 0u8 -> proves_byte_domain_ensures(program, facts, owner, block_idx, block_local_slot, bound, workspace, verdict),
                     bound.is_length -> proves_result_length_const_bound(program, owner, block_idx, blk.term_val_a, bound, workspace),
                     bound.value_param_same_path && bound.param_local != 0u32 && bound.param_local == bound.value_param ->
-                        bound.upper && !bound.lower && !bound.strict && !bound.has_index && bound.prefix_depth == 1u64 && bound.suffix_depth == 0u64
-                            && bound.result_peer == 0u32 && bound.guard_field == 0u32 && bound.guard_variant == 0u32 && proves_mutable_param_field_le_old_plus(
-                            program,
-                            facts,
-                            bound,
-                            workspace,
-                            verdict
-                        ),
+                        match !bound.lower && !bound.strict && !bound.has_index && bound.prefix_depth == 1u64 && bound.suffix_depth == 0u64 && bound.result_peer == 0u32
+                                && bound.guard_field == 0u32 && bound.guard_variant == 0u32 {
+                            false -> false,
+                            true ->
+                                match bound.upper {
+                                    true -> proves_mutable_param_field_le_old_plus(program, facts, bound, workspace, verdict),
+                                    false ->
+                                        bound.endpoint == 0u64 && |projection_bounds|::unchanged_with_types(
+                                            program,
+                                            facts,
+                                            @workspace.history,
+                                            workspace.history.latest,
+                                            0u32,
+                                            bound.param_local,
+                                            (bound.prefix_offsets[0] as u64) + 1u64,
+                                            |lowered_program|::MAX_LOWERED_INSTS
+                                        )
+                                }
+                        },
                     bound.value_param_same_path -> proves_same_path_param_store(program, blk, bound),
                     bound.guard_variant != 0u32 ->
                         proves_variant_guarded(program, facts, owner, block_idx, block_local_slot, blk.term_val_a, bound, workspace, verdict),

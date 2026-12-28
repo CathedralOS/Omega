@@ -1,0 +1,95 @@
+data PageBuf {
+    count: u64;
+}
+
+data DynBuf [linear]
+    requires self.length <= self.high_water, self.high_water <= self.run.count
+{
+    run: PageBuf;
+    length: u64;
+    high_water: u64;
+}
+
+data GrowOut {
+    case Ok(buffer: DynBuf);
+    case Failed(buffer: DynBuf);
+}
+
+machine drop_buf(
+    b: DynBuf
+) {
+    let { run as _, length as _, high_water as _ } = move b;
+}
+
+machine drop_run(
+    r: PageBuf
+) {
+    let { count as _ } = move r;
+}
+
+machine touch_buf(
+    b: @mutable DynBuf
+) -> bool8 {
+    b.length == b.length
+}
+
+machine cancel_growth(
+    buffer: DynBuf,
+    replacement: DynBuf
+) -> GrowOut {
+    drop_buf(move replacement);
+    GrowOut::Failed { buffer: move buffer }
+}
+
+machine commit_growth(
+    buffer: DynBuf,
+    replacement: DynBuf
+) -> GrowOut
+    requires buffer.length <= replacement.run.count
+{
+    let { run as next_run, length as _, high_water as _ } = move replacement;
+    let { run as old_run, length as old_length, high_water as _ } = move buffer;
+    drop_run(move old_run);
+    GrowOut::Ok {
+        buffer: DynBuf {
+            run: move next_run,
+            length: old_length,
+            high_water: old_length
+        }
+    }
+}
+
+machine copy_live_like(
+    buffer: DynBuf,
+    replacement: DynBuf
+) -> GrowOut {
+    mutable next_buffer: DynBuf = move replacement;
+    let copied: bool8 = touch_buf(@mutable next_buffer);
+    transition copied && buffer.length <= next_buffer.run.count {
+        true -> commit_growth(move buffer, move next_buffer),
+        false -> cancel_growth(move buffer, move next_buffer)
+    }
+}
+
+machine main() {
+    let b1: DynBuf = DynBuf { run: PageBuf { count: 8u64 }, length: 4u64, high_water: 6u64 };
+    let r1: DynBuf = DynBuf {
+        run: PageBuf { count: 16u64 },
+        length: 0u64,
+        high_water: 0u64
+    };
+    match commit_growth(move b1, move r1) {
+        GrowOut::Ok { buffer } -> drop_buf(move buffer),
+        GrowOut::Failed { buffer } -> drop_buf(move buffer)
+    };
+    let b2: DynBuf = DynBuf { run: PageBuf { count: 8u64 }, length: 5u64, high_water: 6u64 };
+    let r2: DynBuf = DynBuf {
+        run: PageBuf { count: 16u64 },
+        length: 0u64,
+        high_water: 0u64
+    };
+    match copy_live_like(move b2, move r2) {
+        GrowOut::Ok { buffer } -> drop_buf(move buffer),
+        GrowOut::Failed { buffer } -> drop_buf(move buffer)
+    };
+}

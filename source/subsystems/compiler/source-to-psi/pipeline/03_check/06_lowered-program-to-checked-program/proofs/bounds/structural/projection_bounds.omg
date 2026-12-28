@@ -566,6 +566,13 @@ machine effect_preserves_field(
     ));
     let immutable_subject: bool8 = is_immutable_value_local(program, facts, local);
     let disjoint_target: bool8 = is_disjoint_write_value(program, facts, write.arg_a, local) || sibling_target || (immutable_subject && target_local != local);
+    let preserving_slice_index_write: bool8 = write.op == |lowered_program|::OP_INDEX_WRITE && field != 0u64 && write_target_through_preserving_slice_call(
+        program,
+        facts,
+        write.arg_a,
+        local,
+        field
+    );
     let outcome: bool8 = match {
         write.op == |lowered_program|::OP_STRUCT_INIT || write.op == |lowered_program|::OP_CAST || write.op == |lowered_program|::OP_CASE_INIT || write.op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
             true,
@@ -576,10 +583,118 @@ machine effect_preserves_field(
         write.op == |lowered_program|::OP_STORE_LOCAL && write.arg_a != local && write.arg_a > 0u32 && ((write.arg_a as u64) -| 1u64) < program.locals.length && |lowered_program|::locals_at(program, (write.arg_a as u64) -| 1u64).type_id == write.type_id ->
             true,
         (write.op == |lowered_program|::OP_FIELD_WRITE || write.op == |lowered_program|::OP_INDEX_WRITE) && disjoint_target -> true,
+        preserving_slice_index_write -> true,
         field != 0u64 && write.op == |lowered_program|::OP_FIELD_WRITE && write.imm_u64 != field - 1u64 && local_subject(program, write.arg_a) == local -> true,
         _ -> false
     };
     outcome
+}
+
+// True when `target_val` is a mutable slice produced by a call that preserves
+// `(protected_local, protected_field)` and the protected field itself has a
+// scalar type (so writing slice elements cannot alias the scalar field).
+machine write_target_through_preserving_slice_call(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    target_val: u32,
+    protected_local: u32,
+    protected_field: u64
+) -> bool8 {
+    let outcome: bool8 = match protected_local == 0u32 || protected_field == 0u64 || !is_scalar_record_field(program, facts, protected_local, protected_field)
+            || !is_slice_ref_val(program, facts, target_val) {
+        true -> false,
+        false -> unwrap_to_preserving_call(program, facts, target_val, protected_local, protected_field, 8u64)
+    };
+    outcome
+
+    machine is_slice_ref_val(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        val_id: u32
+    ) -> bool8 {
+        let value_id: u64 = val_id as u64;
+        let outcome: bool8 = match value_id == 0u64 || value_id >(program.inst_count as u64) || value_id > program.insts.length {
+            true -> false,
+            false -> {
+                let type_id: u32 = |lowered_program|::insts_at(program, value_id - 1u64).type_id as u32;
+                |types|::type_kind(@facts.pool, type_id) == |types|::TY_KIND_REFERENCE && |types|::type_kind(
+                    @facts.pool,
+                    |types|::reference_carrier(@facts.pool, type_id)
+                ) == |types|::TY_KIND_SLICE
+            }
+        };
+        outcome
+    }
+
+    machine is_scalar_record_field(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        local_id: u32,
+        field_one: u64
+    ) -> bool8 {
+        let local_slot: u64 = (local_id as u64) -| 1u64;
+        let outcome: bool8 = match local_id == 0u32 || local_slot >= program.locals.length || local_slot >= (program.local_count as u64) || field_one == 0u64 {
+            true -> false,
+            false -> {
+                let carrier: u32 = |types|::reference_carrier(@facts.pool, |lowered_program|::locals_at(program, local_slot).type_id as u32);
+                let kind: u8 = |types|::type_kind(@facts.pool, carrier);
+                match kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE {
+                    true -> false,
+                    false -> {
+                        let owner_sym: u32 = |types|::type_data_a(@facts.pool, carrier);
+                        match |lowered_program|::record_for(program, owner_sym) {
+                            |lowered_program|::SourceRecord::Fields { first, count } -> {
+                                let field_offset: u64 = field_one - 1u64;
+                                let field_slot: u64 = (first as u64) +| field_offset;
+                                match field_offset < (count as u64) && field_slot < program.field_count && field_slot < program.fields.length {
+                                    false -> false,
+                                    true -> {
+                                        let field_ty: u32 = |lowered_program|::fields_at(program, field_slot).type_id;
+                                        let field_kind: u8 = |types|::type_kind(@facts.pool, field_ty);
+                                        field_kind == |types|::TY_KIND_INT || field_kind == |types|::TY_KIND_BOOL || field_kind == |types|::TY_KIND_FLOAT
+                                    }
+                                }
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine unwrap_to_preserving_call(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        val_id: u32,
+        protected_local: u32,
+        protected_field: u64,
+        depth: u64
+    ) -> bool8
+        terminates by depth
+    {
+        let eff_init: u32 = |bounds|::unique_immutable_init(program, val_id);
+        let eff_id: u32 = match eff_init != 0u32 {
+            true -> eff_init,
+            false -> val_id
+        };
+        let eff_slot: u64 = (eff_id as u64) -| 1u64;
+        let outcome: bool8 = match depth == 0u64 || eff_id == 0u32 || eff_slot >= program.insts.length || eff_slot >= (program.inst_count as u64) {
+            true -> false,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, eff_slot);
+                match {
+                    row.op == |lowered_program|::OP_CALL && is_slice_ref_val(program, facts, eff_id) ->
+                        call_preserves_field(program, facts, row, protected_local, protected_field),
+                    row.op == |lowered_program|::OP_COLLECTION_WINDOW || row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_DEREF ->
+                        unwrap_to_preserving_call(program, facts, row.arg_a, protected_local, protected_field, depth - 1u64),
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
 }
 
 // Follow effects until the requested observation or another join. A join

@@ -1,0 +1,59 @@
+data PageBuf {
+    count: u64;
+}
+
+data DynBuf [linear]
+    requires self.length <= self.high_water, self.high_water <= self.run.count
+{
+    run: PageBuf;
+    length: u64;
+    high_water: u64;
+}
+
+data GrowOut {
+    case Ok(buffer: DynBuf);
+    case Failed(buffer: DynBuf);
+}
+
+machine drop_buf(
+    b: DynBuf
+) {
+    let { run as _, length as _, high_water as _ } = move b;
+}
+
+machine shrink_run(
+    run: PageBuf
+) -> PageBuf {
+    let { count as _ } = move run;
+    PageBuf { count: 0u64 }
+}
+
+machine clear_dirty_bad(
+    grown: DynBuf,
+    flag: bool8
+) -> GrowOut {
+    let {
+        run as grown_run,
+        length as old_length,
+        high_water as old_high_water
+    } = move grown;
+    let cleaned_run: PageBuf = match flag {
+        true -> shrink_run(move grown_run),
+        false -> move grown_run
+    };
+    GrowOut::Failed {
+        buffer: DynBuf {
+            run: move cleaned_run,
+            length: old_length,
+            high_water: old_high_water
+        }
+    }
+}
+
+machine main() {
+    let b: DynBuf = DynBuf { run: PageBuf { count: 8u64 }, length: 2u64, high_water: 6u64 };
+    match clear_dirty_bad(move b, true) {
+        GrowOut::Ok { buffer } -> drop_buf(move buffer),
+        GrowOut::Failed { buffer } -> drop_buf(move buffer)
+    };
+}

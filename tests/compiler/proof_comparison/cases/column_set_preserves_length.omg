@@ -1,0 +1,70 @@
+data Store {
+    items: [u64; 4];
+}
+
+data DynBuf {
+    store: Store;
+    length: u64;
+}
+
+machine store_mut<'a>(
+    store: @'a mutable Store
+) -> @'a mutable [u64]
+    ensures result.length == 4u64
+{
+    @mutable store.items[0..4]
+}
+
+machine as_mut_slice<'a>(
+    buffer: @'a mutable DynBuf
+) -> @'a mutable [u64] {
+    let active_length: u64 = match buffer.length <= 4u64 {
+        true -> buffer.length,
+        false -> 4u64
+    };
+    let full: @'a mutable [u64] = store_mut(@mutable buffer.store);
+    @mutable full[0..active_length]
+}
+
+machine column_set(
+    buffer: @mutable DynBuf,
+    slot: u64,
+    value: u64
+)
+    ensures buffer.length == old(buffer.length)
+{
+    let rows: @mutable [u64] = as_mut_slice(buffer);
+    match slot < rows.length {
+        true -> {
+            rows[slot] = value;
+        },
+        false -> {}
+    };
+}
+
+machine column_write_in_bounds(
+    buffer: @mutable DynBuf,
+    slot: u64,
+    value: u64
+) -> bool8
+    ensures buffer.length == old(buffer.length)
+{
+    let rows: @mutable [u64] = as_mut_slice(buffer);
+    let written: bool8 = match slot < rows.length {
+        true -> {
+            rows[slot] = value;
+            true
+        },
+        false -> false
+    };
+    written
+}
+
+machine main() {
+    mutable b: DynBuf = DynBuf {
+        store: Store { items: [0u64, 0u64, 0u64, 0u64] },
+        length: 2u64
+    };
+    column_set(@mutable b, 1u64, 99u64);
+    _ = column_write_in_bounds(@mutable b, 2u64, 42u64);
+}
