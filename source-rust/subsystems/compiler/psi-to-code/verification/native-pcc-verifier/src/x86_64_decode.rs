@@ -2708,4 +2708,25 @@ mod tests {
         assert!(decode_x86_64_instruction(&[0x0F, 0xFF]).is_err());
         assert!(decode_x86_64_instruction(&[0x48, 0x83]).is_err());
     }
+
+    #[test]
+    fn decodes_vzeroupper_preserving_xmm_and_vzeroall_clobbering_all_xmm() {
+        let vzeroupper = decode_x86_64_instruction(&[0xc5, 0xf8, 0x77]).expect("vzeroupper");
+        assert_eq!(vzeroupper.kind, X86InsnKind::VectorOrFloat);
+        assert_eq!(vzeroupper.len, 3);
+        assert_eq!(vzeroupper.vec_writes, 0);
+        let iced_upper =
+            iced_x86::Decoder::new(64, &[0xc5, 0xf8, 0x77], iced_x86::DecoderOptions::NONE)
+                .decode();
+        assert_eq!(iced_upper.mnemonic(), iced_x86::Mnemonic::Vzeroupper);
+
+        let vzeroall = decode_x86_64_instruction(&[0xc5, 0xfc, 0x77]).expect("vzeroall");
+        assert_eq!(vzeroall.kind, X86InsnKind::VectorOrFloat);
+        assert_eq!(vzeroall.len, 3);
+        assert_eq!(vzeroall.vec_writes, 0xFFFF);
+        let iced_all =
+            iced_x86::Decoder::new(64, &[0xc5, 0xfc, 0x77], iced_x86::DecoderOptions::NONE)
+                .decode();
+        assert_eq!(iced_all.mnemonic(), iced_x86::Mnemonic::Vzeroall);
+    }
 }
