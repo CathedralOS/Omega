@@ -362,3 +362,85 @@ fn selected_files_keep_equal_keys_in_capture_order_and_roots_in_file_order() {
     let error = duplicate.take_selected_items(&files).unwrap_err();
     assert!(error[0].message.contains("file65.omg does not match"));
 }
+
+#[test]
+fn parallel_independent_pages_preserves_order_generations_timings_and_error_precedence() {
+    let padding = "/* multi-lane byte budget padding */ ".repeat(600);
+    let mut texts: Vec<String> = (0..24)
+        .map(|index| format!("{padding} const Val{index}: [u8] = \"item-{index}\";"))
+        .collect();
+    let budget = worker_budget::ExecutionBudget::with_workers(8).unwrap();
+    let mut timings = CompileTimings::enabled();
+    let results = budget.run(|| {
+        batch::map_independent_pages(
+            loaded(&texts.iter().map(String::as_str).collect::<Vec<_>>()),
+            11,
+            &mut timings,
+            |syntax, parsed| {
+                let [root] = parsed.root_items.as_slice() else {
+                    panic!("expected one constant root");
+                };
+                let generation = root.generation();
+                let syntax_trees::item::Item::Const(constant) = syntax.root_item(*root) else {
+                    panic!("expected const item");
+                };
+                (
+                    parsed.source_id,
+                    generation,
+                    constant.name.as_str(syntax).to_owned(),
+                )
+            },
+        )
+        .unwrap()
+    });
+    assert_eq!(results.len(), 24);
+    for (index, (source_id, generation, name)) in results.into_iter().enumerate() {
+        assert_eq!(source_id, SourceId(index));
+        assert_eq!(generation, 11 + index as u32);
+        assert_eq!(name, format!("Val{index}"));
+    }
+    assert_eq!(timings.phases().len(), 2);
+    assert!(timings.phases()[0].output_units.unwrap_or(0) > 0);
+    assert!(timings.phases()[1].output_units.unwrap_or(0) > 0);
+
+    // Negative twin 1: a later-file lexical failure outranks an earlier-file parse failure
+    // even when files are distributed across distinct LPT worker lanes.
+    let mut lex_over_parse = texts.clone();
+    lex_over_parse[1] = format!("{padding} machine");
+    lex_over_parse[19] = format!("{padding} \"unterminated");
+    let lex_err = budget
+        .run(|| {
+            batch::map_independent_pages(
+                loaded(
+                    &lex_over_parse
+                        .iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>(),
+                ),
+                1,
+                &mut CompileTimings::default(),
+                |_, _| (),
+            )
+        })
+        .unwrap_err();
+    assert_eq!(lex_err.len(), 1);
+    assert_eq!(lex_err[0].stage, Some(DiagnosticStage::Lexing));
+    assert!(lex_err[0].message.starts_with("source-19.omg:"));
+
+    // Negative twin 2: among parse failures across lanes, the earliest file index wins.
+    texts[5] = format!("{padding} machine");
+    texts[17] = format!("{padding} data");
+    let parse_err = budget
+        .run(|| {
+            batch::map_independent_pages(
+                loaded(&texts.iter().map(String::as_str).collect::<Vec<_>>()),
+                1,
+                &mut CompileTimings::default(),
+                |_, _| (),
+            )
+        })
+        .unwrap_err();
+    assert_eq!(parse_err.len(), 1);
+    assert_eq!(parse_err[0].stage, Some(DiagnosticStage::Parsing));
+    assert!(parse_err[0].message.starts_with("source-5.omg:"));
+}

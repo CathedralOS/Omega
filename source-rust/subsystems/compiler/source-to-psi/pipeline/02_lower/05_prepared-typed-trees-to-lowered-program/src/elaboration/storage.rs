@@ -2,14 +2,33 @@
 // expansion, cleanup-roster convergence, and final claim, write-frame, and
 // suspension-crossing publication on a lowered Terminal Psi module.
 
-use super::plan_ledger::PlanLedger;
 use crate::{
     Elaboration, MachineNames, MachineSources, lower, publication, references, sum_disposal,
 };
 use arena::IdTable;
 use semantic_vocabulary::MachineId;
-use sum_disposal::StorageModuleMut;
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
+
+type Displacement = (
+    semantic_vocabulary::OperationId,
+    semantic_vocabulary::StructuralTypeId,
+    terminal_psi::StructuralMultiplicity,
+    bool,
+);
+
+type SumExpansion = (
+    semantic_vocabulary::EdgeId,
+    semantic_vocabulary::PlaceId,
+    Box<[terminal_psi::StructuralPathSegment]>,
+    semantic_vocabulary::StructuralTypeId,
+);
+
+enum StorageStepPlan {
+    Ready(terminal_semantics::plain_affine::Plan),
+    ExpandSum(SumExpansion),
+    ExpandDisplaced(Box<[Displacement]>),
+    Refused(Refusal),
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct StorageFinishOptions<'a> {
@@ -79,24 +98,8 @@ fn finish_storage_inner(
             }
         }
     }
-    let mut ledger = PlanLedger::new(module.machines.len());
     // Edits below change bodies and contracts but never the type catalogue.
     let case_cleanup = sum_disposal::CaseCleanup::new(&module.types.structural_types)?;
-    let (carried, dirty) = sum_disposal::expand_unmatched_sums(
-        &mut StorageModuleMut {
-            parallel,
-            case_cleanup: &case_cleanup,
-            module,
-            nominal_calls: &elaboration.nominal_calls,
-            tables,
-            sources,
-        },
-        carried,
-        Vec::new(),
-        has_finished.then_some(unfinished_slots.as_slice()),
-        &mut ledger,
-        &[],
-    )?;
     // Run `default_obligations::install` before `ends::install` while
     // `ModuleAnalyses` is still warm from `results::publish`; it edits no
     // machine body and `ObligationKind::DataDomain::precedes_execution()` is
@@ -110,7 +113,7 @@ fn finish_storage_inner(
         sources,
         carried,
         references::default_obligations::DefaultObligationReuse {
-            dirty: &dirty,
+            dirty: &[],
             finished_slots,
             spliced_origins,
             parallel,
@@ -133,80 +136,32 @@ fn finish_storage_inner(
         },
         parallel,
     )?;
-    ledger.withdraw(module, &ends_dirty);
     // Publish header claim contracts and compute conservative claim-walk flags
-    // before storage planning so `expand_displaced_stores` and `storage_plan`
-    // can fuse `claims::Mode::Publish` into their ownership walks against the
-    // exact final `entry_claims` and `content_entry_claims`.
+    // before storage planning so `storage_plan` fuses `claims::Mode::Publish`,
+    // unmatched-sum detection, and displaced-store detection into one walk.
     let (claim_type_flags, claim_needs_walk) =
         publication::claims::publish_headers(diagnostic, module, finished_slots)?;
-    let module_has_disposable_type_parameter = module.types.structural_types.iter().any(|decl| {
-        matches!(decl.shape, terminal_psi::StructuralTypeShape::TypeParameter)
-            && decl.multiplicity != terminal_psi::StructuralMultiplicity::Linear
-    });
+    let type_id_is_disposable_param: Vec<bool> = module
+        .types
+        .structural_types
+        .iter()
+        .map(|decl| {
+            matches!(decl.shape, terminal_psi::StructuralTypeShape::TypeParameter)
+                && decl.multiplicity != terminal_psi::StructuralMultiplicity::Linear
+        })
+        .collect();
+    let module_has_disposable_type_parameter = type_id_is_disposable_param.iter().any(|&flag| flag);
+    let (type_has_borrowed_storage, displaced_candidates) =
+        collect_displaced_store_candidates(module, finished_slots);
+    let mut summary_changed_machines: Vec<MachineId> = Vec::new();
+    let mut carried = carried;
     // `ends::install` only inserts `ReleaseReference` on already-dead owned
     // descriptors and never changes caller-visible summaries, so pass
     // `ends_dirty` as `local_only` to avoid cascading invalidation across all
     // callers in `ModuleSummaries`.
-    let (carried, displaced_dirty, type_has_borrowed_storage) = expand_displaced_stores(
-        &mut StorageModuleMut {
-            parallel,
-            case_cleanup: &case_cleanup,
-            module,
-            nominal_calls: &elaboration.nominal_calls,
-            tables,
-            sources,
-        },
-        carried,
-        &ends_dirty,
-        finished_slots,
-        &mut ledger,
-    )?;
-    ledger.withdraw(module, &displaced_dirty);
-    let mut summary_changed_machines: Vec<MachineId> = displaced_dirty
-        .iter()
-        .map(|&slot| module.machines[slot].id)
-        .collect();
-    let (carried, dirty) = if !displaced_dirty.is_empty() {
-        sum_disposal::expand_unmatched_sums(
-            &mut StorageModuleMut {
-                parallel,
-                case_cleanup: &case_cleanup,
-                module,
-                nominal_calls: &elaboration.nominal_calls,
-                tables,
-                sources,
-            },
-            carried,
-            displaced_dirty,
-            None,
-            &mut ledger,
-            &[],
-        )?
-    } else if !ends_dirty.is_empty() {
-        sum_disposal::expand_unmatched_sums(
-            &mut StorageModuleMut {
-                parallel,
-                case_cleanup: &case_cleanup,
-                module,
-                nominal_calls: &elaboration.nominal_calls,
-                tables,
-                sources,
-            },
-            carried,
-            Vec::new(),
-            Some(&ends_dirty),
-            &mut ledger,
-            &[],
-        )?
-    } else {
-        (carried, Vec::new())
-    };
-    summary_changed_machines.extend(dirty.iter().map(|&slot| module.machines[slot].id));
-    let mut carried = carried;
     let mut dirty = lower::machine_order::DirtySlots {
-        local_only: std::sync::Arc::from([]),
-        summary_changed: dirty.into(),
+        local_only: ends_dirty.into(),
+        summary_changed: std::sync::Arc::from([]),
     };
     // Installing edge cleanup actions (`DiscardRoot`, `RetireHome`,
     // `InvokeOwned`) kills the discarded carriers in `descriptor_results`
@@ -238,6 +193,18 @@ fn finish_storage_inner(
         usize::try_from(ty.get() - 1)
             .ok()
             .and_then(|slot| type_has_borrowed_storage.get(slot))
+            != Some(&false)
+    };
+    let type_id_is_disposable = |ty: semantic_vocabulary::StructuralTypeId| -> bool {
+        if !module_has_disposable_type_parameter {
+            return false;
+        }
+        if !structural_types_dense {
+            return true;
+        }
+        usize::try_from(ty.get() - 1)
+            .ok()
+            .and_then(|slot| type_id_is_disposable_param.get(slot))
             != Some(&false)
     };
     let machine_has_borrowed_storage: IdTable<MachineId, bool> = {
@@ -301,13 +268,25 @@ fn finish_storage_inner(
             ));
         }
     }
+    let mut expanded_sum_cases: Vec<
+        Vec<(
+            semantic_vocabulary::EdgeId,
+            semantic_vocabulary::PlaceId,
+            Vec<terminal_psi::StructuralPathSegment>,
+        )>,
+    > = Vec::new();
+    let mut unexpandable_sum_slots: Vec<bool> = vec![false; module.machines.len()];
+    let mut displaced_expanded: Vec<bool> = vec![false; module.machines.len()];
     // Storage planning changes operations and rosters, never the machine catalogue.
     let slot_of = |machine: MachineId| (machine.get() - 1) as usize;
     let mut dirty_local_is_cleanup_only = false;
-    // Continue only when ends::install added a release at a newly exposed
-    // last use. A release kills that live descriptor and creates no new one.
+    // Continue when storage planning expanded an unmatched sum / displaced
+    // store, or when `ends::install` added a release at a newly exposed last
+    // use. A release kills that live descriptor and creates no new one.
     loop {
         let mut rosters_changed_machines: Vec<MachineId> = Vec::new();
+        let mut pending_sum_expansions: Vec<(usize, SumExpansion)> = Vec::new();
+        let mut pending_displaced_expansions: Vec<(usize, Box<[Displacement]>)> = Vec::new();
         let mut unchanged = sources.map(|_, _| None);
         let already_installed_claims: Vec<bool> = claims_installed.clone();
         let wants_claims = |slot: usize| {
@@ -315,6 +294,10 @@ fn finish_storage_inner(
         };
         let (next_carried, next_dirty) = {
             let sources = &*sources;
+            let case_cleanup_ref = &case_cleanup;
+            let displaced_candidates_ref = &displaced_candidates;
+            let displaced_expanded_ref = &displaced_expanded;
+            let unexpandable_sum_slots_ref = &unexpandable_sum_slots;
             lower::machine_order::plan_then_apply_speculative_outcomes(
                 lower::machine_order::MachineOrderPass {
                     module,
@@ -323,40 +306,37 @@ fn finish_storage_inner(
                     carried,
                     local_only_dirty: &dirty.local_only,
                     summary_changed_dirty: &dirty.summary_changed,
+                    apply_local_is_cleanup_only: true,
                 },
-                |machine, types| {
-                    // Move held plans straight into the ordered pass. A store
-                    // that fails validation still goes to storage_plan to report.
-                    let slot = slot_of(machine.id);
-                    let plan = ledger.take(slot, wants_claims(slot));
-                    if let Some(graphed_machines) =
-                        settled.get_mut(machine.id).and_then(Option::take)
-                    {
-                        return Some(Ok(Ok(terminal_semantics::plain_affine::Plan {
+                |machine, _| {
+                    let graphed_machines = settled.get_mut(machine.id).and_then(Option::take)?;
+                    Some(Ok(StorageStepPlan::Ready(
+                        terminal_semantics::plain_affine::Plan {
                             graphed_machines,
                             ..Default::default()
-                        })));
-                    }
-                    let plan = plan?;
-                    terminal_semantics::validate_structural_store_values(
-                        machine,
-                        types,
-                        &plan.stores,
-                    )
-                    .ok()?;
-                    Some(Ok(Ok(*plan)))
+                        },
+                    )))
                 },
                 |walks, machine| {
+                    let slot = slot_of(machine.id);
+                    let candidates = if displaced_expanded_ref[slot] {
+                        &[][..]
+                    } else {
+                        displaced_candidates_ref[slot].as_slice()
+                    };
                     storage_plan(
                         walks,
                         machine,
                         names,
                         sources,
-                        wants_claims(slot_of(machine.id)),
+                        wants_claims(slot),
+                        !unexpandable_sum_slots_ref[slot]
+                            && case_cleanup_ref.machine_may_need_cleanup(machine),
+                        candidates,
                     )
                 },
                 |plan| match plan {
-                    Ok(Ok(plan)) => Some(plan.graphed_machines.as_slice()),
+                    Ok(StorageStepPlan::Ready(plan)) => Some(plan.graphed_machines.as_slice()),
                     _ => None,
                 },
                 |machine, plan| {
@@ -366,8 +346,9 @@ fn finish_storage_inner(
                         }
                         return Ok(lower::machine_order::ApplyOutcome::Unchanged);
                     }
+                    let slot = slot_of(machine.id);
                     match plan? {
-                        Ok(mut plan) => {
+                        StorageStepPlan::Ready(mut plan) => {
                             // A non-invoking `DiscardRoot`/`RetireHome` roster edit
                             // cannot affect native-address observations in a machine
                             // that never produces or consumes a local storage address.
@@ -391,24 +372,37 @@ fn finish_storage_inner(
                                     allow_dead_successor_invariant,
                                     module_has_disposable_type_parameter,
                                     &type_id_has_borrowed,
+                                    &type_id_is_disposable,
                                     &pure_literal_or_input_machines,
                                 )?;
-                            let slot = slot_of(machine.id);
                             if claim_roster_changed {
                                 claims_installed[slot] = false;
                             } else if let Some(claims) = planned_claims {
-                                // Install non-boundary claims directly into the machine and drop
-                                // `ClaimsPlan` immediately so Stage 05 never holds all claim plans
-                                // in RAM simultaneously. Machines with boundary calls defer to
-                                // bounded-wave `claims::publish` because completion receipts feed
-                                // borrowed-storage descriptor rows of speculative callers.
-                                let has_boundary_call = machine.operations().any(|operation| {
-                                    matches!(
-                                        operation.kind,
-                                        terminal_psi::OperationKind::BoundaryCall { .. }
-                                    )
-                                });
-                                if !has_boundary_call {
+                                // Install claims whose boundary calls keep their exact existing
+                                // completion receipts directly into the machine and drop
+                                // `ClaimsPlan` immediately. Only machines whose boundary receipts
+                                // would change defer to `claims::publish`, because changed
+                                // receipts feed borrowed-storage descriptor rows of speculative
+                                // callers.
+                                let changes_boundary_receipts =
+                                    machine.operations().any(|operation| {
+                                        let terminal_psi::OperationKind::BoundaryCall {
+                                            completion_receipts,
+                                            ..
+                                        } = &operation.kind
+                                        else {
+                                            return false;
+                                        };
+                                        let planned = claims
+                                            .completion_receipts_at(
+                                                semantic_vocabulary::InvocationSite::Operation(
+                                                    operation.id,
+                                                ),
+                                            )
+                                            .unwrap_or(&[]);
+                                        completion_receipts.as_slice() != planned
+                                    });
+                                if !changes_boundary_receipts {
                                     if claims.entry_claims != machine.contract.entry_claims {
                                         return Err(crate::publication::identity(
                                             machine.id,
@@ -417,13 +411,20 @@ fn finish_storage_inner(
                                     }
                                     let origins =
                                         publication::claims::ClaimOrigins { sources, names };
-                                    claims.install(machine).map_err(|error| {
-                                        publication::claims::preparation_error(
+                                    let receipts_changed =
+                                        claims.install(machine).map_err(|error| {
+                                            publication::claims::preparation_error(
+                                                machine.id,
+                                                error,
+                                                Some(&origins),
+                                            )
+                                        })?;
+                                    if receipts_changed {
+                                        return Err(crate::publication::identity(
                                             machine.id,
-                                            error,
-                                            Some(&origins),
-                                        )
-                                    })?;
+                                            "inline claim installation unexpectedly altered boundary receipts",
+                                        ));
+                                    }
                                     claims_installed[slot] = true;
                                     let touches_walk = !machine.block_entry_claims.is_empty()
                                         || machine.operations().any(|operation| {
@@ -462,19 +463,158 @@ fn finish_storage_inner(
                             }
                             Ok(outcome)
                         }
+                        StorageStepPlan::ExpandSum(missing) => {
+                            pending_sum_expansions.push((slot, missing));
+                            Ok(lower::machine_order::ApplyOutcome::Unchanged)
+                        }
+                        StorageStepPlan::ExpandDisplaced(displacements) => {
+                            pending_displaced_expansions.push((slot, displacements));
+                            Ok(lower::machine_order::ApplyOutcome::Unchanged)
+                        }
                         // An unsupported walk is reported beside the first one and
                         // the next machine is planned; any other refusal ends the loop.
-                        Err(refused) if refused.reason == RefusalReason::Unsupported => {
+                        StorageStepPlan::Refused(refused)
+                            if refused.reason == RefusalReason::Unsupported =>
+                        {
                             unsupported.push(refused);
                             Ok(lower::machine_order::ApplyOutcome::Unchanged)
                         }
-                        Err(refused) => Err(refused),
+                        StorageStepPlan::Refused(refused) => Err(refused),
                     }
                 },
             )?
         };
         carried = next_carried;
         dirty = next_dirty;
+        if !pending_displaced_expansions.is_empty() || !pending_sum_expansions.is_empty() {
+            // Apply structural store-displacement and unmatched-sum expansions
+            // discovered during this walk and re-run only the affected machines
+            // (and their callers) on the next round.
+            unsupported.clear();
+            let mut expanded_summary_slots: Vec<usize> = Vec::new();
+            let mut rewalk_only_slots: Vec<usize> = Vec::new();
+            if pending_displaced_expansions.len() > 1
+                && !pending_displaced_expansions.is_sorted_by_key(|&(slot, _)| slot)
+            {
+                pending_displaced_expansions.sort_unstable_by_key(|&(slot, _)| slot);
+            }
+            for (slot, displacements) in pending_displaced_expansions {
+                let changed = apply_displaced_stores_for_machine(
+                    &module.types.structural_types,
+                    &mut module.machines[slot],
+                    tables,
+                    sources,
+                    displacements.into_vec(),
+                )?;
+                displaced_expanded[slot] = true;
+                claims_installed[slot] = false;
+                if changed {
+                    expanded_summary_slots.push(slot);
+                    summary_changed_machines.push(module.machines[slot].id);
+                } else {
+                    rewalk_only_slots.push(slot);
+                }
+            }
+            if pending_sum_expansions.len() > 1
+                && !pending_sum_expansions.is_sorted_by_key(|&(slot, _)| slot)
+            {
+                pending_sum_expansions.sort_unstable_by_key(|&(slot, _)| slot);
+            }
+            for (slot, (edge, place, path, structural_type)) in pending_sum_expansions {
+                let machine_id = module.machines[slot].id;
+                if expanded_sum_cases.is_empty() {
+                    expanded_sum_cases.resize_with(module.machines.len(), Vec::new);
+                }
+                let path_vec = path.into_vec();
+                let key = (edge, place, path_vec.clone());
+                if expanded_sum_cases[slot].contains(&key) {
+                    return Err(crate::publication::identity(
+                        machine_id,
+                        "sum disposal did not establish the dispatched case",
+                    ));
+                }
+                let expanded = match (
+                    tables.machines.get_mut(machine_id),
+                    sources.get_mut(machine_id),
+                ) {
+                    (Some(machine_tables), Some(machine_sources)) => {
+                        sum_disposal::expand_missing_case(
+                            &case_cleanup,
+                            &module.types.structural_types,
+                            &mut module.machines[slot],
+                            machine_tables,
+                            machine_sources,
+                            edge,
+                            place,
+                            path_vec,
+                            structural_type,
+                        )?
+                    }
+                    (None, _) | (_, None) => {
+                        return Err(crate::publication::identity(
+                            machine_id,
+                            "sum disposal needs machine tables and sources",
+                        ));
+                    }
+                };
+                claims_installed[slot] = false;
+                if expanded {
+                    expanded_sum_cases[slot].push(key);
+                    expanded_summary_slots.push(slot);
+                    summary_changed_machines.push(machine_id);
+                } else {
+                    unexpandable_sum_slots[slot] = true;
+                    rewalk_only_slots.push(slot);
+                }
+            }
+            let mut summary_invalidated = arena::IdSet::new();
+            for &slot in &expanded_summary_slots {
+                summary_invalidated.insert(module.machines[slot].id);
+            }
+            let mut local_invalidated = summary_invalidated.clone();
+            for &slot in &rewalk_only_slots {
+                local_invalidated.insert(module.machines[slot].id);
+            }
+            let has_summary_invalidated = !expanded_summary_slots.is_empty();
+            for (machine, reads) in unchanged.iter_mut() {
+                if local_invalidated.contains(machine)
+                    || (has_summary_invalidated
+                        && reads.as_ref().is_some_and(|dependencies| {
+                            dependencies
+                                .iter()
+                                .any(|id| summary_invalidated.contains(*id))
+                        }))
+                {
+                    *reads = None;
+                }
+            }
+            claims_touching_walk.retain(|&slot| {
+                let machine_id = module.machines[slot].id;
+                let still_settled = unchanged.get(machine_id).is_some_and(Option::is_some);
+                if still_settled {
+                    return true;
+                }
+                let machine = &mut module.machines[slot];
+                machine.block_entry_claims.clear();
+                for block in &mut machine.blocks {
+                    for operation in &mut block.operations {
+                        if let Some(result) = operation.result.structural_mut() {
+                            result.claims.clear();
+                        }
+                    }
+                }
+                claims_installed[slot] = false;
+                false
+            });
+            settled = unchanged;
+            let mut combined_summary = dirty.summary_changed.to_vec();
+            combined_summary.extend(expanded_summary_slots);
+            dirty = lower::machine_order::DirtySlots {
+                local_only: dirty.local_only,
+                summary_changed: combined_summary.into(),
+            };
+            continue;
+        }
         if !unsupported.is_empty() {
             // Before reporting a storage-planning unsupported fallback (such as
             // component cleanup on an opened qualified root), check whether the
@@ -559,12 +699,42 @@ fn finish_storage_inner(
         if follow_up_ends_dirty.is_empty() {
             break;
         }
-        // Before running follow-up `plain_affine` walks (`expand_unmatched_sums`
-        // and the next storage-planning round), clear any inline
-        // `block_entry_claims` / `result.claims` rows so follow-up walks see the
-        // exact pre-claim module state. (`ends::install` only inspects descriptor
-        // rows, never claim rows.)
-        for slot in claims_touching_walk.drain(..) {
+        // Compute which machines remain settled before clearing inline claims.
+        // `follow_up_ends_dirty` only inserted local `ReleaseReference` ops on
+        // already-dead descriptors and changed no caller-visible summaries, so
+        // only the edited machines themselves need re-walking (whereas
+        // `summary_changed_machines` also invalidates dependent callers).
+        let mut local_invalidated = arena::IdSet::new();
+        let mut summary_invalidated = arena::IdSet::new();
+        for machine in summary_changed_machines.drain(..) {
+            local_invalidated.insert(machine);
+            summary_invalidated.insert(machine);
+        }
+        for &slot in &follow_up_ends_dirty {
+            local_invalidated.insert(module.machines[slot].id);
+        }
+        let has_summary_invalidated = summary_invalidated != arena::IdSet::new();
+        for (machine, reads) in unchanged.iter_mut() {
+            if local_invalidated.contains(machine)
+                || (has_summary_invalidated
+                    && reads.as_ref().is_some_and(|dependencies| {
+                        dependencies
+                            .iter()
+                            .any(|id| summary_invalidated.contains(*id))
+                    }))
+            {
+                *reads = None;
+            }
+        }
+        for &slot in &follow_up_ends_dirty {
+            claims_installed[slot] = false;
+        }
+        claims_touching_walk.retain(|&slot| {
+            let machine_id = module.machines[slot].id;
+            let still_settled = unchanged.get(machine_id).is_some_and(Option::is_some);
+            if still_settled {
+                return true;
+            }
             let machine = &mut module.machines[slot];
             machine.block_entry_claims.clear();
             for block in &mut machine.blocks {
@@ -575,62 +745,16 @@ fn finish_storage_inner(
                 }
             }
             claims_installed[slot] = false;
-        }
-        for &slot in &follow_up_ends_dirty {
-            claims_installed[slot] = false;
-        }
-        // Expansion is restricted to the machines with new reference ends.
-        // Treat all of them as changed, even if a walk consumes their dirty slots.
-        let mut invalidated = arena::IdSet::new();
-        for machine in summary_changed_machines.drain(..).chain(
-            follow_up_ends_dirty
-                .iter()
-                .map(|&slot| module.machines[slot].id),
-        ) {
-            invalidated.insert(machine);
-        }
-        for (machine, reads) in unchanged.iter_mut() {
-            if invalidated.contains(machine)
-                || reads.as_ref().is_some_and(|dependencies| {
-                    dependencies.iter().any(|id| invalidated.contains(*id))
-                })
-            {
-                *reads = None;
-            }
-        }
+            false
+        });
         settled = unchanged;
-        drop(invalidated);
-        let (next_carried, next_dirty) = sum_disposal::expand_unmatched_sums(
-            &mut StorageModuleMut {
-                parallel,
-                case_cleanup: &case_cleanup,
-                module,
-                nominal_calls: &elaboration.nominal_calls,
-                tables,
-                sources,
-            },
-            carried,
-            follow_up_ends_dirty.clone(),
-            Some(&follow_up_ends_dirty),
-            &mut ledger,
-            &[],
-        )?;
-        drop(follow_up_ends_dirty);
-        for &slot in &next_dirty {
-            claims_installed[slot] = false;
-        }
-        summary_changed_machines.extend(next_dirty.iter().map(|&slot| module.machines[slot].id));
-        carried = next_carried;
+        drop(local_invalidated);
+        drop(summary_invalidated);
         dirty = lower::machine_order::DirtySlots {
-            local_only: std::sync::Arc::from([]),
-            summary_changed: next_dirty.into(),
+            local_only: follow_up_ends_dirty.into(),
+            summary_changed: std::sync::Arc::from([]),
         };
-        // The next round only needs the updated roster and dependency sets.
-        if module.machines.len() >= 256 {
-            worker_budget::purge_phase_memory();
-        }
     }
-    drop(ledger);
     drop(settled);
     if module.machines.len() >= 256 {
         worker_budget::purge_phase_memory();
@@ -695,18 +819,34 @@ fn storage_plan(
     names: &IdTable<MachineId, MachineNames>,
     sources: &IdTable<MachineId, MachineSources>,
     with_claims: bool,
-) -> Checked<Checked<terminal_semantics::plain_affine::Plan>> {
+    allow_sum_expansion: bool,
+    displaced_candidates: &[Displacement],
+) -> Checked<StorageStepPlan> {
     let module = walks.module();
     let walks = walks.affine(machine.id);
-    let plan = walks
-        .and_then(|walks| {
-            if with_claims {
-                walks.plan_with_claims()
-            } else {
-                walks.plan()
-            }
-        })
-        .map_err(|error| {
+    let plan = walks.and_then(|walks| {
+        if with_claims {
+            walks.plan_with_claims()
+        } else {
+            walks.plan()
+        }
+    });
+    let plan = match plan {
+        Ok(plan) => plan,
+        Err(terminal_semantics::plain_affine::Error::MissingActiveCase {
+            place,
+            path,
+            structural_type,
+            site: Some(terminal_semantics::plain_affine::Site::Edge(edge)),
+        }) if allow_sum_expansion => {
+            return Ok(StorageStepPlan::ExpandSum((
+                edge,
+                place,
+                path.into_boxed_slice(),
+                structural_type,
+            )));
+        }
+        Err(error) => {
             let refusal = lower::machine_order::WalkRefusal::new(&error);
             let origin = refusal.origin(sources.get(machine.id));
             let operation = match refusal.concerns {
@@ -735,7 +875,7 @@ fn storage_plan(
                 sources.get(machine.id)?.operations.get(producer)?.span()
             });
             let detail = refusal.detail;
-            terminal_check_tables::Refusal {
+            return Ok(StorageStepPlan::Refused(terminal_check_tables::Refusal {
                 reason: refusal.reason,
                 site: terminal_check_tables::RefusalSite::Machine(machine.id, refusal.concerns),
                 source_span,
@@ -753,12 +893,28 @@ fn storage_plan(
                     .into_boxed_str()
                 },
                 obligation: None,
-            }
-        });
-    let plan = match plan {
-        Ok(plan) => plan,
-        Err(refused) => return Ok(Err(refused)),
+            }));
+        }
     };
+    if !displaced_candidates.is_empty() {
+        let matching: Vec<Displacement> = displaced_candidates
+            .iter()
+            .copied()
+            .filter(|(operation, ..)| {
+                plan.stores
+                    .binary_search_by_key(operation, |(id, _)| *id)
+                    .is_ok_and(|position| {
+                        plan.stores[position].1
+                            == terminal_psi::StructuralStoreDisposition::ReplaceDiscardable
+                    })
+            })
+            .collect();
+        if !matching.is_empty() {
+            return Ok(StorageStepPlan::ExpandDisplaced(
+                matching.into_boxed_slice(),
+            ));
+        }
+    }
     terminal_semantics::validate_structural_store_values(
         machine,
         &module.types.structural_types,
@@ -793,7 +949,7 @@ fn storage_plan(
             }
         },
     })?;
-    Ok(Ok(plan))
+    Ok(StorageStepPlan::Ready(plan))
 }
 
 fn install_storage_plan_outcome(
@@ -803,6 +959,7 @@ fn install_storage_plan_outcome(
     allow_dead_successor_invariant: bool,
     module_has_disposable_type_parameter: bool,
     type_id_has_borrowed: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
+    type_id_is_disposable: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
     pure_literal_or_input_machines: &arena::IdSet<MachineId>,
 ) -> Checked<(lower::machine_order::ApplyOutcome, bool, bool)> {
     let (
@@ -818,6 +975,7 @@ fn install_storage_plan_outcome(
         allow_dead_successor_invariant,
         module_has_disposable_type_parameter,
         type_id_has_borrowed,
+        type_id_is_disposable,
         pure_literal_or_input_machines,
     )?;
     // `StoreStructuralField::disposition`, non-`InvokeOwned` cleanup actions on
@@ -1267,6 +1425,7 @@ fn install_storage_plan_detail(
     allow_dead_successor_invariant: bool,
     module_has_disposable_type_parameter: bool,
     type_id_has_borrowed: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
+    type_id_is_disposable: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
     pure_literal_or_input_machines: &arena::IdSet<MachineId>,
 ) -> Checked<(bool, bool, bool, bool, bool)> {
     let has_scheduled_roots = plan.scheduled_roots != arena::IdSet::new();
@@ -1299,6 +1458,34 @@ fn install_storage_plan_detail(
             .and_then(|slot| place_borrowed_flags.get(slot))
             .filter(|&&(id, _)| id == place)
             .or_else(|| place_borrowed_flags.iter().find(|&&(id, _)| id == place))
+            .is_none_or(|&(_, flag)| flag)
+    };
+    let disposable_param_places: Vec<(semantic_vocabulary::PlaceId, bool)> =
+        if !module_has_disposable_type_parameter {
+            Vec::new()
+        } else {
+            machine
+                .structural_places
+                .iter()
+                .map(|decl| {
+                    (
+                        decl.id,
+                        machine
+                            .structural_place_type(decl.id)
+                            .is_none_or(type_id_is_disposable),
+                    )
+                })
+                .collect()
+        };
+    let place_is_disposable_param = |place: semantic_vocabulary::PlaceId| -> bool {
+        if !module_has_disposable_type_parameter {
+            return false;
+        }
+        usize::try_from(place.get() - 1)
+            .ok()
+            .and_then(|slot| disposable_param_places.get(slot))
+            .filter(|&&(id, _)| id == place)
+            .or_else(|| disposable_param_places.iter().find(|&&(id, _)| id == place))
             .is_none_or(|&(_, flag)| flag)
     };
     // Receiving storage may be intact or exactly vacated by a preceding
@@ -1357,12 +1544,11 @@ fn install_storage_plan_detail(
                     let before = actions.len();
                     actions.retain(|action| {
                         if plan.scheduled_roots.contains(action.place()) {
-                            if module_has_disposable_type_parameter
-                                && matches!(
-                                    action,
-                                    terminal_psi::TerminalAffineCleanupAction::DiscardRoot(_)
-                                        | terminal_psi::TerminalAffineCleanupAction::DiscardResidual(_)
-                                )
+                            if matches!(
+                                action,
+                                terminal_psi::TerminalAffineCleanupAction::DiscardRoot(_)
+                                    | terminal_psi::TerminalAffineCleanupAction::DiscardResidual(_)
+                            ) && place_is_disposable_param(action.place())
                             {
                                 disposable_param_cleanup_changed = true;
                             }
@@ -1386,12 +1572,11 @@ fn install_storage_plan_detail(
                         ) {
                             invoke_owned_changed = true;
                         } else {
-                            if module_has_disposable_type_parameter
-                                && matches!(
-                                    action,
-                                    terminal_psi::TerminalAffineCleanupAction::DiscardRoot(_)
-                                        | terminal_psi::TerminalAffineCleanupAction::DiscardResidual(_)
-                                )
+                            if matches!(
+                                action,
+                                terminal_psi::TerminalAffineCleanupAction::DiscardRoot(_)
+                                    | terminal_psi::TerminalAffineCleanupAction::DiscardResidual(_)
+                            ) && place_is_disposable_param(action.place())
                             {
                                 disposable_param_cleanup_changed = true;
                             }
@@ -1447,43 +1632,16 @@ fn install_storage_plan_detail(
     ))
 }
 
-/// Expand occupied structural replacements through `@mutable` storage whose
-/// displaced value requires cleanup (such as a sum holding a `dropped by`
-/// linear payload) into `MoveStructuralField` + `StoreStructuralField(Vacant)`.
-///
-/// `terminal-psi/ownership.md#borrowed-storage-restoration`: whole-value
-/// assignment displacing an obligation through an exclusive loan is the same
-/// window rooted at the loan itself: the move vacates the storage, the store
-/// reseats it, and the displaced affine/droppable value owes ordinary disposal
-/// on the following edge (where `sum_disposal::expand_unmatched_sums` expands
-/// runtime-selected sum cleanup). Un-droppable linear values are not expanded
-/// so `validate_structural_store_values` still rejects them.
-fn expand_displaced_stores(
-    state: &mut StorageModuleMut<'_>,
-    carried: Option<terminal_semantics::ReusableModuleAnalyses>,
-    dirty_in: &[usize],
+/// Statically collect per-machine structural store candidates whose displaced
+/// value requires cleanup (so only stores that actually receive
+/// `ReplaceDiscardable` during storage planning trigger move+store expansion).
+fn collect_displaced_store_candidates(
+    module: &terminal_psi::TerminalModule,
     finished_slots: &[bool],
-    ledger: &mut PlanLedger,
-) -> Checked<(
-    Option<terminal_semantics::ReusableModuleAnalyses>,
-    Vec<usize>,
-    Vec<bool>,
-)> {
-    let StorageModuleMut {
-        case_cleanup: _,
-        parallel,
-        module,
-        nominal_calls,
-        tables,
-        sources,
-    } = state;
-    use semantic_vocabulary::{OperationId, PlaceId, StructuralPlaceKind};
-    use terminal_check_tables::ProgramPoint;
-    use terminal_check_tables::bindings::{PlaceOrigin, PlaceRow};
+) -> (Vec<bool>, Vec<Vec<Displacement>>) {
     use terminal_psi::{
-        Operation, OperationKind, OperationResult, StructuralAccess, StructuralArgument,
-        StructuralMultiplicity, StructuralOperationResult, StructuralPathSegment,
-        StructuralPlaceDeclaration, StructuralStoreDisposition,
+        OperationKind, StructuralAccess, StructuralMultiplicity, StructuralPathSegment,
+        StructuralStoreDisposition,
     };
 
     let has_non_discardable_type = module
@@ -1500,34 +1658,11 @@ fn expand_displaced_stores(
         .iter()
         .map(|decl| type_index.has_borrowed_storage(decl.id))
         .collect();
+    let mut candidates_by_slot: Vec<Vec<Displacement>> =
+        (0..module.machines.len()).map(|_| Vec::new()).collect();
     if !has_non_discardable_type {
-        let carried = if dirty_in.is_empty() {
-            carried
-        } else {
-            lower::machine_order::ModuleWalks::from_reusable_split(
-                module,
-                nominal_calls,
-                carried,
-                dirty_in,
-                &[],
-            )
-            .into_reusable()
-        };
-        return Ok((carried, Vec::new(), type_has_borrowed_storage));
+        return (type_has_borrowed_storage, candidates_by_slot);
     }
-
-    type Displacement = (
-        OperationId,
-        semantic_vocabulary::StructuralTypeId,
-        StructuralMultiplicity,
-        bool,
-    );
-
-    // Every condition except whether the store actually overwrites an occupied
-    // slot (`ReplaceDiscardable`) is static. Filter each machine's stores up
-    // front so machines whose stores are all discardable or local never run an
-    // ownership walk here.
-    let mut candidate_machines: Vec<(usize, Vec<Displacement>)> = Vec::new();
     let mut place_info: Vec<
         Option<(
             semantic_vocabulary::StructuralTypeId,
@@ -1620,233 +1755,182 @@ fn expand_displaced_stores(
             candidates.push((operation.id, structural_type, multiplicity, borrowed_window));
         }
         if !candidates.is_empty() {
-            candidate_machines.push((machine_index, candidates));
+            candidates_by_slot[machine_index] = candidates;
         }
     }
-    if candidate_machines.is_empty() {
-        let carried = if dirty_in.is_empty() {
-            carried
-        } else {
-            lower::machine_order::ModuleWalks::from_reusable_split(
-                module,
-                nominal_calls,
-                carried,
-                dirty_in,
-                &[],
-            )
-            .into_reusable()
-        };
-        return Ok((carried, Vec::new(), type_has_borrowed_storage));
-    }
+    (type_has_borrowed_storage, candidates_by_slot)
+}
 
-    let mut walks = lower::machine_order::ModuleWalks::from_reusable_split(
-        module,
-        nominal_calls,
-        carried,
-        dirty_in,
-        &[],
-    );
-    let mut per_machine = Vec::new();
-    for wave in candidate_machines.chunks_mut(crate::MACHINE_WAVE) {
-        let jobs: Vec<_> = wave
-            .iter_mut()
-            .map(|(slot, stores)| (*slot, std::mem::take(stores), ledger.take(*slot, false)))
-            .collect();
-        let planned =
-            lower::machine_order::map_ordered(*parallel, jobs, |(slot, mut stores, held)| {
-                let plan = held.map_or_else(
-                    || {
-                        walks
-                            .affine(module.machines[slot].id)
-                            .and_then(|walk| walk.plan())
-                            .map(Box::new)
-                    },
-                    Ok,
-                );
-                // Roster planning reports the refused walk with source locations.
-                let Ok(plan) = plan else { return None };
-                stores.retain(|(operation, ..)| {
-                    plan.stores
-                        .binary_search_by_key(operation, |(id, _)| *id)
-                        .is_ok_and(|position| {
-                            plan.stores[position].1
-                                == StructuralStoreDisposition::ReplaceDiscardable
-                        })
-                });
-                // A displaced store invalidates this plan. Free it on the
-                // worker before other machines finish their ownership walks.
-                Some((slot, stores.is_empty().then_some(plan), stores))
-            });
-        for (slot, retained, stores) in planned.into_iter().flatten() {
-            if let Some(plan) = retained {
-                ledger.deposit(slot, plan);
-            } else {
-                per_machine.push((slot, stores));
-            }
-        }
-        walks.evict_storage_wave();
-    }
+/// Expand occupied structural replacements through `@mutable` storage whose
+/// displaced value requires cleanup (such as a sum holding a `dropped by`
+/// linear payload) into `MoveStructuralField` + `StoreStructuralField(Vacant)`.
+fn apply_displaced_stores_for_machine(
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    machine: &mut terminal_psi::TerminalMachine,
+    tables: &mut terminal_check_tables::CheckTables,
+    sources: &mut IdTable<MachineId, MachineSources>,
+    mut displacements: Vec<Displacement>,
+) -> Checked<bool> {
+    use semantic_vocabulary::{PlaceId, StructuralPlaceKind};
+    use terminal_check_tables::ProgramPoint;
+    use terminal_check_tables::bindings::{PlaceOrigin, PlaceRow};
+    use terminal_psi::{
+        Operation, OperationKind, OperationResult, StructuralAccess, StructuralArgument,
+        StructuralOperationResult, StructuralPathSegment, StructuralPlaceDeclaration,
+    };
 
-    let mut dirty = Vec::new();
-    let carried = walks.into_reusable();
-    for (machine_index, mut displacements) in per_machine {
-        if displacements.len() > 1 && !displacements.is_sorted_by_key(|(op_id, ..)| *op_id) {
-            displacements.sort_unstable_by_key(|(op_id, ..)| *op_id);
+    if displacements.len() > 1 && !displacements.is_sorted_by_key(|(op_id, ..)| *op_id) {
+        displacements.sort_unstable_by_key(|(op_id, ..)| *op_id);
+    }
+    let owner = machine.id;
+    let Some(machine_tables) = tables.machines.get_mut(owner) else {
+        return Ok(false);
+    };
+    let Some(machine_sources) = sources.get_mut(owner) else {
+        return Ok(false);
+    };
+    let mut relocated = Vec::new();
+    for block in &mut machine.blocks {
+        let block_hits = block
+            .operations
+            .iter()
+            .filter(|operation| {
+                displacements
+                    .binary_search_by_key(&operation.id, |(op_id, ..)| *op_id)
+                    .is_ok()
+            })
+            .count();
+        if block_hits == 0 {
+            continue;
         }
-        let machine = &mut module.machines[machine_index];
-        let owner = machine.id;
-        let Some(machine_tables) = tables.machines.get_mut(owner) else {
-            continue;
-        };
-        let Some(machine_sources) = sources.get_mut(owner) else {
-            continue;
-        };
-        let mut relocated = Vec::new();
-        for block in &mut machine.blocks {
-            let block_hits = block
-                .operations
-                .iter()
-                .filter(|operation| {
-                    displacements
-                        .binary_search_by_key(&operation.id, |(op_id, ..)| *op_id)
-                        .is_ok()
-                })
-                .count();
-            if block_hits == 0 {
-                continue;
-            }
-            let mut before = ProgramPoint::BlockEntry(block.id);
-            let old = std::mem::take(&mut block.operations);
-            let mut operations = Vec::with_capacity(old.len() + block_hits);
-            for operation in old {
-                if let Ok(position) =
-                    displacements.binary_search_by_key(&operation.id, |(op_id, ..)| *op_id)
-                {
-                    let (_, structural_type, multiplicity, borrowed_window) =
-                        displacements[position];
-                    // The original store remains available here. Only copy
-                    // its path when emitting the additional move.
-                    let OperationKind::StoreStructuralField {
-                        destination,
-                        path,
-                        field,
-                        ..
-                    } = &operation.kind
-                    else {
-                        return Err(crate::publication::identity(
-                            owner,
-                            "displaced operation is not a structural store",
-                        ));
-                    };
-                    let (destination, field) = (*destination, *field);
-                    let origin = machine_sources
-                        .operations
-                        .get(operation.id)
-                        .copied()
-                        .unwrap_or(terminal_check_tables::program::SourceOrigin::Unpositioned(
-                            terminal_check_tables::program::Unpositioned::ReferenceLastUse,
-                        ));
-                    let move_op_id = machine_sources.operations.push(origin);
-                    let next_place = u64::try_from(machine.structural_places.len() + 1)
-                        .ok()
-                        .and_then(PlaceId::new)
-                        .ok_or_else(|| Refusal {
-                            reason: RefusalReason::Unsupported,
-                            site: terminal_check_tables::RefusalSite::Machine(
-                                owner,
-                                Construct::Operation(operation.id),
-                            ),
-                            source_span: origin.span(),
-                            detail: "displaced replacement place identity overflows".into(),
-                            obligation: None,
-                        })?;
-                    machine.structural_places.push(StructuralPlaceDeclaration {
-                        id: next_place,
-                        kind: StructuralPlaceKind::OperationResult {
-                            producer: move_op_id,
-                            structural_type,
-                        },
-                    });
-                    let exact = machine_tables.places.push(PlaceRow {
-                        origin: PlaceOrigin::Root(next_place),
-                        children: terminal_check_tables::bindings::Children::Empty,
-                    });
-                    let pushed_root = machine_tables.roots.push(exact);
-                    debug_assert_eq!(pushed_root, next_place);
-                    operations.push(Operation::unsuspended(
-                        move_op_id,
-                        OperationResult::Structural(std::sync::Arc::new(
-                            StructuralOperationResult {
-                                place: next_place,
-                                structural_type,
-                                multiplicity,
-                                qualifications: Vec::new(),
-                                projected_qualifications: Vec::new(),
-                                additional_input_qualifications: Vec::new(),
-                                qualification_establishments: Vec::new(),
-                                claims: Vec::new(),
-                            },
-                        )),
-                        if borrowed_window {
-                            OperationKind::MoveStructuralField {
-                                source: destination,
-                                path: path.clone(),
-                                field,
-                            }
-                        } else {
-                            let mut source_path = path.clone();
-                            if let Some(field_id) = field {
-                                let identity =
-                                    module.types.structural_types.iter().find_map(|decl| {
-                                        decl.shape
-                                            .fields()
-                                            .find(|item| item.id == field_id)
-                                            .map(|item| item.identity)
-                                    });
-                                if let Some(identity) = identity {
-                                    source_path.push(StructuralPathSegment::Field(identity));
-                                }
-                            }
-                            OperationKind::MoveStructuralValue {
-                                source: StructuralArgument {
-                                    place: destination,
-                                    path: source_path,
-                                    access: StructuralAccess::Owned,
-                                },
-                            }
-                        },
+        let mut before = ProgramPoint::BlockEntry(block.id);
+        let old = std::mem::take(&mut block.operations);
+        let mut operations = Vec::with_capacity(old.len() + block_hits);
+        for operation in old {
+            if let Ok(position) =
+                displacements.binary_search_by_key(&operation.id, |(op_id, ..)| *op_id)
+            {
+                let (_, structural_type, multiplicity, borrowed_window) = displacements[position];
+                // The original store remains available here. Only copy
+                // its path when emitting the additional move.
+                let OperationKind::StoreStructuralField {
+                    destination,
+                    path,
+                    field,
+                    ..
+                } = &operation.kind
+                else {
+                    return Err(crate::publication::identity(
+                        owner,
+                        "displaced operation is not a structural store",
                     ));
-                    relocated.push((before, ProgramPoint::AfterOperation(move_op_id)));
-                }
-                before = ProgramPoint::AfterOperation(operation.id);
-                operations.push(operation);
+                };
+                let (destination, field) = (*destination, *field);
+                let origin = machine_sources
+                    .operations
+                    .get(operation.id)
+                    .copied()
+                    .unwrap_or(terminal_check_tables::program::SourceOrigin::Unpositioned(
+                        terminal_check_tables::program::Unpositioned::ReferenceLastUse,
+                    ));
+                let move_op_id = machine_sources.operations.push(origin);
+                let next_place = u64::try_from(machine.structural_places.len() + 1)
+                    .ok()
+                    .and_then(PlaceId::new)
+                    .ok_or_else(|| Refusal {
+                        reason: RefusalReason::Unsupported,
+                        site: terminal_check_tables::RefusalSite::Machine(
+                            owner,
+                            Construct::Operation(operation.id),
+                        ),
+                        source_span: origin.span(),
+                        detail: "displaced replacement place identity overflows".into(),
+                        obligation: None,
+                    })?;
+                machine.structural_places.push(StructuralPlaceDeclaration {
+                    id: next_place,
+                    kind: StructuralPlaceKind::OperationResult {
+                        producer: move_op_id,
+                        structural_type,
+                    },
+                });
+                let exact = machine_tables.places.push(PlaceRow {
+                    origin: PlaceOrigin::Root(next_place),
+                    children: terminal_check_tables::bindings::Children::Empty,
+                });
+                let pushed_root = machine_tables.roots.push(exact);
+                debug_assert_eq!(pushed_root, next_place);
+                operations.push(Operation::unsuspended(
+                    move_op_id,
+                    OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+                        place: next_place,
+                        structural_type,
+                        multiplicity,
+                        qualifications: Vec::new(),
+                        projected_qualifications: Vec::new(),
+                        additional_input_qualifications: Vec::new(),
+                        qualification_establishments: Vec::new(),
+                        claims: Vec::new(),
+                    })),
+                    if borrowed_window {
+                        OperationKind::MoveStructuralField {
+                            source: destination,
+                            path: path.clone(),
+                            field,
+                        }
+                    } else {
+                        let mut source_path = path.clone();
+                        if let Some(field_id) = field {
+                            let identity = structural_types.iter().find_map(|decl| {
+                                decl.shape
+                                    .fields()
+                                    .find(|item| item.id == field_id)
+                                    .map(|item| item.identity)
+                            });
+                            if let Some(identity) = identity {
+                                source_path.push(StructuralPathSegment::Field(identity));
+                            }
+                        }
+                        OperationKind::MoveStructuralValue {
+                            source: StructuralArgument {
+                                place: destination,
+                                path: source_path,
+                                access: StructuralAccess::Owned,
+                            },
+                        }
+                    },
+                ));
+                relocated.push((before, ProgramPoint::AfterOperation(move_op_id)));
             }
-            block.operations = operations.into();
+            before = ProgramPoint::AfterOperation(operation.id);
+            operations.push(operation);
         }
-        if !relocated.is_empty() {
-            if relocated.len() > 1 && !relocated.is_sorted_by_key(|(before, _)| *before) {
-                relocated.sort_unstable_by_key(|(before, _)| *before);
-            }
-            for (_, row) in machine_tables.obligations.iter_mut() {
-                if row.kind.precedes_execution()
-                    && let Ok(position) =
-                        relocated.binary_search_by_key(&row.created_at, |(before, _)| *before)
-                {
-                    row.created_at = relocated[position].1;
-                }
-            }
-            for (_, contract) in machine_tables.collection_contracts.iter_mut() {
-                if let Ok(position) =
-                    relocated.binary_search_by_key(&contract.point, |(before, _)| *before)
-                {
-                    contract.point = relocated[position].1;
-                }
-            }
-            machine_tables.places.compact();
-            dirty.push(machine_index);
-        }
+        block.operations = operations.into();
     }
-    Ok((carried, dirty, type_has_borrowed_storage))
+    if !relocated.is_empty() {
+        if relocated.len() > 1 && !relocated.is_sorted_by_key(|(before, _)| *before) {
+            relocated.sort_unstable_by_key(|(before, _)| *before);
+        }
+        for (_, row) in machine_tables.obligations.iter_mut() {
+            if row.kind.precedes_execution()
+                && let Ok(position) =
+                    relocated.binary_search_by_key(&row.created_at, |(before, _)| *before)
+            {
+                row.created_at = relocated[position].1;
+            }
+        }
+        for (_, contract) in machine_tables.collection_contracts.iter_mut() {
+            if let Ok(position) =
+                relocated.binary_search_by_key(&contract.point, |(before, _)| *before)
+            {
+                contract.point = relocated[position].1;
+            }
+        }
+        machine_tables.places.compact();
+        Ok(true)
+    } else {
+        Ok(false)
+    }
 }
 
 // Installation retains unscheduled actions in order, then appends the plan.

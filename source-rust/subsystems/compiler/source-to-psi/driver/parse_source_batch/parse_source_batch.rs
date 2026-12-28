@@ -234,15 +234,33 @@ impl SourceInput {
         // the batch. Only the page descriptors and root handles move on success.
         let mut staged: Option<SyntaxTrees> = None;
         let mut records = Vec::with_capacity(self.0.sources.span_or_empty(self.0.batch).len());
-        batch::for_each_page(self.0, first_page, layout, timings, |page, files| {
-            let incoming = std::mem::take(page);
-            if let Some(forest) = &mut staged {
-                forest.adopt_page(incoming);
-            } else {
-                staged = Some(incoming);
+        match layout {
+            Layout::Independent => {
+                let pages =
+                    batch::map_independent_pages(self.0, first_page, timings, |page, file| {
+                        (std::mem::take(page), file)
+                    })?;
+                for (incoming, file) in pages {
+                    if let Some(forest) = &mut staged {
+                        forest.adopt_page(incoming);
+                    } else {
+                        staged = Some(incoming);
+                    }
+                    records.push(file);
+                }
             }
-            records.extend(files);
-        })?;
+            Layout::Shared => {
+                batch::for_each_page(self.0, first_page, layout, timings, |page, files| {
+                    let incoming = std::mem::take(page);
+                    if let Some(forest) = &mut staged {
+                        forest.adopt_page(incoming);
+                    } else {
+                        staged = Some(incoming);
+                    }
+                    records.extend(files);
+                })?;
+            }
+        }
         if let Some(forest) = staged {
             syntax.adopt_page(forest);
         }
@@ -263,14 +281,9 @@ impl SourceInput {
         for file in files.iter_mut() {
             file.source_id = source_text::SourceId(1);
         }
-        let mut units = Vec::with_capacity(files.len());
-        batch::for_each_page(self.0, 1, Layout::Independent, timings, |syntax, parsed| {
-            let [file] = parsed.as_slice() else {
-                unreachable!("one file per independent discovery page")
-            };
-            units.push(RetainedSourceParse::project(syntax, file));
-        })?;
-        Ok(units)
+        batch::map_independent_pages(self.0, 1, timings, |syntax, file| {
+            RetainedSourceParse::project(syntax, &file)
+        })
     }
 }
 

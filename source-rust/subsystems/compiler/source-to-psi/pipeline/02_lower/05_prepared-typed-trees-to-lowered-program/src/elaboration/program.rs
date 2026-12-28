@@ -654,11 +654,15 @@ pub(super) fn lower_program(
     // `MachineScratch` per thread, never materialize a whole-program `Lowered`
     // buffer, and release each source `Body` as soon as its last reader finishes.
     let workers = worker_budget::current_workers();
+    let lower_wave = (workers * 32).max(crate::ANALYSIS_WAVE);
     type Lane = (
         lower::places::contents::MachineScratch,
-        Vec<Checked<Option<lower::Lowered>>>,
+        Vec<usize>,
+        Vec<(usize, Checked<Option<lower::Lowered>>)>,
     );
     let mut lanes = Vec::<Lane>::new();
+    let mut wave_order: Vec<(usize, usize)> = Vec::new();
+    let mut wave_results: Vec<Option<Checked<Option<lower::Lowered>>>> = Vec::new();
     let mut build_selection_calls = Vec::new();
     let mut capture_pre_identities: Option<terminal_psi::TerminalIdentityTable> = None;
     let mut capture_valid = capture_tail.is_some();
@@ -666,15 +670,48 @@ pub(super) fn lower_program(
     let mut loop_rows = terminal_check_tables::LoopCheckingRows::default();
     let mut wave_start = 0usize;
     while wave_start < body_count {
-        let wave_end = (wave_start + crate::MACHINE_WAVE).min(body_count);
+        let wave_end = (wave_start + lower_wave).min(body_count);
         let wave_len = wave_end - wave_start;
-        let lane_count = if wave_len >= 16 { workers.max(1) } else { 1 };
-        let chunk_size = wave_len.div_ceil(lane_count);
-        let chunk_count = wave_len.div_ceil(chunk_size);
-        if lanes.len() < chunk_count {
-            lanes.resize_with(chunk_count, Default::default);
+        let lane_count = if wave_len >= 16 && workers > 1 {
+            workers.min(wave_len)
+        } else {
+            1
+        };
+        if lanes.len() < lane_count {
+            lanes.resize_with(lane_count, Default::default);
         }
-        let active = &mut lanes[..chunk_count];
+        let active = &mut lanes[..lane_count];
+        for (_, assigned, rows) in active.iter_mut() {
+            assigned.clear();
+            rows.clear();
+        }
+        if lane_count > 1 {
+            // Balance heavy machines across persistent worker lanes by
+            // descending statement count (snake-ordered LPT) so stragglers
+            // never pile into a single contiguous chunk.
+            wave_order.clear();
+            for slot in wave_start..wave_end {
+                let weight = MachineId::new(slot as u64 + 1)
+                    .and_then(|id| bodies.get(id))
+                    .map_or(0, |body| body.statements.len());
+                wave_order.push((slot, weight));
+            }
+            wave_order.sort_unstable_by(|left, right| {
+                right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0))
+            });
+            for (rank, &(slot, _)) in wave_order.iter().enumerate() {
+                let round = rank / lane_count;
+                let offset = rank % lane_count;
+                let lane = if round % 2 == 0 {
+                    offset
+                } else {
+                    lane_count - 1 - offset
+                };
+                active[lane].1.push(slot);
+            }
+        } else {
+            active[0].1.extend(wave_start..wave_end);
+        }
         {
             let bodies_ref: &IdTable<MachineId, Body> = &*bodies;
             let structural_types_ref = &module.types.structural_types;
@@ -741,22 +778,30 @@ pub(super) fn lower_program(
                     lower_one(scratch, position).map(Some)
                 }
             };
-            // Drain each lane in catalog order. Its output allocation stays
-            // alongside the worker's scratch for the next wave.
-            let fill = |(chunk_index, (scratch, rows)): (usize, &mut Lane)| {
-                let start = wave_start + chunk_index * chunk_size;
-                let end = (start + chunk_size).min(wave_end);
-                rows.extend((start..end).map(|slot| lower_slot(scratch, slot)));
+            let fill = |(scratch, assigned, rows): &mut Lane| {
+                rows.extend(
+                    assigned
+                        .iter()
+                        .copied()
+                        .map(|slot| (slot, lower_slot(scratch, slot))),
+                );
             };
-            if chunk_count > 1 {
+            if lane_count > 1 {
                 use worker_budget::prelude::*;
-                active.par_iter_mut().enumerate().for_each(fill);
+                active.par_iter_mut().for_each(fill);
             } else {
-                fill((0, &mut active[0]));
+                fill(&mut active[0]);
             }
         }
-        let lowered_wave = active.iter_mut().flat_map(|(_, rows)| rows.drain(..));
-        for (wave_offset, lowered) in lowered_wave.enumerate() {
+        wave_results.clear();
+        wave_results.resize_with(wave_len, || None);
+        for (_, _, rows) in active.iter_mut() {
+            for (slot, lowered) in rows.drain(..) {
+                wave_results[slot - wave_start] = Some(lowered);
+            }
+        }
+        for (wave_offset, lowered) in wave_results.drain(..).enumerate() {
+            let lowered = lowered.expect("wave slot lowered");
             let zero_index = wave_start + wave_offset;
             let position = zero_index + 1;
             let Some(mut lowered) = lowered? else {
@@ -1372,8 +1417,7 @@ pub(crate) fn finish_side_table_storage(
     let parallel = program.module.machines.len() > 1 && worker_budget::current_workers() > 1;
     let carried =
         references::results::publish(program, &[], finished_slots, seeded_semantics, parallel)?;
-    // The result walk has evicted its per-machine descriptor rows. Reclaim
-    // those scratch pages before allocating the storage walks.
+    // Reclaim any temporary scratch pages before allocating storage walks.
     if program.module.machines.len() >= 256 {
         worker_budget::purge_phase_memory();
     }

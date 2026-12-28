@@ -8,6 +8,7 @@ use source_files::{LoadedSource, LoadedSources};
 use source_text::SourcePosition;
 use std::time::Instant;
 use syntax_trees::{ParsedSource, SyntaxTrees};
+use worker_budget::prelude::*;
 
 pub(super) enum Layout {
     Shared,
@@ -27,6 +28,36 @@ struct PageTimings {
 }
 
 impl PageTimings {
+    fn merge(&mut self, other: &Self) {
+        self.lex_us = self.lex_us.saturating_add(other.lex_us);
+        self.lex_files = self.lex_files.saturating_add(other.lex_files);
+        self.lex_bytes = self.lex_bytes.saturating_add(other.lex_bytes);
+        self.lex_tokens = self.lex_tokens.saturating_add(other.lex_tokens);
+        self.parse_us = self.parse_us.saturating_add(other.parse_us);
+        self.parse_files = self.parse_files.saturating_add(other.parse_files);
+        self.parse_tokens = self.parse_tokens.saturating_add(other.parse_tokens);
+        self.parse_nodes = self.parse_nodes.saturating_add(other.parse_nodes);
+    }
+
+    fn scale_to_wall(&mut self, wall_us: u128) {
+        let total_cpu = self.lex_us.saturating_add(self.parse_us);
+        if total_cpu == 0 {
+            return;
+        }
+        let lex_wall = wall_us.saturating_mul(self.lex_us) / total_cpu;
+        let parse_wall = wall_us.saturating_sub(lex_wall);
+        self.lex_us = if self.lex_files > 0 {
+            lex_wall.max(1)
+        } else {
+            0
+        };
+        self.parse_us = if self.parse_files > 0 {
+            parse_wall.max(1)
+        } else {
+            0
+        };
+    }
+
     fn record(self, timings: &mut CompileTimings) {
         if self.lex_files > 0 {
             timings.add_measurements_with_counts(
@@ -113,6 +144,214 @@ pub(super) fn for_each_page(
         return Err(stage.attribute(vec![error]));
     }
     Ok(())
+}
+
+fn failure_priority(stage: DiagnosticStage, file_index: usize) -> (u8, usize) {
+    let rank = match stage {
+        DiagnosticStage::Lexing => 0,
+        _ => 1,
+    };
+    (rank, file_index)
+}
+
+/// Lex and parse independent one-file-per-page batches in parallel across
+/// worker lanes while keeping exact input order, per-lane recycled scratch,
+/// and deterministic Lexical-before-Parsing earliest-file error precedence.
+pub(super) fn map_independent_pages<T: Send>(
+    mut loaded: LoadedSources,
+    first_page: u32,
+    timings: &mut CompileTimings,
+    consume: impl Fn(&mut SyntaxTrees, ParsedSource) -> T + Sync,
+) -> Result<Vec<T>, Vec<Diagnostic>> {
+    let sources = loaded.sources.span_mut_or_empty(loaded.batch);
+    let count = sources.len();
+    if first_page == 0
+        || (count != 0
+            && u32::try_from(count - 1)
+                .ok()
+                .and_then(|last| first_page.checked_add(last))
+                .is_none())
+    {
+        return Err(vec![
+            Diagnostic::error("parser exhausted its source-page directory")
+                .with_refusal_kind(DriverRefusalKind::SourcePageOverflow),
+        ]);
+    }
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let workers = worker_budget::current_workers();
+    if count < 4 || workers <= 1 {
+        let mut results = Vec::with_capacity(count);
+        for_each_page(
+            loaded,
+            first_page,
+            Layout::Independent,
+            timings,
+            |syntax, mut parsed| {
+                let file = parsed.pop().expect("one file per independent page");
+                results.push(consume(syntax, file));
+            },
+        )?;
+        return Ok(results);
+    }
+
+    // Cap parallel parse lanes so per-lane `SyntaxTrees` arenas stay bounded in
+    // thread-local allocator segments while still saturating parse throughput,
+    // and balance files across lanes by descending byte length (LPT).
+    let total_bytes: usize = sources.iter().map(|file| file.source.len()).sum();
+    let byte_lanes = total_bytes.div_ceil(128 * 1024).max(1);
+    let lane_count = workers.min(count).min(8).min(byte_lanes);
+    if lane_count <= 1 {
+        let mut results = Vec::with_capacity(count);
+        for_each_page(
+            loaded,
+            first_page,
+            Layout::Independent,
+            timings,
+            |syntax, mut parsed| {
+                let file = parsed.pop().expect("one file per independent page");
+                results.push(consume(syntax, file));
+            },
+        )?;
+        return Ok(results);
+    }
+    let mut order: Vec<(usize, usize)> = sources
+        .iter()
+        .enumerate()
+        .map(|(index, file)| (index, file.source.len()))
+        .collect();
+    order.sort_unstable_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    let mut lane_loads = vec![0usize; lane_count];
+    let mut lane_indices: Vec<Vec<usize>> = (0..lane_count).map(|_| Vec::new()).collect();
+    for (file_index, byte_len) in order {
+        let best_lane = lane_loads
+            .iter()
+            .enumerate()
+            .min_by_key(|&(_, load)| *load)
+            .map_or(0, |(lane, _)| lane);
+        lane_loads[best_lane] = lane_loads[best_lane].saturating_add(byte_len);
+        lane_indices[best_lane].push(file_index);
+    }
+    let mut lanes: Vec<Vec<(usize, LoadedSource)>> = lane_indices
+        .into_iter()
+        .filter(|indices| !indices.is_empty())
+        .map(|mut indices| {
+            indices.sort_unstable();
+            indices
+                .into_iter()
+                .map(|file_index| (file_index, std::mem::take(&mut sources[file_index])))
+                .collect()
+        })
+        .collect();
+
+    let timings_enabled = timings.is_enabled();
+    let wall_start = timings_enabled.then(Instant::now);
+    let lane_outputs: Vec<(
+        Vec<(usize, T)>,
+        Option<(DiagnosticStage, usize, Diagnostic)>,
+        PageTimings,
+    )> = lanes
+        .par_iter_mut()
+        .map(|lane| {
+            let mut scratch = WorkerScratch::default();
+            let mut syntax = SyntaxTrees::default();
+            let mut outputs = Vec::with_capacity(lane.len());
+            let mut failure: Option<(DiagnosticStage, usize, Diagnostic)> = None;
+            let mut parsed = Vec::with_capacity(1);
+            for (file_index, file) in lane.iter_mut() {
+                if failure.is_some() {
+                    // Already recorded a parse failure in this lane; lex-only
+                    // subsequent files so an earlier or later lexical refusal
+                    // still outranks parse failures across the batch.
+                    let bytes = file.source.len() as u64;
+                    let lex_start = timings_enabled.then(Instant::now);
+                    let lexed = source_lexer::index_unit_non_trivia_bitmask_reusing(
+                        &file.source,
+                        &mut scratch.bitmask,
+                    );
+                    if let Some(start) = lex_start {
+                        scratch.timings.lex_us += start.elapsed().as_micros();
+                        scratch.timings.lex_files += 1;
+                        scratch.timings.lex_bytes += bytes;
+                    }
+                    match lexed {
+                        Ok(index) => {
+                            if timings_enabled {
+                                scratch.timings.lex_tokens += index.len() as u64;
+                            }
+                            index.recycle(&mut scratch.bitmask);
+                        }
+                        Err(error) => {
+                            failure = Some((
+                                DiagnosticStage::Lexing,
+                                *file_index,
+                                lex_error_diagnostic(file, error),
+                            ));
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                syntax.reset_retain_capacity_with_generation(
+                    file.source_id,
+                    first_page + *file_index as u32,
+                );
+                parsed.clear();
+                match parse_page(
+                    std::slice::from_mut(file),
+                    &mut syntax,
+                    &mut scratch,
+                    timings_enabled,
+                    &mut parsed,
+                ) {
+                    None => {
+                        let parsed_file = parsed.pop().expect("one file per independent page");
+                        outputs.push((*file_index, consume(&mut syntax, parsed_file)));
+                    }
+                    Some((DiagnosticStage::Lexing, error)) => {
+                        failure = Some((DiagnosticStage::Lexing, *file_index, error));
+                        break;
+                    }
+                    Some((stage, error)) => {
+                        failure = Some((stage, *file_index, error));
+                    }
+                }
+            }
+            (outputs, failure, scratch.timings)
+        })
+        .collect();
+
+    let mut total_timings = PageTimings::default();
+    let mut best_failure: Option<(DiagnosticStage, usize, Diagnostic)> = None;
+    let mut ordered: Vec<Option<T>> = (0..count).map(|_| None).collect();
+    for (outputs, lane_failure, lane_timings) in lane_outputs {
+        total_timings.merge(&lane_timings);
+        if let Some(candidate) = lane_failure {
+            let replace = best_failure.as_ref().is_none_or(|current| {
+                failure_priority(candidate.0, candidate.1) < failure_priority(current.0, current.1)
+            });
+            if replace {
+                best_failure = Some(candidate);
+            }
+        }
+        if best_failure.is_none() {
+            for (file_index, value) in outputs {
+                ordered[file_index] = Some(value);
+            }
+        }
+    }
+    if let Some(start) = wall_start {
+        total_timings.scale_to_wall(start.elapsed().as_micros());
+        total_timings.record(timings);
+    }
+    if let Some((stage, _, error)) = best_failure {
+        return Err(stage.attribute(vec![error]));
+    }
+    Ok(ordered
+        .into_iter()
+        .map(|slot| slot.expect("all independent pages populated"))
+        .collect())
 }
 
 #[cold]

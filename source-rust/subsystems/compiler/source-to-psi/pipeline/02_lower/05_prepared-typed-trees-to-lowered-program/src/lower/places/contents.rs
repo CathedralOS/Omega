@@ -48,6 +48,10 @@ pub(crate) struct DefaultObservationTable {
     domain_obs_offsets: std::sync::Arc<[u32]>,
     domain_obs_valid: std::sync::Arc<[bool]>,
     domain_obs: std::sync::Arc<[Observation]>,
+    domain_carriers: std::sync::Arc<[StructuralTypeId]>,
+    domain_closure_ok: std::sync::Arc<[bool]>,
+    domain_closure_id_offsets: std::sync::Arc<[u32]>,
+    domain_closure_ids: std::sync::Arc<[semantic_vocabulary::StructuralDomainId]>,
     /// Catalogue rows ordered by carrier, then by row.
     domains_by_carrier: Box<[(StructuralTypeId, usize)]>,
 }
@@ -73,7 +77,9 @@ impl DefaultObservationTable {
         let dense_types = types
             .iter()
             .enumerate()
-            .all(|(slot, decl)| decl.id.get() as usize == slot + 1);
+            .all(|(slot, decl)| decl.id.get() as usize == slot + 1)
+            && terminal_semantics::structural_qualifications::PreparedTypeDefaults::new(types)
+                .is_ok();
         let mut type_obs_offsets = Vec::with_capacity(types.len() + 1);
         let mut type_obs: Vec<Observation> = Vec::new();
         if dense_types {
@@ -103,9 +109,14 @@ impl DefaultObservationTable {
         let mut domain_obs_offsets = Vec::with_capacity(domains.len() + 1);
         let mut domain_obs_valid = Vec::with_capacity(domains.len());
         let mut domain_obs: Vec<Observation> = Vec::new();
+        let mut domain_carriers = Vec::with_capacity(domains.len());
+        let mut domain_closure_ok = Vec::with_capacity(domains.len());
+        let mut domain_closure_id_offsets = Vec::with_capacity(domains.len() + 1);
+        let mut domain_closure_ids: Vec<semantic_vocabulary::StructuralDomainId> = Vec::new();
         if dense_domains {
             domain_obs_offsets.push(0);
             for domain in domains {
+                domain_carriers.push(domain.carrier);
                 let start = domain_obs.len();
                 let valid = if domain.predicate.is_some() || domain.byte_predicate.is_some() {
                     match terminal_semantics::structural_qualifications::default_domain_clause_with_index(
@@ -134,6 +145,43 @@ impl DefaultObservationTable {
                     u32::try_from(domain_obs.len()).expect("default domain obs offset overflow"),
                 );
             }
+            domain_closure_id_offsets.push(0);
+            let mut closure_buf: Vec<semantic_vocabulary::StructuralDomainId> = Vec::new();
+            for domain in domains {
+                closure_buf.clear();
+                let ok = if let Some(closure) = domain.required_domain_closure(domains) {
+                    let mut all_ok = true;
+                    for member in closure {
+                        if !member.complete_predicate_theory {
+                            all_ok = false;
+                            break;
+                        }
+                        if member.predicate.is_some() || member.byte_predicate.is_some() {
+                            let member_slot = (member.id.get() - 1) as usize;
+                            if !domain_obs_valid.get(member_slot).copied().unwrap_or(false) {
+                                all_ok = false;
+                                break;
+                            }
+                            closure_buf.push(member.id);
+                        }
+                    }
+                    if all_ok {
+                        if closure_buf.len() > 1 {
+                            closure_buf.sort_unstable();
+                            closure_buf.dedup();
+                        }
+                        domain_closure_ids.extend_from_slice(&closure_buf);
+                    }
+                    all_ok
+                } else {
+                    false
+                };
+                domain_closure_ok.push(ok);
+                domain_closure_id_offsets.push(
+                    u32::try_from(domain_closure_ids.len())
+                        .expect("default domain closure offset overflow"),
+                );
+            }
         }
         Self {
             dense_types,
@@ -143,6 +191,10 @@ impl DefaultObservationTable {
             domain_obs_offsets: domain_obs_offsets.into(),
             domain_obs_valid: domain_obs_valid.into(),
             domain_obs: domain_obs.into(),
+            domain_carriers: domain_carriers.into(),
+            domain_closure_ok: domain_closure_ok.into(),
+            domain_closure_id_offsets: domain_closure_id_offsets.into(),
+            domain_closure_ids: domain_closure_ids.into(),
             domains_by_carrier: rows_by_carrier(domains),
         }
     }
@@ -219,6 +271,29 @@ impl DefaultObservationTable {
         let start = *self.type_obs_offsets.get(slot)? as usize;
         let end = *self.type_obs_offsets.get(slot + 1)? as usize;
         Some(&self.type_obs[start..end])
+    }
+
+    #[inline]
+    pub(in crate::lower) fn is_fast_ready(&self) -> bool {
+        self.dense_types && self.dense_domains
+    }
+
+    #[inline]
+    pub(in crate::lower) fn domain_snapshot_closure_ids(
+        &self,
+        domain: semantic_vocabulary::StructuralDomainId,
+        carrier: StructuralTypeId,
+    ) -> Option<&[semantic_vocabulary::StructuralDomainId]> {
+        if !self.dense_domains {
+            return None;
+        }
+        let slot = usize::try_from(domain.get() - 1).ok()?;
+        if !*self.domain_closure_ok.get(slot)? || *self.domain_carriers.get(slot)? != carrier {
+            return None;
+        }
+        let start = *self.domain_closure_id_offsets.get(slot)? as usize;
+        let end = *self.domain_closure_id_offsets.get(slot + 1)? as usize;
+        Some(&self.domain_closure_ids[start..end])
     }
 
     #[inline]
@@ -732,5 +807,94 @@ mod tests {
             );
             assert_eq!(stored_scalar, integer(32));
         }
+    }
+
+    #[test]
+    fn default_observation_table_precomputes_sorted_domain_closures_and_fails_closed() {
+        use semantic_vocabulary::{DomainSemanticId, StructuralDomainId};
+        use terminal_psi::{
+            StructuralDomainDeclaration, StructuralDomainPredicate, StructuralMultiplicity,
+            StructuralRecordStorage, TerminalIdentityIndex,
+        };
+
+        let carrier_a = StructuralTypeId::new(1).unwrap();
+        let carrier_b = StructuralTypeId::new(2).unwrap();
+        let make_record = |id: StructuralTypeId| StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex::default(),
+            quotient_carrier: None,
+            id,
+            identity: TerminalIdentityIndex::default(),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: StructuralRecordStorage::Packed,
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        let types = [make_record(carrier_a), make_record(carrier_b)];
+        let make_domain =
+            |raw_id: u64,
+             carrier: StructuralTypeId,
+             required_memberships: Vec<u64>,
+             complete_predicate_theory: bool,
+             with_predicate: bool| StructuralDomainDeclaration {
+                required_memberships: Some(
+                    required_memberships
+                        .into_iter()
+                        .map(|raw| DomainSemanticId::new(raw).unwrap())
+                        .collect(),
+                ),
+                complete_predicate_theory,
+                predicate: with_predicate.then_some(StructuralDomainPredicate {
+                    subject: PlaceId::new(1).unwrap(),
+                    proposition: Proposition::Truth,
+                }),
+                id: StructuralDomainId::new(raw_id).unwrap(),
+                semantic_domain: DomainSemanticId::new(raw_id).unwrap(),
+                identity: TerminalIdentityIndex(raw_id as u32),
+                carrier,
+                subject_identity: TerminalIdentityIndex::default(),
+                content_projection: None,
+                byte_predicate: None,
+                establishment_routes: None,
+                access_policy: None,
+            };
+        // Domain 1: parent predicate on carrier_a.
+        // Domain 2: child predicate on carrier_a requiring domain 1.
+        // Domain 3: incomplete theory on carrier_a (must fail closed to `None`).
+        let domains = [
+            make_domain(1, carrier_a, vec![], true, true),
+            make_domain(2, carrier_a, vec![1], true, true),
+            make_domain(3, carrier_a, vec![1], false, true),
+        ];
+        let table = DefaultObservationTable::new(&types, None, &domains);
+        assert!(table.is_fast_ready());
+        // Positive: transitive closure for domain 2 returns ascending [1, 2].
+        assert_eq!(
+            table.domain_snapshot_closure_ids(StructuralDomainId::new(2).unwrap(), carrier_a),
+            Some(
+                [
+                    StructuralDomainId::new(1).unwrap(),
+                    StructuralDomainId::new(2).unwrap(),
+                ]
+                .as_slice()
+            )
+        );
+        // Negative 1: wrong carrier fails closed to `None` so caller falls back.
+        assert_eq!(
+            table.domain_snapshot_closure_ids(StructuralDomainId::new(2).unwrap(), carrier_b),
+            None
+        );
+        // Negative 2: incomplete predicate theory fails closed to `None`.
+        assert_eq!(
+            table.domain_snapshot_closure_ids(StructuralDomainId::new(3).unwrap(), carrier_a),
+            None
+        );
     }
 }

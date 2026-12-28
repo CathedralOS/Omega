@@ -30,9 +30,24 @@ use source_declarations::declaration_selection;
 #[cfg(test)]
 use source_symbol_table::source_symbols;
 
-/// Shared upper bound for independent machine jobs and packed column slabs.
-/// Recursive components retain their source bodies through the last reader.
+/// Shared upper bound for packed column slabs streamed into Stage 07.
 pub(crate) const MACHINE_WAVE: usize = 256;
+
+/// Upper bound for bottom-up call-graph analysis waves inside Stage 05 so
+/// callees summarize before callers while bounding adapted row residency.
+pub(crate) const ANALYSIS_WAVE: usize = 2048;
+
+/// Upper bound for simultaneously resident speculative `Plan`/`ClaimsPlan`
+/// outputs in `plan_then_apply_speculative_outcomes` so Stage 05b peak memory
+/// stays bounded without evicting warm descriptor rows between waves.
+pub(crate) const PLAN_WAVE: usize = 512;
+
+/// Keep adapted descriptor rows resident across Stage 05b analysis passes for
+/// modules up to this machine count so `results`, `default_obligations`,
+/// `ends`, storage planning, claims, and `write_frames` share one adaptation
+/// pass per machine and drop the entire bundle before Stage 06 begins.
+/// Larger modules evict between waves to bound peak residency.
+pub(crate) const KEEP_WARM_STORAGE_MACHINES: usize = 16_384;
 
 #[path = "body/body.rs"]
 mod body;

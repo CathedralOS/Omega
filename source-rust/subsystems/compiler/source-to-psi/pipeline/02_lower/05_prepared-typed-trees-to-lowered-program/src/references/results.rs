@@ -151,29 +151,126 @@ pub(crate) fn publish(
             &elaboration.static_schemas,
         );
         let (callers, dynamic_roots) = retained_callers(&analyses, finished_slots, parallel);
+        // Restrict wave scheduling to machines that may retain call loans,
+        // form block-edge successor loans, hold loan obligations, or miss
+        // tables/sources (so missing-table checks preserve exact diagnostics).
+        // Bottom-up call-graph order summarizes callees before callers so
+        // `evict_storage_wave` keeps `ModuleSummaries` warm across waves.
+        let active_slots: Vec<usize> = (0..module.machines.len())
+            .filter(|&slot| {
+                if finished_slots.get(slot).copied().unwrap_or(false) {
+                    return false;
+                }
+                if callers[slot] {
+                    return true;
+                }
+                let machine = &module.machines[slot];
+                if elaboration.tables.machines.get(machine.id).is_none()
+                    || elaboration.sources.get(machine.id).is_none()
+                {
+                    return true;
+                }
+                if machine.blocks.iter().any(|block| {
+                    block
+                        .structural_parameters
+                        .iter()
+                        .any(|parameter| reference_access(parameter.access).is_some())
+                }) {
+                    return true;
+                }
+                elaboration
+                    .tables
+                    .machines
+                    .get(machine.id)
+                    .is_some_and(|machine_tables| {
+                        machine_tables.obligations.values().any(|row| {
+                            matches!(
+                                row.kind,
+                                terminal_check_tables::obligations::ObligationKind::Loan { .. }
+                            )
+                        })
+                    })
+            })
+            .collect();
+        let evict_between_waves = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
+        let waves = if !evict_between_waves {
+            if active_slots.is_empty() {
+                Vec::new()
+            } else {
+                vec![active_slots]
+            }
+        } else {
+            terminal_semantics::borrowed_storage::bottom_up_slot_waves(
+                module,
+                &active_slots,
+                crate::ANALYSIS_WAVE,
+            )
+        };
+        let can_share_wave_graph = elaboration.nominal_calls.is_empty()
+            && scoped.values().all(|positions| positions.is_empty())
+            && dynamic_roots.is_empty();
+        let refusal_key = |refusal: &Refusal| {
+            refusal
+                .site
+                .in_machine()
+                .map_or(u64::MAX, |(machine_id, _)| machine_id.get())
+        };
+        let keep_earlier = |slot: &mut Option<Refusal>, candidate: Refusal| {
+            let replace = slot
+                .as_ref()
+                .is_none_or(|existing| refusal_key(&candidate) < refusal_key(existing));
+            if replace {
+                *slot = Some(candidate);
+            }
+        };
         // Loans and their lenders are machine-local. Only the published
         // contracts and descriptor summaries cross a wave boundary. Preserve
         // the priority of retained-loan errors over successors and then parents.
-        let mut successor_error = None;
-        let mut parent_error = None;
-        for start in (0..module.machines.len()).step_by(crate::MACHINE_WAVE) {
+        let mut retained_error: Option<Refusal> = None;
+        let mut successor_error: Option<Refusal> = None;
+        let mut parent_error: Option<Refusal> = None;
+        for (wave_index, mut wave_slots) in waves.into_iter().enumerate() {
             // Release the preceding wave even when a deferred diagnostic
             // skipped its successor or parent pass.
-            if start != 0 {
+            if evict_between_waves && wave_index != 0 {
                 analyses.evict_storage_wave();
             }
-            let end = (start + crate::MACHINE_WAVE).min(module.machines.len());
-            let slots = start..end;
-            let (mut upgraded_views, precomputed_retained_calls) = publish_retained_call_loans(
+            if wave_slots.len() > 1 && !wave_slots.is_sorted() {
+                wave_slots.sort_unstable();
+            }
+            let shared_graph = if can_share_wave_graph {
+                let roots = wave_slots.iter().map(|&slot| module.machines[slot].id);
+                match analyses.descriptor_closure_for_wave(
+                    DescriptorSlotKind::BorrowedStorage,
+                    roots,
+                    &[],
+                ) {
+                    Ok(graph) => Some(graph),
+                    Err(error) => {
+                        keep_earlier(&mut retained_error, graph_unavailable(module, error));
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            let (mut upgraded_views, precomputed_retained_calls) = match publish_retained_call_loans(
                 &analyses,
+                shared_graph.as_ref(),
                 &mut elaboration.tables,
                 &mut elaboration.sources,
-                slots.clone(),
+                &wave_slots,
                 &callers,
                 &dynamic_roots,
                 parallel,
-            )?;
-            if successor_error.is_some() {
+            ) {
+                Ok(result) => result,
+                Err(error) => {
+                    keep_earlier(&mut retained_error, error);
+                    continue;
+                }
+            };
+            if retained_error.is_some() {
                 continue;
             }
             let mut successor_loans = match publish_successor_loans(
@@ -181,17 +278,17 @@ pub(crate) fn publish(
                 analyses.type_index(),
                 &mut elaboration.tables,
                 &mut elaboration.sources,
-                slots.clone(),
+                &wave_slots,
                 finished_slots,
                 parallel,
             ) {
                 Ok(loans) => loans,
                 Err(error) => {
-                    successor_error = Some(error);
+                    keep_earlier(&mut successor_error, error);
                     continue;
                 }
             };
-            if parent_error.is_some() {
+            if successor_error.is_some() {
                 continue;
             }
             // Some library callers supply sparse or reordered catalogs. Keep the
@@ -202,8 +299,9 @@ pub(crate) fn publish(
             if !upgraded_views.is_sorted_by_key(|view| view.machine) {
                 upgraded_views.sort_by_key(|view| view.machine);
             }
-            parent_error = publish_parents(
+            if let Err(error) = publish_parents(
                 &analyses,
+                shared_graph.as_ref(),
                 &elaboration.nominal_calls,
                 &mut elaboration.tables,
                 &elaboration.sources,
@@ -212,16 +310,20 @@ pub(crate) fn publish(
                 &upgraded_views,
                 precomputed_retained_calls,
                 &scoped,
-                slots,
+                &wave_slots,
                 finished_slots,
                 parallel,
-            )
-            .err();
+            ) {
+                keep_earlier(&mut parent_error, error);
+            }
+            drop(shared_graph);
         }
-        if let Some(error) = successor_error.or(parent_error) {
+        if let Some(error) = retained_error.or(successor_error).or(parent_error) {
             return Err(error);
         }
-        analyses.evict_storage_wave();
+        if evict_between_waves {
+            analyses.evict_storage_wave();
+        }
         Ok(Some(analyses.into_reusable()))
     })();
     published.map_err(|mut refusal| {
@@ -414,9 +516,10 @@ fn retained_callers(
 
 fn publish_retained_call_loans(
     analyses: &ModuleAnalyses<'_>,
+    shared_graph: Option<&DescriptorRows<'_>>,
     tables: &mut terminal_check_tables::CheckTables,
     sources: &mut arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
-    slots: std::ops::Range<usize>,
+    slots: &[usize],
     caller_flags: &[bool],
     dynamic_roots: &[MachineId],
     parallel: bool,
@@ -425,8 +528,12 @@ fn publish_retained_call_loans(
     use terminal_check_tables::obligations::{Lender, ObligationKind, ObligationRow};
     let module = analyses.module();
     let mut precomputed_calls: Vec<PrecomputedRetainedCalls> =
-        slots.clone().map(|_| Vec::new()).collect();
-    let caller_slots: Vec<_> = slots.clone().filter(|&slot| caller_flags[slot]).collect();
+        (0..slots.len()).map(|_| Vec::new()).collect();
+    let caller_slots: Vec<_> = slots
+        .iter()
+        .copied()
+        .filter(|&slot| caller_flags[slot])
+        .collect();
     if caller_slots.is_empty() {
         return Ok((Vec::new(), precomputed_calls));
     }
@@ -639,18 +746,31 @@ fn publish_retained_call_loans(
         }
         Ok((machine.id, inserts, computed_calls))
     };
-    let roots = caller_slots.iter().map(|&slot| module.machines[slot].id);
-    let graph = analyses
-        .descriptor_closure_for_wave(DescriptorSlotKind::BorrowedStorage, roots, dynamic_roots)
-        .map_err(|error| graph_unavailable(module, error))?;
+    let owned_graph = if shared_graph.is_none() {
+        let roots = caller_slots.iter().map(|&slot| module.machines[slot].id);
+        Some(
+            analyses
+                .descriptor_closure_for_wave(
+                    DescriptorSlotKind::BorrowedStorage,
+                    roots,
+                    dynamic_roots,
+                )
+                .map_err(|error| graph_unavailable(module, error))?,
+        )
+    } else {
+        None
+    };
+    let graph = shared_graph
+        .or(owned_graph.as_ref())
+        .expect("wave graph prepared");
     let per_caller = map_with_analysis(
         parallel,
         caller_slots,
-        || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
+        || analyses.analysis(DescriptorSlotKind::BorrowedStorage, graph),
         || (vec![0; module.machines.len() + 1], Vec::new()),
         |analysis, scratch, slot| solve_caller(analyses, analysis, scratch, slot),
     );
-    drop(graph);
+    drop(owned_graph);
     let mut upgraded_views = Vec::new();
     let types = analyses.type_index();
     let mut solved_callers = per_caller.into_iter().collect::<Checked<Vec<_>>>()?;
@@ -664,7 +784,9 @@ fn publish_retained_call_loans(
         if !computed.is_sorted_by_key(|(operation, _)| *operation) {
             computed.sort_unstable_by_key(|(operation, _)| *operation);
         }
-        precomputed_calls[slot - slots.start] = computed;
+        if let Ok(wave_pos) = slots.binary_search(&slot) {
+            precomputed_calls[wave_pos] = computed;
+        }
         if inserts.is_empty() {
             continue;
         }
@@ -732,7 +854,7 @@ fn publish_successor_loans(
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     check_tables: &mut terminal_check_tables::CheckTables,
     all_sources: &mut arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
-    slots: std::ops::Range<usize>,
+    slots: &[usize],
     finished_slots: &[bool],
     parallel: bool,
 ) -> Checked<Vec<SuccessorLoan>> {
@@ -840,7 +962,7 @@ fn publish_successor_loans(
         }
         Ok((machine.id, pending))
     };
-    let scanned = map_ordered(parallel, slots, |slot| {
+    let scanned = map_ordered(parallel, slots, |&slot| {
         scan_machine((slot, &module.machines[slot]))
     });
     let mut published = Vec::new();
@@ -1200,11 +1322,19 @@ fn publish_results(
         .iter()
         .filter_map(|&id| module.machine_position(id))
         .collect();
-    let waves = terminal_semantics::borrowed_storage::bottom_up_slot_waves(
-        module,
-        &selected_slots,
-        crate::MACHINE_WAVE,
-    );
+    let waves = if module.machines.len() <= crate::KEEP_WARM_STORAGE_MACHINES {
+        if selected_slots.is_empty() {
+            Vec::new()
+        } else {
+            vec![selected_slots]
+        }
+    } else {
+        terminal_semantics::borrowed_storage::bottom_up_slot_waves(
+            module,
+            &selected_slots,
+            crate::ANALYSIS_WAVE,
+        )
+    };
     let mut results = Vec::with_capacity(selected.len());
     for wave_slots in waves {
         let wave_ids: Vec<MachineId> = wave_slots
@@ -1223,7 +1353,9 @@ fn publish_results(
         );
         drop(graph);
         results.extend(wave_out);
-        analyses.evict_storage_wave();
+        if module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES {
+            analyses.evict_storage_wave();
+        }
     }
     let published = results
         .into_iter()
@@ -1312,6 +1444,7 @@ impl MachineLoanIndex {
 /// them before deciding any loan and grants no authority from this publication.
 fn publish_parents(
     analyses: &ModuleAnalyses<'_>,
+    shared_graph: Option<&DescriptorRows<'_>>,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     check_tables: &mut terminal_check_tables::CheckTables,
     sources_ref: &arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
@@ -1320,7 +1453,7 @@ fn publish_parents(
     upgraded_views: &[UpgradedViewLoan],
     mut precomputed_retained_calls: Vec<PrecomputedRetainedCalls>,
     scoped: &arena::IdTable<MachineId, &[usize]>,
-    slots: std::ops::Range<usize>,
+    slots: &[usize],
     finished_slots: &[bool],
     parallel: bool,
 ) -> Checked<()> {
@@ -1907,28 +2040,37 @@ fn publish_parents(
     // Loan indexes own captured paths and the child table has one slot per
     // obligation. Build and consume them within a wave. Keep only the final
     // lender edits until all the original obligations have been inspected.
-    let start = slots.start;
-    let queries = map_ordered(parallel, slots, prepare)
+    let queries = map_ordered(parallel, slots, |&slot| prepare(slot))
         .into_iter()
         .filter_map(Result::transpose)
         .collect::<Checked<Vec<_>>>()?;
     if queries.is_empty() {
         return Ok(());
     }
-    let roots = queries.iter().map(|(_, (machine, _, _, _))| machine.id);
-    let graph = analyses
-        .borrowed_storage_closure(roots, nominal_calls, scoped)
-        .map_err(|error| graph_unavailable(module, error))?;
-    let summaries = match &graph {
+    let owned_graph = if shared_graph.is_none() {
+        let roots = queries.iter().map(|(_, (machine, _, _, _))| machine.id);
+        Some(
+            analyses
+                .borrowed_storage_closure(roots, nominal_calls, scoped)
+                .map_err(|error| graph_unavailable(module, error))?,
+        )
+    } else {
+        None
+    };
+    let graph = shared_graph
+        .or(owned_graph.as_ref())
+        .expect("parent wave graph prepared");
+    let summaries = match graph {
         DescriptorRows::Shared { .. } => None,
         DescriptorRows::Owned(_) => Some(ModuleSummaries::borrowed_storage(module, nominal_calls)),
     };
-    let reuse_precomputed_calls = matches!(&graph, DescriptorRows::Shared { .. });
+    let reuse_precomputed_calls = matches!(graph, DescriptorRows::Shared { .. });
     let jobs: Vec<_> = queries
         .into_iter()
         .map(|(slot, query)| {
-            let calls = if reuse_precomputed_calls {
-                std::mem::take(&mut precomputed_retained_calls[slot - start])
+            let calls = if reuse_precomputed_calls && let Ok(wave_pos) = slots.binary_search(&slot)
+            {
+                std::mem::take(&mut precomputed_retained_calls[wave_pos])
             } else {
                 Vec::new()
             };
@@ -1938,11 +2080,11 @@ fn publish_parents(
     let per_machine = map_with_analysis(
         parallel,
         jobs,
-        || shared_analysis(analyses, &graph, summaries.as_ref(), nominal_calls),
+        || shared_analysis(analyses, graph, summaries.as_ref(), nominal_calls),
         || (),
         |analysis, (), (query, mut calls)| solve_machine(analyses, analysis, &mut calls, query),
     );
-    drop(graph);
+    drop(owned_graph);
     let updates = per_machine.into_iter().collect::<Checked<Vec<_>>>()?;
     for (machine, child, lender) in updates.into_iter().flatten() {
         let row = check_tables
@@ -2334,12 +2476,13 @@ mod tests {
         let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
             &module.types.structural_types,
         );
+        let all_slots: Vec<usize> = (0..module.machines.len()).collect();
         let error = match publish_successor_loans(
             &module,
             &type_index,
             &mut tables,
             &mut sources,
-            0..module.machines.len(),
+            &all_slots,
             &[],
             false,
         ) {

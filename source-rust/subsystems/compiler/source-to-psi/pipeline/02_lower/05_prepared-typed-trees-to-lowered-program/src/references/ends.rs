@@ -179,36 +179,47 @@ pub(crate) fn install(
         if target_slots.is_empty() {
             return Ok((walks.into_reusable(), Vec::new()));
         }
-        let waves = terminal_semantics::borrowed_storage::bottom_up_slot_waves(
-            module,
-            &target_slots,
-            crate::MACHINE_WAVE,
-        );
+        let evict_between_waves = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
+        let waves = if !evict_between_waves {
+            vec![target_slots.clone()]
+        } else {
+            terminal_semantics::borrowed_storage::bottom_up_slot_waves(
+                module,
+                &target_slots,
+                crate::ANALYSIS_WAVE,
+            )
+        };
         let mut planned_all = Vec::new();
         for wave_slots in waves {
-            let mut wave_ids: Vec<MachineId> = wave_slots
-                .iter()
-                .map(|&slot| module.machines[slot].id)
-                .collect();
-            if wave_ids.len() > 1 && !wave_ids.is_sorted() {
-                wave_ids.sort_unstable();
-            }
-            let candidates = match walks.reference_end_candidates_for(Some(&wave_ids)) {
-                Ok(candidates) => candidates,
-                Err(error) => {
-                    // Preserve lowest-ID error reporting across waves.
-                    let earlier: Vec<MachineId> = target_slots
-                        .iter()
-                        .map(|&slot| module.machines[slot].id)
-                        .filter(|&id| id < error.machine)
-                        .collect();
-                    if !earlier.is_empty()
-                        && let Err(earlier_error) =
-                            walks.reference_end_candidates_for(Some(&earlier))
-                    {
-                        return Err(candidates_refusal(earlier_error, sources_ref));
+            let candidates = if !evict_between_waves && only_machines.is_none() {
+                walks
+                    .reference_end_candidates_for(None)
+                    .map_err(|error| candidates_refusal(error, sources_ref))?
+            } else {
+                let mut wave_ids: Vec<MachineId> = wave_slots
+                    .iter()
+                    .map(|&slot| module.machines[slot].id)
+                    .collect();
+                if wave_ids.len() > 1 && !wave_ids.is_sorted() {
+                    wave_ids.sort_unstable();
+                }
+                match walks.reference_end_candidates_for(Some(&wave_ids)) {
+                    Ok(candidates) => candidates,
+                    Err(error) => {
+                        // Preserve lowest-ID error reporting across waves.
+                        let earlier: Vec<MachineId> = target_slots
+                            .iter()
+                            .map(|&slot| module.machines[slot].id)
+                            .filter(|&id| id < error.machine)
+                            .collect();
+                        if !earlier.is_empty()
+                            && let Err(earlier_error) =
+                                walks.reference_end_candidates_for(Some(&earlier))
+                        {
+                            return Err(candidates_refusal(earlier_error, sources_ref));
+                        }
+                        return Err(candidates_refusal(error, sources_ref));
                     }
-                    return Err(candidates_refusal(error, sources_ref));
                 }
             };
             let active: Vec<usize> = wave_slots
@@ -234,7 +245,9 @@ pub(crate) fn install(
                     });
                 planned_all.extend(wave_planned);
             }
-            walks.evict_storage_wave();
+            if evict_between_waves {
+                walks.evict_storage_wave();
+            }
         }
         if planned_all.len() > 1 && !planned_all.is_sorted_by_key(|(index, _)| *index) {
             planned_all.sort_unstable_by_key(|(index, _)| *index);
@@ -572,7 +585,7 @@ mod tests {
         module
             .machines
             .push(super::super::empty_machine(machine_id));
-        let walks = ModuleWalks::from_reusable(&module, &[], None, &[]);
+        let walks = ModuleWalks::from_reusable_split(&module, &[], None, &[], &[]);
         let candidates = IdTable::default();
         let sources = IdTable::default();
         let error =
