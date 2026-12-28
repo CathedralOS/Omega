@@ -43,6 +43,8 @@ A suffix may start exactly at the source length. [Window publication](production
 
 Fixed arrays have a declared extent. For a view the minimum supplies a premise about the live length. A runtime proof must still compare the selector with the value measured from the same view in the published block. A lower bound cannot replace that value in the goal.
 
+A borrowed array element can feed several operations. [Index evidence](production/values/index_evidence.omg) retains the checked selector, its carrier, the array extent and the facts established for that value. Saving a borrow emits no access. Each operation that uses its path receives a distinct obligation and seal. The publisher numbers these sites after scalar operations and before call requirements.
+
 For a shared list of byte views, the publisher emits `ElementViewLength` immediately before `StructuralLeafCopy`. The copy selects a descriptor with the checked index. Its runtime path and [proof](../../../../psi/artifact/codec/measured_index_evidence.omg) share an obligation ID. A later byte length uses the copied descriptor, even if another argument has since replaced the original field.
 
 Reading a byte from that descriptor adds a fresh `ByteSequenceLength` and a `ByteSequenceRead` with the same structural argument. The read consumes the measured length and owns a second proof for its byte index. The single-byte rule yields `u8`. Wider reads require an end bound that includes the width.

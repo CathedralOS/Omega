@@ -17978,3 +17978,36 @@ public machine test_negative_field_bound_endpoint_twins()
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
 }
+
+public machine test_body_diagnostics_preserve_the_first_refusal_and_check_later_machines()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    |lowered_program|::init_lowered_program(@mutable program);
+    mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+    let first: u32 = |lowered_program|::append_block(@mutable program);
+    let second: u32 = |lowered_program|::append_block(@mutable program);
+    let third: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::set_block_terminator(@mutable program, second, |lowered_program|::TERM_RETURN, 0, 0, 0, 0);
+    |lowered_program|::set_block_terminator(@mutable program, third, |lowered_program|::TERM_JUMP, 0, 0, 99, 0);
+    let empty: |fixture|::Frame = |fixture|::parameters(0, 0);
+    _ = |lowered_program|::set_machines_at(@mutable program, 0, |fixture|::row(1, |lowered_types|::TYPE_UNIT, empty, |fixture|::block_range(0, first, 1)));
+    _ = |lowered_program|::set_machines_at(@mutable program, 1, |fixture|::row(2, |lowered_types|::TYPE_UNIT, empty, |fixture|::block_range(1, second, 1)));
+    _ = |lowered_program|::set_machines_at(@mutable program, 2, |fixture|::row(3, |lowered_types|::TYPE_UNIT, empty, |fixture|::block_range(2, third, 1)));
+    program.machine_count = 3;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    mutable rows: [|cverdict|::CheckRefusal; 3];
+    require_ok(!|checker|::diagnose_bodies(@program, |checker|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, @mutable rows[..2]));
+    require_ok(|checker|::diagnose_bodies(@program, |checker|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, @mutable rows[..]));
+    require_ok(rows[0].machine_index == 1 && rows[0].kind == |cverdict|::CHECK_REFUSAL_MISSING_TERMINATOR);
+    require_ok(rows[1].kind == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(rows[2].machine_index == 3 && rows[2].kind == |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET);
+    require_ok(!verdict.admitted && verdict.refusal.machine_index == 1 && verdict.refusal.kind == rows[0].kind);
+    |lowered_program|::record_refusal(@mutable program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0);
+    require_ok(!|checker|::diagnose_bodies(@program, |checker|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, @mutable rows[..]));
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+}

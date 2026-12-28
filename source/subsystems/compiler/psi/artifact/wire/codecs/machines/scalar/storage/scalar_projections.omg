@@ -12,6 +12,79 @@ use {psi_declaration_encoding}/error.omg as err;
 use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
 
+// A tag may belong to the element itself or to a sum field of the
+// element. Validate its declaration on the prototype, then select the
+// fixed offset or preserve the runtime subscript and its bounds proof.
+machine membership_member(
+    locals: @|local_records|::Locals,
+    place: u64,
+    path: @mutable |places|::StructuralPathList,
+    index: @mutable |scalar|::RuntimeIndex
+) -> |local_records|::Member {
+    let missing: |local_records|::Member = |local_records|::Member { .. };
+    let outcome: |local_records|::Member = match {
+        place == 0 || place > locals.slots.length || path.len == 0 || path.len > path.segments.length -> missing,
+        _ -> {
+            let last: u64 = path.len - 1;
+            let selected: bool8 = last != 0 && path.segments[last].tag == |places|::SEG_FIELD;
+            let axis: u64 = match selected {
+                true -> last -| 1,
+                false -> last
+            };
+            let dynamic: bool8 = path.segments[axis].tag == |places|::SEG_RUNTIME_INDEX;
+            match {
+                !dynamic && path.segments[axis].tag != |places|::SEG_FIXED_INDEX -> |local_records|::copy_member(locals, place, path),
+                _ -> {
+                    let value: u64 = path.segments[axis].u64_a;
+                    let obligation: u64 = path.segments[axis].u64_b;
+                    let field: u64 = path.segments[last].field_index as u64;
+                    path.len = axis;
+                    let array: |local_records|::Member = |local_records|::indexed_member(locals, place, path);
+                    let extent: u64 = array.array_dims[0] as u64;
+                    let home: |local_records|::Place = locals.slots[place - 1];
+                    match {
+                        !array.nested || array.array_rank != 1 || array.element_storage == 0 || extent == 0 || array.width == 0 || array.width % extent != 0 ->
+                            missing,
+                        array.width > |local_records|::field_span(home) -| array.first -> missing,
+                        dynamic && (value == 0 || obligation == 0) -> missing,
+                        !dynamic && value >= extent -> missing,
+                        _ -> {
+                            let width: u64 = array.width / extent;
+                            mutable member: |local_records|::Member = match selected {
+                                true -> |local_records|::record_element_member(locals, @array, home.first, field, true),
+                                false ->
+                                    |local_records|::Member {
+                                        first: home.first +| array.first,
+                                        width: width,
+                                        storage: array.element_storage,
+                                        first_case: array.element_first_case,
+                                        case_count: array.element_case_count,
+                                        ..
+                                    }
+                            };
+                            member.first = member.first -| home.first;
+                            match dynamic {
+                                true -> {
+                                    index.value = value;
+                                    index.obligation = obligation;
+                                    index.extent = extent;
+                                    index.element_fields = width;
+                                    index.field = member.first +| 1;
+                                },
+                                false -> {
+                                    member.first = member.first +| value *| width;
+                                }
+                            };
+                            member
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 // Only the native path supplies record declarations. A place can never
 // stand in for a scalar value. Keep the original operation and field slot.
 // Stage 01 can use an immediate for a statically known tag. Establish
@@ -21,7 +94,9 @@ public machine read_membership(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
     operation: @mutable |scalar|::ScalarOperation,
-    locals: @mutable |local_records|::Locals
+    locals: @mutable |local_records|::Locals,
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex]
 ) -> bool8 {
     let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
     let id: u64 = |local_records|::local_id(locals, place.value);
@@ -34,12 +109,14 @@ public machine read_membership(
         !|scalar|::is_boolean(operation.result.scalar_type) -> false,
         path.len != 0 -> {
             let home: |local_records|::Place = locals.slots[id - 1];
-            let member: |local_records|::Member = |local_records|::copy_member(locals, id, @path);
+            mutable index: |scalar|::RuntimeIndex;
+            let member: |local_records|::Member = membership_member(locals, id, @mutable path, @mutable index);
             let key: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
             let item: |local_records|::CaseFields = |local_records|::member_case_fields(locals, member, key.value);
             match {
                 !home.live || member.storage == 0 || member.case_count == 0 || member.width == 0 -> false,
                 !key.ok || key.value == 0 || item.case_id != key.value -> false,
+                index.value != 0 && !|scalar|::alloc_runtime_index(runtime_indices, rt_rows, @mutable operation.runtime_index_slot, index) -> false,
                 _ -> {
                     operation.left = id;
                     operation.right = key.value;

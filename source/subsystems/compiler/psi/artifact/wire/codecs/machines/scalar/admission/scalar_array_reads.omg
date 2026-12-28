@@ -289,7 +289,8 @@ public machine check_array_reads(
             let predicate: bool8 = operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE;
             let byte_equal: bool8 = operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL;
             let read: bool8 = slice || view || view_write || view_copy || array_copy || view_replace || array_replace || measure || observation
-                || array_write || predicate || byte_equal || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+                || (operation.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && runtime.value != 0) || array_write || predicate || byte_equal
+                || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
             let output: u64 = match operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY {
                 true -> place,
                 false -> |scalar|::get_record_result(@table.record_results, rr_rows, operation.record_result_slot).place

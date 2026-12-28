@@ -5457,10 +5457,10 @@ public machine indexed_member(
     outcome
 }
 
-// Both index forms select the same scalar in the prototype element.
+// Both index forms select the same declaration in the prototype element.
 // A copied member is relative to its home, while its children use
 // absolute positions in the declaration table.
-public machine record_element_leaf(
+public machine record_element_member(
     locals: @Locals,
     member: @Member,
     base: u64,
@@ -5475,13 +5475,27 @@ public machine record_element_leaf(
         start >= locals.scalars.length || member.width > locals.scalars.length - start -> Member { .. },
         _ -> {
             let leaf: Member = find_member(locals, member.child, start +| (member.width / extent), field, identity);
-            match leaf.id != 0 && leaf.width == 1 && leaf.first >= start && leaf.storage == 0 && !leaf.byte_view && !leaf.nested {
+            match leaf.id != 0 && leaf.width != 0 && leaf.first >= start && leaf.width <= (start +| (member.width / extent)) -| leaf.first {
                 true -> leaf,
                 false -> Member { .. }
             }
         }
     };
     outcome
+}
+
+public machine record_element_leaf(
+    locals: @Locals,
+    member: @Member,
+    base: u64,
+    field: u64,
+    identity: bool8
+) -> Member {
+    let leaf: Member = record_element_member(locals, member, base, field, identity);
+    transition leaf.width == 1 && leaf.storage == 0 && !leaf.byte_view && !leaf.nested {
+        true -> leaf,
+        false -> Member { .. }
+    }
 }
 
 machine locate(

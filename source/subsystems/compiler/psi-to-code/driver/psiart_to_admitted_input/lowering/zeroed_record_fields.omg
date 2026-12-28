@@ -2995,7 +2995,8 @@ machine prematerialize_block_ops(
             let operation: |body|::ScalarOperation = ops[operation_start + operation_offset];
             let runtime_index: |body|::RuntimeIndex = |body|::get_runtime_index(runtime_indices, rt_rows, operation.runtime_index_slot);
             let needs_indexed_address: bool8 = runtime_index.value != 0u64 && (operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
-                || operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || |body|::record_copy(operation.kind));
+                || operation.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP || operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
+                || |body|::record_copy(operation.kind));
             let left_ok: bool8 = match needs_indexed_address {
                 false -> true,
                 true -> prematerialize_place(locals, zext, fields_buffer, homes_buffer, arrays_buffer, operation.left, operations, cursor)
@@ -4039,6 +4040,38 @@ machine constant(
     }
 }
 
+machine compare_case(
+    operation: u64,
+    result: u64,
+    subject: u64,
+    tag_register: u64,
+    destination: u64,
+    operations: @mutable [|abstract_operation_program|::AdmittedOpInput]
+) -> FieldStep {
+    let outcome: FieldStep = match {
+        subject == 0 || result == 0 || tag_register == 0 || destination >= operations.length -> FieldStep { next_dest: destination, .. },
+        _ -> {
+            operations[destination] = |abstract_operation_program|::AdmittedOpInput {
+                operation_kind: |abstract_operation_program|::ADMIT_OP_COMPARE,
+                psi_operation: operation,
+                result_value_id: result,
+                result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_BOOL,
+                comparison: |abstract_operation_program|::ScalarComparison {
+                    predicate: |abstract_operation_program|::COMPARE_EQUAL,
+                    left_type: |abstract_operation_program|::SCALAR_TYPE_U64,
+                    right_type: |abstract_operation_program|::SCALAR_TYPE_U64
+                },
+                left_value_id: subject,
+                right_value_id: tag_register,
+                register_class: |abstract_operation_program|::REG_CLASS_GPR64,
+                ..
+            };
+            FieldStep { ok: true, next_dest: destination + 1 }
+        }
+    };
+    outcome
+}
+
 // Constructors bind the discriminant to the first leaf of an owned sum.
 // A parameter observes the same leaf through its incoming register.
 // Inactive payload slots keep the record's ordinary implicit zero.
@@ -4081,27 +4114,7 @@ machine discriminant(
                     // A mutable sum carries its current tag in the same
                     // frame as its payload. It may have been replaced.
                     let subject: u64 = operand(locals, zext, fields_buffer, homes_buffer, arrays_buffer, field, operations, @mutable next);
-                    match subject == 0 || next >= operations.length {
-                        true -> rejected,
-                        false -> {
-                            operations[next] = |abstract_operation_program|::AdmittedOpInput {
-                                operation_kind: |abstract_operation_program|::ADMIT_OP_COMPARE,
-                                psi_operation: operation,
-                                result_value_id: result,
-                                result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_BOOL,
-                                comparison: |abstract_operation_program|::ScalarComparison {
-                                    predicate: |abstract_operation_program|::COMPARE_EQUAL,
-                                    left_type: |abstract_operation_program|::SCALAR_TYPE_U64,
-                                    right_type: |abstract_operation_program|::SCALAR_TYPE_U64
-                                },
-                                left_value_id: subject,
-                                right_value_id: id,
-                                register_class: |abstract_operation_program|::REG_CLASS_GPR64,
-                                ..
-                            };
-                            FieldStep { ok: true, next_dest: next + 1 }
-                        }
-                    }
+                    compare_case(operation, result, subject, id, next, operations)
                 }
             }
         }
@@ -4572,7 +4585,12 @@ machine indexed_read(
     let measured: bool8 = operation.kind == |structural|::OP_BYTE_SEQUENCE_READ;
     let member: bool8 = index.field != 0;
     let first: LocalField = field_at(locals, @zext[..], @fields_buffer[..], @homes_buffer[..], @arrays_buffer[..], place, index.field -| 1);
-    let shape: |abi|::ValueShape = field_geometry(operation.result.scalar_type);
+    let membership: bool8 = operation.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP;
+    let scalar: |body|::ScalarType = match membership {
+        true -> |body|::unsigned_type(64),
+        false -> operation.result.scalar_type
+    };
+    let shape: |abi|::ValueShape = field_geometry(scalar);
     let projected_view: bool8 = measured && operation.constant != 0;
     let stride: u64 = match {
         projected_view -> operation.constant,
@@ -4606,6 +4624,8 @@ machine indexed_read(
     let mul_at: u64 = base_cursor +| 1;
     let at: u64 = base_cursor +| (pointer -| register);
     let outcome: FieldStep = match {
+        membership && (!member || index.element_fields == 0 || index.field - 1 != operation.constant || operation.constant_high != 1 || operation.right == 0 || !|body|::is_boolean(operation.result.scalar_type)) ->
+            rejected,
         is_2d && (index.inner_extent == 0 || index.outer_value >= |abstract_operation_program|::MAX_ABSTRACT_VREGS || cursor >= operations.length || operations.length - cursor < 3 || base_cursor >= operations.length) ->
             rejected,
         base_cursor >= operations.length || cursor >= operations.length || at >= operations.length -> rejected,
@@ -4656,7 +4676,6 @@ machine indexed_read(
                     register +| 1
                 }
             };
-            let scalar: |body|::ScalarType = operation.result.scalar_type;
             let field: LocalField = LocalField {
                 address: pointer,
                 shared: measured,
@@ -4673,7 +4692,24 @@ machine indexed_read(
                 true -> {
                     operations[at] = address_math(operation.id, |abstract_operation_program|::ADMIT_OP_ADD, pointer, base, offset);
                     locals.next_register = pointer +| 1;
-                    read_address(locals, zext, fields_buffer, homes_buffer, arrays_buffer, field, scalar, operation.result.id, ty, at +| 1, operations)
+                    match {
+                        !membership ->
+                            read_address(locals, zext, fields_buffer, homes_buffer, arrays_buffer, field, scalar, operation.result.id, ty, at +| 1, operations),
+                        pointer +| 2 >= |abstract_operation_program|::MAX_ABSTRACT_VREGS -> rejected,
+                        _ -> {
+                            let subject: u64 = pointer + 1;
+                            let tag_register: u64 = pointer +| 2;
+                            let load: FieldStep = access_field(operations, at +| 1, field, 0, subject, |abstract_operation_program|::SCALAR_TYPE_U64);
+                            match !load.ok || load.next_dest >= operations.length {
+                                true -> rejected,
+                                false -> {
+                                    operations[load.next_dest] = constant(tag_register, operation.right);
+                                    locals.next_register = tag_register + 1;
+                                    compare_case(operation.id, operation.result.id, subject, tag_register, load.next_dest + 1, operations)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -5425,6 +5461,8 @@ public machine lower(
                     }
             }
         },
+        operation.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && result_type == |abstract_operation_program|::SCALAR_TYPE_BOOL && index.value != 0 ->
+            indexed_read(locals, zext, fields_buf, homes_buf, arrays_buf, operation, index, result_type, dest, in_entry_chain, out_ops),
         operation.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && result_type == |abstract_operation_program|::SCALAR_TYPE_BOOL ->
             discriminant(
                 locals,

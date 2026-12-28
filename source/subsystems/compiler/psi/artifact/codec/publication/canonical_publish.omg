@@ -421,7 +421,17 @@ public data PublishedStructuralParam [copy] {
     proj_qual_count: u32;
 }
 
+// Publication-only proof inputs. Each issued operand gets its own wire obligation.
+public data CheckedIndex [copy] {
+    machine_id: u64;
+    selector: u64;
+    carrier: |scalar|::ScalarType;
+    extent: u64;
+    fact: |evidence|::OperandFact;
+}
+
 public data PublishedPathSeg [copy] {
+    checked_index: u32;
     tag: u8;
     field_index: u32;
     u64_a: u64;
@@ -1610,6 +1620,10 @@ public data CanonicalPublishInput {
     struct_id_count: u64;
     struct_ids: [u64; CANONICAL_MAX_STRUCT_IDS];
     path_seg_count: u64;
+    index_proof_count: u64;
+    index_proofs: [CheckedIndex; CANONICAL_MAX_PATH_SEGS];
+    index_use_count: u64;
+    index_uses: [u32; CANONICAL_MAX_EVIDENCE_SEALS];
     path_segs: [PublishedPathSeg; CANONICAL_MAX_PATH_SEGS];
     path_qual_count: u64;
     path_quals: [PublishedPathQual; CANONICAL_MAX_PATH_QUALS];
@@ -1868,6 +1882,8 @@ public machine reset_publish_input(
     input.block_ext_count = 0u64;
     input.case_succ_count = 0u64;
     input.evidence_seal_count = 0u64;
+    input.index_proof_count = 0;
+    input.index_use_count = 0;
     input.evidence_payload_len = 0u64;
     input.contract_require_count = 0u64;
     input.contract_ensure_count = 0u64;
@@ -4605,7 +4621,7 @@ machine push_projected_read(
     let outcome: bool8 = match {
         first >= end || end > input.path_segs.length || end - first > 16 -> false,
         referent && (end - first != 1 || input.path_segs[first].tag != |places|::SEG_REFERENT) -> false,
-        !referent && !indexed_read(@input.path_segs[first..end], end - first, false) -> false,
+        !referent && !indexed_read(input, first, end, input.index_use_count, false) -> false,
         source == 0 -> false,
         item >= input.struct_ops.length || operation >= input.ops.length -> {
             input.exhausted = true;
@@ -4634,23 +4650,38 @@ machine push_projected_read(
     };
     outcome
 
+    // A read can precede machine finalization. Accept a pending selector
+    // only at the registered operand slot, in reverse path order. The
+    // encoder still requires the final nonzero obligation on every index.
     machine indexed_read(
-        path: @[PublishedPathSeg],
-        remaining: u64,
+        input: @CanonicalPublishInput,
+        first: u64,
+        cursor: u64,
+        pending: u64,
         indexed: bool8
     ) -> bool8
-        terminates by remaining
+        terminates by cursor
     {
         let outcome: bool8 = match {
-            remaining == 0 -> indexed,
-            remaining > path.length -> false,
+            cursor == first -> indexed,
+            cursor < first || cursor > input.path_segs.length -> false,
             _ -> {
-                let segment: PublishedPathSeg = path[remaining - 1];
+                let slot: u64 = cursor - 1;
+                let segment: PublishedPathSeg = input.path_segs[slot];
                 match {
-                    segment.tag == |places|::SEG_RUNTIME_INDEX && (segment.u64_a == 0 || segment.u64_b == 0) -> false,
-                    segment.tag == |places|::SEG_FIXED_INDEX || segment.tag == |places|::SEG_RUNTIME_INDEX -> indexed_read(path, remaining - 1, true),
-                    remaining == path.length && segment.tag != |places|::SEG_FIELD -> false,
-                    _ -> indexed_read(path, remaining - 1, indexed)
+                    segment.tag == |places|::SEG_RUNTIME_INDEX && segment.u64_a == 0 -> false,
+                    segment.tag == |places|::SEG_RUNTIME_INDEX && segment.u64_b == 0 -> {
+                        let key: u64 = segment.checked_index as u64;
+                        match {
+                            key == 0 || key > input.index_proof_count || key > input.index_proofs.length -> false,
+                            pending == 0 || pending > input.index_uses.length -> false,
+                            input.index_uses[pending - 1] as u64 != slot || input.index_proofs[key - 1].selector != segment.u64_a -> false,
+                            _ -> indexed_read(input, first, slot, pending - 1, true)
+                        }
+                    },
+                    segment.tag == |places|::SEG_FIXED_INDEX || segment.tag == |places|::SEG_RUNTIME_INDEX -> indexed_read(input, first, slot, pending, true),
+                    cursor == input.path_seg_count && segment.tag != |places|::SEG_FIELD -> false,
+                    _ -> indexed_read(input, first, slot, pending, indexed)
                 }
             }
         };

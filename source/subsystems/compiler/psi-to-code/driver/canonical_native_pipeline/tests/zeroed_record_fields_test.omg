@@ -6860,3 +6860,94 @@ public machine test_runtime_indexed_record_element_replace_lowering(
     require_ok(ast1.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && ast1.storage_byte_offset == 4 && ast1.storage_access_bytes == 4 && ast1.right_value_id == 12);
     require_ok(ast2.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && ast2.storage_byte_offset == 8 && ast2.storage_access_bytes == 1 && ast2.right_value_id == 13);
 }
+
+public machine test_indexed_membership_compares_the_loaded_tag_at_record_stride(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    locals.layout.fields[0] = word;
+    locals.layout.fields[1] = word;
+    locals.layout.fields[2] = word;
+    locals.layout.fields[3] = word;
+    locals.next_register = 7;
+    require_ok(|places|::bind_record(
+        @mutable locals,
+        @mutable bufs.lf_zext[..],
+        @mutable bufs.lf_fields[..],
+        @mutable bufs.lf_homes[..],
+        @mutable bufs.lf_arrays[..],
+        1,
+        1,
+        4
+    ));
+    mutable arguments: [u64; 1];
+    mutable index: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 5,
+        obligation: 1,
+        field: 2,
+        extent: 2,
+        element_fields: 2,
+        carrier: word,
+        ..
+    };
+    let membership: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 10,
+        kind: |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP,
+        left: 1,
+        right: 19,
+        constant: 1,
+        constant_high: 1,
+        result: |scalar_body|::ScalarValue { id: 6, scalar_type: |scalar_body|::boolean_type() },
+        ..
+    };
+    let step: |places|::FieldStep = |places|::lower(
+        @bufs.test_scalar_blocks.records,
+        @bufs.test_record_rows[..],
+        @arguments[..0],
+        @mutable locals,
+        @mutable bufs.lf_zext[..],
+        @mutable bufs.lf_fields[..],
+        @mutable bufs.lf_homes[..],
+        @mutable bufs.lf_arrays[..],
+        membership,
+        index,
+        |abstract_ir|::SCALAR_TYPE_BOOL,
+        true,
+        0,
+        @bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step.ok && step.next_dest == 11);
+    let stride: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[5];
+    let load: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[8];
+    let tag: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[9];
+    let compare: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[10];
+    require_ok(stride.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && stride.immediate_magnitude == 16);
+    require_ok(load.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && load.storage_byte_offset == 8 && load.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
+    require_ok(tag.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && tag.immediate_magnitude == 19);
+    require_ok(compare.operation_kind == |abstract_ir|::ADMIT_OP_COMPARE && compare.result_value_id == 6 && compare.left_value_id == load.result_value_id
+        && compare.right_value_id == tag.result_value_id);
+    index.obligation = 0;
+    require_ok(!|places|::lower(
+        @bufs.test_scalar_blocks.records,
+        @bufs.test_record_rows[..],
+        @arguments[..0],
+        @mutable locals,
+        @mutable bufs.lf_zext[..],
+        @mutable bufs.lf_fields[..],
+        @mutable bufs.lf_homes[..],
+        @mutable bufs.lf_arrays[..],
+        membership,
+        index,
+        |abstract_ir|::SCALAR_TYPE_BOOL,
+        true,
+        11,
+        @bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
+}

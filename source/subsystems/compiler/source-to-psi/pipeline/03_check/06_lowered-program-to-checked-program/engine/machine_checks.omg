@@ -899,3 +899,90 @@ machine compute_machine_inst_span(
     };
     outcome
 }
+
+// The ordinary body loop initializes its CFG, local state, loans and facts
+// per machine. Reuse that loop one body at a time with a private verdict.
+// No program-wide progress, waiting or admission pass consumes these rows.
+machine diagnose_bodies(
+    program: @|lowered_program|::LoweredProgram,
+    rows: @mutable [|cverdict|::CheckRefusal],
+    states: @mutable |check_workspace|::LocalStateTable,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES
+{
+    let count: u64 = program.machine_count as u64;
+    let instructions: u64 = program.inst_count as u64;
+    let prepared: bool8 = |check_workspace|::workspace_prepare_program(workspace, count, program.block_count as u64, instructions, program.local_count as u64);
+    let calls_ready: bool8 = |cverdict|::checked_calls_prepare(
+        @mutable verdict.calls,
+        match instructions > 64 {
+            true -> instructions,
+            false -> 64
+        }
+    );
+    let atoms_ready: bool8 = |cverdict|::prepare_machine_unsafe_atoms(verdict, count);
+    let complete: bool8 = match rows.length == count && count <= |lowered_program|::MAX_LOWERED_MACHINES && prepared && calls_ready && atoms_ready {
+        false -> false,
+        true -> {
+            workspace.proof_read_recorder = |proof_read_deps|::proof_read_init(program.machine_count, |check_workspace|::proof_read_seen_mut_slice(workspace));
+            |crash_contracts|::collect_contracts(program, workspace, 0, count, verdict);
+            match |dominance|::scratch_create() {
+                |dominance|::ScratchOutcome::Failed -> false,
+                |dominance|::ScratchOutcome::Ok { scratch as created } -> {
+                    mutable scratch: |dominance|::Scratch = move created;
+                    let scanned: bool8 = match |cverdict|::is_ok(verdict) {
+                        true -> scan(program, rows, 0, states, workspace, @mutable scratch, verdict),
+                        false -> false
+                    };
+                    |dominance|::scratch_release(move scratch);
+                    scanned
+                }
+            }
+        }
+    };
+    complete
+
+    machine scan(
+        program: @|lowered_program|::LoweredProgram,
+        rows: @mutable [|cverdict|::CheckRefusal],
+        slot: u64,
+        states: @mutable |check_workspace|::LocalStateTable,
+        workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+        scratch: @mutable |dominance|::Scratch,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        requires slot <= rows.length && rows.length <= |lowered_program|::MAX_LOWERED_MACHINES
+        terminates by rows.length - slot
+    {
+        let empty: [u8; 0] = [];
+        let complete: bool8 = match slot == rows.length {
+            true -> true,
+            false -> {
+                check_requirement_ceilings(program, @program.types, workspace, slot, slot + 1, verdict);
+                match |cverdict|::is_ok(verdict) {
+                    true -> loop_machines_with_prior(program, @program.types, slot, slot + 1, false, @empty[..], states, workspace, scratch, verdict),
+                    false -> {}
+                };
+                rows[slot] = match |cverdict|::is_ok(verdict) && workspace.unproved_count != 0 {
+                    true -> workspace.first_unproved,
+                    false -> verdict.refusal
+                };
+                match verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_CAPACITY || |cverdict|::has_sparse_overflow(verdict) {
+                    true -> false,
+                    false -> {
+                        // A failed body can return before finish_machine retires its sync graph.
+                        workspace.deadlock.state = |deadlock_graph|::SyncState::Idle;
+                        workspace.unproved_count = 0;
+                        verdict.refusal = |cverdict|::CheckRefusal { .. };
+                        scan(program, rows, slot + 1, states, workspace, scratch, verdict)
+                    }
+                }
+            }
+        };
+        complete
+    }
+}

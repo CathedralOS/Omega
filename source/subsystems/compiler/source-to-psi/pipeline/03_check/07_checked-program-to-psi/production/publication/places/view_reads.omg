@@ -539,7 +539,7 @@ machine emit_reference_field(
         reference_storage_id == 0 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
         path.count >= 16 || first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || path.count + 1 > |canonical_publish|::CANONICAL_MAX_PATH_SEGS - first ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-        !|projection|::append_path(path, @mutable workspace.input, path.count, false) -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        !|projection|::retain_path(path, @mutable workspace.input, path.count) -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         _ -> {
             let segment_at: u64 = workspace.input.path_seg_count;
             match segment_at >= workspace.input.path_segs.length {

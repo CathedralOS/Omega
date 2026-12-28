@@ -1,3 +1,4 @@
+use production/values/index_evidence.omg;
 use production/stored_views.omg as views;
 use production/values/collection_views.omg;
 use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as predicates;
@@ -30,22 +31,13 @@ machine emit_selected_element(
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
     collection: u64,
-    index: |canonical_publish|::ArrayIndex,
+    index: |canonical_publish|::PublishedPathSeg,
     state: |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
     mutable path: |projection|::Projection;
-    path.segments[0] = match index {
-        |canonical_publish|::ArrayIndex::Fixed { offset } -> |canonical_publish|::PublishedPathSeg { tag: |declaration|::SEG_FIXED_INDEX, u64_a: offset, .. },
-        |canonical_publish|::ArrayIndex::Runtime { value, obligation } ->
-            |canonical_publish|::PublishedPathSeg {
-                tag: |declaration|::SEG_RUNTIME_INDEX,
-                u64_a: value,
-                u64_b: obligation,
-                ..
-            }
-    };
+    path.segments[0] = index;
     path.count = 1;
     let valid: bool8 = |projection|::trace(
         typed,
@@ -188,10 +180,6 @@ machine emit_array_access(
                 |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes),
                 state.first_op
             );
-            let path: |canonical_publish|::ArrayIndex = match fixed {
-                true -> |canonical_publish|::ArrayIndex::Fixed { offset: index.imm_u64 },
-                false -> |canonical_publish|::ArrayIndex::Runtime { value: selector, obligation: state.next_obligation_id }
-            };
             match {
                 extent == 0 || instruction.type_id == |typed_table|::TYPE_NONE || |typed_table|::type_kind(@typed.pool, collection) != |typed_table|::TY_KIND_ARRAY ->
                     invalid,
@@ -199,17 +187,30 @@ machine emit_array_access(
                 !structural_element && !|storage|::scalar_field(typed, instruction.type_id as u32) -> invalid,
                 selector == 0 || !|value_bindings|::is_local_integer(scalar_type) || (fixed && index.imm_u64 >= extent) -> invalid,
                 index.op == |lowered_ir|::OP_CONST_INTEGER128 && (index.arg_a != 0 || index.arg_b != 0) -> invalid,
-                !fixed && !|canonical_publish|::canonical_push_runtime_index_seal_with_facts(@mutable workspace.input, state.machine_id, state.next_obligation_id, selector, scalar_type, extent, fact) ->
-                    invalid,
                 _ -> {
-                    mutable next: |block_state|::MachineBlockState = state;
-                    match !fixed {
-                        true -> {
-                            next.next_obligation_id = |block_state|::increment_u64_clamped(state.next_obligation_id);
-                        },
-                        false -> {}
+                    let segment: |canonical_publish|::PublishedPathSeg = match fixed {
+                        true -> |canonical_publish|::PublishedPathSeg { tag: |declaration|::SEG_FIXED_INDEX, u64_a: index.imm_u64, .. },
+                        false ->
+                            |canonical_publish|::PublishedPathSeg {
+                                tag: |declaration|::SEG_RUNTIME_INDEX,
+                                u64_a: selector,
+                                checked_index: |index_evidence|::remember(
+                                    @mutable workspace.input,
+                                    |canonical_publish|::CheckedIndex {
+                                        machine_id: state.machine_id,
+                                        selector: selector,
+                                        carrier: scalar_type,
+                                        extent: extent,
+                                        fact: fact
+                                    }
+                                ),
+                                ..
+                            }
                     };
-                    emit_selected_element(typed, program, slot, left - 1, path, next, workspace, arenas)
+                    match !fixed && segment.checked_index == 0 {
+                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                        false -> emit_selected_element(typed, program, slot, left - 1, segment, state, workspace, arenas)
+                    }
                 }
             }
         }
@@ -217,8 +218,7 @@ machine emit_array_access(
     outcome
 }
 
-// The read reuses the length operation's argument. No path, source or
-// selector is reconstructed from the original expression.
+// Each use of a measured borrow keeps the checked selector and gets its own proof site.
 machine emit_measured_read(
     byte: bool8,
     scalar: |scalar_body|::ScalarType,
@@ -228,12 +228,13 @@ machine emit_measured_read(
     guarded_length: u64,
     slot: u64,
     index: u64,
-    argument: u64,
+    measured_argument: u64,
     length: u64,
     state: |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
+    let argument: u64 = |index_evidence|::measured_operand(@mutable workspace.input, measured_argument);
     let item: u64 = workspace.input.struct_op_count;
     let target: u64 = workspace.input.op_count;
     let obligation: u64 = state.next_obligation_id;
@@ -317,18 +318,25 @@ public machine emit_byte_sequence_equal(
                         |block_state|::increment_u64_clamped(after_left.next_op_id),
                         |block_state|::increment_u64_clamped(after_left.next_value_id)
                     );
-                    let published_struct_operation: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
-                        op_tag: |structural|::OP_BYTE_SEQUENCE_EQUAL,
-                        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
-                        first_a: left_argument as u32,
-                        count_a: 1,
-                        first_b: right_argument as u32,
-                        count_b: 1,
-                        id_a: left_length.id,
-                        id_b: right_length.id,
-                        ..
-                    };
-                    emit_measured_scalar(slot, result_type, published_struct_operation, after_right, workspace, arenas)
+                    let left_use: u64 = |index_evidence|::measured_operand(@mutable workspace.input, left_argument);
+                    let right_use: u64 = |index_evidence|::measured_operand(@mutable workspace.input, right_argument);
+                    match left_use >= workspace.input.struct_args.length || right_use >= workspace.input.struct_args.length {
+                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                        false -> {
+                            let published_struct_operation: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
+                                op_tag: |structural|::OP_BYTE_SEQUENCE_EQUAL,
+                                result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                                first_a: left_use as u32,
+                                count_a: 1,
+                                first_b: right_use as u32,
+                                count_b: 1,
+                                id_a: left_length.id,
+                                id_b: right_length.id,
+                                ..
+                            };
+                            emit_measured_scalar(slot, result_type, published_struct_operation, after_right, workspace, arenas)
+                        }
+                    }
                 }
             }
         }
@@ -340,13 +348,14 @@ public machine emit_byte_sequence_equal(
 // and creates no element access obligation.
 machine emit_measured_predicate(
     slot: u64,
-    argument: u64,
+    measured_argument: u64,
     length: u64,
     predicate: u64,
     state: |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
+    let argument: u64 = |index_evidence|::measured_operand(@mutable workspace.input, measured_argument);
     let outcome: |block_state|::MachineBlockState = match {
         predicate >= |predicates|::PRED_COUNT || argument >= workspace.input.struct_args.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
@@ -416,13 +425,14 @@ machine emit_measured_write(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
+    let path_start: u64 = |index_evidence|::operand(@mutable workspace.input, source.first_seg, source.seg_count);
     let destination_argument: u64 = workspace.input.struct_arg_count;
     let item: u64 = workspace.input.struct_op_count;
     let target: u64 = workspace.input.op_count;
     let obligation: u64 = state.next_obligation_id;
     let element_first: u64 = workspace.input.path_seg_count;
     let outcome: |block_state|::MachineBlockState = match {
-        destination_argument >= workspace.input.struct_args.length || item >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
+        path_start >= |canonical_publish|::CANONICAL_MAX_PATH_SEGS || destination_argument >= workspace.input.struct_args.length || item >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         path.count > 0 && (element_first > workspace.input.path_segs.length || path.count > 16 || path.count > workspace.input.path_segs.length - element_first || !|projection|::append_path(path, @mutable workspace.input, path.count, false)) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
@@ -432,7 +442,7 @@ machine emit_measured_write(
             workspace.input.struct_args[destination_argument] = |canonical_publish|::PublishedStructArg {
                 place_id: source.id,
                 access: |declaration|::ACCESS_MUTABLE_BORROW,
-                first_seg: source.first_seg,
+                first_seg: path_start as u32,
                 seg_count: source.seg_count
             };
             workspace.input.struct_arg_count = destination_argument + 1;
@@ -482,7 +492,7 @@ machine emit_measured_write(
 
 machine emit_byte_word_read_row(
     slot: u64,
-    argument: u64,
+    measured_argument: u64,
     index_val: u64,
     word_bytes: u64,
     word_scalar: |scalar_body|::ScalarType,
@@ -493,6 +503,7 @@ machine emit_byte_word_read_row(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
+    let argument: u64 = |index_evidence|::measured_operand(@mutable workspace.input, measured_argument);
     let obligation: u64 = after_measure.next_obligation_id;
     let item: u64 = workspace.input.struct_op_count;
     let target: u64 = workspace.input.op_count;
@@ -524,7 +535,7 @@ machine emit_byte_word_read_row(
 
 machine emit_measured_byte_write(
     source: |projection|::Place,
-    argument: u64,
+    measured_argument: u64,
     index_val: u64,
     write_val: u64,
     width: u64,
@@ -536,6 +547,7 @@ machine emit_measured_byte_write(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
+    let argument: u64 = |index_evidence|::measured_operand(@mutable workspace.input, measured_argument);
     let obligation: u64 = after_measure.next_obligation_id;
     let item: u64 = workspace.input.struct_op_count;
     let target: u64 = workspace.input.op_count;

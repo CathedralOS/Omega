@@ -470,3 +470,45 @@ machine admit_tables(
     };
     outcome
 }
+
+// Collect the first refusal of each machine in a completed lowering. Only
+// diagnostic rows escape this invocation. A false result means incomplete.
+public machine diagnose_bodies(
+    program: @|lowered_program|::LoweredProgram,
+    index_expansion_terms: u64,
+    rows: @mutable [|cverdict|::CheckRefusal]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let complete: bool8 = match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Failed -> false,
+        |cverdict|::VerdictCreateOutcome::Ok { verdict as created } -> {
+            mutable verdict: |cverdict|::CheckedProgramVerdict = move created;
+            let admitted_tables: bool8 = admit_tables(program, @mutable verdict);
+            let scanned: bool8 = match {
+                index_expansion_terms == 0 || !admitted_tables || !|cverdict|::is_ok(@verdict) || program.crash_route_count > |lowered_program|::MAX_CRASH_ROUTES ->
+                    false,
+                _ ->
+                    match machine_check_scratch_create() {
+                        MachineCheckScratchCreateOutcome::Failed -> false,
+                        MachineCheckScratchCreateOutcome::Ok { scratch as ready } -> {
+                            mutable scratch: MachineCheckScratch = move ready;
+                            scratch.workspace.proof_index_expansion_terms = index_expansion_terms;
+                            let result: bool8 = |machine_checks|::diagnose_bodies(
+                                program,
+                                rows,
+                                @mutable scratch.states,
+                                @mutable scratch.workspace,
+                                @mutable verdict
+                            );
+                            machine_check_scratch_release(move scratch);
+                            result
+                        }
+                    }
+            };
+            |cverdict|::verdict_release(move verdict);
+            scanned
+        }
+    };
+    complete
+}

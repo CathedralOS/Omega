@@ -1875,30 +1875,15 @@ machine report_invalid_batch(
     };
     |stderr|::ErrorConsole::write(": stage 01 invalid source batch: ");
     |stderr|::ErrorConsole::write(reason);
-    field(" (index=", failure.index);
+    write_diagnostic_number(" (index=", failure.index);
     match failure.cause in |build_sources|::BatchCause::Binding {
-        true -> field(", edge=", failure.cause.edge),
+        true -> write_diagnostic_number(", edge=", failure.cause.edge),
         false -> {}
     };
-    field(", files=", failure.files);
-    field(", imports=", failure.imports);
-    field(", bytes=", failure.bytes);
+    write_diagnostic_number(", files=", failure.files);
+    write_diagnostic_number(", imports=", failure.imports);
+    write_diagnostic_number(", bytes=", failure.bytes);
     |stderr|::ErrorConsole::write_line(")");
-
-    machine field(
-        label: @[u8],
-        value: u64
-    )
-        reaches |process|::StandardError
-    {
-        mutable number: [u8; 20];
-        let digits: u64 = |source_tools|::append_u64_decimal(@mutable number[..], 0, value);
-        |stderr|::ErrorConsole::write(label);
-        match digits > 0 && digits <= number.length {
-            true -> |stderr|::ErrorConsole::write(@number[..digits]),
-            false -> |stderr|::ErrorConsole::write("?")
-        };
-    }
 }
 
 machine finish_lower_product_resolution(
@@ -2664,7 +2649,7 @@ machine report_standalone_failure(
     verbose: bool8,
     reason: @[u8]
 ) -> bool8
-    reaches |process|::StandardError
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match project.source_check {
         |plan_core|::SourceCheck::PageAllocationFailed { pages } -> report_page_allocation(SourceCommand::Build { verbose: verbose }, path, pages),
@@ -2680,7 +2665,16 @@ machine report_standalone_failure(
                 refusal
             ),
         |plan_core|::SourceCheck::Reported -> false,
-        _ -> report_check_failure(project.source_check, path, "", workspace, reason)
+        _ ->
+            report_check_failure(
+                SourceCommand::Build { verbose: verbose },
+                |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
+                project.source_check,
+                path,
+                "",
+                workspace,
+                reason
+            )
     };
     outcome
 }
@@ -2688,13 +2682,15 @@ machine report_standalone_failure(
 // The input buffer has already been released. Resolve each end of the
 // checked call through its own specialization and retained symbol.
 machine report_check_failure(
+    command: SourceCommand,
+    index_expansion_terms: u64,
     check: |plan_core|::SourceCheck,
     path: @[u8],
     package_name: @[u8],
     workspace: @|frontend|::Stage06Workspace,
     fallback: @[u8]
 ) -> bool8
-    reaches |process|::StandardError
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
     let selected_outcome: bool8 = match check {
         |plan_core|::SourceCheck::Finished { outcome, position } ->
@@ -2765,6 +2761,16 @@ machine report_check_failure(
                 _ -> failure(fallback)
             },
         _ -> failure(fallback)
+    };
+    match command {
+        SourceCommand::Build { verbose } -> {
+            match verbose && check in |plan_core|::SourceCheck::Finished && check.outcome in |frontend|::ParseThroughCheckResult::CheckRefused
+                    && |ir|::is_ok(@workspace.lowered) {
+                true -> report_body_refusals(workspace, index_expansion_terms),
+                false -> {}
+            };
+        },
+        SourceCommand::Run -> {}
     };
     selected_outcome
 
@@ -6054,7 +6060,8 @@ machine check_named_product_pending(
                         |plan_core|::SourceCheck::Finished { outcome,.. } -> {
                             let problem: @[u8] = source_check_error(outcome);
                             match {
-                                problem.length != 0 -> report_check_failure(check, path, owner, workspace, problem),
+                                problem.length != 0 ->
+                                    report_check_failure(command, |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, check, path, owner, workspace, problem),
                                 check_only && project.product.plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE -> true,
                                 project.product.plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE -> {
                                     source_error(command, "", path, "", ": ", "a package Product has no executable entry");
@@ -6275,7 +6282,7 @@ machine report_member_check(
     product_manifest: @|planner|::DynamicManifestBuffers,
     product_checked: @|frontend|::Stage06Workspace
 ) -> bool8
-    reaches |process|::StandardError
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
     let captured: |custody|::SourceFile = |bound|::captured_file(product, product.primary);
     let file: |custody|::TextSpan = captured.source;
@@ -6307,7 +6314,15 @@ machine report_member_check(
                         SourceCommand::Run -> |stderr|::ErrorConsole::write_line("Psi compile FAILED:"),
                         _ -> {}
                     };
-                    report_check_failure(check, @path[..end], package_name, product_checked, problem)
+                    report_check_failure(
+                        command,
+                        |local|::proof_index_expansion_terms(@product.planning),
+                        check,
+                        @path[..end],
+                        package_name,
+                        product_checked,
+                        problem
+                    )
                 }
             }
         }
@@ -7934,7 +7949,16 @@ machine prepare_registered_test_product<'library, 'children>(
                                 |plan_core|::SourceCheck::Finished { outcome,.. } ->
                                     match outcome {
                                         |frontend|::ParseThroughCheckResult::Complete -> true,
-                                        _ -> report_check_failure(check, @captured_bytes[..path.len], "", product_checked, source_check_error(outcome))
+                                        _ ->
+                                            report_check_failure(
+                                                command,
+                                                |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
+                                                check,
+                                                @captured_bytes[..path.len],
+                                                "",
+                                                product_checked,
+                                                source_check_error(outcome)
+                                            )
                                     },
                                 _ -> {
                                     source_error(command, "", display_path, "", ": ", "could not resolve registered test Product sources");
@@ -9536,7 +9560,8 @@ machine check_package_with_dependencies(
                     |plan_core|::SourceCheck::Finished { outcome as checked_outcome,.. } -> {
                         let problem: @[u8] = source_check_error(checked_outcome);
                         match {
-                            problem.length != 0 -> report_check_failure(check, path, "", @slabs.bound_checked, problem),
+                            problem.length != 0 ->
+                                report_check_failure(command, |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, check, path, "", @slabs.bound_checked, problem),
                             _ -> {
                                 // A Package product has no unique executable entry machine;
                                 // entry-rooted reach ceilings are checked when an Application binds it.
@@ -10181,4 +10206,116 @@ machine verify_checked_bound_with_pool(
     crashes? Trap
 {
     |executable|::verify_checked_bound_application(checked, bound.slot, |bound|::name(bound, bound_pool), bound.machine_id, emission, artifact_buffer)
+}
+
+// Print one refusal per machine body. Global progress and waiting diagnostics
+// belong to the primary verdict and cannot be inferred from a partial check.
+machine report_body_refusals(
+    workspace: @|frontend|::Stage06Workspace,
+    index_expansion_terms: u64
+)
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
+{
+    let count: u64 = workspace.lowered.machine_count as u64;
+    match count != 0 {
+        true ->
+            match |dynamic_buffer|::allocate_zeroed::<|verdict|::CheckRefusal>(count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |stderr|::ErrorConsole::write_line("Stage 06 machine body refusal counts unavailable"),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable rows: |dynamic_buffer|::DynamicBuffer<|verdict|::CheckRefusal> = move buffer;
+                    let terms: u64 = match index_expansion_terms == 0 {
+                        true -> |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
+                        false -> index_expansion_terms
+                    };
+                    let complete: bool8 = |frontend|::diagnose_bodies(
+                        workspace,
+                        terms,
+                        |dynamic_buffer|::as_mut_slice::<|verdict|::CheckRefusal>(@mutable rows)
+                    );
+                    mutable counts: [u64; 256];
+                    report_range(workspace, |dynamic_buffer|::as_slice::<|verdict|::CheckRefusal>(@rows), @mutable counts[..], 0);
+                    |dynamic_buffer|::release::<|verdict|::CheckRefusal>(move rows);
+                    match complete {
+                        true -> |stderr|::ErrorConsole::write_line("Stage 06 machine body refusal counts"),
+                        false -> |stderr|::ErrorConsole::write_line("Stage 06 machine body refusal counts (incomplete)")
+                    };
+                    totals(@counts[..], 0);
+                }
+            },
+        false -> {}
+    };
+
+    machine report_range(
+        workspace: @|frontend|::Stage06Workspace,
+        rows: @[|verdict|::CheckRefusal],
+        counts: @mutable [u64],
+        slot: u64
+    )
+        reaches |process|::StandardError
+        requires slot <= rows.length
+        terminates by rows.length - slot
+    {
+        match slot < rows.length {
+            false -> {},
+            true -> {
+                let refusal: |verdict|::CheckRefusal = rows[slot];
+                let kind: u64 = refusal.kind as u64;
+                match refusal.kind != |verdict|::CHECK_REFUSAL_NONE && kind < counts.length {
+                    true -> {
+                        counts[kind] = counts[kind] +| 1;
+                        write_diagnostic_number("Stage 06 machine=", refusal.machine_index as u64);
+                        write_diagnostic_number(" block=", refusal.block_index as u64);
+                        write_diagnostic_number(" instruction=", refusal.inst_index as u64);
+                        write_diagnostic_number(" related=", refusal.related_id as u64);
+                        write_diagnostic_number(" kind=", kind);
+                        |stderr|::ErrorConsole::write(" ");
+                        |stderr|::ErrorConsole::write_line(|diagnostics|::machine_name(workspace, refusal.machine_index));
+                    },
+                    false -> {}
+                };
+                report_range(workspace, rows, counts, slot + 1)
+            }
+        };
+    }
+
+    machine totals(
+        counts: @[u64],
+        kind: u64
+    )
+        reaches |process|::StandardError
+        requires kind <= counts.length
+        terminates by counts.length - kind
+    {
+        match kind < counts.length {
+            false -> {},
+            true -> {
+                match counts[kind] != 0 && kind <= 255 {
+                    true -> {
+                        let refusal: |verdict|::CheckRefusal = |verdict|::CheckRefusal { kind: kind as u8, .. };
+                        write_diagnostic_number("  kind=", kind);
+                        write_diagnostic_number(" machines=", counts[kind]);
+                        |stderr|::ErrorConsole::write(" ");
+                        |stderr|::ErrorConsole::write_line(source_check_error(|frontend|::ParseThroughCheckResult::CheckRefused { refusal: refusal }));
+                    },
+                    false -> {}
+                };
+                totals(counts, kind + 1)
+            }
+        };
+    }
+}
+
+machine write_diagnostic_number(
+    label: @[u8],
+    value: u64
+)
+    reaches |process|::StandardError
+{
+    mutable number: [u8; 20];
+    let digits: u64 = |source_tools|::append_u64_decimal(@mutable number[..], 0, value);
+    |stderr|::ErrorConsole::write(label);
+    match digits > 0 && digits <= number.length {
+        true -> |stderr|::ErrorConsole::write(@number[..digits]),
+        false -> |stderr|::ErrorConsole::write("?")
+    };
 }

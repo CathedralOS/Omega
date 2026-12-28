@@ -1,4 +1,7 @@
 use production/stored_views.omg as views;
+use production/values/index_evidence.omg;
+use {psi_artifact_codec}/integer_evidence.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use production/values/collection_views.omg as collections;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use production/publication/structure/publication_checks.omg;
@@ -2131,4 +2134,51 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
             false -> {}
         };
     }
+}
+
+// Two operands can borrow the same checked path. The proof questions have
+// the same selector and extent but occupy distinct sites in the machine.
+public machine test_index_obligations_belong_to_accesses()
+    satisfies CheckedProgramToPsiTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable input: |codec|::CanonicalPublishInput;
+    let key: u32 = |index_evidence|::remember(
+        @mutable input,
+        |codec|::CheckedIndex {
+            machine_id: 1,
+            selector: 3,
+            carrier: |scalar_body|::unsigned_type(64),
+            extent: 2,
+            fact: |integer_evidence|::OperandFact { has_bounds: true, hi_mag: 1, .. }
+        }
+    );
+    require_ok(key != 0);
+    input.path_segs[0] = |codec|::PublishedPathSeg {
+        checked_index: key,
+        tag: |decl_tags|::SEG_RUNTIME_INDEX,
+        u64_a: 3,
+        ..
+    };
+    input.path_seg_count = 1;
+    let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 5, scalar_type: |scalar_body|::unsigned_type(64) };
+    // A retained path is not itself a registered read site.
+    require_ok(!|codec|::push_indexed_scalar_read(@mutable input, 1, 4, 0, result));
+    require_ok(|index_evidence|::operand(@mutable input, 0, 1) == 1);
+    input.path_segs[1].u64_a = 4;
+    require_ok(!|codec|::push_indexed_scalar_read(@mutable input, 1, 4, 1, result));
+    input.path_segs[1].u64_a = 3;
+    require_ok(|codec|::push_indexed_scalar_read(@mutable input, 1, 4, 1, result));
+    require_ok(|index_evidence|::operand(@mutable input, 0, 1) == 2);
+    require_ok(|codec|::push_indexed_scalar_read(@mutable input, 2, 4, 2, |scalar_body|::ScalarValue { id: 6, scalar_type: result.scalar_type }));
+    require_ok(input.op_count == 2 && input.struct_op_count == 2);
+    require_ok(input.evidence_seal_count == 0);
+    require_ok(|index_evidence|::issue(@mutable input, 1, 5) == 7);
+    require_ok(input.path_segs[0].u64_b == 0 && input.path_segs[1].u64_b == 5 && input.path_segs[2].u64_b == 6);
+    require_ok(input.evidence_seal_count == 2);
+    require_ok(input.evidence_seals[0].machine_id == 1 && input.evidence_seals[0].obligation_id == 5);
+    require_ok(input.evidence_seals[1].machine_id == 1 && input.evidence_seals[1].obligation_id == 6);
+    // A handle from the previous machine cannot seed another site's proof.
+    require_ok(!|index_evidence|::append(@mutable input, |codec|::PublishedPathSeg { checked_index: key, tag: |decl_tags|::SEG_RUNTIME_INDEX, u64_a: 3,.. }));
 }

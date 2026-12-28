@@ -1,0 +1,205 @@
+// Stage 06 establishes the bounds of an index expression once. Its
+// selector may survive in a borrowed path and reach several operations.
+// Every emitted occurrence needs a distinct proof site in this machine.
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+
+public machine remember(
+    input: @mutable |codec|::CanonicalPublishInput,
+    proof: |codec|::CheckedIndex
+) -> u32 {
+    let slot: u64 = input.index_proof_count;
+    let result: u32 = match {
+        proof.machine_id == 0 || proof.selector == 0 || proof.extent == 0 -> 0,
+        slot >= input.index_proofs.length -> {
+            input.exhausted = true;
+            0
+        },
+        _ -> {
+            input.index_proofs[slot] = proof;
+            input.index_proof_count = slot + 1;
+            (slot + 1) as u32
+        }
+    };
+    result
+}
+
+// Only operand paths call this writer. Saving a path for a future borrow
+// copies its handles without consuming any evidence or obligation ids.
+public machine append(
+    input: @mutable |codec|::CanonicalPublishInput,
+    segment: |codec|::PublishedPathSeg
+) -> bool8 {
+    let slot: u64 = input.path_seg_count;
+    let site: u64 = input.index_use_count;
+    let result: bool8 = match {
+        slot >= input.path_segs.length -> {
+            input.exhausted = true;
+            false
+        },
+        segment.checked_index != 0 && (segment.tag != |tags|::SEG_RUNTIME_INDEX || (segment.checked_index as u64) > input.index_proof_count) -> false,
+        segment.checked_index != 0 && site >= input.index_uses.length -> {
+            input.exhausted = true;
+            false
+        },
+        _ -> {
+            input.path_segs[slot] = segment;
+            input.path_seg_count = slot + 1;
+            match segment.checked_index != 0 && site < input.index_uses.length {
+                true -> {
+                    input.path_segs[slot].u64_b = 0;
+                    input.index_uses[site] = slot as u32;
+                    input.index_use_count = site + 1;
+                },
+                false -> {}
+            };
+            true
+        }
+    };
+    result
+}
+
+// Structural arguments may share an immutable path containing only fixed
+// selectors. A checked selector needs a private span for its new obligation.
+public machine operand(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first: u32,
+    count: u32
+) -> u64 {
+    let start: u64 = first as u64;
+    let size: u64 = count as u64;
+    let destination: u64 = input.path_seg_count;
+    let result: u64 = match {
+        size == 0 -> start,
+        start > input.path_segs.length || size > input.path_segs.length - start || start > destination || size > destination - start || destination > input.path_segs.length ->
+            |codec|::CANONICAL_MAX_PATH_SEGS,
+        !has_checked(@input.path_segs[start..start + size], size) -> start,
+        !copy_operand(input, start, size) -> |codec|::CANONICAL_MAX_PATH_SEGS,
+        _ -> destination
+    };
+    result
+
+    machine has_checked(
+        segments: @[|codec|::PublishedPathSeg],
+        left: u64
+    ) -> bool8
+        requires left <= segments.length
+        terminates by left
+    {
+        transition {
+            left == 0 -> false,
+            segments[left - 1].checked_index != 0 -> true,
+            _ -> has_checked(segments, left - 1)
+        }
+    }
+
+    machine copy_operand(
+        input: @mutable |codec|::CanonicalPublishInput,
+        cursor: u64,
+        left: u64
+    ) -> bool8
+        terminates by left
+    {
+        let outcome: bool8 = match {
+            left == 0 -> true,
+            cursor >= input.path_segs.length -> false,
+            _ -> {
+                let row: |codec|::PublishedPathSeg = input.path_segs[cursor];
+                match append(input, row) {
+                    false -> false,
+                    true -> copy_operand(input, cursor + 1, left - 1)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Number the recorded sites after scalar operations and before calls.
+// The selector, carrier, extent and facts all belong to the checked
+// projection. No source expression or lowered instruction is revisited.
+public machine issue(
+    input: @mutable |codec|::CanonicalPublishInput,
+    owner: u64,
+    next: u64
+) -> u64 {
+    let count: u64 = input.index_use_count;
+    let result: u64 = match count > input.index_uses.length {
+        true -> 0,
+        false -> write_sites(input, owner, next, 0, count)
+    };
+    input.index_use_count = 0;
+    input.index_proof_count = 0;
+    result
+
+    machine write_sites(
+        input: @mutable |codec|::CanonicalPublishInput,
+        owner: u64,
+        obligation: u64,
+        cursor: u64,
+        count: u64
+    ) -> u64
+        requires cursor <= count
+        terminates by count - cursor
+    {
+        let result: u64 = match {
+            cursor == count -> obligation,
+            cursor >= input.index_uses.length || obligation == 0 || obligation == 18446744073709551615 -> 0,
+            _ -> {
+                let slot: u64 = input.index_uses[cursor] as u64;
+                match slot >= input.path_seg_count || slot >= input.path_segs.length {
+                    true -> 0,
+                    false -> {
+                        let segment: |codec|::PublishedPathSeg = input.path_segs[slot];
+                        let key: u64 = (segment.checked_index as u64) -| 1;
+                        match {
+                            segment.tag != |tags|::SEG_RUNTIME_INDEX || segment.checked_index == 0 || segment.u64_b != 0 -> 0,
+                            key >= input.index_proof_count || key >= input.index_proofs.length -> 0,
+                            _ -> {
+                                let proof: |codec|::CheckedIndex = input.index_proofs[key];
+                                match {
+                                    proof.machine_id != owner || proof.selector != segment.u64_a -> 0,
+                                    !|codec|::canonical_push_runtime_index_seal_with_facts(input, owner, obligation, proof.selector, proof.carrier, proof.extent, proof.fact) ->
+                                        0,
+                                    _ -> {
+                                        input.path_segs[slot].u64_b = obligation;
+                                        write_sites(input, owner, obligation + 1, cursor + 1, count)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        result
+    }
+}
+
+// A measure and a read can use the same borrow. Their wire operations
+// must still identify distinct sites when the path contains an index.
+public machine measured_operand(
+    input: @mutable |codec|::CanonicalPublishInput,
+    argument: u64
+) -> u64 {
+    let destination: u64 = input.struct_arg_count;
+    let result: u64 = match {
+        argument >= destination || argument >= input.struct_args.length -> input.struct_args.length,
+        _ -> {
+            let source: |codec|::PublishedStructArg = input.struct_args[argument];
+            let first: u64 = operand(input, source.first_seg, source.seg_count);
+            match {
+                first >= |codec|::CANONICAL_MAX_PATH_SEGS -> input.struct_args.length,
+                first == source.first_seg as u64 -> argument,
+                destination >= input.struct_args.length -> input.struct_args.length,
+                _ -> {
+                    input.struct_args[destination] = source;
+                    input.struct_args[destination].first_seg = first as u32;
+                    input.struct_arg_count = destination + 1;
+                    destination
+                }
+            }
+        }
+    };
+    result
+}

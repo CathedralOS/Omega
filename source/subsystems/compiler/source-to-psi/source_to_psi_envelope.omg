@@ -4005,3 +4005,19 @@ public machine verify_canonical_psiart_v4_bytes(
 ) -> u64 {
     |stage07_canonical|::verify_canonical_psiart_v4_bytes(bytes)
 }
+
+// Diagnostic-only traversal of a rejected product. The retained verdict and
+// lowered program are immutable, even when allocating scratch fails.
+public machine diagnose_bodies(
+    workspace: @Stage06Workspace,
+    index_expansion_terms: u64,
+    rows: @mutable [|cverdict|::CheckRefusal]
+) -> bool8
+    reaches |vmem|::OsPageMemory
+{
+    let rejected: bool8 = !workspace.verdict.admitted && !|cverdict|::is_ok(@workspace.verdict) && |lowered_program|::is_ok(@workspace.lowered);
+    transition rejected {
+        true -> |stage06_check|::diagnose_bodies(@workspace.lowered, index_expansion_terms, rows),
+        false -> false
+    }
+}
