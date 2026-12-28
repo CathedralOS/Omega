@@ -269,6 +269,32 @@ fn an_adjacent_edge_emits_no_jump_or_register_setup() {
 }
 
 #[test]
+fn address_of_retains_leaf_instructions_without_an_explicit_code_layout_query() {
+    let source = r#"
+asm machine answer() -> u32
+    verbatim
+{
+    nop;
+    mov eax, 42;
+}
+
+machine main() crashes? Trap {
+    let entry: address = address_of::<answer>();
+    transition entry != 0 {
+        true -> done(),
+        _ -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let scratch = stage_source(source);
+    let image = build_linux_x86_64_image(scratch.path(), &["main.omg"]);
+    let leaf = [0x90, 0xb8, 42, 0, 0, 0, 0xc3];
+    assert!(image.windows(leaf.len()).any(|bytes| bytes == leaf));
+}
+
+#[test]
 fn selecting_call_inlining_inlines_ordinary_semantic_asm_machine() {
     let build_source = build_manifest::hosted_application_manifest(
         "assembly_return",
