@@ -1,3 +1,4 @@
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/storage/spelling_fixtures.omg as fixtures;
 use {syntax_trees_text}/storage/string_pool.omg as strings;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -3249,6 +3250,7 @@ machine check_mixed_result_guard(
                 expression: |exprs|::TableBinaryExpression {
                     left: s05_make_handle(left + 1u64),
                     operator: operator,
+                    policy: |numeric|::ARITH_EXACT,
                     right: s05_make_handle(right + 1u64),
                     ..
                 }

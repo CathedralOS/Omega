@@ -72,7 +72,10 @@ machine find_measure(
                         && find_view(program, facts, history, measure.id, view, receiver, row.field_offset - 1, program.result_field_identity_count)
                 }
             };
-            matched || find_measure(program, facts, history, measure, view, remaining - 1)
+            match matched {
+                true -> true,
+                false -> find_measure(program, facts, history, measure, view, remaining - 1)
+            }
         }
     };
     outcome
@@ -120,7 +123,10 @@ machine find_view(
                     ) && |projection|::unchanged_with_types(program, facts, history, effect, observation, root, 0, history.inst_count)
                 }
             };
-            matched || find_view(program, facts, history, observation, view, measured, field, remaining - 1)
+            match matched {
+                true -> true,
+                false -> find_view(program, facts, history, observation, view, measured, field, remaining - 1)
+            }
         }
     };
     outcome
