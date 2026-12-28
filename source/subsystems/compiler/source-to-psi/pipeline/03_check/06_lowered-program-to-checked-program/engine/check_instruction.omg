@@ -6774,6 +6774,11 @@ machine check_instruction(
                                     ),
                                 false -> field_bounded
                             };
+                            let guard_bounded: |cverdict|::Interval = match inst.imm_u64 == 0u64 {
+                                true ->
+                                    tighten_field_from_entry_guard(program, facts, machine_idx, inst.arg_a, inst.arg_b, inst.type_id as u32, carrier, bounded),
+                                false -> bounded
+                            };
                             let call_bounded: |cverdict|::Interval = match inst.imm_u64 == 0u64 {
                                 true ->
                                     |call_guarantees|::mutable_param_field_interval(
@@ -6783,9 +6788,9 @@ machine check_instruction(
                                         verdict,
                                         inst.arg_a,
                                         inst.arg_b,
-                                        bounded
+                                        guard_bounded
                                     ),
-                                false -> bounded
+                                false -> guard_bounded
                             };
                             match call_bounded.known {
                                 true -> |cverdict|::set_value_range(verdict, inst_id, call_bounded),
@@ -8009,6 +8014,161 @@ machine check_upgrade_mutability(
 // extent and origin metadata because the runtime carrier is unchanged.
 // Tighten an immutable scalar parameter from `requires param <= rec.field`
 // using `rec`'s unconditional `FieldBound` upper invariant (which holds at machine entry).
+// Tighten a field read of an immutable parameter (`rec.field`) from entry guards
+// `requires rec.field < upper_param` (`SubConstUpper`) or `rec.field <= upper_param`
+// / `lower_param <= rec.field` (`Ordered`) using the peer parameter's entry range.
+machine tighten_field_from_entry_guard(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_idx: u32,
+    receiver_val: u32,
+    field_offset: u32,
+    field_type: u32,
+    carrier: |cverdict|::Interval,
+    prior: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    let guard_limit: u64 = match program.guard_count <= program.guards.length {
+        true -> program.guard_count,
+        false -> program.guards.length
+    };
+    let receiver_local: u32 = |projection_bounds|::local_subject(program, receiver_val);
+    let receiver_slot: u64 = (receiver_local as u64) -| 1u64;
+    let immutable_param_receiver: bool8 = receiver_local != 0u32 && receiver_slot < program.locals.length && |lpir|::locals_at(program, receiver_slot).is_param
+        && !|lpir|::locals_at(program, receiver_slot).is_mutable && (|lowered_types|::type_kind(
+        @facts.pool,
+        |lpir|::locals_at(program, receiver_slot).type_id as u32
+    ) != |lowered_types|::TY_KIND_REFERENCE || |lowered_types|::type_data_b(@facts.pool, |lpir|::locals_at(program, receiver_slot).type_id as u32) == |lowered_types|::REF_ACCESS_SHARED);
+    transition machine_idx == 0u32 || !carrier.known || guard_limit == 0u64 || !immutable_param_receiver || field_offset >= 65535u32 {
+        true -> prior,
+        false -> scan_entry_guards(program, machine_idx, receiver_local, field_offset + 1u32, field_type, carrier, 0u64, guard_limit, prior)
+    }
+
+    machine intersect_upper_cap(
+        carrier: |cverdict|::Interval,
+        current: |cverdict|::Interval,
+        bound_max: i128
+    ) -> |cverdict|::Interval {
+        let base: |cverdict|::Interval = match current.known {
+            true -> current,
+            false -> carrier
+        };
+        let next_max: i128 = match bound_max < base.maximum {
+            true -> bound_max,
+            false -> base.maximum
+        };
+        transition base.known && base.minimum <= next_max {
+            true -> |cverdict|::Interval { known: true, minimum: base.minimum, maximum: next_max },
+            false -> current
+        }
+    }
+
+    machine intersect_lower_cap(
+        carrier: |cverdict|::Interval,
+        current: |cverdict|::Interval,
+        bound_min: i128
+    ) -> |cverdict|::Interval {
+        let base: |cverdict|::Interval = match current.known {
+            true -> current,
+            false -> carrier
+        };
+        let next_min: i128 = match bound_min > base.minimum {
+            true -> bound_min,
+            false -> base.minimum
+        };
+        transition base.known && next_min <= base.maximum {
+            true -> |cverdict|::Interval { known: true, minimum: next_min, maximum: base.maximum },
+            false -> current
+        }
+    }
+
+    machine scan_entry_guards(
+        program: @|lpir|::LoweredProgram,
+        machine_idx: u32,
+        receiver_local: u32,
+        field_one_based: u32,
+        field_type: u32,
+        carrier: |cverdict|::Interval,
+        slot: u64,
+        limit: u64,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires slot <= limit && limit <= program.guards.length
+        terminates by limit - slot
+    {
+        let outcome: |cverdict|::Interval = match slot == limit {
+            true -> acc,
+            false -> {
+                let guard: |lpir|::EntryGuard = |lpir|::guards_at(program, slot);
+                let next_acc: |cverdict|::Interval = match guard.machine_id == machine_idx && guard.carrier == field_type {
+                    false -> acc,
+                    true ->
+                        match guard.predicate {
+                            |lpir|::ScalarGuard::SubConstUpper { value, upper, delta } -> {
+                                let after_upper: |cverdict|::Interval = match !value.is_length && value.local == receiver_local && value.field == field_one_based
+                                        && !upper.is_length && upper.field == 0u32 && upper.local != 0u32 && ((upper.local - 1u32) as u64) < program.locals.length
+                                        && |lpir|::locals_at(program, (upper.local - 1u32) as u64).is_param {
+                                    false -> acc,
+                                    true ->
+                                        match |lpir|::local_entry_range_at(program, (upper.local - 1u32) as u64) {
+                                            |lpir|::EntryRange::Bounded { minimum as _, maximum } ->
+                                                match maximum >= -9223372036854775808i128 && maximum <= 18446744073709551615i128 {
+                                                    true -> intersect_upper_cap(carrier, acc, maximum - (delta as i128)),
+                                                    false -> acc
+                                                },
+                                            |lpir|::EntryRange::Unrestricted -> acc
+                                        }
+                                };
+                                match !upper.is_length && upper.local == receiver_local && upper.field == field_one_based && !value.is_length
+                                        && value.field == 0u32 && value.local != 0u32 && ((value.local - 1u32) as u64) < program.locals.length
+                                        && |lpir|::locals_at(program, (value.local - 1u32) as u64).is_param {
+                                    false -> after_upper,
+                                    true ->
+                                        match |lpir|::local_entry_range_at(program, (value.local - 1u32) as u64) {
+                                            |lpir|::EntryRange::Bounded { minimum, maximum as _ } ->
+                                                match minimum >= -9223372036854775808i128 && minimum <= 18446744073709551615i128 {
+                                                    true -> intersect_lower_cap(carrier, after_upper, minimum + (delta as i128)),
+                                                    false -> after_upper
+                                                },
+                                            |lpir|::EntryRange::Unrestricted -> after_upper
+                                        }
+                                }
+                            },
+                            |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                                match upper_prefix != 0u32 {
+                                    true -> acc,
+                                    false -> {
+                                        let after_upper: |cverdict|::Interval = match !lower.is_length && lower.local == receiver_local && lower.field == field_one_based
+                                                && !upper.is_length && upper.field == 0u32 && upper.local != 0u32 && ((upper.local - 1u32) as u64) < program.locals.length
+                                                && |lpir|::locals_at(program, (upper.local - 1u32) as u64).is_param {
+                                            false -> acc,
+                                            true ->
+                                                match |lpir|::local_entry_range_at(program, (upper.local - 1u32) as u64) {
+                                                    |lpir|::EntryRange::Bounded { minimum as _, maximum } -> intersect_upper_cap(carrier, acc, maximum),
+                                                    |lpir|::EntryRange::Unrestricted -> acc
+                                                }
+                                        };
+                                        match !upper.is_length && upper.local == receiver_local && upper.field == field_one_based && !lower.is_length
+                                                && lower.field == 0u32 && lower.local != 0u32 && ((lower.local - 1u32) as u64) < program.locals.length
+                                                && |lpir|::locals_at(program, (lower.local - 1u32) as u64).is_param {
+                                            false -> after_upper,
+                                            true ->
+                                                match |lpir|::local_entry_range_at(program, (lower.local - 1u32) as u64) {
+                                                    |lpir|::EntryRange::Bounded { minimum, maximum as _ } -> intersect_lower_cap(carrier, after_upper, minimum),
+                                                    |lpir|::EntryRange::Unrestricted -> after_upper
+                                                }
+                                        }
+                                    }
+                                },
+                            _ -> acc
+                        }
+                };
+                scan_entry_guards(program, machine_idx, receiver_local, field_one_based, field_type, carrier, slot + 1u64, limit, next_acc)
+            }
+        };
+        outcome
+    }
+}
+
 machine tighten_param_from_record_field_guard(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,

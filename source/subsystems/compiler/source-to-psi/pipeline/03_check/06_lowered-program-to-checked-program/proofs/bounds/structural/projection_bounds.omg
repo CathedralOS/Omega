@@ -403,6 +403,22 @@ public machine call_preserves_field(
     }
 }
 
+machine is_immutable_value_local(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    local: u32
+) -> bool8 {
+    let local_id: u64 = local as u64;
+    let outcome: bool8 = match local_id == 0u64 || local_id >(program.local_count as u64) || local_id > program.locals.length {
+        true -> false,
+        false -> {
+            let row: |ir|::LoweredLocal = |ir|::locals_at(program, local_id - 1u64);
+            !row.is_mutable && |types|::type_kind(@facts.pool, row.type_id as u32) != |types|::TY_KIND_REFERENCE
+        }
+    };
+    outcome
+}
+
 public machine is_disjoint_write_root(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -418,10 +434,14 @@ public machine is_disjoint_write_root(
             let t_row: |ir|::LoweredLocal = |ir|::locals_at(program, t_id - 1u64);
             let s_row: |ir|::LoweredLocal = |ir|::locals_at(program, s_id - 1u64);
             // A non-reference stack local cannot alias another local or parameter.
-            // Two distinct parameters cannot alias under Omega's exclusive @mutable borrow rules.
+            // An immutable non-reference local or parameter can never be mutably
+            // borrowed, so no distinct write root (including a local @mutable slice)
+            // can alias it. Two distinct parameters cannot alias under Omega's
+            // exclusive @mutable borrow rules.
             let t_non_ref: bool8 = !t_row.is_param && |types|::type_kind(@facts.pool, t_row.type_id as u32) != |types|::TY_KIND_REFERENCE;
             let s_non_ref: bool8 = !s_row.is_param && |types|::type_kind(@facts.pool, s_row.type_id as u32) != |types|::TY_KIND_REFERENCE;
-            t_non_ref || (t_row.is_param && (s_row.is_param || s_non_ref))
+            let s_immutable_value: bool8 = !s_row.is_mutable && |types|::type_kind(@facts.pool, s_row.type_id as u32) != |types|::TY_KIND_REFERENCE;
+            t_non_ref || s_immutable_value || (t_row.is_param && (s_row.is_param || s_non_ref))
         }
     };
     outcome
@@ -597,13 +617,15 @@ machine effect_preserves_field(
         local,
         field
     ));
-    let disjoint_target: bool8 = is_disjoint_write_root(program, facts, target_local, local) || sibling_target;
+    let immutable_subject: bool8 = is_immutable_value_local(program, facts, local);
+    let disjoint_target: bool8 = is_disjoint_write_root(program, facts, target_local, local) || sibling_target || (immutable_subject && target_local != local);
     let outcome: bool8 = match {
         write.op == |ir|::OP_STRUCT_INIT || write.op == |ir|::OP_CAST || write.op == |ir|::OP_CASE_INIT || write.op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
             true,
         write.op == |ir|::OP_BORROW && (write.arg_b == |types|::REF_ACCESS_SHARED || disjoint_target) -> true,
         write.op == |ir|::OP_COLLECTION_WINDOW && (shared_window || disjoint_target) -> true,
-        (write.op == |ir|::OP_CALL || write.op == |ir|::OP_BOUNDARY_CALL) && call_preserves_field(program, facts, write, local, field) -> true,
+        (write.op == |ir|::OP_CALL || write.op == |ir|::OP_BOUNDARY_CALL) && (immutable_subject || call_preserves_field(program, facts, write, local, field)) ->
+            true,
         write.op == |ir|::OP_STORE_LOCAL && write.arg_a != local && write.arg_a > 0u32 && ((write.arg_a as u64) -| 1u64) < program.locals.length && |ir|::locals_at(program, (write.arg_a as u64) -| 1u64).type_id == write.type_id ->
             true,
         (write.op == |ir|::OP_FIELD_WRITE || write.op == |ir|::OP_INDEX_WRITE) && disjoint_target -> true,
