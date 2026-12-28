@@ -950,10 +950,10 @@ impl PreparedSideTable {
             specs: Vec::with_capacity(specialization_capacity),
             spec_type_args: Vec::with_capacity(type_arg_capacity),
             spec_lookup_index: SpecLookupIndex::default(),
-            spec_expr_types: Vec::with_capacity(specialized_expression_capacity),
-            spec_expr_symbols: Vec::with_capacity(specialized_expression_capacity),
-            spec_expr_coercions: Vec::with_capacity(specialized_expression_capacity),
-            spec_expr_consts: Vec::with_capacity(specialized_expression_capacity),
+            spec_expr_types: Vec::with_capacity(specialized_expression_capacity / 8),
+            spec_expr_symbols: Vec::new(),
+            spec_expr_coercions: Vec::new(),
+            spec_expr_consts: Vec::with_capacity(specialized_expression_capacity / 8),
             ..Self::default()
         }
     }
@@ -1604,6 +1604,54 @@ impl PreparedSideTable {
             entry_mut.specialized_consts = specialized_consts;
         }
         self.specs.get(slot).copied()
+    }
+
+    /// Populates the body expression span for a specialization while skipping
+    /// redundant per-specialization columns (monomorphic bodies fall back to
+    /// `TypedSideTable`/`ResolvedSideTable`; constant slices are committed only
+    /// when a body actually folds at least one constant).
+    pub fn initialize_specialization_body_span_selective(
+        &mut self,
+        spec_id: SpecId,
+        body_expression_base: u32,
+        body_expression_count: u32,
+        allocate_types: bool,
+    ) -> Option<SpecializationEntry> {
+        let slot = spec_id.zero_based_index();
+        let entry = self.specs.get(slot)?;
+        if entry.body_expression_count == 0 && body_expression_count > 0 {
+            let specialized_types = if allocate_types {
+                allocate_zeroed_slice(&mut self.spec_expr_types, body_expression_count)
+            } else {
+                DenseSliceRange::EMPTY
+            };
+            let entry_mut = &mut self.specs[slot];
+            entry_mut.body_expression_base = body_expression_base;
+            entry_mut.body_expression_count = body_expression_count;
+            entry_mut.specialized_types = specialized_types;
+            entry_mut.specialized_symbols = DenseSliceRange::EMPTY;
+            entry_mut.specialized_coercions = DenseSliceRange::EMPTY;
+            entry_mut.specialized_consts = DenseSliceRange::EMPTY;
+        }
+        self.specs.get(slot).copied()
+    }
+
+    /// Commits a non-empty per-specialization folded constant slice into
+    /// `spec_expr_consts` once a body folds at least one constant.
+    pub fn commit_specialized_consts(&mut self, spec_id: SpecId, folded_consts: &[u32]) {
+        let slot = spec_id.zero_based_index();
+        let Some(entry) = self.specs.get(slot) else {
+            return;
+        };
+        if folded_consts.is_empty() || entry.specialized_consts.length != 0 {
+            return;
+        }
+        let offset = u32::try_from(self.spec_expr_consts.len())
+            .expect("spec_expr_consts offset exceeds u32");
+        let length =
+            u32::try_from(folded_consts.len()).expect("spec_expr_consts length exceeds u32");
+        self.spec_expr_consts.extend_from_slice(folded_consts);
+        self.specs[slot].specialized_consts = DenseSliceRange::new(offset, length);
     }
 
     /// Writes any nonzero specialized type, symbol, coercion, and constant IDs for

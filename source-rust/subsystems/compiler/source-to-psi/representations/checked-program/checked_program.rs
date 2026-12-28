@@ -55,6 +55,8 @@ pub struct CheckedProgram {
     optimization: Option<terminal_codec::PendingOptimization>, // Present only when Psi optimizations ran and were rechecked.
     semantic_facts: Option<Arc<CheckedSemanticFacts>>, // `None` in default compilation; populated only under opt-in accounting.
     published: Option<terminal_codec::ClosedTerminalModule>, // Identity source after moving the module into publication.
+    tables_validated: bool, // True once `validate_rigid_values` succeeded and `CheckTables` were released.
+    guarantees_withheld: bool, // True once unpublishable `ensures` clauses were withheld on `elaboration.module`.
     cached_wire: std::sync::OnceLock<(
         Box<[u8]>,
         terminal_codec::ClosedTypeCatalog,
@@ -90,6 +92,8 @@ impl CheckedProgram {
             optimization,
             semantic_facts,
             published: None,
+            tables_validated: false,
+            guarantees_withheld: false,
             cached_wire: Default::default(),
             cached_identity: Default::default(),
         })
@@ -118,7 +122,7 @@ impl CheckedProgram {
         if let Some(&identity) = self.cached_identity.get() {
             return Ok(identity);
         }
-        if self.optimization.is_some() {
+        if self.optimization.is_some() || self.guarantees_withheld {
             let (bytes, types) =
                 terminal_codec::sealing::encode_closed_execution_module(&self.elaboration.module)?;
             let identity = terminal_psi::TerminalPsiIdentity {
@@ -154,14 +158,56 @@ impl CheckedProgram {
         self.prepare_for(self.elaboration.purpose)
     }
 
+    /// Validates that no rigid values remain in `elaboration.tables` and
+    /// immediately releases Stage 06 `CheckTables` before dependency admission
+    /// and Stage 07 sealing. For unoptimized portable programs, also withholds
+    /// unpublishable `ensures` clauses now so `canonical_identity()` matches
+    /// the final published identity without rehydrating the module later.
+    ///
+    /// Returns `Ok(true)` when `canonical_identity()` already reflects the
+    /// exact final published module identity (safe for pre-emit admission).
+    pub fn prepare_for_portable_admission(&mut self) -> Result<bool, PublicationError> {
+        if !self.tables_validated {
+            validate_rigid_values(&self.elaboration)?;
+            self.tables_validated = true;
+            drop_check_tables(&mut self.elaboration);
+        }
+        if self.published.is_none()
+            && self.elaboration.purpose == PublicationPurpose::Program
+            && self.optimization.is_none()
+            && !self.guarantees_withheld
+        {
+            let (withheld, any_withheld) = withhold_unpublishable_guarantees(
+                &mut self.elaboration.module,
+                self.semantic_facts.is_some(),
+            );
+            if !withheld.is_empty()
+                && let Some(existing) = self.semantic_facts.as_ref()
+            {
+                let mut combined = existing.as_ref().clone();
+                combined.withheld_guarantees.extend(withheld);
+                combined.sort_by_machine();
+                self.semantic_facts = Some(Arc::new(combined));
+            }
+            if any_withheld {
+                self.cached_identity = Default::default();
+                self.cached_wire = Default::default();
+            }
+            self.guarantees_withheld = true;
+        }
+        Ok(self.published.is_some() || self.optimization.is_some() || self.guarantees_withheld)
+    }
+
     /// Moves the checked module directly into publication, streaming portable
     /// publications straight into canonical Format 330 wire bytes so unpacked
-    /// `TerminalModule` bodies are released immediately at Stage 07. Returns
-    /// the lightweight remainder of `self` so downstream summaries can still
-    /// inspect `elaboration.sources`, `names`, and `calling_policy_requests`.
+    /// `TerminalModule` bodies are released immediately at Stage 07. When
+    /// `compact_remainder` is true on a portable `Program`, also drops heavy
+    /// source-map/name/conformance tables from `self.elaboration` while
+    /// retaining compact machine/boundary/supplied indices for summaries.
     pub fn prepare_publication_owned(
         mut self,
         kind: terminal_codec::TerminalPublication,
+        compact_remainder: bool,
     ) -> Result<(CheckedPublicationModule, Self), PublicationError> {
         let purpose = self.elaboration.purpose;
         if self.elaboration.purpose == PublicationPurpose::PackageReview
@@ -171,7 +217,7 @@ impl CheckedProgram {
                 "a reviewed inventory cannot be published as a program".into(),
             ));
         }
-        validate(&self.elaboration, self.module())?;
+        validate_with_tables(&self.elaboration, self.module(), !self.tables_validated)?;
         let lowered_instructions = self.elaboration.lowered_instruction_count();
         let request = FinalizePublicationRequest {
             purpose,
@@ -210,14 +256,15 @@ impl CheckedProgram {
                             self.semantic_facts.clone(),
                         )?
                     } else {
-                        let (withheld, _) = if self.optimization.is_some() {
-                            (Vec::new(), false)
-                        } else {
-                            withhold_unpublishable_guarantees(
-                                &mut module,
-                                self.semantic_facts.is_some(),
-                            )
-                        };
+                        let (withheld, _) =
+                            if self.optimization.is_some() || self.guarantees_withheld {
+                                (Vec::new(), false)
+                            } else {
+                                withhold_unpublishable_guarantees(
+                                    &mut module,
+                                    self.semantic_facts.is_some(),
+                                )
+                            };
                         let semantic_facts =
                             match (self.semantic_facts.as_ref(), withheld.is_empty()) {
                                 (None, _) => None,
@@ -252,16 +299,16 @@ impl CheckedProgram {
         // Proof checking and publication sealing have finished; release the
         // per-machine `CheckTables` and `seals` from the summary remainder so
         // downstream publication and native stages never retain them.
-        let tables = std::mem::take(&mut self.elaboration.tables.machines).into_values();
+        self.tables_validated = true;
+        drop_check_tables(&mut self.elaboration);
         let seals = std::mem::take(&mut self.seals);
-        if worker_budget::current_workers() > 1 && tables.len() >= 64 {
-            use worker_budget::prelude::*;
-            tables.into_par_iter().with_max_len(16).for_each(drop);
-        } else {
-            drop(tables);
-        }
         drop(seals);
-        self.elaboration.tables = Default::default();
+        if compact_remainder
+            && kind == terminal_codec::TerminalPublication::Portable
+            && purpose == PublicationPurpose::Program
+        {
+            compact_portable_elaboration(&mut self.elaboration);
+        }
         self.published = Some(prepared.module.clone());
         self.semantic_facts = semantic_facts;
         Ok((prepared, self))
@@ -296,7 +343,11 @@ impl CheckedProgram {
                     "a reviewed inventory cannot be published as a program".into(),
                 ));
             }
-            validate(&self.elaboration, published.module())?;
+            validate_with_tables(
+                &self.elaboration,
+                published.module(),
+                !self.tables_validated,
+            )?;
             return finish_closed_publication(
                 FinalizePublicationRequest {
                     purpose,
@@ -807,9 +858,146 @@ pub fn withhold_unpublishable_guarantees(
     (withheld, any_withheld)
 }
 
+fn drop_check_tables(elaboration: &mut Elaboration) {
+    let tables = std::mem::take(&mut elaboration.tables.machines).into_values();
+    if worker_budget::current_workers() > 1 && tables.len() >= 64 {
+        use worker_budget::prelude::*;
+        tables.into_par_iter().with_max_len(16).for_each(drop);
+    } else {
+        drop(tables);
+    }
+    elaboration.tables = Default::default();
+}
+
+fn compact_portable_elaboration(elaboration: &mut Elaboration) {
+    let mut sources = std::mem::take(&mut elaboration.sources);
+    let mut names = std::mem::take(&mut elaboration.names);
+    let clause_applications = std::mem::take(&mut elaboration.clause_applications);
+    let static_conformances = std::mem::take(&mut elaboration.static_conformances);
+    let external_provider_candidates =
+        std::mem::take(&mut elaboration.external_provider_candidates);
+    let domain_sources = std::mem::take(&mut elaboration.domain_sources);
+    let predicate_sources = std::mem::take(&mut elaboration.predicate_sources);
+    let callable_requires_origins = std::mem::take(&mut elaboration.callable_requires_origins);
+    let record_spans = std::mem::take(&mut elaboration.record_spans);
+    if worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        if sources.len() >= 64
+            && let Some(unique_sources) = sources.get_mut_if_unique()
+        {
+            std::mem::take(unique_sources)
+                .into_values()
+                .into_par_iter()
+                .with_max_len(32)
+                .for_each(drop);
+        }
+        if names.len() >= 64
+            && let Some(unique_names) = names.get_mut_if_unique()
+        {
+            std::mem::take(unique_names)
+                .into_values()
+                .into_par_iter()
+                .with_max_len(32)
+                .for_each(drop);
+        }
+    }
+    drop((
+        sources,
+        names,
+        clause_applications,
+        static_conformances,
+        external_provider_candidates,
+        domain_sources,
+        predicate_sources,
+        callable_requires_origins,
+        record_spans,
+    ));
+}
+
+fn count_rigid_values(elaboration: &Elaboration) -> (Option<String>, usize) {
+    if worker_budget::current_workers() > 1 && elaboration.tables.machines.len() >= 128 {
+        use worker_budget::prelude::*;
+        let entries: Vec<_> = elaboration.tables.machines.iter().collect();
+        let chunk_results: Vec<_> = entries
+            .par_chunks(128)
+            .map(|chunk| {
+                let mut local_first = None;
+                let mut local_count = 0usize;
+                for &(machine, row) in chunk {
+                    for (value, value_row) in row.values.iter() {
+                        if let Some(rigid) = value_row.rigid {
+                            if local_first.is_none() {
+                                local_first = Some(format!("({machine:?}, {value:?}, {rigid:?})"));
+                            }
+                            local_count += 1;
+                        }
+                    }
+                }
+                (local_first, local_count)
+            })
+            .collect();
+        let mut first_rigid = None;
+        let mut rigid_count = 0usize;
+        for (local_first, local_count) in chunk_results {
+            if first_rigid.is_none() {
+                first_rigid = local_first;
+            }
+            rigid_count += local_count;
+        }
+        (first_rigid, rigid_count)
+    } else {
+        let mut first_rigid = None;
+        let mut rigid_count = 0usize;
+        for (machine, row) in elaboration.tables.machines.iter() {
+            for (value, value_row) in row.values.iter() {
+                if let Some(rigid) = value_row.rigid {
+                    if first_rigid.is_none() {
+                        first_rigid = Some(format!("({machine:?}, {value:?}, {rigid:?})"));
+                    }
+                    rigid_count += 1;
+                }
+            }
+        }
+        (first_rigid, rigid_count)
+    }
+}
+
+fn validate_rigid_values(elaboration: &Elaboration) -> Result<(), PublicationError> {
+    let (first_rigid, rigid_count) = count_rigid_values(elaboration);
+    if rigid_count != 0 {
+        let first_rigid_text = first_rigid.as_deref().unwrap_or("None");
+        return Err(PublicationError::GenericCheckForm(
+            format!(
+                "abstract requirements: {} (first {:?}); check-form envelopes: {} (first {:?}); open source binders: {} (first {:?}); static-value machines: 0 (first None); rigid values: {} (first Some({}))",
+                elaboration.requirements.len(),
+                elaboration.requirements.first(),
+                elaboration.check_form_envelopes.len(),
+                elaboration
+                    .check_form_envelopes
+                    .first()
+                    .map(|row| row.machine),
+                elaboration.generic_binders.len(),
+                elaboration.generic_binders.first(),
+                rigid_count,
+                first_rigid_text,
+            )
+            .into_boxed_str(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate(
     elaboration: &Elaboration,
     module: &terminal_psi::TerminalModule,
+) -> Result<(), PublicationError> {
+    validate_with_tables(elaboration, module, true)
+}
+
+fn validate_with_tables(
+    elaboration: &Elaboration,
+    module: &terminal_psi::TerminalModule,
+    check_rigid_tables: bool,
 ) -> Result<(), PublicationError> {
     if elaboration.installation_bound_refinement.is_some() {
         return Err(PublicationError::InstallationReachRefinement);
@@ -824,52 +1012,11 @@ fn validate(
             static_count += 1;
         }
     }
-    let (first_rigid, rigid_count) =
-        if worker_budget::current_workers() > 1 && elaboration.tables.machines.len() >= 128 {
-            use worker_budget::prelude::*;
-            let entries: Vec<_> = elaboration.tables.machines.iter().collect();
-            let chunk_results: Vec<_> = entries
-                .par_chunks(128)
-                .map(|chunk| {
-                    let mut local_first = None;
-                    let mut local_count = 0usize;
-                    for &(machine, row) in chunk {
-                        for (value, value_row) in row.values.iter() {
-                            if let Some(rigid) = value_row.rigid {
-                                if local_first.is_none() {
-                                    local_first = Some((machine, value, rigid));
-                                }
-                                local_count += 1;
-                            }
-                        }
-                    }
-                    (local_first, local_count)
-                })
-                .collect();
-            let mut first_rigid = None;
-            let mut rigid_count = 0usize;
-            for (local_first, local_count) in chunk_results {
-                if first_rigid.is_none() {
-                    first_rigid = local_first;
-                }
-                rigid_count += local_count;
-            }
-            (first_rigid, rigid_count)
-        } else {
-            let mut first_rigid = None;
-            let mut rigid_count = 0usize;
-            for (machine, row) in elaboration.tables.machines.iter() {
-                for (value, value_row) in row.values.iter() {
-                    if let Some(rigid) = value_row.rigid {
-                        if first_rigid.is_none() {
-                            first_rigid = Some((machine, value, rigid));
-                        }
-                        rigid_count += 1;
-                    }
-                }
-            }
-            (first_rigid, rigid_count)
-        };
+    let (first_rigid, rigid_count) = if check_rigid_tables {
+        count_rigid_values(elaboration)
+    } else {
+        (None, 0)
+    };
     if !elaboration.requirements.is_empty()
         || !elaboration.static_reach_parameters.is_empty()
         || !elaboration.static_reach_applications.is_empty()
@@ -1232,5 +1379,173 @@ mod tests {
             .map(|clause| clause.obligation.get())
             .collect();
         assert_eq!(retained_obligations, vec![5]);
+    }
+
+    #[test]
+    fn prepare_for_portable_admission_releases_tables_withholds_guarantees_and_fails_closed_on_rigid_values()
+     {
+        use semantic_vocabulary::{
+            BlockId, ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue, EdgeId,
+            IntegerSign, IntegerType, ObligationId, Proposition, ScalarType,
+        };
+        use terminal_psi::{
+            Block, ContractClause, MachineContract, RegisterTargetApplicability, TerminalMachine,
+            TerminalModule, Terminator,
+        };
+
+        let make_program = |with_rigid: bool| {
+            let machine_id = MachineId::new(1).unwrap();
+            let entry = BlockId::new(1).unwrap();
+            let non_portable = ClauseIdentity {
+                values: vec![ClauseValue {
+                    carrier: ClauseCarrier::Scalar(ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                    )),
+                    operand: ClauseOperand::Construction {
+                        case: None,
+                        arguments: Vec::new(),
+                    },
+                }],
+                left: 0,
+                right: 0,
+            };
+            let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
+            contract.ensures.push(ContractClause {
+                obligation: ObligationId::new(1).unwrap(),
+                proposition: Proposition::DeclarationIdentity(non_portable),
+            });
+            let mut module = TerminalModule::for_entry(machine_id);
+            module.machines.push(TerminalMachine {
+                call_formations: Default::default(),
+                assembly_target_requirement: RegisterTargetApplicability::Any,
+                id: machine_id,
+                attachment: None,
+                ranked_scc: None,
+                structural_places: Default::default(),
+                block_entry_claims: Default::default(),
+                loan_completions: Default::default(),
+                content_identity_reshuffles: Default::default(),
+                content_partition_compositions: Default::default(),
+                entry,
+                blocks: vec![Block::plain(
+                    entry,
+                    Vec::new(),
+                    Terminator::ReturnUnit {
+                        edge: EdgeId::new(1).unwrap(),
+                        cleanup_actions: Vec::new(),
+                    },
+                )]
+                .into(),
+                contract,
+            });
+            let mut elaboration = Elaboration {
+                purpose: PublicationPurpose::Program,
+                installation_bound_refinement: None,
+                module,
+                tables: terminal_check_tables::CheckTables::default(),
+                sources: Default::default(),
+                boundaries: Default::default(),
+                boundary_owners: Default::default(),
+                boundary_files: Vec::new(),
+                build_record_names: Vec::new(),
+                record_spans: Vec::new(),
+                build_protocol_boundaries: Vec::new(),
+                build_request_boundaries: Vec::new(),
+                names: Default::default(),
+                callable_requires_origins: Default::default(),
+                data_type_requires_origins: Vec::new(),
+                data_requires_origins: Vec::new(),
+                domain_sources: Default::default(),
+                calling_relationship_spans: Vec::new(),
+                machines: Default::default(),
+                private_inputs: Vec::new(),
+                private_helpers: Vec::new(),
+                requirements: Vec::new(),
+                root_witness_callees: Vec::new(),
+                requirement_ceilings: Default::default(),
+                selections: Vec::new(),
+                applications: Vec::new(),
+                value_parameters: Default::default(),
+                generic_binders: Vec::new(),
+                generic_storage: Vec::new(),
+                nominal_types: Vec::new(),
+                nominal_calls: Vec::new(),
+                value_arguments: Default::default(),
+                generic_templates: Vec::new(),
+                conformance_witnesses: Vec::new(),
+                supplied: Vec::new(),
+                provider_candidate_intents: Vec::new(),
+                witness_boundary_conformances: Vec::new(),
+                undeclared: Vec::new(),
+                check_form_envelopes: Vec::new(),
+                static_reach_parameters: Vec::new(),
+                static_reach_applications: Vec::new(),
+                static_reach_summaries: Vec::new(),
+                generic_callable_declarations: Vec::new(),
+                reach: Default::default(),
+                external_provider_candidates: Vec::new(),
+                static_schemas: Vec::new(),
+                static_conformances: Vec::new(),
+                predicate_sources: Vec::new(),
+                clause_applications: Vec::new(),
+                build_selection_calls: Vec::new(),
+                calling_policy_requests: Vec::new(),
+                callback_bound_violations: Vec::new(),
+                boundary_display_names: Vec::new(),
+            };
+            let mut row = terminal_check_tables::MachineTables::default();
+            if with_rigid {
+                row.values.push(terminal_check_tables::values::ValueRow {
+                    scalar_type: terminal_check_tables::values::RigidType::DECLARED_AS,
+                    origin: terminal_check_tables::values::ValueOrigin::MachineParameter {
+                        position: 0,
+                    },
+                    rigid: Some(terminal_check_tables::values::RigidType(0)),
+                });
+            }
+            let pushed_id = elaboration.tables.machines.push(row);
+            assert_eq!(pushed_id, machine_id);
+            CheckedProgram {
+                elaboration,
+                seals: EvidenceSealList::default(),
+                optimization: None,
+                semantic_facts: None,
+                published: None,
+                tables_validated: false,
+                guarantees_withheld: false,
+                cached_wire: Default::default(),
+                cached_identity: Default::default(),
+            }
+        };
+
+        // Negative twin: rigid value in CheckTables fails closed.
+        let mut rigid_program = make_program(true);
+        assert!(matches!(
+            rigid_program.prepare_for_portable_admission(),
+            Err(PublicationError::GenericCheckForm(_))
+        ));
+
+        // Positive twin: releases CheckTables, withholds unpublishable ensures,
+        // and fixes canonical_identity() to match the published artifact identity.
+        let mut clean_program = make_program(false);
+        let ready = clean_program
+            .prepare_for_portable_admission()
+            .expect("valid checked program prepares cleanly");
+        assert!(ready);
+        assert!(clean_program.elaboration.tables.machines.is_empty());
+        assert!(
+            clean_program.module().machines[0]
+                .contract
+                .ensures
+                .is_empty()
+        );
+        let pre_emit_identity = clean_program.canonical_identity().expect("identity");
+        let (prepared_pub, remainder) = clean_program
+            .prepare_publication_owned(terminal_codec::TerminalPublication::Portable, true)
+            .expect("owned portable publication succeeds");
+        let published = prepared_pub.publish().expect("publish");
+        assert_eq!(published.artifact.view().identity(), pre_emit_identity);
+        assert!(remainder.elaboration.sources.is_empty());
+        assert!(remainder.elaboration.names.is_empty());
     }
 }

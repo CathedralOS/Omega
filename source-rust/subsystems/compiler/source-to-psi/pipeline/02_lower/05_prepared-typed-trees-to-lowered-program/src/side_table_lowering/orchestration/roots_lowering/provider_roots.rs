@@ -12,9 +12,7 @@ pub(super) struct ProviderRootsConfig<'a> {
     pub(super) prepared_provider_selections: &'a [PreparedProviderSelection],
     pub(super) publication: terminal_codec::TerminalPublication,
     pub(super) entry: MachineId,
-    pub(super) prelude_reuse: BuildPreludeLoweringReuse<'a>,
-    pub(super) matched_prelude_declarations:
-        Option<&'a prelude_declarations::BuildPreludeDeclarations>,
+    pub(super) has_prelude_snapshot: bool,
     pub(super) frozen_tail_hit: Option<std::sync::Arc<prelude_declarations::FrozenPreludeTail>>,
 }
 
@@ -28,20 +26,17 @@ pub(super) type TailCapture = (
     )>,
 );
 
-pub(super) fn finalize_provider_roots(
+pub(super) fn prepare_provider_roots(
     config: ProviderRootsConfig<'_>,
     mut context: SideTableContext<'_>,
     mut elaboration: Elaboration,
+    mathematics: MathematicalSignature,
     callback_plans: std::collections::VecDeque<CallbackPlan>,
     wasm_members: Vec<wasm_providers::Member>,
     collected_calls: Vec<SideTableCallSite>,
+    scratch_stats: SideTableScratchStats,
     tail_capture: TailCapture,
-) -> Checked<(
-    Elaboration,
-    Vec<SideTableCallSite>,
-    SideTableLoweredRoots,
-    Vec<LoweredRequirement>,
-)> {
+) -> Checked<LoweredSideTableBodies> {
     let ProviderRootsConfig {
         input,
         sources,
@@ -51,8 +46,7 @@ pub(super) fn finalize_provider_roots(
         prepared_provider_selections,
         publication,
         entry,
-        prelude_reuse,
-        matched_prelude_declarations,
+        has_prelude_snapshot,
         frozen_tail_hit,
     } = config;
     let (
@@ -477,15 +471,16 @@ pub(super) fn finalize_provider_roots(
         specialized_boundary_methods: context.specialized_boundary_methods.clone(),
     };
     let frozen_tail_commit = pending_tail_plan.take().and_then(|pending| {
+        if !has_prelude_snapshot {
+            return None;
+        }
         let (pre_id, added_id) = captured_tail_identities.take()?;
-        let snapshot = matched_prelude_declarations?;
         if captured_tail_names.len()
             != (pending.last_machine_id.get() - pending.first_machine_id.get() + 1) as usize
         {
             return None;
         }
         Some((
-            snapshot,
             pending,
             captured_tail_names,
             captured_tail_calls,
@@ -493,7 +488,7 @@ pub(super) fn finalize_provider_roots(
             added_id,
         ))
     });
-    attach_prepared_providers(
+    let (policy_selections, native_boundaries) = prepare_provider_contracts(
         entry,
         &mut elaboration,
         PreparedProviderInputs {
@@ -502,322 +497,131 @@ pub(super) fn finalize_provider_roots(
             lowered_requirements: &context.lowered_requirements,
             native_services: target.native_services,
             roots: &roots,
-            sources,
         },
-        prelude_reuse.finished_storage,
-        frozen_tail_hit
-            .as_ref()
-            .map(|tail| tail.elaboration.as_ref()),
-        frozen_tail_commit,
     )?;
-    wasm_providers::attach(
-        &mut elaboration,
-        prepared_provider_selections,
-        &wasm_members,
-    )
-    .map_err(|reason| Unserved::Declaration(reason).at_machine(entry))?;
-    queue_native_callback_conformances(
-        entry,
-        &mut elaboration,
-        &context,
+    let post_storage = extract_post_storage(
+        &mut context,
+        callback_plans,
+        wasm_members,
         &roots.native_callbacks,
         &conformance_members,
         sources,
-    )?;
-    // The callback template commits to the final contract, including the write frame inferred during storage planning.
-    attach_static_callback_conformance_questions(&callback_plans, &context, &mut elaboration);
-    let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
-    attach_side_table_closed_reach_applications(
-        callback_plans,
-        &context,
-        &mut elaboration.module,
-        &mut identities,
-    )?;
-    attach_boundary_slot_specialization_identities(
-        &context,
-        &mut elaboration.module,
-        &mut identities,
+        policy_selections,
+        native_boundaries,
     );
-    elaboration.module.identities = identities.build();
-    elaboration.private_helpers = roots
+    roots.specializations = context.spec_to_machine;
+    let lowered_requirements = context.lowered_requirements;
+    // `context` drops here at the end of Stage 05a; `LoweredSideTableBodies`
+    // retains zero borrows of frozen syntax or Stages 02–04 side-tables.
+    Ok(LoweredSideTableBodies {
+        entry,
+        has_entry_specialization: input.entry_specialization.is_some(),
+        publication,
+        elaboration,
+        mathematics,
+        extra_roots: roots,
+        requirements: lowered_requirements,
+        calls: collected_calls,
+        scratch_stats,
+        post_storage,
+        frozen_tail_hit,
+        frozen_tail_commit,
+    })
+}
+
+pub(in crate::side_table_lowering) fn finish_provider_roots(
+    bodies: LoweredSideTableBodies,
+    request: SideTableFinishRequest<'_>,
+) -> Checked<SideTableLoweredOutput> {
+    let LoweredSideTableBodies {
+        entry,
+        has_entry_specialization,
+        publication,
+        mut elaboration,
+        mathematics,
+        extra_roots,
+        requirements,
+        calls,
+        scratch_stats,
+        post_storage,
+        frozen_tail_hit,
+        frozen_tail_commit,
+    } = bodies;
+    let SideTableFinishRequest {
+        sources,
+        prepared_provider_selections,
+        prelude_reuse,
+    } = request;
+
+    let capture_tail =
+        frozen_tail_commit
+            .as_ref()
+            .map(|(pending, _, _, pre_identities, added_identities)| {
+                crate::elaboration::TailStorageCapture {
+                    first_machine_id: pending.first_machine_id,
+                    last_machine_id: pending.last_machine_id,
+                    pre_identities,
+                    added_identities,
+                }
+            });
+    let captured_elab = crate::elaboration::finish_side_table_storage(
+        entry,
+        &mut elaboration,
+        crate::elaboration::FinishSideTableStorageOptions {
+            sources,
+            prelude_ledger: prelude_reuse.finished_storage,
+            frozen_tail: frozen_tail_hit
+                .as_ref()
+                .map(|tail| tail.elaboration.as_ref()),
+            capture_tail,
+        },
+    )?;
+    if let (Some(snapshot), Some((pending, tail_names, tail_calls, _, _)), Some(frozen_elab)) = (
+        prelude_reuse.declarations,
+        frozen_tail_commit,
+        captured_elab,
+    ) {
+        snapshot.record_tail_plan(
+            pending,
+            tail_names,
+            tail_calls,
+            std::sync::Arc::new(frozen_elab),
+        );
+    }
+    if !extra_roots.policy_machines.is_empty() {
+        populate_side_table_proof_scope(
+            &mut elaboration,
+            semantic_vocabulary::compiler_evaluation::DeclarationCustody::Missing,
+            sources.map(|files| (&extra_roots, files)),
+        );
+    }
+    apply_post_storage(
+        entry,
+        &mut elaboration,
+        prepared_provider_selections,
+        post_storage,
+    )?;
+    elaboration.private_helpers = extra_roots
         .private_helpers
         .iter()
         .copied()
-        .filter(|machine| *machine != entry || input.entry_specialization.is_none())
+        .filter(|machine| *machine != entry || !has_entry_specialization)
         .collect();
-    roots.specializations = context.spec_to_machine;
     if publication == terminal_codec::TerminalPublication::Invocation
         && let Some(files) = sources
     {
         populate_side_table_proof_scope(
             &mut elaboration,
             semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
-            Some((&roots, files)),
+            Some((&extra_roots, files)),
         );
     }
-    Ok((
+    Ok(SideTableLoweredOutput {
         elaboration,
-        collected_calls,
-        roots,
-        context.lowered_requirements,
-    ))
-}
-
-pub(in crate::side_table_lowering) fn queue_native_callback_conformances(
-    entry: MachineId,
-    elaboration: &mut Elaboration,
-    context: &context::SideTableContext<'_>,
-    callbacks: &[context::LoweredNativeCallback],
-    conformance_members: &[SideTableLoweredConformanceMember],
-    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
-) -> Checked<()> {
-    if callbacks.is_empty() {
-        return Ok(());
-    }
-    let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
-    for callback in callbacks {
-        let boundary_id = callback.inbound_boundary;
-        let Some(boundary) = elaboration.module.boundary_machine(boundary_id) else {
-            continue;
-        };
-        let member_info = conformance_members
-            .iter()
-            .find(|member| member.machine_id == callback.body_machine);
-        let (conformance_symbol_id, provider_name, package): (
-            u32,
-            String,
-            Option<semantic_vocabulary::PackageKeyIdentity>,
-        ) = if let Some(member) = member_info {
-            let conformance_name = context
-                .item_for_symbol(member.conformance_symbol_id)
-                .and_then(|handle| match context.syntax.items.item(handle) {
-                    syntax_trees::item::Item::Conformance(conformance) => conformance
-                        .alias
-                        .as_ref()
-                        .map(|alias| alias.as_str(context.syntax).to_owned()),
-                    _ => None,
-                })
-                .unwrap_or_else(|| format!("{}Provider", callback.inbound_owner_name));
-            let package = context
-                .item_for_symbol(member.conformance_symbol_id)
-                .and_then(|handle| match context.syntax.items.item(handle) {
-                    syntax_trees::item::Item::Conformance(conformance) => {
-                        let source_id = conformance
-                            .alias
-                            .as_ref()
-                            .unwrap_or(&conformance.trait_name)
-                            .source_span()
-                            .source_id;
-                        sources
-                            .and_then(|map| map.get(source_id))
-                            .and_then(|file| file.package_identity)
-                    }
-                    _ => None,
-                });
-            (member.conformance_symbol_id, conformance_name, package)
-        } else {
-            (
-                callback.body_machine.get() as u32,
-                format!("{}Provider", callback.inbound_owner_name),
-                None,
-            )
-        };
-        let provider_declaration = identities.intern(&provider_name);
-        let already_queued = elaboration.static_conformances.iter().any(|question| {
-            question.implementation
-                == terminal_check_tables::contracts::StaticImplementation::Machine(
-                    callback.body_machine,
-                )
-                && question
-                    .provider
-                    .as_ref()
-                    .is_some_and(|provider| provider.boundary == boundary_id)
-        });
-        if already_queued {
-            continue;
-        }
-        let scalar_parameters: Vec<terminal_psi::ValueDeclaration> = boundary
-            .scalar_parameters
-            .iter()
-            .enumerate()
-            .map(|(index, &scalar_type)| terminal_psi::ValueDeclaration {
-                id: semantic_vocabulary::ValueId::new((index as u64) + 1)
-                    .expect("nonzero value id"),
-                scalar_type,
-                qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
-            })
-            .collect();
-        let result = match &boundary.result {
-            terminal_psi::BoundaryMachineResult::Unit => terminal_psi::TerminalMachineResult::Unit,
-            terminal_psi::BoundaryMachineResult::Scalar(qualified_scalar) => {
-                terminal_psi::TerminalMachineResult::Scalar(terminal_psi::ValueDeclaration {
-                    id: semantic_vocabulary::ValueId::new((scalar_parameters.len() as u64) + 1)
-                        .expect("nonzero result value id"),
-                    scalar_type: qualified_scalar.scalar_type,
-                    qualifications: qualified_scalar.qualifications,
-                })
-            }
-            terminal_psi::BoundaryMachineResult::Structural(structural) => {
-                terminal_psi::TerminalMachineResult::Structural(
-                    terminal_psi::StructuralResultDeclaration {
-                        place: semantic_vocabulary::PlaceId::new(
-                            (boundary.structural_parameters.len() as u64) + 1,
-                        )
-                        .expect("nonzero result place id"),
-                        structural_type: structural.structural_type,
-                        multiplicity: structural.multiplicity,
-                        qualifications: structural.qualifications.clone(),
-                        projected_qualifications: structural.projected_qualifications.clone(),
-                        reference_sources: Vec::new(),
-                    },
-                )
-            }
-        };
-        let mut ensures: Vec<terminal_psi::ContractClause> = boundary
-            .scalar_ensures
-            .iter()
-            .enumerate()
-            .map(|(index, proposition)| terminal_psi::ContractClause {
-                obligation: semantic_vocabulary::ObligationId::new((index as u64) + 1)
-                    .expect("nonzero obligation id"),
-                proposition: proposition.clone(),
-            })
-            .collect();
-        for guarantee in &boundary.content_guarantees {
-            if let terminal_psi::BoundaryContentGuarantee::Conservation(conservation) = guarantee {
-                let next_id = (ensures.len() as u64) + 1;
-                ensures.push(terminal_psi::ContractClause {
-                    obligation: semantic_vocabulary::ObligationId::new(next_id)
-                        .expect("nonzero obligation id"),
-                    proposition: semantic_vocabulary::Proposition::ContentConservation(
-                        conservation.conservation.clone(),
-                    ),
-                });
-            }
-        }
-        let proof = terminal_psi::MachineContract {
-            id: semantic_vocabulary::ContractId::new(1).expect("nonzero contract id"),
-            declaration: None,
-            selected_application: None,
-            parameters: scalar_parameters.clone(),
-            parameter_order: boundary.parameter_order.clone(),
-            structural_parameters: boundary.structural_parameters.clone(),
-            result: result.clone(),
-            result_lifetimes: None,
-            entry_claims: Vec::new(),
-            declared_service_reach: None,
-            declared_synchronous_entries: None,
-            declared_crash_routes: None,
-            declared_suspension: None,
-            declared_blocking: None,
-            declared_must_suspend: false,
-            declared_must_block: false,
-            declared_must_crash: false,
-            published_may_suspend: boundary
-                .declaration
-                .as_ref()
-                .is_some_and(|decl| decl.source.published_may_suspend),
-            published_may_block: boundary
-                .declaration
-                .as_ref()
-                .is_some_and(|decl| decl.source.published_may_block),
-            closed_reach_application: None,
-            published_service_ceiling: boundary.published_service_ceiling.clone(),
-            published_synchronous_entries: boundary.published_synchronous_entries.clone(),
-            published_writes: None,
-            termination: if boundary.unconditional_termination {
-                semantic_vocabulary::Termination::Terminates
-            } else {
-                semantic_vocabulary::Termination::NoGuarantee
-            },
-            content_entry_claims: Vec::new(),
-            crash_routes: boundary.crash_routes.clone(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
-            membership_requires: boundary.membership_requires.clone(),
-            membership_ensures: boundary.membership_ensures.clone(),
-            termination_premises: Vec::new(),
-            requires: boundary.scalar_requires.clone(),
-            source_checked_requires: Vec::new(),
-            ensures,
-            outcome_specific_ensures: Vec::new(),
-        };
-        let required = terminal_check_tables::contracts::CallableHeader {
-            scalar_parameters,
-            parameter_order: boundary.parameter_order.clone(),
-            structural_parameters: boundary.structural_parameters.clone(),
-            result,
-            proof,
-            crash_policy: semantic_vocabulary::CallableCrashPolicy::Closed,
-        };
-        let invocations = elaboration
-            .module
-            .execution
-            .callables
-            .boundary_envelope(boundary_id)
-            .map(|envelope| envelope.invocations.clone())
-            .unwrap_or_else(|| {
-                boundary
-                    .published_synchronous_entries
-                    .iter()
-                    .copied()
-                    .map(terminal_psi::TerminalCallableInvocation::Service)
-                    .collect()
-            });
-        let envelope = terminal_check_tables::contracts::StaticCallableEnvelope {
-            service_reach: terminal_check_tables::contracts::StaticServiceCeiling::Closed(
-                boundary.published_service_ceiling.clone(),
-            ),
-            invocations,
-            suspends: boundary
-                .declaration
-                .as_ref()
-                .is_some_and(|decl| decl.source.published_may_suspend),
-            blocks: boundary
-                .declaration
-                .as_ref()
-                .is_some_and(|decl| decl.source.published_may_block),
-            termination: if boundary.unconditional_termination {
-                terminal_psi::TerminalCallableTermination::Terminates {
-                    premises: Vec::new(),
-                }
-            } else {
-                terminal_psi::TerminalCallableTermination::NotGuaranteed
-            },
-        };
-        let declaration_handle = symbols::SymbolHandle::from_parts(conformance_symbol_id.max(1), 1);
-        let requirement_handle =
-            symbols::SymbolHandle::from_parts(callback.inbound_trait_symbol.max(1), 1);
-        let source_requirement = format!(
-            "{}::{}",
-            callback.inbound_owner_name, callback.inbound_method_name
-        );
-        let source_candidate = format!("{provider_name}::{}", callback.inbound_method_name);
-        elaboration.static_conformances.push(
-            terminal_check_tables::contracts::StaticConformanceQuestion {
-                declaration: declaration_handle,
-                requirement: requirement_handle,
-                application: Box::from(callback.inbound_owner_name.as_ref()),
-                implementation: terminal_check_tables::contracts::StaticImplementation::Machine(
-                    callback.body_machine,
-                ),
-                captured_scalars: Vec::new(),
-                required,
-                envelope,
-                provider: Some(terminal_check_tables::contracts::StaticProviderCandidate {
-                    boundary: boundary_id,
-                    declaration: terminal_psi::NominalDeclarationIdentity::new(
-                        provider_declaration,
-                    ),
-                    provider_identity: provider_name.into_boxed_str(),
-                    source_requirement: source_requirement.into_boxed_str(),
-                    source_candidate: source_candidate.into_boxed_str(),
-                    package,
-                }),
-            },
-        );
-    }
-    elaboration.module.identities = identities.build();
-    let _ = entry;
-    Ok(())
+        mathematics,
+        extra_roots,
+        requirements,
+        calls,
+        scratch_stats,
+    })
 }

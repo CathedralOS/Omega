@@ -1124,10 +1124,9 @@ pub(super) fn evaluate_const_expression_inner(
 #[inline]
 fn body_child_const_id(
     dense_index: &DenseSyntaxIndex,
-    prepared: &PreparedSideTable,
     spec_base: u32,
     spec_count: u32,
-    consts_offset: usize,
+    folded_consts: &[u32],
     child: ExpressionHandle,
 ) -> Option<ConstValueId> {
     if !child.is_valid() {
@@ -1138,7 +1137,7 @@ fn body_child_const_id(
     if local >= spec_count {
         return None;
     }
-    ConstValueId::new(prepared.spec_expr_consts[consts_offset + local as usize])
+    ConstValueId::new(folded_consts[local as usize])
 }
 
 pub(super) struct BodyConstEvalScope<'a> {
@@ -1146,7 +1145,7 @@ pub(super) struct BodyConstEvalScope<'a> {
     pub(super) expression_symbol: Option<u32>,
     pub(super) spec_base: u32,
     pub(super) spec_count: u32,
-    pub(super) consts_offset: usize,
+    pub(super) folded_consts: &'a [u32],
     pub(super) owner_symbol_id: u32,
     pub(super) spec_const_env: &'a [(SymbolId, ConstValueId)],
 }
@@ -1154,8 +1153,8 @@ pub(super) struct BodyConstEvalScope<'a> {
 /// Bottom-up constant evaluator for expressions inside a specialized machine body.
 ///
 /// Called in reverse pre-order (children before parents) so child constant IDs are
-/// read directly from `prepared.spec_expr_consts` in O(1) without allocating a
-/// whole-program `FoldIndex` or polluting `prepared.expression_consts`.
+/// read directly from the reused `folded_consts` scratch buffer in O(1) without
+/// allocating a whole-program `FoldIndex` or polluting `prepared.expression_consts`.
 pub(super) fn fold_body_expression_const(
     inputs: IndexedPreparationInputs<'_>,
     prepared: &mut PreparedSideTable,
@@ -1169,7 +1168,7 @@ pub(super) fn fold_body_expression_const(
         expression_symbol,
         spec_base,
         spec_count,
-        consts_offset,
+        folded_consts,
         owner_symbol_id,
         spec_const_env,
     } = scope;
@@ -1262,10 +1261,9 @@ pub(super) fn fold_body_expression_const(
             if block.statements.is_empty() && block.tail.is_valid() {
                 return body_child_const_id(
                     dense_index,
-                    prepared,
                     spec_base,
                     spec_count,
-                    consts_offset,
+                    folded_consts,
                     block.tail,
                 );
             }
@@ -1330,10 +1328,9 @@ pub(super) fn fold_body_expression_const(
         ExpressionNode::Unary(unary) => {
             let operand_id = body_child_const_id(
                 dense_index,
-                prepared,
                 spec_base,
                 spec_count,
-                consts_offset,
+                folded_consts,
                 unary.operand,
             )?;
             let operand_value = prepared.const_value(operand_id)?;
@@ -1355,10 +1352,9 @@ pub(super) fn fold_body_expression_const(
             let cast = syntax.expressions.cast(*cast_handle);
             let inner_id = body_child_const_id(
                 dense_index,
-                prepared,
                 spec_base,
                 spec_count,
-                consts_offset,
+                folded_consts,
                 cast.value,
             )?;
             let inner_value = prepared.const_value(inner_id)?;
@@ -1461,18 +1457,16 @@ pub(super) fn fold_body_expression_const(
             } else {
                 let left_id = body_child_const_id(
                     dense_index,
-                    prepared,
                     spec_base,
                     spec_count,
-                    consts_offset,
+                    folded_consts,
                     binary.left,
                 )?;
                 let right_id = body_child_const_id(
                     dense_index,
-                    prepared,
                     spec_base,
                     spec_count,
-                    consts_offset,
+                    folded_consts,
                     binary.right,
                 )?;
                 let left_value = prepared.const_value(left_id)?;
@@ -1516,10 +1510,9 @@ pub(super) fn fold_body_expression_const(
         ExpressionNode::Indexed(indexed) => {
             let index_id = body_child_const_id(
                 dense_index,
-                prepared,
                 spec_base,
                 spec_count,
-                consts_offset,
+                folded_consts,
                 indexed.index,
             )?;
             let element_index = match prepared.const_value(index_id)? {
@@ -1595,10 +1588,9 @@ pub(super) fn fold_body_expression_const(
                     let element_id = if in_body {
                         body_child_const_id(
                             dense_index,
-                            prepared,
                             spec_base,
                             spec_count,
-                            consts_offset,
+                            folded_consts,
                             element_expr,
                         )?
                     } else {
@@ -1620,10 +1612,9 @@ pub(super) fn fold_body_expression_const(
                 if !spec_const_env.is_empty()
                     && let Some(collection_id) = body_child_const_id(
                         dense_index,
-                        prepared,
                         spec_base,
                         spec_count,
-                        consts_offset,
+                        folded_consts,
                         indexed.collection,
                     )
                     && let Some(element_value) =
@@ -1717,10 +1708,9 @@ pub(super) fn fold_body_expression_const(
                         let field_id = if in_body {
                             body_child_const_id(
                                 dense_index,
-                                prepared,
                                 spec_base,
                                 spec_count,
-                                consts_offset,
+                                folded_consts,
                                 field.value,
                             )?
                         } else {
@@ -1743,10 +1733,9 @@ pub(super) fn fold_body_expression_const(
                 if !spec_const_env.is_empty()
                     && let Some(receiver_id) = body_child_const_id(
                         dense_index,
-                        prepared,
                         spec_base,
                         spec_count,
-                        consts_offset,
+                        folded_consts,
                         member.receiver,
                     )
                     && let Some(field_value) =

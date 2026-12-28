@@ -9,11 +9,9 @@ pub(in crate::side_table_lowering) struct PreparedProviderInputs<'a> {
     pub lowered_requirements: &'a [LoweredRequirement],
     pub native_services: &'a [NativeServiceInput<'a>],
     pub roots: &'a SideTableLoweredRoots,
-    pub sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
 }
 
-pub(in crate::side_table_lowering) type FrozenTailCommit<'a> = (
-    &'a prelude_declarations::BuildPreludeDeclarations,
+pub(in crate::side_table_lowering) type OwnedFrozenTailCommit = (
     prelude_declarations::PendingTailPlanRecord,
     Vec<crate::MachineNames>,
     Vec<SideTableCallSite>,
@@ -21,23 +19,24 @@ pub(in crate::side_table_lowering) type FrozenTailCommit<'a> = (
     Vec<std::sync::Arc<str>>,
 );
 
-pub(in crate::side_table_lowering) fn attach_prepared_providers(
+/// Runs the pre-storage half of prepared provider attachment (provider
+/// contracts and fixed-image providers) and extracts compact owned policy
+/// metadata so `finish_side_table_storage` and `attach_provider_policies` can
+/// run after all frontend side-tables are dropped.
+pub(in crate::side_table_lowering) fn prepare_provider_contracts(
     entry: MachineId,
     elaboration: &mut Elaboration,
     inputs: PreparedProviderInputs<'_>,
-    finished_prelude_storage: Option<
-        &crate::elaboration::prelude_storage::FinishedPreludeStorageLedger,
-    >,
-    frozen_tail: Option<&crate::elaboration::prelude_storage::FrozenTailElaboration>,
-    frozen_tail_commit: Option<FrozenTailCommit<'_>>,
-) -> Checked<()> {
+) -> Checked<(
+    Vec<OwnedProviderPolicySelection>,
+    Vec<semantic_vocabulary::BoundaryMachineId>,
+)> {
     let PreparedProviderInputs {
         selections: prepared_provider_selections,
         conformance_members,
         lowered_requirements,
         native_services,
         roots,
-        sources,
     } = inputs;
     let mut flat_parameters: Vec<&str> = Vec::new();
     let mut method_param_ranges: Vec<(usize, usize)> = Vec::new();
@@ -249,44 +248,29 @@ pub(in crate::side_table_lowering) fn attach_prepared_providers(
         prepared_provider_selections,
         lowered_requirements,
     );
-    let capture_tail =
-        frozen_tail_commit
-            .as_ref()
-            .map(|(_, pending, _, _, pre_identities, added_identities)| {
-                crate::elaboration::TailStorageCapture {
-                    first_machine_id: pending.first_machine_id,
-                    last_machine_id: pending.last_machine_id,
-                    pre_identities,
-                    added_identities,
-                }
-            });
-    let captured_elab = crate::elaboration::finish_side_table_storage(
-        entry,
-        elaboration,
-        crate::elaboration::FinishSideTableStorageOptions {
-            sources,
-            prelude_ledger: finished_prelude_storage,
-            frozen_tail,
-            capture_tail,
-        },
-    )?;
-    if let (Some((snapshot, pending, tail_names, tail_calls, _, _)), Some(frozen_elab)) =
-        (frozen_tail_commit, captured_elab)
-    {
-        snapshot.record_tail_plan(
-            pending,
-            tail_names,
-            tail_calls,
-            std::sync::Arc::new(frozen_elab),
-        );
-    }
-    if !roots.policy_machines.is_empty() {
-        populate_side_table_proof_scope(
-            elaboration,
-            semantic_vocabulary::compiler_evaluation::DeclarationCustody::Missing,
-            sources.map(|files| (roots, files)),
-        );
-    }
+    let policy_selections = provider_inputs
+        .iter()
+        .map(|sel| OwnedProviderPolicySelection {
+            calling_origin: sel.calling_origin.clone(),
+            composition_mode: sel.composition_mode,
+            schema_name: std::sync::Arc::from(sel.schema_name),
+            schema_application: sel.schema_application.map(std::sync::Arc::from),
+            package: sel.package,
+            calling_policy: sel.calling_policy,
+            selected: sel.selected,
+            exported: sel.exported,
+            methods: sel
+                .methods
+                .iter()
+                .map(|method| OwnedProviderPolicyMethod {
+                    boundary_id: method.boundary_id,
+                    requirement_owner: std::sync::Arc::from(method.requirement_owner),
+                    requirement_name: std::sync::Arc::from(method.requirement_name),
+                    physical_entry: method.physical_entry.cloned(),
+                })
+                .collect(),
+        })
+        .collect();
     // Match the same resolved requirements as attach_native_services. A package
     // may supply only some methods natively, even within a single receiver.
     let native_boundaries: Vec<_> = lowered_requirements
@@ -298,9 +282,7 @@ pub(in crate::side_table_lowering) fn attach_prepared_providers(
         })
         .map(|binding| binding.boundary)
         .collect();
-    attach_provider_policies(elaboration, &provider_inputs, &native_boundaries)
-        .map_err(unsupported)?;
-    Ok(())
+    Ok((policy_selections, native_boundaries))
 }
 
 pub(in crate::side_table_lowering) fn attach_side_table_fixed_image_providers(

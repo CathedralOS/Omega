@@ -1485,6 +1485,15 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                 if let Some(type_id) = typed.typed.expression_type(expr_slot) {
                     seed_type(type_id, &mut visited_types, &mut type_worklist);
                 }
+                if let Some(call_target) = typed.typed.call_target_for_expression(expr_slot) {
+                    enqueue_reference(
+                        call_target,
+                        &mut visited_symbols,
+                        &mut symbol_worklist,
+                        &mut visited_specs,
+                        &mut spec_worklist,
+                    );
+                }
                 if let Some(symbol_raw) = typed.resolved.expr_syms.get_raw_slot(expr_slot as usize)
                 {
                     enqueue_reference(

@@ -492,6 +492,23 @@ impl PlannedProduct {
         std::mem::take(&mut self.source.parsed.syntax)
     }
 
+    /// Release Build-only handles (`build_frontend` and `query_authors`, plus
+    /// dependency `suppliers` on `--emit-psi` where native component compilation
+    /// never runs) after `open_products` and import advisory collection finish.
+    pub fn release_unique_build_state(&mut self, drop_suppliers: bool) {
+        self.build_frontend = Default::default();
+        self.query_authors = None;
+        if drop_suppliers {
+            for (_, supplier) in std::mem::take(&mut self.suppliers) {
+                supplier.parallel_drop();
+            }
+        } else {
+            for (_, supplier) in &mut self.suppliers {
+                supplier.release_unique_build_state(false);
+            }
+        }
+    }
+
     /// Release Build-stage frontend snapshots on this Product and its dependency
     /// suppliers while keeping the shared source catalogue and parsed-unit table
     /// intact for any packages or targets still opening.

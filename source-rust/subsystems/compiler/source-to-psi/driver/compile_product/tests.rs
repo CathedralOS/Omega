@@ -626,17 +626,33 @@ fn admission_beside_publication_reaches_the_verdict_a_later_request_reaches() {
                 )
                 .expect("admission never fails the shared source judgment")
             };
-            let settled = compile(DependencyAdmission::BesidePublication);
+            let settled = compile(DependencyAdmission::BesidePublication {
+                retain_reaches: true,
+            });
+            let settled_without_reaches = compile(DependencyAdmission::BesidePublication {
+                retain_reaches: false,
+            });
             let requested = compile(DependencyAdmission::OnRequest);
-            // Without an executed optimization, publication fixes the identity
-            // admission reads, so the verdict must wait.
-            assert_eq!(settled.settled_admissions.len(), usize::from(optimized));
+            // `prepare_for_portable_admission` withholds unpublishable ensures
+            // before dependency admission, so both optimized and unoptimized
+            // publications settle admission beside publication without
+            // rehydrating the sealed module afterwards.
+            assert_eq!(settled.settled_admissions.len(), 1);
+            assert_eq!(settled_without_reaches.settled_admissions.len(), 1);
+            assert!(settled_without_reaches.settled_reaches.is_empty());
             assert!(requested.settled_admissions.is_empty());
             let early = settled.admit_dependency_uses(&stage, &calling_targets);
+            let early_without_reaches =
+                settled_without_reaches.admit_dependency_uses(&stage, &calling_targets);
             let late = requested.admit_dependency_uses(&stage, &calling_targets);
             assert_eq!(early.is_ok(), admitted, "{early:?}");
             assert_eq!(early, late);
+            assert_eq!(early_without_reaches, late);
             assert_eq!(settled.psi.to_bytes(), requested.psi.to_bytes());
+            assert_eq!(
+                settled_without_reaches.psi.to_bytes(),
+                requested.psi.to_bytes()
+            );
         }
     }
 }

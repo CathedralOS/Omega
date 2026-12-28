@@ -20,15 +20,24 @@ pub(in super::super) struct DependencyAdmissionInputs<'product> {
 
 impl DependencyAdmissionInputs<'_> {
     /// Validates dependency reach ceilings across `targets` (or the portable entry
-    /// when `targets` is empty) against the source policy.
+    /// when `targets` is empty) against the source policy without retaining
+    /// per-target `SettledTargetReach` closures or `ReusableModuleAnalyses`.
     pub(in super::super) fn admit(&self, targets: &[&str]) -> Result<(), Vec<Diagnostic>> {
-        let _ = self.admit_with_reaches(targets)?;
+        let _ = self.admit_with_options(targets, false)?;
         Ok(())
     }
 
     pub(in super::super) fn admit_with_reaches(
         &self,
         targets: &[&str],
+    ) -> Result<Vec<super::super::SettledTargetReach>, Vec<Diagnostic>> {
+        self.admit_with_options(targets, true)
+    }
+
+    pub(in super::super) fn admit_with_options(
+        &self,
+        targets: &[&str],
+        retain_reaches: bool,
     ) -> Result<Vec<super::super::SettledTargetReach>, Vec<Diagnostic>> {
         let has_unsafe_services = self.unsafe_services.iter().any(|(_, atom)| atom.is_some());
         if self.reach_policy.edges.is_empty() && !has_unsafe_services {
@@ -75,7 +84,11 @@ impl DependencyAdmissionInputs<'_> {
                 .iter()
                 .map(|target| target.numeric_support.clone())
                 .collect();
-        let mut reaches = Vec::with_capacity(targets.len());
+        let mut reaches = if retain_reaches {
+            Vec::with_capacity(targets.len())
+        } else {
+            Vec::new()
+        };
         for &target in targets {
             let outcome = close_and_check_target_dependency_reach(
                 module,
@@ -92,20 +105,22 @@ impl DependencyAdmissionInputs<'_> {
                     audit: false,
                 },
             )?;
-            let mut retained_analyses = outcome.analyses;
-            if let Some(analyses) = retained_analyses.as_mut() {
-                analyses.evict_descriptor_rows();
+            if retain_reaches {
+                let mut retained_analyses = outcome.analyses;
+                if let Some(analyses) = retained_analyses.as_mut() {
+                    analyses.evict_descriptor_rows();
+                }
+                reaches.push(super::super::SettledTargetReach {
+                    identity,
+                    target: Box::from(target),
+                    demand_roots: outcome.demand_roots.to_vec(),
+                    selected_requirements: outcome.selected_requirements.to_vec(),
+                    selected_covered_by_entries: outcome.selected_covered_by_entries,
+                    numeric_support: outcome.numeric_support,
+                    closed: outcome.closed,
+                    analyses: std::sync::Mutex::new(retained_analyses),
+                });
             }
-            reaches.push(super::super::SettledTargetReach {
-                identity,
-                target: Box::from(target),
-                demand_roots: outcome.demand_roots.to_vec(),
-                selected_requirements: outcome.selected_requirements.to_vec(),
-                selected_covered_by_entries: outcome.selected_covered_by_entries,
-                numeric_support: outcome.numeric_support,
-                closed: outcome.closed,
-                analyses: std::sync::Mutex::new(retained_analyses),
-            });
         }
         Ok(reaches)
     }

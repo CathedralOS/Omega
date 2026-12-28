@@ -936,6 +936,17 @@ impl PreparedTerminalPublication {
         })
     }
 
+    /// Validates and releases Stage 06 `CheckTables` before dependency
+    /// admission and prepares unoptimized portable programs so
+    /// `canonical_identity()` matches the final published identity.
+    pub fn prepare_for_portable_admission(
+        closure: &mut CheckedProgram,
+    ) -> Result<bool, Vec<Diagnostic>> {
+        closure
+            .prepare_for_portable_admission()
+            .map_err(publication_failure)
+    }
+
     /// Zero-clone variant of [`Self::from_checked_program`] for sole owners:
     /// moves `elaboration.module` directly into publication when there are no
     /// Build transfer waits, returning the remaining `CheckedProgram` shell so
@@ -943,6 +954,7 @@ impl PreparedTerminalPublication {
     pub fn from_checked_program_owned(
         closure: CheckedProgram,
         kind: terminal_codec::TerminalPublication,
+        compact_remainder: bool,
     ) -> Result<(Self, CheckedProgram), Vec<Diagnostic>> {
         let (build_requests, companions, transfers, provenance, calling_locations) = {
             let elaboration = closure.elaboration();
@@ -964,7 +976,7 @@ impl PreparedTerminalPublication {
         };
         let (module, remainder) = if transfers.is_empty() {
             let (prepared, remainder) = closure
-                .prepare_publication_owned(kind)
+                .prepare_publication_owned(kind, compact_remainder)
                 .map_err(publication_failure)?;
             (prepared, remainder)
         } else {
