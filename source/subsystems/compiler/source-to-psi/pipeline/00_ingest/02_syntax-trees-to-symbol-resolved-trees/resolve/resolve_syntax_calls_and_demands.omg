@@ -213,7 +213,14 @@ public machine resolve_static_type(
                                     ),
                                 _ -> {
                                     |resolved_syntax_side_table|::static_syms_set(resolved, index - 1, symbol);
-                                    |enqueue|::enqueue_rows(stack, arguments, tables.expressions.static_count, |primitives|::WORK_STATIC_TYPE, scope, resolved);
+                                    let arg_work: u8 = match (symbol as u64) <= resolved.generic_binders.length && !|resolved_syntax_side_table|::generic_binders_get(
+                                            resolved,
+                                            (symbol - 1u32) as u64
+                                        ).plain_types {
+                                        true -> |primitives|::WORK_STATIC_ARGUMENT,
+                                        false -> |primitives|::WORK_STATIC_TYPE
+                                    };
+                                    |enqueue|::enqueue_rows(stack, arguments, tables.expressions.static_count, arg_work, scope, resolved);
                                 }
                             };
                             symbol

@@ -6,6 +6,8 @@ use prelude/build_prelude.omg;
 use lookup/declaration_lookup.omg as declarations;
 use {stage02_declared_types}/declared_types.omg as decl_types;
 use resolve_syntax.omg as resolver;
+use resolve/resolve_syntax_calls_and_demands.omg as calls;
+use resolve/resolve_syntax_table_primitives.omg as work_primitives;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {symbol_table}/boundary_primitives.omg as primitives;
 use {symbol_table}/resolved_syntax_side_table.omg;
@@ -8853,6 +8855,197 @@ public machine test_file_qualified_generic_domain_carrier_twins()
 
                     // Fail-closed negative twin B: unrelated carrier does not match attached domain.
                     require_ok(|declarations|::attached_domain(@resolved, dom_leaf, other_sym, resolved.domain_count) == |resolver|::SYMBOL_NONE);
+
+                    |trees|::syntax_tree_tables_release(move tables);
+                }
+            };
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+}
+
+public machine test_constructor_static_type_const_enum_arg_twins()
+    satisfies NestedGenericStateResolveTests::run
+    crashes? Trap
+{
+    // "AcquiredRegion PlainBox Access ReadWrite Unknown"
+    //  0..14          15..23   24..30 31..40    41..48
+    let source: @[u8] = "AcquiredRegion PlainBox Access ReadWrite Unknown";
+    let mut_res: |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome = |resolved_syntax_side_table|::resolved_syntax_side_table_create();
+    match move mut_res {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as r_init } -> {
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move r_init;
+            |resolver|::init_side_table(@mutable resolved);
+            |resolved_syntax_side_table|::begin_page(@mutable resolved, 256u64, |resolved_syntax_side_table|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |resolved_syntax_side_table|::ensure_symbol_len(@mutable resolved, 256u64);
+
+            let acq_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "AcquiredRegion");
+            let plain_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "PlainBox");
+            let access_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Access");
+            let rw_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "ReadWrite");
+
+            let acq_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DATA,
+                |resolver|::ROOT_SYMBOL,
+                acq_name,
+                true,
+                0u32,
+                0u64,
+                14u64
+            );
+            let plain_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DATA,
+                |resolver|::ROOT_SYMBOL,
+                plain_name,
+                true,
+                1u32,
+                15u64,
+                23u64
+            );
+            let access_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DATA,
+                |resolver|::ROOT_SYMBOL,
+                access_name,
+                true,
+                2u32,
+                24u64,
+                30u64
+            );
+            let rw_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_VARIANT,
+                access_sym,
+                rw_name,
+                true,
+                3u32,
+                31u64,
+                40u64
+            );
+            require_ok(acq_sym != 0 && plain_sym != 0 && access_sym != 0 && rw_sym != 0);
+
+            |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (acq_sym -| 1u32) as u64, make_span(0u64, 1u64));
+            |resolved_syntax_side_table|::generic_binders_set(
+                @mutable resolved,
+                (acq_sym -| 1u32) as u64,
+                |resolved_syntax_side_table|::GenericBinders { plain_types: false, .. }
+            );
+            |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (plain_sym -| 1u32) as u64, make_span(0u64, 1u64));
+            |resolved_syntax_side_table|::generic_binders_set(
+                @mutable resolved,
+                (plain_sym -| 1u32) as u64,
+                |resolved_syntax_side_table|::GenericBinders { plain_types: true, .. }
+            );
+
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as t_init } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move t_init;
+                    |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
+                    tables.text.sources[0].generation = 1u32;
+
+                    // Path members: [0]=AcquiredRegion, [1]=PlainBox, [2]=Access, [3]=ReadWrite
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 0, make_ident(0, 14));
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 1, make_ident(15, 23));
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 2, make_ident(24, 30));
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 3, make_ident(31, 40));
+                    tables.expressions.path_count = 4u32;
+
+                    // Static args: [0]=Access::ReadWrite, [1]=AcquiredRegion::<Access::ReadWrite>, [2]=PlainBox::<Access::ReadWrite>
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        0,
+                        |exprs|::StaticMachineArgument::Name {
+                            path: make_span(2u64, 2u64),
+                            application: |exprs|::StaticSymbolApplication { .. }
+                        }
+                    );
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        1,
+                        |exprs|::StaticMachineArgument::Name {
+                            path: make_span(0u64, 1u64),
+                            application: |exprs|::StaticSymbolApplication { arguments: make_span(0u64, 1u64), .. }
+                        }
+                    );
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        2,
+                        |exprs|::StaticMachineArgument::Name {
+                            path: make_span(1u64, 1u64),
+                            application: |exprs|::StaticSymbolApplication { arguments: make_span(0u64, 1u64), .. }
+                        }
+                    );
+                    tables.expressions.static_count = 3u32;
+
+                    match |work_primitives|::work_stack_create() {
+                        |work_primitives|::WorkStackCreateOutcome::Failed { .. } -> {
+                            |trees|::syntax_tree_tables_release(move tables);
+                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                            crash Trap;
+                        },
+                        |work_primitives|::WorkStackCreateOutcome::Ok { stack as s_init } -> {
+                            mutable stack: |work_primitives|::WorkStack = move s_init;
+
+                            // Positive twin: AcquiredRegion (plain_types=false) enqueues WORK_STATIC_ARGUMENT and resolves Access::ReadWrite -> rw_sym.
+                            let h_acq: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 1u32 };
+                            let owner_ok: u32 = |calls|::resolve_static_type(
+                                source,
+                                @tables,
+                                h_acq,
+                                |resolver|::ROOT_SYMBOL,
+                                true,
+                                @mutable stack,
+                                @mutable resolved
+                            );
+                            require_ok(|resolver|::is_ok(@resolved) && owner_ok == acq_sym && stack.len == 1u64);
+                            let items_ok: @[|work_primitives|::WorkItem] = |dynamic_buffer|::as_slice::<|work_primitives|::WorkItem>(@stack.items);
+                            require_ok(items_ok.length > 0u64);
+                            let queued_ok: |work_primitives|::WorkItem = items_ok[0u64];
+                            require_ok(queued_ok.kind == |work_primitives|::WORK_STATIC_ARGUMENT);
+                            |calls|::resolve_static_argument(source, @tables, queued_ok.handle, queued_ok.scope_symbol, @mutable stack, @mutable resolved);
+                            require_ok(|resolver|::is_ok(@resolved) && |resolved_syntax_side_table|::static_syms_get(@resolved, 0u64) == rw_sym);
+
+                            // Fail-closed negative twin: PlainBox (plain_types=true) enqueues WORK_STATIC_TYPE and refuses 2-segment Access::ReadWrite.
+                            |work_primitives|::work_stack_clear(@mutable stack);
+                            let h_plain: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 1u32 };
+                            let owner_bad: u32 = |calls|::resolve_static_type(
+                                source,
+                                @tables,
+                                h_plain,
+                                |resolver|::ROOT_SYMBOL,
+                                true,
+                                @mutable stack,
+                                @mutable resolved
+                            );
+                            require_ok(|resolver|::is_ok(@resolved) && owner_bad == plain_sym && stack.len == 1u64);
+                            let items_bad: @[|work_primitives|::WorkItem] = |dynamic_buffer|::as_slice::<|work_primitives|::WorkItem>(@stack.items);
+                            require_ok(items_bad.length > 0u64);
+                            let queued_bad: |work_primitives|::WorkItem = items_bad[0u64];
+                            require_ok(queued_bad.kind == |work_primitives|::WORK_STATIC_TYPE);
+                            _ = |calls|::resolve_static_type(
+                                source,
+                                @tables,
+                                queued_bad.handle,
+                                queued_bad.scope_symbol,
+                                false,
+                                @mutable stack,
+                                @mutable resolved
+                            );
+                            require_ok(resolved.refusal.kind == |resolved_syntax_side_table|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION);
+
+                            |work_primitives|::work_stack_release(move stack);
+                        }
+                    };
 
                     |trees|::syntax_tree_tables_release(move tables);
                 }
