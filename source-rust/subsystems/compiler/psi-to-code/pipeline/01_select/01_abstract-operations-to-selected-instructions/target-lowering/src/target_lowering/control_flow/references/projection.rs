@@ -540,7 +540,7 @@ pub(super) fn storage_projection(
             source.path.as_slice(),
         )
     };
-    structural_borrowed_storage_projection(types.values().copied(), carrier, path, source.access)
+    structural_borrowed_storage_projection(types.declarations(), carrier, path, source.access)
 }
 
 pub(super) fn reference_leaf<'live>(

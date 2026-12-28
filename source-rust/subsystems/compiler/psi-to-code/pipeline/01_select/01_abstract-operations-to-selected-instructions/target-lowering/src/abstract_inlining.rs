@@ -247,7 +247,7 @@ impl CalleeInlineFacts {
         lowering_facts: &AdmittedLoweringFacts,
         excluded_machines: &DenseIdMap<MachineId, ()>,
         slice_borrows: &DenseIdMap<BoundaryMachineId, StructuralAccess>,
-        structural_types: &[StructuralTypeDeclaration],
+        type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     ) -> bool {
         *self.sound.get_or_insert_with(|| {
             !excluded_machines.contains_key(&callee.machine)
@@ -255,7 +255,7 @@ impl CalleeInlineFacts {
                     callee,
                     Some(lowering_facts),
                     slice_borrows,
-                    structural_types,
+                    type_index,
                 )
         })
     }
@@ -456,6 +456,8 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
     }
 
     let structural_types = plan.structural_types.as_slice();
+    let type_index =
+        terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(structural_types);
     let pgo_profile = optimization_core::PgoProfile::from_env();
     let mut callee_facts: Vec<CalleeInlineFacts> =
         vec![CalleeInlineFacts::default(); machine_count];
@@ -511,6 +513,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
         let mut cursor_op = 0usize;
         let mut id_allocator: Option<IdAllocator> = None;
         let mut caller_roots: Option<DenseIdMap<PlaceId, StructuralWindowRoot>> = None;
+        let mut caller_analysis = CallerInlineAnalysisCache::default();
         loop {
             guard_rounds += 1;
             if guard_rounds > 2048 || caller_ops > SMALL_LEAF_CALLER_MAX_OPS {
@@ -529,6 +532,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
                     lowering_facts,
                     slice_borrows: &slice_borrows,
                     structural_types,
+                    type_index: &type_index,
                     layouts,
                     mode,
                     pgo_profile: &pgo_profile,
@@ -540,6 +544,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
                     start_op: cursor_op,
                 },
                 &mut caller_roots,
+                &mut caller_analysis,
             );
             let Some(site) = next_site else {
                 break;
@@ -548,6 +553,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
                 break;
             };
             let callee_is_verbatim = lowering_facts.is_assembly_verbatim(callee_ref.machine);
+            let blocks_before = caller.blocks.len();
             let allocator = id_allocator.get_or_insert_with(|| IdAllocator::from_function(caller));
             let roots_ref = caller_roots
                 .as_mut()
@@ -562,6 +568,17 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
             ) {
                 changed = true;
                 caller_became_verbatim |= callee_is_verbatim;
+                let blocks_after = caller.blocks.len();
+                // Single-block splices never alter CFG edges or terminators:
+                // block hotness stays identical, and probe-arm guards stay valid
+                // unless the spliced callee itself introduced a CpuFeatureProbe.
+                // Multi-block splices split `site.block_index` and append new
+                // blocks, so invalidate the cached CFG analyses.
+                if blocks_after != blocks_before {
+                    caller_analysis.invalidate_all();
+                } else if callee_has_cpu_feature_probe(callee_ref) {
+                    caller_analysis.invalidate_feature_probes();
+                }
                 cursor_block = site.block_index;
                 cursor_op = site.operation_index;
                 caller_ops = (caller_ops as isize + op_delta).max(0) as usize;
@@ -589,12 +606,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
         // Also retain the aligned costs of copies introduced at inline sites.
         let local_bytes = caller_local_bytes.max(callee_non_vector_local_bytes(caller, layouts));
         let sound = !excluded_machines.contains_key(&caller.machine)
-            && callee_is_sound_to_inline(
-                caller,
-                Some(lowering_facts),
-                &slice_borrows,
-                structural_types,
-            );
+            && callee_is_sound_to_inline(caller, Some(lowering_facts), &slice_borrows, &type_index);
         let frame_bytes = callee_local_frame_bytes(caller, layouts);
         (
             Some(CalleeInlineFacts {
@@ -692,7 +704,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
                                 facts_ref,
                                 &excluded_machines,
                                 &slice_borrows,
-                                structural_types,
+                                &type_index,
                             );
                         }
                     }
@@ -1375,6 +1387,53 @@ fn block_successor_targets(block: &AbstractBlock, targets: &mut Vec<BlockId>) {
         for case in cases {
             targets.push(case.target);
         }
+    }
+}
+
+fn callee_has_cpu_feature_probe(callee: &AbstractFunction) -> bool {
+    callee.blocks.iter().any(|block| {
+        block.operations.iter().any(|operation| {
+            matches!(
+                operation,
+                AbstractOperation::RegisterAccess {
+                    event: RegisterAccessEvent::CpuFeatureProbe(_),
+                    ..
+                }
+            )
+        })
+    })
+}
+
+#[derive(Default)]
+pub(super) struct CallerInlineAnalysisCache {
+    feature_probe_arms: Option<Option<Vec<bool>>>,
+    block_hotness: Option<Vec<CallSiteHotness>>,
+}
+
+impl CallerInlineAnalysisCache {
+    pub(super) fn invalidate_all(&mut self) {
+        self.feature_probe_arms = None;
+        self.block_hotness = None;
+    }
+
+    pub(super) fn invalidate_feature_probes(&mut self) {
+        self.feature_probe_arms = None;
+    }
+
+    pub(super) fn feature_probe_arms(&mut self, caller: &AbstractFunction) -> Option<&[bool]> {
+        self.feature_probe_arms
+            .get_or_insert_with(|| compatibility::collect_feature_probe_branch_blocks(caller))
+            .as_deref()
+    }
+
+    pub(super) fn block_hotness(
+        &mut self,
+        caller: &AbstractFunction,
+        pgo_profile: &optimization_core::PgoProfile,
+    ) -> &[CallSiteHotness] {
+        self.block_hotness
+            .get_or_insert_with(|| compute_caller_block_hotness(caller, pgo_profile))
+            .as_slice()
     }
 }
 

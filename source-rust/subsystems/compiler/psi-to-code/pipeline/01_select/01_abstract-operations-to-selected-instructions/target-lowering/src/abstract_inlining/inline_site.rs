@@ -1665,8 +1665,15 @@ pub(super) fn fold_impossible_cpu_feature_probes(
         }
     };
     let mut any_folded_probe = false;
+    let mut any_conditional = false;
     let mut const_bools: DenseIdMap<ValueId, bool> = DenseIdMap::new();
     for block in &function.blocks {
+        if matches!(
+            block.operations.last(),
+            Some(AbstractOperation::Conditional { .. })
+        ) {
+            any_conditional = true;
+        }
         for operation in &block.operations {
             if let Some((_, result, _)) = impossible_probe(operation) {
                 const_bools.insert(result, false);
@@ -1678,7 +1685,7 @@ pub(super) fn fold_impossible_cpu_feature_probes(
             }
         }
     }
-    if const_bools.is_empty() {
+    if const_bools.is_empty() || (!any_folded_probe && !any_conditional) {
         return false;
     }
     let mut claim_rollback = None;

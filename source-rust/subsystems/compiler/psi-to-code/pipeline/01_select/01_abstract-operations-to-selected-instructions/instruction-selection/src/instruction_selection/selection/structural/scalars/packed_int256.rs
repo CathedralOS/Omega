@@ -314,7 +314,7 @@ pub(super) fn emit_int256(
             right,
         } => {
             terminal_semantics::packed_integer_array_type(
-                geometry.iter(),
+                geometry.indexed(),
                 result.structural_type,
                 *operation,
                 PackedArrayRole::Result,
@@ -337,7 +337,7 @@ pub(super) fn emit_int256(
             source: arg,
         } => {
             terminal_semantics::packed_integer_unary_array_type(
-                geometry.iter(),
+                geometry.indexed(),
                 result.structural_type,
                 *operation,
                 PackedArrayRole::Result,
@@ -387,7 +387,7 @@ pub(super) fn emit_int256(
             c: third_operand,
         } => {
             terminal_semantics::packed_integer_ternary_array_type(
-                geometry.iter(),
+                geometry.indexed(),
                 result.structural_type,
                 *operation,
                 PackedArrayRole::Result,
@@ -409,7 +409,7 @@ pub(super) fn emit_int256(
             source,
         } => {
             terminal_semantics::packed_float_unary_operand_type(
-                geometry.iter(),
+                geometry.indexed(),
                 result.structural_type,
                 *operation,
                 PackedFloatRole::Result,
@@ -484,7 +484,7 @@ pub(super) fn emit_int256(
         }))
         .then(|| {
             terminal_semantics::runtime_structural_copy_type(
-                geometry.iter(),
+                geometry.indexed(),
                 root,
                 &argument.path,
                 None,
@@ -500,7 +500,7 @@ pub(super) fn emit_int256(
         let valid_type = match &row.kind {
             LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => {
                 terminal_semantics::packed_integer_array_type(
-                    geometry.iter(),
+                    geometry.indexed(),
                     selected.id,
                     *operation,
                     role,
@@ -509,7 +509,7 @@ pub(super) fn emit_int256(
             }
             LegalizedScalarInstructionKind::PackedIntegerUnary { operation, .. } => {
                 terminal_semantics::packed_integer_unary_array_type(
-                    geometry.iter(),
+                    geometry.indexed(),
                     selected.id,
                     *operation,
                     role,
@@ -518,7 +518,7 @@ pub(super) fn emit_int256(
             }
             LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
                 terminal_semantics::packed_integer_ternary_array_type(
-                    geometry.iter(),
+                    geometry.indexed(),
                     selected.id,
                     *operation,
                     role,
@@ -527,7 +527,7 @@ pub(super) fn emit_int256(
             }
             LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
                 terminal_semantics::packed_float_unary_operand_type(
-                    geometry.iter(),
+                    geometry.indexed(),
                     selected.id,
                     *operation,
                     PackedFloatRole::FirstInput,

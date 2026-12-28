@@ -34,6 +34,7 @@ impl Default for CachedViewConflict {
 struct CachedPhysicalConflicts {
     class_masks: Vec<RegisterMask>,
     views: Vec<CachedViewConflict>,
+    self_conflict_masks: [RegisterMask; 8],
 }
 
 impl CachedPhysicalConflicts {
@@ -151,14 +152,24 @@ impl CachedPhysicalConflicts {
                 views[left_idx].any_conflict = any_mask;
             }
         }
-        for view in &mut views {
+        let mut self_conflict_masks = [RegisterMask::EMPTY; 8];
+        for (view_index, view) in views.iter_mut().enumerate() {
             let (m1, m2, m4) = (view.masks[1], view.masks[2], view.masks[4]);
             view.masks[3] = m1 | m2;
             view.masks[5] = m1 | m4;
             view.masks[6] = m2 | m4;
             view.masks[7] = m1 | m2 | m4;
+            for pair_mask in 1..8usize {
+                if view.masks[pair_mask].contains(view_index) {
+                    self_conflict_masks[pair_mask].set(view_index);
+                }
+            }
         }
-        Some(Self { class_masks, views })
+        Some(Self {
+            class_masks,
+            views,
+            self_conflict_masks,
+        })
     }
 }
 
@@ -178,7 +189,10 @@ pub(crate) fn purge_thread_local_scratch() {
 
 enum ConflictMasks {
     Empty,
-    Owned(Vec<[RegisterMask; 8]>),
+    Owned {
+        views: Vec<[RegisterMask; 8]>,
+        self_conflict_masks: [RegisterMask; 8],
+    },
     Shared(Arc<CachedPhysicalConflicts>),
 }
 
@@ -187,7 +201,7 @@ impl ConflictMasks {
     fn is_empty(&self) -> bool {
         match self {
             Self::Empty => true,
-            Self::Owned(masks) => masks.is_empty(),
+            Self::Owned { views, .. } => views.is_empty(),
             Self::Shared(cached) => cached.views.is_empty(),
         }
     }
@@ -196,8 +210,20 @@ impl ConflictMasks {
     fn for_view(&self, index: usize) -> &[RegisterMask; 8] {
         match self {
             Self::Empty => panic!("conflict masks unavailable for wide physical model"),
-            Self::Owned(masks) => &masks[index],
+            Self::Owned { views, .. } => &views[index],
             Self::Shared(cached) => &cached.views[index].masks,
+        }
+    }
+
+    #[inline]
+    fn self_conflict_mask(&self, pair_mask: usize) -> RegisterMask {
+        match self {
+            Self::Empty => panic!("conflict masks unavailable for wide physical model"),
+            Self::Owned {
+                self_conflict_masks,
+                ..
+            } => self_conflict_masks[pair_mask],
+            Self::Shared(cached) => cached.self_conflict_masks[pair_mask],
         }
     }
 }
@@ -276,6 +302,7 @@ impl Default for PreparedConflicts {
 #[derive(Default)]
 pub(crate) struct PreparedConflictsScratch {
     relations: Option<NeighborRelations>,
+    affine_bits: Vec<u64>,
 }
 
 const MASK_INTERFERES: u8 = 1;
@@ -1015,7 +1042,18 @@ impl PreparedConflicts {
             let conflict_masks = if conflict_masks.is_empty() {
                 ConflictMasks::Empty
             } else {
-                ConflictMasks::Owned(conflict_masks)
+                let mut self_conflict_masks = [RegisterMask::EMPTY; 8];
+                for (view_index, masks) in conflict_masks.iter().enumerate() {
+                    for pair_mask in 1..8usize {
+                        if masks[pair_mask].contains(view_index) {
+                            self_conflict_masks[pair_mask].set(view_index);
+                        }
+                    }
+                }
+                ConflictMasks::Owned {
+                    views: conflict_masks,
+                    self_conflict_masks,
+                }
             };
             (
                 PhysicalCounts::Wide(physical_counts),
@@ -1030,18 +1068,27 @@ impl PreparedConflicts {
         // reproduce the same ordered conflict rows, including clobber direction.
         self.all_domains_affine = affinities.covers_all_domains();
         if !self.all_domains_affine && !affinities.is_empty() {
-            // The rows already carry the directed relation from this
-            // domain to each neighbor. Filter in place order, without
-            // counting and scattering the transposed graph a second time.
+            // Precompute a compact L1-resident 1-bit-per-domain mask once in O(V),
+            // then filter each conflict row in place order without hitting
+            // `PreparedAffinities` CSR offsets on every conflict edge.
+            let word_count = domain_count.div_ceil(64);
+            scratch.affine_bits.clear();
+            scratch.affine_bits.resize(word_count, 0u64);
+            for domain_index in 0..domain_count {
+                if !affinities.get_domain_affinities(domain_index).is_empty() {
+                    scratch.affine_bits[domain_index >> 6] |= 1u64 << (domain_index & 63);
+                }
+            }
+            let affine_bits = scratch.affine_bits.as_slice();
             for range in &mut self.domains {
                 range.affinity_start = self.affinity_entries.len() as u32;
                 let row = &self.entries[range.start as usize..range.end as usize];
-                self.affinity_entries
-                    .extend(row.iter().copied().filter(|entry| {
-                        !affinities
-                            .get_domain_affinities(entry.neighbor() as usize)
-                            .is_empty()
-                    }));
+                for &entry in row {
+                    let neighbor = entry.neighbor() as usize;
+                    if (affine_bits[neighbor >> 6] & (1u64 << (neighbor & 63))) != 0 {
+                        self.affinity_entries.push(entry);
+                    }
+                }
                 range.affinity_end = self.affinity_entries.len() as u32;
             }
         }
@@ -1113,6 +1160,12 @@ impl PreparedConflicts {
     #[inline]
     pub(crate) fn conflict_masks_for_view(&self, other_view: RegisterViewId) -> &[RegisterMask; 8] {
         self.conflict_masks.for_view(usize::from(other_view.0))
+    }
+
+    #[inline]
+    pub(crate) fn self_conflict_mask(&self, pair: DomainPair) -> RegisterMask {
+        self.conflict_masks
+            .self_conflict_mask(pair.to_mask() as usize)
     }
 
     #[inline]

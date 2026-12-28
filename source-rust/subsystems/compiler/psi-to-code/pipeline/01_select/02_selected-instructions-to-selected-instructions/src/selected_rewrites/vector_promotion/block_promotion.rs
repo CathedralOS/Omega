@@ -1168,7 +1168,9 @@ pub(super) fn promote_function(
         (false, true, licm::HoistOutcome::Acyclic)
     };
     if licm1_outcome == licm::HoistOutcome::Changed {
-        if let Some(ranges) = selected_value_ranges.as_mut() {
+        if licm_scratch.has_invalidated()
+            && let Some(ranges) = selected_value_ranges.as_mut()
+        {
             Arc::make_mut(ranges)
                 .remap_registers(|old| (!licm_scratch.invalidated(old)).then_some(old));
         }
@@ -1894,7 +1896,9 @@ pub(super) fn promote_function(
             },
         ) == licm::HoistOutcome::Changed
         {
-            if let Some(ranges) = selected_value_ranges.as_mut() {
+            if licm_scratch.has_invalidated()
+                && let Some(ranges) = selected_value_ranges.as_mut()
+            {
                 Arc::make_mut(ranges)
                     .remap_registers(|old| (!licm_scratch.invalidated(old)).then_some(old));
             }

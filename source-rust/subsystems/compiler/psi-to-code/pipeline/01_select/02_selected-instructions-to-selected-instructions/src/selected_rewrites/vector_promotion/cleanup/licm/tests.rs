@@ -678,7 +678,11 @@ fn build_pointer_origins_and_analyze_loop_writes_cover_multidef_edges_and_call_t
         },
     );
     let empty_origins = VregStampMap::new();
-    let clean_summary = analyze_loop_writes(&clean_function, &[0], &empty_origins);
+    let clean_summary = analyze_loop_writes(
+        &clean_function,
+        &[0],
+        LoopPtrOrigins::base_only(&empty_origins),
+    );
     assert!(!clean_summary.has_any_write);
     assert!(!clean_summary.has_unknown_write);
     assert!(!clean_summary.written_locals.contains(&slot_a));
@@ -701,7 +705,11 @@ fn build_pointer_origins_and_analyze_loop_writes_cover_multidef_edges_and_call_t
             successor: writing_successor,
         },
     );
-    let edge_summary = analyze_loop_writes(&edge_write_function, &[0], &empty_origins);
+    let edge_summary = analyze_loop_writes(
+        &edge_write_function,
+        &[0],
+        LoopPtrOrigins::base_only(&empty_origins),
+    );
     assert!(edge_summary.has_any_write);
     assert!(
         edge_summary.written_locals.contains(&slot_a),
@@ -722,7 +730,11 @@ fn build_pointer_origins_and_analyze_loop_writes_cover_multidef_edges_and_call_t
             psi_return_edge: EdgeId::new(1).unwrap(),
         },
     );
-    let invoke_summary = analyze_loop_writes(&invoke_function, &[0], &empty_origins);
+    let invoke_summary = analyze_loop_writes(
+        &invoke_function,
+        &[0],
+        LoopPtrOrigins::base_only(&empty_origins),
+    );
     assert!(invoke_summary.has_any_write);
     assert!(
         invoke_summary.has_unknown_write,
@@ -766,11 +778,21 @@ fn build_pointer_origins_and_analyze_loop_writes_cover_multidef_edges_and_call_t
             byte_count: 8,
         });
     let mut scratch = LoopWriteScratch::new();
-    let loop_0 =
-        analyze_loop_writes_with_scratch(&two_loops, &[0], &empty_origins, &mut scratch, false);
+    let loop_0 = analyze_loop_writes_with_scratch(
+        &two_loops,
+        &[0],
+        LoopPtrOrigins::base_only(&empty_origins),
+        &mut scratch,
+        false,
+    );
     assert!(loop_0.has_any_write && loop_0.written_locals.contains(&slot_a));
-    let loop_1 =
-        analyze_loop_writes_with_scratch(&two_loops, &[1], &empty_origins, &mut scratch, false);
+    let loop_1 = analyze_loop_writes_with_scratch(
+        &two_loops,
+        &[1],
+        LoopPtrOrigins::base_only(&empty_origins),
+        &mut scratch,
+        false,
+    );
     assert!(
         !loop_1.has_any_write
             && !loop_1.written_locals.contains(&slot_a)

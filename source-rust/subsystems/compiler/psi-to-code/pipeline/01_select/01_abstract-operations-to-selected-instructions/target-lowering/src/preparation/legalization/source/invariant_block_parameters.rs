@@ -50,15 +50,16 @@ use crate::graph_scratch::Slab;
 
 #[cfg(test)]
 fn eliminate(function: &mut LegalizedScalarFunction) -> Vec<InvariantScalarParameter> {
-    CfgDominance::default().eliminate(function)
+    CfgDominance::default().eliminate(function, None)
 }
 
 impl CfgDominance {
     pub(super) fn eliminate(
         &mut self,
         function: &mut LegalizedScalarFunction,
+        declarations: Option<legalized_operations::native_geometry::NativeDeclarations<'_>>,
     ) -> Vec<InvariantScalarParameter> {
-        let eliminated = self.eliminate_inner(function);
+        let eliminated = self.eliminate_inner(function, declarations);
         let bytes = self.reachable.capacity() * size_of::<bool>()
             + self.tin.capacity() * size_of::<u32>()
             + self.tout.capacity() * size_of::<u32>()
@@ -75,6 +76,7 @@ impl CfgDominance {
     fn eliminate_inner(
         &mut self,
         function: &mut LegalizedScalarFunction,
+        declarations: Option<legalized_operations::native_geometry::NativeDeclarations<'_>>,
     ) -> Vec<InvariantScalarParameter> {
         if function.blocks.len() <= 1 {
             return Vec::new();
@@ -98,7 +100,7 @@ impl CfgDominance {
             return Vec::new();
         };
         if has_non_entry_structural {
-            eliminate_structural(function, self);
+            eliminate_structural(function, self, declarations);
         }
         let mut eliminated = Vec::new();
         if has_non_entry_scalar {

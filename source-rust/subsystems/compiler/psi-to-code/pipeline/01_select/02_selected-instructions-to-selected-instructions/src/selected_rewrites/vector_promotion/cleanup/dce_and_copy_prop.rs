@@ -30,11 +30,25 @@ fn disjoint_frame_range(
             || u64::from(write_offset) + u64::from(write_width) <= u64::from(load_offset))
 }
 
+const NO_REG_POS: u32 = u32::MAX;
+const NO_PROT_SLOT: u32 = u32::MAX;
+const UNSEEN_BLOCK: u32 = u32::MAX - 1;
+const MULTI_BLOCK: u32 = u32::MAX;
+
+#[inline]
+fn bump_use(counts: &mut Vec<u32>, register: VirtualRegisterId) {
+    let index = register.0 as usize;
+    if index >= counts.len() {
+        counts.resize(index + 1, 0);
+    }
+    counts[index] += 1;
+}
+
 /// All forwarding substitutions and removals target reads in the census.
 #[inline]
-fn retire_read(counts: &mut StampMap<usize>, register: VirtualRegisterId) -> bool {
+fn retire_read(counts: &mut [u32], register: VirtualRegisterId) -> bool {
     let count = counts
-        .get_mut(register.0)
+        .get_mut(register.0 as usize)
         .expect("removed read was counted");
     *count = count.checked_sub(1).expect("removed read was still live");
     *count == 0
@@ -42,13 +56,51 @@ fn retire_read(counts: &mut StampMap<usize>, register: VirtualRegisterId) -> boo
 
 #[inline]
 fn forward_read(
-    counts: &mut StampMap<usize>,
+    counts: &mut Vec<u32>,
     operand: &mut SelectedOperand,
     replacement: VirtualRegisterId,
 ) {
     retire_read(counts, operand.virtual_register);
-    *counts.get_or_insert_with(replacement.0, || 0) += 1;
+    bump_use(counts, replacement);
     operand.virtual_register = replacement;
+}
+
+fn collect_spill_uses_dense(
+    function: &SelectedFunction,
+    counts: &mut Vec<u32>,
+    mut visit_register: impl FnMut(usize, &VirtualRegister),
+) {
+    let mut initial_len = function.virtual_registers.len().max(1);
+    for register in &function.virtual_registers {
+        initial_len = initial_len.max(register.id.0 as usize + 1);
+    }
+    counts.clear();
+    counts.resize(initial_len, 0);
+    for (position, reg) in function.virtual_registers.iter().enumerate() {
+        visit_register(position, reg);
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
+            bump_use(counts, register);
+        }
+    }
+    for slot in &function.local_storage_slots {
+        if let LocalStorageSlotId::Spill { register } = slot.id {
+            bump_use(counts, register);
+        }
+    }
+    for access in &function.memory_accesses {
+        if let Some(register) = spill_register_of_memory_access(access.role) {
+            bump_use(counts, register);
+        }
+    }
+}
+
+fn collect_vreg_use_counts_dense(function: &SelectedFunction, counts: &mut Vec<u32>) {
+    collect_spill_uses_dense(function, counts, |_, _| {});
+    selected_instructions::compaction::register_references(function, |register, reference| {
+        if counts_as_use(reference) {
+            bump_use(counts, register);
+        }
+    });
 }
 
 enum DeadInstruction {
@@ -64,10 +116,17 @@ const VREG_FLAG_MULTIPLE: u8 = 16;
 
 /// Remember a register's only block until a second block mentions it.
 #[inline]
-fn record_vreg_block(map: &mut StampMap<usize>, register: VirtualRegisterId, block: usize) {
-    let entry = map.get_or_insert_with(register.0, || block);
-    if *entry != block {
-        *entry = usize::MAX;
+fn record_vreg_block(map: &mut Vec<u32>, register: VirtualRegisterId, block: usize) {
+    let index = register.0 as usize;
+    let block_u32 = block as u32;
+    if index >= map.len() {
+        map.resize(index + 1, UNSEEN_BLOCK);
+    }
+    let entry = &mut map[index];
+    if *entry == UNSEEN_BLOCK {
+        *entry = block_u32;
+    } else if *entry != block_u32 {
+        *entry = MULTI_BLOCK;
     }
 }
 
@@ -180,12 +239,12 @@ pub(in crate::selected_rewrites::vector_promotion) struct DceScratch {
     protected_live_in: ScratchArena<u64>,
     protected_live_out: ScratchArena<u64>,
 
-    register_positions: StampMap<usize>,
+    register_positions: Vec<u32>,
     block_id_to_idx: StampMap<usize>,
-    vreg_to_prot_slot: StampMap<usize>,
+    vreg_to_prot_slot: Vec<u32>,
     plain_reads: StampMap<bool>,
     obligation_read_insts: StampSet,
-    vreg_single_block: StampMap<usize>,
+    vreg_single_block: Vec<u32>,
     frame_slot_ptr: StampMap<(FrameStorageSlotId, u32)>,
     cse_removable_loads: StampSet,
     copy_map: StampMap<VirtualRegisterId>,
@@ -202,7 +261,7 @@ pub(in crate::selected_rewrites::vector_promotion) struct DceScratch {
     changed_blocks: ScratchArena<usize>,
     last_use_in_block: StampMap<usize>,
     defined_in_block: StampSet,
-    use_counts: StampMap<usize>,
+    use_counts: Vec<u32>,
     dropped_reads: ScratchArena<VirtualRegisterId>,
     const_u64: StampMap<usize>,
     dse_scratch: DseScratch,
@@ -290,30 +349,31 @@ fn run_dce_and_copy_prop(
     } = inputs;
     // Index the contract rows while counting spill reads. Their class, type
     // and proof origin remain available in place for each forwarding round.
+    let mut max_vreg = function.virtual_registers.len().max(1);
+    for register in &function.virtual_registers {
+        max_vreg = max_vreg.max(register.id.0 as usize + 1);
+    }
     let register_positions = &mut scratch.register_positions;
     register_positions.clear();
-    register_positions.prepare_len(function.virtual_registers.len());
+    register_positions.resize(max_vreg, NO_REG_POS);
     let vreg_flags = scratch.vreg_flags.reset();
-    vreg_flags.resize(function.virtual_registers.len().max(1), 0);
-    let mut max_vreg = 1;
+    vreg_flags.resize(max_vreg, 0);
     let use_counts = &mut scratch.use_counts;
-    collect_spill_uses(function, use_counts, |position, register| {
-        register_positions.insert(register.id.0, position);
+    collect_spill_uses_dense(function, use_counts, |position, register| {
         let index = register.id.0 as usize;
-        max_vreg = max_vreg.max(index + 1);
+        register_positions[index] = position as u32;
         if register.entry_fixed_view.is_some() {
-            if vreg_flags.len() <= index {
-                vreg_flags.resize(index + 1, 0);
-            }
             vreg_flags[index] |= VREG_FLAG_FIXED_ENTRY;
         }
     });
-    vreg_flags.resize(max_vreg, 0);
     let num_blocks = function.blocks.len();
     let blocks_with_copies = scratch.blocks_with_copies.filled(num_blocks, false);
     let block_has_forward_work = scratch.block_has_forward_work.filled(num_blocks, false);
     let vreg_single_block = &mut scratch.vreg_single_block;
     vreg_single_block.clear();
+    if num_blocks > 1 {
+        vreg_single_block.resize(max_vreg, UNSEEN_BLOCK);
+    }
     let mut record_block = |register, block| {
         if num_blocks > 1 {
             record_vreg_block(vreg_single_block, register, block);
@@ -322,6 +382,7 @@ fn run_dce_and_copy_prop(
     let frame_roots = scratch.frame_roots.reset();
     let fptr_edges = scratch.fptr_edges.reset();
     let mut may_have_et_binding = false;
+    let mut has_any_structural_binding = false;
     let mut has_any_frame_address = false;
     let mut has_descriptor_load = false;
     let mut has_any_copy = false;
@@ -418,7 +479,7 @@ fn run_dce_and_copy_prop(
                     RegisterReference::Terminator(op.access)
                 };
                 if counts_as_use(reference) {
-                    *use_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
+                    bump_use(use_counts, op.virtual_register);
                 }
                 record_block(op.virtual_register, block_index);
                 if let Some(flags) = vreg_flags.get_mut(op.virtual_register.0 as usize) {
@@ -444,24 +505,26 @@ fn run_dce_and_copy_prop(
         // of copy/CSE substitution whenever substitution could extend a member's
         // live range across another member's definition.
         for succ in terminator_successors(&block.terminator) {
-            if !may_have_et_binding
-                && !succ.structural_bindings.is_empty()
-                && matches!(
-                    succ.role,
-                    selected_instructions::SelectedSuccessorRole::EdgeTransferContinuation
-                )
-                && succ.structural_bindings.iter().any(|sb| {
-                    !matches!(
-                        sb.transport,
-                        selected_instructions::SelectedStructuralTransport::Unused
+            if !succ.structural_bindings.is_empty() {
+                has_any_structural_binding = true;
+                if !may_have_et_binding
+                    && matches!(
+                        succ.role,
+                        selected_instructions::SelectedSuccessorRole::EdgeTransferContinuation
                     )
-                })
-            {
-                may_have_et_binding = true;
+                    && succ.structural_bindings.iter().any(|sb| {
+                        !matches!(
+                            sb.transport,
+                            selected_instructions::SelectedStructuralTransport::Unused
+                        )
+                    })
+                {
+                    may_have_et_binding = true;
+                }
             }
             successor_registers(succ, |role, register| {
                 if counts_as_use(RegisterReference::Edge(role)) {
-                    *use_counts.get_or_insert_with(register.0, || 0) += 1;
+                    bump_use(use_counts, register);
                 }
                 record_block(register, block_index);
                 if matches!(
@@ -569,7 +632,10 @@ fn run_dce_and_copy_prop(
             if (flags & (VREG_FLAG_FIXED_ENTRY | VREG_FLAG_HARD_FIXED | VREG_FLAG_COPY_SRC))
                 == (VREG_FLAG_FIXED_ENTRY | VREG_FLAG_COPY_SRC)
             {
-                vreg_to_prot_slot.insert(vid as u32, protected_ids.len());
+                if vreg_to_prot_slot.is_empty() {
+                    vreg_to_prot_slot.resize(max_vreg, NO_PROT_SLOT);
+                }
+                vreg_to_prot_slot[vid] = protected_ids.len() as u32;
                 protected_ids.push(VirtualRegisterId(vid as u32));
             }
         }
@@ -674,7 +740,11 @@ fn run_dce_and_copy_prop(
         let mut et_changed_outer = false;
         let is_prot = |v: VirtualRegisterId| {
             has_protected_liveness
-                && vreg_to_prot_slot.get(v.0).copied().unwrap_or(usize::MAX) != usize::MAX
+                && vreg_to_prot_slot
+                    .get(v.0 as usize)
+                    .copied()
+                    .unwrap_or(NO_PROT_SLOT)
+                    != NO_PROT_SLOT
         };
 
         if need_ptr_rebuild && !view_places.is_empty() {
@@ -717,7 +787,9 @@ fn run_dce_and_copy_prop(
             };
 
         if refresh_operands && (num_blocks > 1 || has_any_frame_address) {
-            vreg_single_block.clear();
+            if num_blocks > 1 {
+                vreg_single_block.fill(UNSEEN_BLOCK);
+            }
             frame_roots.clear();
             fptr_edges.clear();
             for (b_idx, block) in function.blocks.iter().enumerate() {
@@ -782,68 +854,71 @@ fn run_dce_and_copy_prop(
         }
         if need_escaped_rebuild {
             escaped_slots_buf.clear();
-            for block in &function.blocks {
-                if has_any_frame_address {
-                    for inst in &block.instructions {
-                        if let SelectedInstructionKind::FrameAddress { slot, .. } = inst.kind
-                            && (inst.operands.is_empty()
-                                || !frame_slot_ptr
-                                    .contains_key(inst.operands[0].virtual_register.0))
-                        {
-                            escaped_slots_buf.push(slot);
-                        }
-                        for (pos, op) in inst.operands.iter().enumerate() {
-                            if matches!(op.access, RegisterOperandAccess::Def) {
-                                continue;
-                            }
-                            let Some(&(slot, _)) = frame_slot_ptr.get(op.virtual_register.0) else {
-                                continue;
-                            };
-                            let safe_propagated_pointer = pos == 0
-                                && matches!(
-                                    inst.kind,
-                                    SelectedInstructionKind::CopyI64
-                                        | SelectedInstructionKind::AddressOffset { .. }
-                                )
-                                && inst.operands.len() == 2
-                                && frame_slot_ptr.contains_key(inst.operands[1].virtual_register.0);
-                            let safe_use = safe_propagated_pointer
-                                || (pos == 0
-                                    && (matches!(
-                                        inst.kind,
-                                        SelectedInstructionKind::CopyBytes
-                                            | SelectedInstructionKind::ZeroBytes
-                                    ) || pointer_access(&inst.kind).is_some()))
-                                || (pos == 1
-                                    && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
-                                || packed_op_spec(&inst.kind)
-                                    .is_some_and(|spec| pos <= spec.in_count);
-                            if !safe_use {
-                                escaped_slots_buf.push(slot);
-                            }
-                        }
-                    }
-                    let term = terminator_instruction(&block.terminator);
-                    for op in &term.operands {
-                        if let Some(&(slot, _)) = frame_slot_ptr.get(op.virtual_register.0) {
-                            escaped_slots_buf.push(slot);
-                        }
-                    }
-                }
-                for succ in terminator_successors(&block.terminator) {
+            if has_any_frame_address || has_any_structural_binding {
+                for block in &function.blocks {
                     if has_any_frame_address {
-                        successor_registers(succ, |role, register| {
-                            if !matches!(
-                                role,
-                                EdgeRegister::Parameter | EdgeRegister::CaseParameter
-                            ) && let Some(&(slot, _)) = frame_slot_ptr.get(register.0)
+                        for inst in &block.instructions {
+                            if let SelectedInstructionKind::FrameAddress { slot, .. } = inst.kind
+                                && (inst.operands.is_empty()
+                                    || !frame_slot_ptr
+                                        .contains_key(inst.operands[0].virtual_register.0))
                             {
                                 escaped_slots_buf.push(slot);
                             }
-                        });
+                            for (pos, op) in inst.operands.iter().enumerate() {
+                                if matches!(op.access, RegisterOperandAccess::Def) {
+                                    continue;
+                                }
+                                let Some(&(slot, _)) = frame_slot_ptr.get(op.virtual_register.0)
+                                else {
+                                    continue;
+                                };
+                                let safe_propagated_pointer = pos == 0
+                                    && matches!(
+                                        inst.kind,
+                                        SelectedInstructionKind::CopyI64
+                                            | SelectedInstructionKind::AddressOffset { .. }
+                                    )
+                                    && inst.operands.len() == 2
+                                    && frame_slot_ptr
+                                        .contains_key(inst.operands[1].virtual_register.0);
+                                let safe_use = safe_propagated_pointer
+                                    || (pos == 0
+                                        && (matches!(
+                                            inst.kind,
+                                            SelectedInstructionKind::CopyBytes
+                                                | SelectedInstructionKind::ZeroBytes
+                                        ) || pointer_access(&inst.kind).is_some()))
+                                    || (pos == 1
+                                        && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
+                                    || packed_op_spec(&inst.kind)
+                                        .is_some_and(|spec| pos <= spec.in_count);
+                                if !safe_use {
+                                    escaped_slots_buf.push(slot);
+                                }
+                            }
+                        }
+                        let term = terminator_instruction(&block.terminator);
+                        for op in &term.operands {
+                            if let Some(&(slot, _)) = frame_slot_ptr.get(op.virtual_register.0) {
+                                escaped_slots_buf.push(slot);
+                            }
+                        }
                     }
-                    for sb in &succ.structural_bindings {
-                        if let selected_instructions::SelectedStructuralTransport::Address {
+                    for succ in terminator_successors(&block.terminator) {
+                        if has_any_frame_address {
+                            successor_registers(succ, |role, register| {
+                                if !matches!(
+                                    role,
+                                    EdgeRegister::Parameter | EdgeRegister::CaseParameter
+                                ) && let Some(&(slot, _)) = frame_slot_ptr.get(register.0)
+                                {
+                                    escaped_slots_buf.push(slot);
+                                }
+                            });
+                        }
+                        for sb in &succ.structural_bindings {
+                            if let selected_instructions::SelectedStructuralTransport::Address {
                             base: selected_instructions::SelectedAddressBase::Local(s),
                             ..
                         }
@@ -853,6 +928,7 @@ fn run_dce_and_copy_prop(
                         } = sb.transport
                         {
                             escaped_slots_buf.push(FrameStorageSlotId::Local(s));
+                        }
                         }
                     }
                 }
@@ -897,13 +973,14 @@ fn run_dce_and_copy_prop(
                     }
                     let t_row = t_idx * prot_words;
                     successor_registers(succ, |role, register| {
-                        let slot = vreg_to_prot_slot
-                            .get(register.0)
+                        let raw_slot = vreg_to_prot_slot
+                            .get(register.0 as usize)
                             .copied()
-                            .unwrap_or(usize::MAX);
-                        if slot == usize::MAX {
+                            .unwrap_or(NO_PROT_SLOT);
+                        if raw_slot == NO_PROT_SLOT {
                             return;
                         }
+                        let slot = raw_slot as usize;
                         match role {
                             EdgeRegister::Parameter | EdgeRegister::CaseParameter => {
                                 block_parameters[t_row + (slot >> 6)] |= 1u64 << (slot & 63);
@@ -925,14 +1002,16 @@ fn run_dce_and_copy_prop(
                             op.access,
                             RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                         ) {
-                            let slot = vreg_to_prot_slot
-                                .get(op.virtual_register.0)
+                            let raw_slot = vreg_to_prot_slot
+                                .get(op.virtual_register.0 as usize)
                                 .copied()
-                                .unwrap_or(usize::MAX);
-                            if slot != usize::MAX
-                                && (protected_def[row + (slot >> 6)] & (1u64 << (slot & 63))) == 0
-                            {
-                                protected_use_before_def[row + (slot >> 6)] |= 1u64 << (slot & 63);
+                                .unwrap_or(NO_PROT_SLOT);
+                            if raw_slot != NO_PROT_SLOT {
+                                let slot = raw_slot as usize;
+                                if (protected_def[row + (slot >> 6)] & (1u64 << (slot & 63))) == 0 {
+                                    protected_use_before_def[row + (slot >> 6)] |=
+                                        1u64 << (slot & 63);
+                                }
                             }
                         }
                     }
@@ -941,11 +1020,12 @@ fn run_dce_and_copy_prop(
                             op.access,
                             RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                         ) {
-                            let slot = vreg_to_prot_slot
-                                .get(op.virtual_register.0)
+                            let raw_slot = vreg_to_prot_slot
+                                .get(op.virtual_register.0 as usize)
                                 .copied()
-                                .unwrap_or(usize::MAX);
-                            if slot != usize::MAX {
+                                .unwrap_or(NO_PROT_SLOT);
+                            if raw_slot != NO_PROT_SLOT {
+                                let slot = raw_slot as usize;
                                 protected_def[row + (slot >> 6)] |= 1u64 << (slot & 63);
                             }
                         }
@@ -957,14 +1037,15 @@ fn run_dce_and_copy_prop(
                         op.access,
                         RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                     ) {
-                        let slot = vreg_to_prot_slot
-                            .get(op.virtual_register.0)
+                        let raw_slot = vreg_to_prot_slot
+                            .get(op.virtual_register.0 as usize)
                             .copied()
-                            .unwrap_or(usize::MAX);
-                        if slot != usize::MAX
-                            && (protected_def[row + (slot >> 6)] & (1u64 << (slot & 63))) == 0
-                        {
-                            protected_use_before_def[row + (slot >> 6)] |= 1u64 << (slot & 63);
+                            .unwrap_or(NO_PROT_SLOT);
+                        if raw_slot != NO_PROT_SLOT {
+                            let slot = raw_slot as usize;
+                            if (protected_def[row + (slot >> 6)] & (1u64 << (slot & 63))) == 0 {
+                                protected_use_before_def[row + (slot >> 6)] |= 1u64 << (slot & 63);
+                            }
                         }
                     }
                 }
@@ -989,8 +1070,10 @@ fn run_dce_and_copy_prop(
         let registers = &function.contracts.virtual_registers;
         let register_of = |id: VirtualRegisterId| {
             register_positions
-                .get(id.0)
-                .map(|&position| &registers[position])
+                .get(id.0 as usize)
+                .copied()
+                .filter(|&position| position != NO_REG_POS)
+                .map(|position| &registers[position as usize])
         };
         let reg_class_of = |id| register_of(id).map(|register| register.class);
         let scalar_type_of = |id| register_of(id).map(|register| register.scalar_type);
@@ -1187,7 +1270,10 @@ fn run_dce_and_copy_prop(
                         && scalar_type_of(destination_register) == Some(expected_type)
                         && reg_class_of(xmm_src) == reg_class_of(destination_register)
                         && (num_blocks == 1
-                            || vreg_single_block.get(destination_register.0) == Some(&b_idx))
+                            || vreg_single_block
+                                .get(destination_register.0 as usize)
+                                .copied()
+                                == Some(b_idx as u32))
                     {
                         copy_map.insert(destination_register.0, xmm_src);
                         has_copy = true;
@@ -1230,7 +1316,10 @@ fn run_dce_and_copy_prop(
                         && !is_fixed_entry(destination_register)
                         && reg_class_of(root) == reg_class_of(destination_register)
                         && (num_blocks == 1
-                            || vreg_single_block.get(destination_register.0) == Some(&b_idx))
+                            || vreg_single_block
+                                .get(destination_register.0 as usize)
+                                .copied()
+                                == Some(b_idx as u32))
                     {
                         copy_map.insert(destination_register.0, root);
                         has_copy = true;
@@ -1268,7 +1357,10 @@ fn run_dce_and_copy_prop(
                             && !is_fixed_entry(prev)
                             && reg_class_of(prev) == reg_class_of(destination_register)
                             && (num_blocks == 1
-                                || vreg_single_block.get(destination_register.0) == Some(&b_idx))
+                                || vreg_single_block
+                                    .get(destination_register.0 as usize)
+                                    .copied()
+                                    == Some(b_idx as u32))
                         {
                             copy_map.insert(destination_register.0, prev);
                             has_copy = true;
@@ -1311,8 +1403,10 @@ fn run_dce_and_copy_prop(
                                     && !is_fixed_entry(root)
                                     && reg_class_of(root) == reg_class_of(destination_register)
                                     && (num_blocks == 1
-                                        || vreg_single_block.get(destination_register.0)
-                                            == Some(&b_idx))
+                                        || vreg_single_block
+                                            .get(destination_register.0 as usize)
+                                            .copied()
+                                            == Some(b_idx as u32))
                                 {
                                     copy_map.insert(destination_register.0, root);
                                     has_copy = true;
@@ -1368,8 +1462,10 @@ fn run_dce_and_copy_prop(
                                         && !is_fixed_entry(root)
                                         && reg_class_of(root) == reg_class_of(destination_register)
                                         && (num_blocks == 1
-                                            || vreg_single_block.get(destination_register.0)
-                                                == Some(&b_idx))
+                                            || vreg_single_block
+                                                .get(destination_register.0 as usize)
+                                                .copied()
+                                                == Some(b_idx as u32))
                                     {
                                         copy_map.insert(destination_register.0, root);
                                         has_copy = true;
@@ -1388,8 +1484,10 @@ fn run_dce_and_copy_prop(
                                     && !is_fixed_entry(root)
                                     && reg_class_of(root) == reg_class_of(destination_register)
                                     && (num_blocks == 1
-                                        || vreg_single_block.get(destination_register.0)
-                                            == Some(&b_idx))
+                                        || vreg_single_block
+                                            .get(destination_register.0 as usize)
+                                            .copied()
+                                            == Some(b_idx as u32))
                                 {
                                     copy_map.insert(destination_register.0, root);
                                     has_copy = true;
@@ -1411,8 +1509,10 @@ fn run_dce_and_copy_prop(
                                         && !is_fixed_entry(root)
                                         && reg_class_of(root) == reg_class_of(destination_register)
                                         && (num_blocks == 1
-                                            || vreg_single_block.get(destination_register.0)
-                                                == Some(&b_idx))
+                                            || vreg_single_block
+                                                .get(destination_register.0 as usize)
+                                                .copied()
+                                                == Some(b_idx as u32))
                                     {
                                         copy_map.insert(destination_register.0, root);
                                         has_copy = true;
@@ -1720,9 +1820,7 @@ fn run_dce_and_copy_prop(
         protected_origin_insts.clear();
         for register in &function.virtual_registers {
             if let Some(instruction) = register.origin.origin_instruction()
-                && use_counts
-                    .get(register.id.0)
-                    .is_some_and(|&count| count != 0)
+                && use_counts.get(register.id.0 as usize).copied().unwrap_or(0) != 0
             {
                 *protected_origin_insts.get_or_insert_with(instruction.0, || 0) += 1;
             }
@@ -1741,20 +1839,13 @@ fn run_dce_and_copy_prop(
         let mut first_round = true;
         loop {
             let is_used = |register: VirtualRegisterId| {
-                use_counts.get(register.0).is_some_and(|&count| count != 0)
+                use_counts.get(register.0 as usize).copied().unwrap_or(0) != 0
             };
             let removal_kind = |inst: &SelectedInstruction| {
-                if protected_origin_insts.contains_key(inst.id.0)
-                    || obligation_read_insts.contains(inst.id.0)
-                    || (!protected_foreign_ops.is_empty()
-                        && inst.provenance.operations.iter().any(|operation| {
-                            protected_foreign_ops.binary_search(operation).is_ok()
-                        }))
-                {
-                    return None;
-                }
                 // Instructions without explicit definitions may exist solely
-                // for implicit effects. Never discard them.
+                // for implicit effects. Check cheap L1 use/def arrays first to
+                // reject ~95% of live/no-def instructions before touching
+                // origin, obligation, or foreign-call protection tables.
                 let mut has_definition = false;
                 for operand in &inst.operands {
                     if operand.access.writes() {
@@ -1766,7 +1857,14 @@ fn run_dce_and_copy_prop(
                         }
                     }
                 }
-                if !has_definition {
+                if !has_definition
+                    || protected_origin_insts.contains_key(inst.id.0)
+                    || obligation_read_insts.contains(inst.id.0)
+                    || (!protected_foreign_ops.is_empty()
+                        && inst.provenance.operations.iter().any(|operation| {
+                            protected_foreign_ops.binary_search(operation).is_ok()
+                        }))
+                {
                     return None;
                 }
                 if let Some(scalar) = register_op_purity(&inst.kind) {
@@ -2175,7 +2273,7 @@ fn run_dce_and_copy_prop(
         // Store elimination and edge cleanup can remove reads outside the
         // instruction queue. Recount only when those passes changed the graph.
         if dse_changed || et_changed_outer {
-            collect_vreg_use_counts_into(function, use_counts);
+            collect_vreg_use_counts_dense(function, use_counts);
         }
         if !changed
             || (!operands_changed

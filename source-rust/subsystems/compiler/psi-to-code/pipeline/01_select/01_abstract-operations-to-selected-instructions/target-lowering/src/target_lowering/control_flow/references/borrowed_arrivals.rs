@@ -67,7 +67,7 @@ pub(crate) fn capture(
         if binding.parameter != parameter.place
             || binding.argument.access != parameter.access
             || !projection.matches(
-                types.values().copied(),
+                types.declarations(),
                 StructuralStorageProjection::Endpoint(parameter.structural_type),
             )
         {

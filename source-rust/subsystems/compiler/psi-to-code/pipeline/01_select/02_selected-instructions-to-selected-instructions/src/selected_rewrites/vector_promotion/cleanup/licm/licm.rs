@@ -22,7 +22,7 @@ pub(super) use write_and_pointer_analysis::{
     build_pointer_origins_into, build_pointer_origins_with_publication_into,
 };
 use write_and_pointer_analysis::{
-    LoopWriteScratch, analyze_loop_writes_with_scratch, push_unique_place,
+    LoopWriteScratch, LoopWriteSummary, analyze_loop_writes_with_scratch, push_unique_place,
 };
 
 use super::*;
@@ -84,6 +84,42 @@ impl<V> VregStampMap<V> {
 impl<V> Default for VregStampMap<V> {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Zero-copy overlay of loop-local pointer origins over the function-wide map,
+/// avoiding O(max_vreg) dense `VregStampMap::clone` copies per loop.
+#[derive(Clone, Copy)]
+pub(super) struct LoopPtrOrigins<'a> {
+    base: &'a VregStampMap<(LicmPtrRoot, u32)>,
+    extra: Option<&'a VregStampMap<(LicmPtrRoot, u32)>>,
+}
+
+impl<'a> LoopPtrOrigins<'a> {
+    #[inline]
+    pub(super) const fn base_only(base: &'a VregStampMap<(LicmPtrRoot, u32)>) -> Self {
+        Self { base, extra: None }
+    }
+
+    #[inline]
+    pub(super) const fn with_overlay(
+        base: &'a VregStampMap<(LicmPtrRoot, u32)>,
+        extra: &'a VregStampMap<(LicmPtrRoot, u32)>,
+    ) -> Self {
+        Self {
+            base,
+            extra: Some(extra),
+        }
+    }
+
+    #[inline]
+    pub(super) fn get(&self, key: &VirtualRegisterId) -> Option<&(LicmPtrRoot, u32)> {
+        if let Some(extra) = self.extra
+            && let Some(value) = extra.get(key)
+        {
+            return Some(value);
+        }
+        self.base.get(key)
     }
 }
 
@@ -507,11 +543,13 @@ pub(super) struct LicmScratch {
     obligation_read_insts: StampSet,
     ptr_info: PtrOriginInfo,
     ptr_origin_scratch: PtrOriginScratch,
+    loop_ptr_overlay: VregStampMap<(LicmPtrRoot, u32)>,
     write_scratch: LoopWriteScratch,
     loop_defs: StampMap<()>,
     invariant_header_params: StampMap<VirtualRegisterId>,
     cse_remap: StampMap<VirtualRegisterId>,
     speculated_definitions: StampSet,
+    has_speculated: bool,
     hoisted_mem_insts: StampSet,
     deleted_mem_insts: StampSet,
     non_ephemeral_gprs: StampSet,
@@ -522,6 +560,11 @@ impl LicmScratch {
     /// Query original IDs before compacting after a successful hoist.
     pub(super) fn invalidated(&self, register: VirtualRegisterId) -> bool {
         self.speculated_definitions.contains(register.0)
+    }
+
+    #[inline]
+    pub(super) fn has_invalidated(&self) -> bool {
+        self.has_speculated
     }
 }
 
@@ -691,6 +734,7 @@ fn hoist_invariants_outcome(
     scratch: &mut LicmScratch,
 ) -> (HoistOutcome, Option<InitialHoistCfgData>) {
     scratch.speculated_definitions.clear();
+    scratch.has_speculated = false;
     let HoistInputs {
         environment,
         publication,
@@ -1210,24 +1254,31 @@ fn hoist_invariants_outcome(
             }
         }
 
-        // Build loop-local pointer origin map only when at least one pass-through
+        // Build loop-local pointer origin overlay only when at least one pass-through
         // header param actually maps to a known pointer origin; otherwise borrow
         // the function-wide map directly without cloning or scanning the loop.
-        let owned_loop_ptr_origins;
         let has_invariant_ptr_origin = invariant_header_param_list
             .iter()
             .any(|&(_, outside)| ptr_info.origins.get(&outside).is_some());
-        let loop_ptr_origins: &VregStampMap<(LicmPtrRoot, u32)> = if !has_invariant_ptr_origin {
-            &ptr_info.origins
+        let loop_ptr_origins: LoopPtrOrigins<'_> = if !has_invariant_ptr_origin {
+            LoopPtrOrigins::base_only(&ptr_info.origins)
         } else {
-            let mut map = ptr_info.origins.clone();
+            let overlay = &mut scratch.loop_ptr_overlay;
+            overlay.clear();
             for &(param, outside) in invariant_header_param_list.iter() {
                 if let Some(&orig) = ptr_info.origins.get(&outside) {
-                    map.insert(param, orig);
+                    overlay.insert(param, orig);
                 }
             }
-            let prev = map.len();
+            let prev = overlay.len();
             let loop_ptr_edges = scratch.loop_ptr_edges.reset();
+            let lookup_origin = |overlay: &VregStampMap<(LicmPtrRoot, u32)>,
+                                 vreg: VirtualRegisterId| {
+                overlay
+                    .get(&vreg)
+                    .or_else(|| ptr_info.origins.get(&vreg))
+                    .copied()
+            };
             for &b in ordered_blocks {
                 for inst in &function.blocks[b].instructions {
                     #[allow(clippy::wildcard_enum_match_arm)]
@@ -1237,8 +1288,10 @@ fn hoist_invariants_outcome(
                             let dst = inst.operands[1].virtual_register;
                             if !is_multi_def(dst) {
                                 let src = inst.operands[0].virtual_register;
-                                if let Some(&orig) = map.get(&src) {
-                                    map.insert(dst, orig);
+                                if let Some(orig) = lookup_origin(overlay, src)
+                                    && ptr_info.origins.get(&dst) != Some(&orig)
+                                {
+                                    overlay.insert(dst, orig);
                                 }
                                 loop_ptr_edges.push((src, dst, None));
                             }
@@ -1249,10 +1302,11 @@ fn hoist_invariants_outcome(
                             let dst = inst.operands[1].virtual_register;
                             if !is_multi_def(dst) {
                                 let src = inst.operands[0].virtual_register;
-                                if let Some(&(root, off)) = map.get(&src)
+                                if let Some((root, off)) = lookup_origin(overlay, src)
                                     && let Some(sum) = off.checked_add(byte_offset)
+                                    && ptr_info.origins.get(&dst) != Some(&(root, sum))
                                 {
-                                    map.insert(dst, (root, sum));
+                                    overlay.insert(dst, (root, sum));
                                 }
                                 loop_ptr_edges.push((src, dst, Some(byte_offset)));
                             }
@@ -1261,91 +1315,214 @@ fn hoist_invariants_outcome(
                     }
                 }
             }
-            if map.len() != prev {
+            if overlay.len() != prev {
                 for _ in 1..3 {
-                    let round_prev = map.len();
+                    let round_prev = overlay.len();
                     for &(src, dst, maybe_offset) in loop_ptr_edges.iter() {
                         match maybe_offset {
                             None => {
-                                if let Some(&orig) = map.get(&src) {
-                                    map.insert(dst, orig);
+                                if let Some(orig) = lookup_origin(overlay, src)
+                                    && ptr_info.origins.get(&dst) != Some(&orig)
+                                {
+                                    overlay.insert(dst, orig);
                                 }
                             }
                             Some(byte_offset) => {
-                                if let Some(&(root, off)) = map.get(&src)
+                                if let Some((root, off)) = lookup_origin(overlay, src)
                                     && let Some(sum) = off.checked_add(byte_offset)
+                                    && ptr_info.origins.get(&dst) != Some(&(root, sum))
                                 {
-                                    map.insert(dst, (root, sum));
+                                    overlay.insert(dst, (root, sum));
                                 }
                             }
                         }
                     }
-                    if map.len() == round_prev {
+                    if overlay.len() == round_prev {
                         break;
                     }
                 }
             }
-            owned_loop_ptr_origins = map;
-            &owned_loop_ptr_origins
+            LoopPtrOrigins::with_overlay(&ptr_info.origins, &scratch.loop_ptr_overlay)
         };
 
-        let write_summary = analyze_loop_writes_with_scratch(
-            function,
-            ordered_blocks,
-            loop_ptr_origins,
-            write_scratch,
-            false,
-        );
-        let peak_live_vecs = pressure_scratch.compute_loop_peak_class_live(
-            function,
-            LoopPressureInputs {
-                in_loop,
-                ordered: ordered_blocks,
-                succs: &succs,
-                blocks_sorted,
-                block_index_by_id,
-                class_vreg_ordinal: vec_vregs,
-                num_class_vregs: num_vec_vregs,
-                block_params_csr,
-            },
-        );
-        let peak_live_gprs = pressure_scratch.compute_loop_peak_class_live(
-            function,
-            LoopPressureInputs {
-                in_loop,
-                ordered: ordered_blocks,
-                succs: &succs,
-                blocks_sorted,
-                block_index_by_id,
-                class_vreg_ordinal: gpr_vregs,
-                num_class_vregs: num_gpr_vregs,
-                block_params_csr,
-            },
-        );
         let destination = function.blocks[preheader].id;
         let features = machine
             .availability()
             .block_entry(destination)
             .unwrap_or(AvailableFeatures::None);
-        let instructions = ordered_blocks.iter().flat_map(|&index| {
-            let block = &function.blocks[index];
-            block
-                .instructions
-                .iter()
-                .chain(std::iter::once(terminator_instruction(&block.terminator)))
-        });
-        let bank = LoopVectorBank::for_loop(
-            features.x86_features(),
-            instructions,
-            &vector_classes[..2],
-            vector_classes[2],
-            &eligible_short,
-        );
-        let allocatable_vecs = usize::from(machine.vector_bank_capacity(destination, bank));
-        let vec_headroom = allocatable_vecs
-            .saturating_sub(VEC_PRESSURE_RESERVE)
-            .saturating_sub(peak_live_vecs)
-            .min(MAX_HOISTED_VEC_LOADS_PER_LOOP);
+        let mut has_round1_candidate = false;
+        let mut has_vec_candidate = false;
+        let mut has_gpr_def = false;
+        let mut has_load_candidate = false;
+        for &b in ordered_blocks {
+            if has_settlements && settled_blocks.contains(function.blocks[b].id.0) {
+                continue;
+            }
+            for inst in &function.blocks[b].instructions {
+                if !has_vec_candidate
+                    && num_vec_vregs > 0
+                    && (packed_vec_load_info(&inst.kind, features.x86_features()).is_some()
+                        || inst.operands.iter().any(|o| {
+                            o.access == RegisterOperandAccess::Def
+                                && vec_vregs.contains_key(o.virtual_register.0)
+                        }))
+                {
+                    has_vec_candidate = true;
+                }
+                if !has_gpr_def
+                    && num_gpr_vregs > 0
+                    && (scalar_load_info(&inst.kind).is_some()
+                        || inst.operands.iter().any(|o| {
+                            o.access == RegisterOperandAccess::Def
+                                && gpr_vregs.contains_key(o.virtual_register.0)
+                        }))
+                {
+                    has_gpr_def = true;
+                }
+                if has_round1_candidate && has_load_candidate {
+                    if (has_vec_candidate || num_vec_vregs == 0)
+                        && (has_gpr_def || num_gpr_vregs == 0)
+                    {
+                        break;
+                    }
+                    continue;
+                }
+                let is_vec_load =
+                    packed_vec_load_info(&inst.kind, features.x86_features()).is_some();
+                let is_scalar_load = !is_vec_load && scalar_load_info(&inst.kind).is_some();
+                let is_pure =
+                    !is_vec_load && !is_scalar_load && can_move_pure_register(inst, features);
+                if !is_pure && !is_vec_load && !is_scalar_load {
+                    continue;
+                }
+                let implicit_uses_ok = inst.implicit_uses.is_empty()
+                    || matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. });
+                if !implicit_uses_ok
+                    || !inst.implicit_defs.is_empty()
+                    || (!inst.clobbers.is_empty() && b != header)
+                    || !inst
+                        .operands
+                        .iter()
+                        .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && !o.early_clobber)
+                    || !inst
+                        .operands
+                        .iter()
+                        .any(|o| o.access == RegisterOperandAccess::Def)
+                    || !inst.operands.iter().all(|o| match o.access {
+                        RegisterOperandAccess::Def => {
+                            !is_multi_def(o.virtual_register)
+                                && !protected_same_home_vregs.contains(o.virtual_register.0)
+                                && def_counts.get(o.virtual_register.0).copied() == Some(1)
+                        }
+                        RegisterOperandAccess::Use => true,
+                        RegisterOperandAccess::UseDef => false,
+                    })
+                {
+                    continue;
+                }
+                if is_vec_load || is_scalar_load {
+                    has_load_candidate = true;
+                    if inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                    {
+                        let ptr_vreg = inst.operands[0].virtual_register;
+                        if !loop_defs.contains_key(ptr_vreg.0)
+                            || invariant_header_params.contains_key(ptr_vreg.0)
+                            || loop_ptr_origins.get(&ptr_vreg).is_some()
+                        {
+                            has_round1_candidate = true;
+                        }
+                    }
+                } else {
+                    let uses_invariant = inst.operands.iter().all(|o| match o.access {
+                        RegisterOperandAccess::Use => {
+                            !loop_defs.contains_key(o.virtual_register.0)
+                                || invariant_header_params.contains_key(o.virtual_register.0)
+                        }
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef => true,
+                    });
+                    if uses_invariant {
+                        has_round1_candidate = true;
+                    }
+                }
+            }
+        }
+        if !has_round1_candidate {
+            continue;
+        }
+        let write_summary = if has_load_candidate {
+            analyze_loop_writes_with_scratch(
+                function,
+                ordered_blocks,
+                loop_ptr_origins,
+                write_scratch,
+                false,
+            )
+        } else {
+            LoopWriteSummary {
+                has_any_write: false,
+                has_unknown_write: false,
+                has_unknown_ptr_write: false,
+                written_locals: SmallSet::new(),
+                written_incoming: SmallSet::new(),
+                written_places: FlatSet::new(),
+                written_descriptor_places: FlatSet::new(),
+            }
+        };
+        let vec_headroom = if has_vec_candidate {
+            let peak_live_vecs = pressure_scratch.compute_loop_peak_class_live(
+                function,
+                LoopPressureInputs {
+                    in_loop,
+                    ordered: ordered_blocks,
+                    succs: &succs,
+                    blocks_sorted,
+                    block_index_by_id,
+                    class_vreg_ordinal: vec_vregs,
+                    num_class_vregs: num_vec_vregs,
+                    block_params_csr,
+                },
+            );
+            let instructions = ordered_blocks.iter().flat_map(|&index| {
+                let block = &function.blocks[index];
+                block
+                    .instructions
+                    .iter()
+                    .chain(std::iter::once(terminator_instruction(&block.terminator)))
+            });
+            let bank = LoopVectorBank::for_loop(
+                features.x86_features(),
+                instructions,
+                &vector_classes[..2],
+                vector_classes[2],
+                &eligible_short,
+            );
+            let allocatable_vecs = usize::from(machine.vector_bank_capacity(destination, bank));
+            allocatable_vecs
+                .saturating_sub(VEC_PRESSURE_RESERVE)
+                .saturating_sub(peak_live_vecs)
+                .min(MAX_HOISTED_VEC_LOADS_PER_LOOP)
+        } else {
+            0
+        };
+        let peak_live_gprs = if has_gpr_def {
+            pressure_scratch.compute_loop_peak_class_live(
+                function,
+                LoopPressureInputs {
+                    in_loop,
+                    ordered: ordered_blocks,
+                    succs: &succs,
+                    blocks_sorted,
+                    block_index_by_id,
+                    class_vreg_ordinal: gpr_vregs,
+                    num_class_vregs: num_gpr_vregs,
+                    block_params_csr,
+                },
+            )
+        } else {
+            0
+        };
         let gpr_pressure_budget = allocatable_gprs
             .saturating_sub(gpr_pressure_reserve(allocatable_gprs))
             .saturating_sub(peak_live_gprs);
@@ -1617,6 +1794,7 @@ fn hoist_invariants_outcome(
                                 scratch
                                     .speculated_definitions
                                     .insert(operand.virtual_register.0);
+                                scratch.has_speculated = true;
                             }
                         }
                     }

@@ -100,16 +100,48 @@ pub(crate) fn borrowed_scalar_source(
     place: PlaceId,
 ) -> Option<semantic_vocabulary::ScalarType> {
     let signature = function.structural.as_ref()?;
-    let parameter = signature
-        .parameters
-        .iter()
-        .find(|parameter| parameter.semantic.place == place)
-        .map(|parameter| &parameter.semantic)
-        .or_else(|| {
-            function
-                .block_structural_parameters()
-                .find(|parameter| parameter.place == place)
-        })?;
+    let parameter = if let Some((places_unique, parameters_unique)) =
+        crate::instruction_selection::selection::place_declaration::active_place_uniqueness(
+            function,
+        )
+        && places_unique
+        && parameters_unique
+    {
+        let declaration = signature.structural_place(place)?;
+        match declaration.kind {
+            semantic_vocabulary::StructuralPlaceKind::Parameter { position } => signature
+                .parameters
+                .get(position as usize)
+                .filter(|row| row.semantic.place == place)
+                .map(|row| &row.semantic)?,
+            semantic_vocabulary::StructuralPlaceKind::BlockParameter { block, position }
+                if block != function.entry_block =>
+            {
+                function
+                    .block(block)?
+                    .structural_parameters
+                    .get(position as usize)
+                    .filter(|row| row.place == place)?
+            }
+            semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. }
+            | semantic_vocabulary::StructuralPlaceKind::Result
+            | semantic_vocabulary::StructuralPlaceKind::OperationResult { .. }
+            | semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral { .. }
+            | semantic_vocabulary::StructuralPlaceKind::ProviderAttachment { .. }
+            | semantic_vocabulary::StructuralPlaceKind::TrivialAffineLocal { .. } => return None,
+        }
+    } else {
+        signature
+            .parameters
+            .iter()
+            .find(|parameter| parameter.semantic.place == place)
+            .map(|parameter| &parameter.semantic)
+            .or_else(|| {
+                function
+                    .block_structural_parameters()
+                    .find(|parameter| parameter.place == place)
+            })?
+    };
     (parameter.access != StructuralAccess::Owned).then_some(())?;
     scalar_storage_type(parameter.structural_type, function.geometry())
 }
@@ -531,14 +563,51 @@ pub(crate) fn root_type(
     place: PlaceId,
 ) -> Option<StructuralTypeId> {
     let signature = function.structural.as_ref()?;
-    let mut parameters =
-        crate::instruction_selection::selection::record_input::declared_parameters(function)?
-            .filter(|parameter| parameter.place == place);
-    if let Some(parameter) = parameters.next() {
-        return parameters
-            .next()
-            .is_none()
-            .then_some(parameter.structural_type);
+    if let Some((places_unique, parameters_unique)) =
+        crate::instruction_selection::selection::place_declaration::active_place_uniqueness(
+            function,
+        )
+        && places_unique
+        && parameters_unique
+    {
+        if let Some(declaration) = signature.structural_place(place) {
+            match declaration.kind {
+                semantic_vocabulary::StructuralPlaceKind::Parameter { position } => {
+                    if let Some(row) = signature.parameters.get(position as usize)
+                        && row.semantic.place == place
+                    {
+                        return Some(row.semantic.structural_type);
+                    }
+                }
+                semantic_vocabulary::StructuralPlaceKind::BlockParameter { block, position }
+                    if block != function.entry_block =>
+                {
+                    if let Some(row) = function
+                        .block(block)
+                        .and_then(|block| block.structural_parameters.get(position as usize))
+                        && row.place == place
+                    {
+                        return Some(row.structural_type);
+                    }
+                }
+                semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. }
+                | semantic_vocabulary::StructuralPlaceKind::Result
+                | semantic_vocabulary::StructuralPlaceKind::OperationResult { .. }
+                | semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral { .. }
+                | semantic_vocabulary::StructuralPlaceKind::ProviderAttachment { .. }
+                | semantic_vocabulary::StructuralPlaceKind::TrivialAffineLocal { .. } => {}
+            }
+        }
+    } else {
+        let mut parameters =
+            crate::instruction_selection::selection::record_input::declared_parameters(function)?
+                .filter(|parameter| parameter.place == place);
+        if let Some(parameter) = parameters.next() {
+            return parameters
+                .next()
+                .is_none()
+                .then_some(parameter.structural_type);
+        }
     }
     if let Some((_, result, _, _)) =
         crate::instruction_selection::selection::primitive_local_input::local(function, place)

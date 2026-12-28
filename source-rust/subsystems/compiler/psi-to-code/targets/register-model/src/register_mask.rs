@@ -14,110 +14,165 @@ impl RegisterMask {
         Self([low, 0, 0, 0])
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn bit(index: usize) -> Self {
         let mut mask = Self::EMPTY;
         mask.set(index);
         mask
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn set(&mut self, index: usize) {
-        self.0[index / 64] |= 1u64 << (index % 64);
+        self.0[index >> 6] |= 1u64 << (index & 63);
     }
 
     // A class can extend beyond the inline candidates, for example when
     // looking up the next view in a consecutive tuple on a larger model.
-    #[inline]
-    pub fn contains(self, index: usize) -> bool {
-        index < Self::CAPACITY && self.0[index / 64] & (1u64 << (index % 64)) != 0
+    #[inline(always)]
+    pub const fn contains(self, index: usize) -> bool {
+        index < Self::CAPACITY && (self.0[index >> 6] & (1u64 << (index & 63))) != 0
     }
 
-    #[inline]
-    pub fn intersects(self, other: Self) -> bool {
-        self & other != Self::EMPTY
+    #[inline(always)]
+    pub const fn intersects(self, other: Self) -> bool {
+        ((self.0[0] & other.0[0])
+            | (self.0[1] & other.0[1])
+            | (self.0[2] & other.0[2])
+            | (self.0[3] & other.0[3]))
+            != 0
     }
 
-    #[inline]
-    pub fn count_ones(self) -> u32 {
-        self.0.iter().map(|word| word.count_ones()).sum()
+    #[inline(always)]
+    pub const fn count_ones(self) -> u32 {
+        self.0[0].count_ones()
+            + self.0[1].count_ones()
+            + self.0[2].count_ones()
+            + self.0[3].count_ones()
     }
 
-    #[inline]
-    pub fn is_power_of_two(self) -> bool {
+    #[inline(always)]
+    pub const fn is_power_of_two(self) -> bool {
         self.count_ones() == 1
     }
 
-    #[inline]
-    pub fn trailing_zeros(self) -> u32 {
-        self.iter_ones()
-            .next()
-            .map_or(Self::CAPACITY as u32, u32::from)
+    #[inline(always)]
+    pub const fn trailing_zeros(self) -> u32 {
+        if self.0[0] != 0 {
+            return self.0[0].trailing_zeros();
+        }
+        if self.0[1] != 0 {
+            return 64 + self.0[1].trailing_zeros();
+        }
+        if self.0[2] != 0 {
+            return 128 + self.0[2].trailing_zeros();
+        }
+        if self.0[3] != 0 {
+            return 192 + self.0[3].trailing_zeros();
+        }
+        Self::CAPACITY as u32
     }
 
-    #[inline]
-    pub fn highest_index(self) -> u16 {
-        let index = self
-            .0
-            .iter()
-            .rposition(|&word| word != 0)
-            .expect("nonempty register mask");
-        (index * 64 + self.0[index].ilog2() as usize) as u16
+    #[inline(always)]
+    pub const fn highest_index(self) -> u16 {
+        if self.0[3] != 0 {
+            return (192 + self.0[3].ilog2()) as u16;
+        }
+        if self.0[2] != 0 {
+            return (128 + self.0[2].ilog2()) as u16;
+        }
+        if self.0[1] != 0 {
+            return (64 + self.0[1].ilog2()) as u16;
+        }
+        if self.0[0] != 0 {
+            return self.0[0].ilog2() as u16;
+        }
+        panic!("nonempty register mask")
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn iter_ones(self) -> impl Iterator<Item = u16> {
-        self.0
-            .into_iter()
-            .enumerate()
-            .flat_map(|(word_index, mut word)| {
-                std::iter::from_fn(move || {
-                    if word == 0 {
-                        return None;
-                    }
-                    let index = word_index as u16 * 64 + word.trailing_zeros() as u16;
-                    word &= word - 1;
-                    Some(index)
-                })
-            })
+        RegisterMaskOnes {
+            words: self.0,
+            word_index: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RegisterMaskOnes {
+    words: [u64; 4],
+    word_index: usize,
+}
+
+impl Iterator for RegisterMaskOnes {
+    type Item = u16;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<u16> {
+        while self.word_index < 4 {
+            let word = self.words[self.word_index];
+            if word != 0 {
+                let trailing = word.trailing_zeros() as u16;
+                self.words[self.word_index] = word & (word - 1);
+                return Some((self.word_index as u16) * 64 + trailing);
+            }
+            self.word_index += 1;
+        }
+        None
     }
 }
 
 impl BitAnd for RegisterMask {
     type Output = Self;
-    #[inline]
+    #[inline(always)]
     fn bitand(self, other: Self) -> Self {
-        Self(std::array::from_fn(|index| self.0[index] & other.0[index]))
+        Self([
+            self.0[0] & other.0[0],
+            self.0[1] & other.0[1],
+            self.0[2] & other.0[2],
+            self.0[3] & other.0[3],
+        ])
     }
 }
 
 impl BitOr for RegisterMask {
     type Output = Self;
-    #[inline]
+    #[inline(always)]
     fn bitor(self, other: Self) -> Self {
-        Self(std::array::from_fn(|index| self.0[index] | other.0[index]))
+        Self([
+            self.0[0] | other.0[0],
+            self.0[1] | other.0[1],
+            self.0[2] | other.0[2],
+            self.0[3] | other.0[3],
+        ])
     }
 }
 
 impl BitOrAssign for RegisterMask {
-    #[inline]
+    #[inline(always)]
     fn bitor_assign(&mut self, other: Self) {
-        *self = *self | other;
+        self.0[0] |= other.0[0];
+        self.0[1] |= other.0[1];
+        self.0[2] |= other.0[2];
+        self.0[3] |= other.0[3];
     }
 }
 
 impl BitAndAssign for RegisterMask {
-    #[inline]
+    #[inline(always)]
     fn bitand_assign(&mut self, other: Self) {
-        *self = *self & other;
+        self.0[0] &= other.0[0];
+        self.0[1] &= other.0[1];
+        self.0[2] &= other.0[2];
+        self.0[3] &= other.0[3];
     }
 }
 
 impl Not for RegisterMask {
     type Output = Self;
-    #[inline]
+    #[inline(always)]
     fn not(self) -> Self {
-        Self(std::array::from_fn(|index| !self.0[index]))
+        Self([!self.0[0], !self.0[1], !self.0[2], !self.0[3]])
     }
 }
 

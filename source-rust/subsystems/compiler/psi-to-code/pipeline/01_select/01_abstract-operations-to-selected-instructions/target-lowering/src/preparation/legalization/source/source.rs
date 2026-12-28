@@ -207,7 +207,7 @@ fn project_function_borrowed(
         blocks,
     };
     let eliminated = if eliminate_invariant_block_parameters {
-        dominance.eliminate(&mut legalized)
+        dominance.eliminate(&mut legalized, Some(geometry.indexed()))
     } else {
         Vec::new()
     };
@@ -334,7 +334,7 @@ fn project_function_taking(
         blocks,
     };
     let eliminated = if eliminate_invariant_block_parameters {
-        dominance.eliminate(&mut legalized)
+        dominance.eliminate(&mut legalized, Some(geometry.indexed()))
     } else {
         Vec::new()
     };

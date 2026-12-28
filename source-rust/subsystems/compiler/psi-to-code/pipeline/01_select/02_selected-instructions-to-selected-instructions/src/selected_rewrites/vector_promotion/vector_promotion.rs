@@ -1032,9 +1032,16 @@ fn invalidate_hoisted_ranges(
     ranges: &mut Option<Arc<SelectedValueRanges>>,
     scratch: &if_convert::IfConvertScratch,
 ) {
+    let has_invalidated = scratch.has_invalidated();
+    let has_widened = scratch.has_widened();
+    if !has_invalidated && !has_widened {
+        return;
+    }
     if let Some(ranges) = ranges.as_mut().map(Arc::make_mut) {
-        ranges.remap_registers(|old| (!scratch.invalidated(old)).then_some(old));
-        if let Some(block_count) = ranges.block_count() {
+        if has_invalidated {
+            ranges.remap_registers(|old| (!scratch.invalidated(old)).then_some(old));
+        }
+        if has_widened && let Some(block_count) = ranges.block_count() {
             ranges.remap_blocks(block_count, Some, |old| scratch.widened(old));
         }
     }

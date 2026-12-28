@@ -73,17 +73,60 @@ impl SelectedValueRanges {
         let changed =
             |&(register, _): &(VirtualRegisterId, ValueRange)| map(register) != Some(register);
         if self.register_ranges.iter().any(changed) {
-            let mut registers = Vec::with_capacity(self.register_ranges.len());
-            remap(&self.register_ranges, &mut registers);
-            self.register_ranges = registers.into();
+            let all_survive = self
+                .register_ranges
+                .iter()
+                .all(|&(register, _)| map(register).is_some());
+            if all_survive && let Some(slice) = Arc::get_mut(&mut self.register_ranges) {
+                for (register, _) in slice.iter_mut() {
+                    *register = map(*register).expect("checked all register ranges survive");
+                }
+                if !slice.is_sorted_by_key(|entry| entry.0) {
+                    order_permuted_ranges(slice);
+                }
+                debug_assert!(slice.windows(2).all(|pair| pair[0].0 < pair[1].0));
+            } else {
+                let mut registers = Vec::with_capacity(self.register_ranges.len());
+                remap(&self.register_ranges, &mut registers);
+                self.register_ranges = registers.into();
+            }
         }
         let remap_intervals = self.block_entries.iter().any(changed);
-        if !remap_intervals
-            && !self
+        let has_orders = self.orders().next().is_some();
+        let remap_orders = has_orders
+            && self
                 .orders()
-                .any(|(_, left, right, _)| map(left) != Some(left) || map(right) != Some(right))
-        {
+                .any(|(_, left, right, _)| map(left) != Some(left) || map(right) != Some(right));
+        if !remap_intervals && !remap_orders {
             return;
+        }
+        if remap_intervals
+            && !has_orders
+            && self
+                .block_entries
+                .iter()
+                .all(|&(register, _)| map(register).is_some())
+            && Arc::strong_count(&self.block_entries) == 1
+            && Arc::weak_count(&self.block_entries) == 0
+        {
+            let offsets = self.block_offsets.clone();
+            let interval_count = offsets
+                .iter()
+                .position(|&value| value == u32::MAX)
+                .unwrap_or(offsets.len());
+            if let Some(entries) = Arc::get_mut(&mut self.block_entries) {
+                for window in offsets[..interval_count].windows(2) {
+                    let row = &mut entries[window[0] as usize..window[1] as usize];
+                    for (register, _) in row.iter_mut() {
+                        *register = map(*register).expect("checked all block ranges survive");
+                    }
+                    if !row.is_sorted_by_key(|entry| entry.0) {
+                        order_permuted_ranges(row);
+                    }
+                    debug_assert!(row.windows(2).all(|pair| pair[0].0 < pair[1].0));
+                }
+                return;
+            }
         }
         let order = SelectedValueOrder::from_entries(self.orders().filter_map(
             |(block, left, right, relation)| Some((block, map(left)?, map(right)?, relation)),

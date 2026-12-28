@@ -177,6 +177,13 @@ impl ContractionBlockSlot {
 #[derive(Default)]
 pub(crate) struct JumpContractionScratch {
     slots: Vec<ContractionBlockSlot>,
+    worklist: Vec<usize>,
+    removed: Vec<bool>,
+    has_mem_access: Vec<bool>,
+    block_access_owner: Vec<Option<BlockId>>,
+    block_param_vregs: Vec<VirtualRegisterId>,
+    bound_param_scratch: Vec<VirtualRegisterId>,
+    compaction: selected_instructions::compaction::CompactionScratch,
 }
 
 /// Removes blocks unreachable from `function.entry_block` (for example dead
@@ -212,7 +219,8 @@ fn prune_unreachable_blocks(
         return (false, max_block_id);
     }
     let entry_pos = entry_slot.id_to_pos as usize;
-    let mut worklist: Vec<usize> = Vec::with_capacity(function.blocks.len().min(64));
+    let worklist = &mut scratch.worklist;
+    worklist.clear();
     slots[entry_pos].flags |= FLAG_REACHABLE;
     worklist.push(entry_pos);
     let mut reachable_count = 1usize;
@@ -290,11 +298,21 @@ fn prune_unreachable_blocks(
         | VirtualRegisterOrigin::InstructionResult { .. } => true,
     });
     if let Some(flags) = register_flags {
-        selected_instructions::compaction::prune_dead_metadata_with_register_flags(function, flags);
+        selected_instructions::compaction::prune_dead_metadata_with_register_flags_and_scratch(
+            function,
+            flags,
+            &mut scratch.compaction,
+        );
     } else {
-        selected_instructions::compaction::prune_dead_metadata(function);
+        selected_instructions::compaction::prune_dead_metadata_with_scratch(
+            function,
+            &mut scratch.compaction,
+        );
     }
-    selected_instructions::compaction::renumber_function(function);
+    selected_instructions::compaction::renumber_function_with_scratch(
+        function,
+        &mut scratch.compaction,
+    );
     (true, 0)
 }
 
@@ -353,41 +371,40 @@ pub(crate) fn contract(
     scratch.slots.clear();
     scratch.slots.resize(slot_len, ContractionBlockSlot::EMPTY);
     let slots = &mut scratch.slots;
-    let mut removed = vec![false; function.blocks.len()];
+    scratch.removed.clear();
+    scratch.removed.resize(function.blocks.len(), false);
+    let removed = &mut scratch.removed;
     let mut tables_clean = true;
 
     let max_inst_id = next_inst_id as usize;
-    let (has_mem_access, block_access_owner): (Vec<bool>, Vec<Option<BlockId>>) =
-        if function.memory_accesses.is_empty() {
-            (Vec::new(), Vec::new())
-        } else {
-            let mut has_access = vec![false; max_inst_id];
-            let mut has_block_owner = false;
-            for access in &function.memory_accesses {
-                let inst_index = access.instruction.0 as usize;
-                if inst_index < has_access.len() {
-                    has_access[inst_index] = true;
-                    if matches!(access.origin, SelectedMemoryAccessOrigin::Block(_)) {
-                        has_block_owner = true;
-                    }
+    scratch.has_mem_access.clear();
+    scratch.block_access_owner.clear();
+    if !function.memory_accesses.is_empty() {
+        scratch.has_mem_access.resize(max_inst_id, false);
+        let mut has_block_owner = false;
+        for access in &function.memory_accesses {
+            let inst_index = access.instruction.0 as usize;
+            if inst_index < scratch.has_mem_access.len() {
+                scratch.has_mem_access[inst_index] = true;
+                if matches!(access.origin, SelectedMemoryAccessOrigin::Block(_)) {
+                    has_block_owner = true;
                 }
             }
-            let owners = if has_block_owner {
-                let mut block_owners = vec![None; max_inst_id];
-                for access in &function.memory_accesses {
-                    let inst_index = access.instruction.0 as usize;
-                    if inst_index < block_owners.len()
-                        && let SelectedMemoryAccessOrigin::Block(owner) = access.origin
-                    {
-                        block_owners[inst_index] = Some(owner);
-                    }
+        }
+        if has_block_owner {
+            scratch.block_access_owner.resize(max_inst_id, None);
+            for access in &function.memory_accesses {
+                let inst_index = access.instruction.0 as usize;
+                if inst_index < scratch.block_access_owner.len()
+                    && let SelectedMemoryAccessOrigin::Block(owner) = access.origin
+                {
+                    scratch.block_access_owner[inst_index] = Some(owner);
                 }
-                block_owners
-            } else {
-                Vec::new()
-            };
-            (has_access, owners)
-        };
+            }
+        }
+    }
+    let has_mem_access = &mut scratch.has_mem_access;
+    let block_access_owner = &mut scratch.block_access_owner;
 
     if !function.boundary_settlements.is_empty() {
         for settlement in &function.boundary_settlements {
@@ -397,15 +414,17 @@ pub(crate) fn contract(
         }
     }
     let block_slot_count = max_block_id + 1;
-    let mut block_param_vregs: Vec<VirtualRegisterId> = Vec::new();
+    scratch.block_param_vregs.clear();
+    let block_param_vregs = &mut scratch.block_param_vregs;
     let mut block_params_dirty = true;
-    let mut bound_param_scratch: Vec<VirtualRegisterId> = Vec::new();
+    scratch.bound_param_scratch.clear();
+    let bound_param_scratch = &mut scratch.bound_param_scratch;
 
     loop {
         let mut round_changed = false;
 
         if function.blocks.len() > 1
-            && thread_boolean_joins(function, &has_mem_access, &mut removed)
+            && thread_boolean_joins(function, has_mem_access.as_slice(), removed)
         {
             any_changed = true;
             any_pruned_vregs = true;
@@ -419,7 +438,7 @@ pub(crate) fn contract(
                     &function.virtual_registers,
                     slots,
                     block_slot_count,
-                    &mut block_param_vregs,
+                    block_param_vregs,
                 );
                 block_params_dirty = false;
             }
@@ -549,7 +568,7 @@ pub(crate) fn contract(
                             else {
                                 continue;
                             };
-                            if !jump_instruction_is_plain(e_jump, &has_mem_access)
+                            if !jump_instruction_is_plain(e_jump, has_mem_access.as_slice())
                                 || has_live_value_bindings(e_succ)
                                 || has_live_structural_bindings(e_succ)
                                 || e_succ.structural_case.is_some()
@@ -603,7 +622,7 @@ pub(crate) fn contract(
                         instruction: a_jump,
                         successor: a_succ,
                     } = &first_block.terminator
-                        && jump_instruction_is_plain(a_jump, &has_mem_access)
+                        && jump_instruction_is_plain(a_jump, has_mem_access.as_slice())
                         && !has_live_structural_bindings(a_succ)
                         && a_succ.structural_case.is_none()
                     {
@@ -633,10 +652,10 @@ pub(crate) fn contract(
                                             copy_spec: &copy_spec,
                                             slots,
                                             block_slot_count,
-                                            block_access_owner: &block_access_owner,
-                                            block_param_vregs: &block_param_vregs,
+                                            block_access_owner: block_access_owner.as_slice(),
+                                            block_param_vregs,
                                         },
-                                        &mut bound_param_scratch,
+                                        bound_param_scratch,
                                     ) {
                                         action = Some(Action::FoldDirect {
                                             a_pos,
@@ -651,7 +670,7 @@ pub(crate) fn contract(
                                         instruction: e_jump,
                                         successor: e_succ,
                                     } = &next.terminator
-                                    && jump_instruction_is_plain(e_jump, &has_mem_access)
+                                    && jump_instruction_is_plain(e_jump, has_mem_access.as_slice())
                                     && !has_live_structural_bindings(e_succ)
                                     && e_succ.structural_case.is_none()
                                 {
@@ -705,10 +724,11 @@ pub(crate) fn contract(
                                                     copy_spec: &copy_spec,
                                                     slots,
                                                     block_slot_count,
-                                                    block_access_owner: &block_access_owner,
-                                                    block_param_vregs: &block_param_vregs,
+                                                    block_access_owner: block_access_owner
+                                                        .as_slice(),
+                                                    block_param_vregs,
                                                 },
-                                                &mut bound_param_scratch,
+                                                bound_param_scratch,
                                             )
                                         {
                                             action = Some(Action::FoldThroughEdge {
@@ -1105,7 +1125,7 @@ pub(crate) fn contract(
             }
         }
 
-        if fuse_materialized_boolean_branches(function, &removed) {
+        if fuse_materialized_boolean_branches(function, removed) {
             any_changed = true;
             any_pruned_vregs = true;
             round_changed = true;
@@ -1114,8 +1134,8 @@ pub(crate) fn contract(
         if function.blocks.len() > 1
             && tail_duplicate_empty_returns(
                 function,
-                &has_mem_access,
-                &mut removed,
+                has_mem_access.as_slice(),
+                removed,
                 &mut next_inst_id,
             )
         {
@@ -1130,7 +1150,7 @@ pub(crate) fn contract(
     }
 
     if removed.iter().any(|&is_removed| is_removed) {
-        remove_blocks(&mut function.blocks, &removed);
+        remove_blocks(&mut function.blocks, removed);
     }
     // `thread_boolean_joins` can retarget an `EdgeTransfer` block onto a
     // `Semantic` successor (for example when the threaded target carries live
@@ -1154,12 +1174,16 @@ pub(crate) fn contract(
     }
     if any_pruned_vregs {
         if let Some(state) = tracking {
-            selected_instructions::compaction::prune_dead_metadata_with_register_flags(
+            selected_instructions::compaction::prune_dead_metadata_with_register_flags_and_scratch(
                 function,
                 &mut state.canonical_registers,
+                &mut scratch.compaction,
             );
         } else {
-            selected_instructions::compaction::prune_dead_metadata(function);
+            selected_instructions::compaction::prune_dead_metadata_with_scratch(
+                function,
+                &mut scratch.compaction,
+            );
         }
     }
     if order_blocks_for_fallthrough(function) {
@@ -1169,7 +1193,10 @@ pub(crate) fn contract(
         return Ok(());
     }
 
-    selected_instructions::compaction::renumber_function(function);
+    selected_instructions::compaction::renumber_function_with_scratch(
+        function,
+        &mut scratch.compaction,
+    );
     Ok(())
 }
 

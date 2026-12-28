@@ -206,7 +206,7 @@ pub(super) fn emit_f32x8(
             source: arg,
         } => {
             terminal_semantics::packed_float_unary_operand_type(
-                geometry.iter(),
+                geometry.indexed(),
                 result.structural_type,
                 *operation,
                 PackedFloatRole::Result,
@@ -261,7 +261,7 @@ pub(super) fn emit_f32x8(
             right,
         } => {
             terminal_semantics::packed_float_binary_operand_type(
-                geometry.iter(),
+                geometry.indexed(),
                 result.structural_type,
                 *operation,
                 PackedFloatRole::Result,
@@ -290,7 +290,7 @@ pub(super) fn emit_f32x8(
             c: third_operand,
         } => {
             terminal_semantics::packed_float_ternary_operand_type(
-                geometry.iter(),
+                geometry.indexed(),
                 result.structural_type,
                 *operation,
                 PackedFloatRole::Result,
@@ -336,7 +336,7 @@ pub(super) fn emit_f32x8(
         }))
         .then(|| {
             terminal_semantics::runtime_structural_copy_type(
-                geometry.iter(),
+                geometry.indexed(),
                 root,
                 &argument.path,
                 None,
@@ -352,7 +352,7 @@ pub(super) fn emit_f32x8(
         let valid_type = match &row.kind {
             LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
                 terminal_semantics::packed_float_unary_operand_type(
-                    geometry.iter(),
+                    geometry.indexed(),
                     selected.id,
                     *operation,
                     role,
@@ -361,7 +361,7 @@ pub(super) fn emit_f32x8(
             }
             LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {
                 terminal_semantics::packed_float_binary_operand_type(
-                    geometry.iter(),
+                    geometry.indexed(),
                     selected.id,
                     *operation,
                     role,
@@ -370,7 +370,7 @@ pub(super) fn emit_f32x8(
             }
             LegalizedScalarInstructionKind::PackedFloatTernary { operation, .. } => {
                 terminal_semantics::packed_float_ternary_operand_type(
-                    geometry.iter(),
+                    geometry.indexed(),
                     selected.id,
                     *operation,
                     role,

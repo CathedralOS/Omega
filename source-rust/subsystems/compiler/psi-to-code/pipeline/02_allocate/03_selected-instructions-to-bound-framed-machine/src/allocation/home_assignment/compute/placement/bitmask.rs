@@ -663,13 +663,7 @@ pub(super) fn preferred_view_mask(
         // affinity partners of `neighbor`; iterate its set bits directly instead of
         // re-walking `neighbor_affinities`.
         let rev_pair = pair.reversed();
-        for view_index in common_mask.iter_ones() {
-            let view = RegisterViewId(view_index);
-            let idx = usize::from(view_index);
-            if conflicts.conflict_mask(rev_pair, view).contains(idx) {
-                stolen_mask.set(idx);
-            }
-        }
+        stolen_mask |= common_mask & conflicts.self_conflict_mask(rev_pair);
     }
     let unstolen = search_mask & !stolen_mask;
     if unstolen != RegisterMask::EMPTY {
