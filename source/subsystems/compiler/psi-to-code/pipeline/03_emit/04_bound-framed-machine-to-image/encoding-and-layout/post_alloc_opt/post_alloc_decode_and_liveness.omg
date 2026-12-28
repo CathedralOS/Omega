@@ -615,6 +615,11 @@ machine decode_x86_64_two_byte_0f(
                         _ -> pure_x86_insn(gpr_bit_u16(mode.rm_reg_code), gpr_bit_u16(mode.reg_code), false, false, 1u16)
                     }
                 },
+                // `bswap r32/r64` (`0x0f 0xc8..=0xcf`, no 0x66).
+                op2 >= 0xc8u8 && op2 <= 0xcfu8 && !has_66 && modrm_index == bytes.length -> {
+                    let destination: u8 = (op2 - 0xc8u8) | rex_b;
+                    pure_x86_insn(gpr_bit_u16(destination), gpr_bit_u16(destination), false, false, 1u16)
+                },
                 _ -> barrier_x86_insn()
             }
         }
@@ -636,124 +641,172 @@ machine decode_x86_64_extended_one_byte(
     requires payload_index <= bytes.length
     reaches none
 {
-    // `movslq r64, r/m32` (`REX.W 0x63 /r`, no 0x66).
-    let outcome: DecodedX86Insn = match operation == 0x63u8 && rex_w && !has_66 {
+    // `mov r/m32|64, imm32` (`0xc7 /0`, no 0x66; sign-extends imm32 when REX.W is set).
+    let outcome: DecodedX86Insn = match operation == 0xc7u8 && !has_66 {
         true -> {
-            let mask: ModrmResult = decode_x86_modrm(bytes, payload_index, rex_r, rex_x, rex_b);
-            match mask.valid && mask.end_index == bytes.length {
+            let operation_size: u8 = match rex_w {
+                true -> 8u8,
+                false -> 4u8
+            };
+            let imm_modrm: ModrmResult = decode_x86_modrm(bytes, payload_index, 0u8, rex_x, rex_b);
+            match imm_modrm.valid && imm_modrm.reg_code == 0u8 && imm_modrm.end_index <= bytes.length && bytes.length - imm_modrm.end_index == 4u64 {
                 false -> barrier_x86_insn(),
                 true ->
-                    match mask.is_reg_operand {
-                        true -> pure_x86_insn(gpr_bit_u16(mask.rm_reg_code), gpr_bit_u16(mask.reg_code), false, false, 1u16),
-                        false -> load_x86_insn(mask, mask.mem_reads_gpr, gpr_bit_u16(mask.reg_code), false, 4u8)
+                    match imm_modrm.is_reg_operand {
+                        true -> pure_x86_insn(0u16, gpr_bit_u16(imm_modrm.rm_reg_code), false, false, 1u16),
+                        false ->
+                            DecodedX86Insn {
+                                is_barrier: false,
+                                reads_gpr: imm_modrm.mem_reads_gpr,
+                                writes_gpr: 0u16,
+                                reads_vec: 0u16,
+                                writes_vec: 0u16,
+                                reads_flags: false,
+                                writes_flags: false,
+                                mem_access: MEM_ACCESS_STORE,
+                                mem_base_known: imm_modrm.mem_base_known,
+                                mem_base_register: imm_modrm.mem_base_register,
+                                mem_displacement: imm_modrm.mem_displacement,
+                                mem_size: operation_size,
+                                latency: 1u16
+                            }
                     }
             }
         },
         false ->
-            // `mov r/m8, r8` (`0x88`) / `mov r8, r/m8` (`0x8a`) with REX present.
-            match (operation == 0x88u8 || operation == 0x8au8) && has_rex {
+            // `movslq r64, r/m32` (`REX.W 0x63 /r`, no 0x66).
+            match operation == 0x63u8 && rex_w && !has_66 {
                 true -> {
-                    let member: ModrmResult = decode_x86_modrm(bytes, payload_index, rex_r, rex_x, rex_b);
-                    match member.valid && member.end_index == bytes.length {
+                    let mask: ModrmResult = decode_x86_modrm(bytes, payload_index, rex_r, rex_x, rex_b);
+                    match mask.valid && mask.end_index == bytes.length {
                         false -> barrier_x86_insn(),
                         true ->
-                            match operation == 0x8au8 {
-                                true ->
-                                    match member.is_reg_operand {
-                                        true ->
-                                            pure_x86_insn(
-                                                gpr_bit_u16(member.rm_reg_code) | gpr_bit_u16(member.reg_code),
-                                                gpr_bit_u16(member.reg_code),
-                                                false,
-                                                false,
-                                                1u16
-                                            ),
-                                        false ->
-                                            load_x86_insn(member, member.mem_reads_gpr | gpr_bit_u16(member.reg_code), gpr_bit_u16(member.reg_code), false, 1u8)
-                                    },
-                                false ->
-                                    match member.is_reg_operand {
-                                        true ->
-                                            pure_x86_insn(
-                                                gpr_bit_u16(member.reg_code) | gpr_bit_u16(member.rm_reg_code),
-                                                gpr_bit_u16(member.rm_reg_code),
-                                                false,
-                                                false,
-                                                1u16
-                                            ),
-                                        false ->
-                                            DecodedX86Insn {
-                                                is_barrier: false,
-                                                reads_gpr: member.mem_reads_gpr | gpr_bit_u16(member.reg_code),
-                                                writes_gpr: 0u16,
-                                                reads_vec: 0u16,
-                                                writes_vec: 0u16,
-                                                reads_flags: false,
-                                                writes_flags: false,
-                                                mem_access: MEM_ACCESS_STORE,
-                                                mem_base_known: member.mem_base_known,
-                                                mem_base_register: member.mem_base_register,
-                                                mem_displacement: member.mem_displacement,
-                                                mem_size: 1u8,
-                                                latency: 1u16
-                                            }
-                                    }
+                            match mask.is_reg_operand {
+                                true -> pure_x86_insn(gpr_bit_u16(mask.rm_reg_code), gpr_bit_u16(mask.reg_code), false, false, 1u16),
+                                false -> load_x86_insn(mask, mask.mem_reads_gpr, gpr_bit_u16(mask.reg_code), false, 4u8)
                             }
                     }
                 },
                 false ->
-                    // `test r8, imm8` (`0xf6 /0 imm8`) and `test r/m32|64, imm32` (`0xf7 /0 imm32`), no 0x66.
-                    match (operation == 0xf6u8 || operation == 0xf7u8) && !has_66 {
+                    // `mov r/m8, r8` (`0x88`) / `mov r8, r/m8` (`0x8a`) with REX present.
+                    match (operation == 0x88u8 || operation == 0x8au8) && has_rex {
                         true -> {
-                            let immediate_length: u64 = match operation == 0xf6u8 {
-                                true -> 1u64,
-                                false -> 4u64
-                            };
-                            let operation_size: u8 = match rex_w {
-                                true -> 8u8,
-                                false -> 4u8
-                            };
-                            let mid_index: ModrmResult = decode_x86_modrm(bytes, payload_index, 0u8, rex_x, rex_b);
-                            match mid_index.valid && mid_index.reg_code == 0u8 && mid_index.end_index <= bytes.length && bytes.length - mid_index.end_index == immediate_length {
+                            let member: ModrmResult = decode_x86_modrm(bytes, payload_index, rex_r, rex_x, rex_b);
+                            match member.valid && member.end_index == bytes.length {
                                 false -> barrier_x86_insn(),
                                 true ->
-                                    match mid_index.is_reg_operand {
+                                    match operation == 0x8au8 {
                                         true ->
-                                            match operation != 0xf6u8 || has_rex || mid_index.rm_reg_code < 4u8 {
-                                                true -> pure_x86_insn(gpr_bit_u16(mid_index.rm_reg_code), 0u16, false, true, 1u16),
-                                                false -> barrier_x86_insn()
+                                            match member.is_reg_operand {
+                                                true ->
+                                                    pure_x86_insn(
+                                                        gpr_bit_u16(member.rm_reg_code) | gpr_bit_u16(member.reg_code),
+                                                        gpr_bit_u16(member.reg_code),
+                                                        false,
+                                                        false,
+                                                        1u16
+                                                    ),
+                                                false ->
+                                                    load_x86_insn(
+                                                        member,
+                                                        member.mem_reads_gpr | gpr_bit_u16(member.reg_code),
+                                                        gpr_bit_u16(member.reg_code),
+                                                        false,
+                                                        1u8
+                                                    )
                                             },
                                         false ->
-                                            match operation == 0xf7u8 {
-                                                true -> load_x86_insn_latency(mid_index, mid_index.mem_reads_gpr, 0u16, true, operation_size, 5u16),
-                                                false -> barrier_x86_insn()
+                                            match member.is_reg_operand {
+                                                true ->
+                                                    pure_x86_insn(
+                                                        gpr_bit_u16(member.reg_code) | gpr_bit_u16(member.rm_reg_code),
+                                                        gpr_bit_u16(member.rm_reg_code),
+                                                        false,
+                                                        false,
+                                                        1u16
+                                                    ),
+                                                false ->
+                                                    DecodedX86Insn {
+                                                        is_barrier: false,
+                                                        reads_gpr: member.mem_reads_gpr | gpr_bit_u16(member.reg_code),
+                                                        writes_gpr: 0u16,
+                                                        reads_vec: 0u16,
+                                                        writes_vec: 0u16,
+                                                        reads_flags: false,
+                                                        writes_flags: false,
+                                                        mem_access: MEM_ACCESS_STORE,
+                                                        mem_base_known: member.mem_base_known,
+                                                        mem_base_register: member.mem_base_register,
+                                                        mem_displacement: member.mem_displacement,
+                                                        mem_size: 1u8,
+                                                        latency: 1u16
+                                                    }
                                             }
                                     }
                             }
                         },
                         false ->
-                            // `imul r, r/m, imm32/imm8` (`0x69` / `0x6b`).
-                            match operation == 0x69u8 || operation == 0x6bu8 {
-                                false -> barrier_x86_insn(),
+                            // `test r8, imm8` (`0xf6 /0 imm8`) and `test r/m32|64, imm32` (`0xf7 /0 imm32`), no 0x66.
+                            match (operation == 0xf6u8 || operation == 0xf7u8) && !has_66 {
                                 true -> {
-                                    let immediate_length: u64 = match operation == 0x69u8 {
-                                        true -> 4u64,
-                                        false -> 1u64
+                                    let immediate_length: u64 = match operation == 0xf6u8 {
+                                        true -> 1u64,
+                                        false -> 4u64
                                     };
                                     let operation_size: u8 = match rex_w {
                                         true -> 8u8,
                                         false -> 4u8
                                     };
-                                    let mode: ModrmResult = decode_x86_modrm(bytes, payload_index, rex_r, rex_x, rex_b);
-                                    match mode.valid && mode.end_index <= bytes.length && bytes.length - mode.end_index == immediate_length {
+                                    let mid_index: ModrmResult = decode_x86_modrm(bytes, payload_index, 0u8, rex_x, rex_b);
+                                    match mid_index.valid && mid_index.reg_code == 0u8 && mid_index.end_index <= bytes.length && bytes.length - mid_index.end_index == immediate_length {
                                         false -> barrier_x86_insn(),
                                         true ->
-                                            match mode.is_reg_operand {
-                                                true -> pure_x86_insn(gpr_bit_u16(mode.rm_reg_code), gpr_bit_u16(mode.reg_code), false, true, 3u16),
-                                                false -> load_x86_insn_latency(mode, mode.mem_reads_gpr, gpr_bit_u16(mode.reg_code), true, operation_size, 7u16)
+                                            match mid_index.is_reg_operand {
+                                                true ->
+                                                    match operation != 0xf6u8 || has_rex || mid_index.rm_reg_code < 4u8 {
+                                                        true -> pure_x86_insn(gpr_bit_u16(mid_index.rm_reg_code), 0u16, false, true, 1u16),
+                                                        false -> barrier_x86_insn()
+                                                    },
+                                                false ->
+                                                    match operation == 0xf7u8 {
+                                                        true -> load_x86_insn_latency(mid_index, mid_index.mem_reads_gpr, 0u16, true, operation_size, 5u16),
+                                                        false -> barrier_x86_insn()
+                                                    }
                                             }
                                     }
-                                }
+                                },
+                                false ->
+                                    // `imul r, r/m, imm32/imm8` (`0x69` / `0x6b`).
+                                    match operation == 0x69u8 || operation == 0x6bu8 {
+                                        false -> barrier_x86_insn(),
+                                        true -> {
+                                            let immediate_length: u64 = match operation == 0x69u8 {
+                                                true -> 4u64,
+                                                false -> 1u64
+                                            };
+                                            let operation_size: u8 = match rex_w {
+                                                true -> 8u8,
+                                                false -> 4u8
+                                            };
+                                            let mode: ModrmResult = decode_x86_modrm(bytes, payload_index, rex_r, rex_x, rex_b);
+                                            match mode.valid && mode.end_index <= bytes.length && bytes.length - mode.end_index == immediate_length {
+                                                false -> barrier_x86_insn(),
+                                                true ->
+                                                    match mode.is_reg_operand {
+                                                        true -> pure_x86_insn(gpr_bit_u16(mode.rm_reg_code), gpr_bit_u16(mode.reg_code), false, true, 3u16),
+                                                        false ->
+                                                            load_x86_insn_latency(
+                                                                mode,
+                                                                mode.mem_reads_gpr,
+                                                                gpr_bit_u16(mode.reg_code),
+                                                                true,
+                                                                operation_size,
+                                                                7u16
+                                                            )
+                                                    }
+                                            }
+                                        }
+                                    }
                             }
                     }
             }
@@ -1381,53 +1434,299 @@ public machine decode_x86_64_insn(
     outcome
 }
 
-// 1:1 mirror of `x86_decode.rs::decode_liveness` (`#16751`):
-// - `MUL/IMUL r/m64` (`[0x48|0x49, 0xf7, m]` with `m & 0xf8` in `0xe0 | 0xe8`)
-//   reads `RAX | rhs`, writes `RDX | RAX | FLAGS`, latency 4.
-// - Register-only BMI2 shifts (`[0xc4, map, control, 0xf7, m]` with
-//   `map & 31 == 2`, `control & 4 == 0`, `control & 3 != 0`, `m >> 6 == 3`)
-//   preserve flags while exposing `src | count` reads and `dst` overwrite.
+public data MaterializeBoolMatch [copy] {
+    matched: bool8;
+    dst: u8;
+}
+
+data RegPairDecode [copy] {
+    matched: bool8;
+    source: u8;
+    destination: u8;
+}
+
+// Match `setcc r8; movzbl r8, r32` emitted as a single `MaterializeBoolean*` span.
+// Writes the full 64-bit destination (zero-extended 0/1) and reads only `RFLAGS`.
+public machine match_materialize_boolean_span(
+    bytes: @[u8]
+) -> MaterializeBoolMatch
+    reaches none
+{
+    let no_match: MaterializeBoolMatch = MaterializeBoolMatch { matched: false, dst: 0u8 };
+    let outcome: MaterializeBoolMatch = match bytes.length < 6u64 || bytes.length > 8u64 {
+        true -> no_match,
+        false -> {
+            let has_set_rex: bool8 = (bytes[0u64] & 0xf0u8) == 0x40u8;
+            let set_rex: u8 = match has_set_rex {
+                true -> bytes[0u64],
+                false -> 0u8
+            };
+            let set_op_index: u64 = match has_set_rex {
+                true -> 1u64,
+                false -> 0u64
+            };
+            match bytes[set_op_index] == 0x0fu8 && bytes[set_op_index + 1u64] >= 0x90u8 && bytes[set_op_index + 1u64] <= 0x9fu8 {
+                false -> no_match,
+                true -> {
+                    let set_modrm: u8 = bytes[set_op_index + 2u64];
+                    let set_destination: u8 = (set_modrm & 7u8) | ((set_rex & 1u8) << 3u8);
+                    match (set_modrm >> 6u8) != 3u8 || ((set_modrm >> 3u8) & 7u8) != 0u8 || (!has_set_rex && set_destination >= 4u8) {
+                        true -> no_match,
+                        false -> {
+                            let tail_index: u64 = set_op_index + 3u64;
+                            let has_mov_rex: bool8 = (bytes[tail_index] & 0xf0u8) == 0x40u8;
+                            let mov_rex: u8 = match has_mov_rex {
+                                true -> bytes[tail_index],
+                                false -> 0u8
+                            };
+                            let mov_op_index: u64 = match has_mov_rex {
+                                true -> tail_index + 1u64,
+                                false -> tail_index
+                            };
+                            match mov_op_index == bytes.length - 3u64 && bytes[mov_op_index] == 0x0fu8 && bytes[mov_op_index + 1u64] == 0xb6u8 {
+                                false -> no_match,
+                                true -> {
+                                    let mov_modrm: u8 = bytes[mov_op_index + 2u64];
+                                    let mov_source: u8 = (mov_modrm & 7u8) | ((mov_rex & 1u8) << 3u8);
+                                    let mov_destination: u8 = ((mov_modrm >> 3u8) & 7u8) | (((mov_rex >> 2u8) & 1u8) << 3u8);
+                                    match (mov_modrm >> 6u8) == 3u8 && (has_mov_rex || mov_source < 4u8) && mov_source == set_destination && mov_destination == set_destination {
+                                        true -> MaterializeBoolMatch { matched: true, dst: mov_destination },
+                                        false -> no_match
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `peephole/codec.rs::is_partial_gpr_write`: 8-bit `mov` (`0x88`/`0x8a`)
+// and standalone `setcc` (`0x0f 0x90..=0x9f`), excluding `MaterializeBoolean`
+// (`setcc; movzbl`) which writes the full 64-bit zero-extended destination.
+public machine is_x86_64_partial_gpr_write(
+    bytes: @[u8]
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match bytes.length == 0u64 {
+        true -> false,
+        false -> {
+            let opcode_index: u64 = match (bytes[0u64] & 0xf0u8) == 0x40u8 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            match opcode_index >= bytes.length {
+                true -> false,
+                false -> {
+                    let opcode: u8 = bytes[opcode_index];
+                    match {
+                        opcode == 0x88u8 || opcode == 0x8au8 -> true,
+                        opcode == 0x0fu8 && opcode_index + 1u64 < bytes.length ->
+                            bytes[opcode_index + 1u64] >= 0x90u8 && bytes[opcode_index + 1u64] <= 0x9fu8 && !match_materialize_boolean_span(bytes).matched,
+                        _ -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine match_neg_add_span(
+    bytes: @[u8]
+) -> RegPairDecode
+    reaches none
+{
+    let no_match: RegPairDecode = RegPairDecode { matched: false, source: 0u8, destination: 0u8 };
+    let outcome: RegPairDecode = match bytes.length == 6u64 {
+        false -> no_match,
+        true -> {
+            let neg_rex: u8 = bytes[0u64];
+            let neg_modrm: u8 = bytes[2u64];
+            let add_rex: u8 = bytes[3u64];
+            let add_modrm: u8 = bytes[5u64];
+            let shape_ok: bool8 = (neg_rex == 0x48u8 || neg_rex == 0x49u8) && bytes[1u64] == 0xf7u8 && (neg_modrm & 0xf8u8) == 0xd8u8 && add_rex >= 0x48u8
+                && add_rex <= 0x4fu8 && (add_rex & 2u8) == 0u8 && bytes[4u64] == 0x01u8 && (add_modrm >> 6u8) == 3u8;
+            match shape_ok {
+                false -> no_match,
+                true -> {
+                    let neg_register: u8 = (neg_modrm & 7u8) | ((neg_rex & 1u8) << 3u8);
+                    let add_source: u8 = ((add_modrm >> 3u8) & 7u8) | (((add_rex >> 2u8) & 1u8) << 3u8);
+                    let add_destination: u8 = (add_modrm & 7u8) | ((add_rex & 1u8) << 3u8);
+                    match add_destination == neg_register {
+                        true -> RegPairDecode {
+                                matched: true,
+                                source: add_source,
+                                destination: add_destination
+                            },
+                        false -> no_match
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine match_nonzero_bit_scan(
+    bytes: @[u8]
+) -> RegPairDecode
+    reaches none
+{
+    let no_match: RegPairDecode = RegPairDecode { matched: false, source: 0u8, destination: 0u8 };
+    let outcome: RegPairDecode = match bytes.length < 3u64 {
+        true -> no_match,
+        false -> {
+            let has_rex: bool8 = (bytes[0u64] & 0xf0u8) == 0x40u8;
+            let rex: u8 = match has_rex {
+                true -> bytes[0u64],
+                false -> 0u8
+            };
+            let op_index: u64 = match has_rex {
+                true -> 1u64,
+                false -> 0u64
+            };
+            match bytes.length >= op_index + 3u64 && bytes[op_index] == 0x0fu8 && (bytes[op_index + 1u64] == 0xbcu8 || bytes[op_index + 1u64] == 0xbdu8) {
+                false -> no_match,
+                true -> {
+                    let opcode: u8 = bytes[op_index + 1u64];
+                    let modrm: u8 = bytes[op_index + 2u64];
+                    let suffix_start: u64 = op_index + 3u64;
+                    let suffix_len: u64 = bytes.length - suffix_start;
+                    match (modrm >> 6u8) == 3u8 {
+                        false -> no_match,
+                        true -> {
+                            let source: u8 = (modrm & 7u8) | ((rex & 1u8) << 3u8);
+                            let destination: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) << 3u8);
+                            match opcode == 0xbcu8 {
+                                true ->
+                                    match suffix_len == 0u64 {
+                                        true -> RegPairDecode { matched: true, source: source, destination: destination },
+                                        false -> no_match
+                                    },
+                                false -> {
+                                    let xor_ok: bool8 = match suffix_len == 3u64 {
+                                        true ->
+                                            bytes[suffix_start] == 0x83u8 && (bytes[suffix_start + 1u64] & 0xf8u8) == 0xf0u8 && (bytes[suffix_start + 1u64] & 7u8) == destination,
+                                        false ->
+                                            match suffix_len == 4u64 {
+                                                true ->
+                                                    bytes[suffix_start] == 0x41u8 && bytes[suffix_start + 1u64] == 0x83u8 && (bytes[suffix_start + 2u64] & 0xf8u8) == 0xf0u8
+                                                        && ((bytes[suffix_start + 2u64] & 7u8) | 8u8) == destination,
+                                                false -> false
+                                            }
+                                    };
+                                    match xor_ok {
+                                        true -> RegPairDecode { matched: true, source: source, destination: destination },
+                                        false -> no_match
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine match_bmi1_bit_count(
+    bytes: @[u8]
+) -> RegPairDecode
+    reaches none
+{
+    let no_match: RegPairDecode = RegPairDecode { matched: false, source: 0u8, destination: 0u8 };
+    let outcome: RegPairDecode = match bytes.length < 4u64 || bytes.length > 5u64 || bytes[0u64] != 0xf3u8 {
+        true -> no_match,
+        false -> {
+            let has_rex: bool8 = (bytes[1u64] & 0xf0u8) == 0x40u8;
+            let rex: u8 = match has_rex {
+                true -> bytes[1u64],
+                false -> 0u8
+            };
+            let op_index: u64 = match has_rex {
+                true -> 2u64,
+                false -> 1u64
+            };
+            match op_index + 3u64 == bytes.length && bytes[op_index] == 0x0fu8 && (bytes[op_index + 1u64] == 0xbcu8 || bytes[op_index + 1u64] == 0xbdu8) {
+                false -> no_match,
+                true -> {
+                    let modrm: u8 = bytes[op_index + 2u64];
+                    match (modrm >> 6u8) == 3u8 {
+                        false -> no_match,
+                        true -> {
+                            let source: u8 = (modrm & 7u8) | ((rex & 1u8) << 3u8);
+                            let destination: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) << 3u8);
+                            RegPairDecode { matched: true, source: source, destination: destination }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 mirror of `x86/decode.rs::decode_liveness` covering:
+// - `NOT`/`NEG r64` (`[0x48|0x49, 0xf7, /2|/3]`) and `MUL`/`IMUL r/m64` (`/4|/5`)
+// - `neg r64; add r64, r64` (`WrappingSubtractI64` variant 2)
+// - `setcc r8; movzbl r8, r32` (`MaterializeBoolean*` span)
+// - Non-zero `bsf` / `bsr; xor imm8` bit-scan spans
+// - BMI2 register shifts (`shlx`/`sarx`/`shrx`), BMI1 `andn`/`bzhi`/`blsr`,
+//   and BMI1 `tzcnt` / ABM `lzcnt`.
+// Note: `div`/`idiv` (`0xf7 /6|/7`) remain barriers because they can trap on zero.
 public machine decode_x86_64_liveness(
     bytes: @[u8]
 ) -> DecodedX86Insn
     reaches none
 {
-    let outcome: DecodedX86Insn = match bytes.length == 3u64 {
-        true -> {
-            let rex: u8 = bytes[0u64];
-            let operation: u8 = bytes[1u64];
-            let mask: u8 = bytes[2u64];
-            match (rex == 0x48u8 || rex == 0x49u8) && operation == 0xf7u8 && ((mask & 0xf8u8) == 0xe0u8 || (mask & 0xf8u8) == 0xe8u8) {
-                true -> {
-                    let right_operand: u8 = (mask & 7u8) | ((rex & 1u8) * 8u8);
-                    pure_x86_insn(gpr_bit_u16(0u8) | gpr_bit_u16(right_operand), gpr_bit_u16(0u8) | gpr_bit_u16(2u8), false, true, 4u16)
-                },
-                false -> decode_x86_64_insn(bytes)
-            }
+    let neg_add: RegPairDecode = match_neg_add_span(bytes);
+    let mat_bool: MaterializeBoolMatch = match_materialize_boolean_span(bytes);
+    let nz_scan: RegPairDecode = match_nonzero_bit_scan(bytes);
+    let bit_count: RegPairDecode = match_bmi1_bit_count(bytes);
+    let outcome: DecodedX86Insn = match {
+        bytes.length == 3u64 && (bytes[0u64] == 0x48u8 || bytes[0u64] == 0x49u8) && bytes[1u64] == 0xf7u8 && ((bytes[2u64] & 0xf8u8) == 0xe0u8 || (bytes[2u64] & 0xf8u8) == 0xe8u8) -> {
+            let right_operand: u8 = (bytes[2u64] & 7u8) | ((bytes[0u64] & 1u8) * 8u8);
+            pure_x86_insn(gpr_bit_u16(0u8) | gpr_bit_u16(right_operand), gpr_bit_u16(0u8) | gpr_bit_u16(2u8), false, true, 4u16)
         },
-        false ->
-            match bytes.length == 5u64 {
-                true -> {
-                    let input_byte_0: u8 = bytes[0u64];
-                    let map: u8 = bytes[1u64];
-                    let control: u8 = bytes[2u64];
-                    let operation_entry: u8 = bytes[3u64];
-                    let member: u8 = bytes[4u64];
-                    match input_byte_0 == 0xc4u8 && (map & 31u8) == 2u8 && (control & 4u8) == 0u8 && (control & 3u8) != 0u8 && operation_entry == 0xf7u8
-                            && (member >> 6u8) == 3u8 {
-                        true -> {
-                            let inv_map: u8 = map ^ 0xffu8;
-                            let inv_ctrl: u8 = control ^ 0xffu8;
-                            let destination: u8 = ((member >> 3u8) & 7u8) | ((inv_map >> 4u8) & 8u8);
-                            let source: u8 = (member & 7u8) | ((inv_map >> 2u8) & 8u8);
-                            let count: u8 = (inv_ctrl >> 3u8) & 15u8;
-                            pure_x86_insn(gpr_bit_u16(source) | gpr_bit_u16(count), gpr_bit_u16(destination), false, false, 1u16)
-                        },
-                        false -> decode_x86_64_insn(bytes)
-                    }
-                },
-                false -> decode_x86_64_insn(bytes)
-            }
+        bytes.length == 3u64 && (bytes[0u64] == 0x48u8 || bytes[0u64] == 0x49u8) && bytes[1u64] == 0xf7u8 && ((bytes[2u64] & 0xf8u8) == 0xd0u8 || (bytes[2u64] & 0xf8u8) == 0xd8u8) -> {
+            let target_register: u8 = (bytes[2u64] & 7u8) | ((bytes[0u64] & 1u8) * 8u8);
+            let writes_flags: bool8 = (bytes[2u64] & 0xf8u8) == 0xd8u8;
+            pure_x86_insn(gpr_bit_u16(target_register), gpr_bit_u16(target_register), false, writes_flags, 1u16)
+        },
+        neg_add.matched -> pure_x86_insn(gpr_bit_u16(neg_add.source) | gpr_bit_u16(neg_add.destination), gpr_bit_u16(neg_add.destination), false, true, 2u16),
+        mat_bool.matched -> pure_x86_insn(0u16, gpr_bit_u16(mat_bool.dst), true, false, 2u16),
+        nz_scan.matched -> pure_x86_insn(gpr_bit_u16(nz_scan.source), gpr_bit_u16(nz_scan.destination), false, true, 3u16),
+        bytes.length == 5u64 && bytes[0u64] == 0xc4u8 && (bytes[1u64] & 31u8) == 2u8 && (bytes[2u64] & 4u8) == 0u8 && (bytes[2u64] & 3u8) != 0u8 && bytes[3u64] == 0xf7u8 && (bytes[4u64] >> 6u8) == 3u8 -> {
+            let inv_map: u8 = bytes[1u64] ^ 0xffu8;
+            let inv_ctrl: u8 = bytes[2u64] ^ 0xffu8;
+            let destination: u8 = ((bytes[4u64] >> 3u8) & 7u8) | ((inv_map >> 4u8) & 8u8);
+            let source: u8 = (bytes[4u64] & 7u8) | ((inv_map >> 2u8) & 8u8);
+            let count: u8 = (inv_ctrl >> 3u8) & 15u8;
+            pure_x86_insn(gpr_bit_u16(source) | gpr_bit_u16(count), gpr_bit_u16(destination), false, false, 1u16)
+        },
+        bytes.length == 5u64 && bytes[0u64] == 0xc4u8 && (bytes[1u64] & 31u8) == 2u8 && (bytes[2u64] & 7u8) == 0u8 && (bytes[3u64] == 0xf2u8 || bytes[3u64] == 0xf5u8) && (bytes[4u64] >> 6u8) == 3u8 -> {
+            let inv_map: u8 = bytes[1u64] ^ 0xffu8;
+            let inv_ctrl: u8 = bytes[2u64] ^ 0xffu8;
+            let source_vvvv: u8 = (inv_ctrl >> 3u8) & 15u8;
+            let source_rm: u8 = (bytes[4u64] & 7u8) | ((inv_map >> 2u8) & 8u8);
+            let destination: u8 = ((bytes[4u64] >> 3u8) & 7u8) | ((inv_map >> 4u8) & 8u8);
+            pure_x86_insn(gpr_bit_u16(source_vvvv) | gpr_bit_u16(source_rm), gpr_bit_u16(destination), false, true, 1u16)
+        },
+        bytes.length == 5u64 && bytes[0u64] == 0xc4u8 && (bytes[1u64] & 31u8) == 2u8 && (bytes[2u64] & 0x87u8) == 0x80u8 && bytes[3u64] == 0xf3u8 && (bytes[4u64] >> 6u8) == 3u8 && ((bytes[4u64] >> 3u8) & 7u8) == 1u8 -> {
+            let inv_map: u8 = bytes[1u64] ^ 0xffu8;
+            let inv_ctrl: u8 = bytes[2u64] ^ 0xffu8;
+            let source: u8 = (bytes[4u64] & 7u8) | ((inv_map >> 2u8) & 8u8);
+            let destination: u8 = (inv_ctrl >> 3u8) & 15u8;
+            pure_x86_insn(gpr_bit_u16(source), gpr_bit_u16(destination), false, true, 1u16)
+        },
+        bit_count.matched -> pure_x86_insn(gpr_bit_u16(bit_count.source), gpr_bit_u16(bit_count.destination), false, true, 3u16),
+        _ -> decode_x86_64_insn(bytes)
     };
     outcome
 }

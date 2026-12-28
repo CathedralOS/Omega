@@ -608,3 +608,58 @@ public machine argument_transport_requires_home(
         outcome
     }
 }
+
+// Direct-slice parameter-home exemptions (`aggregate_result_input.rs::parameter_homes`).
+// Direct descriptors (`parameter.target.shape != parameter.target.placement.shape`)
+// arrive with both words in registers, so root (`path_length == 0`) slice operations
+// and whole-operand byte-sequence operations do not require materializing a local home.
+public const PARAM_USE_ELEMENT_VIEW_LENGTH: u8 = 0u8;
+public const PARAM_USE_ELEMENT_VIEW_READ: u8 = 1u8;
+public const PARAM_USE_ELEMENT_VIEW_WRITE: u8 = 2u8;
+public const PARAM_USE_ELEMENT_VIEW_SUBSLICE: u8 = 3u8;
+public const PARAM_USE_ESTABLISH_ELEMENT_VIEW: u8 = 4u8;
+public const PARAM_USE_UPGRADE_MUTABILITY: u8 = 5u8;
+public const PARAM_USE_BYTE_SEQUENCE_LENGTH: u8 = 6u8;
+public const PARAM_USE_BYTE_SEQUENCE_READ: u8 = 7u8;
+public const PARAM_USE_BYTE_SEQUENCE_WRITE: u8 = 8u8;
+public const PARAM_USE_BYTE_SEQUENCE_SUBSLICE: u8 = 9u8;
+public const PARAM_USE_BYTE_SEQUENCE_EQUAL: u8 = 10u8;
+public const PARAM_USE_BYTE_SEQUENCE_PREDICATE: u8 = 11u8;
+public const PARAM_USE_ESTABLISH_BYTE_SEQUENCE_CONCATENATION: u8 = 12u8;
+public const PARAM_USE_OTHER: u8 = 13u8;
+
+public machine is_direct_slice_parameter(
+    value_shape: PlacementShape,
+    placement_shape: PlacementShape
+) -> bool8 {
+    value_shape.value_class != placement_shape.value_class || value_shape.byte_size != placement_shape.byte_size || value_shape.alignment != placement_shape.alignment
+}
+
+public machine direct_slice_use_avoids_parameter_home(
+    use_kind: u8,
+    is_direct_slice: bool8,
+    path_length: u64,
+    is_whole_byte_operand: bool8
+) -> bool8 {
+    let outcome: bool8 = match !is_direct_slice || path_length != 0u64 {
+        true -> false,
+        false ->
+            match {
+                use_kind == PARAM_USE_ELEMENT_VIEW_LENGTH -> true,
+                use_kind == PARAM_USE_ELEMENT_VIEW_READ -> true,
+                use_kind == PARAM_USE_ELEMENT_VIEW_WRITE -> true,
+                use_kind == PARAM_USE_ELEMENT_VIEW_SUBSLICE -> true,
+                use_kind == PARAM_USE_ESTABLISH_ELEMENT_VIEW -> true,
+                use_kind == PARAM_USE_UPGRADE_MUTABILITY -> true,
+                use_kind == PARAM_USE_BYTE_SEQUENCE_LENGTH -> true,
+                use_kind == PARAM_USE_BYTE_SEQUENCE_READ -> true,
+                use_kind == PARAM_USE_BYTE_SEQUENCE_WRITE -> true,
+                use_kind == PARAM_USE_BYTE_SEQUENCE_SUBSLICE -> true,
+                use_kind == PARAM_USE_BYTE_SEQUENCE_EQUAL -> is_whole_byte_operand,
+                use_kind == PARAM_USE_BYTE_SEQUENCE_PREDICATE -> is_whole_byte_operand,
+                use_kind == PARAM_USE_ESTABLISH_BYTE_SEQUENCE_CONCATENATION -> is_whole_byte_operand,
+                _ -> false
+            }
+    };
+    outcome
+}

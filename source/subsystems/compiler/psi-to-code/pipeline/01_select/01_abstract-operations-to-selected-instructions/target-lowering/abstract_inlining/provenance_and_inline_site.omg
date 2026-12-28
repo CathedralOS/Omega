@@ -772,3 +772,396 @@ public machine fold_impossible_cpu_feature_probe(
     };
     outcome
 }
+
+// --- Multi-block structural-return NRVO (`inline_site.rs::find_direct_return_place`) ---
+
+public const CLEANUP_DISCARD_ROOT: u8 = 0u8;
+public const CLEANUP_RETIRE_HOME: u8 = 1u8;
+public const CLEANUP_DISCARD_RESIDUAL: u8 = 2u8;
+public const CLEANUP_INVOKE_OWNED: u8 = 3u8;
+
+public const NRVO_TERM_RETURN_STRUCTURAL: u8 = 0u8;
+public const NRVO_TERM_JUMP: u8 = 1u8;
+public const NRVO_TERM_CONDITIONAL: u8 = 2u8;
+public const NRVO_TERM_STRUCTURAL_CASE: u8 = 3u8;
+public const NRVO_TERM_CRASH: u8 = 4u8;
+public const NRVO_TERM_INVOKE_NO_NORMAL: u8 = 5u8;
+public const NRVO_TERM_EXTERNAL_COMPLETION: u8 = 6u8;
+public const NRVO_TERM_PRIVILEGE_EXIT: u8 = 7u8;
+public const NRVO_TERM_OTHER: u8 = 8u8;
+
+public data AffineCleanupActionDesc [copy] {
+    kind: u8;
+    place_id: u64;
+}
+
+public data NrvoBlockDesc [copy] {
+    block_id: u64;
+    terminator_kind: u8;
+    return_source_place: u64;
+    returned_claims_empty: bool8;
+    cleanup_start: u64;
+    cleanup_len: u64;
+    succ_start: u64;
+    succ_len: u64;
+}
+
+public data NrvoStructuralDefDesc [copy] {
+    block_id: u64;
+    operation_id: u64;
+    place_id: u64;
+    structural_type_id: u64;
+    multiplicity: u8;
+}
+
+public data DirectReturnPlaceResult [copy] {
+    found: bool8;
+    place_id: u64;
+    producer_op_id: u64;
+}
+
+machine no_direct_return_place(
+) -> DirectReturnPlaceResult {
+    DirectReturnPlaceResult { found: false, place_id: 0u64, producer_op_id: 0u64 }
+}
+
+// Mirrors `inline_site.rs::cleanup_mentions_place`. Fails closed on unknown kinds.
+public machine cleanup_mentions_place(
+    actions: @[AffineCleanupActionDesc],
+    target_place: u64
+) -> bool8 {
+    scan_actions(actions, target_place, 0u64)
+
+    machine scan_actions(
+        actions: @[AffineCleanupActionDesc],
+        target_place: u64,
+        action_index: u64
+    ) -> bool8
+        requires action_index <= actions.length
+        terminates by actions.length - action_index
+    {
+        let outcome: bool8 = match action_index < actions.length {
+            false -> false,
+            true -> {
+                let action: AffineCleanupActionDesc = actions[action_index];
+                let place_checked_kind: bool8 = action.kind == CLEANUP_DISCARD_ROOT || action.kind == CLEANUP_RETIRE_HOME || action.kind == CLEANUP_DISCARD_RESIDUAL;
+                let mentions: bool8 = match place_checked_kind {
+                    true -> action.place_id == target_place,
+                    false -> true
+                };
+                match mentions {
+                    true -> true,
+                    false -> scan_actions(actions, target_place, action_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine allowed_nrvo_non_return_terminator(
+    terminator_kind: u8
+) -> bool8 {
+    transition {
+        terminator_kind == NRVO_TERM_JUMP -> true,
+        terminator_kind == NRVO_TERM_CONDITIONAL -> true,
+        terminator_kind == NRVO_TERM_STRUCTURAL_CASE -> true,
+        terminator_kind == NRVO_TERM_CRASH -> true,
+        terminator_kind == NRVO_TERM_INVOKE_NO_NORMAL -> true,
+        terminator_kind == NRVO_TERM_EXTERNAL_COMPLETION -> true,
+        terminator_kind == NRVO_TERM_PRIVILEGE_EXIT -> true,
+        _ -> false
+    }
+}
+
+machine slice_contains_u64(
+    items: @[u64],
+    start: u64,
+    count: u64,
+    needle: u64,
+    offset: u64
+) -> bool8
+    requires start <= items.length && count <= items.length - start && offset <= count
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset < count {
+        false -> false,
+        true ->
+            match items[start + offset] == needle {
+                true -> true,
+                false -> slice_contains_u64(items, start, count, needle, offset + 1u64)
+            }
+    };
+    outcome
+}
+
+data NrvoBlockScanResult [copy] {
+    ok: bool8;
+    has_return_place: bool8;
+    return_place: u64;
+    entry_has_predecessor: bool8;
+}
+
+data NrvoUniqueDefResult [copy] {
+    ok: bool8;
+    found: bool8;
+    def_block_id: u64;
+    def_op_id: u64;
+    def_type_id: u64;
+    def_multiplicity: u8;
+}
+
+// Mirrors `inline_site.rs::find_direct_return_place` fail-closed for both
+// single-block and multi-block structural-returning callees.
+public machine find_direct_return_place(
+    single_block_splice: bool8,
+    entry_block_id: u64,
+    caller_result_type_id: u64,
+    caller_result_multiplicity: u8,
+    blocks: @[NrvoBlockDesc],
+    successor_targets: @[u64],
+    cleanup_actions: @[AffineCleanupActionDesc],
+    callee_param_places: @[u64],
+    block_param_places: @[u64],
+    structural_defs: @[NrvoStructuralDefDesc]
+) -> DirectReturnPlaceResult {
+    let outcome: DirectReturnPlaceResult = match blocks.length == 0u64 {
+        true -> no_direct_return_place(),
+        false ->
+            match single_block_splice {
+                true -> {
+                    let first_block: NrvoBlockDesc = blocks[0u64];
+                    match first_block.terminator_kind != NRVO_TERM_RETURN_STRUCTURAL {
+                        true -> no_direct_return_place(),
+                        false ->
+                            match contains_place(callee_param_places, callee_param_places.length, first_block.return_source_place, 0u64) {
+                                true -> no_direct_return_place(),
+                                false -> find_first_def_in_block(structural_defs, first_block.block_id, first_block.return_source_place, 0u64)
+                            }
+                    }
+                },
+                false -> {
+                    let scan: NrvoBlockScanResult = scan_blocks(blocks, entry_block_id, successor_targets, cleanup_actions, 0u64, false, 0u64, false);
+                    match !scan.ok || !scan.has_return_place || scan.entry_has_predecessor {
+                        true -> no_direct_return_place(),
+                        false -> {
+                            let return_place: u64 = scan.return_place;
+                            let is_parameter: bool8 = contains_place(callee_param_places, callee_param_places.length, return_place, 0u64) || contains_place(
+                                block_param_places,
+                                block_param_places.length,
+                                return_place,
+                                0u64
+                            );
+                            match is_parameter {
+                                true -> no_direct_return_place(),
+                                false -> {
+                                    let unique_def: NrvoUniqueDefResult = find_unique_def(structural_defs, return_place, 0u64, false, 0u64, 0u64, 0u64, 0u8);
+                                    match unique_def.ok && unique_def.found && unique_def.def_block_id == entry_block_id && unique_def.def_type_id == caller_result_type_id
+                                            && unique_def.def_multiplicity == caller_result_multiplicity {
+                                        true -> DirectReturnPlaceResult {
+                                                found: true,
+                                                place_id: return_place,
+                                                producer_op_id: unique_def.def_op_id
+                                            },
+                                        false -> no_direct_return_place()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine find_first_def_in_block(
+        defs: @[NrvoStructuralDefDesc],
+        target_block_id: u64,
+        target_place: u64,
+        def_index: u64
+    ) -> DirectReturnPlaceResult
+        requires def_index <= defs.length
+        terminates by defs.length - def_index
+    {
+        let outcome: DirectReturnPlaceResult = match def_index < defs.length {
+            false -> no_direct_return_place(),
+            true -> {
+                let candidate: NrvoStructuralDefDesc = defs[def_index];
+                match candidate.block_id == target_block_id && candidate.place_id == target_place {
+                    true -> DirectReturnPlaceResult {
+                            found: true,
+                            place_id: target_place,
+                            producer_op_id: candidate.operation_id
+                        },
+                    false -> find_first_def_in_block(defs, target_block_id, target_place, def_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_blocks(
+        blocks: @[NrvoBlockDesc],
+        entry_block_id: u64,
+        successor_targets: @[u64],
+        cleanup_actions: @[AffineCleanupActionDesc],
+        block_index: u64,
+        has_return_place: bool8,
+        return_place: u64,
+        entry_has_predecessor: bool8
+    ) -> NrvoBlockScanResult
+        requires block_index <=
+        blocks.length
+        terminates by
+        blocks.length - block_index
+    {
+        let outcome: NrvoBlockScanResult = match block_index < blocks.length {
+            false ->
+                NrvoBlockScanResult {
+                    ok: true,
+                    has_return_place: has_return_place,
+                    return_place: return_place,
+                    entry_has_predecessor: entry_has_predecessor
+                },
+            true -> {
+                let block: NrvoBlockDesc = blocks[block_index];
+                let succ_valid: bool8 = block.succ_start <= successor_targets.length && block.succ_len <= successor_targets.length - block.succ_start;
+                let cleanup_valid: bool8 = block.cleanup_start <= cleanup_actions.length && block.cleanup_len <= cleanup_actions.length - block.cleanup_start;
+                match !succ_valid || !cleanup_valid {
+                    true -> NrvoBlockScanResult {
+                            ok: false,
+                            has_return_place: false,
+                            return_place: 0u64,
+                            entry_has_predecessor: true
+                        },
+                    false -> {
+                        let next_entry_pred: bool8 = entry_has_predecessor || slice_contains_u64(
+                            successor_targets,
+                            block.succ_start,
+                            block.succ_len,
+                            entry_block_id,
+                            0u64
+                        );
+                        match block.terminator_kind == NRVO_TERM_RETURN_STRUCTURAL {
+                            true -> {
+                                let cleanup_slice_end: u64 = block.cleanup_start + block.cleanup_len;
+                                let mentions_return: bool8 = cleanup_mentions_place(
+                                    @cleanup_actions[block.cleanup_start..cleanup_slice_end],
+                                    block.return_source_place
+                                );
+                                match !block.returned_claims_empty || mentions_return {
+                                    true ->
+                                        NrvoBlockScanResult {
+                                            ok: false,
+                                            has_return_place: false,
+                                            return_place: 0u64,
+                                            entry_has_predecessor: next_entry_pred
+                                        },
+                                    false ->
+                                        match has_return_place && return_place != block.return_source_place {
+                                            true ->
+                                                NrvoBlockScanResult {
+                                                    ok: false,
+                                                    has_return_place: false,
+                                                    return_place: 0u64,
+                                                    entry_has_predecessor: next_entry_pred
+                                                },
+                                            false ->
+                                                scan_blocks(
+                                                    blocks,
+                                                    entry_block_id,
+                                                    successor_targets,
+                                                    cleanup_actions,
+                                                    block_index + 1u64,
+                                                    true,
+                                                    block.return_source_place,
+                                                    next_entry_pred
+                                                )
+                                        }
+                                }
+                            },
+                            false ->
+                                match allowed_nrvo_non_return_terminator(block.terminator_kind) {
+                                    false ->
+                                        NrvoBlockScanResult {
+                                            ok: false,
+                                            has_return_place: false,
+                                            return_place: 0u64,
+                                            entry_has_predecessor: next_entry_pred
+                                        },
+                                    true ->
+                                        scan_blocks(
+                                            blocks,
+                                            entry_block_id,
+                                            successor_targets,
+                                            cleanup_actions,
+                                            block_index + 1u64,
+                                            has_return_place,
+                                            return_place,
+                                            next_entry_pred
+                                        )
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine find_unique_def(
+        defs: @[NrvoStructuralDefDesc],
+        target_place: u64,
+        def_index: u64,
+        found_so_far: bool8,
+        def_block_id: u64,
+        def_op_id: u64,
+        def_type_id: u64,
+        def_multiplicity: u8
+    ) -> NrvoUniqueDefResult
+        requires def_index <= defs.length
+        terminates by defs.length - def_index
+    {
+        let outcome: NrvoUniqueDefResult = match def_index < defs.length {
+            false ->
+                NrvoUniqueDefResult {
+                    ok: true,
+                    found: found_so_far,
+                    def_block_id: def_block_id,
+                    def_op_id: def_op_id,
+                    def_type_id: def_type_id,
+                    def_multiplicity: def_multiplicity
+                },
+            true -> {
+                let candidate: NrvoStructuralDefDesc = defs[def_index];
+                match candidate.place_id == target_place {
+                    false -> find_unique_def(defs, target_place, def_index + 1u64, found_so_far, def_block_id, def_op_id, def_type_id, def_multiplicity),
+                    true ->
+                        match found_so_far {
+                            true ->
+                                NrvoUniqueDefResult {
+                                    ok: false,
+                                    found: false,
+                                    def_block_id: 0u64,
+                                    def_op_id: 0u64,
+                                    def_type_id: 0u64,
+                                    def_multiplicity: 0u8
+                                },
+                            false ->
+                                find_unique_def(
+                                    defs,
+                                    target_place,
+                                    def_index + 1u64,
+                                    true,
+                                    candidate.block_id,
+                                    candidate.operation_id,
+                                    candidate.structural_type_id,
+                                    candidate.multiplicity
+                                )
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}

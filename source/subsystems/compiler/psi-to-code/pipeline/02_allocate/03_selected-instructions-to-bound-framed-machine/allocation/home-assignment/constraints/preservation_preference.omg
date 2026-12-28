@@ -294,6 +294,65 @@ public machine build_preservation_preference(
     }
 }
 
+// Selects the exact active callee-saved unit mask for a function: Win64 private
+// functions use the System V-style private callee-saved set (treating rdi/rsi as
+// caller-saved), whereas public/default functions use the full platform ABI set.
+public machine active_callee_saved_mask(
+    is_private_windows_x64: bool8,
+    default_callee_saved_mask: u64,
+    private_callee_saved_mask: u64
+) -> u64 {
+    transition is_private_windows_x64 {
+        true -> private_callee_saved_mask,
+        false -> default_callee_saved_mask
+    }
+}
+
+machine classify_views_single_convention_loop(
+    view_unit_masks: @[u64],
+    callee_saved_mask: u64,
+    view_count: u64,
+    view_index: u64,
+    preserved_mask: u64
+) -> u64
+    requires view_index <= view_count && view_count <= view_unit_masks.length && view_count <= 64u64
+    terminates by view_count - view_index
+{
+    let outcome: u64 = match view_index < view_count {
+        true -> {
+            let next_mask: u64 = match (view_unit_masks[view_index] & callee_saved_mask) != 0u64 {
+                true -> preserved_mask | BIT64[view_index],
+                false -> preserved_mask
+            };
+            classify_views_single_convention_loop(view_unit_masks, callee_saved_mask, view_count, view_index + 1u64, next_mask)
+        },
+        false -> preserved_mask
+    };
+    outcome
+}
+
+// Exact single-convention constructor mirroring `PreservationPreference::for_convention`:
+// classifies views strictly against the active function's callee-saved mask instead of
+// intersecting across unrelated platform ABIs.
+public machine build_preservation_preference_for_convention(
+    view_unit_masks: @[u64],
+    callee_saved_mask: u64,
+    avoid_mask: u64,
+    out_aliases: @mutable [u64]
+) -> PreservationModel
+    requires view_unit_masks.length <= 64u64 && view_unit_masks.length <= out_aliases.length
+{
+    let view_count: u64 = view_unit_masks.length;
+    let preserved_mask: u64 = classify_views_single_convention_loop(view_unit_masks, callee_saved_mask, view_count, 0u64, 0u64);
+    fill_preserved_aliases_loop(view_unit_masks, preserved_mask, view_count, 0u64, out_aliases);
+    PreservationModel {
+        view_count: view_count,
+        preserved_somewhere_mask: preserved_mask,
+        preserved_everywhere_mask: preserved_mask,
+        avoid_mask: avoid_mask
+    }
+}
+
 // =========================================================================
 // Tiered view selection (`pick`), alias lookup, slice cost, and mark_used
 // =========================================================================

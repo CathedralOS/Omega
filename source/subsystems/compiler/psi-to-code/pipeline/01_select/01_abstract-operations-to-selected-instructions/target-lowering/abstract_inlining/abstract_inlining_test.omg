@@ -1058,3 +1058,181 @@ public machine test_layout_budgets_slice_borrows_and_accessor_gate()
         @segments_plain[..]
     ));
 }
+
+public machine test_multi_block_direct_return_place_nrvo()
+    satisfies AbstractInliningTests::run
+    crashes? Trap
+{
+    let empty_u64: [u64; 0] = [];
+    let cleanups_unrelated: [|prov|::AffineCleanupActionDesc; 1] = [|prov|::AffineCleanupActionDesc { kind: |prov|::CLEANUP_DISCARD_ROOT, place_id: 99u64 }];
+    let cleanups_mentions_ret: [|prov|::AffineCleanupActionDesc; 1] = [|prov|::AffineCleanupActionDesc { kind: |prov|::CLEANUP_RETIRE_HOME, place_id: 50u64 }];
+    let cleanups_invoke_owned: [|prov|::AffineCleanupActionDesc; 1] = [|prov|::AffineCleanupActionDesc { kind: |prov|::CLEANUP_INVOKE_OWNED, place_id: 99u64 }];
+    let cleanups_unknown: [|prov|::AffineCleanupActionDesc; 1] = [|prov|::AffineCleanupActionDesc { kind: 99u8, place_id: 99u64 }];
+    require_true(!|prov|::cleanup_mentions_place(@cleanups_unrelated[..], 50u64));
+    require_true(|prov|::cleanup_mentions_place(@cleanups_mentions_ret[..], 50u64));
+    require_true(|prov|::cleanup_mentions_place(@cleanups_invoke_owned[..], 50u64));
+    require_true(|prov|::cleanup_mentions_place(@cleanups_unknown[..], 50u64));
+
+    // Positive: 3-block diamond (entry block 10 -> 11 / 12, both ReturnStructural(50),
+    // unique entry def op 700 matching type 200 and multiplicity MULT_UNRESTRICTED).
+    let diamond_succs: [u64; 2] = [11u64, 12u64];
+    let diamond_blocks: [|prov|::NrvoBlockDesc; 3] = [
+        |prov|::NrvoBlockDesc {
+            block_id: 10u64,
+            terminator_kind: |prov|::NRVO_TERM_CONDITIONAL,
+            return_source_place: 0u64,
+            returned_claims_empty: true,
+            cleanup_start: 0u64,
+            cleanup_len: 0u64,
+            succ_start: 0u64,
+            succ_len: 2u64
+        },
+        |prov|::NrvoBlockDesc {
+            block_id: 11u64,
+            terminator_kind: |prov|::NRVO_TERM_RETURN_STRUCTURAL,
+            return_source_place: 50u64,
+            returned_claims_empty: true,
+            cleanup_start: 0u64,
+            cleanup_len: 1u64,
+            succ_start: 0u64,
+            succ_len: 0u64
+        },
+        |prov|::NrvoBlockDesc {
+            block_id: 12u64,
+            terminator_kind: |prov|::NRVO_TERM_RETURN_STRUCTURAL,
+            return_source_place: 50u64,
+            returned_claims_empty: true,
+            cleanup_start: 0u64,
+            cleanup_len: 0u64,
+            succ_start: 0u64,
+            succ_len: 0u64
+        }
+    ];
+    let defs_ok: [|prov|::NrvoStructuralDefDesc; 1] = [|prov|::NrvoStructuralDefDesc { block_id: 10u64, operation_id: 700u64, place_id: 50u64, structural_type_id: 200u64, multiplicity: |compat|::MULT_UNRESTRICTED }];
+
+    let direct_ok: |prov|::DirectReturnPlaceResult = |prov|::find_direct_return_place(
+        false,
+        10u64,
+        200u64,
+        |compat|::MULT_UNRESTRICTED,
+        @diamond_blocks[..],
+        @diamond_succs[..],
+        @cleanups_unrelated[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @defs_ok[..]
+    );
+    require_true(direct_ok.found && direct_ok.place_id == 50u64 && direct_ok.producer_op_id == 700u64);
+
+    // Negative 1: divergent return places (50 vs 51) refused.
+    mutable divergent_blocks: [|prov|::NrvoBlockDesc; 3] = diamond_blocks;
+    divergent_blocks[2u64].return_source_place = 51u64;
+    require_true(!|prov|::find_direct_return_place(
+        false,
+        10u64,
+        200u64,
+        |compat|::MULT_UNRESTRICTED,
+        @divergent_blocks[..],
+        @diamond_succs[..],
+        @cleanups_unrelated[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @defs_ok[..]
+    ).found);
+
+    // Negative 2: entry block has a predecessor (loop back-edge to entry 10) refused.
+    let backedge_succs: [u64; 2] = [11u64, 10u64];
+    require_true(!|prov|::find_direct_return_place(
+        false,
+        10u64,
+        200u64,
+        |compat|::MULT_UNRESTRICTED,
+        @diamond_blocks[..],
+        @backedge_succs[..],
+        @cleanups_unrelated[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @defs_ok[..]
+    ).found);
+
+    // Negative 3: cleanup mentioning returned place or non-empty returned claims refused.
+    require_true(!|prov|::find_direct_return_place(
+        false,
+        10u64,
+        200u64,
+        |compat|::MULT_UNRESTRICTED,
+        @diamond_blocks[..],
+        @diamond_succs[..],
+        @cleanups_mentions_ret[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @defs_ok[..]
+    ).found);
+    mutable claim_blocks: [|prov|::NrvoBlockDesc; 3] = diamond_blocks;
+    claim_blocks[1u64].returned_claims_empty = false;
+    require_true(!|prov|::find_direct_return_place(
+        false,
+        10u64,
+        200u64,
+        |compat|::MULT_UNRESTRICTED,
+        @claim_blocks[..],
+        @diamond_succs[..],
+        @cleanups_unrelated[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @defs_ok[..]
+    ).found);
+
+    // Negative 4: non-entry definition, duplicate definitions, type mismatch, or param place refused.
+    let defs_non_entry: [|prov|::NrvoStructuralDefDesc; 1] = [|prov|::NrvoStructuralDefDesc { block_id: 11u64, operation_id: 700u64, place_id: 50u64, structural_type_id: 200u64, multiplicity: |compat|::MULT_UNRESTRICTED }];
+    require_true(!|prov|::find_direct_return_place(
+        false,
+        10u64,
+        200u64,
+        |compat|::MULT_UNRESTRICTED,
+        @diamond_blocks[..],
+        @diamond_succs[..],
+        @cleanups_unrelated[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @defs_non_entry[..]
+    ).found);
+    let defs_dup: [|prov|::NrvoStructuralDefDesc; 2] = [defs_ok[0u64], defs_ok[0u64]];
+    require_true(!|prov|::find_direct_return_place(
+        false,
+        10u64,
+        200u64,
+        |compat|::MULT_UNRESTRICTED,
+        @diamond_blocks[..],
+        @diamond_succs[..],
+        @cleanups_unrelated[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @defs_dup[..]
+    ).found);
+    require_true(!|prov|::find_direct_return_place(
+        false,
+        10u64,
+        201u64,
+        |compat|::MULT_UNRESTRICTED,
+        @diamond_blocks[..],
+        @diamond_succs[..],
+        @cleanups_unrelated[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @defs_ok[..]
+    ).found);
+    let block_param_50: [u64; 1] = [50u64];
+    require_true(!|prov|::find_direct_return_place(
+        false,
+        10u64,
+        200u64,
+        |compat|::MULT_UNRESTRICTED,
+        @diamond_blocks[..],
+        @diamond_succs[..],
+        @cleanups_unrelated[..],
+        @empty_u64[..],
+        @block_param_50[..],
+        @defs_ok[..]
+    ).found);
+}

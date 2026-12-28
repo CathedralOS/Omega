@@ -285,7 +285,7 @@ machine is_barrier_sik(
     (tag >= |instruction_introspection|::SIK_INVOKE_NO_NORMAL && tag <= |instruction_introspection|::SIK_PORT_WRITE) || tag == |instruction_introspection|::SIK_ACCESSOR_SCALAR_ACCESS
         || tag == |instruction_introspection|::SIK_COPY_BYTES || tag == |instruction_introspection|::SIK_VECTOR_COPY_BYTES || tag == |instruction_introspection|::SIK_STREAMING_COPY
         || tag == |instruction_introspection|::SIK_ZERO_BYTES || tag == |instruction_introspection|::SIK_VECTOR_ZERO_BYTES || tag == |instruction_introspection|::SIK_SCAN_OR_COMPARE_MEM_READ
-        || tag == |instruction_introspection|::SIK_FLOAT_RESULT_POLICY || tag == |instruction_introspection|::SIK_VZEROUPPER
+        || tag == |instruction_introspection|::SIK_FLOAT_RESULT_POLICY || tag == |instruction_introspection|::SIK_VZEROUPPER || tag == |instruction_introspection|::SIK_PREFETCH_READ
 }
 
 machine is_branch_sik(

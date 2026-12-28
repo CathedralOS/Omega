@@ -883,3 +883,143 @@ public machine test_edge_transported_registers_excluded_from_forwarding()
     };
     require_true(!|local_slot_forwarding|::can_propagate_across_multi_pred_join(escaped_slot, true, true));
 }
+
+public machine test_edge_transfer_provenance_dse_and_pure_producer_cleanup()
+    satisfies LocalSlotForwardingTests::run
+    crashes? Trap
+{
+    mutable edge_store: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(0u32, |dead_store_and_address_propagation|::DSE_INST_LOCAL_STORE);
+    edge_store.has_slot = true;
+    edge_store.slot_index = 0u32;
+    edge_store.start_offset = 0u32;
+    edge_store.end_offset = 8u32;
+    edge_store.has_provenance_edges = true;
+
+    let store_block: [|dead_store_and_address_propagation|::DseInstruction; 1] = [edge_store];
+    let entry_fe: [u64; 1] = [0u64];
+    let escaped: [bool8; 1] = [false];
+    let never_elide: [bool8; 1] = [false];
+    let address_clean: [bool8; 1] = [true];
+    let no_reads: [|dead_store_and_address_propagation|::ReadByteRange; 0] = [];
+    let protected: [bool8; 4] = [false, false, false, false];
+    let blank_written: |local_slot_forwarding|::WrittenByteRange = |local_slot_forwarding|::WrittenByteRange {
+        slot_id: 0u32,
+        start_offset: 0u32,
+        end_offset: 0u32
+    };
+    mutable written_scratch: [|local_slot_forwarding|::WrittenByteRange; 4] = [blank_written, blank_written, blank_written, blank_written];
+    mutable clipped_scratch: [|local_slot_forwarding|::ClippedInterval; 4];
+
+    // Positive twin: EdgeTransfer Jump terminator accepts edge provenance -> store elided and merged to terminator.
+    mutable deleted_ok: [bool8; 4] = [false, false, false, false];
+    let edge_ok: |dead_store_and_address_propagation|::DseBlockResult = |dead_store_and_address_propagation|::eliminate_dead_stores_in_block_with_edge_prov_into(
+        @store_block[..],
+        1u64,
+        true,
+        true,
+        false,
+        false,
+        @entry_fe[..],
+        @escaped[..],
+        @never_elide[..],
+        @address_clean[..],
+        @no_reads[..],
+        @protected[..],
+        @mutable written_scratch[..],
+        @mutable clipped_scratch[..],
+        @mutable deleted_ok[..]
+    );
+    require_true(edge_ok.deleted_stores == 1u64 && edge_ok.merged_to_terminator == 1u64 && deleted_ok[0u64]);
+
+    // Negative twin 1: non-EdgeTransfer terminator (term_accepts_edge_prov == false) keeps the store.
+    mutable deleted_no_edge: [bool8; 4] = [false, false, false, false];
+    let edge_blocked: |dead_store_and_address_propagation|::DseBlockResult = |dead_store_and_address_propagation|::eliminate_dead_stores_in_block_with_edge_prov_into(
+        @store_block[..],
+        1u64,
+        true,
+        false,
+        false,
+        false,
+        @entry_fe[..],
+        @escaped[..],
+        @never_elide[..],
+        @address_clean[..],
+        @no_reads[..],
+        @protected[..],
+        @mutable written_scratch[..],
+        @mutable clipped_scratch[..],
+        @mutable deleted_no_edge[..]
+    );
+    require_true(edge_blocked.deleted_stores == 0u64 && !deleted_no_edge[0u64]);
+
+    // Negative twin 2: terminator does not accept provenance -> fail closed even if term_accepts_edge_prov is set.
+    mutable deleted_no_term: [bool8; 4] = [false, false, false, false];
+    let term_blocked: |dead_store_and_address_propagation|::DseBlockResult = |dead_store_and_address_propagation|::eliminate_dead_stores_in_block_with_edge_prov_into(
+        @store_block[..],
+        1u64,
+        false,
+        true,
+        true,
+        false,
+        @entry_fe[..],
+        @escaped[..],
+        @never_elide[..],
+        @address_clean[..],
+        @no_reads[..],
+        @protected[..],
+        @mutable written_scratch[..],
+        @mutable clipped_scratch[..],
+        @mutable deleted_no_term[..]
+    );
+    require_true(term_blocked.deleted_stores == 0u64 && !deleted_no_term[0u64]);
+
+    // Pure producer carrying provenance.edges cleaned up iff can_merge_prov && term_accepts_edge_prov.
+    mutable edge_producer: |dead_store_and_address_propagation|::DseInstruction = blank_dse_inst(
+        1u32,
+        |dead_store_and_address_propagation|::DSE_INST_PURE_PRODUCER_1OP
+    );
+    edge_producer.def_vreg = 0u32;
+    edge_producer.has_provenance_edges = true;
+    let producers: [|dead_store_and_address_propagation|::DseInstruction; 1] = [edge_producer];
+    let is_ssa: [bool8; 2] = [true, true];
+    let is_fixed: [bool8; 2] = [false, false];
+    let edge_transported: [bool8; 2] = [false, false];
+    let blank_attachment: |dead_store_and_address_propagation|::OriginAttachment = |dead_store_and_address_propagation|::blank_origin_attachment();
+    let attachments: [|dead_store_and_address_propagation|::OriginAttachment; 4] = [
+        blank_attachment,
+        blank_attachment,
+        blank_attachment,
+        blank_attachment
+    ];
+    mutable live_uses: [u32; 2] = [0u32, 0u32];
+
+    mutable cleaned_blocked: [bool8; 4] = [false, false, false, false];
+    require_true(|dead_store_and_address_propagation|::cleanup_dead_pure_producers_in_block_with_edge_prov(
+        @producers[..],
+        1u64,
+        true,
+        false,
+        @is_ssa[..],
+        @is_fixed[..],
+        @edge_transported[..],
+        @attachments[..],
+        @mutable live_uses[..],
+        @mutable cleaned_blocked[..]
+    ) == 0u64);
+    require_true(!cleaned_blocked[1u64]);
+
+    mutable cleaned_ok: [bool8; 4] = [false, false, false, false];
+    require_true(|dead_store_and_address_propagation|::cleanup_dead_pure_producers_in_block_with_edge_prov(
+        @producers[..],
+        1u64,
+        true,
+        true,
+        @is_ssa[..],
+        @is_fixed[..],
+        @edge_transported[..],
+        @attachments[..],
+        @mutable live_uses[..],
+        @mutable cleaned_ok[..]
+    ) == 1u64);
+    require_true(cleaned_ok[1u64]);
+}

@@ -870,3 +870,208 @@ public machine require_dominated_uses_from(
     };
     outcome
 }
+
+machine init_depth_slice_loop(
+    block_count: u64,
+    out_depth: @mutable [u32],
+    block_index: u64
+)
+    requires block_count <= out_depth.length && block_index <= block_count
+    terminates by block_count - block_index
+{
+    match block_index < block_count {
+        true -> {
+            out_depth[block_index] = DOM_NO_BLOCK;
+            init_depth_slice_loop(block_count, out_depth, block_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine fill_dom_depths_rpo_loop(
+    block_count: u64,
+    entry_block: u64,
+    post_length: u64,
+    postorder: @[u32],
+    immediate: @[u32],
+    out_depth: @mutable [u32],
+    order: u64
+) -> bool8
+    requires block_count <= postorder.length
+        && block_count <= immediate.length
+        && block_count <= out_depth.length
+        && post_length <= block_count
+        && order <= post_length
+    terminates by post_length - order
+{
+    let outcome: bool8 = match order < post_length {
+        false -> true,
+        true -> {
+            let reverse_position: u64 = post_length - 1u64 - order;
+            let block: u64 = postorder[reverse_position] as u64;
+            match block < block_count {
+                false -> false,
+                true ->
+                    match block == entry_block {
+                        true -> {
+                            out_depth[block] = 0u32;
+                            fill_dom_depths_rpo_loop(block_count, entry_block, post_length, postorder, immediate, out_depth, order + 1u64)
+                        },
+                        false -> {
+                            let parent: u64 = immediate[block] as u64;
+                            match parent < block_count && out_depth[parent] != DOM_NO_BLOCK && out_depth[parent] < DOM_NO_BLOCK - 1u32 {
+                                false -> false,
+                                true -> {
+                                    out_depth[block] = out_depth[parent] + 1u32;
+                                    fill_dom_depths_rpo_loop(block_count, entry_block, post_length, postorder, immediate, out_depth, order + 1u64)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Computes dominator-tree depth (`depth[entry] = 0`, `depth[b] = depth[idom[b]] + 1`,
+// `DOM_NO_BLOCK` for unreachable blocks) in a single RPO sweep over `postorder` + `immediate`.
+public machine compute_dom_depths_from(
+    block_count: u64,
+    entry_block: u64,
+    post_length: u64,
+    postorder: @[u32],
+    immediate: @[u32],
+    out_depth: @mutable [u32]
+) -> bool8 {
+    let outcome: bool8 = match block_count == 0u64 || entry_block >= block_count || block_count > out_depth.length || block_count > immediate.length {
+        true -> false,
+        false -> {
+            init_depth_slice_loop(block_count, out_depth, 0u64);
+            match block_count == 1u64 {
+                true -> {
+                    out_depth[entry_block] = 0u32;
+                    true
+                },
+                false ->
+                    match block_count > postorder.length || post_length > block_count {
+                        true -> false,
+                        false -> fill_dom_depths_rpo_loop(block_count, entry_block, post_length, postorder, immediate, out_depth, 0u64)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine lca_pair_loop(
+    block_count: u64,
+    immediate: @[u32],
+    depth: @[u32],
+    common: u32,
+    candidate: u32,
+    steps_left: u64
+) -> u32
+    requires block_count <= immediate.length && block_count <= depth.length
+    terminates by steps_left
+{
+    let outcome: u32 = match common == candidate {
+        true -> common,
+        false ->
+            match steps_left == 0u64 {
+                true -> DOM_NO_BLOCK,
+                false -> {
+                    let common_index: u64 = common as u64;
+                    let candidate_index: u64 = candidate as u64;
+                    match common_index < block_count && candidate_index < block_count {
+                        false -> DOM_NO_BLOCK,
+                        true -> {
+                            let common_depth: u32 = depth[common_index];
+                            let candidate_depth: u32 = depth[candidate_index];
+                            match common_depth == DOM_NO_BLOCK || candidate_depth == DOM_NO_BLOCK {
+                                true -> DOM_NO_BLOCK,
+                                false ->
+                                    match common_depth > candidate_depth {
+                                        true -> lca_pair_loop(block_count, immediate, depth, immediate[common_index], candidate, steps_left - 1u64),
+                                        false ->
+                                            match candidate_depth > common_depth {
+                                                true -> lca_pair_loop(block_count, immediate, depth, common, immediate[candidate_index], steps_left - 1u64),
+                                                false ->
+                                                    lca_pair_loop(
+                                                        block_count,
+                                                        immediate,
+                                                        depth,
+                                                        immediate[common_index],
+                                                        immediate[candidate_index],
+                                                        steps_left - 1u64
+                                                    )
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine fold_lcd_blocks_loop(
+    block_count: u64,
+    enter: @[u32],
+    immediate: @[u32],
+    depth: @[u32],
+    blocks: @[u64],
+    block_list_index: u64,
+    common: u32
+) -> u32
+    requires block_count <= DOM_MAX_UNBOUNDED_BLOCKS
+        && block_count <= enter.length
+        && block_count <= immediate.length
+        && block_count <= depth.length
+        && block_list_index <=
+    blocks.length
+    terminates by
+    blocks.length - block_list_index
+{
+    let outcome: u32 = match block_list_index < blocks.length {
+        false -> common,
+        true -> {
+            let next_block: u64 = blocks[block_list_index];
+            match next_block >= block_count || enter[next_block] == DOM_NO_BLOCK || depth[next_block] == DOM_NO_BLOCK {
+                true -> DOM_NO_BLOCK,
+                false -> {
+                    let merged: u32 = lca_pair_loop(block_count, immediate, depth, common, next_block as u32, 2u64 * block_count + 1u64);
+                    match merged == DOM_NO_BLOCK {
+                        true -> DOM_NO_BLOCK,
+                        false -> fold_lcd_blocks_loop(block_count, enter, immediate, depth, blocks, block_list_index + 1u64, merged)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `dominance.rs::BlockDominance::lowest_common_dominator`.
+// Returns `DOM_NO_BLOCK` if `blocks` is empty or any block is out of range or unreachable.
+public machine lowest_common_dominator_from(
+    block_count: u64,
+    enter: @[u32],
+    immediate: @[u32],
+    depth: @[u32],
+    blocks: @[u64]
+) -> u32 {
+    let outcome: u32 = match block_count == 0u64 || block_count > DOM_MAX_UNBOUNDED_BLOCKS || block_count > enter.length || block_count > immediate.length
+            || block_count > depth.length || blocks.length == 0u64 {
+        true -> DOM_NO_BLOCK,
+        false -> {
+            let first_block: u64 = blocks[0u64];
+            match first_block >= block_count || enter[first_block] == DOM_NO_BLOCK || depth[first_block] == DOM_NO_BLOCK {
+                true -> DOM_NO_BLOCK,
+                false -> fold_lcd_blocks_loop(block_count, enter, immediate, depth, blocks, 1u64, first_block as u32)
+            }
+        }
+    };
+    outcome
+}
