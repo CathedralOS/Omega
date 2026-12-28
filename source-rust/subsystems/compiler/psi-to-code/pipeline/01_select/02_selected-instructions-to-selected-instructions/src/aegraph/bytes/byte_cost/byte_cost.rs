@@ -84,6 +84,8 @@ struct BaselineByteCostContext {
     gpr_views: [Option<RegisterViewId>; 4],
     vec_views: [Option<RegisterViewId>; 4],
     wide_views: [Option<RegisterViewId>; 4],
+    zmm_views: [Option<RegisterViewId>; 4],
+    float_views: [Option<RegisterViewId>; 4],
 }
 
 fn baseline_byte_cost_context(arch: Architecture) -> Option<&'static BaselineByteCostContext> {
@@ -95,7 +97,13 @@ fn baseline_byte_cost_context(arch: Architecture) -> Option<&'static BaselineByt
         let vec_views = vec_names.map(|name| model.view_named(name).map(|view| view.id));
         let wide_views =
             ["ymm0", "ymm1", "ymm2", "ymm3"].map(|name| model.view_named(name).map(|view| view.id));
+        let zmm_views =
+            ["zmm0", "zmm1", "zmm2", "zmm3"].map(|name| model.view_named(name).map(|view| view.id));
+        let float_views =
+            ["d0", "d1", "d2", "d3"].map(|name| model.view_named(name).map(|view| view.id));
         Some(BaselineByteCostContext {
+            zmm_views,
+            float_views,
             environment,
             effects,
             gpr_views,
@@ -151,6 +159,8 @@ impl Encoding {
                 context.gpr_views[slot],
                 context.vec_views[slot],
                 context.wide_views[slot],
+                context.zmm_views[slot],
+                context.float_views[slot],
             ]
             .into_iter()
             .flatten()
@@ -660,11 +670,12 @@ impl RegionPrices {
     ) -> Option<u32> {
         if matches!(
             node,
-            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_)
+            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalBank(..)
         ) {
             return Some(0);
         }
-        let row = rows.build_instruction(
+        let row = rows.build_form(
+            &graph.forms,
             node,
             VirtualRegisterId(u32::MAX),
             SelectedInstructionId(0),
@@ -922,21 +933,42 @@ mod tests {
 
     #[test]
     fn avx2_prices_bind_low_ymm_views_and_preserve_input_widths() {
-        use crate::aegraph::wide::WideOp;
-
+        use SelectedInstructionKind::*;
         let target = NativeTarget::linux_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let rows = EmitRows::resolve(
+            &environment,
+            environment.selected_keys_ref(),
+            target.architecture,
+        )
+        .unwrap();
+        let mut graph = AeGraph::with_capacity(6);
         for (operation, expected) in [
-            (WideOp::Zero, 4),
-            (WideOp::Copy, 4),
-            (WideOp::AddI16x16, 4),
-            (WideOp::SllI32x8 { count: 7 }, 5),
-            (WideOp::SplatF32x8, 5),
-            (WideOp::Broadcast { lane_bytes: 1 }, 10),
+            (PackedMaterializeZero256, 4),
+            (PackedCopy256Reg, 4),
+            (PackedAddI16x16Reg, 4),
+            (PackedSllI32x8Reg { count: 7 }, 5),
+            (PackedSplatF32x8Reg, 5),
+            (PackedBroadcastGpr256 { lane_bytes: 1 }, 10),
         ] {
-            let row = selected(
-                target,
-                ENode::Wide(operation, [EClassId(0), EClassId(1), EClassId(2)]),
-            );
+            let arity = rows.selected_row(operation).unwrap().1.operands.len() - 1;
+            let node = graph
+                .pure_node(
+                    operation,
+                    crate::aegraph::RegFileClass::Vec256,
+                    &[EClassId(0), EClassId(1)][..arity],
+                )
+                .unwrap();
+            let row = rows
+                .build_form(
+                    &graph.forms,
+                    node,
+                    VirtualRegisterId(3),
+                    SelectedInstructionId(0),
+                    SelectedInstructionProvenance::default(),
+                    |class| Some(VirtualRegisterId(class.0)),
+                )
+                .unwrap();
             assert_eq!(
                 encoded_bytes(target.architecture, &row),
                 Some(expected),

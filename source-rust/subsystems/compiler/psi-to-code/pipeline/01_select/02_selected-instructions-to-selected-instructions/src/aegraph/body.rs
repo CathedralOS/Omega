@@ -2,14 +2,17 @@
 
 use super::admission::is_pure_aegraph_inst;
 use super::dp_extract::TargetCostModel;
+use super::egraph::RegFileClass;
 use super::egraph::{self, VectorLaneWidth};
 use super::emit_rows::{EmitRows, integer_value_to_u64};
 use super::entry_ranges::EntryRanges;
 use super::liveness::{FunctionImplicitLiveness, LiveImplicitUnits};
+use super::pure::wide_vector;
 use super::region::{RegionContext, RegionScratch};
 use super::visibility;
 use super::vreg_ranges::{known_flag_outcome_from_compare, propagate_function_vreg_ranges};
-use super::wide::WideOp;
+use selected_instruction_analyses::AvailableFeatures;
+
 #[cfg(feature = "dag-bytes")]
 use super::{byte_capture, byte_sites};
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -21,6 +24,25 @@ use selected_instructions::{
     VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_successors,
 };
 use target::Architecture;
+
+fn available(
+    machine: &selected_instruction_analyses::FunctionMachineContext,
+    block: selected_instructions::SelectedBlockId,
+) -> AvailableFeatures {
+    let availability = machine.availability();
+    if machine.target().architecture == Architecture::Aarch64
+        && matches!(
+            availability.policies(),
+            target::TargetCpuFeaturePolicies::None
+        )
+    {
+        // Contract-free normalization has no runtime feature proofs.
+        return AvailableFeatures::Aarch64(target::Aarch64FeatureSet::BASELINE_AARCH64);
+    }
+    availability
+        .block_entry(block)
+        .unwrap_or(AvailableFeatures::None)
+}
 
 fn spill_register_of_memory_access(role: SelectedMemoryAccessRole) -> Option<VirtualRegisterId> {
     match role {
@@ -74,9 +96,8 @@ pub(crate) struct AeGraphBodyScratch {
     region_scratch: Option<RegionScratch>,
     live_implicit: LiveImplicitUnits,
     def_count: Vec<u32>,
-    is_gpr64: Vec<bool>,
+    banks: Vec<Option<RegFileClass>>,
     is_vec128: Vec<bool>,
-    is_vec256: Vec<bool>,
     known_consts: Vec<Option<u64>>,
     entry_ranges: Vec<Option<operation_evidence::value_ranges::ValueRange>>,
     total_uses: Vec<u32>,
@@ -98,9 +119,8 @@ pub(crate) struct AeGraphBodyScratch {
 impl AeGraphBodyScratch {
     fn trim_to_l2_budget(&mut self) {
         trim_vec_to_l2(&mut self.def_count);
-        trim_vec_to_l2(&mut self.is_gpr64);
+        trim_vec_to_l2(&mut self.banks);
         trim_vec_to_l2(&mut self.is_vec128);
-        trim_vec_to_l2(&mut self.is_vec256);
         trim_vec_to_l2(&mut self.known_consts);
         trim_vec_to_l2(&mut self.entry_ranges);
         trim_vec_to_l2(&mut self.total_uses);
@@ -211,19 +231,15 @@ impl AeGraphBodyScratch {
         let _ = known_has_candidate;
 
         // Dense per-vreg tables (zero HashMap/BTreeMap), reused via L2-trimmed scratch.
-        let vec128_class = emit_rows.vec128_class;
         let def_count = &mut body_scratch.def_count;
         def_count.clear();
         def_count.resize(vreg_cap, 0u32);
-        let is_gpr64 = &mut body_scratch.is_gpr64;
-        is_gpr64.clear();
-        is_gpr64.resize(vreg_cap, false);
+        let banks = &mut body_scratch.banks;
+        banks.clear();
+        banks.resize(vreg_cap, None);
         let is_vec128 = &mut body_scratch.is_vec128;
         is_vec128.clear();
         is_vec128.resize(vreg_cap, false);
-        let is_vec256 = &mut body_scratch.is_vec256;
-        is_vec256.clear();
-        is_vec256.resize(vreg_cap, false);
         let known_consts = &mut body_scratch.known_consts;
         known_consts.clear();
         known_consts.resize(vreg_cap, None);
@@ -233,9 +249,8 @@ impl AeGraphBodyScratch {
 
         for vr in &function.virtual_registers {
             let idx = vr.id.0 as usize;
-            is_gpr64[idx] = vr.class == gpr64_class;
-            is_vec128[idx] = vec128_class.is_some_and(|vc| vr.class == vc);
-            is_vec256[idx] = emit_rows.vec256_class == Some(vr.class);
+            banks[idx] = emit_rows.value_bank(vr);
+            is_vec128[idx] = banks[idx] == Some(RegFileClass::Vec128);
             if vr.origin.is_entry_defined()
                 || vr.entry_fixed_view.is_some()
                 || matches!(vr.origin, VirtualRegisterOrigin::BlockParameter { .. })
@@ -246,7 +261,10 @@ impl AeGraphBodyScratch {
                 && let VirtualRegisterOrigin::EntryParameter { source_value, .. } = vr.origin
             {
                 // A packed range bounds each lane, independently of the scalar ABI word.
-                entry_ranges[idx] = if is_vec128[idx] || is_vec256[idx] {
+                entry_ranges[idx] = if matches!(
+                    banks[idx],
+                    Some(RegFileClass::Vec128 | RegFileClass::Vec256 | RegFileClass::Vec512)
+                ) {
                     ranges
                         .checked
                         .and_then(|checked| checked.parameter(source_value))
@@ -298,6 +316,15 @@ impl AeGraphBodyScratch {
 
         for block in &function.blocks {
             for inst in &block.instructions {
+                // Refuse malformed transfer chains before region splitting can
+                // separate an invalid producer from a deletable suffix.
+                if (matches!(inst.kind, SelectedInstructionKind::CopyI64)
+                    && inst.constraint != emit_rows.copy_key)
+                    || (matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. })
+                        && inst.constraint != emit_rows.mat_key)
+                {
+                    return false;
+                }
                 next_inst_id = next_inst_id.max(inst.id.0.saturating_add(1));
                 if matches!(
                     inst.kind,
@@ -383,7 +410,14 @@ impl AeGraphBodyScratch {
                     if idx < vreg_cap && def_count[idx] == 1 {
                         entry_ranges[idx] = Some(match entry_ranges[idx] {
                             Some(existing) => {
-                                if is_vec128[idx] || is_vec256[idx] {
+                                if matches!(
+                                    banks[idx],
+                                    Some(
+                                        RegFileClass::Vec128
+                                            | RegFileClass::Vec256
+                                            | RegFileClass::Vec512
+                                    )
+                                ) {
                                     egraph::refine_unknown_vector_lane_range(existing, range)
                                 } else {
                                     egraph::refine_word_range(existing, range)
@@ -460,10 +494,8 @@ impl AeGraphBodyScratch {
                 is_pure_aegraph_inst(
                     instruction,
                     def_count,
-                    is_gpr64,
-                    is_vec128,
-                    is_vec256,
-                    machine.x86_features_at_block(block),
+                    banks,
+                    available(machine, block),
                     is_edge_transfer_argument,
                     mem_inst_ids,
                     protected_foreign_ops,
@@ -492,8 +524,9 @@ impl AeGraphBodyScratch {
             {
                 continue;
             }
+            let available_features = available(machine, function.blocks[block_index].id);
             let features = if architecture == Architecture::X86_64 {
-                machine.x86_features_at_block(function.blocks[block_index].id)
+                available_features.x86_features()
             } else {
                 target::X86FeatureSet::EMPTY
             };
@@ -549,10 +582,8 @@ impl AeGraphBodyScratch {
                         is_pure_aegraph_inst(
                             inst,
                             def_count,
-                            is_gpr64,
-                            is_vec128,
-                            is_vec256,
-                            features,
+                            banks,
+                            available_features,
                             is_edge_transfer_argument,
                             mem_inst_ids,
                             protected_foreign_ops,
@@ -576,7 +607,10 @@ impl AeGraphBodyScratch {
                     }
                     let previous = entry_ranges[index];
                     let previous_lane = entry_range_lanes[index];
-                    let (refined, refined_lane) = if is_vec128[index] || is_vec256[index] {
+                    let (refined, refined_lane) = if matches!(
+                        banks[index],
+                        Some(RegFileClass::Vec128 | RegFileClass::Vec256 | RegFileClass::Vec512)
+                    ) {
                         egraph::merge_lane_tagged_range(
                             previous,
                             previous_lane,
@@ -631,10 +665,8 @@ impl AeGraphBodyScratch {
                 if !is_pure_aegraph_inst(
                     &function.blocks[block_index].instructions[instruction_index],
                     def_count,
-                    is_gpr64,
-                    is_vec128,
-                    is_vec256,
-                    features,
+                    banks,
+                    available_features,
                     is_edge_transfer_argument,
                     mem_inst_ids,
                     protected_foreign_ops,
@@ -650,20 +682,22 @@ impl AeGraphBodyScratch {
                 }
 
                 let start = instruction_index;
-                // Keep scalar producers outside wide SIMD schedules. Mixed XMM
-                // and YMM expressions can share a region and register budget.
+                // Keep scalar producers outside wide SIMD schedules. XMM, YMM and ZMM
+                // expressions share a register budget. Reductions returning
+                // GPRs can share with other scalar producers.
                 let first = &function.blocks[block_index].instructions[start];
                 let scalar_result = |instruction: &SelectedInstruction| {
                     instruction.operands.last().is_some_and(|destination| {
-                        is_gpr64[destination.virtual_register.0 as usize]
+                        banks[destination.virtual_register.0 as usize] == Some(RegFileClass::Gpr)
                     })
                 };
                 let mut has_scalar = scalar_result(first);
-                let mut wide_region = WideOp::from_kind(first.kind).is_some();
+                let mut wide_region = !has_scalar && wide_vector(first.kind);
                 let mut region_has_select = matches!(
                     function.blocks[block_index].instructions[instruction_index].kind,
                     SelectedInstructionKind::SelectI64 { .. }
                 );
+                let mut reads_implicit = !first.implicit_uses.is_empty();
                 let mut region_has_clobber = !function.blocks[block_index].instructions
                     [instruction_index]
                     .clobbers
@@ -673,10 +707,8 @@ impl AeGraphBodyScratch {
                     && is_pure_aegraph_inst(
                         &function.blocks[block_index].instructions[instruction_index],
                         def_count,
-                        is_gpr64,
-                        is_vec128,
-                        is_vec256,
-                        features,
+                        banks,
+                        available_features,
                         is_edge_transfer_argument,
                         mem_inst_ids,
                         protected_foreign_ops,
@@ -685,7 +717,7 @@ impl AeGraphBodyScratch {
                 {
                     let next = &function.blocks[block_index].instructions[instruction_index];
                     let next_scalar = scalar_result(next);
-                    let next_wide = WideOp::from_kind(next.kind).is_some();
+                    let next_wide = !next_scalar && wide_vector(next.kind);
                     if (wide_region && next_scalar) || (has_scalar && next_wide) {
                         break;
                     }
@@ -697,15 +729,16 @@ impl AeGraphBodyScratch {
                         [instruction_index]
                         .clobbers
                         .is_empty();
-                    // Never mix flag-reading SelectI64 with flag-clobbering instructions
-                    // in the same region so scheduling can never reorder across a clobber.
-                    if (region_has_select && next_clobbers)
-                        || (region_has_clobber && next_is_select)
+                    // Keep incoming flags and floating-point control invariant
+                    // over every schedule admitted for this region.
+                    if (reads_implicit && next_clobbers)
+                        || (region_has_clobber && !next.implicit_uses.is_empty())
                     {
                         break;
                     }
                     has_scalar |= next_scalar;
                     wide_region |= next_wide;
+                    reads_implicit |= !next.implicit_uses.is_empty();
                     region_has_select |= next_is_select;
                     region_has_clobber |= next_clobbers;
                     instruction_index += 1;
@@ -843,7 +876,8 @@ impl AeGraphBodyScratch {
                                 entry_ranges,
                                 entry_range_lanes: Some(entry_range_lanes),
                                 is_vec128,
-                                is_vec256,
+                                banks,
+                                features: available_features,
                                 emit_rows,
                                 model,
                                 gpr64_class,

@@ -168,29 +168,32 @@ impl Capture {
             let mut alternatives = Vec::new();
             for &node_id in graph.class_nodes(class) {
                 let node = graph.node(node_id);
-                if !rows.can_emit_node(node, &scratch.region_live_units) {
+                if !rows.can_emit_form(&graph.forms, node, &scratch.region_live_units) {
                     continue;
                 }
                 let (name, bytes) = if let ENode::External(_) = node {
                     ("input".into(), Some(0))
                 } else if let ENode::ExternalVec(_) = node {
                     ("vector".into(), Some(0))
-                } else if let ENode::ExternalVec256(_) = node {
-                    ("vector256".into(), Some(0))
+                } else if let ENode::ExternalBank(_, bank) = node {
+                    let name = match bank {
+                        RegFileClass::Gpr => "input",
+                        RegFileClass::Float32 => "float32",
+                        RegFileClass::Float64 => "float64",
+                        RegFileClass::Vec128 => "vector",
+                        RegFileClass::Vec256 => "vector256",
+                        RegFileClass::Vec512 => "vector512",
+                    };
+                    (name.into(), Some(0))
+                } else if let ENode::PureOp(operation, _) = node {
+                    let name =
+                        format!("{:?}({:?})", operation.result, operation.kind(&graph.forms))
+                            .replace(' ', "");
+                    (name, node_bytes(graph, rows, node))
                 } else {
                     let bytes = node_bytes(graph, rows, node);
-                    // Keep opcode, transforms and immediate bits. Edges are
-                    // stored separately, with sharing and operand order.
                     let shape = node.canonicalize(|_| EClassId(0));
-                    // A YMM extraction or horizontal sum produces an XMM result.
-                    let prefix = if matches!(shape, ENode::Wide(..))
-                        && shape.reg_class() == RegFileClass::Vec128
-                    {
-                        "Vec"
-                    } else {
-                        ""
-                    };
-                    let name = format!("{prefix}{shape:?}")
+                    let name = format!("{shape:?}")
                         .replace("EClassId(0)", "_")
                         .replace(' ', "");
                     (name, bytes)
@@ -205,7 +208,7 @@ impl Capture {
             for (position, (name, bytes, node_id, node)) in alternatives.into_iter().enumerate() {
                 if let ENode::External(source)
                 | ENode::ExternalVec(source)
-                | ENode::ExternalVec256(source) = node
+                | ENode::ExternalBank(source, _) = node
                 {
                     let Some(last) = scratch.orig_last_ext_use_at(source.0 as usize) else {
                         return;

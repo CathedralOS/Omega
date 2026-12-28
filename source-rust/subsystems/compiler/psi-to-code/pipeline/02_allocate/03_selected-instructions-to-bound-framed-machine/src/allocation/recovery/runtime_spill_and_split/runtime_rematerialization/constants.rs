@@ -5,7 +5,7 @@ use crate::allocation::rewrites::runtime_spill::BlockDominance;
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 
-use selected_instructions::{SelectedInstruction, VirtualRegister, VirtualRegisterId};
+use selected_instructions::{RematTier, SelectedInstruction, VirtualRegister, VirtualRegisterId};
 
 struct Insertion {
     block: usize,
@@ -55,7 +55,7 @@ impl ConstantBatch {
         .ok()?;
         // A broadcast can be constant-valued but still needs its scalar input.
         if admitted.operands.len() != 1
-            || !admitted.kind.is_pure_constant_rematerialization()
+            || admitted.kind.algebraic_properties().remat_tier != RematTier::ZeroCostConstant
             || admitted.uses != 1
         {
             return None;

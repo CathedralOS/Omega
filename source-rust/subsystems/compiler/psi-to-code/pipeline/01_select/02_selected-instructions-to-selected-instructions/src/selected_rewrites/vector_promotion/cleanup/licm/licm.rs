@@ -30,9 +30,13 @@ use crate::selected_rewrites::rewrites::window_hazards::{UnrosteredReach, unrost
 use calling_conventions::ValueLocation;
 use selected_instruction_analyses::allocation_legality::compute::evex_vl_eligible_registers;
 
+use selected_instruction_analyses::AvailableFeatures;
 use selected_instruction_analyses::loop_optimization::legality::LoopVectorBank;
 use selected_instructions::scratch::{StampMap, StampSet};
-use selected_instructions::{SelectedImageAddressReference, SelectedMemoryAccessOrigin};
+use selected_instructions::{
+    AlgebraicProperties, ObligationSafety, SelectedImageAddressReference,
+    SelectedMemoryAccessOrigin,
+};
 use semantic_vocabulary::{MachineId, OperationId, PlaceId, StructuralPlaceKind};
 use target::{X86FeatureSet, X86TargetFeature};
 use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
@@ -114,27 +118,29 @@ fn scalar_load_info(kind: &SelectedInstructionKind) -> Option<(u32, u32)> {
     }
 }
 
-fn inst_blocks_provenance_transfer_to_terminator(instruction: &SelectedInstruction) -> bool {
+fn inst_blocks_provenance_transfer_to_terminator(
+    instruction: &SelectedInstruction,
+    features: AvailableFeatures,
+) -> bool {
     instruction.kind.is_call_or_barrier()
         || instruction.kind.effect().may_trap
         || (instruction.provenance.has_any_obligations()
-            && !is_licm_hoistable_kind(&instruction.kind))
+            && !can_move_pure_register(instruction, features))
 }
 
 fn is_guaranteed_local_provenance_host(
     instruction: &SelectedInstruction,
-    features: X86FeatureSet,
+    features: AvailableFeatures,
 ) -> bool {
-    !inst_blocks_provenance_transfer_to_terminator(instruction)
+    !inst_blocks_provenance_transfer_to_terminator(instruction, features)
         && !instruction.provenance.has_any_obligations()
         && !matches!(
             instruction.kind,
             SelectedInstructionKind::ImageAddress { .. }
         )
         && instruction.provenance.work_settles_only_claimed_sites()
-        && !is_licm_hoistable_kind(&instruction.kind)
-        && !can_hoist_zmm_broadcast(&instruction.kind, features)
-        && packed_vec_load_info(&instruction.kind, features).is_none()
+        && !can_move_pure_register(instruction, features)
+        && packed_vec_load_info(&instruction.kind, features.x86_features()).is_none()
         && scalar_load_info(&instruction.kind).is_none()
 }
 
@@ -144,7 +150,7 @@ fn is_guaranteed_local_provenance_host(
 /// without ever crossing or attaching to a barrier or obligation instruction.
 fn compute_pre_barrier_local_host_slots(
     block: &SelectedBlock,
-    features: X86FeatureSet,
+    features: AvailableFeatures,
     slots: &mut Vec<bool>,
 ) {
     let instruction_count = block.instructions.len();
@@ -153,7 +159,7 @@ fn compute_pre_barrier_local_host_slots(
     let mut has_local_host_before_barrier = false;
     for instruction_index in (0..instruction_count).rev() {
         let instruction = &block.instructions[instruction_index];
-        if inst_blocks_provenance_transfer_to_terminator(instruction) {
+        if inst_blocks_provenance_transfer_to_terminator(instruction, features) {
             slots[instruction_index] = false;
             has_local_host_before_barrier = false;
         } else if is_guaranteed_local_provenance_host(instruction, features) {
@@ -180,8 +186,78 @@ fn can_transfer_block_provenance_to_terminator(terminator: &SelectedTerminator) 
         .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }))
 }
 
-fn is_licm_hoistable_kind(kind: &SelectedInstructionKind) -> bool {
-    kind.is_licm_safe()
+/// An accepted fact belongs to one local or inlined operation. Moving
+/// unrelated obligations along with that fact would bypass their guards.
+pub(super) fn owns_only_obligation(
+    instruction: &SelectedInstruction,
+    obligation: semantic_vocabulary::ObligationId,
+) -> bool {
+    match (
+        instruction.provenance.obligations.as_slice(),
+        instruction.provenance.inlined_obligations(),
+    ) {
+        ([local], []) => *local == obligation,
+        ([], [(machine, source)]) => {
+            *source == obligation && instruction.provenance.inlined_machine() == Some(*machine)
+        }
+        _ => false,
+    }
+}
+
+/// Query the preheader's proofs. An instruction selected under a feature
+/// probe in the loop body may lose that proof when it moves.
+fn preheader_supports(properties: AlgebraicProperties, features: AvailableFeatures) -> bool {
+    match features {
+        AvailableFeatures::X86_64(available) => {
+            crate::aegraph::admission::x86_supports(properties, available)
+        }
+        AvailableFeatures::Aarch64(available) => properties
+            .required_aarch64_feature
+            .is_none_or(|required| available.contains(required)),
+        AvailableFeatures::None => {
+            properties.required_x86_feature.is_none()
+                && properties.required_aarch64_feature.is_none()
+        }
+    }
+}
+
+fn can_move_pure_register(instruction: &SelectedInstruction, features: AvailableFeatures) -> bool {
+    use SelectedInstructionKind as Kind;
+    let properties = instruction.kind.algebraic_properties();
+    if !properties.is_pure_value_op || !preheader_supports(properties, features) {
+        return false;
+    }
+    match properties.obligation_safety {
+        ObligationSafety::AlwaysTotal => {
+            if let Kind::PackedBroadcastGpr512 { lane_bytes } = instruction.kind
+                && !matches!(lane_bytes, 1 | 2 | 4 | 8)
+            {
+                return false;
+            }
+            !instruction.provenance.has_any_obligations()
+                || if_convert::is_unconditionally_total_imm_shift(&instruction.kind)
+        }
+        // These lower to nontrapping word arithmetic. Only the computation
+        // moves. Its accepted fact stays attached to the kind, its obligation
+        // stays on the original path, and speculative results lose range facts.
+        ObligationSafety::ExactIntArithmetic { .. } => {
+            let (Kind::ExactAddI64 { obligation, .. }
+            | Kind::ExactSubtractI64 { obligation, .. }
+            | Kind::ExactMultiplyI64 { obligation, .. }
+            | Kind::ExactAddI64Immediate { obligation, .. }
+            | Kind::ExactSubtractI64Immediate { obligation, .. }
+            | Kind::ExactMultiplyI64Immediate { obligation, .. }) = instruction.kind
+            else {
+                return false;
+            };
+            owns_only_obligation(instruction, obligation)
+        }
+        // LICM has no preheader range proof for the count, exact shift
+        // result or divisor. Loads go through separate alias analysis.
+        ObligationSafety::ShiftCountBelowWidth { .. }
+        | ObligationSafety::DivisionByNonZero
+        | ObligationSafety::MemoryOrBarrier => false,
+    }
 }
 
 pub(super) fn is_obligation_read_role(role: &SelectedMemoryAccessRole) -> bool {
@@ -315,32 +391,6 @@ fn packed_vec_load_info(
     Some((offset, u32::try_from(width).ok()?, form))
 }
 
-fn is_vector_transfer(kind: &SelectedInstructionKind, features: X86FeatureSet) -> bool {
-    can_hoist_zmm_broadcast(kind, features)
-        || matches!(
-            kind,
-            SelectedInstructionKind::PackedBroadcastGpr { .. }
-                | SelectedInstructionKind::PackedBroadcastGpr256 { .. }
-                | SelectedInstructionKind::PackedFromGpr64Pair
-                | SelectedInstructionKind::PackedFromGpr64ZeroExtend
-                | SelectedInstructionKind::Float64ToVector128
-                | SelectedInstructionKind::BitsToFloat32
-                | SelectedInstructionKind::BitsToFloat64
-        )
-}
-
-fn can_hoist_zmm_broadcast(kind: &SelectedInstructionKind, features: X86FeatureSet) -> bool {
-    let SelectedInstructionKind::PackedBroadcastGpr512 { lane_bytes } = kind else {
-        return false;
-    };
-    features.contains(X86TargetFeature::Avx512f)
-        && match lane_bytes {
-            1 | 2 => features.contains(X86TargetFeature::Avx512bw),
-            4 | 8 => true,
-            _ => false,
-        }
-}
-
 /// A shift at the start of a header can move across its unconditional
 /// incoming jump when the jump ignores the clobbered flags and a compare
 /// replaces all of them before the first use. Never move an implicit def.
@@ -404,9 +454,8 @@ pub(super) fn hoist_loop_invariants(
 }
 
 /// Stage 06 Loop-Invariant Code Motion (LICM):
-/// Hoists pure, non-trapping constant materializations, bit-transfers
-/// (`MaterializeI64`, `BitsToFloat32/64`, `PackedMaterializeZero`, `FrameAddress`,
-/// `AddressOffset`), and loop-invariant 4-, 8-, 16-, 32- and 64-byte vector
+/// Hoists pure register computations supported in the preheader,
+/// and loop-invariant 4-, 8-, 16-, 32- and 64-byte vector
 /// loads from provably immutable or non-aliased storage out of call-free
 /// natural loops into their unique `Jump` preheader, with CSE and a
 /// target-aware vector register pressure cap.
@@ -1285,7 +1334,10 @@ fn hoist_invariants_outcome(
             },
         );
         let destination = function.blocks[preheader].id;
-        let features = machine.x86_features_at_block(destination);
+        let features = machine
+            .availability()
+            .block_entry(destination)
+            .unwrap_or(AvailableFeatures::None);
         let instructions = ordered_blocks.iter().flat_map(|&index| {
             let block = &function.blocks[index];
             block
@@ -1294,7 +1346,7 @@ fn hoist_invariants_outcome(
                 .chain(std::iter::once(terminator_instruction(&block.terminator)))
         });
         let bank = LoopVectorBank::for_loop(
-            features,
+            features.x86_features(),
             instructions,
             &vector_classes[..2],
             vector_classes[2],
@@ -1354,14 +1406,23 @@ fn hoist_invariants_outcome(
         non_ephemeral_gprs.clear();
         ephemeral_vec_consumers.clear();
         ephemeral_transfer_uses.clear();
+        let is_vector_transfer = |instruction: &SelectedInstruction| {
+            instruction.operands.iter().any(|operand| {
+                operand.access == RegisterOperandAccess::Use
+                    && gpr_vregs.contains_key(operand.virtual_register.0)
+            }) && instruction.operands.iter().any(|operand| {
+                operand.access == RegisterOperandAccess::Def
+                    && vec_vregs.contains_key(operand.virtual_register.0)
+            }) && can_move_pure_register(instruction, features)
+        };
         if vec_headroom > 0
             && ordered_blocks.iter().any(|&index| {
                 function.blocks[index]
                     .instructions
                     .iter()
                     .any(|instruction| {
-                        packed_vec_load_info(&instruction.kind, features).is_some()
-                            || is_vector_transfer(&instruction.kind, features)
+                        packed_vec_load_info(&instruction.kind, features.x86_features()).is_some()
+                            || is_vector_transfer(instruction)
                     })
             })
         {
@@ -1374,10 +1435,9 @@ fn hoist_invariants_outcome(
                         .work_settles_only_claimed_sites();
                 let last_barrier_idx = block_in_loop
                     .then(|| {
-                        block
-                            .instructions
-                            .iter()
-                            .rposition(inst_blocks_provenance_transfer_to_terminator)
+                        block.instructions.iter().rposition(|instruction| {
+                            inst_blocks_provenance_transfer_to_terminator(instruction, features)
+                        })
                     })
                     .flatten();
                 if block_in_loop {
@@ -1425,7 +1485,7 @@ fn hoist_invariants_outcome(
                     if consumer_meta_ok
                         && !obligation_read_insts.contains(inst.id.0)
                         && let Some((byte_offset, load_width, load_form)) =
-                            packed_vec_load_info(&inst.kind, features)
+                            packed_vec_load_info(&inst.kind, features.x86_features())
                         && inst.operands.len() == 2
                         && inst.operands[0].access == RegisterOperandAccess::Use
                         && inst.operands[1].access == RegisterOperandAccess::Def
@@ -1488,7 +1548,7 @@ fn hoist_invariants_outcome(
                             continue;
                         }
                     }
-                    if consumer_meta_ok && is_vector_transfer(&inst.kind, features) {
+                    if consumer_meta_ok && is_vector_transfer(inst) {
                         let all_uses = EphemeralVecTransferUses::push_from_operands(
                             ephemeral_transfer_uses,
                             &inst.operands,
@@ -1544,10 +1604,13 @@ fn hoist_invariants_outcome(
                         && terminator_instruction(&function.blocks[b].terminator)
                             .provenance
                             .work_settles_only_claimed_sites();
-                let last_barrier_idx = function.blocks[b]
-                    .instructions
-                    .iter()
-                    .rposition(inst_blocks_provenance_transfer_to_terminator);
+                let last_barrier_idx =
+                    function.blocks[b]
+                        .instructions
+                        .iter()
+                        .rposition(|instruction| {
+                            inst_blocks_provenance_transfer_to_terminator(instruction, features)
+                        });
                 compute_pre_barrier_local_host_slots(
                     &function.blocks[b],
                     features,
@@ -1612,8 +1675,7 @@ fn hoist_invariants_outcome(
                         keep.push(inst);
                         continue;
                     }
-                    let pure_alu_hoistable = is_licm_hoistable_kind(&inst.kind)
-                        || can_hoist_zmm_broadcast(&inst.kind, features);
+                    let pure_alu_hoistable = can_move_pure_register(&inst, features);
                     // Non-trapping pure register-only ops (including Exact* ALU ops whose
                     // discharged obligations remain accounted for on the source block's
                     // terminator) can transfer work/obligations to the terminator after
@@ -1657,7 +1719,7 @@ fn hoist_invariants_outcome(
                         }
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef => true,
                     });
-                    let common_ok = def_and_meta_ok && uses_invariant;
+                    let common_ok = pure_alu_hoistable && def_and_meta_ok && uses_invariant;
                     let pure_common_ok = pure_alu_hoistable
                         && prov_ok_for_pure
                         && meta_without_prov_ok
@@ -1996,7 +2058,7 @@ fn hoist_invariants_outcome(
                     if def_and_meta_ok
                         && !obligation_read_insts.contains(inst.id.0)
                         && let Some((byte_offset, load_width, load_form)) =
-                            packed_vec_load_info(&inst.kind, features)
+                            packed_vec_load_info(&inst.kind, features.x86_features())
                         && inst.operands.len() == 2
                         && inst.operands[0].access == RegisterOperandAccess::Use
                         && inst.operands[1].access == RegisterOperandAccess::Def
@@ -2306,11 +2368,7 @@ fn hoist_invariants_outcome(
                         }
                     }
 
-                    if header_prefix_non_trapping
-                        && !is_licm_hoistable_kind(&inst.kind)
-                        && (inst.provenance.has_any_obligations()
-                            || register_op_purity(&inst.kind).is_none())
-                    {
+                    if header_prefix_non_trapping && !pure_alu_hoistable {
                         header_prefix_non_trapping = false;
                     }
                     if !pending_local_provs.is_empty()

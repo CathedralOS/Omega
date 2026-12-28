@@ -370,14 +370,14 @@ fn aegraph_eliminates_redundant_algebra_and_uses_proved_value_ranges() {
     let keys = env.selected_keys();
     let add_row = env.constraint(keys.add_i64).unwrap();
     let sub_row = env.constraint(keys.subtract_i64).unwrap();
-    let ext_row = env.constraint(keys.extend_integer_word).unwrap();
+    let copy_row = env.constraint(keys.copy_i64).unwrap();
 
     // v1 = v0 ^ v0 (= 0)
     // v2 = ZeroExtendU8(v0) (elided via ProvedValueRanges: 0 <= v0 <= 255!)
     // v3 = v2 + v1 (= v0 + 0 = v0!)
     let instructions = vec![
         instruction(0, Kind::BitwiseXorI64, sub_row, [0, 0, 1]),
-        instruction(1, Kind::ZeroExtendU8, ext_row, [0, 2]),
+        instruction(1, Kind::ZeroExtendU8, copy_row, [0, 2]),
         instruction(2, Kind::WrappingAddI64, add_row, [2, 1, 3]),
     ];
     let (mut func, env, keys, gpr64) =
@@ -613,10 +613,12 @@ fn aegraph_fuses_chained_shifts_and_eliminates_double_negation() {
     let keys = env.selected_keys();
     let ext_row = env.constraint(keys.extend_integer_word).unwrap();
 
+    let copy_row = env.constraint(keys.copy_i64).unwrap();
+
     // v1 = ~v0; v2 = ~v1 (= v0); v3 = v2 << 2; v4 = v3 << 3 (= v0 << 5)
     let instructions = vec![
-        instruction(0, Kind::BitwiseNotI64, ext_row, [0, 1]),
-        instruction(1, Kind::BitwiseNotI64, ext_row, [1, 2]),
+        instruction(0, Kind::BitwiseNotI64, copy_row, [0, 1]),
+        instruction(1, Kind::BitwiseNotI64, copy_row, [1, 2]),
         instruction(2, Kind::ShiftLeftI64Immediate { shift: 2 }, ext_row, [2, 3]),
         instruction(3, Kind::ShiftLeftI64Immediate { shift: 3 }, ext_row, [3, 4]),
     ];
@@ -1368,18 +1370,60 @@ fn aegraph_range_proven_simd_width_narrowing_positive_and_negative_twins() {
             (func, env, keys, ranges)
         };
 
+        let optimize = |function: &mut SelectedFunction,
+                        environment: &ValidatedTargetRegisterEnvironment,
+                        keys: &SelectedConstraintKeys,
+                        ranges: &MachineValueRanges| {
+            use selected_instruction_analyses::FunctionMachineContext;
+            use target::{TargetCpuFeaturePolicies, X86FeatureSet, X86TargetFeature};
+            let machine = if target.architecture == Architecture::X86_64 {
+                FunctionMachineContext::from_policies(
+                    function,
+                    environment,
+                    calling_conventions::CallingPolicy::SystemVAMD64,
+                    TargetCpuFeaturePolicies::X86_64 {
+                        guaranteed: X86FeatureSet::from_feature(X86TargetFeature::Avx2)
+                            .with_implied(),
+                        disabled: X86FeatureSet::EMPTY,
+                    },
+                    X86FeatureSet::EMPTY,
+                )
+            } else {
+                FunctionMachineContext::baseline(function, environment)
+            };
+            optimize_function_aegraph_with_model(
+                function,
+                environment,
+                keys,
+                gpr64_class,
+                Some(EntryRanges::external(ranges)),
+                &TargetCostModel::for_target(target),
+                &machine,
+            )
+        };
+
         // Positive twin: a, b in [0, 127] => a*b in [0, 16129] <= 32767 (fits in i16).
         let (mut pos_func, pos_env, pos_keys, pos_ranges) = build_case(
             ValueRange::new(0, 127).unwrap(),
             ValueRange::new(0, 127).unwrap(),
         );
-        let pos_changed = optimize_function_aegraph(
-            &mut pos_func,
-            &pos_env,
-            &pos_keys,
-            gpr64_class,
-            Some(EntryRanges::external(&pos_ranges)),
-        );
+        if target.architecture == Architecture::X86_64 {
+            let mut baseline = pos_func.clone();
+            optimize_function_aegraph(
+                &mut baseline,
+                &pos_env,
+                &pos_keys,
+                gpr64_class,
+                Some(EntryRanges::external(&pos_ranges)),
+            );
+            assert!(
+                !baseline.blocks[0]
+                    .instructions
+                    .iter()
+                    .any(|row| row.kind == Kind::PackedMulI16x8Reg)
+            );
+        }
+        let pos_changed = optimize(&mut pos_func, &pos_env, &pos_keys, &pos_ranges);
         assert!(
             pos_changed,
             "positive twin on {target:?} must narrow i32x4 mul-pack to i16x8"
@@ -1411,13 +1455,7 @@ fn aegraph_range_proven_simd_width_narrowing_positive_and_negative_twins() {
             ValueRange::new(0, 255).unwrap(),
             ValueRange::new(0, 255).unwrap(),
         );
-        let _ = optimize_function_aegraph(
-            &mut neg_func,
-            &neg_env,
-            &neg_keys,
-            gpr64_class,
-            Some(EntryRanges::external(&neg_ranges)),
-        );
+        let _ = optimize(&mut neg_func, &neg_env, &neg_keys, &neg_ranges);
         let neg_kinds: Vec<_> = neg_func.blocks[0]
             .instructions
             .iter()

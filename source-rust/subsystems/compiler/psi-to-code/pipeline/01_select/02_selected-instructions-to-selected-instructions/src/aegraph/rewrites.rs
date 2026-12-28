@@ -4,8 +4,10 @@
 use operation_evidence::value_ranges::ValueRange;
 use selected_instructions::{SelectI64Condition, ShiftDirection, ShiftedAluOp};
 
+use super::RegFileClass;
 use super::egraph::{AeGraph, EClassId, ENode, ENodeId, VectorLaneWidth};
-use super::wide::{WideAlgebra, WideOp};
+use super::pure::PureOp;
+use selected_instructions::{OperandValueWidth, ZeroIdentity};
 
 /// Statically known outcome of an architectural compare immediately preceding a
 /// pure region (`CompareI64`, `CompareI64Zero`, or `CompareI64Immediate`).
@@ -64,7 +66,9 @@ pub(crate) struct TargetRewriteCaps {
     pub(crate) has_vec_sra_narrow_u8x8: bool,
     /// Whether `PackedMaterializeZero` (`movi v, #0` / `pxor xmm, xmm`) is available.
     pub(crate) has_vec_zero: bool,
+    pub(crate) has_sse_zero: bool,
     pub(crate) has_wide_zero: bool,
+    pub(crate) has_zmm_zero: bool,
     /// Whether `PackedAddI16x8Reg` (`add.8h` / `vpaddw`) is available.
     pub(crate) has_vec_add_i16x8: bool,
     /// Whether `PackedSubI16x8Reg` (`sub.8h` / `vpsubw`) is available.
@@ -175,6 +179,129 @@ impl SaturateScratch {
     }
 }
 
+enum Fold {
+    Value(EClassId),
+    Node(ENode),
+}
+
+fn algebraic_fold(graph: &AeGraph, node: ENode, caps: TargetRewriteCaps) -> Option<Fold> {
+    let kind = if let ENode::PureOp(operation, children) = node {
+        use selected_instructions::SelectedInstructionKind as Kind;
+        let kind = operation.kind(&graph.forms);
+        if operation.arity() == 1
+            && matches!(
+                kind,
+                Kind::AddressOffset { byte_offset: 0 }
+                    | Kind::BitwiseAndI64Immediate { mask: 0 }
+                    | Kind::BitwiseOrI64Immediate { mask: 0 }
+                    | Kind::BitwiseXorI64Immediate { mask: 0 }
+                    | Kind::WrappingMultiplyI64Immediate { immediate: 0 }
+            )
+        {
+            let properties = kind.algebraic_properties();
+            return if properties.zero_absorbing {
+                Some(Fold::Node(ENode::Const(0)))
+            } else if properties.zero_identity != ZeroIdentity::None {
+                Some(Fold::Value(children[0]))
+            } else {
+                None
+            };
+        }
+        if operation.arity() != 2 {
+            return None;
+        }
+        kind
+    } else {
+        node.binary_form()?
+    };
+    let properties = kind.algebraic_properties();
+    let ([left, right, _], _) = node.children();
+    let zero = |child| graph.const_val(child) == Some(0) || graph.is_vec_zero(child);
+    if (properties.self_inverse_to_zero && left == right)
+        || (properties.zero_absorbing && (zero(right) || (properties.commutative && zero(left))))
+    {
+        let replacement = match node.reg_class() {
+            RegFileClass::Gpr => ENode::Const(0),
+            RegFileClass::Vec128 if caps.has_vec_zero => ENode::VecZero,
+            RegFileClass::Vec128 if caps.has_sse_zero => {
+                ENode::PureOp(PureOp::SSE_ZERO, [EClassId(0); 3])
+            }
+            RegFileClass::Vec256 if caps.has_wide_zero => {
+                ENode::PureOp(PureOp::ZERO256, [EClassId(0); 3])
+            }
+            RegFileClass::Vec512 if caps.has_zmm_zero => {
+                ENode::PureOp(PureOp::ZERO512, [EClassId(0); 3])
+            }
+            RegFileClass::Vec128
+            | RegFileClass::Vec256
+            | RegFileClass::Vec512
+            | RegFileClass::Float32
+            | RegFileClass::Float64 => return None,
+        };
+        return Some(Fold::Node(replacement));
+    }
+
+    // Preserve normalization even when an identity returns a narrow
+    // input. Word shifts write 32 bits and signed saturation sign-extends.
+    let identity = |input| {
+        use selected_instructions::SelectedInstructionKind as Kind;
+        if properties.value_width != OperandValueWidth::Scalar32 {
+            Fold::Value(input)
+        } else if let Kind::SaturatingAdd { carrier } | Kind::SaturatingSubtract { carrier } = kind
+        {
+            let width = carrier.bits() as u8;
+            Fold::Node(if carrier.is_signed() {
+                ENode::Sext(input, width)
+            } else {
+                ENode::Zext(input, width)
+            })
+        } else {
+            Fold::Node(ENode::Zext(input, 32))
+        }
+    };
+    if (properties.idempotent && left == right)
+        || (properties.zero_identity != ZeroIdentity::None && zero(right))
+    {
+        return Some(identity(left));
+    }
+    if properties.zero_identity == ZeroIdentity::BothOperands && zero(left) {
+        return Some(identity(right));
+    }
+
+    // (a op b) op a. Only cancel through the very same associative
+    // operation, including the carrier and every encoded immediate.
+    if properties.associative
+        && properties.commutative
+        && (properties.idempotent
+            || (properties.self_inverse_to_zero
+                && properties.zero_identity == ZeroIdentity::BothOperands))
+    {
+        for (nested, repeated) in [(left, right), (right, left)] {
+            for &member in graph.class_nodes(nested) {
+                let inner = graph.node(member);
+                let same_form = if let ENode::PureOp(inner_op, _) = inner {
+                    matches!(node, ENode::PureOp(outer_op, _) if outer_op == inner_op)
+                } else {
+                    inner.binary_form() == Some(kind)
+                };
+                if same_form {
+                    let ([first, second, _], _) = inner.children();
+                    if first == repeated || second == repeated {
+                        return Some(identity(if properties.idempotent {
+                            nested
+                        } else if first == repeated {
+                            second
+                        } else {
+                            first
+                        }));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn add_offset_alternatives(
     class: EClassId,
     base: EClassId,
@@ -228,6 +355,13 @@ impl SaturateScratch {
         let node_scratch = &mut self.rewrite.nodes;
         let equivs = &mut self.pending_equivs;
         let unions = &mut self.pending_unions;
+        if let Some(fold) = algebraic_fold(graph, node, caps) {
+            match fold {
+                Fold::Value(input) => unions.push((class, input)),
+                Fold::Node(replacement) => equivs.push((class, replacement)),
+            }
+            return;
+        }
         match node {
             ENode::External(_) | ENode::Const(_) => {}
             ENode::Zext(..) | ENode::Sext(..) | ENode::AndMask(..)
@@ -245,12 +379,6 @@ impl SaturateScratch {
                 if let (Some(left_value), Some(right_value)) = (left_const, right_const) {
                     equivs.push((class, ENode::Const(left_value.wrapping_add(right_value))));
                     return;
-                }
-                if left_const == Some(0) {
-                    unions.push((class, right));
-                }
-                if right_const == Some(0) {
-                    unions.push((class, left));
                 }
                 // x + x == x << 1
                 if left == right && caps.can_introduce_shift_or_mask {
@@ -452,13 +580,6 @@ impl SaturateScratch {
                     equivs.push((class, ENode::Const(left_const.wrapping_sub(right_const))));
                     return;
                 }
-                if left == right {
-                    equivs.push((class, ENode::Const(0)));
-                    return;
-                }
-                if graph.const_val(right) == Some(0) {
-                    unions.push((class, left));
-                }
                 if let Some(constant) = graph.const_val(right) {
                     if caps.admits_subtract(constant) {
                         equivs.push((class, ENode::SubImm(left, constant as u32)));
@@ -559,9 +680,7 @@ impl SaturateScratch {
                     let Some(constant) = const_opt else {
                         continue;
                     };
-                    if constant == 0 {
-                        equivs.push((class, ENode::Const(0)));
-                    } else if constant == 1 {
+                    if constant == 1 {
                         unions.push((class, var));
                     } else if constant.is_power_of_two() {
                         let shift = constant.trailing_zeros() as u8;
@@ -928,15 +1047,9 @@ impl SaturateScratch {
                     equivs.push((class, ENode::Const(left_const & right_const)));
                     return;
                 }
-                if left == right {
-                    unions.push((class, left));
-                    return;
-                }
                 for (var, const_class) in [(left, right), (right, left)] {
                     if let Some(constant) = graph.const_val(const_class) {
-                        if constant == 0 {
-                            equivs.push((class, ENode::Const(0)));
-                        } else if constant == u64::MAX {
+                        if constant == u64::MAX {
                             unions.push((class, var));
                         } else {
                             if let Some(next) = constant.checked_add(1)
@@ -1010,16 +1123,6 @@ impl SaturateScratch {
                     equivs.push((class, ENode::Const(left_const | right_const)));
                     return;
                 }
-                if left == right {
-                    unions.push((class, left));
-                    return;
-                }
-                if graph.const_val(left) == Some(0) {
-                    unions.push((class, right));
-                }
-                if graph.const_val(right) == Some(0) {
-                    unions.push((class, left));
-                }
                 if graph.const_val(left) == Some(u64::MAX)
                     || graph.const_val(right) == Some(u64::MAX)
                 {
@@ -1078,13 +1181,8 @@ impl SaturateScratch {
                     equivs.push((class, ENode::Const(left_const ^ right_const)));
                     return;
                 }
-                if left == right {
-                    equivs.push((class, ENode::Const(0)));
-                    return;
-                }
                 for (source, mask) in [(left, right), (right, left)] {
                     match graph.const_val(mask) {
-                        Some(0) => unions.push((class, source)),
                         Some(u64::MAX) => equivs.push((class, ENode::Not(source))),
                         Some(outer_mask) => {
                             // Associative constant fold: `(x ^ C1) ^ C2 -> x ^ (C1 ^ C2)`.
@@ -1305,42 +1403,20 @@ impl SaturateScratch {
                 }
             }
 
-            ENode::ExternalVec(_) | ENode::ExternalVec256(_) | ENode::VecZero => {}
-            ENode::Wide(operation, [left, right, _]) => {
-                // Only integer identities are exact here. IEEE operations retain
-                // their operand order, NaN payloads and individual rounding steps.
-                use WideAlgebra::*;
-                let algebra = operation.algebra();
-                if matches!(algebra, Ordered | Commutative) {
-                    return;
-                }
-                let left_zero = graph.is_vec_zero(left);
-                let right_zero = graph.is_vec_zero(right);
-                let same = left == right;
-                let zero_result = match algebra {
-                    Sub | Xor => same,
-                    And | Mul => left_zero || right_zero,
-                    AndNot => same || right_zero,
-                    Add | Or | MinMax | Commutative | Ordered => false,
-                };
-                if zero_result && caps.has_wide_zero {
-                    equivs.push((class, ENode::Wide(WideOp::Zero, [EClassId(0); 3])));
-                } else if (left_zero && matches!(algebra, Add | Xor | Or | AndNot))
-                    || (same && matches!(algebra, Or | And | MinMax))
-                {
-                    unions.push((class, right));
-                } else if right_zero && matches!(algebra, Add | Xor | Or | Sub) {
-                    unions.push((class, left));
-                }
-            }
+            // All value laws for these nodes were applied above.
+            ENode::ExternalVec(_)
+            | ENode::ExternalBank(..)
+            | ENode::VecZero
+            | ENode::PureOp(..)
+            | ENode::VecMulI16x8(..)
+            | ENode::VecMulI32x4(..)
+            | ENode::VecXorU64x2(..)
+            | ENode::VecXorU32x4(..)
+            | ENode::VecAndU32x4(..)
+            | ENode::VecAndI16x8(..)
+            | ENode::VecOrU32x4(..) => {}
 
             ENode::VecAddI16x8(left, right) => {
-                if graph.is_vec_zero(left) {
-                    unions.push((class, right));
-                }
-                if graph.is_vec_zero(right) {
-                    unions.push((class, left));
-                }
                 if caps.has_vec_mul_add_i16x8 {
                     let pairs = [(left, right), (right, left)];
                     let active = if left == right {
@@ -1368,13 +1444,6 @@ impl SaturateScratch {
             }
 
             ENode::VecSubI16x8(left, right) => {
-                if left == right && caps.has_vec_zero {
-                    equivs.push((class, ENode::VecZero));
-                    return;
-                }
-                if graph.is_vec_zero(right) {
-                    unions.push((class, left));
-                }
                 if caps.has_vec_mul_add_i16x8 {
                     for &child_node_id in graph.class_nodes(right) {
                         if let ENode::VecMulI16x8(mul_left, mul_right) = graph.node(child_node_id) {
@@ -1388,12 +1457,6 @@ impl SaturateScratch {
                             ));
                         }
                     }
-                }
-            }
-
-            ENode::VecMulI16x8(left, right) => {
-                if (graph.is_vec_zero(left) || graph.is_vec_zero(right)) && caps.has_vec_zero {
-                    equivs.push((class, ENode::VecZero));
                 }
             }
 
@@ -1438,12 +1501,6 @@ impl SaturateScratch {
             }
 
             ENode::VecAddU32x4(left, right) => {
-                if graph.is_vec_zero(left) {
-                    unions.push((class, right));
-                }
-                if graph.is_vec_zero(right) {
-                    unions.push((class, left));
-                }
                 if caps.has_vec_mul_add_i32x4 {
                     let pairs = [(left, right), (right, left)];
                     let active = if left == right {
@@ -1471,13 +1528,6 @@ impl SaturateScratch {
             }
 
             ENode::VecSubI32x4(left, right) => {
-                if left == right && caps.has_vec_zero {
-                    equivs.push((class, ENode::VecZero));
-                    return;
-                }
-                if graph.is_vec_zero(right) {
-                    unions.push((class, left));
-                }
                 // `mls.4s` shares `mla.4s`'s register row; wrapping i32 lanes make
                 // `minuend - lhs * rhs` bit-exact with the unfused pair.
                 if caps.has_vec_mul_add_i32x4 {
@@ -1493,12 +1543,6 @@ impl SaturateScratch {
                             ));
                         }
                     }
-                }
-            }
-
-            ENode::VecMulI32x4(left, right) => {
-                if (graph.is_vec_zero(left) || graph.is_vec_zero(right)) && caps.has_vec_zero {
-                    equivs.push((class, ENode::VecZero));
                 }
             }
 
@@ -1527,42 +1571,6 @@ impl SaturateScratch {
                 // register-pressure scheduling apply without altering rounding.
             }
 
-            ENode::VecXorU64x2(left, right) | ENode::VecXorU32x4(left, right) => {
-                if left == right && caps.has_vec_zero {
-                    equivs.push((class, ENode::VecZero));
-                    return;
-                }
-                if graph.is_vec_zero(left) {
-                    unions.push((class, right));
-                }
-                if graph.is_vec_zero(right) {
-                    unions.push((class, left));
-                }
-            }
-
-            ENode::VecAndU32x4(left, right) | ENode::VecAndI16x8(left, right) => {
-                if left == right {
-                    unions.push((class, left));
-                    return;
-                }
-                if (graph.is_vec_zero(left) || graph.is_vec_zero(right)) && caps.has_vec_zero {
-                    equivs.push((class, ENode::VecZero));
-                }
-            }
-
-            ENode::VecOrU32x4(left, right) => {
-                if left == right {
-                    unions.push((class, left));
-                    return;
-                }
-                if graph.is_vec_zero(left) {
-                    unions.push((class, right));
-                }
-                if graph.is_vec_zero(right) {
-                    unions.push((class, left));
-                }
-            }
-
             ENode::VecWidenU8x8ToI16x8(operand)
             | ENode::VecWidenLowI16x8ToI32x4(operand)
             | ENode::VecWidenHighI16x8ToI32x4(operand)
@@ -1573,12 +1581,6 @@ impl SaturateScratch {
             }
 
             ENode::VecSatAddI16x8(left, right) => {
-                if graph.is_vec_zero(left) {
-                    unions.push((class, right));
-                }
-                if graph.is_vec_zero(right) {
-                    unions.push((class, left));
-                }
                 // Range-proven non-overflowing saturating add -> exact `VecAddI16x8`.
                 // Both operands must already lie in signed `i16`; otherwise an unsigned
                 // value such as `40_000` (`-25_536i16`) plus `-10_000` sums to `30_000`
@@ -1602,13 +1604,6 @@ impl SaturateScratch {
             }
 
             ENode::VecSatSubI16x8(left, right) => {
-                if left == right && caps.has_vec_zero {
-                    equivs.push((class, ENode::VecZero));
-                    return;
-                }
-                if graph.is_vec_zero(right) {
-                    unions.push((class, left));
-                }
                 // Range-proven non-overflowing saturating sub -> exact `VecSubI16x8`.
                 // Both operands must already lie in signed `i16`.
                 if caps.has_vec_sub_i16x8
@@ -1906,6 +1901,45 @@ mod tests {
         SelectedInstructionProvenance, VirtualRegisterId, verify_selected_function_invariants,
     };
     use target::NativeTarget;
+
+    #[test]
+    fn encoded_zero_uses_the_right_operand_law() {
+        use SelectedInstructionKind as Kind;
+        let target = NativeTarget::linux_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let rows = EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            target.architecture,
+        )
+        .unwrap();
+        let caps = rows.rewrite_caps(&[], None);
+        let mut graph = AeGraph::with_capacity(8);
+        let input = graph.add(ENode::External(VirtualRegisterId(0)));
+        for (kind, absorbs) in [
+            (Kind::AddressOffset { byte_offset: 0 }, false),
+            (Kind::BitwiseOrI64Immediate { mask: 0 }, false),
+            (Kind::BitwiseXorI64Immediate { mask: 0 }, false),
+            (Kind::BitwiseAndI64Immediate { mask: 0 }, true),
+            (Kind::WrappingMultiplyI64Immediate { immediate: 0 }, true),
+        ] {
+            let node = graph.pure_node(kind, RegFileClass::Gpr, &[input]).unwrap();
+            let fold = algebraic_fold(&graph, node, caps);
+            if absorbs {
+                assert!(matches!(fold, Some(Fold::Node(ENode::Const(0)))));
+            } else {
+                assert!(matches!(fold, Some(Fold::Value(value)) if value == input));
+            }
+        }
+        let node = graph
+            .pure_node(
+                Kind::AddressOffset { byte_offset: 1 },
+                RegFileClass::Gpr,
+                &[input],
+            )
+            .unwrap();
+        assert!(algebraic_fold(&graph, node, caps).is_none());
+    }
 
     #[test]
     fn extension_rewrites_require_encodable_widths() {

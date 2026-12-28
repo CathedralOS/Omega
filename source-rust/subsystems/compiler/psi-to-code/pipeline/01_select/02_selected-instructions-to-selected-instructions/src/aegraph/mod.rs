@@ -85,6 +85,10 @@ mod liveness;
 #[path = "noltis/noltis.rs"]
 mod noltis;
 mod placement;
+mod pure;
+#[cfg(test)]
+#[path = "tests/pure_coverage.rs"]
+mod pure_coverage;
 mod region;
 #[cfg(test)]
 #[path = "tests/region_benchmarks.rs"]
@@ -100,7 +104,6 @@ mod truncation_tests;
 mod visibility;
 #[path = "analysis/vreg_ranges.rs"]
 mod vreg_ranges;
-mod wide;
 #[cfg(test)]
 #[path = "tests/wide_tests.rs"]
 mod wide_tests;

@@ -295,13 +295,17 @@ pub(super) fn schedule_with_policy(
         let node = graph.node(dp.class_cost(graph, class)?.best_node);
         if matches!(
             node.reg_class(),
-            super::RegFileClass::Vec128 | super::RegFileClass::Vec256
+            super::RegFileClass::Vec128
+                | super::RegFileClass::Vec256
+                | super::RegFileClass::Vec512
+                | super::RegFileClass::Float32
+                | super::RegFileClass::Float64
         ) {
             vectors |= 1 << index;
         }
         if let ENode::External(source)
         | ENode::ExternalVec(source)
-        | ENode::ExternalVec256(source) = node
+        | ENode::ExternalBank(source, _) = node
         {
             let (mut last_use, literal) = input(class, source)?;
             let mut home = source;
@@ -462,7 +466,7 @@ pub(super) fn schedule_with_policy(
                 if alternative == original
                     || matches!(
                         node,
-                        ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_)
+                        ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalBank(..)
                     )
                     || node.reg_class() != graph.node(original).reg_class()
                 {
@@ -495,7 +499,7 @@ pub(super) fn schedule_with_policy(
                                 selected,
                                 ENode::External(_)
                                     | ENode::ExternalVec(_)
-                                    | ENode::ExternalVec256(_)
+                                    | ENode::ExternalBank(..)
                             )
                             || price(selected).is_none()
                         {
@@ -1053,7 +1057,10 @@ mod tests {
                         entry_ranges: &[None; 8],
                         entry_range_lanes: None,
                         is_vec128: &[false; 8],
-                        is_vec256: &[false; 8],
+                        banks: &[Some(crate::aegraph::RegFileClass::Gpr); 8],
+                        features: selected_instruction_analyses::AvailableFeatures::Aarch64(
+                            target::Aarch64FeatureSet::BASELINE_AARCH64,
+                        ),
                         emit_rows: &rows,
                         model: &TargetCostModel::for_architecture(target.architecture),
                         gpr64_class: register_class,
@@ -1161,7 +1168,10 @@ mod tests {
                             ],
                             entry_range_lanes: None,
                             is_vec128: &[false; 5],
-                            is_vec256: &[false; 5],
+                            banks: &[Some(crate::aegraph::RegFileClass::Gpr); 5],
+                            features: selected_instruction_analyses::AvailableFeatures::Aarch64(
+                                target::Aarch64FeatureSet::BASELINE_AARCH64,
+                            ),
                             emit_rows: &rows,
                             model: &TargetCostModel::for_architecture(target.architecture),
                             gpr64_class: register_class,
@@ -1250,7 +1260,10 @@ mod tests {
                             entry_ranges: &[None; 5],
                             entry_range_lanes: None,
                             is_vec128: &[false; 5],
-                            is_vec256: &[false; 5],
+                            banks: &[Some(crate::aegraph::RegFileClass::Gpr); 5],
+                            features: selected_instruction_analyses::AvailableFeatures::Aarch64(
+                                target::Aarch64FeatureSet::BASELINE_AARCH64,
+                            ),
                             emit_rows: &rows,
                             model: &TargetCostModel::for_architecture(target.architecture),
                             gpr64_class: register_class,
@@ -1339,7 +1352,10 @@ mod tests {
                             entry_ranges: &[None; 7],
                             entry_range_lanes: None,
                             is_vec128: &[false; 7],
-                            is_vec256: &[false; 7],
+                            banks: &[Some(crate::aegraph::RegFileClass::Gpr); 7],
+                            features: selected_instruction_analyses::AvailableFeatures::Aarch64(
+                                target::Aarch64FeatureSet::BASELINE_AARCH64,
+                            ),
                             emit_rows: &rows,
                             model: &TargetCostModel::for_architecture(target.architecture),
                             gpr64_class: register_class,
@@ -1703,7 +1719,10 @@ mod tests {
                     entry_ranges: &[None; 5],
                     entry_range_lanes: None,
                     is_vec128: &[false; 5],
-                    is_vec256: &[false; 5],
+                    banks: &[Some(crate::aegraph::RegFileClass::Gpr); 5],
+                    features: selected_instruction_analyses::AvailableFeatures::Aarch64(
+                        target::Aarch64FeatureSet::BASELINE_AARCH64,
+                    ),
                     emit_rows: &rows,
                     model: &TargetCostModel::for_architecture(target.architecture),
                     gpr64_class: register_class,

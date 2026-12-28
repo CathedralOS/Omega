@@ -177,8 +177,8 @@ impl KnownBits {
             | ENode::Sext(..)
             | ENode::Select { .. }
             | ENode::ExternalVec(..)
-            | ENode::ExternalVec256(..)
-            | ENode::Wide(..)
+            | ENode::ExternalBank(..)
+            | ENode::PureOp(..)
             | ENode::VecZero
             | ENode::VecAddI16x8(..)
             | ENode::VecSubI16x8(..)

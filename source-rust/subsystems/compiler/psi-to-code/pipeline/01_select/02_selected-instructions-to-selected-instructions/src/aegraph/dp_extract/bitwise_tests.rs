@@ -242,9 +242,16 @@ fn scalar_masks_require_their_own_feature_and_shift_bound() {
                 row(4, Kind::BitwiseAndI64, &[4, 0, 5]),
             ];
             let result = optimize(rows, 1, feature);
+            if feature == Feature::Bmi2 && count == 0 {
+                // The selected BZHI has a zero index, so its result folds to zero.
+                assert_eq!(
+                    result.last().unwrap().kind,
+                    Kind::MaterializeI64 { value: Unsigned(0) }
+                );
+            }
             assert_eq!(
                 result.iter().any(|row| row.kind == Kind::Bmi2BzhiU64),
-                feature == Feature::Bmi2 && count < 64,
+                feature == Feature::Bmi2 && (1..64).contains(&count),
                 "{result:?}"
             );
         }

@@ -51,7 +51,10 @@ pub(super) fn graph(key: &str) -> Graph {
                     let mut fields = edges.split(',');
                     let cost = bytes(fields.next().unwrap());
                     assert_eq!(
-                        matches!(opcode, "input" | "vector" | "vector256"),
+                        matches!(
+                            opcode,
+                            "input" | "vector" | "vector256" | "vector512" | "float32" | "float64"
+                        ),
                         cost == Some(0)
                     );
                     let children: Vec<usize> = fields.map(|child| child.parse().unwrap()).collect();
@@ -217,16 +220,22 @@ fn windows_compiler_scalar_cycle_with_an_independent_zero_vector() {
 }
 
 #[test]
-fn xmm_and_ymm_share_the_placement_bank() {
-    let mut region = graph("0,1 vector~0@0|vector256~0@0");
-    let prices = charge_outputs(&mut region, 3, "x86_64");
-    let relaxed = solve(&region, 100).unwrap();
-    let (answer, placement) =
-        super::byte_placement::minimum(&region, &relaxed, ",0,0", prices, 100, 1000)
-            .unwrap()
-            .unwrap();
-    assert_eq!(answer.bytes, 12);
-    assert_eq!(placement.saved.len(), 1);
+fn simd_widths_share_the_placement_bank() {
+    for key in [
+        "0,1 vector~0@0|vector256~0@0",
+        "0,1 vector~0@0|vector512~0@0",
+        "0,1 vector~0@0|float64~0@0",
+    ] {
+        let mut region = graph(key);
+        let prices = charge_outputs(&mut region, 3, "x86_64");
+        let relaxed = solve(&region, 100).unwrap();
+        let (answer, placement) =
+            super::byte_placement::minimum(&region, &relaxed, ",0,0", prices, 100, 1000)
+                .unwrap()
+                .unwrap();
+        assert_eq!(answer.bytes, 12);
+        assert_eq!(placement.saved.len(), 1);
+    }
 }
 
 #[test]
