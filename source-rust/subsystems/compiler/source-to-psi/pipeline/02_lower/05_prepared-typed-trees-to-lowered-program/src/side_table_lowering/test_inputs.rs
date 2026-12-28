@@ -8,19 +8,26 @@ use source_text::{SourceId, SourceSpan};
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, TableBinaryExpression, TableCallExpression,
+    TableMemberExpression, TableMembershipExpression,
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{
-    CapabilityContract, DataDefinition, DataMember, DataProperties, Item, ItemHandle, Machine,
-    State, StateHandle, StateParameterHandle, StateParameterNode, StateSignatureHandle,
-    TraitDefinition,
+    CapabilityContract, CapabilityContractKind, DataDefinition, DataField, DataMember,
+    DataProperties, Item, ItemHandle, Machine, ProofFact, State, StateHandle, StateParameterHandle,
+    StateParameterNode, StateSignature, StateSignatureHandle, TraitDefinition, TypeParameter,
+    TypeParameterKind,
 };
-use syntax_trees::statement::{StatementHandle, StatementNode};
-use syntax_trees::types::TypeReferenceHandle;
+use syntax_trees::statement::{
+    StatementHandle, StatementNode, TableLocalData, TableTransition, TransitionExit,
+    TransitionGuardNode, TransitionTargetHandle, TransitionTargetNode,
+};
+use syntax_trees::types::{
+    DomainConstraint, FixedArrayLength, TypeReferenceHandle, TypeReferenceNode,
+};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{TypeId, TypedSideTable, TypedSideTableCounts};
 
-use super::{SideTableLoweringInput, lower_from_side_tables};
+use super::{SideTableContext, SideTableLoweringInput, lower_from_side_tables};
 
 pub(super) fn fixture_span(start: usize, end: usize) -> SourceSpan {
     SourceSpan {
@@ -352,4 +359,409 @@ pub(super) fn push_contracted_machine(
     });
     machine.states = push_states(syntax, &[state]);
     syntax.push_root_item(Item::Machine(machine))
+}
+
+pub(super) fn make_identifier_in(name: &str, source_id: SourceId, start: usize) -> Identifier {
+    Identifier::new(
+        name,
+        SourceSpan {
+            source_id,
+            span: source_text::Span {
+                start,
+                end: start + name.len(),
+            },
+        },
+    )
+}
+
+pub(super) fn make_named_type_at(
+    syntax: &mut SyntaxTrees,
+    name: &str,
+    start: usize,
+) -> TypeReferenceHandle {
+    syntax
+        .type_references
+        .insert_named(make_identifier(name, start))
+}
+
+pub(super) fn make_reference_type(
+    syntax: &mut SyntaxTrees,
+    referee: TypeReferenceHandle,
+    access: language_core::ReferenceAccess,
+) -> TypeReferenceHandle {
+    syntax.type_references.insert(TypeReferenceNode::Reference {
+        access,
+        referee,
+        lifetime: None,
+    })
+}
+
+pub(super) fn make_fixed_array_type(
+    syntax: &mut SyntaxTrees,
+    element_type: TypeReferenceHandle,
+    length: FixedArrayLength,
+) -> TypeReferenceHandle {
+    syntax
+        .type_references
+        .insert(TypeReferenceNode::FixedArray {
+            element_type,
+            length,
+        })
+}
+
+pub(super) fn make_constrained_type(
+    syntax: &mut SyntaxTrees,
+    base_type: TypeReferenceHandle,
+    constraint_name: &str,
+    source_offset: usize,
+) -> TypeReferenceHandle {
+    let constraints = syntax
+        .type_references
+        .insert_constraints([DomainConstraint {
+            name: make_identifier(constraint_name, source_offset),
+            arguments: HandleSpan::empty(),
+        }]);
+    syntax
+        .type_references
+        .insert_constrained(base_type, constraints)
+}
+
+pub(super) fn make_name_at(
+    syntax: &mut SyntaxTrees,
+    name: &str,
+    source_offset: usize,
+) -> ExpressionHandle {
+    let path_member_handle = syntax
+        .expressions
+        .append_identifier_path_member(make_identifier(name, source_offset));
+    syntax.expressions.insert(ExpressionNode::Name {
+        members: HandleSpan::from_parts(path_member_handle, 1),
+        application: None,
+    })
+}
+
+pub(super) fn make_boolean(syntax: &mut SyntaxTrees, value: bool) -> ExpressionHandle {
+    syntax.expressions.insert(ExpressionNode::Boolean(value))
+}
+
+pub(super) fn make_call(
+    syntax: &mut SyntaxTrees,
+    callee_name: &str,
+    arguments: &[ExpressionHandle],
+    source_offset: usize,
+) -> ExpressionHandle {
+    let callee = make_name_at(syntax, callee_name, source_offset);
+    let argument_span = syntax
+        .expressions
+        .insert_expression_handles(arguments.iter().copied());
+    syntax
+        .expressions
+        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+            callee,
+            make_identifier(callee_name, source_offset),
+            argument_span,
+        ))))
+}
+
+pub(super) fn make_member_expression(
+    syntax: &mut SyntaxTrees,
+    receiver: ExpressionHandle,
+    member_name: &str,
+    access_source_span: SourceSpan,
+    member_offset: usize,
+) -> ExpressionHandle {
+    syntax.expressions.insert_member_expression(
+        TableMemberExpression {
+            receiver,
+            access_source_span,
+            qualifier: None,
+            member: make_identifier(member_name, member_offset),
+            position: None,
+            case_variant: None,
+        },
+        Default::default(),
+    )
+}
+
+pub(super) fn make_membership_expression(
+    syntax: &mut SyntaxTrees,
+    value: ExpressionHandle,
+    domain_segments: &[&str],
+) -> ExpressionHandle {
+    let domain = make_identifier_path(syntax, domain_segments);
+    syntax.expressions.insert_membership_expression(
+        TableMembershipExpression {
+            value,
+            domain,
+            domain_arguments: Default::default(),
+        },
+        Default::default(),
+    )
+}
+
+pub(super) fn make_local_data(
+    syntax: &mut SyntaxTrees,
+    name: &str,
+    source_offset: usize,
+    type_reference: TypeReferenceHandle,
+    initial_value: ExpressionHandle,
+    is_mutable: bool,
+) -> StatementHandle {
+    syntax
+        .statements
+        .insert_local_data_statement(TableLocalData {
+            name: make_identifier(name, source_offset),
+            type_reference,
+            initial_value,
+            is_mutable,
+            ..Default::default()
+        })
+}
+
+pub(super) fn make_expression_contract(
+    syntax: &mut SyntaxTrees,
+    kind: CapabilityContractKind,
+    expression: ExpressionHandle,
+) -> HandleSpan<CapabilityContract> {
+    let fact_handle = syntax
+        .items
+        .append_proof_fact(ProofFact::Expression(expression));
+    let contract_handle = syntax.items.append_capability_contract(CapabilityContract {
+        kind,
+        facts: HandleSpan::from_parts(fact_handle, 1),
+        ..Default::default()
+    });
+    HandleSpan::from_parts(contract_handle, 1)
+}
+
+pub(super) fn make_value_transition(
+    syntax: &mut SyntaxTrees,
+    value: ExpressionHandle,
+) -> StatementHandle {
+    make_spanned_value_transition(syntax, value, SourceSpan::default())
+}
+
+pub(super) fn make_spanned_value_transition(
+    syntax: &mut SyntaxTrees,
+    value: ExpressionHandle,
+    source_span: SourceSpan,
+) -> StatementHandle {
+    let target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Value(value));
+    syntax
+        .statements
+        .insert_transition_statement(TableTransition {
+            patterns: HandleSpan::empty(),
+            target,
+            continuation: TransitionTargetHandle::invalid(),
+            guard: TransitionGuardNode::Always,
+            proof_selectors: HandleSpan::empty(),
+            exit: TransitionExit::Ordinary,
+            subject_count: 0,
+            ends_dispatch: true,
+            source_span,
+        })
+}
+
+pub(super) fn make_named_transition(
+    syntax: &mut SyntaxTrees,
+    call_expression: ExpressionHandle,
+    source_span: SourceSpan,
+) -> StatementHandle {
+    let target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Named(call_expression));
+    syntax
+        .statements
+        .insert_transition_statement(TableTransition {
+            target,
+            source_span,
+            ..Default::default()
+        })
+}
+
+pub(super) fn make_call_with_arguments(
+    syntax: &mut SyntaxTrees,
+    callee: ExpressionHandle,
+    target: Identifier,
+    arguments: &[ExpressionHandle],
+) -> ExpressionHandle {
+    let argument_span = syntax
+        .expressions
+        .insert_expression_handles(arguments.iter().copied());
+    syntax
+        .expressions
+        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+            callee,
+            target,
+            argument_span,
+        ))))
+}
+
+pub(super) fn push_type_parameters(
+    syntax: &mut SyntaxTrees,
+    parameters: &[(&str, usize, TypeParameterKind)],
+) -> HandleSpan<TypeParameter> {
+    push_span!(parameters.iter(), |(name, offset, kind): &(
+        &str,
+        usize,
+        TypeParameterKind
+    )| {
+        syntax.items.append_type_parameter(TypeParameter {
+            name: make_identifier(name, *offset),
+            kind: kind.clone(),
+            bounds: Default::default(),
+        })
+    })
+}
+
+pub(super) fn push_single_signature_trait(
+    syntax: &mut SyntaxTrees,
+    name: Identifier,
+    is_boundary: bool,
+    signature: StateSignature,
+) -> (ItemHandle, StateSignatureHandle) {
+    let signature_handle = syntax.items.insert_state_signature(&signature);
+    let signature_slot = syntax.items.append_state_signature_handle(signature_handle);
+    let trait_item = syntax.push_root_item(Item::Trait(TraitDefinition {
+        is_boundary,
+        ..plain_trait(name, HandleSpan::from_parts(signature_slot, 1))
+    }));
+    (trait_item, signature_handle)
+}
+
+pub(super) fn push_single_field_data(
+    syntax: &mut SyntaxTrees,
+    data_name: Identifier,
+    field_name: Identifier,
+    field_type: TypeReferenceHandle,
+) -> ItemHandle {
+    let field_handle = syntax
+        .items
+        .append_data_member(DataMember::Field(DataField {
+            name: field_name,
+            type_reference: field_type,
+            ..Default::default()
+        }));
+    syntax.push_root_item(Item::Data(data_definition(
+        data_name,
+        HandleSpan::from_parts(field_handle, 1),
+    )))
+}
+
+pub(super) struct SideTableBundle {
+    pub(super) dense_index: DenseSyntaxIndex,
+    pub(super) resolved: ResolvedSideTable,
+    pub(super) typed: TypedSideTable,
+    pub(super) prepared: PreparedSideTable,
+}
+
+impl SideTableBundle {
+    pub(super) fn new(syntax: &SyntaxTrees, symbol_count: usize) -> Self {
+        let (dense_index, resolved, typed, prepared) = build_side_tables(syntax, symbol_count);
+        Self {
+            dense_index,
+            resolved,
+            typed,
+            prepared,
+        }
+    }
+
+    pub(super) fn bind_item(&mut self, item: ItemHandle, symbol: SymbolId) {
+        self.resolved
+            .bind_item_symbol(&self.dense_index, item, symbol);
+    }
+
+    pub(super) fn bind_items(&mut self, bindings: &[(ItemHandle, SymbolId)]) {
+        for &(item, symbol) in bindings {
+            self.bind_item(item, symbol);
+        }
+    }
+
+    pub(super) fn bind_expression_symbol(
+        &mut self,
+        expression: ExpressionHandle,
+        symbol: SymbolId,
+    ) {
+        self.resolved
+            .bind_expression_symbol(&self.dense_index, expression, symbol);
+    }
+
+    pub(super) fn bind_type_symbol(
+        &mut self,
+        type_reference: TypeReferenceHandle,
+        symbol: SymbolId,
+    ) -> bool {
+        self.resolved
+            .bind_type_symbol(&self.dense_index, type_reference, symbol)
+    }
+
+    pub(super) fn bind_type(&mut self, type_reference: TypeReferenceHandle, type_id: TypeId) {
+        bind_type(&mut self.typed, &self.dense_index, type_reference, type_id);
+    }
+
+    pub(super) fn bind_types(&mut self, bindings: &[(TypeReferenceHandle, TypeId)]) {
+        for &(type_reference, type_id) in bindings {
+            self.bind_type(type_reference, type_id);
+        }
+    }
+
+    pub(super) fn bind_expression_type(&mut self, expression: ExpressionHandle, type_id: TypeId) {
+        bind_expression_type(&mut self.typed, &self.dense_index, expression, type_id);
+    }
+
+    pub(super) fn bind_expression_types(&mut self, bindings: &[(ExpressionHandle, TypeId)]) {
+        for &(expression, type_id) in bindings {
+            self.bind_expression_type(expression, type_id);
+        }
+    }
+
+    pub(super) fn register_monomorphic(&mut self, symbol: SymbolId) -> Option<SpecId> {
+        register_monomorphic_specialization(&mut self.prepared, &self.dense_index, symbol)
+    }
+
+    pub(super) fn context<'a>(&'a self, syntax: &'a SyntaxTrees) -> SideTableContext<'a> {
+        SideTableContext::new(
+            syntax,
+            &self.dense_index,
+            &self.resolved,
+            &self.typed,
+            &self.prepared,
+        )
+    }
+
+    pub(super) fn lower(
+        &self,
+        syntax: &SyntaxTrees,
+        entry_specialization: Option<SpecId>,
+    ) -> super::Checked<super::Elaboration> {
+        lower_with_specialization(
+            syntax,
+            &self.dense_index,
+            &self.resolved,
+            &self.typed,
+            &self.prepared,
+            entry_specialization,
+        )
+    }
+
+    pub(super) fn lower_compilation(
+        &self,
+        syntax: &SyntaxTrees,
+        entry_specialization: Option<SpecId>,
+        request: super::SideTableLoweringRequest<'_>,
+    ) -> super::Checked<super::SideTableLoweredOutput> {
+        super::lower_side_table_compilation(
+            SideTableLoweringInput {
+                syntax,
+                dense_index: &self.dense_index,
+                resolved: &self.resolved,
+                typed: &self.typed,
+                prepared: &self.prepared,
+                entry_specialization,
+            },
+            request,
+        )
+    }
 }
