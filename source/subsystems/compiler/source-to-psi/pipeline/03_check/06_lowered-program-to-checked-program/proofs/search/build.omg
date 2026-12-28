@@ -1,4 +1,4 @@
-// Build plan for Stage 06 proof-search fact tables and reachability classifier.
+// Build plan for Stage 06 proof search and vector displacement checks.
 
 use {omega}/build/dependency.omg;
 use search_test.omg as test_mod;
@@ -8,6 +8,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_proof_search" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../ordering" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../equality" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../arithmetic" }));

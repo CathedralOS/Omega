@@ -1,8 +1,5 @@
-// Pure-scalar Omega lexer (Stage 00) shared by the Alpha bootstrap path and
-// the hosted SIMD lexer (`lexer.omg`). Scans eight bytes per step with portable
-// SWAR word helpers and 256-byte dispatch tables — zero `{hardware}` or
-// `simd_scan/` imports — while keeping the exact token codes, spans, decoded
-// literals, and refusals of `lexer.omg`.
+// The byte scanner shares its publication step with the hosted SIMD lexer.
+// Both publish the same lossless token structure, spans and literal payloads.
 use {omega_source_text}/source_text.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {source_lexer_literals}/byte_words.omg as words;
@@ -108,15 +105,27 @@ public machine finish_lexing(
 ) -> LexResult
     reaches |virtual_memory|::OsPageMemory
 {
-    match result.status == OK {
+    let outcome: LexResult = match result.status == OK {
         true -> {
             |tokens_ir|::stream_finish(tokens);
+            match tokens.finished {
+                true -> result,
+                false -> {
+                    |tokens_ir|::stream_init(tokens, 0u32);
+                    LexResult {
+                        status: STREAM_FULL,
+                        span_start: result.span_end,
+                        span_end: result.span_end
+                    }
+                }
+            }
         },
         false -> {
             |tokens_ir|::stream_init(tokens, 0u32);
+            result
         }
     };
-    result
+    outcome
 }
 
 // Alpha has no vector instructions. Scan eight bytes per step using portable

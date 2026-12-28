@@ -272,11 +272,6 @@ machine encode_aarch64_cmp_rr_word(
     requires right_operand <= 30u8
 {
     let outcome: u32 = match cmp_aux {
-        |machine_forms|::CMP_RR_PLAIN ->
-            match cmp_sh == 0u8 {
-                true -> |opcodes|::ARM64_OPC_CMP_X_REG | ((right_operand as u32) << 16u32) | ((left_operand as u32) << 5u32),
-                false -> 0u32
-            },
         |machine_forms|::CMP_RR_SHIFTED -> {
             let sh_kind: u8 = (cmp_sh >> 6u8) & 3u8;
             match sh_kind < 3u8 {

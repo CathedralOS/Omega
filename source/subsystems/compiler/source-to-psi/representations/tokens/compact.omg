@@ -3,6 +3,7 @@
 // representations/tokens/{lexemes/compact.rs,token_stream.rs}.
 
 use keywords.omg;
+use structural.omg;
 use punctuation.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -23,11 +24,11 @@ public const KIND_COMMENT_LINE: u8 = 3u8;
 public const KIND_COMMENT_BLOCK: u8 = 4u8;
 
 // Keywords: 5..33 (28 variants)
-public const KEYWORD_BASE: u8 = 5u8;
+public const KEYWORD_BASE: u8 = |structural|::KEYWORD_BASE;
 public const KEYWORD_COUNT: u8 = |keywords|::KW_COUNT;
 
 // Punctuation: 33..96 (63 variants)
-public const PUNCT_BASE: u8 = KEYWORD_BASE + KEYWORD_COUNT;
+public const PUNCT_BASE: u8 = |structural|::PUNCT_BASE;
 public const PUNCT_COUNT: u8 = |punctuation|::PUNCT_COUNT;
 
 // Integer literals: 96..112 (4 bases * 2 empty_digits * 2 has_suffix = 16 variants)
@@ -173,6 +174,7 @@ public data CompactTokenStream [linear] {
     finished: bool8;
     kinds: |dynamic_buffer|::DynamicBuffer<u8>;
     starts: |dynamic_buffer|::DynamicBuffer<u32>;
+    structure: |dynamic_buffer|::DynamicBuffer<|structural|::StructuralWord>;
     decoded_len: u64;
     decoded_entries: |dynamic_buffer|::DynamicBuffer<DecodedLiteralEntry>;
     decoded_byte_len: u64;
@@ -211,20 +213,32 @@ public machine compact_token_stream_create(
                                     |dynamic_buffer|::release::<u8>(move kinds);
                                     CompactTokenStreamCreateOutcome::Failed
                                 },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as decoded_bytes } ->
-                                    CompactTokenStreamCreateOutcome::Ok {
-                                        stream: CompactTokenStream {
-                                            token_len: 0u64,
-                                            source_len: 0u32,
-                                            finished: false,
-                                            kinds: move kinds,
-                                            starts: move starts,
-                                            decoded_len: 0u64,
-                                            decoded_entries: move decoded_entries,
-                                            decoded_byte_len: 0u64,
-                                            decoded_bytes: move decoded_bytes
-                                        }
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as decoded_bytes } -> {
+                                    match |dynamic_buffer|::allocate::<|structural|::StructuralWord>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u8>(move decoded_bytes);
+                                            |dynamic_buffer|::release::<DecodedLiteralEntry>(move decoded_entries);
+                                            |dynamic_buffer|::release::<u32>(move starts);
+                                            |dynamic_buffer|::release::<u8>(move kinds);
+                                            CompactTokenStreamCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as structure } ->
+                                            CompactTokenStreamCreateOutcome::Ok {
+                                                stream: CompactTokenStream {
+                                                    token_len: 0u64,
+                                                    source_len: 0u32,
+                                                    finished: false,
+                                                    kinds: move kinds,
+                                                    starts: move starts,
+                                                    structure: move structure,
+                                                    decoded_len: 0u64,
+                                                    decoded_entries: move decoded_entries,
+                                                    decoded_byte_len: 0u64,
+                                                    decoded_bytes: move decoded_bytes
+                                                }
+                                            }
                                     }
+                                }
                             }
                         }
                     }
@@ -246,11 +260,13 @@ public machine compact_token_stream_release(
         finished as _,
         kinds,
         starts,
+        structure,
         decoded_len as _,
         decoded_entries,
         decoded_byte_len as _,
         decoded_bytes
     } = move stream;
+    |dynamic_buffer|::release::<|structural|::StructuralWord>(move structure);
     |dynamic_buffer|::release::<u8>(move decoded_bytes);
     |dynamic_buffer|::release::<DecodedLiteralEntry>(move decoded_entries);
     |dynamic_buffer|::release::<u32>(move starts);
@@ -264,6 +280,19 @@ public machine stream_kinds(
     reaches none
 {
     |dynamic_buffer|::as_slice::<u8>(@stream.kinds)
+}
+
+public machine stream_structure(
+    stream: @CompactTokenStream
+) -> @[|structural|::StructuralWord]
+    reaches none
+{
+    let words: @[|structural|::StructuralWord] = |dynamic_buffer|::as_slice::<|structural|::StructuralWord>(@stream.structure);
+    let count: u64 = (stream.token_len +| 63u64) / 64u64;
+    transition stream.finished && count <= words.length {
+        true -> @words[..count],
+        false -> @words[..0u64]
+    }
 }
 
 public machine stream_starts(
@@ -772,13 +801,19 @@ public machine stream_finish(
     let token_count: u64 = stream.token_len;
     match !stream.finished && token_count < 4294967295u64 {
         true -> {
-            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable stream.starts, token_count + 1u64) {
+            let word_count: u64 = (token_count + 63u64) / 64u64;
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable stream.starts, token_count + 1u64) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|structural|::StructuralWord>(
+                    @mutable stream.structure,
+                    word_count
+                ) {
                 false -> {},
                 true -> {
-                    let starts_view: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stream.starts);
-                    match token_count < starts_view.length {
+                    let kinds: @[u8] = |dynamic_buffer|::as_slice::<u8>(@stream.kinds);
+                    let words: @mutable [|structural|::StructuralWord] = |dynamic_buffer|::as_mut_slice::<|structural|::StructuralWord>(@mutable stream.structure);
+                    let starts: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stream.starts);
+                    match token_count < starts.length && token_count <= kinds.length && |structural|::index_structure(@kinds[..token_count], words) {
                         true -> {
-                            starts_view[token_count] = stream.source_len;
+                            starts[token_count] = stream.source_len;
                             stream.finished = true;
                         },
                         false -> {}

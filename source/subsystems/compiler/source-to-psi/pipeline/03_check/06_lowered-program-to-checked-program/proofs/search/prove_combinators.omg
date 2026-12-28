@@ -9,8 +9,13 @@ public machine prove_combinators(
     goal: u32
 ) -> bool8 {
     let slot: u64 = goal as u64;
-    rows.length <= 4294967295u64 && slot < rows.length && rows[slot].node.kind != |graph|::TERM && |structural|::initialize(rows, rows.length)
-        && |splitting|::prove_under(
+    let valid: bool8 = rows.length <= 4294967295u64 && slot < rows.length && rows[slot].node.kind != |graph|::TERM && |structural|::initialize(
+        rows,
+        rows.length
+    );
+    // Direct assumptions and truth are already checked by initialize.
+    // Avoid constructing wave columns or branch frames for those leaves.
+    valid && slot < rows.length && !rows[slot].pruned && (rows[slot].level != 0u64 || |splitting|::prove_under(
         rows,
         |graph|::Frame {
             goal: goal,
@@ -19,5 +24,5 @@ public machine prove_combinators(
             ..
         },
         rows.length *| rows.length *| |splitting|::CASE_COMBINATION_BUDGET *| 4u64
-    )
+    ))
 }

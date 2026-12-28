@@ -162,7 +162,7 @@ machine starts_non_clause_call_target(
     let kind: u8 = |tokens|::code_at(kinds, index);
     let outcome: bool8 = match {
         kind == LEFT_PAREN -> {
-            let closing: u64 = |delimiters|::closing_parenthesis(kinds, index);
+            let closing: u64 = |delimiters|::closing_parenthesis(kinds, |tokens|::stream_structure(stream), index);
             |tokens|::code_at(kinds, |tokens|::following(kinds, closing)) == LEFT_PAREN
         },
         kind == |tokens|::KIND_IDENTIFIER -> {

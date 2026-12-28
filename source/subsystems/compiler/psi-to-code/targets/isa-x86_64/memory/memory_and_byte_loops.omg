@@ -3,6 +3,9 @@
 // `scan_byte_sequence`, `encoded_scalar` fast-path) encoders.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/{memory/,byte_loops/}`.
 
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/u32x4.omg as pairs;
+use {hardware}/simd/u32x16.omg as lanes;
 use {wire}/codec_bytes.omg;
 use encoding/selected_form_encoding.omg;
 
@@ -798,6 +801,61 @@ public machine encode_zero_bytes(
     ]
 }
 
+// The runtime-length copy has four distinct register pairs even when
+// invoked alone (compare, load, store and cursor update). Reuse their
+// packed REX and ModRM fields at every branch of both loop templates.
+data CopyLoop [copy] {
+    compare_rex: u8;
+    compare_modrm: u8;
+    load_rex: u8;
+    store_rex: u8;
+    memory_modrm: u8;
+    source_sib: u8;
+    destination_sib: u8;
+    cursor_rex: u8;
+    cursor_modrm: u8;
+}
+
+machine copy_loop(
+    source: u8,
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    scratch: u8
+) -> CopyLoop
+    requires source < 16 && destination < 16 && count < 16 && cursor < 16 && scratch < 16
+{
+    let registers: |simd|::Lanes<u32, 4> = |simd|::Lanes { values: [count as u32, scratch as u32, scratch as u32, 0] };
+    let bases: |simd|::Lanes<u32, 4> = |simd|::Lanes {
+        values: [
+            cursor as u32,
+            source as u32,
+            destination as u32,
+            cursor as u32
+        ]
+    };
+    let low: |simd|::Lanes<u32, 4> = |pairs|::splat(7);
+    let extensions: |simd|::Lanes<u32, 4> = |pairs|::bit_or(
+        @|pairs|::shift_left::<2>(@|pairs|::shift_right::<3>(@registers)),
+        @|pairs|::shift_right::<3>(@bases)
+    );
+    let prefixes: |simd|::Lanes<u32, 4> = |pairs|::bit_or(@|pairs|::splat(0x48), @extensions);
+    let fields: |simd|::Lanes<u32, 4> = |pairs|::bit_or(@|pairs|::shift_left::<3>(@|pairs|::bit_and(@registers, @low)), @|pairs|::bit_and(@bases, @low));
+    let index: u8 = (cursor >> 3) << 1;
+    let scale: u8 = (cursor & 7) << 3;
+    CopyLoop {
+        compare_rex: (prefixes.values[0] & 255) as u8,
+        compare_modrm: 0xc0 | ((fields.values[0] & 63) as u8),
+        load_rex: index | ((prefixes.values[1] & 255) as u8),
+        store_rex: index | ((prefixes.values[2] & 255) as u8),
+        memory_modrm: 0x44 | ((fields.values[1] & 56) as u8),
+        source_sib: scale | ((fields.values[1] & 7) as u8),
+        destination_sib: scale | ((fields.values[2] & 7) as u8),
+        cursor_rex: (prefixes.values[3] & 255) as u8,
+        cursor_modrm: 0xc0 | ((fields.values[3] & 7) as u8)
+    }
+}
+
 public machine encode_copy_bytes(
     source: u8,
     destination: u8,
@@ -807,69 +865,66 @@ public machine encode_copy_bytes(
 ) -> [u8; 60]
     requires source < 16u8 && destination < 16u8 && count < 16u8 && cursor < 16u8 && temporary < 16u8
 {
-    let src_sib: u8 = ((cursor & 7u8) << 3u8) | (source & 7u8);
-    let dst_sib: u8 = ((cursor & 7u8) << 3u8) | (destination & 7u8);
-    let c0: u8 = |selected_form_encoding|::rex64(count, 0u8, cursor);
-    let c2: u8 = |selected_form_encoding|::modrm(3u8, count, cursor);
+    let fields: CopyLoop = copy_loop(source, destination, count, cursor, temporary);
     [
-        |selected_form_encoding|::rex(false, 0u8, 0u8, cursor),
-        184u8 | (cursor & 7u8),
+        fields.cursor_rex & 0xf7,
+        0xb8 | (fields.cursor_modrm & 7),
         8u8,
         0u8,
         0u8,
         0u8,
-        c0,
+        fields.compare_rex,
         57u8,
-        c2,
+        fields.compare_modrm,
         119u8,
         21u8,
-        |selected_form_encoding|::rex64(temporary, cursor, source),
+        fields.load_rex,
         139u8,
-        |selected_form_encoding|::modrm(1u8, temporary, 4u8),
-        src_sib,
+        fields.memory_modrm,
+        fields.source_sib,
         248u8,
-        |selected_form_encoding|::rex64(temporary, cursor, destination),
+        fields.store_rex,
         137u8,
-        |selected_form_encoding|::modrm(1u8, temporary, 4u8),
-        dst_sib,
+        fields.memory_modrm,
+        fields.destination_sib,
         248u8,
-        |selected_form_encoding|::rex64(0u8, 0u8, cursor),
+        fields.cursor_rex,
         131u8,
-        |selected_form_encoding|::modrm(3u8, 0u8, cursor),
+        fields.cursor_modrm,
         8u8,
         114u8,
         5u8,
-        c0,
+        fields.compare_rex,
         57u8,
-        c2,
+        fields.compare_modrm,
         118u8,
         235u8,
-        |selected_form_encoding|::rex64(0u8, 0u8, cursor),
+        fields.cursor_rex,
         131u8,
-        |selected_form_encoding|::modrm(3u8, 5u8, cursor),
+        fields.cursor_modrm | 0x28,
         8u8,
-        c0,
+        fields.compare_rex,
         57u8,
-        c2,
+        fields.compare_modrm,
         115u8,
         19u8,
-        |selected_form_encoding|::rex64(temporary, cursor, source),
+        fields.load_rex,
         15u8,
         182u8,
-        |selected_form_encoding|::modrm(1u8, temporary, 4u8),
-        src_sib,
+        fields.memory_modrm,
+        fields.source_sib,
         0u8,
-        |selected_form_encoding|::rex(false, temporary, cursor, destination),
+        fields.store_rex & 0xf7,
         136u8,
-        |selected_form_encoding|::modrm(1u8, temporary, 4u8),
-        dst_sib,
+        fields.memory_modrm,
+        fields.destination_sib,
         0u8,
-        |selected_form_encoding|::rex64(0u8, 0u8, cursor),
+        fields.cursor_rex,
         255u8,
-        |selected_form_encoding|::modrm(3u8, 0u8, cursor),
-        c0,
+        fields.cursor_modrm,
+        fields.compare_rex,
         57u8,
-        c2,
+        fields.compare_modrm,
         114u8,
         237u8
     ]
@@ -1057,105 +1112,102 @@ public machine encode_vector_copy_bytes(
     let outcome: |selected_form_encoding|::AppendResult = match registers_bad || alias_bad {
         true -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         false -> {
-            let source_sib: u8 = ((cursor & 7u8) << 3u8) | (source & 7u8);
-            let destination_sib: u8 = ((cursor & 7u8) << 3u8) | (destination & 7u8);
-            let c0: u8 = |selected_form_encoding|::rex64(count, 0u8, cursor);
-            let c2: u8 = |selected_form_encoding|::modrm(3u8, count, cursor);
+            let fields: CopyLoop = copy_loop(source, destination, count, cursor, scratch);
             let source_vex1: u8 = vex3_ymm0_sib_b1(cursor, source);
             let destination_vex1: u8 = vex3_ymm0_sib_b1(cursor, destination);
             let bytes: [u8; 94] = [
-                |selected_form_encoding|::rex(false, 0u8, 0u8, cursor),
-                184u8 | (cursor & 7u8),
+                fields.cursor_rex & 0xf7,
+                0xb8 | (fields.cursor_modrm & 7),
                 32u8,
                 0u8,
                 0u8,
                 0u8,
-                c0,
+                fields.compare_rex,
                 57u8,
-                c2,
+                fields.compare_modrm,
                 0x77u8,
                 25u8,
                 0xc4u8,
                 source_vex1,
                 0x7eu8,
                 0x6fu8,
-                |selected_form_encoding|::modrm(1u8, 0u8, 4u8),
-                source_sib,
+                0x44,
+                fields.source_sib,
                 224u8,
                 0xc4u8,
                 destination_vex1,
                 0x7eu8,
                 0x7fu8,
-                |selected_form_encoding|::modrm(1u8, 0u8, 4u8),
-                destination_sib,
+                0x44,
+                fields.destination_sib,
                 224u8,
-                |selected_form_encoding|::rex64(0u8, 0u8, cursor),
+                fields.cursor_rex,
                 131u8,
-                |selected_form_encoding|::modrm(3u8, 0u8, cursor),
+                fields.cursor_modrm,
                 32u8,
                 0x72u8,
                 5u8,
-                c0,
+                fields.compare_rex,
                 57u8,
-                c2,
+                fields.compare_modrm,
                 0x76u8,
                 231u8,
-                |selected_form_encoding|::rex64(0u8, 0u8, cursor),
+                fields.cursor_rex,
                 131u8,
-                |selected_form_encoding|::modrm(3u8, 5u8, cursor),
+                fields.cursor_modrm | 0x28,
                 24u8,
-                c0,
+                fields.compare_rex,
                 57u8,
-                c2,
+                fields.compare_modrm,
                 0x77u8,
                 21u8,
-                |selected_form_encoding|::rex64(scratch, cursor, source),
+                fields.load_rex,
                 139u8,
-                |selected_form_encoding|::modrm(1u8, scratch, 4u8),
-                source_sib,
+                fields.memory_modrm,
+                fields.source_sib,
                 248u8,
-                |selected_form_encoding|::rex64(scratch, cursor, destination),
+                fields.store_rex,
                 137u8,
-                |selected_form_encoding|::modrm(1u8, scratch, 4u8),
-                destination_sib,
+                fields.memory_modrm,
+                fields.destination_sib,
                 248u8,
-                |selected_form_encoding|::rex64(0u8, 0u8, cursor),
+                fields.cursor_rex,
                 131u8,
-                |selected_form_encoding|::modrm(3u8, 0u8, cursor),
+                fields.cursor_modrm,
                 8u8,
                 0x72u8,
                 5u8,
-                c0,
+                fields.compare_rex,
                 57u8,
-                c2,
+                fields.compare_modrm,
                 0x76u8,
                 235u8,
-                |selected_form_encoding|::rex64(0u8, 0u8, cursor),
+                fields.cursor_rex,
                 131u8,
-                |selected_form_encoding|::modrm(3u8, 5u8, cursor),
+                fields.cursor_modrm | 0x28,
                 8u8,
-                c0,
+                fields.compare_rex,
                 57u8,
-                c2,
+                fields.compare_modrm,
                 0x73u8,
                 19u8,
-                |selected_form_encoding|::rex64(scratch, cursor, source),
+                fields.load_rex,
                 15u8,
                 182u8,
-                |selected_form_encoding|::modrm(1u8, scratch, 4u8),
-                source_sib,
+                fields.memory_modrm,
+                fields.source_sib,
                 0u8,
-                |selected_form_encoding|::rex(false, scratch, cursor, destination),
+                fields.store_rex & 0xf7,
                 136u8,
-                |selected_form_encoding|::modrm(1u8, scratch, 4u8),
-                destination_sib,
+                fields.memory_modrm,
+                fields.destination_sib,
                 0u8,
-                |selected_form_encoding|::rex64(0u8, 0u8, cursor),
+                fields.cursor_rex,
                 255u8,
-                |selected_form_encoding|::modrm(3u8, 0u8, cursor),
-                c0,
+                fields.cursor_modrm,
+                fields.compare_rex,
                 57u8,
-                c2,
+                fields.compare_modrm,
                 0x72u8,
                 237u8
             ];
@@ -2890,6 +2942,43 @@ public machine encode_const_zero_bytes_x64(
 // Straight-line constant-size x86-64 `CopyBytes` (0..=64 B):
 // `mov tmp, [src + off]; mov [dst + off], tmp` with SIB `0x24` for `r12`
 // and REX `0x40` for 8-bit `spl/bpl/sil/dil`. Zero branches, zero XMM/YMM.
+// Each row holds REX and ModRM bytes for a load in its low half
+// and a store in its high half. The offset changes for every chunk.
+public machine copy_fields(
+    source: @|simd|::Lanes<u32, 16>,
+    destination: @|simd|::Lanes<u32, 16>,
+    temporary: @|simd|::Lanes<u32, 16>
+) -> |simd|::Lanes<u32, 16> {
+    let low: |simd|::Lanes<u32, 16> = |lanes|::splat(7);
+    let register: |simd|::Lanes<u32, 16> = |lanes|::bit_or(
+        @|lanes|::shift_left::<2>(@|lanes|::shift_right::<3>(temporary)),
+        @|lanes|::shift_left::<11>(@|lanes|::bit_and(temporary, @low))
+    );
+    let common: |simd|::Lanes<u32, 16> = |lanes|::bit_or(@|lanes|::splat(0x4040), @register);
+    let load: |simd|::Lanes<u32, 16> = address(@common, source, @low);
+    let store: |simd|::Lanes<u32, 16> = address(@common, destination, @low);
+    |lanes|::bit_or(@load, @|lanes|::shift_left::<16>(@store))
+
+    machine address(
+        common: @|simd|::Lanes<u32, 16>,
+        base: @|simd|::Lanes<u32, 16>,
+        low: @|simd|::Lanes<u32, 16>
+    ) -> |simd|::Lanes<u32, 16> {
+        let fields: |simd|::Lanes<u32, 16> = |lanes|::bit_or(@|lanes|::shift_right::<3>(base), @|lanes|::shift_left::<8>(@|lanes|::bit_and(base, low)));
+        |lanes|::bit_or(common, @fields)
+    }
+}
+
+public machine valid_copy(
+    source: u8,
+    destination: u8,
+    temporary: u8,
+    byte_count: u64
+) -> bool8 {
+    source < 16 && destination < 16 && temporary < 16 && source != 4 && destination != 4 && temporary != 4 && temporary != source && temporary != destination
+        && byte_count <= 64
+}
+
 public machine encode_const_copy_bytes_x64(
     source: u8,
     destination: u8,
@@ -2899,201 +2988,98 @@ public machine encode_const_copy_bytes_x64(
 ) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= out.length
 {
-    transition source < 16u8 && destination < 16u8 && temporary < 16u8 && source != 4u8 && destination != 4u8 && temporary != 4u8 && temporary != source
-            && temporary != destination && byte_count <= 64u64 {
-        true -> emit_copy_chunks(source, destination, temporary, 0u64, byte_count, 0u64, out),
-        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
+    let outcome: |selected_form_encoding|::AppendResult = match valid_copy(source, destination, temporary, byte_count) {
+        true -> {
+            let fields: |simd|::Lanes<u32, 16> = copy_fields(
+                @|lanes|::splat(source as u32),
+                @|lanes|::splat(destination as u32),
+                @|lanes|::splat(temporary as u32)
+            );
+            emit_copy(fields.values[0], byte_count, out)
+        },
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0 }
+    };
+    outcome
+}
+
+public machine emit_copy(
+    fields: u32,
+    byte_count: u64,
+    out: @mutable [u8]
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= out.length
+{
+    transition byte_count <= 64 && (fields & 0xc0fac0fa) == 0x40404040 {
+        true -> chunks(fields, 0, byte_count, 0, out),
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0 }
     }
 
-    machine emit_addr(
-        register: u8,
-        base: u8,
+    machine transfer(
+        load: bool8,
+        fields: u32,
+        size: u8,
         offset: u8,
-        output_bytes: @mutable [u8],
+        output: @mutable [u8],
         position: u64
     ) -> |selected_form_encoding|::AppendResult
-        requires register < 16u8 && base < 16u8 && position <= output_bytes.length
-        ensures result.next_len <= output_bytes.length
+        requires position <= output.length
+        ensures result.next_len <= output.length
     {
-        let mask: u8 = |selected_form_encoding|::modrm(1u8, register, base);
-        transition (base & 7u8) == 4u8 {
-            true -> p3(output_bytes, position, mask, 0x24u8, offset),
-            false -> p2(output_bytes, position, mask, offset)
+        let prefix: u8 = (fields & 255) as u8;
+        let address: u8 = ((fields >> 8) & 255) as u8;
+        let opcode: u8 = match load {
+            true -> 0x8b,
+            false -> 0x89
+        };
+        let header: |selected_form_encoding|::AppendResult = match {
+            size == 8 -> p2(output, position, prefix | 8, opcode),
+            size == 4 -> p2(output, position, prefix, opcode),
+            size == 2 -> p3(output, position, 0x66, prefix, opcode),
+            size == 1 && load -> p3(output, position, prefix, 0x0f, 0xb6),
+            size == 1 -> p2(output, position, prefix, 0x88),
+            _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
+        };
+        transition {
+            !header.ok || header.next_len > output.length -> |selected_form_encoding|::AppendResult { ok: false, next_len: position },
+            (address & 7) == 4 -> p3(output, header.next_len, address, 0x24, offset),
+            _ -> p2(output, header.next_len, address, offset)
         }
     }
 
-    machine emit_load_store(
-        size: u8,
-        temporary: u8,
-        source: u8,
-        destination: u8,
-        offset: u8,
-        output_bytes: @mutable [u8],
-        position: u64
-    ) -> |selected_form_encoding|::AppendResult
-        requires temporary < 16u8 && source < 16u8 && destination < 16u8 && position <= output_bytes.length
-        ensures result.next_len <= output_bytes.length
-    {
-        let lp: u8 = |selected_form_encoding|::rex(false, temporary, 0u8, source);
-        let sp: u8 = |selected_form_encoding|::rex(false, temporary, 0u8, destination);
-        let outcome: |selected_form_encoding|::AppendResult = match {
-            size == 8u8 -> {
-                let s1: |selected_form_encoding|::AppendResult = p2(output_bytes, position, |selected_form_encoding|::rex64(temporary, 0u8, source), 0x8bu8);
-                match s1.ok && s1.next_len <= output_bytes.length {
-                    true -> {
-                        let after_address: |selected_form_encoding|::AppendResult = emit_addr(temporary, source, offset, output_bytes, s1.next_len);
-                        match after_address.ok && after_address.next_len <= output_bytes.length {
-                            true -> {
-                                let s3: |selected_form_encoding|::AppendResult = p2(
-                                    output_bytes,
-                                    after_address.next_len,
-                                    |selected_form_encoding|::rex64(temporary, 0u8, destination),
-                                    0x89u8
-                                );
-                                match s3.ok && s3.next_len <= output_bytes.length {
-                                    true -> emit_addr(temporary, destination, offset, output_bytes, s3.next_len),
-                                    false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
-                                }
-                            },
-                            false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
-                        }
-                    },
-                    false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
-                }
-            },
-            size == 4u8 -> {
-                let s1: |selected_form_encoding|::AppendResult = match lp != 0u8 {
-                    true -> p2(output_bytes, position, lp, 0x8bu8),
-                    false -> p1(output_bytes, position, 0x8bu8)
-                };
-                match s1.ok && s1.next_len <= output_bytes.length {
-                    true -> {
-                        let after_address: |selected_form_encoding|::AppendResult = emit_addr(temporary, source, offset, output_bytes, s1.next_len);
-                        match after_address.ok && after_address.next_len <= output_bytes.length {
-                            true -> {
-                                let s3: |selected_form_encoding|::AppendResult = match sp != 0u8 {
-                                    true -> p2(output_bytes, after_address.next_len, sp, 0x89u8),
-                                    false -> p1(output_bytes, after_address.next_len, 0x89u8)
-                                };
-                                match s3.ok && s3.next_len <= output_bytes.length {
-                                    true -> emit_addr(temporary, destination, offset, output_bytes, s3.next_len),
-                                    false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
-                                }
-                            },
-                            false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
-                        }
-                    },
-                    false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
-                }
-            },
-            size == 2u8 -> {
-                let s1: |selected_form_encoding|::AppendResult = match lp != 0u8 {
-                    true -> p3(output_bytes, position, 0x66u8, lp, 0x8bu8),
-                    false -> p2(output_bytes, position, 0x66u8, 0x8bu8)
-                };
-                match s1.ok && s1.next_len <= output_bytes.length {
-                    true -> {
-                        let after_address: |selected_form_encoding|::AppendResult = emit_addr(temporary, source, offset, output_bytes, s1.next_len);
-                        match after_address.ok && after_address.next_len <= output_bytes.length {
-                            true -> {
-                                let s3: |selected_form_encoding|::AppendResult = match sp != 0u8 {
-                                    true -> p3(output_bytes, after_address.next_len, 0x66u8, sp, 0x89u8),
-                                    false -> p2(output_bytes, after_address.next_len, 0x66u8, 0x89u8)
-                                };
-                                match s3.ok && s3.next_len <= output_bytes.length {
-                                    true -> emit_addr(temporary, destination, offset, output_bytes, s3.next_len),
-                                    false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
-                                }
-                            },
-                            false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
-                        }
-                    },
-                    false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
-                }
-            },
-            _ -> {
-                let lrp: u8 = match lp != 0u8 {
-                    true -> lp,
-                    false ->
-                        match temporary >= 4u8 {
-                            true -> 0x40u8,
-                            false -> 0u8
-                        }
-                };
-                let srp: u8 = match sp != 0u8 {
-                    true -> sp,
-                    false ->
-                        match temporary >= 4u8 {
-                            true -> 0x40u8,
-                            false -> 0u8
-                        }
-                };
-                let s1: |selected_form_encoding|::AppendResult = match lrp != 0u8 {
-                    true -> p3(output_bytes, position, lrp, 0x0fu8, 0xb6u8),
-                    false -> p2(output_bytes, position, 0x0fu8, 0xb6u8)
-                };
-                match s1.ok && s1.next_len <= output_bytes.length {
-                    true -> {
-                        let after_address: |selected_form_encoding|::AppendResult = emit_addr(temporary, source, offset, output_bytes, s1.next_len);
-                        match after_address.ok && after_address.next_len <= output_bytes.length {
-                            true -> {
-                                let s3: |selected_form_encoding|::AppendResult = match srp != 0u8 {
-                                    true -> p2(output_bytes, after_address.next_len, srp, 0x88u8),
-                                    false -> p1(output_bytes, after_address.next_len, 0x88u8)
-                                };
-                                match s3.ok && s3.next_len <= output_bytes.length {
-                                    true -> emit_addr(temporary, destination, offset, output_bytes, s3.next_len),
-                                    false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
-                                }
-                            },
-                            false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
-                        }
-                    },
-                    false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine emit_copy_chunks(
-        source: u8,
-        destination: u8,
-        temporary: u8,
+    machine chunks(
+        fields: u32,
         offset: u64,
         total: u64,
         position: u64,
-        output_bytes: @mutable [u8]
+        output: @mutable [u8]
     ) -> |selected_form_encoding|::AppendResult
-        requires source < 16u8 && destination < 16u8 && temporary < 16u8 && offset <= total && total <= 64u64 && position <= output_bytes.length
-        ensures result.next_len <= output_bytes.length
+        requires offset <= total && total <= 64 && position <= output.length
+        ensures result.next_len <= output.length
         terminates by total - offset
     {
         let remaining: u64 = total - offset;
+        let size: u64 = match {
+            remaining >= 8 -> 8,
+            remaining >= 4 -> 4,
+            remaining >= 2 -> 2,
+            _ -> 1
+        };
         let outcome: |selected_form_encoding|::AppendResult = match {
-            remaining >= 8u64 -> {
-                let state: |selected_form_encoding|::AppendResult = emit_load_store(8u8, temporary, source, destination, offset as u8, output_bytes, position);
-                match state.ok && state.next_len <= output_bytes.length {
-                    true -> emit_copy_chunks(source, destination, temporary, offset + 8u64, total, state.next_len, output_bytes),
-                    false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
+            remaining == 0 -> |selected_form_encoding|::AppendResult { ok: true, next_len: position },
+            size == 0 || size > remaining -> |selected_form_encoding|::AppendResult { ok: false, next_len: position },
+            _ -> {
+                let read: |selected_form_encoding|::AppendResult = transfer(true, fields, size as u8, offset as u8, output, position);
+                match read.ok && read.next_len <= output.length {
+                    false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position },
+                    true -> {
+                        let write: |selected_form_encoding|::AppendResult = transfer(false, fields >> 16, size as u8, offset as u8, output, read.next_len);
+                        match write.ok && write.next_len <= output.length {
+                            false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position },
+                            true -> chunks(fields, offset + size, total, write.next_len, output)
+                        }
+                    }
                 }
-            },
-            remaining >= 4u64 -> {
-                let slice: |selected_form_encoding|::AppendResult = emit_load_store(4u8, temporary, source, destination, offset as u8, output_bytes, position);
-                match slice.ok && slice.next_len <= output_bytes.length {
-                    true -> emit_copy_chunks(source, destination, temporary, offset + 4u64, total, slice.next_len, output_bytes),
-                    false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
-                }
-            },
-            remaining >= 2u64 -> {
-                let size: |selected_form_encoding|::AppendResult = emit_load_store(2u8, temporary, source, destination, offset as u8, output_bytes, position);
-                match size.ok && size.next_len <= output_bytes.length {
-                    true -> emit_copy_chunks(source, destination, temporary, offset + 2u64, total, size.next_len, output_bytes),
-                    false -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
-                }
-            },
-            remaining >= 1u64 -> emit_load_store(1u8, temporary, source, destination, offset as u8, output_bytes, position),
-            _ -> |selected_form_encoding|::AppendResult { ok: true, next_len: position }
+            }
         };
         outcome
     }

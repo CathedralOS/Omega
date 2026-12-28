@@ -261,11 +261,11 @@ public machine starts_positional_arm(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> bool8 {
-    cursor.pos < cursor.end && cursor.end <= |tokens|::stream_kinds_len(stream) && |positional|::starts_positional_arm(|tokens|::stream_kinds_range(
-        stream,
-        (cursor.pos as u64),
-        (cursor.end as u64)
-    ))
+    cursor.pos < cursor.end && cursor.end <= |tokens|::stream_kinds_len(stream) && |positional|::starts_positional_arm(
+        |tokens|::stream_kinds_range(stream, 0u64, cursor.end as u64),
+        |tokens|::stream_structure(stream),
+        cursor.pos as u64
+    )
 }
 
 // Match and transition rows use the same headless record decomposition.

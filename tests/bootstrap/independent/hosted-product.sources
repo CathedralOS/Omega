@@ -141,6 +141,7 @@ edge	backend_isa_aarch64	backend_calling_conventions	backend_calling_conventions
 edge	backend_isa_aarch64	backend_target	backend_target
 edge	backend_isa_aarch64	backend_target_aarch64	backend_target_aarch64
 edge	backend_isa_aarch64	compiler_foundation	compiler_foundation
+edge	backend_isa_aarch64	hardware	hardware
 edge	backend_isa_aarch64	native_machine_forms	native_machine_forms
 edge	backend_isa_aarch64	psi_layouts_geometry	psi_layouts_geometry
 edge	backend_isa_aarch64	wire	wire
@@ -151,6 +152,7 @@ edge	backend_isa_x86_64	backend_calling_conventions	backend_calling_conventions
 edge	backend_isa_x86_64	backend_target	backend_target
 edge	backend_isa_x86_64	backend_target_x86_64	backend_target_x86_64
 edge	backend_isa_x86_64	compiler_foundation	compiler_foundation
+edge	backend_isa_x86_64	hardware	hardware
 edge	backend_isa_x86_64	psi_layouts_geometry	psi_layouts_geometry
 edge	backend_isa_x86_64	wire	wire
 edge	backend_native_artifact	backend_target	backend_target
@@ -649,6 +651,7 @@ edge	emit_native_pipeline	encoding_and_layout_aarch64_opt	encoding_and_layout_aa
 edge	emit_native_pipeline	encoding_and_layout_entry_encoders	encoding_and_layout_entry_encoders
 edge	emit_native_pipeline	encoding_and_layout_x86_peephole	encoding_and_layout_x86_peephole
 edge	emit_native_pipeline	function_identity	function_identity
+edge	emit_native_pipeline	hardware	hardware
 edge	emit_native_pipeline	image_macho	image_macho
 edge	emit_native_pipeline	image_pe	image_pe
 edge	emit_native_pipeline	native_image	native_image
@@ -1262,6 +1265,7 @@ edge	psi_semantics_structural_projections	compiler_foundation	compiler_foundatio
 edge	psi_semantics_structural_projections	psi_access_capabilities	psi_access_capabilities
 edge	psi_semantics_sync_linear	sync_model	sync_model
 edge	psi_service_surface	wire	wire
+edge	psi_tokens	hardware	hardware
 edge	psi_tokens	system	system
 edge	psi_types_portable_propositions	wire	wire
 edge	psi_types_qualifications	compiler_foundation	compiler_foundation
@@ -1627,6 +1631,7 @@ edge	stage06_obligations	stage06_obligation_checks	stage06_obligation_checks
 edge	stage06_proof_arithmetic	system	system
 edge	stage06_proof_equality	system	system
 edge	stage06_proof_reuse_and_oracle	system	system
+edge	stage06_proof_search	hardware	hardware
 edge	stage06_proof_search	stage06_proof_arithmetic	stage06_proof_arithmetic
 edge	stage06_proof_search	stage06_proof_equality	stage06_proof_equality
 edge	stage06_proof_search	stage06_proof_ordering	stage06_proof_ordering

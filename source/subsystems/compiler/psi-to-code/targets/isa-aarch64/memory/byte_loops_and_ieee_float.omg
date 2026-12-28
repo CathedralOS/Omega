@@ -6,6 +6,8 @@
 // Mirrors `selected_form_encoding/operations/byte_sequences.rs` and
 // `selected_form_encoding/float_forms/ieee_float_arithmetic.rs`.
 
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/u32x16.omg as lanes;
 use {wire}/codec_bytes.omg;
 use encoding/immediate_offset.omg;
 use encoding/selected_form_encoding.omg;
@@ -201,14 +203,14 @@ machine push_w_if(
     requires state.next_len <= output_bytes.length
     ensures result.next_len <= output_bytes.length
 {
-    let outcome: |immediate_offset|::AppendBytesResult = match
-    state.ok {
-        true -> match emit {
-            true -> push_w(output_bytes, state.next_len, word),
-            false -> state
-        }, false -> state
-    }
-    ;
+    let outcome: |immediate_offset|::AppendBytesResult = match state.ok {
+        true ->
+            match emit {
+                true -> push_w(output_bytes, state.next_len, word),
+                false -> state
+            },
+        false -> state
+    };
     outcome
 }
 
@@ -554,8 +556,7 @@ machine emit_vector_copy_words_loop(
     ensures result.next_len <= output_bytes.length
     terminates by 44u64 - word_index
 {
-    let outcome: |immediate_offset|::AppendBytesResult = match word_index < 44u64 &&
-    state.ok {
+    let outcome: |immediate_offset|::AppendBytesResult = match word_index < 44u64 && state.ok {
         true -> {
             let next_state: |immediate_offset|::AppendBytesResult = push_w(
                 output_bytes,
@@ -563,9 +564,9 @@ machine emit_vector_copy_words_loop(
                 vector_copy_word_at(word_index, source, destination, count, cursor, scratch)
             );
             emit_vector_copy_words_loop(word_index + 1u64, source, destination, count, cursor, scratch, next_state, output_bytes)
-        }, false -> state
-    }
-    ;
+        },
+        false -> state
+    };
     outcome
 }
 
@@ -654,8 +655,7 @@ machine emit_zero_bytes_words_loop(
     ensures result.next_len <= output_bytes.length
     terminates by 31u64 - word_index
 {
-    let outcome: |immediate_offset|::AppendBytesResult = match word_index < 31u64 &&
-    state.ok {
+    let outcome: |immediate_offset|::AppendBytesResult = match word_index < 31u64 && state.ok {
         true -> {
             let next_state: |immediate_offset|::AppendBytesResult = push_w(
                 output_bytes,
@@ -663,9 +663,9 @@ machine emit_zero_bytes_words_loop(
                 zero_bytes_word_at(word_index, destination, count, cursor)
             );
             emit_zero_bytes_words_loop(word_index + 1u64, destination, count, cursor, next_state, output_bytes)
-        }, false -> state
-    }
-    ;
+        },
+        false -> state
+    };
     outcome
 }
 
@@ -2992,6 +2992,26 @@ public machine encode_const_vector_copy_bytes_exact_a64(
 // `operations/fixed_length.rs` for sizes 0..=256 bytes, multiples of 8 bytes).
 // Emits 4 insns (16 B) for 64 B, 6 insns (24 B) for 72/80 B, and 10 insns
 // (40 B) for 136/160 B with zero branches, loop counters, or `nzcv` writes.
+// Place both base fields at their final bit offsets. The scratch
+// register occupies bits 0..4 only in a final 8-byte transfer.
+public machine copy_fields(
+    source: @|simd|::Lanes<u32, 16>,
+    destination: @|simd|::Lanes<u32, 16>,
+    scratch: @|simd|::Lanes<u32, 16>
+) -> |simd|::Lanes<u32, 16> {
+    let bases: |simd|::Lanes<u32, 16> = |lanes|::bit_or(@|lanes|::shift_left::<5>(source), @|lanes|::shift_left::<21>(destination));
+    |lanes|::bit_or(@bases, scratch)
+}
+
+public machine valid_copy(
+    source: u8,
+    destination: u8,
+    scratch: u8,
+    byte_count: u64
+) -> bool8 {
+    source <= 30 && destination <= 30 && scratch <= 30 && scratch != source && scratch != destination && byte_count <= 256 && byte_count % 8 == 0
+}
+
 public machine encode_const_vector_copy_bytes_a64(
     source: u8,
     destination: u8,
@@ -3001,34 +3021,54 @@ public machine encode_const_vector_copy_bytes_a64(
 ) -> |immediate_offset|::AppendBytesResult
     ensures result.next_len <= out.length
 {
-    let registers_ok: bool8 = source <= 30u8 && destination <= 30u8 && scratch <= 30u8 && scratch != source && scratch != destination;
-    transition registers_ok && byte_count <= 256u64 && byte_count % 8u64 == 0u64 {
-        true -> copy_chunks_64(source, destination, scratch, 0u64, byte_count, 0u64, out),
-        false -> fail_at(0u64)
+    let outcome: |immediate_offset|::AppendBytesResult = match valid_copy(source, destination, scratch, byte_count) {
+        true -> {
+            let fields: |simd|::Lanes<u32, 16> = copy_fields(
+                @|lanes|::splat(source as u32),
+                @|lanes|::splat(destination as u32),
+                @|lanes|::splat(scratch as u32)
+            );
+            emit_copy(fields.values[0], byte_count, out)
+        },
+        false -> fail_at(0)
+    };
+    outcome
+}
+
+public machine emit_copy(
+    fields: u32,
+    byte_count: u64,
+    out: @mutable [u8]
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= out.length
+{
+    transition byte_count <= 256 && byte_count % 8 == 0 && (fields & 0xfc1ffc00) == 0 {
+        true -> copy_chunks_64(fields & 0x3e0, fields >> 16, fields & 31, 0, byte_count, 0, out),
+        false -> fail_at(0)
     }
 
     machine word_ldp_q(
         rt1: u8,
         rt2: u8,
-        rn: u8,
+        base: u32,
         imm7: u32
     ) -> u32 {
-        0xad400000u32 | ((imm7 & 0x7fu32) << 15u32) | ((rt2 as u32) << 10u32) | ((rn as u32) << 5u32) | (rt1 as u32)
+        0xad400000u32 | ((imm7 & 0x7fu32) << 15u32) | ((rt2 as u32) << 10u32) | base | (rt1 as u32)
     }
 
     machine word_stp_q(
         rt1: u8,
         rt2: u8,
-        rn: u8,
+        base: u32,
         imm7: u32
     ) -> u32 {
-        0xad000000u32 | ((imm7 & 0x7fu32) << 15u32) | ((rt2 as u32) << 10u32) | ((rn as u32) << 5u32) | (rt1 as u32)
+        0xad000000u32 | ((imm7 & 0x7fu32) << 15u32) | ((rt2 as u32) << 10u32) | base | (rt1 as u32)
     }
 
     machine copy_chunks_64(
-        source: u8,
-        destination: u8,
-        scratch: u8,
+        source: u32,
+        destination: u32,
+        scratch: u32,
         offset: u64,
         total: u64,
         position: u64,
@@ -3066,9 +3106,9 @@ public machine encode_const_vector_copy_bytes_a64(
     }
 
     machine copy_tail(
-        source: u8,
-        destination: u8,
-        scratch: u8,
+        source: u32,
+        destination: u32,
+        scratch: u32,
         offset: u64,
         remaining: u64,
         position: u64,
@@ -3083,27 +3123,16 @@ public machine encode_const_vector_copy_bytes_a64(
         let outcome: |immediate_offset|::AppendBytesResult = match {
             remaining == 0u64 -> |immediate_offset|::AppendBytesResult { ok: true, next_len: position },
             remaining == 8u64 ->
-                push_w2(
-                    output_bytes,
-                    position,
-                    0xf9400000u32 | (x_imm << 10u32) | ((source as u32) << 5u32) | (scratch as u32),
-                    0xf9000000u32 | (x_imm << 10u32) | ((destination as u32) << 5u32) | (scratch as u32)
-                ),
-            remaining == 16u64 ->
-                push_w2(
-                    output_bytes,
-                    position,
-                    0x3dc00000u32 | (q_imm << 10u32) | ((source as u32) << 5u32),
-                    0x3d800000u32 | (q_imm << 10u32) | ((destination as u32) << 5u32)
-                ),
+                push_w2(output_bytes, position, 0xf9400000u32 | (x_imm << 10u32) | source | scratch, 0xf9000000u32 | (x_imm << 10u32) | destination | scratch),
+            remaining == 16u64 -> push_w2(output_bytes, position, 0x3dc00000u32 | (q_imm << 10u32) | source, 0x3d800000u32 | (q_imm << 10u32) | destination),
             remaining == 24u64 ->
                 push_w4(
                     output_bytes,
                     position,
-                    0x3dc00000u32 | (q_imm << 10u32) | ((source as u32) << 5u32),
-                    0xf9400000u32 | ((x_imm + 2u32) << 10u32) | ((source as u32) << 5u32) | (scratch as u32),
-                    0x3d800000u32 | (q_imm << 10u32) | ((destination as u32) << 5u32),
-                    0xf9000000u32 | ((x_imm + 2u32) << 10u32) | ((destination as u32) << 5u32) | (scratch as u32)
+                    0x3dc00000u32 | (q_imm << 10u32) | source,
+                    0xf9400000u32 | ((x_imm + 2u32) << 10u32) | source | scratch,
+                    0x3d800000u32 | (q_imm << 10u32) | destination,
+                    0xf9000000u32 | ((x_imm + 2u32) << 10u32) | destination | scratch
                 ),
             remaining == 32u64 -> push_w2(output_bytes, position, word_ldp_q(0u8, 1u8, source, imm7), word_stp_q(0u8, 1u8, destination, imm7)),
             remaining == 40u64 ->
@@ -3111,26 +3140,26 @@ public machine encode_const_vector_copy_bytes_a64(
                     output_bytes,
                     position,
                     word_ldp_q(0u8, 1u8, source, imm7),
-                    0xf9400000u32 | ((x_imm + 4u32) << 10u32) | ((source as u32) << 5u32) | (scratch as u32),
+                    0xf9400000u32 | ((x_imm + 4u32) << 10u32) | source | scratch,
                     word_stp_q(0u8, 1u8, destination, imm7),
-                    0xf9000000u32 | ((x_imm + 4u32) << 10u32) | ((destination as u32) << 5u32) | (scratch as u32)
+                    0xf9000000u32 | ((x_imm + 4u32) << 10u32) | destination | scratch
                 ),
             remaining == 48u64 ->
                 push_w4(
                     output_bytes,
                     position,
                     word_ldp_q(0u8, 1u8, source, imm7),
-                    0x3dc00000u32 | ((q_imm + 2u32) << 10u32) | ((source as u32) << 5u32) | 2u32,
+                    0x3dc00000u32 | ((q_imm + 2u32) << 10u32) | source | 2u32,
                     word_stp_q(0u8, 1u8, destination, imm7),
-                    0x3d800000u32 | ((q_imm + 2u32) << 10u32) | ((destination as u32) << 5u32) | 2u32
+                    0x3d800000u32 | ((q_imm + 2u32) << 10u32) | destination | 2u32
                 ),
             _ -> {
                 let instruction_batch_1: |immediate_offset|::AppendBytesResult = push_w3(
                     output_bytes,
                     position,
                     word_ldp_q(0u8, 1u8, source, imm7),
-                    0x3dc00000u32 | ((q_imm + 2u32) << 10u32) | ((source as u32) << 5u32) | 2u32,
-                    0xf9400000u32 | ((x_imm + 6u32) << 10u32) | ((source as u32) << 5u32) | (scratch as u32)
+                    0x3dc00000u32 | ((q_imm + 2u32) << 10u32) | source | 2u32,
+                    0xf9400000u32 | ((x_imm + 6u32) << 10u32) | source | scratch
                 );
                 match instruction_batch_1.ok && instruction_batch_1.next_len <= output_bytes.length {
                     true ->
@@ -3138,8 +3167,8 @@ public machine encode_const_vector_copy_bytes_a64(
                             output_bytes,
                             instruction_batch_1.next_len,
                             word_stp_q(0u8, 1u8, destination, imm7),
-                            0x3d800000u32 | ((q_imm + 2u32) << 10u32) | ((destination as u32) << 5u32) | 2u32,
-                            0xf9000000u32 | ((x_imm + 6u32) << 10u32) | ((destination as u32) << 5u32) | (scratch as u32)
+                            0x3d800000u32 | ((q_imm + 2u32) << 10u32) | destination | 2u32,
+                            0xf9000000u32 | ((x_imm + 6u32) << 10u32) | destination | scratch
                         ),
                     false -> fail_at(0u64)
                 }

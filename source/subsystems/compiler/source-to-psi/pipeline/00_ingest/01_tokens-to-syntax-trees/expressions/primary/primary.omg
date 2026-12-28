@@ -3,12 +3,14 @@
 // Mirrors `01_tokens-to-syntax-trees/src/expressions/{primary,proof_facts}.rs`.
 
 use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/structural.omg;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 
 public machine starts_fixed_array_type(
     kinds: @[u8],
+    words: @[|structural|::StructuralWord],
     start_index: u64
 ) -> bool8
     requires start_index <= kinds.length
@@ -16,9 +18,7 @@ public machine starts_fixed_array_type(
     let outcome: bool8 = match start_index < kinds.length && kinds[start_index] == |delimiters|::LEFT_BRACKET {
         false -> false,
         true -> {
-            let body: @[u8] = @kinds[start_index + 1u64..];
-            let semicolon: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON;
-            |delimiters|::scan_top_level(body, semicolon, |delimiters|::ScanScope::LeadingGroup) < body.length
+            |delimiters|::scan_top_level(kinds, words, start_index + 1u64, |delimiters|::Delimiter::Semicolon, |delimiters|::ScanScope::LeadingGroup) < kinds.length
         }
     };
     outcome

@@ -3,6 +3,7 @@
 
 use keywords.omg;
 use punctuation.omg as punct;
+use structural.omg;
 use compact.omg as tokens;
 use delimiters.omg as delim;
 use token_stream.omg;
@@ -280,8 +281,10 @@ public machine test_wired_all_tokens_entrypoints(
         |delim|::COMMA,
         |tokens|::KIND_IDENTIFIER
     ];
-    require_true(|tep|::tokens_scan_top_level(@kinds[..], |delim|::COMMA, |delim|::ScanScope::Input) == 4u64);
-    require_true(|tep|::tokens_scan_top_level(@kinds[..], |delim|::RIGHT_BRACE, |delim|::ScanScope::Input) == 6u64);
+    mutable words: [|structural|::StructuralWord; 1];
+    require_true(|structural|::index_structure(@kinds[..], @mutable words[..]));
+    require_true(|tep|::tokens_scan_top_level(@kinds[..], @words[..], |delim|::Delimiter::Comma, |delim|::ScanScope::Input) == 4u64);
+    require_true(|tep|::tokens_scan_top_level(@kinds[..], @words[..], |delim|::Delimiter::RightBrace, |delim|::ScanScope::Input) == 6u64);
 
     // 3. keywords.omg (positive keyword vs fail-closed non-keyword)
     let km_ok: |keywords|::KeywordMatch = |tep|::tokens_keyword_from_lexeme("machine");
@@ -323,12 +326,15 @@ public machine test_closing_angle_stays_in_range_and_respects_the_brace_role(
         greater,
         |tokens|::KIND_WHITESPACE
     ];
-    require_true(|delim|::closing_angle(@kinds[..], 1, grouped) == 8);
-    require_true(|delim|::closing_angle(@kinds[..8], 1, grouped) == 8);
-    require_true(|delim|::closing_angle(@kinds[..], 1, boundary) == kinds.length);
-    require_true(|delim|::closing_angle(@kinds[..], 0, grouped) == kinds.length);
-    require_true(|delim|::closing_angle(@kinds[..], kinds.length, boundary) == kinds.length);
+    mutable words: [|structural|::StructuralWord; 1];
+    require_true(|structural|::index_structure(@kinds[..], @mutable words[..]));
+    require_true(|delim|::closing_angle(@kinds[..], @words[..], 1, grouped) == 8);
+    require_true(|delim|::closing_angle(@kinds[..8], @words[..], 1, grouped) == 8);
+    require_true(|delim|::closing_angle(@kinds[..], @words[..], 1, boundary) == kinds.length);
+    require_true(|delim|::closing_angle(@kinds[..], @words[..], 0, grouped) == kinds.length);
+    require_true(|delim|::closing_angle(@kinds[..], @words[..], kinds.length, boundary) == kinds.length);
     let unmatched: [u8; 3] = [|delim|::LESS, |delim|::RIGHT_BRACKET, greater];
-    require_true(|delim|::closing_angle(@unmatched[..], 0, grouped) == unmatched.length);
-    require_true(|delim|::closing_angle(@unmatched[..], 0, boundary) == unmatched.length);
+    require_true(|structural|::index_structure(@unmatched[..], @mutable words[..]));
+    require_true(|delim|::closing_angle(@unmatched[..], @words[..], 0, grouped) == unmatched.length);
+    require_true(|delim|::closing_angle(@unmatched[..], @words[..], 0, boundary) == unmatched.length);
 }

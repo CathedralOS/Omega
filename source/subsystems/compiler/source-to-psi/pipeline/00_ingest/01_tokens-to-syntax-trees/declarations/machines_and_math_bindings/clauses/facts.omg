@@ -11,6 +11,7 @@ use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse/state.omg as expr_state;
 use {stage01_types_and_cast_entries}/references.omg;
 use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/structural.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/token_stream.omg as text;
@@ -1142,35 +1143,39 @@ machine may_have_top_level_logical_operator(
         false -> stream_length
     };
     let kinds_view: @[u8] = |tokens|::stream_kinds_range(stream, 0u64, limit);
+    let structure: @[|structural|::StructuralWord] = |tokens|::stream_structure(stream);
     transition cursor.pos < limit && (cursor.pos as u64) <= kinds_view.length {
-        true -> scan(kinds_view, (cursor.pos as u64), 0u64),
+        true -> scan(kinds_view, structure, cursor.pos as u64, 0u64),
         false -> false
     }
 
     machine scan(
         kinds: @[u8],
+        words: @[|structural|::StructuralWord],
         index: u64,
         group_depth: u64
     ) -> bool8
         requires index <= kinds.length, group_depth <= index
         terminates by kinds.length - index
     {
-        let outcome: bool8 = match index < kinds.length {
+        let event: |structural|::Event = |structural|::next_event(words, index, kinds.length);
+        let position: u64 = event.position;
+        let outcome: bool8 = match position >= index && position < kinds.length {
             false -> false,
             true -> {
-                let code: u8 = kinds[index];
-                let next: u64 = index + 1u64;
+                let code: u8 = kinds[position];
+                let next: u64 = position + 1u64;
                 match {
-                    code == FACT_LEFT_PAREN || code == FACT_LEFT_BRACKET -> scan(kinds, next, group_depth + 1u64),
+                    code == FACT_LEFT_PAREN || code == FACT_LEFT_BRACKET -> scan(kinds, words, next, group_depth + 1u64),
                     code == FACT_RIGHT_PAREN || code == FACT_RIGHT_BRACKET ->
                         match group_depth > 0u64 {
-                            true -> scan(kinds, next, group_depth - 1u64),
+                            true -> scan(kinds, words, next, group_depth - 1u64),
                             false -> false
                         },
-                    group_depth != 0u64 -> scan(kinds, next, group_depth),
+                    group_depth != 0u64 -> scan(kinds, words, next, group_depth),
                     code == FACT_AND_AND || code == FACT_PIPE_PIPE || code == FACT_KW_MATCH -> true,
                     code == FACT_LEFT_BRACE || code == FACT_RIGHT_BRACE || code == FACT_SEMICOLON || code == FACT_COMMA -> false,
-                    _ -> scan(kinds, next, 0u64)
+                    _ -> scan(kinds, words, next, 0u64)
                 }
             }
         };

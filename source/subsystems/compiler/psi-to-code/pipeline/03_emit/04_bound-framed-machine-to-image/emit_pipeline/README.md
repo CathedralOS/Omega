@@ -20,7 +20,13 @@ patches the page and load offsets for calls through X16, including `_exit`.
 
 ## Inside a hosted function
 
-The [frame encoder](lowering/frames.omg) handles saved registers, parameters and spills.
+The [body encoder](image/body_batch.omg) groups independent register, immediate,
+address and copy fields in sixteen lanes. It writes the encodings back to their
+instruction slots. Hosted emission then publishes each pair of reloads, the
+instruction and its result store in program order. Calls and branch patches
+still use the byte offsets of that ordered stream.
+
+The [frame encoder](lowering/frames.omg) handles saved registers, parameters and frame layout.
 The [call encoder](lowering/calls.omg) stages arguments and transfers results. Both use the
 [text buffer](image/text_buffer.omg) to track capacity and encoding failures.
 

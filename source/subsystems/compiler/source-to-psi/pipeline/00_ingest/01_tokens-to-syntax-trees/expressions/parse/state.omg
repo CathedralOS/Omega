@@ -1477,7 +1477,7 @@ public machine begin_array(
     let outcome: Step = match {
         // A static value probe cannot start a type expression. Let its
         // array parser reject a semicolon so the enclosing list can rewind.
-        !(stack.goal in Goal::ConstInteger) && opening.pos < opening.end && opening.end <= |tokens|::stream_kinds_len(stream) && (opening.pos as u64) <= kinds_view.length && |lookahead|::starts_fixed_array_type(kinds_view, (opening.pos as u64)) -> {
+        !(stack.goal in Goal::ConstInteger) && opening.pos < opening.end && opening.end <= |tokens|::stream_kinds_len(stream) && (opening.pos as u64) <= kinds_view.length && |lookahead|::starts_fixed_array_type(kinds_view, |tokens|::stream_structure(stream), (opening.pos as u64)) -> {
             stack.pending_type_cursor = opening;
             stack.pending_type_depth = depth;
             stack.pending_type_fallback = TypeFallback::Required;

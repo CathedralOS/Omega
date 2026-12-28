@@ -1,6 +1,8 @@
 // Unit & parity tests for `compact.omg`.
 
 use compact.omg;
+use structural.omg;
+use delimiters.omg;
 use keywords.omg;
 use punctuation.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -92,6 +94,7 @@ public machine test_all_120_compact_codes_round_trip_and_classify(
         terminates by 255u8 - code
     {
         require_true(!|compact|::stream_push_raw(stream, code, 0u32));
+        check_index(code);
         require_true(|compact|::compact_decode(code) in |compact|::TokenKind::Invalid);
         require_true(!|compact|::compact_is_trivia(code));
         require_true(!|compact|::compact_is_keyword(code));
@@ -101,6 +104,26 @@ public machine test_all_120_compact_codes_round_trip_and_classify(
             true -> reject_reserved(stream, code + 1u8),
             false -> {}
         }
+    }
+
+    machine check_index(
+        code: u8
+    )
+        crashes? Trap
+    {
+        let kinds: [u8; 1] = [code];
+        mutable words: [|structural|::StructuralWord; 1];
+        require_true(|structural|::index_structure(@kinds[..], @mutable words[..]));
+        let delimiter: bool8 = match |delimiters|::select_delimiter(code) {
+            |delimiters|::Selection::Unindexed -> false,
+            |delimiters|::Selection::Indexed { delimiter as selected } -> {
+                require_true(|delimiters|::delimiter_code(selected) == code);
+                true
+            }
+        };
+        let indexed: bool8 = delimiter || code == |compact|::KEYWORD_BASE + |keywords|::KW_MATCH;
+        require_true((words[0].any == 1u64) == indexed);
+        require_true((words[0].opens == 1u64) == (code >= |delimiters|::LEFT_BRACE && code <= |delimiters|::LEFT_PAREN));
     }
 
     machine check_all(
@@ -113,6 +136,7 @@ public machine test_all_120_compact_codes_round_trip_and_classify(
         match code < |compact|::COMPACT_KIND_COUNT {
             true -> {
                 let decoded: |compact|::TokenKind = |compact|::compact_decode(code);
+                check_index(code);
                 require_true(!(decoded in |compact|::TokenKind::Invalid));
                 require_true(|compact|::compact_reencode(decoded) == code);
                 let is_trivia: bool8 = |compact|::compact_is_trivia(code);
@@ -362,4 +386,91 @@ public machine test_literal_payload_offsets_across_large_strings(
     require_true(empty.found && empty.byte_start == 140000u32 && empty.byte_end == 140000u32);
     require_true(last.found && last.byte_start == empty.byte_end && last.byte_end == 210000u32);
     require_true(bufs.stream.token_len == 4 && bufs.stream.decoded_len == 4 && bufs.stream.decoded_byte_len == 210000);
+}
+
+public machine test_structural_events_across_word_boundaries(
+    bufs: @mutable CompactTestBufs
+)
+    satisfies CompactTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Open on bit 63, ignore a nested comma on bit 64, and skip an
+    // event-free word before the top-level comma in a partial vector.
+    |compact|::stream_init(@mutable bufs.stream, 194u32);
+    append(@mutable bufs.stream, 0u64);
+    |compact|::stream_finish(@mutable bufs.stream);
+    let kinds: @[u8] = |compact|::stream_kinds_range(@bufs.stream, 0u64, 194u64);
+    let words: @[|structural|::StructuralWord] = |compact|::stream_structure(@bufs.stream);
+    require_true(words.length == 4u64 && words[0].opens == 9223372036854775808u64 && words[1].any == 3u64 && words[2].any == 0u64 && words[3].any == 2u64);
+    require_true(|delimiters|::scan_top_level(kinds, words, 62u64, |delimiters|::Delimiter::Comma, |delimiters|::ScanScope::Input) == 193u64);
+    require_true(|delimiters|::closing_parenthesis(kinds, words, 63u64) == 65u64);
+    let visible: |structural|::Event = |structural|::next_event(words, 62u64, 64u64);
+    require_true(visible.position == 63u64 && visible.opens);
+    let clipped: |structural|::Event = |structural|::next_event(words, 62u64, 63u64);
+    require_true(clipped.position == 63u64 && !clipped.opens);
+    let empty: |structural|::Event = |structural|::next_event(words, 63u64, 63u64);
+    require_true(empty.position == 63u64 && !empty.opens);
+    let bounded: |structural|::Event = |structural|::next_event(words, 66u64, 193u64);
+    require_true(bounded.position == 193u64 && !bounded.opens);
+    |compact|::stream_init(@mutable bufs.stream, 1u32);
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 0u32));
+    |compact|::stream_finish(@mutable bufs.stream);
+    let short: @[|structural|::StructuralWord] = |compact|::stream_structure(@bufs.stream);
+    require_true(short.length == 1u64 && short[0].any == 0u64 && short[0].opens == 0u64);
+
+    machine append(
+        stream: @mutable |compact|::CompactTokenStream,
+        index: u64
+    )
+        requires index <= 194u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        terminates by 194u64 - index
+    {
+        match index < 194u64 {
+            false -> {},
+            true -> {
+                let code: u8 = match {
+                    index == 63u64 -> |delimiters|::LEFT_PAREN,
+                    index == 64u64 || index == 193u64 -> |delimiters|::COMMA,
+                    index == 65u64 -> |delimiters|::RIGHT_PAREN,
+                    _ -> |compact|::KIND_IDENTIFIER
+                };
+                require_true(|compact|::stream_push_raw(stream, code, index as u32));
+                append(stream, index + 1u64)
+            }
+        };
+    }
+}
+
+public machine test_structural_vocabulary_and_capacity(
+    bufs: @mutable CompactTestBufs
+)
+    satisfies CompactTests::run
+    crashes? Trap
+{
+    let kinds: [u8; 16] = [
+        |delimiters|::LEFT_BRACE,
+        |delimiters|::LEFT_BRACKET,
+        |delimiters|::LEFT_PAREN,
+        |delimiters|::RIGHT_BRACE,
+        |delimiters|::RIGHT_BRACKET,
+        |delimiters|::RIGHT_PAREN,
+        |delimiters|::LESS,
+        |compact|::PUNCT_BASE + |punctuation|::PUNCT_GREATER,
+        |delimiters|::COMMA,
+        |compact|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON,
+        |compact|::PUNCT_BASE + |punctuation|::PUNCT_ARROW,
+        |compact|::PUNCT_BASE + |punctuation|::PUNCT_AND_AND,
+        |compact|::PUNCT_BASE + |punctuation|::PUNCT_PIPE_PIPE,
+        |compact|::KEYWORD_BASE + |keywords|::KW_MATCH,
+        |compact|::PUNCT_BASE + |punctuation|::PUNCT_LESS_EQUAL,
+        |compact|::PUNCT_BASE + |punctuation|::PUNCT_GREATER_EQUAL
+    ];
+    mutable words: [|structural|::StructuralWord; 1];
+    require_true(|structural|::index_structure(@kinds[..0u64], @mutable words[..0u64]));
+    require_true(!|structural|::index_structure(@kinds[..], @mutable words[..0u64]));
+    require_true(|structural|::index_structure(@kinds[..], @mutable words[..]));
+    require_true(words[0].any == 16383u64 && words[0].opens == 7u64);
 }
