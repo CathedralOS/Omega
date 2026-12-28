@@ -85,10 +85,13 @@ providing `sha` (reviewed head), `merge_method` (`squash`), `commit_title` (PR
 title), and `commit_message` (exact PR body). Check admission first and read
 back the response; if unclear, inspect the PR before retrying.
 
-Fix real conflicts or failed checks, but never rebase, rebuild, or rerun tests
-just because `main` moved. Rerun affected checks only after source edits,
-conflict resolution, or changed assumptions. Never use admin bypass or alter
-repository settings to merge.
+For PRs touching `source/` or `source-rust/`, rebase onto `origin/main` and
+run the affected focused builds and tests on the rebased head. Follow
+[Omega’s verification rules](../../AGENTS.md#hard-rules) to decide whether
+a passing full application check still applies. Keep a valid pass across
+unrelated changes, even when they touch `source/`. For other PRs, rerun
+checks when edits, conflict resolution or changed assumptions affect them.
+Never use admin bypass or alter repository settings to merge.
 
 ## Confirm publication and continue
 
