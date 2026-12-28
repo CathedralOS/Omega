@@ -876,8 +876,35 @@ struct PendingControlBlock {
     block: semantic_vocabulary::BlockId,
     parameters: Vec<target_operations::TargetScalarBlockParameter>,
     structural_parameters: Vec<terminal_psi::StructuralParameterDeclaration>,
-    operations: Vec<target_operations::TargetUnitOperation>,
+    operations: PendingInstructions,
     terminator: target_operations::TargetControlTerminator,
+}
+
+/// Emit directly into the final block buffer. Annotations wait until
+/// arrivals settle, so revisiting a block never copies ownership evidence.
+#[derive(Clone)]
+pub(crate) struct PendingInstructions {
+    rows: Vec<target_operations::TargetInstruction>,
+}
+
+impl PendingInstructions {
+    #[inline]
+    pub(crate) fn push(&mut self, kind: target_operations::TargetUnitOperation) {
+        self.rows
+            .push(target_operations::TargetInstruction { kind, source: None });
+    }
+
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub(crate) fn last(&self) -> Option<&target_operations::TargetUnitOperation> {
+        self.rows.last().map(|row| &row.kind)
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &target_operations::TargetUnitOperation> {
+        self.rows.iter().map(|row| &row.kind)
+    }
 }
 
 use crate::graph_scratch::Slab;
@@ -1501,7 +1528,9 @@ pub(crate) fn lower(
                 .operations()
                 .split_last()
                 .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-            let mut operations = Vec::with_capacity(body.len());
+            let mut operations = PendingInstructions {
+                rows: Vec::with_capacity(body.len()),
+            };
             block_provenance[position] = row::ProvenanceBuilder::default();
             let provenance = &mut block_provenance[position];
             for (operation_index, operation) in body.iter().enumerate() {
@@ -1679,6 +1708,7 @@ pub(crate) fn lower(
         }
     }
     let mut blocks = Vec::with_capacity(lowered.len());
+    let contracts = super::function_contract::InstructionContracts::new(function.machine);
     for (block_position, pending) in lowered.into_iter().enumerate() {
         let mut pending =
             pending.ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
@@ -1748,18 +1778,11 @@ pub(crate) fn lower(
             block: pending.block,
             parameters: pending.parameters.into(),
             structural_parameters: pending.structural_parameters.into(),
-            operations: super::function_contract::instructions(
-                function.machine,
-                source,
-                pending.operations,
-            )?
-            .into(),
+            operations: contracts
+                .instructions(source, pending.operations.rows)?
+                .into(),
             terminator: pending.terminator,
-            terminator_metadata: target_operations::TargetOperationMetadata {
-                work: std::sync::Arc::from(source_terminal.work.as_slice()),
-                effect: source_terminal.effect,
-                ownership: std::sync::Arc::from(source_terminal.ownership.as_slice()),
-            },
+            terminator_metadata: contracts.metadata(source_terminal),
         });
     }
     let mut operations = Vec::with_capacity(

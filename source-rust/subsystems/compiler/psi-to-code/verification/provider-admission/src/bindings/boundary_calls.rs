@@ -3,17 +3,17 @@
 // when a direct syscall needs to verify every occurrence's argument contract.
 
 use super::native_binding_settlements::UniqueKeyLookup;
-use abstract_operations::AbstractOperationPlan;
+use abstract_operations::{AbstractFunction, AbstractOperation, AbstractOperationPlan};
 use semantic_vocabulary::{BoundaryMachineId, InvocationSite, MachineId, StructuralTypeId};
 use std::cell::OnceCell;
 use terminal_psi::{BoundaryMachineDeclaration, StructuralArgument, StructuralTypeDeclaration};
 
 struct Invocation<'plan> {
-    machine: MachineId,
+    caller: &'plan AbstractFunction,
     boundary: BoundaryMachineId,
     site: InvocationSite,
     scalar_count: usize,
-    structural: &'plan [StructuralArgument],
+    operation: &'plan AbstractOperation,
 }
 
 pub(crate) struct BoundaryCalls<'plan> {
@@ -34,11 +34,11 @@ impl<'plan> BoundaryCalls<'plan> {
                     let (boundary, site, arguments) =
                         crate::abstract_boundary_invocation(operation)?;
                     Some(Invocation {
-                        machine: function.machine,
+                        caller: function,
                         boundary,
                         site,
                         scalar_count: arguments.len(),
-                        structural: operation.invocation_arguments(),
+                        operation,
                     })
                 })
             })
@@ -61,7 +61,22 @@ impl<'plan> BoundaryCalls<'plan> {
     ) -> impl Iterator<Item = (MachineId, BoundaryMachineId, InvocationSite)> + '_ {
         self.rows
             .iter()
-            .map(|row| (row.machine, row.boundary, row.site))
+            .map(|row| (row.caller.machine, row.boundary, row.site))
+    }
+
+    /// Preserve function and operation order, including distinct functions with
+    /// equal IDs. Provider installation must validate the original occurrences.
+    pub(crate) fn by_caller(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            &'plan AbstractFunction,
+            impl Iterator<Item = &'plan AbstractOperation> + '_,
+        ),
+    > + '_ {
+        self.rows
+            .chunk_by(|left, right| std::ptr::eq(left.caller, right.caller))
+            .map(|rows| (rows[0].caller, rows.iter().map(|row| row.operation)))
     }
 
     pub(crate) fn arguments(
@@ -80,7 +95,7 @@ impl<'plan> BoundaryCalls<'plan> {
             .take_while(move |&index| self.rows[index].boundary == boundary)
             .map(|index| {
                 let row = &self.rows[index];
-                (row.scalar_count, row.structural)
+                (row.scalar_count, row.operation.invocation_arguments())
             })
     }
 

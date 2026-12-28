@@ -40,6 +40,12 @@ impl instruction_selection::FunctionRanges for RegisterWorkers {
     fn workers() -> usize {
         worker_budget::current_workers()
     }
+    fn join<Left: Send, Right: Send>(
+        left: impl FnOnce() -> Left + Send,
+        right: impl FnOnce() -> Right + Send,
+    ) -> (Left, Right) {
+        worker_budget::join(left, right)
+    }
     fn map<T: Send, R: Send>(jobs: Vec<T>, run: impl Fn(T) -> R + Sync + Send) -> Vec<R> {
         use worker_budget::prelude::*;
         jobs.into_par_iter().map(run).collect()

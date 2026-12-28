@@ -79,16 +79,25 @@ impl<'program> MachineContexts<'program> {
         self.for_function(function, entry)
     }
 
+    pub(crate) fn calling_policy(
+        &self,
+        function: &SelectedFunction,
+    ) -> Option<calling_conventions::CallingPolicy> {
+        self.policies?;
+        Some(
+            self.contracts
+                .function_abi(function.machine)?
+                .call_plan
+                .policy,
+        )
+    }
+
     pub(crate) fn for_function(
         &mut self,
         function: &SelectedFunction,
         entry: X86FeatureSet,
     ) -> Option<&mut FunctionMachineContext> {
-        let policy = self
-            .contracts
-            .function_abi(function.machine)?
-            .call_plan
-            .policy;
+        let policy = self.calling_policy(function)?;
         if let Some(machine) = &mut self.current {
             machine.refresh_for_function(function, policy, entry);
         } else {

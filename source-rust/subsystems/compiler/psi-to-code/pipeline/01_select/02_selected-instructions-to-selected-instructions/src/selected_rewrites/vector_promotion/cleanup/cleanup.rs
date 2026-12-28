@@ -66,7 +66,7 @@ pub(super) fn collect_vreg_uses(
     counts: &mut StampMap<usize>,
     origins: Option<&mut selected_instructions::compaction::OriginInstructionIndex>,
 ) {
-    collect_spill_uses(function, counts);
+    collect_spill_uses(function, counts, |_, _| {});
     let count_use = |register: VirtualRegisterId, reference| {
         if counts_as_use(reference) {
             *counts.get_or_insert_with(register.0, || 0) += 1;
@@ -79,10 +79,15 @@ pub(super) fn collect_vreg_uses(
     }
 }
 
-fn collect_spill_uses(function: &SelectedFunction, counts: &mut StampMap<usize>) {
+fn collect_spill_uses(
+    function: &SelectedFunction,
+    counts: &mut StampMap<usize>,
+    mut visit_register: impl FnMut(usize, &VirtualRegister),
+) {
     counts.clear();
     counts.prepare_len(function.virtual_registers.len());
-    for reg in &function.virtual_registers {
+    for (position, reg) in function.virtual_registers.iter().enumerate() {
+        visit_register(position, reg);
         if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
             *counts.get_or_insert_with(register.0, || 0) += 1;
         }

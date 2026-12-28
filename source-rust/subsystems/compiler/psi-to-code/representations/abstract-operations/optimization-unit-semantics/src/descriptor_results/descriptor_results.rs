@@ -51,8 +51,22 @@ pub fn release_reference_graph<Workers: optimization_unit::function_ranges::Func
         drop(graph);
         return;
     }
+    // A single large body can own more allocated flow rows than hundreds
+    // of small bodies. Divide teardown by the retained flow rather than by
+    // machine count, leaving the graph in place until all borrowers finish.
+    let ranges = optimization_unit::function_ranges::instruction_ranges(
+        graph.iter().map(|machine| machine.flow.len().max(1)),
+        Workers::workers(),
+    );
+    let mut remaining = graph.as_mut_slice();
+    let mut chunks = Vec::with_capacity(ranges.len());
+    for (range, _) in ranges {
+        let (chunk, tail) = remaining.split_at_mut(range.len());
+        chunks.push(chunk);
+        remaining = tail;
+    }
     let _ =
-        optimization_unit::function_ranges::map_chunks_mut::<Workers, _, _>(&mut graph, |chunk| {
+        optimization_unit::function_ranges::ordered::<Workers, _, _>(chunks.into_iter(), |chunk| {
             for machine in chunk {
                 let vacant = empty_descriptor_machine(machine.id, machine.entry, 0);
                 *machine = vacant;
@@ -514,17 +528,28 @@ impl<'a> CallableReferenceFlows<'a> {
     pub(super) fn rows(
         &self,
         range: CallableRange<'_>,
-    ) -> impl ExactSizeIterator<Item = Option<(DescriptorMachine, bool)>> {
+    ) -> impl ExactSizeIterator<Item = Option<CallableFlow>> {
         let prepared = &self.prepared;
         let mut reused = range.reused.into_vec().into_iter();
         range.indices.map(move |index| {
             if let Some(row) = reused.next().flatten() {
                 let vacant = empty_descriptor_machine(row.id, row.entry, 0);
-                return Some((std::mem::replace(row, vacant), false));
+                // Reusing the admission graph supplies actual-place types. It
+                // does not change which functions need storage flow after
+                // projection. Release the same rows as a fresh projection.
+                return Some(CallableFlow {
+                    graph: std::mem::replace(row, vacant),
+                    minimal: false,
+                    retain_storage: self.full_required[index],
+                });
             }
             let function = prepared.functions[index];
             if !self.full_required[index] {
-                return Some((callable_actual_places(function), true));
+                return Some(CallableFlow {
+                    graph: callable_actual_places(function),
+                    minimal: true,
+                    retain_storage: false,
+                });
             }
             adapt(
                 self.types,
@@ -543,8 +568,21 @@ impl<'a> CallableReferenceFlows<'a> {
                 &|_, _| false,
                 prepared.track_native_address_effects,
             )
+            .map(|(graph, minimal)| CallableFlow {
+                graph,
+                minimal,
+                retain_storage: true,
+            })
         })
     }
+}
+
+/// Keep full input checks for a reused admission graph even when its
+/// descriptor storage can be retired before callable reachability.
+pub(super) struct CallableFlow {
+    pub(super) graph: DescriptorMachine,
+    pub(super) minimal: bool,
+    pub(super) retain_storage: bool,
 }
 
 struct CallableBearingTypes<'a> {
@@ -1063,10 +1101,11 @@ fn classify_callable_flow_requirement(
                 }
             }
         }
+        const_bools.sort_unstable();
         for check_block in &function.blocks {
             for check_node in check_block.nodes() {
                 if let O::Conditional { condition, .. } = check_node.operation
-                    && const_bools.contains(condition)
+                    && const_bools.binary_search(condition).is_ok()
                 {
                     return CallableFlowRequirement::LocalFull;
                 }
@@ -1176,7 +1215,10 @@ pub(super) fn invocation_control_flow(
     if sites.is_empty() {
         return Some(graph);
     }
-    sites.sort_unstable();
+    if !sites.is_sorted() {
+        sites.sort_unstable();
+    }
+    let empty_ends: std::sync::Arc<[PlaceId]> = std::sync::Arc::from([]);
     let predicated = !flow.payload_edge_predicates.is_empty();
     if predicated {
         graph.payload_edge_predicates = flow.payload_edge_predicates;
@@ -1186,10 +1228,17 @@ pub(super) fn invocation_control_flow(
     }
     for block in &function.blocks {
         let mut start = (block.id, 0);
+        // Several invocations may have the same owning operation. A cursor
+        // over this block's sites visits each once, even with owned cleanups.
+        let mut cursor = sites.partition_point(|&(id, _)| id < block.id);
         for (index, node) in block.metadata.iter().enumerate() {
             let position = (block.id, u32::try_from(index).ok()?);
+            let invocation = sites.get(cursor) == Some(&position);
+            while sites.get(cursor) == Some(&position) {
+                cursor += 1;
+            }
             if start != position
-                && (sites.binary_search(&position).is_ok()
+                && (invocation
                     || predicated
                         && (!node.successors.is_empty()
                             || graph.payload_scalar_definitions.contains_key(&position)
@@ -1198,7 +1247,7 @@ pub(super) fn invocation_control_flow(
                 graph.flow.insert(
                     start,
                     DescriptorFlowStep {
-                        successors: vec![control_edge(None, position)],
+                        successors: vec![control_edge(None, position, &empty_ends)],
                         ..Default::default()
                     },
                 );
@@ -1211,7 +1260,9 @@ pub(super) fn invocation_control_flow(
                         successors: node
                             .successors
                             .iter()
-                            .map(|edge| control_edge(Some(edge.psi_edge), (edge.target, 0)))
+                            .map(|edge| {
+                                control_edge(Some(edge.psi_edge), (edge.target, 0), &empty_ends)
+                            })
                             .collect(),
                         ..Default::default()
                     },
@@ -1228,9 +1279,10 @@ pub(super) fn invocation_control_flow(
 fn control_edge(
     edge: Option<semantic_vocabulary::EdgeId>,
     target: (BlockId, u32),
+    empty_ends: &std::sync::Arc<[PlaceId]>,
 ) -> DescriptorFlowEdge {
     DescriptorFlowEdge {
-        borrowed_header_ends: std::sync::Arc::from([]),
+        borrowed_header_ends: std::sync::Arc::clone(empty_ends),
         edge,
         effects: Vec::new(),
         definitions: Vec::new(),

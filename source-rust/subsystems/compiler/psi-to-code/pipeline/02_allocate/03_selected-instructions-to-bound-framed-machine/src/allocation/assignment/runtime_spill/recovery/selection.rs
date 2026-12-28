@@ -86,7 +86,7 @@ impl<'ranges> FailedDomain<'ranges> {
         let members = index.components.members(leader);
         let failed_unit_mask = index.component_unit_mask(leader);
         if let [member] = members.as_slice() {
-            let raw_neighbors = index.register_neighbors(ranges, *member);
+            let raw_neighbors = index.register_neighbors(*member);
             let neighbors: Vec<VirtualRegisterId> = raw_neighbors
                 .iter()
                 .copied()
@@ -196,7 +196,7 @@ impl<'ranges> FailedDomain<'ranges> {
                     direct_stamp[m_idx] = stamp;
                     direct_counts[m_idx] += 1;
                 }
-                for &other in index.register_neighbors(ranges, member).iter() {
+                for &other in index.register_neighbors(member) {
                     if !index.units_overlap_mask(other, failed_unit_mask) {
                         continue;
                     }
@@ -237,10 +237,10 @@ impl<'ranges> FailedDomain<'ranges> {
                     .collect();
                 (pressure, direct_pressure)
             } else {
-                Self::collect_multi_member_pressures(&members, failed_unit_mask, ranges, index)
+                Self::collect_multi_member_pressures(&members, failed_unit_mask, index)
             }
         } else {
-            Self::collect_multi_member_pressures(&members, failed_unit_mask, ranges, index)
+            Self::collect_multi_member_pressures(&members, failed_unit_mask, index)
         };
         Self {
             function,
@@ -259,7 +259,6 @@ impl<'ranges> FailedDomain<'ranges> {
     fn collect_multi_member_pressures(
         members: &[VirtualRegisterId],
         failed_unit_mask: RegisterMask,
-        ranges: &FunctionLiveRanges,
         index: &BatchFunctionIndex,
     ) -> (
         Vec<(VirtualRegisterId, usize)>,
@@ -269,7 +268,7 @@ impl<'ranges> FailedDomain<'ranges> {
         let mut direct_covered = Vec::new();
         for &member in members {
             direct_covered.push((member, member));
-            for &other in index.register_neighbors(ranges, member).iter() {
+            for &other in index.register_neighbors(member) {
                 if !index.units_overlap_mask(other, failed_unit_mask) {
                     continue;
                 }
@@ -407,13 +406,11 @@ impl<'ranges> FailedDomain<'ranges> {
         };
         if let Some(index) = self.index {
             let victim_unit_mask = index.component_unit_mask(victim);
-            // Interference is symmetric. The batch already indexed every pending
-            // failure and its tied/edge peers. Query those rows instead of scanning
-            // the entire graph to build a reverse row for each spill victim.
+            // Interference is symmetric. Search each tied peer in its sorted row.
             let victims = components.members_slice(component);
             let interferes_with_victim = |leader| {
                 components.members_slice(leader).iter().any(|&member| {
-                    let neighbors = index.register_neighbors(self.ranges, member);
+                    let neighbors = index.register_neighbors(member);
                     if victims.len() == 1 {
                         neighbors.binary_search(&component).is_ok()
                     } else {

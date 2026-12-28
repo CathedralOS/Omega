@@ -2,6 +2,7 @@
 
 use super::known_integers::KnownUnitInteger;
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::control_flow::PendingInstructions;
 use crate::target_lowering::control_flow::scalar_sources::runtime_indices;
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
@@ -30,7 +31,7 @@ pub(crate) fn lower_write_only_primitive_store(
     scalar_homes: &DenseIdMap<ValueId, TargetUnitScalarHomeRequirement>,
     block_value: Option<target_operations::TargetScalarBlockValue>,
     scalar_sources: &crate::target_lowering::control_flow::scalar_sources::ScalarSources<'_>,
-    operations: &mut Vec<TargetUnitOperation>,
+    operations: &mut PendingInstructions,
     provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
 ) -> Result<(), LoweringError> {
     let AbstractOperation::WriteOnlyPrimitiveStore {

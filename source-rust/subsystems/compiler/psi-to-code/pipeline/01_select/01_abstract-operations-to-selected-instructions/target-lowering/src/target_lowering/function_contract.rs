@@ -4,72 +4,94 @@
 //! has already been admitted; independent correspondence checks remain in stage 03.
 
 use crate::target_lowering::LoweringError;
-use target_operations::TargetStructuralContract;
+use std::sync::Arc;
+use target_operations::{TargetOperationMetadata, TargetStructuralContract};
 
-/// Attach the admitted instruction obligations while both stage inputs are available.
-/// Cleanup calls have a cleanup owner, not a second authored instruction identity.
-pub(crate) fn instructions(
+/// Per-function evidence shared by the block terminators and ordinary
+/// instructions. Each function owns one empty event slice.
+pub(super) struct InstructionContracts {
     machine: semantic_vocabulary::MachineId,
-    block: &optimization_unit::OptimizationBlock,
-    operations: Vec<target_operations::TargetUnitOperation>,
-) -> Result<Vec<target_operations::TargetInstruction>, LoweringError> {
-    use target_operations::{
-        TargetInstruction, TargetInstructionSource, TargetOperationMetadata, TargetUnitOperation,
-    };
-    let invalid = |reason| LoweringError::InstructionMetadata {
-        machine,
-        block: block.id,
-        reason,
-    };
-    let mut body = block.nodes();
-    body.next_back()
-        .ok_or_else(|| invalid("instruction block has no terminator"))?;
-    // Lowering appends synthesized cleanup calls after the block's authored
-    // operations, so the first `CleanupCall` marks the end of the 1:1 prefix
-    // that maps back to `block.nodes()`.
-    let ordinary_count = operations
-        .iter()
-        .position(|operation| matches!(operation, TargetUnitOperation::CleanupCall { .. }))
-        .unwrap_or(operations.len());
-    if ordinary_count != body.len() {
-        return Err(invalid("target instruction roster differs from its input"));
+    empty_ownership: Arc<[optimization_unit::OwnershipEvent]>,
+}
+
+impl InstructionContracts {
+    pub(super) fn new(machine: semantic_vocabulary::MachineId) -> Self {
+        Self {
+            machine,
+            empty_ownership: Arc::from([]),
+        }
     }
-    let mut instructions = Vec::with_capacity(operations.len());
-    for (operation_position, kind) in operations.into_iter().enumerate() {
-        let source = if operation_position < ordinary_count {
-            let node = body
-                .next()
-                .ok_or_else(|| invalid("missing source instruction"))?;
-            let result = match node.definitions.as_slice() {
-                [] => None,
-                [result] => Some(*result),
-                _ => {
-                    return Err(invalid(
-                        "target instruction has more than one scalar definition",
-                    ));
-                }
-            };
-            Some(TargetInstructionSource {
-                operation: node
-                    .operation
-                    .psi_operation()
-                    .ok_or_else(|| invalid("nonterminal instruction has no operation identity"))?,
-                result,
-                metadata: TargetOperationMetadata {
-                    work: std::sync::Arc::from(node.work.as_slice()),
-                    effect: node.effect,
-                    ownership: std::sync::Arc::from(node.ownership.as_slice()),
-                },
-            })
-        } else {
-            if !matches!(kind, TargetUnitOperation::CleanupCall { .. }) {
-                return Err(invalid("ordinary instruction follows a cleanup call"));
-            }
-            None
+
+    pub(super) fn metadata(
+        &self,
+        node: &optimization_unit::OptimizationNodeMetadata,
+    ) -> TargetOperationMetadata {
+        TargetOperationMetadata {
+            work: Arc::from(node.work.as_slice()),
+            effect: node.effect,
+            ownership: match node.ownership.as_slice() {
+                [] => Arc::clone(&self.empty_ownership),
+                events => Arc::from(events),
+            },
+        }
+    }
+
+    /// Attach the admitted instruction obligations while both stage inputs are available.
+    /// Synthesized cleanup calls carry their own cleanup owner.
+    pub(super) fn instructions(
+        &self,
+        block: &optimization_unit::OptimizationBlock,
+        mut instructions: Vec<target_operations::TargetInstruction>,
+    ) -> Result<Vec<target_operations::TargetInstruction>, LoweringError> {
+        use target_operations::{TargetInstructionSource, TargetUnitOperation};
+        let invalid = |reason| LoweringError::InstructionMetadata {
+            machine: self.machine,
+            block: block.id,
+            reason,
         };
-        instructions.push(TargetInstruction { source, kind });
+        let mut body = block.nodes();
+        body.next_back()
+            .ok_or_else(|| invalid("instruction block has no terminator"))?;
+        // Lowering appends synthesized cleanup calls after the block's authored
+        // operations, so the first `CleanupCall` marks the end of the 1:1 prefix
+        // that maps back to `block.nodes()`.
+        let ordinary_count = instructions
+            .iter()
+            .position(|row| matches!(row.kind, TargetUnitOperation::CleanupCall { .. }))
+            .unwrap_or(instructions.len());
+        if ordinary_count != body.len() {
+            return Err(invalid("target instruction roster differs from its input"));
+        }
+        for (operation_position, row) in instructions.iter_mut().enumerate() {
+            row.source = if operation_position < ordinary_count {
+                let node = body
+                    .next()
+                    .ok_or_else(|| invalid("missing source instruction"))?;
+                let result = match node.definitions.as_slice() {
+                    [] => None,
+                    [result] => Some(*result),
+                    _ => {
+                        return Err(invalid(
+                            "target instruction has more than one scalar definition",
+                        ));
+                    }
+                };
+                Some(TargetInstructionSource {
+                    operation: node.operation.psi_operation().ok_or_else(|| {
+                        invalid("nonterminal instruction has no operation identity")
+                    })?,
+                    result,
+                    metadata: self.metadata(node.metadata),
+                })
+            } else {
+                if !matches!(row.kind, TargetUnitOperation::CleanupCall { .. }) {
+                    return Err(invalid("ordinary instruction follows a cleanup call"));
+                }
+                None
+            };
+        }
+        Ok(instructions)
     }
-    Ok(instructions)
 }
 
 pub(super) fn retain_storage(
@@ -96,11 +118,12 @@ pub(super) fn retain_storage(
 
 #[cfg(test)]
 mod tests {
-    use super::instructions;
+    use super::InstructionContracts;
     use abstract_operations::AbstractOperation;
     use arena::NumericId;
     use optimization_unit::{
-        EffectLink, OptimizationBlock, OptimizationNodeMetadata, PsiProvenance, WorkSettlement,
+        EffectLink, OptimizationBlock, OptimizationNodeMetadata, OwnershipEvent, PsiProvenance,
+        WorkSettlement,
     };
     use semantic_vocabulary::{MachineId, OperationId, PlaceId, ScalarType};
     use target_operations::TargetUnitOperation;
@@ -171,6 +194,9 @@ mod tests {
                     node: 1,
                 },
             });
+        annotations[0]
+            .ownership
+            .push(OwnershipEvent::ClaimTransfer(vec![id(8)]));
         let block = OptimizationBlock::new(block_id, vec![], vec![], operations, annotations);
         let rows = vec![
             TargetUnitOperation::DecomposeStructuralValue {
@@ -184,7 +210,15 @@ mod tests {
                 value: true,
             },
         ];
-        let retained = instructions(id::<MachineId>(1), &block, rows.clone()).unwrap();
+        let contracts = InstructionContracts::new(id::<MachineId>(1));
+        let publish = |operations: Vec<TargetUnitOperation>| {
+            let pending = operations
+                .into_iter()
+                .map(|kind| target_operations::TargetInstruction { kind, source: None })
+                .collect();
+            contracts.instructions(&block, pending)
+        };
+        let retained = publish(rows.clone()).unwrap();
         assert_eq!(retained.len(), 2);
         let partition = retained[0].source.as_ref().unwrap();
         assert_eq!(partition.operation, operation);
@@ -200,6 +234,10 @@ mod tests {
         );
         let scalar = retained[1].source.as_ref().unwrap();
         assert_eq!(scalar.operation, following);
+        assert_eq!(
+            scalar.metadata.ownership.as_ref(),
+            block.metadata[1].ownership.as_slice()
+        );
         assert_eq!(scalar.result, Some(block.metadata[1].definitions[0]));
         assert_eq!(retained[0].kind, rows[0]);
         assert_eq!(retained[1].kind, rows[1]);
@@ -210,7 +248,7 @@ mod tests {
         duplicate.insert(0, rows[0].clone());
         for malformed in [missing, duplicate] {
             assert!(matches!(
-                instructions(id::<MachineId>(1), &block, malformed),
+                publish(malformed),
                 Err(crate::target_lowering::LoweringError::InstructionMetadata {
                     reason: "target instruction roster differs from its input",
                     ..

@@ -18,7 +18,7 @@
 
 mod call_validation;
 
-use abstract_operations::AbstractOperationPlan;
+use crate::bindings::boundary_calls::BoundaryCalls;
 use call_validation::validate_installed_provider_calls;
 use operation_evidence::provider_calls::InstalledProviderCallEvidence;
 use semantic_vocabulary::{InvocationSite, MachineId, OperationId};
@@ -86,10 +86,11 @@ impl AdmittedProviderInstallation {
 }
 
 pub(crate) fn admit_provider_installation_with_projection(
-    plan: &AbstractOperationPlan,
+    boundary_calls: &BoundaryCalls<'_>,
     artifact: terminal_codec::TerminalArtifactView<'_>,
     selected: &[SelectedProviderAdapter],
 ) -> Result<AdmittedProviderInstallation, ProviderInstallationError> {
+    let plan = boundary_calls.plan();
     if artifact.identity() != plan.psi {
         return Err(ProviderInstallationError::TerminalIdentityMismatch);
     }
@@ -98,7 +99,8 @@ pub(crate) fn admit_provider_installation_with_projection(
         select_provider_candidates(&plan.provider_candidates, &plan.identities, selected)?;
     let installation = psi_provider_selections::admit_provider_installation(artifact, &selections)
         .map_err(ProviderInstallationError::PsiAdmission)?;
-    let installed_calls = validate_installed_provider_calls(plan, module, &installed_candidates)?;
+    let installed_calls =
+        validate_installed_provider_calls(boundary_calls, module, &installed_candidates)?;
     Ok(AdmittedProviderInstallation {
         terminal_selection: installation,
         installed_candidates,

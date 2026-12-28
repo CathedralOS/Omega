@@ -344,6 +344,8 @@ fn static_calls_preserve_actuals_positions_and_dead_blocks_across_flow_reuse() {
         full.boundary_adjusted.reverse();
         let reused =
             project::<TwoRanges>(&catalog, &[], &[], &functions, Some(full), invalidated).unwrap();
+        assert!(reused.graph[0].flow.len() < 10);
+        assert!(reused.graph[1].flow.is_empty());
         assert_eq!(
             reachable_callable_invocations(&reused, [machine(1)]).unwrap(),
             reached

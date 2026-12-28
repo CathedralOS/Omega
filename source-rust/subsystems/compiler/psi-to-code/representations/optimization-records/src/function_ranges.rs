@@ -4,6 +4,16 @@
 
 pub trait FunctionRanges {
     fn workers() -> usize;
+
+    /// Fork independent stage work on this scheduler. The sequential
+    /// scheduler and deterministic test schedulers evaluate in input order.
+    fn join<Left: Send, Right: Send>(
+        left: impl FnOnce() -> Left + Send,
+        right: impl FnOnce() -> Right + Send,
+    ) -> (Left, Right) {
+        (left(), right())
+    }
+
     fn map<T: Send, R: Send>(jobs: Vec<T>, run: impl Fn(T) -> R + Sync + Send) -> Vec<R>;
 }
 

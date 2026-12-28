@@ -32,8 +32,10 @@ impl Eq for SelectedBlocks {}
 
 pub struct BlockEntry {
     block: SelectedBlock,
-    lookup: OnceLock<BlockLookup>, // Cleared on every mutable detach; never shared across mutated clones.
-    slot_summary: OnceLock<BlockSlotSummary>, // Cleared on every mutable detach.
+    // Keep the block itself compact through selection and rewriting. Only
+    // analyses that query a block allocate its indexes.
+    lookup: OnceLock<Box<BlockLookup>>,
+    slot_summary: OnceLock<Box<BlockSlotSummary>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -732,7 +734,7 @@ impl BlockEntry {
                     )
                 });
             }
-            BlockLookup {
+            Box::new(BlockLookup {
                 fixed_definition_bits: scratch.fixed_definition_bits.finish(),
                 materialize_definition_bits: materialize_definition_bits.finish(),
                 maximum_instruction: maximum,
@@ -757,7 +759,7 @@ impl BlockEntry {
                 register_instruction_spans: OnceLock::new(),
                 copy_affinities,
                 has_malformed_copy,
-            }
+            })
         })
     }
 
@@ -902,7 +904,7 @@ impl BlockEntry {
             }
             slot_summary.non_load_register_bits = non_load_register_bits.finish();
             slot_summary.loads_register_bits = loads_register_bits.finish();
-            slot_summary
+            Box::new(slot_summary)
         })
     }
 }
@@ -925,14 +927,8 @@ impl fmt::Debug for BlockEntry {
 // entries drop their lazy lookup and slot summaries before mutation.
 fn detach(entry: &mut Arc<BlockEntry>) -> &mut SelectedBlock {
     let entry = Arc::make_mut(entry);
-    // Most rewrites run before either analysis. Avoid moving the storage
-    // for a large, uninitialized lookup out of the block on each mutation.
-    if entry.lookup.get().is_some() {
-        entry.lookup = OnceLock::new();
-    }
-    if entry.slot_summary.get().is_some() {
-        entry.slot_summary = OnceLock::new();
-    }
+    entry.lookup.take();
+    entry.slot_summary.take();
     &mut entry.block
 }
 

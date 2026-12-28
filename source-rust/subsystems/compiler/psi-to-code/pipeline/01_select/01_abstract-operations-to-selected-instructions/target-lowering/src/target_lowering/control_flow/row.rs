@@ -1,10 +1,9 @@
 // Bundles the per-block lowering context passed into each operation lowerer so
 // handlers can split borrows between read-only metadata and mutable outputs.
 
-use super::LiveDefinitions;
+use super::{LiveDefinitions, PendingInstructions};
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use semantic_vocabulary::{EdgeId, OperationId};
-use target_operations::TargetUnitOperation;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ProvenanceBuilder {
@@ -16,7 +15,7 @@ pub(crate) type RowParts<'s, 'a> = (
     &'a optimization_unit::PsiOptimizationFunction,
     &'a StructuralTypeLookup<'a>,
     &'s mut LiveDefinitions<'a>,
-    &'s mut Vec<TargetUnitOperation>,
+    &'s mut PendingInstructions,
     &'s mut ProvenanceBuilder,
 );
 
@@ -24,7 +23,7 @@ pub(crate) type RowView<'s, 'a> = (
     &'a optimization_unit::PsiOptimizationFunction,
     &'a StructuralTypeLookup<'a>,
     &'s LiveDefinitions<'a>,
-    &'s mut Vec<TargetUnitOperation>,
+    &'s mut PendingInstructions,
     &'s mut ProvenanceBuilder,
 );
 
@@ -33,7 +32,7 @@ pub(crate) struct RowSite<'s, 'a> {
     pub(crate) inlined_origins: &'a abstract_operations::InlinedProvenanceOrigins, // Caller inlined provenance origins.
     pub(crate) types: &'a StructuralTypeLookup<'a>, // Unit structural type and layout catalog.
     pub(crate) live: &'s mut LiveDefinitions<'a>, // Dominator-scoped and flow-sensitive live state.
-    pub(crate) operations: &'s mut Vec<TargetUnitOperation>, // Output buffer for the current basic block.
+    pub(crate) operations: &'s mut PendingInstructions, // Output buffer for the current basic block.
     pub(crate) provenance: &'s mut ProvenanceBuilder, // Psi operation/edge provenance recorded for this block.
 }
 
@@ -43,7 +42,7 @@ impl<'s, 'a> RowSite<'s, 'a> {
         inlined_origins: &'a abstract_operations::InlinedProvenanceOrigins,
         types: &'a StructuralTypeLookup<'a>,
         live: &'s mut LiveDefinitions<'a>,
-        operations: &'s mut Vec<TargetUnitOperation>,
+        operations: &'s mut PendingInstructions,
         provenance: &'s mut ProvenanceBuilder,
     ) -> Self {
         Self {

@@ -20,6 +20,7 @@ use super::super::control_flow::scalar_sources::ScalarSources;
 use super::super::scalar_abi::fixed_native_integer_shape;
 use super::known_integers::{KnownUnitInteger, insert_known_unit_integer, insert_scalar_home};
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::control_flow::PendingInstructions;
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::AbstractOperation;
@@ -58,7 +59,7 @@ pub(crate) fn lower_boundary_call(
         PlaceId,
         (OperationId, StructuralTypeDeclaration, Vec<u8>),
     >,
-    operations: &mut Vec<TargetUnitOperation>,
+    operations: &mut PendingInstructions,
     provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
 ) -> Result<(), LoweringError> {
     #[allow(

@@ -5,6 +5,7 @@ use super::super::structural_layout::{
     checked_align_up_u32, resolve_structural_projection_path, structural_shape,
 };
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::control_flow::PendingInstructions;
 use crate::target_lowering::control_flow::scalar_sources::{ScalarSources, runtime_indices};
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
@@ -13,7 +14,7 @@ use semantic_vocabulary::{MachineId, OperationId, PlaceId, StructuralTypeId};
 use target_operations::StructuralArgumentDerivation as Derivation;
 use target_operations::{
     TargetStructuralArgument, TargetStructuralArgumentSource, TargetStructuralHomeRequirement,
-    TargetStructuralParameter, TargetUnitOperation,
+    TargetStructuralParameter,
 };
 use terminal_psi::{StructuralAccess, StructuralMultiplicity, StructuralTypeShape};
 
@@ -34,7 +35,7 @@ pub(crate) fn lower_structural_argument(
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
     local_homes: &DenseIdMap<PlaceId, crate::target_lowering::control_flow::LiveStructuralHome<'_>>,
     established_views: &DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
-    operations: &[TargetUnitOperation],
+    operations: &PendingInstructions,
     scalar_sources: &ScalarSources<'_>,
 ) -> Result<TargetStructuralArgument, LoweringError> {
     let owner_home = owned_owner_home(

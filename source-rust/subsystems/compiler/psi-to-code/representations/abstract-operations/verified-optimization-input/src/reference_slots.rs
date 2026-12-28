@@ -293,41 +293,77 @@ fn trace_origin(machine: MachineId, origin: &DescriptorStoredOrigin) {
     }
 }
 
-fn type_may_contain_reference(types: &Types<'_>, structural_type: StructuralTypeId) -> bool {
-    types.index.find(structural_type).is_none() || types.index.contains_reference(structural_type)
+fn type_may_contain_reference(
+    index: &StructuralTypeIndex<'_>,
+    structural_type: StructuralTypeId,
+) -> bool {
+    index.find(structural_type).is_none() || index.contains_reference(structural_type)
 }
 
-fn function_reference_demand(
-    header: &AbstractFunction,
-    unit_function: &optimization_unit::PsiOptimizationFunction,
-    types: &Types<'_>,
-) -> (bool, bool) {
-    let mut needs_observations = header
-        .structural_parameters
-        .iter()
-        .any(|parameter| type_may_contain_reference(types, parameter.structural_type))
-        || unit_function
-            .blocks
+// The seed takes these exact block parameters and operation buffers. Classify
+// them during the call scan before the transfer, while the header still owns
+// the blocks. No optimization runs between this scan and catalog construction.
+pub(super) struct FunctionDemand {
+    machine: MachineId,
+    needs_observations: bool,
+    has_borrow_at: bool,
+}
+
+impl FunctionDemand {
+    pub(super) fn new(function: &AbstractFunction, index: &StructuralTypeIndex<'_>) -> Self {
+        let needs_observations = function
+            .structural_parameters
             .iter()
-            .flat_map(|block| block.structural_parameters.iter())
-            .any(|parameter| type_may_contain_reference(types, parameter.structural_type));
-    let mut has_borrow_at = false;
-    for operation in unit_function.operations() {
-        if matches!(operation, AbstractOperation::BorrowAt { .. }) {
-            has_borrow_at = true;
-            needs_observations = true;
-        } else if !needs_observations
-            && operation.structural_result().is_some_and(|(_, result)| {
-                type_may_contain_reference(types, result.structural_type)
-            })
-        {
-            needs_observations = true;
-        }
-        if has_borrow_at && needs_observations {
-            break;
+            .any(|parameter| type_may_contain_reference(index, parameter.structural_type))
+            || function
+                .blocks
+                .iter()
+                .flat_map(|block| block.structural_parameters.iter())
+                .any(|parameter| type_may_contain_reference(index, parameter.structural_type));
+        Self {
+            machine: function.machine,
+            needs_observations,
+            has_borrow_at: false,
         }
     }
-    (needs_observations, has_borrow_at)
+
+    pub(super) fn observe(
+        &mut self,
+        operation: &AbstractOperation,
+        index: &StructuralTypeIndex<'_>,
+    ) {
+        if matches!(operation, AbstractOperation::BorrowAt { .. }) {
+            self.has_borrow_at = true;
+            self.needs_observations = true;
+        } else if !self.needs_observations
+            && operation.structural_result().is_some_and(|(_, result)| {
+                type_may_contain_reference(index, result.structural_type)
+            })
+        {
+            self.needs_observations = true;
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ReferenceDemand {
+    observations_needed: FlatIdSet<MachineId>,
+    borrow_at_machines: FlatIdSet<MachineId>,
+}
+
+impl ReferenceDemand {
+    pub(super) fn record(&mut self, function: FunctionDemand) {
+        if function.needs_observations {
+            self.observations_needed.insert(function.machine);
+        }
+        if function.has_borrow_at {
+            self.borrow_at_machines.insert(function.machine);
+        }
+    }
+
+    pub(super) fn has_borrow_at(&self) -> bool {
+        !self.borrow_at_machines.is_empty()
+    }
 }
 
 struct Types<'a> {
@@ -398,6 +434,7 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
     unit: &optimization_unit::PsiOptimizationUnit,
     calls: &crate::native_calls::NativeCalls,
     call_graph: &crate::native_calls::DescriptorCallGraph,
+    demand: ReferenceDemand,
 ) -> (
     StoredEffectCatalog,
     Option<optimization_unit_semantics::descriptor_results::ReusableReferenceGraph>,
@@ -417,11 +454,6 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
     let unit_sorted = unit_functions
         .windows(2)
         .all(|pair| pair[0].machine < pair[1].machine);
-    let aligned_functions = plan_functions.len() == unit_functions.len()
-        && plan_functions
-            .iter()
-            .zip(unit_functions.iter())
-            .all(|(plan_fn, unit_fn)| plan_fn.machine == unit_fn.machine);
     let foreign = |boundary| {
         input
             .boundary_calls
@@ -431,45 +463,10 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
     let trace_check_sites = std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some();
     let has_access_views = !types.catalog.access_views().is_empty();
     let candidates = indexed_candidates(plan_functions.iter(), types.catalog, &types.index);
-    let demand_parts = optimization_unit::function_ranges::map_ranges::<Workers, _>(
-        plan_functions.len(),
-        |range| {
-            let mut local_obs = Vec::new();
-            let mut local_borrow = Vec::new();
-            for position in range {
-                let function = &plan_functions[position];
-                let unit_function = if aligned_functions {
-                    &unit_functions[position]
-                } else {
-                    let Some(found) =
-                        find_unit_function(unit_functions, unit_sorted, function.machine)
-                    else {
-                        continue;
-                    };
-                    found
-                };
-                let (needs_observations, has_borrow_at) =
-                    function_reference_demand(function, unit_function, types);
-                if needs_observations {
-                    local_obs.push(function.machine);
-                }
-                if has_borrow_at {
-                    local_borrow.push(function.machine);
-                }
-            }
-            (local_obs, local_borrow)
-        },
-    );
-    let mut observations_needed = FlatIdSet::new();
-    let mut borrow_at_machines = FlatIdSet::new();
-    for (local_obs, local_borrow) in demand_parts {
-        for machine in local_obs {
-            observations_needed.insert(machine);
-        }
-        for machine in local_borrow {
-            borrow_at_machines.insert(machine);
-        }
-    }
+    let ReferenceDemand {
+        observations_needed,
+        borrow_at_machines,
+    } = demand;
     let mut effects = StoredEffects {
         native_roots: FlatIdMap::new(),
         provider_outputs: FlatIdMap::new(),

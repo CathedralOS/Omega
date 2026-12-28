@@ -2222,14 +2222,9 @@ pub(super) fn if_convert_diamonds_core(
     }
 
     if block_states.iter().any(|state| state.is_removed()) {
-        let kept: Vec<SelectedBlock> = function
+        function
             .blocks
-            .iter()
-            .enumerate()
-            .filter(|&(block_index, _)| !block_states[block_index].is_removed())
-            .map(|(_, block)| block.clone())
-            .collect();
-        function.blocks = SelectedBlocks::from(kept);
+            .retain_indexed(|block_index, _| !block_states[block_index].is_removed());
     }
 
     true

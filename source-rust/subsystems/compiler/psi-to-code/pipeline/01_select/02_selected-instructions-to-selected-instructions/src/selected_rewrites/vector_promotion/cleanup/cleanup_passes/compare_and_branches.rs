@@ -1472,16 +1472,11 @@ pub(crate) fn fold_constant_branches_with_scratch(
                 // Frame layout rejects outgoing argument slots when no non-tail call survives.
                 let outgoing_escaped = !live_outgoing_slots.is_empty() && !has_live_non_tail_call;
                 if !origin_escaped && !drops_protected && !outgoing_escaped {
-                    let kept: Vec<SelectedBlock> = function
-                        .blocks
-                        .iter()
-                        .enumerate()
-                        .filter(|&(block_index, _)| reachable[block_index])
-                        .map(|(_, block)| block.clone())
-                        .collect();
                     let calls_before = function.calls.len();
                     let foreign_before = function.normalized_foreign_calls.len();
-                    function.blocks = SelectedBlocks::from(kept);
+                    function
+                        .blocks
+                        .retain_indexed(|block_index, _| reachable[block_index]);
                     function
                         .calls
                         .retain(|call| !dead_insts.contains(call.instruction.0));

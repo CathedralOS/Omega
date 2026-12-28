@@ -64,8 +64,11 @@ pub(crate) mod optimized {
     use target::NativeTarget;
     use verified_optimization_input::AdmittedLoweringFacts;
 
-    use crate::preparation::{NativeCallableBindings, PreparedCallableInvocations};
+    use crate::preparation::{CallableProjection, NativeCallableBindings};
     use crate::target_lowering::{AdmittedBoundarySettlement, LoweringError};
+    use verified_optimization_input::publication::{
+        OptimizedProgramProjection, SemanticEmissionFacts,
+    };
 
     /// The two ways a target body can name a private function are a retained
     /// foreign call that materializes a callback, and an installed gate that
@@ -156,9 +159,10 @@ pub(crate) mod optimized {
         .ok_or_else(|| {
             preparation_error(crate::preparation::TargetOperationAuditError::custody())
         })?;
-        let invocations = PreparedCallableInvocations::new_reusing::<Workers>(
+        let roots = NativeCallableBindings::from_admission(&lowering_facts);
+        let callable_projection = CallableProjection::new::<Workers>(
             unit,
-            &NativeCallableBindings::from_admission(&lowering_facts),
+            &roots,
             reusable_reference_graph,
             invalidated_machines,
         )
@@ -167,7 +171,11 @@ pub(crate) mod optimized {
                 crate::preparation::TargetOperationAuditError::CallableValueProvenance { reason },
             )
         })?;
-        let mut facts = crate::emission_facts::project::<Workers>(&optimized, &lowering_facts);
+        let projection = OptimizedProgramProjection {
+            selection: optimized.selections().identity(),
+            terminal: unit.psi,
+            final_unit: unit.identity,
+        };
         let mut descriptors: Vec<_> = optimized
             .plan()
             .callables
@@ -193,7 +201,7 @@ pub(crate) mod optimized {
         } else {
             std::borrow::Cow::Owned(unit)
         };
-        let (program, prepared) = super::coordination::lower_and_prepare::<Workers>(
+        let (program, prepared, emission) = super::coordination::lower_and_prepare::<Workers>(
             &plan,
             input,
             target,
@@ -212,11 +220,13 @@ pub(crate) mod optimized {
                 eliminate_invariants: selections
                     .contains(optimization_core::Optimization::InvariantBlockParameterElimination),
             },
-            &invocations,
+            callable_projection,
             selections.identity(),
             budget_per_pass,
         )
         .map_err(|error| error.with_boundary_context(&plan))?;
+        let mut facts =
+            SemanticEmissionFacts::new(lowering_facts.emission_admission(), emission, projection);
         NativeCallableBindings::require_target(&lowering_facts, &program).map_err(|reason| {
             preparation_error(
                 crate::preparation::TargetOperationAuditError::CallableBindings {

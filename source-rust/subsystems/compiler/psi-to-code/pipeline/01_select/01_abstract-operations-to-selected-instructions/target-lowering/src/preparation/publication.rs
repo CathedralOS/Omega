@@ -36,6 +36,7 @@ use terminal_psi::{
     ByteSequenceCarrier, StructuralAccess, StructuralTypeShape,
     TerminalAffineCleanupAction as CleanupAction,
 };
+use verified_optimization_input::publication::{EmissionFunctionFacts, EmissionProgramFacts};
 
 fn is_boundary_occurrence(operation: &Operation) -> bool {
     matches!(
@@ -157,6 +158,7 @@ pub fn capture_source_publication(
         &sources,
         std::slice::from_ref(&(0..sources.len())),
     )
+    .map(|(publication, _)| publication)
 }
 
 pub fn capture_source_publication_from_unit<
@@ -165,7 +167,7 @@ pub fn capture_source_publication_from_unit<
     plan: &AbstractOperationPlan,
     unit: &optimization_unit::PsiOptimizationUnit,
     ranges: &[std::ops::Range<usize>],
-) -> Result<NativePublicationFacts, String> {
+) -> Result<(NativePublicationFacts, EmissionProgramFacts), String> {
     if plan.functions.len() != unit.functions.len() {
         return Err("publication function roster differs from its unit".into());
     }
@@ -189,115 +191,125 @@ fn capture_source_publication_with_sources<
     plan: &AbstractOperationPlan,
     sources: &[(&AbstractFunction, FunctionOperations<'_>)],
     ranges: &[std::ops::Range<usize>],
-) -> Result<NativePublicationFacts, String> {
+) -> Result<(NativePublicationFacts, EmissionProgramFacts), String> {
     let layouts = StructuralLayouts::new(plan.structural_types.as_slice()).ok();
     let escape_facts = analyze_shared_borrow_escapes::<Workers>(sources, ranges);
-    let capture_one = |layouts: Option<&StructuralLayouts<'_>>,
-                       function: &AbstractFunction,
-                       ops: FunctionOperations<'_>|
-     -> Result<(NativeFunctionPublication, bool), String> {
-        let count = ops
-            .operation_count()
-            .ok_or("publication operation count overflows")?;
-        let operation_count = u32::try_from(count)
-            .map_err(|_| "publication operation count exceeds its wire range")?;
-        let mut sites = Vec::with_capacity(count);
-        let constant_aggregates = if has_poolable_aggregate_candidates(ops) {
-            let constants = scalar_constant_definitions(ops);
-            constant_aggregate_literals(
-                plan,
-                function,
-                ops,
-                layouts,
-                constants.as_ref(),
-                &escape_facts,
-            )
-        } else {
-            DenseIdMap::new()
-        };
-        let mut byte_literals = Vec::new();
-        let mut call_targets = Vec::new();
-        let mut owns_boundary = false;
-        for (ordinal, operation) in ops.iter().enumerate() {
-            owns_boundary |= is_boundary_occurrence(operation);
-            let ordinal = u32::try_from(ordinal)
-                .map_err(|_| "publication source ordinal exceeds its wire range")?;
-            if let Some(identity) = operation.psi_operation() {
-                sites.push((PsiProvenance::Operation(identity), ordinal));
+    let capture_one =
+        |layouts: Option<&StructuralLayouts<'_>>,
+         function: &AbstractFunction,
+         ops: FunctionOperations<'_>|
+         -> Result<(NativeFunctionPublication, EmissionFunctionFacts, bool), String> {
+            let count = ops
+                .operation_count()
+                .ok_or("publication operation count overflows")?;
+            let operation_count = u32::try_from(count)
+                .map_err(|_| "publication operation count exceeds its wire range")?;
+            let mut sites = Vec::with_capacity(count);
+            let constant_aggregates = if has_poolable_aggregate_candidates(ops) {
+                let constants = scalar_constant_definitions(ops);
+                constant_aggregate_literals(
+                    plan,
+                    function,
+                    ops,
+                    layouts,
+                    constants.as_ref(),
+                    &escape_facts,
+                )
             } else {
-                let before = sites.len();
-                for (edge, _) in operation.cleanup_rosters() {
-                    sites.push((PsiProvenance::Edge(edge), ordinal));
+                DenseIdMap::new()
+            };
+            let mut byte_literals = Vec::new();
+            let mut call_targets = Vec::new();
+            let mut owns_boundary = false;
+            let emission = crate::emission_facts::capture_function(
+                function,
+                count,
+                ops.iter(),
+                |ordinal, operation, identity| {
+                    owns_boundary |= is_boundary_occurrence(operation);
+                    if let Some(identity) = identity {
+                        sites.push((PsiProvenance::Operation(identity), ordinal));
+                    } else {
+                        let before = sites.len();
+                        for (edge, _) in operation.cleanup_rosters() {
+                            sites.push((PsiProvenance::Edge(edge), ordinal));
+                        }
+                        if sites.len() == before {
+                            #[allow(
+                                clippy::wildcard_enum_match_arm,
+                                reason = "subset dispatch over full 100+ variant operation catalog"
+                            )]
+                            let edge = match operation {
+                                Operation::InvokeNoNormal { psi_edge, .. }
+                                | Operation::ExternalCompletion { psi_edge, .. }
+                                | Operation::EliminateEmpty { psi_edge, .. }
+                                | Operation::Crash { psi_edge, .. }
+                                | Operation::PrivilegeExit { psi_edge, .. } => *psi_edge,
+                                _ => {
+                                    return Err(
+                                        "publication operation has no semantic occurrence".into()
+                                    );
+                                }
+                            };
+                            sites.push((PsiProvenance::Edge(edge), ordinal));
+                        }
+                    }
+                    if let Operation::EstablishByteSequenceLiteral {
+                        psi_operation,
+                        place,
+                        bytes,
+                        ..
+                    } = operation
+                    {
+                        byte_literals.push(NativeByteLiteral {
+                            operation: *psi_operation,
+                            place: place.id,
+                            alignment: 1,
+                            bytes: Arc::from(bytes.as_slice()),
+                        });
+                    } else if !constant_aggregates.is_empty()
+                        && let Some(psi_operation) = identity
+                        && let Some(literal) = constant_aggregates.get(&psi_operation)
+                    {
+                        byte_literals.push(literal.clone());
+                    }
+                    if let Operation::CallStructural {
+                        psi_operation,
+                        callee,
+                        ..
+                    } = operation
+                    {
+                        call_targets.push((*psi_operation, *callee));
+                    }
+                    Ok(())
+                },
+            )?;
+            if sites.len() > 1 {
+                if !sites.is_sorted_by_key(|row| row.0) {
+                    sites.sort_unstable_by_key(|row| row.0);
                 }
-                if sites.len() == before {
-                    #[allow(
-                        clippy::wildcard_enum_match_arm,
-                        reason = "subset dispatch over full 100+ variant operation catalog"
-                    )]
-                    let edge = match operation {
-                        Operation::InvokeNoNormal { psi_edge, .. }
-                        | Operation::ExternalCompletion { psi_edge, .. }
-                        | Operation::EliminateEmpty { psi_edge, .. }
-                        | Operation::Crash { psi_edge, .. }
-                        | Operation::PrivilegeExit { psi_edge, .. } => *psi_edge,
-                        _ => return Err("publication operation has no semantic occurrence".into()),
-                    };
-                    sites.push((PsiProvenance::Edge(edge), ordinal));
-                }
+                // A conditional or case dispatch may repeat one edge within that same
+                // source operation. Reusing it at another ordinal remains an error.
+                sites.dedup();
             }
-            if let Operation::EstablishByteSequenceLiteral {
-                psi_operation,
-                place,
-                bytes,
-                ..
-            } = operation
-            {
-                byte_literals.push(NativeByteLiteral {
-                    operation: *psi_operation,
-                    place: place.id,
-                    alignment: 1,
-                    bytes: Arc::from(bytes.as_slice()),
-                });
-            } else if !constant_aggregates.is_empty()
-                && let Some(psi_operation) = operation.psi_operation()
-                && let Some(literal) = constant_aggregates.get(&psi_operation)
-            {
-                byte_literals.push(literal.clone());
+            if byte_literals.len() > 1 && !byte_literals.is_sorted_by_key(|row| row.operation) {
+                byte_literals.sort_unstable_by_key(|row| row.operation);
             }
-            if let Operation::CallStructural {
-                psi_operation,
-                callee,
-                ..
-            } = operation
-            {
-                call_targets.push((*psi_operation, *callee));
+            if call_targets.len() > 1 && !call_targets.is_sorted_by_key(|row| row.0) {
+                call_targets.sort_unstable_by_key(|row| row.0);
             }
-        }
-        if sites.len() > 1 {
-            if !sites.is_sorted_by_key(|row| row.0) {
-                sites.sort_unstable_by_key(|row| row.0);
-            }
-            // A conditional or case dispatch may repeat one edge within that same
-            // source operation. Reusing it at another ordinal remains an error.
-            sites.dedup();
-        }
-        if byte_literals.len() > 1 && !byte_literals.is_sorted_by_key(|row| row.operation) {
-            byte_literals.sort_unstable_by_key(|row| row.operation);
-        }
-        if call_targets.len() > 1 && !call_targets.is_sorted_by_key(|row| row.0) {
-            call_targets.sort_unstable_by_key(|row| row.0);
-        }
-        Ok((
-            NativeFunctionPublication {
-                machine: function.machine,
-                operation_count,
-                sites,
-                byte_literals,
-                call_targets,
-            },
-            owns_boundary,
-        ))
-    };
+            Ok((
+                NativeFunctionPublication {
+                    machine: function.machine,
+                    operation_count,
+                    sites,
+                    byte_literals,
+                    call_targets,
+                },
+                emission,
+                owns_boundary,
+            ))
+        };
     let captured = optimization_core::function_ranges::ordered::<Workers, _, _>(
         ranges.iter().cloned(),
         |range| {
@@ -308,9 +320,11 @@ fn capture_source_publication_with_sources<
         },
     );
     let mut functions = Vec::with_capacity(sources.len());
+    let mut emissions = Vec::with_capacity(sources.len());
     let mut boundary_owners = Vec::new();
     for rows in captured {
-        for (publication, owns_boundary) in rows? {
+        for (publication, emission, owns_boundary) in rows? {
+            emissions.push(emission);
             if owns_boundary {
                 boundary_owners.push(publication.machine);
             }
@@ -324,8 +338,17 @@ fn capture_source_publication_with_sources<
     );
     let catalogs = target_vocabulary::NativeCodeCatalogs::seal(plan.callables.clone())
         .map_err(|error| format!("publication code catalogs cannot be encoded: {error}"))?;
-    NativePublicationFacts::seal_with_boundary_owners(functions, catalogs, boundary_owners)
-        .map_err(str::to_owned)
+    let publication =
+        NativePublicationFacts::seal_with_boundary_owners(functions, catalogs, boundary_owners)
+            .map_err(str::to_owned)?;
+    Ok((
+        publication,
+        EmissionProgramFacts {
+            psi: plan.psi,
+            entry: plan.entry,
+            functions: emissions.into(),
+        },
+    ))
 }
 
 #[cfg(test)]

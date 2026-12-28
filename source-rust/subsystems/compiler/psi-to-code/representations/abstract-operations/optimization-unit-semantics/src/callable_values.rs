@@ -4,7 +4,7 @@
 //
 // Tests in callable_values/tests.rs exercise the production projection.
 
-use crate::descriptor_results::CallableReferenceFlows;
+use crate::descriptor_results::{CallableFlow, CallableReferenceFlows};
 use abstract_operations::{AbstractCallTarget, AbstractOperation as O};
 use optimization_unit::function_ranges::{FunctionRanges, SingleRange};
 use optimization_unit::{PsiOptimizationFunction, PsiOptimizationUnit};
@@ -123,21 +123,25 @@ fn project_range<'function>(
     structural_types: &[terminal_psi::StructuralTypeDeclaration],
     functions: &'function [PsiOptimizationFunction],
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
-    flows: impl ExactSizeIterator<Item = Option<(DescriptorMachine, bool)>>,
+    flows: impl ExactSizeIterator<Item = Option<CallableFlow>>,
 ) -> CallableValueResult<ProjectionRows<'function>> {
     let mut graph = Vec::with_capacity(functions.len());
     let mut bodies = Vec::with_capacity(functions.len());
     let mut package_initializers = Vec::new();
     let mut scratch = ProjectionScratch::default();
     for (function, flow) in functions.iter().zip(flows) {
-        let (mut flow, is_minimal) = flow.ok_or(INVALID_FLOW)?;
+        let CallableFlow {
+            graph: mut flow,
+            minimal: is_minimal,
+            retain_storage,
+        } = flow.ok_or(INVALID_FLOW)?;
         if flow.id != function.machine {
             return Err("callable provenance function lost its current Abstract storage flow");
         }
         // Without a callable contract no scalar or storage query can be
         // formed. Full adaptation still checks boundaries, predicates and
         // owned cleanups before we discard their temporary storage tables.
-        let control_only = is_minimal || catalog.contracts.is_empty();
+        let control_only = !retain_storage || catalog.contracts.is_empty();
         let mut reference_fields = Vec::new();
         let mut cleanups = Vec::new();
         let mut body = CallableValueBody {
