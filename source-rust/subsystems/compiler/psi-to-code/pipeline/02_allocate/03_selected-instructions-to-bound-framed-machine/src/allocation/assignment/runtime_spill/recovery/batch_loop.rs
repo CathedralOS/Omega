@@ -646,7 +646,7 @@ fn recover_over_unsealed(
             }
             let function_body = selected.plan().functions.get(func_idx);
             batch_indices[func_idx] =
-                Some(BatchFunctionIndex::with_function_legality_and_pressure(
+                Some(BatchFunctionIndex::with_function_legality_pressure_and_pgo(
                     func_ranges,
                     function_body,
                     current_facts
@@ -656,6 +656,7 @@ fn recover_over_unsealed(
                     Some(environment.physical()),
                     None,
                     0,
+                    Some(selected.plan().contracts.pgo_profile()),
                 ));
         }
         let domain = FailedDomain::of(&failure, current_facts.range_functions(), &batch_indices);

@@ -154,11 +154,25 @@ fn optimize_loops(
         );
         function_rewritten += report.widened_loops;
     }
-    let scalar_report = scalar_loop::optimize_function_scalar_loops(
+    let scalar_hotness = contracts
+        .map(|program| program.pgo_profile())
+        .filter(|profile| profile.has_machine(function.machine.get()))
+        .map(|profile| {
+            selected_instruction_analyses::BlockHotness::analyze(function, Some(profile))
+        });
+    let scalar_microarch = selected_instruction_analyses::simd_cost::SimdProfile::for_microarch(
+        contracts.map_or_else(
+            || target::MicroarchProfile::default_for_target(environment.target()),
+            |program| program.effective_microarch_profile(environment.target()),
+        ),
+    );
+    let scalar_report = scalar_loop::optimize_function_scalar_loops_with_profile(
         function,
         structural.as_ref(),
         environment,
         ranges,
+        scalar_hotness.as_ref(),
+        Some(scalar_microarch),
     );
     function_rewritten += scalar_report.total_rewritten();
     function_rewritten

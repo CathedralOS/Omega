@@ -46,8 +46,12 @@ const ACCESSOR_MAX_OPS: usize = 32;
 const ACCESSOR_MAX_BLOCKS: usize = 8;
 const LOOP_CALLEE_MAX_OPS: usize = 160;
 const LOOP_CALLEE_MAX_BLOCKS: usize = 24;
+const HOT_LOOP_CALLEE_MAX_OPS: usize = 220;
+const HOT_LOOP_CALLEE_MAX_BLOCKS: usize = 32;
 const GENERAL_CALLEE_MAX_OPS: usize = 180;
 const GENERAL_CALLEE_MAX_BLOCKS: usize = 32;
+const HOT_SITE_CALLEE_MAX_OPS: usize = 280;
+const HOT_SITE_CALLEE_MAX_BLOCKS: usize = 48;
 const SINGLE_SITE_CALLEE_MAX_OPS: usize = 480;
 const SINGLE_SITE_CALLEE_MAX_BLOCKS: usize = 64;
 const CALLER_MAX_OPS: usize = 8192;
@@ -66,6 +70,13 @@ enum InlineMode {
     Off,
     SimdLeavesOnly,
     FullAcyclic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CallSiteHotness {
+    Cold,
+    Warm,
+    Hot,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -117,12 +128,35 @@ impl CalleeInlineFacts {
             .get_or_insert_with(|| callee_non_vector_local_bytes(callee, layouts))
     }
 
+    #[cfg(test)]
     fn within_budget(
         &mut self,
         callee: &AbstractFunction,
         layouts: &StructuralLayoutResolver<'_>,
         call_sites: usize,
         mode: InlineMode,
+        caller_ops: usize,
+        caller_local_bytes: u64,
+    ) -> bool {
+        self.within_budget_at_hotness(
+            callee,
+            layouts,
+            call_sites,
+            mode,
+            CallSiteHotness::Warm,
+            caller_ops,
+            caller_local_bytes,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn within_budget_at_hotness(
+        &mut self,
+        callee: &AbstractFunction,
+        layouts: &StructuralLayoutResolver<'_>,
+        call_sites: usize,
+        mode: InlineMode,
+        site_hotness: CallSiteHotness,
         caller_ops: usize,
         caller_local_bytes: u64,
     ) -> bool {
@@ -167,6 +201,9 @@ impl CalleeInlineFacts {
                 if is_small_simd_leaf || is_tiny_wrapper {
                     return true;
                 }
+                if site_hotness == CallSiteHotness::Cold {
+                    return false;
+                }
                 if caller_ops + ops > CALLER_MAX_OPS {
                     // The dispatcher may already be large. Keep the same absolute
                     // caller ceiling and admit only scalar reads without local storage.
@@ -177,9 +214,15 @@ impl CalleeInlineFacts {
                         && is_read_accessor(callee);
                 }
                 if self.has_cfg_loop(callee) {
-                    return ops <= LOOP_CALLEE_MAX_OPS
-                        && blocks <= LOOP_CALLEE_MAX_BLOCKS
-                        && local_bytes <= 256;
+                    let (max_ops, max_blocks) = match site_hotness {
+                        CallSiteHotness::Hot => {
+                            (HOT_LOOP_CALLEE_MAX_OPS, HOT_LOOP_CALLEE_MAX_BLOCKS)
+                        }
+                        CallSiteHotness::Warm | CallSiteHotness::Cold => {
+                            (LOOP_CALLEE_MAX_OPS, LOOP_CALLEE_MAX_BLOCKS)
+                        }
+                    };
+                    return ops <= max_ops && blocks <= max_blocks && local_bytes <= 256;
                 }
                 if call_sites <= 1
                     && ops <= SINGLE_SITE_CALLEE_MAX_OPS
@@ -187,7 +230,13 @@ impl CalleeInlineFacts {
                 {
                     return true;
                 }
-                ops <= GENERAL_CALLEE_MAX_OPS && blocks <= GENERAL_CALLEE_MAX_BLOCKS
+                let (max_ops, max_blocks) = match site_hotness {
+                    CallSiteHotness::Hot => (HOT_SITE_CALLEE_MAX_OPS, HOT_SITE_CALLEE_MAX_BLOCKS),
+                    CallSiteHotness::Warm | CallSiteHotness::Cold => {
+                        (GENERAL_CALLEE_MAX_OPS, GENERAL_CALLEE_MAX_BLOCKS)
+                    }
+                };
+                ops <= max_ops && blocks <= max_blocks
             }
         }
     }
@@ -405,6 +454,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
     }
 
     let structural_types = plan.structural_types.as_slice();
+    let pgo_profile = optimization_core::PgoProfile::from_env();
     let mut callee_facts: Vec<CalleeInlineFacts> =
         vec![CalleeInlineFacts::default(); machine_count];
     let mut slots: Vec<Option<AbstractFunction>> = plan.functions.drain(..).map(Some).collect();
@@ -472,6 +522,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
                     structural_types,
                     layouts,
                     mode,
+                    pgo_profile: &pgo_profile,
                 },
                 CallerScanState {
                     caller_ops,
@@ -1297,6 +1348,210 @@ fn block_successor_targets(block: &AbstractBlock, targets: &mut Vec<BlockId>) {
             targets.push(case.target);
         }
     }
+}
+
+fn compute_caller_block_hotness(
+    caller: &AbstractFunction,
+    pgo_profile: &optimization_core::PgoProfile,
+) -> Vec<CallSiteHotness> {
+    let block_count = caller.blocks.len();
+    let machine_id = caller.machine.get();
+    let has_empirical = pgo_profile.has_machine(machine_id);
+    if block_count == 0 {
+        return Vec::new();
+    }
+    if block_count == 1 && !has_empirical {
+        return vec![CallSiteHotness::Warm];
+    }
+
+    let mut index_by_id: DenseIdMap<BlockId, usize> = DenseIdMap::new();
+    for (block_index, block) in caller.blocks.iter().enumerate() {
+        index_by_id.insert(block.block, block_index);
+    }
+    let entry_index = index_by_id.get(&caller.entry).copied().unwrap_or(0);
+
+    let mut succ_offsets = Vec::with_capacity(block_count + 1);
+    let mut succ_targets = Vec::with_capacity(block_count.saturating_mul(2));
+    let mut pred_counts = vec![0usize; block_count];
+    let mut is_cold = vec![false; block_count];
+    let mut any_directly_cold = false;
+    let mut scratch_targets = Vec::new();
+
+    succ_offsets.push(0);
+    for (source_index, block) in caller.blocks.iter().enumerate() {
+        if source_index != entry_index
+            && matches!(
+                block.operations.last(),
+                Some(
+                    AbstractOperation::Crash { .. }
+                        | AbstractOperation::InvokeNoNormal { .. }
+                        | AbstractOperation::EliminateEmpty { .. }
+                        | AbstractOperation::PrivilegeExit { .. }
+                )
+            )
+        {
+            is_cold[source_index] = true;
+            any_directly_cold = true;
+        }
+        scratch_targets.clear();
+        block_successor_targets(block, &mut scratch_targets);
+        for &target_id in &scratch_targets {
+            if let Some(&target_index) = index_by_id.get(&target_id) {
+                succ_targets.push(target_index);
+                pred_counts[target_index] += 1;
+            }
+        }
+        succ_offsets.push(succ_targets.len());
+    }
+
+    let mut pred_offsets = Vec::with_capacity(block_count + 1);
+    pred_offsets.push(0);
+    let mut total_preds = 0usize;
+    for &count in &pred_counts {
+        total_preds += count;
+        pred_offsets.push(total_preds);
+    }
+    let mut pred_targets = vec![0usize; total_preds];
+    let mut pred_cursor = pred_offsets[..block_count].to_vec();
+    for source_index in 0..block_count {
+        for &target_index in
+            &succ_targets[succ_offsets[source_index]..succ_offsets[source_index + 1]]
+        {
+            let slot = pred_cursor[target_index];
+            pred_targets[slot] = source_index;
+            pred_cursor[target_index] = slot + 1;
+        }
+    }
+
+    // Kahn backward cold propagation preserving entry. Count ALL successors
+    // initially because each directly-cold block in `worklist` decrements its
+    // predecessors once.
+    if any_directly_cold {
+        let mut remaining_warm = vec![0usize; block_count];
+        let mut worklist = Vec::new();
+        for block_index in 0..block_count {
+            remaining_warm[block_index] = succ_offsets[block_index + 1] - succ_offsets[block_index];
+            if is_cold[block_index] {
+                worklist.push(block_index);
+            }
+        }
+        while let Some(cold_block) = worklist.pop() {
+            for &predecessor in
+                &pred_targets[pred_offsets[cold_block]..pred_offsets[cold_block + 1]]
+            {
+                if predecessor == entry_index || is_cold[predecessor] {
+                    continue;
+                }
+                if remaining_warm[predecessor] > 0 {
+                    remaining_warm[predecessor] -= 1;
+                    if remaining_warm[predecessor] == 0 {
+                        is_cold[predecessor] = true;
+                        worklist.push(predecessor);
+                    }
+                }
+            }
+        }
+    }
+
+    // Detect cycle membership via DFS back-edges + forward∩backward intersection.
+    let mut in_loop = vec![false; block_count];
+    let mut visit_state = vec![0u8; block_count];
+    let mut back_edges: Vec<(usize, usize)> = Vec::new();
+    let mut dfs_stack: Vec<(usize, usize)> = Vec::with_capacity(block_count.min(64));
+    dfs_stack.push((entry_index, succ_offsets[entry_index]));
+    visit_state[entry_index] = 1;
+    while let Some((source_block, cursor)) = dfs_stack.pop() {
+        let end = succ_offsets[source_block + 1];
+        if cursor < end {
+            dfs_stack.push((source_block, cursor + 1));
+            let target_block = succ_targets[cursor];
+            match visit_state[target_block] {
+                0 => {
+                    visit_state[target_block] = 1;
+                    dfs_stack.push((target_block, succ_offsets[target_block]));
+                }
+                1 => back_edges.push((source_block, target_block)),
+                _ => {}
+            }
+        } else {
+            visit_state[source_block] = 2;
+        }
+    }
+    if !back_edges.is_empty() {
+        back_edges.sort_unstable_by_key(|&(source, header)| (header, source));
+        let mut forward_stamp = vec![0u32; block_count];
+        let mut loop_mark = vec![0u32; block_count];
+        let mut stamp = 0u32;
+        let mut walk_stack = Vec::new();
+        let mut edge_index = 0usize;
+        while edge_index < back_edges.len() {
+            let header = back_edges[edge_index].1;
+            stamp = stamp.saturating_add(1);
+            forward_stamp[header] = stamp;
+            walk_stack.clear();
+            walk_stack.push(header);
+            while let Some(node) = walk_stack.pop() {
+                for &successor in &succ_targets[succ_offsets[node]..succ_offsets[node + 1]] {
+                    if forward_stamp[successor] != stamp {
+                        forward_stamp[successor] = stamp;
+                        walk_stack.push(successor);
+                    }
+                }
+            }
+            loop_mark[header] = stamp;
+            in_loop[header] = true;
+            while edge_index < back_edges.len() && back_edges[edge_index].1 == header {
+                let latch = back_edges[edge_index].0;
+                edge_index += 1;
+                if forward_stamp[latch] == stamp && loop_mark[latch] != stamp {
+                    loop_mark[latch] = stamp;
+                    in_loop[latch] = true;
+                    walk_stack.push(latch);
+                }
+            }
+            while let Some(node) = walk_stack.pop() {
+                for &predecessor in &pred_targets[pred_offsets[node]..pred_offsets[node + 1]] {
+                    if forward_stamp[predecessor] == stamp && loop_mark[predecessor] != stamp {
+                        loop_mark[predecessor] = stamp;
+                        in_loop[predecessor] = true;
+                        walk_stack.push(predecessor);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut result = vec![CallSiteHotness::Warm; block_count];
+    for block_index in 0..block_count {
+        if is_cold[block_index] {
+            result[block_index] = CallSiteHotness::Cold;
+        } else if in_loop[block_index] {
+            result[block_index] = CallSiteHotness::Hot;
+        }
+    }
+
+    if has_empirical {
+        let machine_max = pgo_profile.machine_max_count(machine_id).unwrap_or(0);
+        if machine_max > 0 {
+            for (block_index, slot) in result.iter_mut().enumerate() {
+                let Some(sample_count) =
+                    pgo_profile.block_execution_count(machine_id, block_index as u32)
+                else {
+                    continue;
+                };
+                if sample_count == 0 || sample_count.saturating_mul(20) < machine_max {
+                    *slot = CallSiteHotness::Cold;
+                } else if sample_count >= 16
+                    && (sample_count.saturating_mul(5) >= machine_max || in_loop[block_index])
+                {
+                    *slot = CallSiteHotness::Hot;
+                } else {
+                    *slot = CallSiteHotness::Warm;
+                }
+            }
+        }
+    }
+    result
 }
 
 fn function_has_cfg_loop(function: &AbstractFunction) -> bool {

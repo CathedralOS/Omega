@@ -1,8 +1,9 @@
-// Empirical PGO edge-count profile parsing (`OMEGA_PGO_PROFILE`) and static loop/cold branch-weight analysis for `pgo_layout`.
+// Empirical PGO edge-count profile (`optimization_core::PgoProfile`) and static loop/cold branch-weight analysis for `pgo_layout`.
 
 use machine_code::{
     FunctionFragment, FunctionFragmentBranchEvidence, FunctionFragmentControlProvenance,
 };
+pub(crate) use optimization_core::{PgoBlockProfile, PgoProfile};
 use selected_instructions::SelectedBlockId;
 use semantic_vocabulary::MachineId;
 use target_vocabulary::CallSiteOwner;
@@ -14,29 +15,47 @@ pub(crate) const WEIGHT_WARM: u64 = 10;
 /// Static weight for edges targeting cold blocks (traps, crashes, aborts, cleanups).
 pub(crate) const WEIGHT_COLD: u64 = 1;
 
-/// Environment variable pointing to an optional empirical PGO edge-count file.
-pub(crate) const PGO_PROFILE_ENV_VAR: &str = "OMEGA_PGO_PROFILE";
+/// Typed adapter methods over shared `optimization_core::PgoProfile`.
+pub(crate) trait PgoProfileExt {
+    fn edge_count(
+        &self,
+        machine: MachineId,
+        source: SelectedBlockId,
+        destination: SelectedBlockId,
+    ) -> Option<u64>;
 
-/// Maximum empirical PGO profile file size accepted from `OMEGA_PGO_PROFILE` (64 MiB).
-const MAX_PGO_PROFILE_BYTES: u64 = 64 * 1024 * 1024;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PgoProfileParseError {
-    pub line: usize,
-    pub message: &'static str,
+    #[cfg(test)]
+    fn record_edge(
+        &mut self,
+        machine: MachineId,
+        source: SelectedBlockId,
+        destination: SelectedBlockId,
+        count: u64,
+    );
 }
 
-impl std::fmt::Display for PgoProfileParseError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "invalid PGO profile at line {}: {}",
-            self.line, self.message
-        )
+impl PgoProfileExt for PgoBlockProfile {
+    #[inline]
+    fn edge_count(
+        &self,
+        machine: MachineId,
+        source: SelectedBlockId,
+        destination: SelectedBlockId,
+    ) -> Option<u64> {
+        self.edge_count_raw(machine.get(), source.0, destination.0)
+    }
+
+    #[cfg(test)]
+    fn record_edge(
+        &mut self,
+        machine: MachineId,
+        source: SelectedBlockId,
+        destination: SelectedBlockId,
+        count: u64,
+    ) {
+        self.record_edge_raw(machine.get(), source.0, destination.0, count);
     }
 }
-
-impl std::error::Error for PgoProfileParseError {}
 
 /// Sorts key/value entries stably by key and keeps the last entry for any
 /// duplicate key, matching `BTreeMap::insert` precedence without tree nodes.
@@ -59,411 +78,6 @@ fn finalize_sorted_last_wins<K: Ord, V>(entries: &mut Vec<(K, V)>) {
         write += 1;
     }
     entries.truncate(write);
-}
-
-/// Empirical basic-block edge execution counts keyed by `(machine_id, src_block, dst_block)`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct PgoBlockProfile {
-    edges: Vec<((u64, u32, u32), u64)>,
-}
-
-/// Alias for [`PgoBlockProfile`].
-pub(crate) type PgoProfile = PgoBlockProfile;
-
-impl PgoBlockProfile {
-    pub(crate) fn empty() -> Self {
-        Self::default()
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.edges.is_empty()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn record_edge(
-        &mut self,
-        machine: MachineId,
-        source: SelectedBlockId,
-        destination: SelectedBlockId,
-        count: u64,
-    ) {
-        let key = (machine.get(), source.0, destination.0);
-        if let Some((last_key, last_count)) = self.edges.last_mut() {
-            if key > *last_key {
-                self.edges.push((key, count));
-                return;
-            }
-            if key == *last_key {
-                *last_count = count;
-                return;
-            }
-        } else {
-            self.edges.push((key, count));
-            return;
-        }
-        match self
-            .edges
-            .binary_search_by_key(&key, |&(entry_key, _)| entry_key)
-        {
-            Ok(position) => self.edges[position].1 = count,
-            Err(position) => self.edges.insert(position, (key, count)),
-        }
-    }
-
-    pub(crate) fn edge_count(
-        &self,
-        machine: MachineId,
-        source: SelectedBlockId,
-        destination: SelectedBlockId,
-    ) -> Option<u64> {
-        if self.edges.is_empty() {
-            return None;
-        }
-        let key = (machine.get(), source.0, destination.0);
-        self.edges
-            .binary_search_by_key(&key, |&(entry_key, _)| entry_key)
-            .ok()
-            .map(|position| self.edges[position].1)
-    }
-
-    /// Load an empirical PGO profile from `OMEGA_PGO_PROFILE` when set.
-    ///
-    /// Returns an empty profile when the variable is unset or empty, or if the
-    /// path is not a regular file within the size limit or cannot be parsed.
-    pub(crate) fn from_env() -> Self {
-        let Some(path) = std::env::var_os(PGO_PROFILE_ENV_VAR) else {
-            return Self::empty();
-        };
-        if path.is_empty() {
-            return Self::empty();
-        }
-        let Some(contents) =
-            read_bounded_profile_file(std::path::Path::new(&path), MAX_PGO_PROFILE_BYTES)
-        else {
-            return Self::empty();
-        };
-        Self::parse(&contents).unwrap_or_else(|_| Self::empty())
-    }
-
-    /// Parse a deterministic edge-count table in either line-oriented format or JSON.
-    ///
-    /// Supported line formats (ignoring blank lines and `#` / `//` comments):
-    /// - `<machine> <src> <dst> <count>` (whitespace or comma separated)
-    /// - `<machine>:<src>-><dst>=<count>`
-    /// - `machine=<m> src=<s> dst=<d> count=<c>`
-    ///
-    /// Supported JSON formats:
-    /// - `[{"machine": 1, "src": 0, "dst": 2, "count": 1000}, ...]`
-    /// - `{"edges": [{"machine": 1, "src": 0, "dst": 2, "count": 1000}, ...]}`
-    pub(crate) fn parse(text: &str) -> Result<Self, PgoProfileParseError> {
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            return Ok(Self::empty());
-        }
-        if trimmed.starts_with('[') || trimmed.starts_with('{') {
-            return parse_json_profile(trimmed);
-        }
-        let mut profile = Self::empty();
-        for (line_index, raw_line) in text.lines().enumerate() {
-            let line_no = line_index + 1;
-            let line = strip_comment(raw_line).trim();
-            if line.is_empty() {
-                continue;
-            }
-            let (machine, source, destination, count) = parse_text_record(line, line_no)?;
-            profile.edges.push(((machine, source, destination), count));
-        }
-        finalize_sorted_last_wins(&mut profile.edges);
-        Ok(profile)
-    }
-}
-
-fn read_bounded_profile_file(path: &std::path::Path, max_bytes: u64) -> Option<String> {
-    use std::io::Read;
-
-    // Stat before opening so special files (FIFOs, devices, sockets, directories)
-    // are rejected without blocking in `open`.
-    let pre_meta = std::fs::metadata(path).ok()?;
-    if !pre_meta.is_file() || pre_meta.len() > max_bytes {
-        return None;
-    }
-    let file = std::fs::File::open(path).ok()?;
-    let open_meta = file.metadata().ok()?;
-    if !open_meta.is_file() || open_meta.len() > max_bytes {
-        return None;
-    }
-    let cap = usize::try_from(open_meta.len().min(max_bytes)).ok()?;
-    let mut bytes = Vec::with_capacity(cap);
-    let mut reader = file.take(max_bytes.saturating_add(1));
-    let mut chunk = [0u8; 8192];
-    loop {
-        match reader.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(count) => {
-                if bytes.len().saturating_add(count) as u64 > max_bytes {
-                    return None;
-                }
-                bytes.extend_from_slice(&chunk[..count]);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return None,
-        }
-    }
-    String::from_utf8(bytes).ok()
-}
-
-fn strip_comment(line: &str) -> &str {
-    let hash = line.find('#').unwrap_or(line.len());
-    let slash = line.find("//").unwrap_or(line.len());
-    &line[..hash.min(slash)]
-}
-
-fn parse_text_record(
-    line: &str,
-    line_no: usize,
-) -> Result<(u64, u32, u32, u64), PgoProfileParseError> {
-    let make_error = |message| PgoProfileParseError {
-        line: line_no,
-        message,
-    };
-
-    // Format: `<machine>:<src>-><dst>=<count>`
-    if let Some((lhs, count_str)) = line.split_once('=')
-        && let Some((machine_str, edge_str)) = lhs.split_once(':')
-        && let Some((src_str, dst_str)) = edge_str.split_once("->")
-    {
-        let machine = machine_str
-            .trim()
-            .parse::<u64>()
-            .map_err(|_| make_error("invalid machine id"))?;
-        let source = src_str
-            .trim()
-            .parse::<u32>()
-            .map_err(|_| make_error("invalid source block id"))?;
-        let destination = dst_str
-            .trim()
-            .parse::<u32>()
-            .map_err(|_| make_error("invalid destination block id"))?;
-        let count = count_str
-            .trim()
-            .parse::<u64>()
-            .map_err(|_| make_error("invalid edge count"))?;
-        return Ok((machine, source, destination, count));
-    }
-
-    // Format: `machine=<m> src=<s> dst=<d> count=<c>`
-    if line.contains('=') {
-        let mut machine = None;
-        let mut source = None;
-        let mut destination = None;
-        let mut count = None;
-        for token in line.split(|character: char| character.is_whitespace() || character == ',') {
-            if token.is_empty() {
-                continue;
-            }
-            let (key, value) = token
-                .split_once('=')
-                .ok_or_else(|| make_error("expected key=value token"))?;
-            match key.trim() {
-                "machine" | "machine_id" => {
-                    machine = Some(
-                        value
-                            .trim()
-                            .parse::<u64>()
-                            .map_err(|_| make_error("invalid machine id"))?,
-                    );
-                }
-                "src" | "src_block" => {
-                    source = Some(
-                        value
-                            .trim()
-                            .parse::<u32>()
-                            .map_err(|_| make_error("invalid source block id"))?,
-                    );
-                }
-                "dst" | "dst_block" => {
-                    destination = Some(
-                        value
-                            .trim()
-                            .parse::<u32>()
-                            .map_err(|_| make_error("invalid destination block id"))?,
-                    );
-                }
-                "count" | "weight" => {
-                    count = Some(
-                        value
-                            .trim()
-                            .parse::<u64>()
-                            .map_err(|_| make_error("invalid edge count"))?,
-                    );
-                }
-                _ => return Err(make_error("unknown key in profile record")),
-            }
-        }
-        return Ok((
-            machine.ok_or_else(|| make_error("missing machine field"))?,
-            source.ok_or_else(|| make_error("missing src field"))?,
-            destination.ok_or_else(|| make_error("missing dst field"))?,
-            count.ok_or_else(|| make_error("missing count field"))?,
-        ));
-    }
-
-    // Format: `<machine> <src> <dst> <count>` (whitespace or comma separated)
-    let mut parts = line
-        .split(|character: char| character.is_whitespace() || character == ',')
-        .filter(|part| !part.is_empty());
-    let (Some(machine_str), Some(src_str), Some(dst_str), Some(count_str), None) = (
-        parts.next(),
-        parts.next(),
-        parts.next(),
-        parts.next(),
-        parts.next(),
-    ) else {
-        return Err(make_error(
-            "expected 4 fields: <machine> <src> <dst> <count>",
-        ));
-    };
-    let machine = machine_str
-        .parse::<u64>()
-        .map_err(|_| make_error("invalid machine id"))?;
-    let source = src_str
-        .parse::<u32>()
-        .map_err(|_| make_error("invalid source block id"))?;
-    let destination = dst_str
-        .parse::<u32>()
-        .map_err(|_| make_error("invalid destination block id"))?;
-    let count = count_str
-        .parse::<u64>()
-        .map_err(|_| make_error("invalid edge count"))?;
-    Ok((machine, source, destination, count))
-}
-
-fn parse_json_profile(text: &str) -> Result<PgoBlockProfile, PgoProfileParseError> {
-    let make_error = |message| PgoProfileParseError { line: 1, message };
-    let bytes = text.as_bytes();
-    let mut position = 0usize;
-    let skip_ws = |position: &mut usize| {
-        while *position < bytes.len() && bytes[*position].is_ascii_whitespace() {
-            *position += 1;
-        }
-    };
-    let expect_byte = |position: &mut usize, expected: u8| -> Result<(), PgoProfileParseError> {
-        skip_ws(position);
-        if bytes.get(*position) == Some(&expected) {
-            *position += 1;
-            Ok(())
-        } else {
-            Err(make_error("unexpected JSON token"))
-        }
-    };
-    let parse_string = |position: &mut usize| -> Result<&str, PgoProfileParseError> {
-        expect_byte(position, b'"')?;
-        let start = *position;
-        while *position < bytes.len() && bytes[*position] != b'"' {
-            if bytes[*position] == b'\\' {
-                return Err(make_error("escaped strings are not supported in PGO JSON"));
-            }
-            *position += 1;
-        }
-        if *position >= bytes.len() {
-            return Err(make_error("unterminated JSON string"));
-        }
-        let parsed = &text[start..*position];
-        *position += 1;
-        Ok(parsed)
-    };
-    let parse_u64 = |position: &mut usize| -> Result<u64, PgoProfileParseError> {
-        skip_ws(position);
-        let start = *position;
-        while *position < bytes.len() && bytes[*position].is_ascii_digit() {
-            *position += 1;
-        }
-        if *position == start {
-            return Err(make_error("expected unsigned integer in JSON"));
-        }
-        text[start..*position]
-            .parse::<u64>()
-            .map_err(|_| make_error("integer overflow in JSON"))
-    };
-
-    skip_ws(&mut position);
-    let wrapped = bytes.get(position) == Some(&b'{');
-    if wrapped {
-        position += 1;
-        let key = parse_string(&mut position)?;
-        if key != "edges" {
-            return Err(make_error("expected top-level \"edges\" key"));
-        }
-        expect_byte(&mut position, b':')?;
-    }
-    expect_byte(&mut position, b'[')?;
-    let mut profile = PgoBlockProfile::empty();
-    skip_ws(&mut position);
-    if bytes.get(position) != Some(&b']') {
-        loop {
-            expect_byte(&mut position, b'{')?;
-            let mut machine = None;
-            let mut source = None;
-            let mut destination = None;
-            let mut count = None;
-            skip_ws(&mut position);
-            if bytes.get(position) != Some(&b'}') {
-                loop {
-                    let key = parse_string(&mut position)?;
-                    expect_byte(&mut position, b':')?;
-                    let value = parse_u64(&mut position)?;
-                    match key {
-                        "machine" | "machine_id" => machine = Some(value),
-                        "src" | "src_block" => {
-                            source = Some(
-                                u32::try_from(value)
-                                    .map_err(|_| make_error("src block id out of range"))?,
-                            );
-                        }
-                        "dst" | "dst_block" => {
-                            destination = Some(
-                                u32::try_from(value)
-                                    .map_err(|_| make_error("dst block id out of range"))?,
-                            );
-                        }
-                        "count" | "weight" => count = Some(value),
-                        _ => return Err(make_error("unknown JSON field in edge object")),
-                    }
-                    skip_ws(&mut position);
-                    if bytes.get(position) == Some(&b',') {
-                        position += 1;
-                    } else {
-                        break;
-                    }
-                }
-            }
-            expect_byte(&mut position, b'}')?;
-            let machine_id = machine.ok_or_else(|| make_error("missing \"machine\" field"))?;
-            let source_block = source.ok_or_else(|| make_error("missing \"src\" field"))?;
-            let destination_block =
-                destination.ok_or_else(|| make_error("missing \"dst\" field"))?;
-            let edge_count = count.ok_or_else(|| make_error("missing \"count\" field"))?;
-            profile
-                .edges
-                .push(((machine_id, source_block, destination_block), edge_count));
-            skip_ws(&mut position);
-            if bytes.get(position) == Some(&b',') {
-                position += 1;
-            } else {
-                break;
-            }
-        }
-    }
-    expect_byte(&mut position, b']')?;
-    if wrapped {
-        expect_byte(&mut position, b'}')?;
-    }
-    skip_ws(&mut position);
-    if position != bytes.len() {
-        return Err(make_error("trailing characters after JSON profile"));
-    }
-    finalize_sorted_last_wins(&mut profile.edges);
-    Ok(profile)
 }
 
 /// Storage for resolved CFG edge weights.
@@ -1059,6 +673,7 @@ mod cold_worklist_tests {
             &[0, 2]
         );
 
+        use super::PgoProfileExt;
         let parsed = super::PgoBlockProfile::parse("10 0, 2 500\n10 2 3 250\n").unwrap();
         assert_eq!(
             parsed.edge_count(
@@ -1070,43 +685,5 @@ mod cold_worklist_tests {
         );
         assert!(super::PgoBlockProfile::parse("10 0 2\n").is_err());
         assert!(super::PgoBlockProfile::parse("10 0 2 500 999\n").is_err());
-    }
-
-    #[test]
-    fn bounded_profile_file_reader_enforces_regular_file_and_size_limit() {
-        let dir = std::env::temp_dir().join(format!(
-            "omega-pgo-profile-read-test-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-
-        // Directory is rejected.
-        assert_eq!(super::read_bounded_profile_file(&dir, 64), None);
-
-        // Regular file within limit succeeds.
-        let regular = dir.join("profile.txt");
-        std::fs::write(&regular, "10 0 2 500\n").unwrap();
-        assert_eq!(
-            super::read_bounded_profile_file(&regular, 64).as_deref(),
-            Some("10 0 2 500\n")
-        );
-
-        // Regular file exceeding limit is rejected.
-        assert_eq!(super::read_bounded_profile_file(&regular, 4), None);
-
-        // On Unix, a FIFO must be rejected without blocking.
-        #[cfg(unix)]
-        {
-            let fifo = dir.join("profile.fifo");
-            let status = std::process::Command::new("mkfifo")
-                .arg(&fifo)
-                .status()
-                .expect("spawn mkfifo");
-            assert!(status.success());
-            assert_eq!(super::read_bounded_profile_file(&fifo, 64), None);
-        }
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

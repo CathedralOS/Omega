@@ -668,7 +668,7 @@ fn recover_single_function_pass(
             if failed_index >= batch_indices.len() {
                 batch_indices.resize_with(failed_index + 1, || None);
             }
-            batch_indices[failed_index] = Some(BatchFunctionIndex::build_reusing(
+            batch_indices[failed_index] = Some(BatchFunctionIndex::build_reusing_with_pgo(
                 func_ranges,
                 function_body,
                 current_facts
@@ -678,6 +678,7 @@ fn recover_single_function_pass(
                 Some(environment.physical()),
                 Some(topology),
                 pressure_count,
+                Some(selected.plan().contracts.pgo_profile()),
                 batch_index_scratch,
             ));
         }

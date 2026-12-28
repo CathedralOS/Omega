@@ -34,6 +34,7 @@ pub struct SelectedProgramContracts {
     allow_auto_vectorization: bool,
     x86_deployment_features: target::X86FeatureSet,
     microarch_profile: Option<target::MicroarchProfile>,
+    pgo_profile: optimization_core::PgoProfile,
     proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
     selected_value_ranges: Option<Arc<[(MachineId, Arc<crate::SelectedValueRanges>)]>>, // Sorted unique by `MachineId`.
     inlined_callees: Option<Arc<[InlinedCalleeRecord]>>,
@@ -146,6 +147,7 @@ impl SelectedProgramContracts {
             allow_auto_vectorization: false,
             x86_deployment_features: target::X86FeatureSet::EMPTY,
             microarch_profile: None,
+            pgo_profile: optimization_core::PgoProfile::empty(),
             proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges::empty(),
             selected_value_ranges: None,
             inlined_callees: None,
@@ -363,6 +365,7 @@ impl SelectedProgramContracts {
         updated.allow_auto_vectorization = self.allow_auto_vectorization;
         updated.x86_deployment_features = self.x86_deployment_features;
         updated.microarch_profile = self.microarch_profile;
+        updated.pgo_profile = self.pgo_profile.clone();
         updated.proved_value_ranges = self.proved_value_ranges.clone();
         updated.selected_value_ranges = self.selected_value_ranges.clone();
         updated.inlined_callees = self.inlined_callees.clone();
@@ -513,6 +516,18 @@ impl SelectedProgramContracts {
         }
     }
 
+    /// Attach an empirical PGO edge-count profile loaded once at compilation
+    /// entry for shared consumption across selection, rewrites, allocation, and layout.
+    pub fn with_pgo_profile(mut self, profile: optimization_core::PgoProfile) -> Self {
+        self.pgo_profile = profile;
+        self
+    }
+
+    /// Empirical PGO edge-count profile carried by this program (empty when unset).
+    pub const fn pgo_profile(&self) -> &optimization_core::PgoProfile {
+        &self.pgo_profile
+    }
+
     pub const fn profile(&self) -> Option<TargetProfile> {
         self.profile
     }
@@ -541,7 +556,7 @@ impl SelectedProgramContracts {
     // @Volatile: bump the domain tag whenever committed contract fields change.
     pub fn identity_bytes(&self) -> [u8; 32] {
         let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-            b"omega.selected-program-contracts.v6\0",
+            b"omega.selected-program-contracts.v7\0",
         );
         digest.raw(&self.borrowed_storage_layouts.identity_bytes());
         digest.raw(&self.metadata_identity);
@@ -572,6 +587,13 @@ impl SelectedProgramContracts {
             Some(profile) => {
                 digest.byte(1);
                 digest.byte(profile.tag());
+            }
+        }
+        match self.pgo_profile.identity_bytes() {
+            None => digest.byte(0),
+            Some(identity) => {
+                digest.byte(1);
+                digest.raw(&identity);
             }
         }
         digest.finish()

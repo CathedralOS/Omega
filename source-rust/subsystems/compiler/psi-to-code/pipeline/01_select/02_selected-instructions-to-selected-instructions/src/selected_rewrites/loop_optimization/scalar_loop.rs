@@ -183,11 +183,32 @@ pub(crate) fn should_defer_tiny_unroll_to_loop_optimization(
 
 /// Discover and transform qualifying general scalar counted loops and certified
 /// associative reductions in `function`.
+#[cfg(test)]
 pub(crate) fn optimize_function_scalar_loops(
     function: &mut SelectedFunction,
     structural: Option<&LegalizedStructuralContract>,
     environment: &ValidatedTargetRegisterEnvironment,
     ranges: &mut Option<Arc<SelectedValueRanges>>,
+) -> ScalarLoopOptimizationReport {
+    optimize_function_scalar_loops_with_profile(
+        function,
+        structural,
+        environment,
+        ranges,
+        None,
+        None,
+    )
+}
+
+/// Discover and transform qualifying scalar counted loops using optional
+/// empirical block hotness and the selected CPU microarchitecture frontend budget.
+pub(crate) fn optimize_function_scalar_loops_with_profile(
+    function: &mut SelectedFunction,
+    structural: Option<&LegalizedStructuralContract>,
+    environment: &ValidatedTargetRegisterEnvironment,
+    ranges: &mut Option<Arc<SelectedValueRanges>>,
+    hotness: Option<&selected_instruction_analyses::BlockHotness>,
+    microarch: Option<&selected_instruction_analyses::simd_cost::SimdProfile>,
 ) -> ScalarLoopOptimizationReport {
     let original_blocks = function.blocks.len();
     let keys = environment.selected_keys();
@@ -195,6 +216,23 @@ pub(crate) fn optimize_function_scalar_loops(
     let mut report = ScalarLoopOptimizationReport::default();
 
     for candidate in candidates {
+        if let Some(body_index) = block_index(function, candidate.body_block) {
+            if hotness.is_some_and(|profile| {
+                profile.has_empirical_profile() && profile.is_cold(body_index)
+            }) {
+                continue;
+            }
+            if let Some(model) = microarch
+                && model.frontend.hot_loop_op_limit > 0
+                && function.blocks[body_index]
+                    .instructions
+                    .len()
+                    .saturating_mul(2)
+                    > model.frontend.hot_loop_op_limit as usize
+            {
+                continue;
+            }
+        }
         let strategy = classify_scalar_loop(&candidate, structural);
         if strategy == ScalarLoopStrategy::KeepScalar {
             continue;
@@ -2136,5 +2174,60 @@ mod tests {
             4,
             &environment,
         ));
+    }
+
+    #[test]
+    fn empirical_pgo_skips_cold_scalar_loop_and_rewrites_hot_scalar_loop() {
+        let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let base_function = scalar_copy_loop(&environment);
+        let contract = disjoint_contract();
+        let machine_id = base_function.machine.get();
+        let header_id = base_function.blocks[1].id.0;
+        let body_id = base_function.blocks[2].id.0;
+        let exit_id = base_function.blocks[3].id.0;
+
+        let cold_pgo = optimization_core::PgoProfile::parse(&format!(
+            "{machine_id} 0 {header_id} 10000\n{machine_id} {header_id} {exit_id} 9999\n{machine_id} {header_id} {body_id} 1\n{machine_id} {body_id} {header_id} 1\n"
+        ))
+        .unwrap();
+        let cold_hotness =
+            selected_instruction_analyses::BlockHotness::analyze(&base_function, Some(&cold_pgo));
+        assert!(cold_hotness.is_cold(2));
+        let mut cold_fn = base_function.clone();
+        let cold_report = optimize_function_scalar_loops_with_profile(
+            &mut cold_fn,
+            Some(&contract),
+            &environment,
+            &mut None,
+            Some(&cold_hotness),
+            Some(
+                selected_instruction_analyses::simd_cost::SimdProfile::for_microarch(
+                    target::MicroarchProfile::X86_64Zen4,
+                ),
+            ),
+        );
+        assert_eq!(cold_report.total_rewritten(), 0);
+
+        let hot_pgo = optimization_core::PgoProfile::parse(&format!(
+            "{machine_id} 0 {header_id} 100\n{machine_id} {header_id} {body_id} 50000\n{machine_id} {body_id} {header_id} 50000\n{machine_id} {header_id} {exit_id} 100\n"
+        ))
+        .unwrap();
+        let hot_hotness =
+            selected_instruction_analyses::BlockHotness::analyze(&base_function, Some(&hot_pgo));
+        assert!(hot_hotness.is_hot(2));
+        let mut hot_fn = base_function;
+        let hot_report = optimize_function_scalar_loops_with_profile(
+            &mut hot_fn,
+            Some(&contract),
+            &environment,
+            &mut None,
+            Some(&hot_hotness),
+            Some(
+                selected_instruction_analyses::simd_cost::SimdProfile::for_microarch(
+                    target::MicroarchProfile::X86_64Zen4,
+                ),
+            ),
+        );
+        assert_eq!(hot_report.interleaved_scalar_loops, 1);
     }
 }

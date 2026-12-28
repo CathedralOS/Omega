@@ -468,6 +468,7 @@ pub(super) struct InlineSearchContext<'a> {
     pub(super) structural_types: &'a [StructuralTypeDeclaration],
     pub(super) layouts: &'a StructuralLayoutResolver<'a>,
     pub(super) mode: InlineMode,
+    pub(super) pgo_profile: &'a optimization_core::PgoProfile,
 }
 
 #[derive(Clone, Copy)]
@@ -505,6 +506,7 @@ pub(super) fn find_next_inline_site(
         structural_types,
         layouts,
         mode,
+        pgo_profile,
     } = context;
     let CallerScanState {
         caller_ops,
@@ -513,6 +515,7 @@ pub(super) fn find_next_inline_site(
         start_op,
     } = scan;
     let feature_probe_arms = collect_feature_probe_branch_blocks(caller);
+    let block_hotness = compute_caller_block_hotness(caller, pgo_profile);
     for (block_index, block) in caller.blocks.iter().enumerate().skip(start_block) {
         if feature_probe_arms
             .as_ref()
@@ -520,6 +523,10 @@ pub(super) fn find_next_inline_site(
         {
             continue;
         }
+        let site_hotness = block_hotness
+            .get(block_index)
+            .copied()
+            .unwrap_or(CallSiteHotness::Warm);
         let first_op = if block_index == start_block {
             start_op
         } else {
@@ -580,11 +587,12 @@ pub(super) fn find_next_inline_site(
                 continue;
             }
             let within_budget = |candidate: &mut CalleeInlineFacts| {
-                candidate.within_budget(
+                candidate.within_budget_at_hotness(
                     callee,
                     layouts,
                     call_site_counts[callee_idx],
                     mode,
+                    site_hotness,
                     caller_ops,
                     caller_local_bytes,
                 )

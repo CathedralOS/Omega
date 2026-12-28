@@ -171,6 +171,7 @@ impl TargetCostModel {
         })
     }
 
+    #[cfg(test)]
     pub(crate) const fn for_target(target: NativeTarget) -> Self {
         Self::for_target_and_profile(target, target::MicroarchProfile::default_for_target(target))
     }

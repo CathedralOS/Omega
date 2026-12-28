@@ -280,6 +280,7 @@ impl PreparedSelectionSession {
         };
         let microarch_profile = target::MicroarchProfile::from_env_for_target(target.target)
             .map_err(OptimizedSelectionPipelineError::InvalidMicroarchProfile)?;
+        let pgo_profile = optimization_core::PgoProfile::from_env();
         let flags = BoundSelectionFlags {
             remainder_mask,
             signed_power_of_two_remainder,
@@ -424,6 +425,7 @@ impl PreparedSelectionSession {
         .with_opportunistic_vector_registers(bound.allow_opportunistic_vector_registers)
         .with_x86_deployment_features(bound.x86_deployment_features)
         .with_optional_microarch_profile(bound.microarch_profile)
+        .with_pgo_profile(pgo_profile)
         .with_auto_vectorization(bound.allow_auto_vectorize)
         .with_proved_value_ranges(target.proved_value_ranges.clone())
         .with_inlined_origins(Arc::clone(&target.inlined_origins))

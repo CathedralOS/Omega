@@ -915,12 +915,27 @@ pub(crate) fn normalize_baseline_addressing_one(
                 .renumber(function, selected_value_ranges.as_mut().map(Arc::make_mut));
             any_changed = true;
         }
-        if loop_unroll::unroll_with_ranges(
+        let baseline_unroll_hotness = contracts
+            .pgo_profile()
+            .has_machine(function.machine.get())
+            .then(|| {
+                selected_instruction_analyses::BlockHotness::analyze(
+                    function,
+                    Some(contracts.pgo_profile()),
+                )
+            });
+        let baseline_microarch =
+            selected_instruction_analyses::simd_cost::SimdProfile::for_microarch(
+                contracts.effective_microarch_profile(environment.target()),
+            );
+        if loop_unroll::unroll_with_hotness(
             function,
             environment,
             keys,
             gpr64_class,
             selected_value_ranges,
+            baseline_unroll_hotness.as_ref(),
+            Some(baseline_microarch),
         ) {
             baseline.run_dce(function);
             cleanup::reconcile_memory_accesses_with_scratch(

@@ -1677,3 +1677,87 @@ fn callee_saved_shortage_prefers_constrained_competitor_over_caller_saved_temp()
         Some((0, VirtualRegisterId(2)))
     );
 }
+
+#[test]
+fn empirical_pgo_weights_hot_acyclic_registers_above_cold_registers() {
+    use super::BatchFunctionIndex;
+    use register_model::RegisterOperandAccess;
+    use selected_instructions::{BlockPointDomain, LiveRangeFragment, VirtualOccurrence};
+
+    let make_occurrence = |point: u32, access: RegisterOperandAccess| VirtualOccurrence {
+        position: LivenessPosition(point),
+        point: LiveRangePoint(point),
+        instruction: SelectedInstructionId(point),
+        operand: 0,
+        access,
+    };
+    let mut ranges = split_ranges(&[], &[], &[(0, 1)]);
+    ranges.machine = MachineId::new(42).unwrap();
+    ranges.block_domains = vec![
+        BlockPointDomain {
+            block: SelectedBlockId(0),
+            source_block: semantic_vocabulary::BlockId::new(1).unwrap(),
+            start: LiveRangePoint(0),
+            end: LiveRangePoint(10),
+        },
+        BlockPointDomain {
+            block: SelectedBlockId(1),
+            source_block: semantic_vocabulary::BlockId::new(2).unwrap(),
+            start: LiveRangePoint(10),
+            end: LiveRangePoint(20),
+        },
+        BlockPointDomain {
+            block: SelectedBlockId(2),
+            source_block: semantic_vocabulary::BlockId::new(3).unwrap(),
+            start: LiveRangePoint(20),
+            end: LiveRangePoint(30),
+        },
+    ];
+    push_virtual_range(
+        &mut ranges,
+        VirtualRegisterId(0),
+        RegisterClassId(0),
+        vec![
+            make_occurrence(12, RegisterOperandAccess::Def),
+            make_occurrence(14, RegisterOperandAccess::Use),
+        ],
+        vec![LiveRangeFragment {
+            block: SelectedBlockId(1),
+            start: LiveRangePoint(10),
+            end: LiveRangePoint(18),
+        }],
+        Vec::new(),
+    );
+    push_virtual_range(
+        &mut ranges,
+        VirtualRegisterId(1),
+        RegisterClassId(0),
+        vec![
+            make_occurrence(22, RegisterOperandAccess::Def),
+            make_occurrence(24, RegisterOperandAccess::Use),
+        ],
+        vec![LiveRangeFragment {
+            block: SelectedBlockId(2),
+            start: LiveRangePoint(20),
+            end: LiveRangePoint(28),
+        }],
+        Vec::new(),
+    );
+    // Block 1 is empirically hot (10_000); Block 2 is empirically cold (1).
+    let pgo = optimization_core::PgoProfile::parse("42 0 1 10000\n42 0 2 1\n").unwrap();
+    let index = BatchFunctionIndex::with_function_legality_pressure_and_pgo(
+        &ranges,
+        None,
+        None,
+        None,
+        None,
+        0,
+        Some(&pgo),
+    );
+    let hot_weight = index.loop_uses_of(&ranges, VirtualRegisterId(0));
+    let cold_weight = index.loop_uses_of(&ranges, VirtualRegisterId(1));
+    assert!(
+        hot_weight > cold_weight && cold_weight == 0,
+        "expected hot acyclic register ({hot_weight}) to outweigh cold register ({cold_weight})"
+    );
+}

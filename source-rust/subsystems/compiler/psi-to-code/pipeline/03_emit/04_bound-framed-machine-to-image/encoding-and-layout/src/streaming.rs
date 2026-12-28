@@ -314,7 +314,9 @@ impl PreparedEmissionSession {
         } else {
             Vec::new()
         };
-        let pgo_profile = if run_pgo_layout
+        let pgo_profile = if !config.contracts.pgo_profile().is_empty() {
+            config.contracts.pgo_profile().clone()
+        } else if run_pgo_layout
             || worker_budget::experiment::<optimization_core::emission::Comparison>().is_some()
         {
             PgoProfile::from_env()

@@ -424,4 +424,17 @@ fn microarch_profile_binds_contract_identity_and_survives_clones() {
         cloned.microarch_profile(),
         Some(target::MicroarchProfile::X86_64Skylake)
     );
+
+    let pgo = optimization_core::PgoProfile::parse("1 0 1 5000\n").unwrap();
+    let with_pgo = skylake.clone().with_pgo_profile(pgo.clone());
+    assert!(!with_pgo.pgo_profile().is_empty());
+    assert_eq!(with_pgo.pgo_profile().edge_count_raw(1, 0, 1), Some(5000));
+    assert_ne!(skylake.identity_bytes(), with_pgo.identity_bytes());
+    let cloned_pgo = with_pgo
+        .with_specialized_clones(vec![SpecializedCalleeRecord {
+            clone,
+            original: helper,
+        }])
+        .unwrap();
+    assert_eq!(cloned_pgo.pgo_profile(), &pgo);
 }

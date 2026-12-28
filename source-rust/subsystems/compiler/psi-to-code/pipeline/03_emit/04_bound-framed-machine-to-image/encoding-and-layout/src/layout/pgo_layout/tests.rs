@@ -2,7 +2,8 @@
 
 use super::branch_flip::{invert_control_alternatives, invert_predicate};
 use super::{
-    FunctionBranchWeights, PgoProfile, reorder_function_fragment, replay_reordered_source,
+    FunctionBranchWeights, PgoProfile, PgoProfileExt, reorder_function_fragment,
+    replay_reordered_source,
 };
 use crate::frame_application::patch_branches;
 use crate::relative_branches::validate_branch_row;

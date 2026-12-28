@@ -72,6 +72,7 @@ pub(crate) struct BoundExecutionPlan<'input> {
     pub(crate) target_scalar_cleanup: bool,
     pub(crate) x86_deployment_features: target::X86FeatureSet,
     pub(crate) microarch_profile: Option<target::MicroarchProfile>,
+    pub(crate) pgo_profile: Option<&'input optimization_core::PgoProfile>,
     pub(crate) vnni_encoding: Option<selected_instructions::instructions::VnniEncoding>,
     pub(crate) crypto_rounds: &'input [(
         semantic_vocabulary::MachineId,
@@ -126,6 +127,7 @@ impl<'input> BoundExecutionPlan<'input> {
             target_scalar_cleanup: false,
             x86_deployment_features: target::X86FeatureSet::EMPTY,
             microarch_profile: None,
+            pgo_profile: None,
             vnni_encoding: None,
             crypto_rounds: &[],
             x86_aes_ni: false,
