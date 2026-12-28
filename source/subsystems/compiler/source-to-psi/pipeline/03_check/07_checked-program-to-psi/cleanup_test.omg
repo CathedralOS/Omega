@@ -1186,3 +1186,161 @@ public machine asymmetric_affine_join_settlement_twins()
         }
     };
 }
+
+// A linear sum local (`VirtualMemoryResult`/`BackingOutcome` pattern) can move
+// its linear case payload out on one arm (retiring the home via RetireHome)
+// and retire the scalar/inactive variant on the other arm across a join or
+// direct return. A non-sum linear record local still fails closed on asymmetric
+// joins, and a projected move without valid parent type metadata fails closed.
+public machine linear_sum_projected_move_and_retire_twins()
+    satisfies CleanupTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Type 1: linear record R { x: u64 }
+    // Type 2: linear sum E { case Ok(mapping: R); case Failed(code: i32); }
+    mutable input: |codec|::CanonicalPublishInput;
+    input.structural_fields[0] = |codec|::PublishedStructuralField { id: 1u64, field_type: |fields|::FieldType::Scalar { .. }, .. };
+    input.structural_fields[1] = |codec|::PublishedStructuralField {
+        id: 2u64,
+        field_type: |fields|::FieldType::Structural { type_id: 1u64 },
+        ..
+    };
+    input.structural_fields[2] = |codec|::PublishedStructuralField { id: 3u64, field_type: |fields|::FieldType::Scalar { .. }, .. };
+    input.structural_field_count = 3u64;
+    input.structural_cases[0] = |codec|::PublishedStructuralCase { id: 1u64, first_field: 1u64, field_count: 1u64, .. };
+    input.structural_cases[1] = |codec|::PublishedStructuralCase { id: 2u64, first_field: 2u64, field_count: 1u64, .. };
+    input.structural_case_count = 2u64;
+    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        first_field: 0u64,
+        field_count: 1u64,
+        ..
+    };
+    input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        shape_tag: |types|::TAG_SUM,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        first_case: 0u64,
+        case_count: 2u64,
+        ..
+    };
+    input.structural_type_count = 2u64;
+    input.structural_place_count = 2u64;
+    input.struct_op_results[0] = |codec|::PublishedStructOpResult {
+        place_id: 1u64,
+        structural_type: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    input.struct_op_result_count = 1u64;
+    input.struct_ops[0] = |codec|::PublishedStructOp {
+        op_tag: |structural|::OP_ESTABLISH_RECORD,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 0u32,
+        ..
+    };
+    input.struct_op_count = 1u64;
+    input.ops[0] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 0u64, .. };
+    input.op_count = 1u64;
+    input.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_CASE, u64_a: 1u64, .. };
+    input.path_segs[1] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 2u64, .. };
+    input.path_seg_count = 2u64;
+
+    match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |ir|::LoweredProgramCreateOutcome::Ok { program as created_program } -> {
+            mutable program: |ir|::LoweredProgram = move created_program;
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|ir|::LoweredBlock>(@mutable program.blocks, 4u64));
+            match program.blocks.length >= 4u64 {
+                true -> {
+                    let blocks: @mutable [|ir|::LoweredBlock] = |dynamic_buffer|::as_mut_slice::<|ir|::LoweredBlock>(@mutable program.blocks);
+                    blocks[0] = |ir|::LoweredBlock {
+                        terminator_kind: |ir|::TERM_BRANCH,
+                        term_target_true: 2u32,
+                        term_target_false: 3u32,
+                        ..
+                    };
+                    blocks[1] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_JUMP, term_target_true: 4u32, .. };
+                    blocks[2] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_JUMP, term_target_true: 4u32, .. };
+                    blocks[3] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_RETURN, .. };
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+            program.block_count = 4u32;
+
+            mutable flow: |cleanup|::ParameterFlow = make_flow();
+            check(|cleanup|::reset(@mutable flow, 4u64, 0u64));
+            let entry: |cleanup|::BlockRoots = match 0u64 < flow.blocks.length {
+                true -> |cleanup|::enter(@mutable flow, 0u64, 0u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(|cleanup|::branch_discards(@mutable input, @program, 0u64, 0u64, 0u64, 0u64, 2u64, 3u64, @entry, @mutable flow));
+
+            // Positive 1: Arm 1 moves Ok.mapping (seg_count=2) -> emits RetireHome (tag=4) on Arm 1 edge and drops place 1.
+            let arm1: |cleanup|::BlockRoots = match 1u64 < flow.blocks.length {
+                true -> |cleanup|::enter(@mutable flow, 1u64, 0u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            input.struct_args[0] = |codec|::PublishedStructArg {
+                place_id: 1u64,
+                access: |tags|::ACCESS_OWNED,
+                first_seg: 0u32,
+                seg_count: 2u32,
+                ..
+            };
+            input.struct_arg_count = 1u64;
+            check(|cleanup|::carry(@mutable input, @arm1, @mutable flow, 1u64, 4u64));
+            check(input.cleanup_action_count == 1u64 && input.cleanup_actions[0].tag == 4u8 && input.cleanup_actions[0].place_id == 1u64);
+
+            // Positive 2: Arm 2 (Failed arm) does not move place 1 -> join reconciles via RetireHome (tag=4) on Arm 2 edge.
+            let arm2: |cleanup|::BlockRoots = match 2u64 < flow.blocks.length {
+                true -> |cleanup|::enter(@mutable flow, 2u64, 0u64, 0u64, 1u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(|cleanup|::carry(@mutable input, @arm2, @mutable flow, 2u64, 4u64));
+            check(input.cleanup_action_count == 2u64 && input.cleanup_actions[1].tag == 4u8 && input.cleanup_actions[1].place_id == 1u64);
+            let join_roots: |cleanup|::BlockRoots = match 3u64 < flow.blocks.length {
+                true -> |cleanup|::enter(@mutable flow, 3u64, 0u64, 0u64, 1u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(join_roots.inherited.count == 0u64);
+
+            // Negative twin: non-sum linear record local consumed on only one arm MUST fail closed at join!
+            mutable input_neg: |codec|::CanonicalPublishInput = input;
+            input_neg.cleanup_action_count = 0u64;
+            input_neg.block_ext_count = 0u64;
+            input_neg.struct_arg_count = 0u64;
+            input_neg.struct_op_results[0].structural_type = 1u64;
+            |cleanup|::release(move flow);
+            mutable flow_neg: |cleanup|::ParameterFlow = make_flow();
+            check(|cleanup|::reset(@mutable flow_neg, 4u64, 0u64));
+            let entry_neg: |cleanup|::BlockRoots = match 0u64 < flow_neg.blocks.length {
+                true -> |cleanup|::enter(@mutable flow_neg, 0u64, 0u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(|cleanup|::branch_discards(@mutable input_neg, @program, 0u64, 0u64, 0u64, 0u64, 2u64, 3u64, @entry_neg, @mutable flow_neg));
+            let neg_arm1: |cleanup|::BlockRoots = match 1u64 < flow_neg.blocks.length {
+                true -> |cleanup|::enter(@mutable flow_neg, 1u64, 0u64, 0u64, 0u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            input_neg.struct_args[0] = |codec|::PublishedStructArg { place_id: 1u64, access: |tags|::ACCESS_OWNED, .. };
+            input_neg.struct_arg_count = 1u64;
+            check(|cleanup|::carry(@mutable input_neg, @neg_arm1, @mutable flow_neg, 1u64, 4u64));
+            let neg_arm2: |cleanup|::BlockRoots = match 2u64 < flow_neg.blocks.length {
+                true -> |cleanup|::enter(@mutable flow_neg, 2u64, 0u64, 0u64, 1u64),
+                false -> |cleanup|::BlockRoots { .. }
+            };
+            check(!|cleanup|::carry(@mutable input_neg, @neg_arm2, @mutable flow_neg, 2u64, 4u64));
+
+            |cleanup|::release(move flow_neg);
+            |ir|::lowered_program_release(move program);
+        }
+    };
+}

@@ -380,11 +380,14 @@ public machine receive(
                 target >= blocks.length || start >= entries.length -> false,
                 !incoming(input, blocks, marks, slot, blocks[target].incoming, blocks.length, false) -> false,
                 !partition(entries, roots.inherited, @marks[..], slot, @mutable kept, @mutable retired, 0) -> false,
-                retired.count != 0 && !settle_span(input, blocks, @entries[..], split, retired.count, blocks[target].incoming) -> false,
+                retired.count != 0 && !settle_span(input, blocks, @marks[..], @entries[..], split, retired.count, blocks[target].incoming) -> false,
                 _ -> {
+                    let lin_retirable: bool8 = |cleanup|::is_linear_retirable_type(input, @mutable flow.types, storage);
                     match place.id > 0u64 && place.id <= marks.length {
                         true -> {
+                            marks[place.id - 1u64].structural_type = storage;
                             marks[place.id - 1u64].affine_discardable = |cleanup|::is_affine_discardable_type(input, storage);
+                            marks[place.id - 1u64].linear_retirable = lin_retirable;
                         },
                         false -> {}
                     };
@@ -495,6 +498,7 @@ machine partition(
 machine settle_span(
     input: @mutable |codec|::CanonicalPublishInput,
     blocks: @[|cleanup|::BlockState],
+    places: @[|cleanup|::PlaceUse],
     entries: @[u32],
     start: u64,
     count: u64,
@@ -502,13 +506,14 @@ machine settle_span(
 ) -> bool8 {
     transition start > entries.length || count > entries.length - start {
         true -> false,
-        false -> settle(input, blocks, @entries[start..start + count], edge, blocks.length)
+        false -> settle(input, blocks, places, @entries[start..start + count], edge, blocks.length)
     }
 }
 
 machine settle(
     input: @mutable |codec|::CanonicalPublishInput,
     blocks: @[|cleanup|::BlockState],
+    places: @[|cleanup|::PlaceUse],
     retired: @[u32],
     edge: u64,
     left: u64
@@ -521,9 +526,9 @@ machine settle(
         _ -> {
             let block: |cleanup|::BlockState = blocks[edge - 1];
             let source: u64 = incoming_argument(input, block.extension);
-            match source != 0 && !|cleanup|::settle_edge(input, retired, source, block.extension -| 1) {
+            match source != 0 && !|cleanup|::settle_edge(input, places, retired, source, block.extension -| 1) {
                 true -> false,
-                false -> settle(input, blocks, retired, block.previous, left - 1)
+                false -> settle(input, blocks, places, retired, block.previous, left - 1)
             }
         }
     };

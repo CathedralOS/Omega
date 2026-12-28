@@ -578,34 +578,6 @@ public machine witness_builder_reset(
     outcome
 }
 
-public machine witness_builder_reset(
-    builder: @mutable WitnessBuilder,
-    architecture: u8,
-    abi: u8,
-    psi_vocabulary_marker: u16,
-    psi_fingerprint: [u8; 32]
-) -> WitnessCodecError
-    reaches none
-{
-    let outcome: WitnessCodecError = match {
-        !architecture_valid(architecture) -> WitnessCodecError::UnknownArchitecture { tag: architecture },
-        !abi_valid(abi) -> WitnessCodecError::UnknownAbi { tag: abi },
-        !abi_matches_architecture(abi, architecture) -> WitnessCodecError::ArchitectureAbiMismatch,
-        _ -> {
-            builder.architecture = architecture;
-            builder.abi = abi;
-            builder.psi_vocabulary_marker = psi_vocabulary_marker;
-            builder.psi_fingerprint = psi_fingerprint;
-            |dynamic_buffer|::clear::<EncodedFunctionRow>(@mutable builder.functions);
-            |dynamic_buffer|::clear::<EncodedOpSpanRow>(@mutable builder.op_spans);
-            |dynamic_buffer|::clear::<EncodedHomeRow>(@mutable builder.homes);
-            |dynamic_buffer|::clear::<EncodedObligationRow>(@mutable builder.obligations);
-            WitnessCodecError::None
-        }
-    };
-    outcome
-}
-
 machine validate_op_spans(
     op_spans: @[OpSpan],
     span_index: u64

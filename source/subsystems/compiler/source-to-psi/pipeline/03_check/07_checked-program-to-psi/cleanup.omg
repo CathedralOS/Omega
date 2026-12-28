@@ -55,6 +55,8 @@ public data PlaceUse [copy] {
     move_arg: u64;
     join: u64;
     affine_discardable: bool8;
+    linear_retirable: bool8;
+    structural_type: u64;
 }
 
 public data RetireNode [copy] {
@@ -541,6 +543,53 @@ public machine is_affine_discardable_type(
     outcome
 }
 
+public machine is_linear_retirable_type(
+    input: @|codec|::CanonicalPublishInput,
+    nodes: @mutable |dynamic_buffer|::DynamicBuffer<RetireNode>,
+    type_id: u64
+) -> bool8 {
+    let outcome: bool8 = match type_id == 0u64 || type_id > input.structural_type_count || type_id > input.structural_types.length {
+        true -> false,
+        false -> {
+            let spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[type_id - 1u64];
+            spec.id == type_id && spec.multiplicity == |tags|::MULTIPLICITY_LINEAR && plain_linear_retirable(input, nodes, type_id)
+        }
+    };
+    outcome
+}
+
+machine place_discard_tag(
+    places: @[PlaceUse],
+    place: u64
+) -> u8 {
+    transition {
+        place == 0u64 || place > places.length -> 0u8,
+        places[place - 1u64].affine_discardable -> 1u8,
+        places[place - 1u64].linear_retirable -> 4u8,
+        _ -> 0u8
+    }
+}
+
+machine place_reconcilable_for_join(
+    input: @|codec|::CanonicalPublishInput,
+    places: @[PlaceUse],
+    place: u64
+) -> bool8 {
+    let outcome: bool8 = match place == 0u64 || place > places.length {
+        true -> false,
+        false -> {
+            let mark: PlaceUse = places[place - 1u64];
+            match {
+                mark.affine_discardable -> true,
+                mark.linear_retirable && mark.structural_type > 0u64 && mark.structural_type <= input.structural_type_count && mark.structural_type <= input.structural_types.length ->
+                    input.structural_types[mark.structural_type - 1u64].shape_tag == |types|::TAG_SUM,
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
 data InheritedScan [copy] {
     valid: bool8;
     kept_count: u64;
@@ -608,10 +657,11 @@ machine append_ext_discard(
     input: @mutable |codec|::CanonicalPublishInput,
     ext_index: u64,
     is_false: bool8,
-    place: u64
+    place: u64,
+    action_tag: u8
 ) -> bool8 {
     let outcome: bool8 = match {
-        place == 0u64 || ext_index >= input.block_ext_count || ext_index >= input.block_exts.length -> false,
+        (action_tag != 1u8 && action_tag != 4u8) || place == 0u64 || ext_index >= input.block_ext_count || ext_index >= input.block_exts.length -> false,
         input.cleanup_action_count > input.cleanup_actions.length || input.cleanup_action_count > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS -> false,
         input.block_exts[ext_index].term_kind != 0u8 -> false,
         _ -> {
@@ -631,7 +681,7 @@ machine append_ext_discard(
                     match tail < input.cleanup_actions.length && tail < |codec|::CANONICAL_MAX_CLEANUP_ACTIONS {
                         false -> false,
                         true -> {
-                            input.cleanup_actions[tail] = |codec|::PublishedCleanupAction { tag: 1u8, place_id: place, .. };
+                            input.cleanup_actions[tail] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
                             input.cleanup_action_count = tail + 1u64;
                             input.block_exts[ext_index].has_cleanup_override = true;
                             match is_false {
@@ -652,7 +702,7 @@ machine append_ext_discard(
                     match tail < input.cleanup_actions.length && tail < |codec|::CANONICAL_MAX_CLEANUP_ACTIONS {
                         false -> false,
                         true -> {
-                            input.cleanup_actions[tail] = |codec|::PublishedCleanupAction { tag: 1u8, place_id: place, .. };
+                            input.cleanup_actions[tail] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
                             input.cleanup_action_count = tail + 1u64;
                             input.block_exts[ext_index].has_cleanup_override = true;
                             match is_false {
@@ -673,7 +723,7 @@ machine append_ext_discard(
                         false -> false,
                         true -> {
                             _ = copy_cleanup_slice(@mutable input.cleanup_actions[..], current_first, tail, 0u64, current_count);
-                            input.cleanup_actions[tail + current_count] = |codec|::PublishedCleanupAction { tag: 1u8, place_id: place, .. };
+                            input.cleanup_actions[tail + current_count] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
                             input.cleanup_action_count = tail + current_count + 1u64;
                             input.block_exts[ext_index].has_cleanup_override = true;
                             match is_false {
@@ -701,23 +751,24 @@ machine append_edge_discard(
     first_extension: u64,
     block_index: u64,
     is_false: bool8,
-    place: u64
+    place: u64,
+    action_tag: u8
 ) -> bool8 {
     let outcome: bool8 = match {
-        block_index >= |scalar|::MAX_BLOCKS || place == 0u64 || first_extension > input.block_ext_count || input.block_ext_count > input.block_exts.length ->
+        (action_tag != 1u8 && action_tag != 4u8) || block_index >= |scalar|::MAX_BLOCKS || place == 0u64 || first_extension > input.block_ext_count || input.block_ext_count > input.block_exts.length ->
             false,
         input.cleanup_action_count > input.cleanup_actions.length || input.cleanup_action_count > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS -> false,
         _ -> {
             let found: u64 = find_block_ext_for_slot(input, first_extension, block_index, input.block_ext_count);
             match found != 0u64 {
-                true -> append_ext_discard(input, found - 1u64, is_false, place),
+                true -> append_ext_discard(input, found - 1u64, is_false, place, action_tag),
                 false -> {
                     let ext_slot: u64 = input.block_ext_count;
                     let cleanup_slot: u64 = input.cleanup_action_count;
                     match ext_slot < input.block_exts.length && cleanup_slot < input.cleanup_actions.length && cleanup_slot < |codec|::CANONICAL_MAX_CLEANUP_ACTIONS {
                         false -> false,
                         true -> {
-                            input.cleanup_actions[cleanup_slot] = |codec|::PublishedCleanupAction { tag: 1u8, place_id: place, .. };
+                            input.cleanup_actions[cleanup_slot] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
                             input.cleanup_action_count = cleanup_slot + 1u64;
                             input.block_exts[ext_slot] = |codec|::PublishedBlockExt {
                                 block_slot: block_index as u32,
@@ -743,6 +794,105 @@ machine append_edge_discard(
                             input.block_ext_count = ext_slot + 1u64;
                             true
                         }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine append_projected_edge_cleanup(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first_extension: u64,
+    block_index: u64,
+    place: u64,
+    structural_type: u64,
+    linear_retirable: bool8,
+    moved: |codec|::PublishedStructArg
+) -> bool8 {
+    let outcome: bool8 = match {
+        block_index >= |scalar|::MAX_BLOCKS || place == 0u64 || structural_type == 0u64 || first_extension > input.block_ext_count || input.block_ext_count > input.block_exts.length ->
+            false,
+        input.cleanup_action_count > input.cleanup_actions.length || input.cleanup_action_count > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS -> false,
+        _ -> {
+            let found: u64 = find_block_ext_for_slot(input, first_extension, block_index, input.block_ext_count);
+            let relocated: bool8 = match {
+                found == 0u64 -> true,
+                found > input.block_exts.length -> false,
+                _ -> {
+                    let ext_index: u64 = found - 1u64;
+                    let current_first: u64 = input.block_exts[ext_index].first_cleanup as u64;
+                    let current_count: u64 = input.block_exts[ext_index].cleanup_count as u64;
+                    let tail: u64 = input.cleanup_action_count;
+                    match {
+                        input.block_exts[ext_index].term_kind != 0u8 -> false,
+                        current_count == 0u64 || current_first + current_count == tail -> true,
+                        current_first <= input.cleanup_actions.length && current_count <= input.cleanup_actions.length - current_first && tail <= input.cleanup_actions.length && current_count <= input.cleanup_actions.length - tail && tail <= |codec|::CANONICAL_MAX_CLEANUP_ACTIONS && current_count <= |codec|::CANONICAL_MAX_CLEANUP_ACTIONS - tail -> {
+                            _ = copy_cleanup_slice(@mutable input.cleanup_actions[..], current_first, tail, 0u64, current_count);
+                            input.cleanup_action_count = tail + current_count;
+                            input.block_exts[ext_index].first_cleanup = tail as u32;
+                            true
+                        },
+                        _ -> false
+                    }
+                }
+            };
+            match !relocated {
+                true -> false,
+                false -> {
+                    let before: u64 = input.cleanup_action_count;
+                    let comp_ok: bool8 = complement_place(input, structural_type, moved);
+                    let retired_ok: bool8 = match {
+                        !comp_ok -> false,
+                        !linear_retirable -> true,
+                        input.cleanup_action_count < input.cleanup_actions.length && input.cleanup_action_count < |codec|::CANONICAL_MAX_CLEANUP_ACTIONS -> {
+                            let rslot: u64 = input.cleanup_action_count;
+                            input.cleanup_actions[rslot] = |codec|::PublishedCleanupAction { tag: 4u8, place_id: place, .. };
+                            input.cleanup_action_count = rslot + 1u64;
+                            true
+                        },
+                        _ -> false
+                    };
+                    let added: u64 = input.cleanup_action_count -| before;
+                    match {
+                        !retired_ok -> false,
+                        added == 0u64 -> true,
+                        before > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS || added > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS -> false,
+                        found > 0u64 && found <= input.block_exts.length -> {
+                            let ext_index: u64 = found - 1u64;
+                            let prev_count: u64 = input.block_exts[ext_index].cleanup_count as u64;
+                            match prev_count > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS {
+                                true -> false,
+                                false -> {
+                                    input.block_exts[ext_index].has_cleanup_override = true;
+                                    match prev_count == 0u64 {
+                                        true -> {
+                                            input.block_exts[ext_index].first_cleanup = before as u32;
+                                            input.block_exts[ext_index].cleanup_count = added as u32;
+                                        },
+                                        false -> {
+                                            input.block_exts[ext_index].cleanup_count = (prev_count + added) as u32;
+                                        }
+                                    };
+                                    true
+                                }
+                            }
+                        },
+                        found != 0u64 -> false,
+                        input.block_ext_count < input.block_exts.length -> {
+                            let ext_slot: u64 = input.block_ext_count;
+                            input.block_exts[ext_slot] = |codec|::PublishedBlockExt {
+                                block_slot: block_index as u32,
+                                has_cleanup_override: true,
+                                first_cleanup: before as u32,
+                                cleanup_count: added as u32,
+                                ..
+                            };
+                            input.block_ext_count = ext_slot + 1u64;
+                            true
+                        },
+                        _ -> false
                     }
                 }
             }
@@ -885,7 +1035,18 @@ public machine carry(
                                     InheritedLocals { start: dest_start, count: written }
                                 }
                             };
-                            carry_edge(
+                            settle_projected_inherited(
+                                input,
+                                |dynamic_buffer|::as_slice::<u32>(@flow.entries),
+                                |dynamic_buffer|::as_slice::<PlaceUse>(@flow.places),
+                                flow.first_extension,
+                                roots.inherited,
+                                roots.first_arg,
+                                roots.structural_jump,
+                                end_arg,
+                                block_index,
+                                0u64
+                            ) && carry_edge(
                                 input,
                                 roots.first_param,
                                 next,
@@ -1001,9 +1162,20 @@ public machine carry(
                                         }
                                     },
                                     mark.owned > first_arg -> {
-                                        let clean_whole: bool8 = mark.owned > 0u64 && mark.previous <= first_arg && mark.owned <= input.struct_arg_count
-                                            && mark.owned <= input.struct_args.length && input.struct_args[mark.owned - 1u64].seg_count == 0u32;
-                                        match !clean_whole {
+                                        let single_move: bool8 = mark.owned > 0u64 && mark.previous <= first_arg && mark.owned <= input.struct_arg_count
+                                            && mark.owned <= input.struct_args.length;
+                                        let move_ok: bool8 = match single_move {
+                                            false -> false,
+                                            true -> {
+                                                let moved_arg: |codec|::PublishedStructArg = input.struct_args[mark.owned - 1u64];
+                                                moved_arg.seg_count == 0u32 || (mark.structural_type != 0u64 && can_complement_place(
+                                                    input,
+                                                    mark.structural_type,
+                                                    moved_arg
+                                                ))
+                                            }
+                                        };
+                                        match !move_ok {
                                             true -> invalid,
                                             false ->
                                                 scan_inherited(
@@ -1128,6 +1300,79 @@ public machine carry(
     }
 }
 
+machine settle_projected_inherited(
+    input: @mutable |codec|::CanonicalPublishInput,
+    entries: @[u32],
+    places: @[PlaceUse],
+    first_extension: u64,
+    inherited: InheritedLocals,
+    first_arg: u64,
+    structural_jump: bool8,
+    end_arg: u64,
+    block_index: u64,
+    offset: u64
+) -> bool8
+    requires offset <= inherited.count
+    terminates by inherited.count - offset
+{
+    let outcome: bool8 = match offset == inherited.count {
+        true -> true,
+        false -> {
+            let slot: u64 = inherited.start +| offset;
+            match slot >= entries.length {
+                true -> false,
+                false -> {
+                    let place: u64 = entries[slot] as u64;
+                    let key: u64 = place -| 1u64;
+                    let settled: bool8 = match place == 0u64 || key >= places.length {
+                        true -> true,
+                        false -> {
+                            let mark: PlaceUse = places[key];
+                            let is_jump_arg: bool8 = structural_jump && end_arg > first_arg && mark.owned == end_arg;
+                            match !is_jump_arg && mark.owned > first_arg && mark.owned <= input.struct_arg_count && mark.owned <= input.struct_args.length {
+                                false -> true,
+                                true -> {
+                                    let moved: |codec|::PublishedStructArg = input.struct_args[mark.owned - 1u64];
+                                    match moved.seg_count == 0u32 {
+                                        true -> true,
+                                        false ->
+                                            append_projected_edge_cleanup(
+                                                input,
+                                                first_extension,
+                                                block_index,
+                                                place,
+                                                mark.structural_type,
+                                                mark.linear_retirable,
+                                                moved
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    match settled {
+                        false -> false,
+                        true ->
+                            settle_projected_inherited(
+                                input,
+                                entries,
+                                places,
+                                first_extension,
+                                inherited,
+                                first_arg,
+                                structural_jump,
+                                end_arg,
+                                block_index,
+                                offset + 1u64
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 // A block has one incoming ownership state. When acyclic predecessors disagree
 // on an affine inherited local or affine owned parameter before the target is
 // emitted, reconcile to the intersection by attaching DiscardRoot on every
@@ -1229,6 +1474,7 @@ machine carry_edge(
     }
 
     machine verify_self_extras(
+        input: @|codec|::CanonicalPublishInput,
         entries: @[u32],
         places: @[PlaceUse],
         prior_list: InheritedLocals,
@@ -1248,19 +1494,9 @@ machine carry_edge(
                 let in_prior: bool8 = find_entry_index(entries, prior_list, place, 0u64) < prior_list.count;
                 match {
                     place == 0u64 -> false,
-                    in_prior -> verify_self_extras(entries, places, prior_list, pending_list, jump_arg_place, offset + 1u64),
-                    place == jump_arg_place || place > places.length -> false,
-                    _ ->
-                        match place > 0u64 && place <= places.length {
-                            false -> false,
-                            true -> {
-                                let place_key: u64 = place - 1u64;
-                                match place_key < places.length && places[place_key].affine_discardable {
-                                    true -> verify_self_extras(entries, places, prior_list, pending_list, jump_arg_place, offset + 1u64),
-                                    false -> false
-                                }
-                            }
-                        }
+                    in_prior -> verify_self_extras(input, entries, places, prior_list, pending_list, jump_arg_place, offset + 1u64),
+                    place == jump_arg_place || !place_reconcilable_for_join(input, places, place) -> false,
+                    _ -> verify_self_extras(input, entries, places, prior_list, pending_list, jump_arg_place, offset + 1u64)
                 }
             }
         };
@@ -1315,31 +1551,22 @@ machine carry_edge(
                         },
                     place == 0u64 || place > places.length -> invalid,
                     !prior_edges_clear_of_place(input, first_extension, links, prior_edge_head, place, links.length) -> invalid,
+                    !place_reconcilable_for_join(input, places, place) -> invalid,
                     _ ->
-                        match place > 0u64 && place <= places.length {
-                            false -> invalid,
-                            true -> {
-                                let place_key: u64 = place - 1u64;
-                                match place_key < places.length && places[place_key].affine_discardable {
-                                    false -> invalid,
-                                    true ->
-                                        verify_prior_extras_and_count_kept(
-                                            input,
-                                            first_extension,
-                                            entries,
-                                            places,
-                                            links,
-                                            prior_edge_head,
-                                            prior_list,
-                                            pending_list,
-                                            offset + 1u64,
-                                            has_prev_pos,
-                                            prev_pos,
-                                            kept_count
-                                        )
-                                }
-                            }
-                        }
+                        verify_prior_extras_and_count_kept(
+                            input,
+                            first_extension,
+                            entries,
+                            places,
+                            links,
+                            prior_edge_head,
+                            prior_list,
+                            pending_list,
+                            offset + 1u64,
+                            has_prev_pos,
+                            prev_pos,
+                            kept_count
+                        )
                 }
             }
         };
@@ -1465,6 +1692,7 @@ machine carry_edge(
         links: @[IncomingEdge],
         edge_id: u32,
         place: u64,
+        action_tag: u8,
         remaining: u64
     ) -> bool8
         terminates by remaining
@@ -1474,9 +1702,9 @@ machine carry_edge(
             remaining == 0u64 || (edge_id as u64) > links.length -> false,
             _ -> {
                 let edge: IncomingEdge = links[(edge_id as u64) - 1u64];
-                match append_edge_discard(input, first_extension, edge.block_slot as u64, edge.is_false, place) {
+                match append_edge_discard(input, first_extension, edge.block_slot as u64, edge.is_false, place, action_tag) {
                     false -> false,
-                    true -> discard_on_prior_edges(input, first_extension, links, edge.previous, place, remaining - 1u64)
+                    true -> discard_on_prior_edges(input, first_extension, links, edge.previous, place, action_tag, remaining - 1u64)
                 }
             }
         };
@@ -1487,6 +1715,7 @@ machine carry_edge(
         input: @mutable |codec|::CanonicalPublishInput,
         first_extension: u64,
         entries: @[u32],
+        places: @[PlaceUse],
         prior_list: InheritedLocals,
         pending_list: InheritedLocals,
         block_index: u64,
@@ -1503,10 +1732,12 @@ machine carry_edge(
             _ -> {
                 let place: u64 = entries[slot] as u64;
                 let in_prior: bool8 = find_entry_index(entries, prior_list, place, 0u64) < prior_list.count;
+                let tag: u8 = place_discard_tag(places, place);
                 match {
-                    in_prior -> apply_self_inherited_discards(input, first_extension, entries, prior_list, pending_list, block_index, is_false, offset + 1u64),
-                    !append_edge_discard(input, first_extension, block_index, is_false, place) -> false,
-                    _ -> apply_self_inherited_discards(input, first_extension, entries, prior_list, pending_list, block_index, is_false, offset + 1u64)
+                    in_prior ->
+                        apply_self_inherited_discards(input, first_extension, entries, places, prior_list, pending_list, block_index, is_false, offset + 1u64),
+                    !append_edge_discard(input, first_extension, block_index, is_false, place, tag) -> false,
+                    _ -> apply_self_inherited_discards(input, first_extension, entries, places, prior_list, pending_list, block_index, is_false, offset + 1u64)
                 }
             }
         };
@@ -1517,6 +1748,7 @@ machine carry_edge(
         input: @mutable |codec|::CanonicalPublishInput,
         first_extension: u64,
         entries: @[u32],
+        places: @[PlaceUse],
         links: @[IncomingEdge],
         prior_edge_head: u32,
         prior_list: InheritedLocals,
@@ -1533,11 +1765,13 @@ machine carry_edge(
             _ -> {
                 let place: u64 = entries[slot] as u64;
                 let in_pending: bool8 = find_entry_index(entries, pending_list, place, 0u64) < pending_list.count;
+                let tag: u8 = place_discard_tag(places, place);
                 match {
                     in_pending ->
-                        apply_prior_inherited_discards(input, first_extension, entries, links, prior_edge_head, prior_list, pending_list, offset + 1u64),
-                    !discard_on_prior_edges(input, first_extension, links, prior_edge_head, place, links.length) -> false,
-                    _ -> apply_prior_inherited_discards(input, first_extension, entries, links, prior_edge_head, prior_list, pending_list, offset + 1u64)
+                        apply_prior_inherited_discards(input, first_extension, entries, places, links, prior_edge_head, prior_list, pending_list, offset + 1u64),
+                    !discard_on_prior_edges(input, first_extension, links, prior_edge_head, place, tag, links.length) -> false,
+                    _ ->
+                        apply_prior_inherited_discards(input, first_extension, entries, places, links, prior_edge_head, prior_list, pending_list, offset + 1u64)
                 }
             }
         };
@@ -1585,8 +1819,8 @@ machine carry_edge(
                             false -> {
                                 let place: u64 = input.structural_params[param_slot].place_id;
                                 let applied: bool8 = match in_prior {
-                                    true -> append_edge_discard(input, first_extension, block_index, is_false, place),
-                                    false -> discard_on_prior_edges(input, first_extension, links, prior_edge_head, place, links.length)
+                                    true -> append_edge_discard(input, first_extension, block_index, is_false, place, 1u8),
+                                    false -> discard_on_prior_edges(input, first_extension, links, prior_edge_head, place, 1u8, links.length)
                                 };
                                 match applied {
                                     false -> false,
@@ -1676,6 +1910,7 @@ machine carry_edge(
             0u64
         );
         let self_ok: bool8 = kept_count != 18446744073709551615u64 && verify_self_extras(
+            input,
             |dynamic_buffer|::as_slice::<u32>(@flow.entries),
             |dynamic_buffer|::as_slice::<PlaceUse>(@flow.places),
             prior.inherited,
@@ -1730,6 +1965,7 @@ machine carry_edge(
                             input,
                             first_extension,
                             |dynamic_buffer|::as_slice::<u32>(@flow.entries),
+                            |dynamic_buffer|::as_slice::<PlaceUse>(@flow.places),
                             prior.inherited,
                             pending,
                             block_index,
@@ -1740,6 +1976,7 @@ machine carry_edge(
                             input,
                             first_extension,
                             |dynamic_buffer|::as_slice::<u32>(@flow.entries),
+                            |dynamic_buffer|::as_slice::<PlaceUse>(@flow.places),
                             |dynamic_buffer|::as_slice::<IncomingEdge>(@flow.edge_links),
                             prior.incoming_edge,
                             prior.inherited,
@@ -1892,7 +2129,7 @@ public machine branch_discards(
     let settle_yes: bool8 = terminal(program, base, yes);
     let settle_no: bool8 = terminal(program, base, no);
     let outcome: bool8 = match {
-        first > end || end > input.ops.length || !outgoing(input, roots, flow, @mutable next) || (first_struct < input.struct_op_count && !collect(input, flow, first, end, 0)) || !settle_inherited(input, roots, flow, 0) ->
+        first > end || end > input.ops.length || !outgoing(input, roots, flow, @mutable next) || (first_struct < input.struct_op_count && !collect(input, flow, first, end, 0)) || !settle_inherited(input, roots, flow, 0, true) ->
             false,
         _ -> {
             let live: bool8 = start != input.cleanup_action_count;
@@ -2041,7 +2278,7 @@ public machine return_discards(
         first > end || end > input.ops.length -> false,
         !outgoing(input, roots, flow, @mutable next) -> false,
         first_struct < input.struct_op_count && !collect(input, flow, first, end, returned) -> false,
-        !settle_inherited(input, roots, flow, returned) -> false,
+        !settle_inherited(input, roots, flow, returned, false) -> false,
         !parameters(input, flow, roots.first_param, next, parameter_count, returned) -> false,
         start == input.cleanup_action_count -> true,
         _ -> write_discards(input, block_index, start, structural_result, true, false)
@@ -2053,14 +2290,16 @@ public machine return_discards(
 // Only the edge's own argument is exempt from the ordered discards.
 public machine settle_edge(
     input: @mutable |codec|::CanonicalPublishInput,
+    places: @[PlaceUse],
     retired: @[u32],
     transferred_place: u64,
     index: u64
 ) -> bool8 {
-    index < input.block_ext_count && index < input.block_exts.length && append_retired(input, retired, transferred_place, index, 0u64)
+    index < input.block_ext_count && index < input.block_exts.length && append_retired(input, places, retired, transferred_place, index, 0u64)
 
     machine append_retired(
         input: @mutable |codec|::CanonicalPublishInput,
+        places: @[PlaceUse],
         retired: @[u32],
         transferred_place: u64,
         ext_index: u64,
@@ -2073,11 +2312,20 @@ public machine settle_edge(
             true -> true,
             false -> {
                 let place: u64 = retired[offset] as u64;
+                let place_key: u64 = place -| 1u64;
+                let tag: u8 = match place > 0u64 && place_key < places.length {
+                    false -> 1u8,
+                    true ->
+                        match places[place_key].linear_retirable {
+                            true -> 4u8,
+                            false -> 1u8
+                        }
+                };
                 match {
                     place == 0u64 -> false,
-                    place == transferred_place -> append_retired(input, retired, transferred_place, ext_index, offset + 1u64),
-                    !append_ext_discard(input, ext_index, false, place) -> false,
-                    _ -> append_retired(input, retired, transferred_place, ext_index, offset + 1u64)
+                    place == transferred_place -> append_retired(input, places, retired, transferred_place, ext_index, offset + 1u64),
+                    !append_ext_discard(input, ext_index, false, place, tag) -> false,
+                    _ -> append_retired(input, places, retired, transferred_place, ext_index, offset + 1u64)
                 }
             }
         };
@@ -2113,7 +2361,8 @@ machine settle_inherited(
     input: @mutable |codec|::CanonicalPublishInput,
     roots: @BlockRoots,
     flow: @ParameterFlow,
-    returned: u64
+    returned: u64,
+    for_branch: bool8
 ) -> bool8 {
     let first: u64 = roots.inherited.start;
     let count: u64 = roots.inherited.count;
@@ -2121,7 +2370,16 @@ machine settle_inherited(
     let outcome: bool8 = match {
         count == 0 -> true,
         first > entries.length || count > entries.length - first -> false,
-        _ -> settle_inherited_places(input, @entries[first..first + count], |dynamic_buffer|::as_slice::<PlaceUse>(@flow.places), roots.first_arg, returned, 0)
+        _ ->
+            settle_inherited_places(
+                input,
+                @entries[first..first + count],
+                |dynamic_buffer|::as_slice::<PlaceUse>(@flow.places),
+                roots.first_arg,
+                returned,
+                for_branch,
+                0
+            )
     };
     outcome
 }
@@ -2132,6 +2390,7 @@ machine settle_inherited_places(
     places: @[PlaceUse],
     first_arg: u64,
     returned: u64,
+    for_branch: bool8,
     index: u64
 ) -> bool8
     requires index <= inherited.length
@@ -2143,33 +2402,71 @@ machine settle_inherited_places(
             let place: u64 = inherited[index] as u64;
             let entry_position: u64 = input.cleanup_action_count;
             let consumed: bool8 = transferred(places, place, first_arg);
-            let consumed_valid: bool8 = match consumed && place > 0u64 && place <= places.length {
-                false -> true,
-                true -> {
-                    let place_key: u64 = place - 1u64;
-                    match place_key < places.length {
+            match {
+                place == 0 -> false,
+                consumed && place == returned -> false,
+                consumed -> {
+                    let place_key: u64 = place -| 1u64;
+                    let settled_consumed: bool8 = match place > 0u64 && place_key < places.length {
                         false -> false,
                         true -> {
                             let mark: PlaceUse = places[place_key];
                             match mark.owned > 0u64 && mark.previous <= first_arg && mark.owned <= input.struct_arg_count && mark.owned <= input.struct_args.length {
                                 false -> false,
                                 true -> {
-                                    let arg_slot: u64 = mark.owned - 1u64;
-                                    arg_slot < input.struct_args.length && input.struct_args[arg_slot].seg_count == 0u32
+                                    let moved: |codec|::PublishedStructArg = input.struct_args[mark.owned - 1u64];
+                                    match {
+                                        moved.seg_count == 0u32 -> true,
+                                        mark.structural_type == 0u64 -> false,
+                                        for_branch -> {
+                                            let before_comp: u64 = input.cleanup_action_count;
+                                            let comp_ok: bool8 = complement_place(input, mark.structural_type, moved);
+                                            match {
+                                                !comp_ok || input.cleanup_action_count != before_comp -> false,
+                                                !mark.linear_retirable -> true,
+                                                input.cleanup_action_count >= input.cleanup_actions.length -> false,
+                                                _ -> {
+                                                    let rslot: u64 = input.cleanup_action_count;
+                                                    input.cleanup_actions[rslot] = |codec|::PublishedCleanupAction { tag: 4u8, place_id: place, .. };
+                                                    input.cleanup_action_count = rslot + 1u64;
+                                                    true
+                                                }
+                                            }
+                                        },
+                                        !complement_place(input, mark.structural_type, moved) -> false,
+                                        !mark.linear_retirable -> true,
+                                        input.cleanup_action_count >= input.cleanup_actions.length -> false,
+                                        _ -> {
+                                            let rslot: u64 = input.cleanup_action_count;
+                                            input.cleanup_actions[rslot] = |codec|::PublishedCleanupAction { tag: 4u8, place_id: place, .. };
+                                            input.cleanup_action_count = rslot + 1u64;
+                                            true
+                                        }
+                                    }
                                 }
                             }
                         }
+                    };
+                    match settled_consumed {
+                        false -> false,
+                        true -> settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, index + 1)
                     }
-                }
-            };
-            match {
-                place == 0 || (consumed && (place == returned || !consumed_valid)) -> false,
-                consumed || place == returned -> settle_inherited_places(input, inherited, places, first_arg, returned, index + 1),
+                },
+                place == returned -> settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, index + 1),
                 entry_position >= input.cleanup_actions.length -> false,
                 _ -> {
-                    input.cleanup_actions[entry_position] = |codec|::PublishedCleanupAction { tag: 1, place_id: place, .. };
+                    let place_key: u64 = place -| 1u64;
+                    let action_tag: u8 = match place > 0u64 && place_key < places.length {
+                        false -> 1u8,
+                        true ->
+                            match places[place_key].linear_retirable {
+                                true -> 4u8,
+                                false -> 1u8
+                            }
+                    };
+                    input.cleanup_actions[entry_position] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
                     input.cleanup_action_count = entry_position + 1;
-                    settle_inherited_places(input, inherited, places, first_arg, returned, index + 1)
+                    settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, index + 1)
                 }
             }
         }
@@ -2288,12 +2585,24 @@ machine discard_result(
                         _ -> {
                             let before_cleanup: u64 = input.cleanup_action_count;
                             let discarded: bool8 = discard_root(input, @mutable flow.types, home.place_id, entry_id, home.multiplicity);
-                            match discarded && home.multiplicity == |tags|::MULTIPLICITY_AFFINE && input.cleanup_action_count > before_cleanup {
+                            match discarded && input.cleanup_action_count > before_cleanup {
                                 true -> {
                                     let mutable_places: @mutable [PlaceUse] = |dynamic_buffer|::as_mut_slice::<PlaceUse>(@mutable flow.places);
                                     match key < mutable_places.length {
                                         true -> {
-                                            mutable_places[key].affine_discardable = true;
+                                            mutable_places[key].structural_type = entry_id;
+                                            match home.multiplicity == |tags|::MULTIPLICITY_AFFINE {
+                                                true -> {
+                                                    mutable_places[key].affine_discardable = true;
+                                                },
+                                                false -> {}
+                                            };
+                                            match home.multiplicity == |tags|::MULTIPLICITY_LINEAR {
+                                                true -> {
+                                                    mutable_places[key].linear_retirable = true;
+                                                },
+                                                false -> {}
+                                            };
                                         },
                                         false -> {}
                                     };
@@ -2501,9 +2810,16 @@ machine complement(
     param: |codec|::PublishedStructuralParam,
     moved: |codec|::PublishedStructArg
 ) -> bool8 {
+    complement_place(input, param.structural_type, moved)
+}
+
+machine complement_place(
+    input: @mutable |codec|::CanonicalPublishInput,
+    entry_id: u64,
+    moved: |codec|::PublishedStructArg
+) -> bool8 {
     let entry_position: u64 = moved.first_seg as u64;
     let leaf: u64 = entry_position +| ((moved.seg_count as u64) -| 1);
-    let entry_id: u64 = param.structural_type;
     let outcome: bool8 = match {
         moved.seg_count == 0 || moved.seg_count > 2 || entry_position >= input.path_segs.length || leaf >= input.path_seg_count || leaf >= input.path_segs.length ->
             false,
@@ -2543,6 +2859,88 @@ machine complement(
         }
     };
     outcome
+}
+
+machine can_complement_place(
+    input: @|codec|::CanonicalPublishInput,
+    entry_id: u64,
+    moved: |codec|::PublishedStructArg
+) -> bool8 {
+    let entry_position: u64 = moved.first_seg as u64;
+    let leaf: u64 = entry_position +| ((moved.seg_count as u64) -| 1);
+    let outcome: bool8 = match {
+        moved.seg_count == 0 || moved.seg_count > 2 || entry_position >= input.path_segs.length || leaf >= input.path_seg_count || leaf >= input.path_segs.length ->
+            false,
+        entry_id == 0 || entry_id > input.structural_type_count || entry_id > input.structural_types.length -> false,
+        _ -> {
+            let parent: |codec|::PublishedStructuralTypeSpec = input.structural_types[entry_id - 1];
+            let selected: u64 = input.path_segs[leaf].u64_a;
+            let prefix: |codec|::PublishedPathSeg = input.path_segs[entry_position];
+            let index: u64 = prefix.u64_a -| 1;
+            match {
+                parent.id != entry_id -> false,
+                parent.multiplicity != |tags|::MULTIPLICITY_LINEAR && (parent.multiplicity != |tags|::MULTIPLICITY_AFFINE || parent.owns_linear_claim || !parent.no_code_affine_cleanup || !parent.descriptor_cleanup) ->
+                    false,
+                input.path_segs[leaf].tag != |tags|::SEG_FIELD -> false,
+                moved.seg_count == 1 ->
+                    selected > parent.first_field && selected - parent.first_field <= parent.field_count && siblings_check(
+                        input,
+                        selected,
+                        parent.first_field,
+                        parent.field_count
+                    ),
+                prefix.tag != |tags|::SEG_CASE || prefix.u64_a == 0 || parent.field_count != 0 -> false,
+                index < parent.first_case || index -| parent.first_case >= parent.case_count || index >= input.structural_case_count || index >= input.structural_cases.length ->
+                    false,
+                _ -> {
+                    let variant: |codec|::PublishedStructuralCase = input.structural_cases[index];
+                    variant.id == prefix.u64_a && selected > variant.first_field && selected - variant.first_field <= variant.field_count && siblings_check(
+                        input,
+                        selected,
+                        variant.first_field,
+                        variant.field_count
+                    )
+                }
+            }
+        }
+    };
+    outcome
+
+    machine siblings_check(
+        input: @|codec|::CanonicalPublishInput,
+        selected: u64,
+        first: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let entry_slot: u64 = (first +| remaining) -| 1;
+        let outcome: bool8 = match {
+            remaining == 0 -> true,
+            entry_slot >= input.structural_field_count || entry_slot >= input.structural_fields.length -> false,
+            input.structural_fields[entry_slot].id == selected -> siblings_check(input, selected, first, remaining - 1),
+            _ -> {
+                let field: |codec|::PublishedStructuralField = input.structural_fields[entry_slot];
+                let ok: bool8 = match field.relevance == |fields|::TAG_RELEVANCE_ERASED {
+                    true -> true,
+                    false ->
+                        match field.field_type {
+                            |fields|::FieldType::Scalar { .. } -> true,
+                            |fields|::FieldType::Structural { type_id } ->
+                                type_id != 0 && type_id <= input.structural_type_count && type_id <= input.structural_types.length,
+                            |fields|::FieldType::ByteSequence { .. } ->
+                                field.inline_carrier != 0 && field.inline_carrier <= input.structural_type_count && field.inline_carrier <= input.structural_types.length,
+                            _ -> false
+                        }
+                };
+                match ok {
+                    false -> false,
+                    true -> siblings_check(input, selected, first, remaining - 1)
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine siblings(
