@@ -1,7 +1,6 @@
 // Package entry point for `omega_package_manager` (`source/subsystems/package-manager`).
 //
 // Directory map:
-// - `package_manager_envelope.omg` — top-level package-manager envelope and subsystem wiring
 // - `driver/`                      — command planning, review admission, and transaction driver
 // - `facade/`                      — composed package-manager facade
 // - `dependencies/`                — dependency catalog, declarations, subjects, and pins
@@ -11,7 +10,6 @@
 // - `source-acquisition/`          — git/local source acquisition and snapshots
 // - `transaction/`                 — transaction planning, proposal, grants, and review state
 
-use package_manager_envelope.omg as env;
 use driver/driver.omg;
 use driver/planning/cache_policy.omg as cpol;
 use driver/planning/command_plan.omg as cplan;
@@ -45,12 +43,6 @@ use {pm_subject_validation_and_pins}/git_pin_policy.omg as git_pins;
 use {package_manager_git_request_and_command_policy}/git_request_and_command_policy.omg as git_policy;
 use {pm_transaction_planning_and_proposal}/command_lifecycle.omg as tx_life;
 use {source_acquisition_selection}/selection.omg as acq_selection;
-
-public machine pm_validate_envelope(
-    enabled: bool8
-) -> |env|::PackageManagerEnvelopeResult {
-    |env|::validate_package_manager_envelope(enabled)
-}
 
 public machine pm_is_lockfile_valid(
     status: |driver|::LockfileStatus
