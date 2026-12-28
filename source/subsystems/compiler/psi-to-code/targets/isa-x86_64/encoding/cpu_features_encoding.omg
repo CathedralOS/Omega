@@ -37,6 +37,8 @@ machine feature_probe_spec(
         feature == |x86_features|::X86_FEAT_COMPARE_EXCHANGE_16_BYTES -> probe(1, CPUID_REG_ECX, 13),
         feature == |x86_features|::X86_FEAT_SSE4_1 -> probe(1, CPUID_REG_ECX, 19),
         feature == |x86_features|::X86_FEAT_SSE4_2 -> probe(1, CPUID_REG_ECX, 20),
+        feature == |x86_features|::X86_FEAT_MOVBE -> probe(1, CPUID_REG_ECX, 22),
+        feature == |x86_features|::X86_FEAT_POPCNT -> probe(1, CPUID_REG_ECX, 23),
         feature == |x86_features|::X86_FEAT_AES_NI -> probe(1, CPUID_REG_ECX, 25),
         feature == |x86_features|::X86_FEAT_AVX -> probe(1, CPUID_REG_ECX, 28),
         feature == |x86_features|::X86_FEAT_F16C -> probe(1, CPUID_REG_ECX, 29),
@@ -45,11 +47,16 @@ machine feature_probe_spec(
         feature == |x86_features|::X86_FEAT_BMI2 -> probe(7, CPUID_REG_EBX, 8),
         feature == |x86_features|::X86_FEAT_AVX512F -> probe(7, CPUID_REG_EBX, 16),
         feature == |x86_features|::X86_FEAT_AVX512DQ -> probe(7, CPUID_REG_EBX, 17),
+        feature == |x86_features|::X86_FEAT_ADX -> probe(7, CPUID_REG_EBX, 19),
         feature == |x86_features|::X86_FEAT_SHA_NI -> probe(7, CPUID_REG_EBX, 29),
         feature == |x86_features|::X86_FEAT_AVX512BW -> probe(7, CPUID_REG_EBX, 30),
         feature == |x86_features|::X86_FEAT_AVX512VL -> probe(7, CPUID_REG_EBX, 31),
+        feature == |x86_features|::X86_FEAT_AVX512_VBMI -> probe(7, CPUID_REG_ECX, 1),
+        feature == |x86_features|::X86_FEAT_AVX512_VBMI2 -> probe(7, CPUID_REG_ECX, 6),
         feature == |x86_features|::X86_FEAT_AVX512_VNNI -> probe(7, CPUID_REG_ECX, 11),
+        feature == |x86_features|::X86_FEAT_AVX512_BITALG -> probe(7, CPUID_REG_ECX, 12),
         feature == |x86_features|::X86_FEAT_AVX_VNNI -> probe(7, CPUID_REG_EAX, 4),
+        feature == |x86_features|::X86_FEAT_LZCNT -> probe(0x80000001u32, CPUID_REG_ECX, 5),
         _ -> CpuFeatureProbeSpec { .. }
     }
 
@@ -292,20 +299,31 @@ machine patch_failure_displacements(
     outcome
 }
 
-machine emit_leaf7_guard(
+machine emit_leaf_guard(
     output: @mutable [u8],
     position: u64,
+    leaf: u32,
     failures: @mutable [u64]
 ) -> RequireMaskResult
     requires position <= output.length && failures.length >= 1u64
     ensures result.next_len <= output.length && result.failure_count <= 1u64
 {
-    let step_cpuid0: |selected_form|::AppendResult = append_cpuid(output, position, 0u32, 0u32);
+    // Query the upper bound in the same CPUID namespace as the feature.
+    let step_cpuid0: |selected_form|::AppendResult = append_cpuid(output, position, leaf & 0x80000000u32, 0u32);
     let outcome: RequireMaskResult = match !step_cpuid0.ok {
         true -> RequireMaskResult { ok: false, next_len: 0u64, failure_count: 0u64 },
         false -> {
-            // cmp eax, 7; jb false
-            let step_cmp: |selected_form|::AppendResult = append_three_bytes(output, step_cpuid0.next_len, 0x83u8, 0xf8u8, 7u8);
+            // cmp eax, leaf; jb false (unsigned)
+            let step_cmp: |selected_form|::AppendResult = match leaf == 7u32 {
+                true -> append_three_bytes(output, step_cpuid0.next_len, 0x83u8, 0xf8u8, 7u8),
+                false -> {
+                    let opcode: |selected_form|::AppendResult = append_two_bytes(output, step_cpuid0.next_len, 0x81u8, 0xf8u8);
+                    match opcode.ok {
+                        true -> append_u32_le(output, opcode.next_len, leaf),
+                        false -> opcode
+                    }
+                }
+            };
             match !step_cmp.ok {
                 true -> RequireMaskResult { ok: false, next_len: 0u64, failure_count: 0u64 },
                 false -> {
@@ -507,20 +525,20 @@ public machine encode_x86_64_cpu_feature_probe(
             match !step_save_rbx.ok {
                 true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
                 false -> {
-                    let after_leaf7: RequireMaskResult = match spec.leaf == 7u32 {
-                        true -> emit_leaf7_guard(output, step_save_rbx.next_len, @mutable failures[..]),
+                    let after_leaf: RequireMaskResult = match spec.leaf == 7u32 || spec.leaf >= 0x80000001u32 {
+                        true -> emit_leaf_guard(output, step_save_rbx.next_len, spec.leaf, @mutable failures[..]),
                         false -> RequireMaskResult {
                                 ok: true,
                                 next_len: step_save_rbx.next_len,
                                 failure_count: 0u64
                             }
                     };
-                    match !after_leaf7.ok || after_leaf7.failure_count > 1u64 {
+                    match !after_leaf.ok || after_leaf.failure_count > 1u64 {
                         true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
                         false -> {
                             let after_avx: RequireMaskResult = match needs_avx_state {
-                                true -> emit_avx_state_guard(output, after_leaf7.next_len, @mutable failures[..], after_leaf7.failure_count, needs_avx512_state),
-                                false -> after_leaf7
+                                true -> emit_avx_state_guard(output, after_leaf.next_len, @mutable failures[..], after_leaf.failure_count, needs_avx512_state),
+                                false -> after_leaf
                             };
                             match !after_avx.ok || after_avx.failure_count > 3u64 {
                                 true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },

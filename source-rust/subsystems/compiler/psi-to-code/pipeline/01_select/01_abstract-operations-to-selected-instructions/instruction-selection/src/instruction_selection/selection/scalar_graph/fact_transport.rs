@@ -274,7 +274,7 @@ pub(crate) fn project_function_selection_transport(
     selected: &SelectedFunction,
     source: &LegalizedScalarFunction,
     scoped_ranges: &ScopedValueRanges,
-    _proved_value_ranges: &ProvedValueRanges,
+    proved_value_ranges: &ProvedValueRanges,
     normalize_entry_integers: bool,
     tracking: &SelectionFactTracking,
 ) -> FunctionSelectionTransport {
@@ -447,6 +447,7 @@ pub(crate) fn project_function_selection_transport(
         selected,
         source,
         scoped_ranges,
+        proved_value_ranges,
         register_ranges,
         &single_def_registers,
         &tracking.disqualified_refinement_blocks,
@@ -1098,14 +1099,21 @@ fn build_selected_value_ranges(
     selected: &SelectedFunction,
     source: &LegalizedScalarFunction,
     scoped_ranges: &ScopedValueRanges,
+    proved_value_ranges: &ProvedValueRanges,
     register_ranges: Vec<(VirtualRegisterId, ValueRange)>,
     single_def_registers: &[(VirtualRegisterId, ValueId)],
     disqualified_refinement_blocks: &[BlockId],
 ) -> Option<Arc<SelectedValueRanges>> {
     let mut block_offsets = Vec::new();
     let mut block_entries = Vec::new();
+    let mut orders = Vec::new();
+    let source_orders = if source.machine == selected.machine && single_def_registers.len() >= 2 {
+        scoped_ranges.block_orders(source.machine, proved_value_ranges)
+    } else {
+        Vec::new()
+    };
 
-    if scoped_ranges.has_block_refinements()
+    if (scoped_ranges.has_block_refinements() || !source_orders.is_empty())
         && !single_def_registers.is_empty()
         && let Some(selected_predecessors) =
             SelectedPredecessorsCsr::build(selected, source.entry_block)
@@ -1149,6 +1157,17 @@ fn build_selected_value_ranges(
             })
             .collect();
         registers_by_value.sort_unstable();
+        // Require one canonical register per operand. This rejects
+        // ambiguous aliases and keeps the number of pairs linear.
+        let unique_register = |value| {
+            let start = registers_by_value.partition_point(|row| row.0 < value);
+            let &(candidate, register) = registers_by_value.get(start)?;
+            (candidate == value
+                && registers_by_value
+                    .get(start + 1)
+                    .is_none_or(|row| row.0 != value))
+            .then_some(register)
+        };
 
         let mut offsets_scratch: Vec<u32> = Vec::with_capacity(selected.blocks.len() + 1);
         let mut block_slice_scratch: Vec<(VirtualRegisterId, ValueRange)> = Vec::new();
@@ -1175,6 +1194,17 @@ fn build_selected_value_ranges(
                 )
                 && let Some(source_block_index) = source.block_index(source_block_id)
             {
+                let start = source_orders.partition_point(|row| row.0 < source_block_index);
+                for &(_, left, right, order) in source_orders[start..]
+                    .iter()
+                    .take_while(|row| row.0 == source_block_index)
+                {
+                    if let (Some(left), Some(right)) =
+                        (unique_register(left), unique_register(right))
+                    {
+                        orders.push((block.id, left, right, order));
+                    }
+                }
                 for &(source_value, refined_range) in
                     scoped_ranges.block_refinements(source_block_index)
                 {
@@ -1219,7 +1249,7 @@ fn build_selected_value_ranges(
             block_entries.extend_from_slice(&block_slice_scratch);
         }
 
-        if !overflowed_offsets && !block_entries.is_empty() {
+        if !overflowed_offsets && (!block_entries.is_empty() || !orders.is_empty()) {
             if let Ok(end_offset) = u32::try_from(block_entries.len()) {
                 offsets_scratch.push(end_offset);
                 block_offsets = offsets_scratch;
@@ -1231,15 +1261,23 @@ fn build_selected_value_ranges(
         }
     }
 
-    if register_ranges.is_empty() && block_entries.is_empty() {
+    if block_offsets.is_empty() {
+        orders.clear();
+    }
+    if register_ranges.is_empty() && block_entries.is_empty() && orders.is_empty() {
         return None;
     }
-
-    Some(Arc::new(SelectedValueRanges {
+    let mut ranges = SelectedValueRanges {
         register_ranges: register_ranges.into(),
         block_offsets: block_offsets.into(),
         block_entries: block_entries.into(),
-    }))
+    };
+    if !orders.is_empty() {
+        ranges.set_order(
+            selected_instructions::value_ranges::SelectedValueOrder::from_entries(orders),
+        );
+    }
+    (!ranges.is_empty()).then(|| Arc::new(ranges))
 }
 
 #[cfg(test)]
@@ -2515,8 +2553,25 @@ mod tests {
             definition_site: None,
             entry_fixed_view: None,
         };
+        let input = VirtualRegisterId(0);
+        let limit = VirtualRegisterId(1);
+        let limit_definition = SelectedInstruction {
+            kind: SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(10),
+            },
+            operands: [operand_def(0, limit)].into(),
+            ..unit_return_instruction(0)
+        };
+        let limit_register = VirtualRegister {
+            id: limit,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                source_value: limit_value,
+                instruction: limit_definition.id,
+            },
+            ..parameter_register.clone()
+        };
         let branch_instruction = SelectedInstruction {
-            id: SelectedInstructionId(0),
+            id: SelectedInstructionId(1),
             kind: SelectedInstructionKind::ConditionalBranchU64LessThan,
             constraint: RegisterConstraintKey::instruction(1),
             operands: Default::default(),
@@ -2529,12 +2584,12 @@ mod tests {
         // Positive case: genuine guarded branch `entry -> (true_edge -> then_block, false_edge -> else_block)`.
         let valid_selected = build_selected_function(
             machine,
-            vec![parameter_register.clone()],
+            vec![parameter_register, limit_register],
             vec![
                 SelectedBlock {
                     id: SelectedBlockId(0),
                     origin: SelectedBlockOrigin::Source(entry_block),
-                    instructions: Vec::new(),
+                    instructions: vec![limit_definition],
                     terminator: SelectedTerminator::ConditionalBranchU64LessThan {
                         instruction: branch_instruction.clone(),
                         when_less: SelectedSuccessor {
@@ -2564,7 +2619,7 @@ mod tests {
                     origin: SelectedBlockOrigin::Source(then_block),
                     instructions: Vec::new(),
                     terminator: SelectedTerminator::Return {
-                        instruction: unit_return_instruction(1),
+                        instruction: unit_return_instruction(2),
                         psi_return_edge: return_true_edge,
                     },
                 },
@@ -2573,13 +2628,13 @@ mod tests {
                     origin: SelectedBlockOrigin::Source(else_block),
                     instructions: Vec::new(),
                     terminator: SelectedTerminator::Return {
-                        instruction: unit_return_instruction(2),
+                        instruction: unit_return_instruction(3),
                         psi_return_edge: return_false_edge,
                     },
                 },
             ],
         );
-        let tracking = tracking_with_canonical(1, &[0]);
+        let tracking = tracking_with_canonical(2, &[0, 1]);
         let valid_transport = project_function_selection_transport(
             &valid_selected,
             &source,
@@ -2604,6 +2659,20 @@ mod tests {
         assert_eq!(
             valid_ranges.range_at_block(VirtualRegisterId(0), SelectedBlockId(2)),
             Some(ValueRange::new(10, 100).unwrap())
+        );
+
+        use operation_evidence::value_ranges::ValueOrder;
+        assert_eq!(
+            valid_ranges.order_at_block(input, limit, SelectedBlockId(0)),
+            None
+        );
+        assert_eq!(
+            valid_ranges.order_at_block(input, limit, SelectedBlockId(1)),
+            Some(ValueOrder::LESS)
+        );
+        assert_eq!(
+            valid_ranges.order_at_block(limit, input, SelectedBlockId(2)),
+            Some(ValueOrder::LESS_OR_EQUAL)
         );
 
         // Negative case 1: duplicated `SelectedBlockOrigin::Source(then_block)` MUST be excluded.
@@ -2632,8 +2701,13 @@ mod tests {
                 .is_empty()
         );
 
+        assert_eq!(
+            duplicated_ranges.order_at_block(input, limit, SelectedBlockId(1)),
+            None
+        );
+
         // Negative case 2: promoted EdgeTransfer (disqualified block) MUST be excluded.
-        let mut promoted_tracking = tracking_with_canonical(1, &[0]);
+        let mut promoted_tracking = tracking_with_canonical(2, &[0, 1]);
         promoted_tracking.disqualify_refinement_block(then_block);
         let promoted_transport = project_function_selection_transport(
             &valid_selected,
@@ -2654,6 +2728,11 @@ mod tests {
             Some(ValueRange::new(10, 100).unwrap())
         );
 
+        assert_eq!(
+            promoted_ranges.order_at_block(input, limit, SelectedBlockId(1)),
+            None
+        );
+
         // Negative case 3: altered predecessor edge (`false_edge` retargeted to `then_block`) MUST fail closed.
         let mut altered_selected = valid_selected;
         if let SelectedTerminator::ConditionalBranchU64LessThan { when_not_less, .. } =
@@ -2671,11 +2750,42 @@ mod tests {
             &tracking,
         );
         let altered_ranges = altered_transport.selected_value_ranges.as_deref().unwrap();
+        assert_eq!(
+            altered_ranges.order_at_block(input, limit, SelectedBlockId(1)),
+            None
+        );
         assert!(
             altered_ranges
                 .block_refinements(SelectedBlockId(1))
                 .is_empty()
         );
+
+        // A hole at 10 is invisible to intervals on the unequal arm.
+        // The guard still proves a disequality until both paths join.
+        let mut equality = source;
+        let LegalizedScalarInstructionKind::Compare { predicate, .. } =
+            &mut equality.blocks[0].instructions[1].kind
+        else {
+            panic!("missing guard comparison");
+        };
+        *predicate = LegalizedScalarComparison::Equal;
+        let equal_paths =
+            ScopedValueRanges::analyze(&equality, proved.machine(machine), Some(&proved));
+        assert_eq!(
+            equal_paths.block_orders(machine, &proved),
+            [
+                (1, parameter_value, limit_value, ValueOrder::EQUAL),
+                (2, parameter_value, limit_value, ValueOrder::EQUAL.negated()),
+            ]
+        );
+        let LegalizedScalarTerminator::Conditional { when_false, .. } =
+            &mut equality.blocks[0].terminator
+        else {
+            panic!("missing guarded branch");
+        };
+        when_false.target = then_block;
+        let joined = ScopedValueRanges::analyze(&equality, proved.machine(machine), Some(&proved));
+        assert!(joined.block_orders(machine, &proved).is_empty());
     }
 
     #[test]

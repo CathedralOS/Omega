@@ -667,6 +667,12 @@ macro_rules! with_machine_alternative_families {
             WrappingDivideI64 => 92, None;
             BitwiseOrI64 => 93, None;
             BitwiseNotI64 => 94, None;
+            LzcntU64 => 2050, None;
+            LzcntU32 => 2051, None;
+            LeadingZerosNonZeroU64 => 2052, None;
+            LeadingZerosNonZeroU32 => 2053, None;
+            TrailingZerosNonZeroU64 => 2054, None;
+            TrailingZerosNonZeroU32 => 2055, None;
             Bmi1TrailingZerosU64 => 1991, None;
             Bmi1TrailingZerosU32 => 1992, None;
             CountOnesU64 => 2027, None;

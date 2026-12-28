@@ -1,23 +1,31 @@
 // Closed AArch64 CPU target-feature sets and profile-bound feature requirements
-// (`Neon`, `DotProd`, `Pmull`, `Sha3`, `Sve`) without inferring hardware
-// capabilities from the build host.
+// without inferring hardware capabilities from the build host.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/features/aarch64_features.rs` 1:1.
 
+use {compiler_foundation}/language-core/machine/cpu_features.omg as catalog;
 use {wire}/hashes/digest_encoder.omg;
 use target_profile.omg;
 
-public const AARCH64_FEAT_NEON: u8 = 1u8;
-public const AARCH64_FEAT_DOT_PROD: u8 = 2u8;
-public const AARCH64_FEAT_PMULL: u8 = 3u8;
-public const AARCH64_FEAT_SHA3: u8 = 4u8;
-public const AARCH64_FEAT_SVE: u8 = 5u8;
-public const AARCH64_FEATURE_COUNT: u64 = 5u64;
-
-public const AARCH64_ALL_FEATURES: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
+public const AARCH64_FEAT_NEON: u8 = |catalog|::AARCH64_FEATURE_TAGS[|catalog|::AARCH64_FEATURE_NEON as u64];
+public const AARCH64_FEAT_DOT_PROD: u8 = |catalog|::AARCH64_FEATURE_TAGS[|catalog|::AARCH64_FEATURE_DOT_PROD as u64];
+public const AARCH64_FEAT_PMULL: u8 = |catalog|::AARCH64_FEATURE_TAGS[|catalog|::AARCH64_FEATURE_PMULL as u64];
+public const AARCH64_FEAT_SHA3: u8 = |catalog|::AARCH64_FEATURE_TAGS[|catalog|::AARCH64_FEATURE_SHA3 as u64];
+public const AARCH64_FEAT_SVE: u8 = |catalog|::AARCH64_FEATURE_TAGS[|catalog|::AARCH64_FEATURE_SVE as u64];
+public const AARCH64_FEAT_LSE: u8 = |catalog|::AARCH64_FEATURE_TAGS[|catalog|::AARCH64_FEATURE_LSE as u64];
+public const AARCH64_FEAT_FP16: u8 = |catalog|::AARCH64_FEATURE_TAGS[|catalog|::AARCH64_FEATURE_FP16 as u64];
+public const AARCH64_FEAT_RDM: u8 = |catalog|::AARCH64_FEATURE_TAGS[|catalog|::AARCH64_FEATURE_RDM as u64];
+public const AARCH64_FEAT_CRC32: u8 = |catalog|::AARCH64_FEATURE_TAGS[|catalog|::AARCH64_FEATURE_CRC32 as u64];
+public const AARCH64_FEAT_AES: u8 = |catalog|::AARCH64_FEATURE_TAGS[|catalog|::AARCH64_FEATURE_AES as u64];
+public const AARCH64_FEAT_SHA2: u8 = |catalog|::AARCH64_FEATURE_TAGS[|catalog|::AARCH64_FEATURE_SHA2 as u64];
+public const AARCH64_FEAT_I8MM: u8 = |catalog|::AARCH64_FEATURE_TAGS[|catalog|::AARCH64_FEATURE_I8MM as u64];
+public const AARCH64_FEAT_CSSC: u8 = |catalog|::AARCH64_FEATURE_TAGS[|catalog|::AARCH64_FEATURE_CSSC as u64];
+public const AARCH64_FEATURE_COUNT: u64 = |catalog|::AARCH64_FEATURE_COUNT;
+public const AARCH64_ALL_FEATURES: [u8; AARCH64_FEATURE_COUNT] = |catalog|::AARCH64_FEATURE_TAGS;
+public const AARCH64_SET_ALL_BITS: u32 = |catalog|::AARCH64_ALL_BITS;
 
 public const AARCH64_SET_EMPTY_BITS: u32 = 0u32;
 public const AARCH64_SET_BASELINE_BITS: u32 = 1u32;
-public const AARCH64_SET_BASELINE_MACOS_ARM64_BITS: u32 = 15u32;
+public const AARCH64_SET_BASELINE_MACOS_ARM64_BITS: u32 = 2031u32;
 
 public data Aarch64FeatureSet [copy] {
     bits: u32;
@@ -65,69 +73,42 @@ public machine digest32_zero(
     ]
 }
 
+// This boundary receives wire tags. Language core owns the corresponding
+// source ordinals, spellings, bit positions and ISA prerequisites.
 public machine aarch64_feature_name(
     tag: u8
 ) -> @[u8] {
-    transition tag {
-        1u8 -> "neon",
-        2u8 -> "dotprod",
-        3u8 -> "pmull",
-        4u8 -> "sha3",
-        5u8 -> "sve",
-        _ -> ""
+    let decoded: |catalog|::CpuFeatureCodeResult = |catalog|::aarch64_feature_from_tag(tag);
+    transition decoded.found {
+        true -> |catalog|::aarch64_feature_name(decoded.feature),
+        false -> ""
     }
 }
 
 public machine aarch64_feature_source_case(
     tag: u8
 ) -> @[u8] {
-    transition tag {
-        1u8 -> "Neon",
-        2u8 -> "DotProd",
-        3u8 -> "Pmull",
-        4u8 -> "Sha3",
-        5u8 -> "Sve",
-        _ -> ""
+    let decoded: |catalog|::CpuFeatureCodeResult = |catalog|::aarch64_feature_from_tag(tag);
+    transition decoded.found {
+        true -> |catalog|::aarch64_feature_source_case(decoded.feature),
+        false -> ""
     }
 }
 
 public machine aarch64_feature_from_source_case(
     case_name: @[u8]
 ) -> u8 {
-    scan_features(case_name, 0u64)
-
-    machine scan_features(
-        target_name: @[u8],
-        feature_index: u64
-    ) -> u8
-        requires feature_index <= AARCH64_FEATURE_COUNT
-        terminates by AARCH64_FEATURE_COUNT - feature_index
-    {
-        let outcome: u8 = match feature_index < AARCH64_FEATURE_COUNT {
-            true -> {
-                let feature_tag: u8 = AARCH64_ALL_FEATURES[feature_index];
-                match |target_profile|::bytes_eq(target_name, aarch64_feature_source_case(feature_tag)) {
-                    true -> feature_tag,
-                    false -> scan_features(target_name, feature_index + 1u64)
-                }
-            },
-            false -> 0u8
-        };
-        outcome
+    let decoded: |catalog|::CpuFeatureCodeResult = |catalog|::aarch64_feature_from_source_case(case_name);
+    transition decoded.found {
+        true -> |catalog|::aarch64_feature_tag(decoded.feature),
+        false -> 0u8
     }
 }
 
 public machine aarch64_feature_bit(
     tag: u8
 ) -> u32 {
-    transition tag {
-        1u8 -> 1u32,
-        2u8 -> 2u32,
-        3u8 -> 4u32,
-        4u8 -> 8u32,
-        5u8 -> 16u32,
-        _ -> 0u32
-    }
+    |catalog|::aarch64_tag_bit(tag)
 }
 
 public machine aarch64_set_empty(
@@ -175,7 +156,7 @@ public machine aarch64_set_from_slice(
 public machine aarch64_set_is_empty(
     set: Aarch64FeatureSet
 ) -> bool8 {
-    (set.bits & 31u32) == 0u32
+    (set.bits & AARCH64_SET_ALL_BITS) == 0u32
 }
 
 public machine aarch64_set_with(
@@ -210,7 +191,7 @@ public machine aarch64_set_contains(
 public machine aarch64_set_with_implied(
     set: Aarch64FeatureSet
 ) -> Aarch64FeatureSet {
-    let valid_bits: u32 = set.bits & 31u32;
+    let valid_bits: u32 = set.bits & AARCH64_SET_ALL_BITS;
     transition valid_bits != 0u32 {
         true -> Aarch64FeatureSet { bits: valid_bits | 1u32 },
         false -> Aarch64FeatureSet { bits: 0u32 }
@@ -245,10 +226,10 @@ public machine aarch64_set_count(
         feature_index: u64,
         accumulator: u64
     ) -> u64
-        requires feature_index <= 5u64, accumulator <= feature_index
-        terminates by 5u64 - feature_index
+        requires feature_index <= AARCH64_FEATURE_COUNT, accumulator <= feature_index
+        terminates by AARCH64_FEATURE_COUNT - feature_index
     {
-        let outcome: u64 = match feature_index < 5u64 {
+        let outcome: u64 = match feature_index < AARCH64_FEATURE_COUNT {
             true -> {
                 let inc: u64 = match aarch64_set_contains(set, AARCH64_ALL_FEATURES[feature_index]) {
                     true -> 1u64,
@@ -278,10 +259,10 @@ machine aarch64_requirement_identity(
         features: Aarch64FeatureSet,
         feature_index: u64
     )
-        requires feature_index <= 5u64
-        terminates by 5u64 - feature_index
+        requires feature_index <= AARCH64_FEATURE_COUNT
+        terminates by AARCH64_FEATURE_COUNT - feature_index
     {
-        match feature_index < 5u64 {
+        match feature_index < AARCH64_FEATURE_COUNT {
             true -> {
                 let tag: u8 = AARCH64_ALL_FEATURES[feature_index];
                 maybe_feed(digest_encoder, features, tag);

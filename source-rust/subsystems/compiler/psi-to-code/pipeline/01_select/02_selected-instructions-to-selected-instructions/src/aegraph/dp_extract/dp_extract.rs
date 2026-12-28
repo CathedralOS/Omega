@@ -219,10 +219,10 @@ impl TargetCostModel {
         let table = &self.table;
         let simd = &table.simd;
         match node {
-            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_) => {
+            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalBank(..) => {
                 OpCost::new(0, 0)
             }
-            ENode::Wide(operation, _) => simd.instruction_entry(operation.kind()).op_cost(),
+            ENode::PureOp(operation, _) => simd.entry(operation.schedule).op_cost(),
             ENode::Const(value) => {
                 let latency = self.const_materialize_cost(value);
                 OpCost::new(latency, (latency as u16).saturating_mul(2))
@@ -294,10 +294,10 @@ impl TargetCostModel {
     pub(crate) const fn node_scheduling_class(node: ENode) -> InstructionSchedulingClass {
         use InstructionSchedulingClass as Class;
         match node {
-            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_) => {
+            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalBank(..) => {
                 Class::ZeroIdiom
             }
-            ENode::Wide(operation, _) => operation.kind().scheduling_class(),
+            ENode::PureOp(operation, _) => operation.schedule,
             ENode::Const(_) => Class::ScalarMove,
             ENode::Add(_, _)
             | ENode::Sub(_, _)
@@ -352,7 +352,7 @@ impl TargetCostModel {
     pub(crate) const fn node_schedule_entry(&self, node: ENode) -> ScheduleEntry {
         if matches!(
             node,
-            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_)
+            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalBank(..)
         ) {
             return ScheduleEntry::ZERO;
         }
@@ -976,7 +976,11 @@ impl DpExtraction {
                 let vector = model.prices_simd()
                     && matches!(
                         node.reg_class(),
-                        RegFileClass::Vec128 | RegFileClass::Vec256
+                        RegFileClass::Vec128
+                            | RegFileClass::Vec256
+                            | RegFileClass::Vec512
+                            | RegFileClass::Float32
+                            | RegFileClass::Float64
                     );
                 let mut cycle_cost = op_cost.latency;
                 let mut literal_reads = 0u8;
@@ -1024,7 +1028,11 @@ impl DpExtraction {
                         let gpr = sethi_ullman_regs(&mut child_gpr_regs[..uniq_len]);
                         (gpr, max_child_vec, gpr)
                     }
-                    RegFileClass::Vec128 | RegFileClass::Vec256 => {
+                    RegFileClass::Vec128
+                    | RegFileClass::Vec256
+                    | RegFileClass::Vec512
+                    | RegFileClass::Float32
+                    | RegFileClass::Float64 => {
                         let vec = sethi_ullman_regs(&mut child_vec_regs[..uniq_len]);
                         (max_child_gpr, vec, vec)
                     }
@@ -1165,7 +1173,11 @@ impl DpExtraction {
                 let needed =
                     self.costs[canonical_child.0 as usize].map_or(1, |cost| match parent_class {
                         RegFileClass::Gpr => cost.gpr_regs_needed,
-                        RegFileClass::Vec128 | RegFileClass::Vec256 => cost.vec_regs_needed,
+                        RegFileClass::Vec128
+                        | RegFileClass::Vec256
+                        | RegFileClass::Vec512
+                        | RegFileClass::Float32
+                        | RegFileClass::Float64 => cost.vec_regs_needed,
                     });
                 ordered[count] = (canonical_child, needed);
                 count += 1;
@@ -1290,10 +1302,14 @@ pub(crate) fn sethi_ullman_regs(child_regs: &mut [u16]) -> u16 {
 #[inline]
 const fn node_tie_rank(node: ENode) -> u8 {
     match node {
-        ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_) => 0,
-        ENode::Wide(super::wide::WideOp::Zero, _) => 1,
-        ENode::Wide(super::wide::WideOp::FmaF32x8, _) => 2,
-        ENode::Wide(..) => 4,
+        ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalBank(..) => 0,
+        ENode::PureOp(super::pure::PureOp::ZERO256 | super::pure::PureOp::ZERO512, _) => 1,
+        ENode::PureOp(operation, _)
+            if matches!(operation.schedule, InstructionSchedulingClass::VecFpFma) =>
+        {
+            2
+        }
+        ENode::PureOp(..) => 4,
         ENode::Const(_) | ENode::VecZero => 1,
         ENode::AddShiftedLeft { .. }
         | ENode::ShiftedAlu { .. }

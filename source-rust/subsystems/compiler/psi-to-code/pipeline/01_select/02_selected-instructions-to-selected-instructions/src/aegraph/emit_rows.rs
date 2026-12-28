@@ -1,14 +1,15 @@
 // Resolves untied target constraint rows and builds selected instructions from
 // extracted `ENode`s for `aegraph`.
 
+use super::egraph::RegFileClass;
 use super::egraph::{self, AeGraph, EClassId, ENode};
 use super::liveness::row_safe_for_live_units;
 use super::rewrites::{KnownFlagOutcome, TargetRewriteCaps};
-use super::wide::{WideOp, WideRows};
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{
     RegisterClassId, RegisterConstraintKey, RegisterInstructionConstraint, RegisterUnitId,
 };
+use selected_instruction_analyses::machine_effects::machine_semantic_kind;
 use selected_instructions::{
     SelectedConstraintKeys, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
     SelectedInstructionProvenance, SelectedOperand, VirtualRegister, VirtualRegisterId,
@@ -74,7 +75,9 @@ pub(crate) struct EmitRows<'env> {
     pub(super) arch: Architecture,
     pub(super) vec128_class: Option<RegisterClassId>,
     pub(super) vec256_class: Option<RegisterClassId>,
-    pub(super) wide: WideRows<'env>,
+    pub(super) vec512_class: Option<RegisterClassId>,
+    pub(super) float_class: Option<RegisterClassId>,
+    environment: &'env ValidatedTargetRegisterEnvironment,
     pub(super) mat_key: RegisterConstraintKey,
     pub(super) mat_row: &'env RegisterInstructionConstraint,
     pub(super) copy_key: RegisterConstraintKey,
@@ -194,17 +197,14 @@ impl<'env> EmitRows<'env> {
             .copy_128
             .map(|(_, row)| row.operands[0].class)
             .or_else(|| vec.zero.map(|(_, row)| row.operands[0].class));
-        let wide = WideRows::resolve(env, keys);
-        let vec256_class = wide.class().filter(|&class| {
-            arch == Architecture::X86_64
-                && Some(class) != vec128_class
-                && class != mat_row.operands[0].class
-        });
+        let copy_class = |key| Some(resolve_opt(key, 2)?.1.operands[1].class);
         Some(Self {
             arch,
             vec128_class,
-            vec256_class,
-            wide,
+            vec256_class: copy_class(keys.packed_copy_256_reg),
+            vec512_class: copy_class(keys.packed_copy_512_reg),
+            float_class: copy_class(keys.copy_float64),
+            environment: env,
             mat_key: keys.materialize_i64,
             mat_row,
             copy_key: keys.copy_i64,
@@ -225,6 +225,45 @@ impl<'env> EmitRows<'env> {
             materialize_boolean_key,
             vec,
         })
+    }
+
+    pub(super) fn bank(&self, class: RegisterClassId) -> Option<RegFileClass> {
+        if self.mat_row.operands[0].class == class {
+            Some(RegFileClass::Gpr)
+        } else if self.vec128_class == Some(class) {
+            Some(RegFileClass::Vec128)
+        } else if self.vec256_class == Some(class) {
+            Some(RegFileClass::Vec256)
+        } else if self.vec512_class == Some(class) {
+            Some(RegFileClass::Vec512)
+        } else if self.float_class == Some(class) {
+            Some(RegFileClass::Float64)
+        } else {
+            None
+        }
+    }
+
+    // XMM is shared by scalar floats and vectors. Preserve the selected
+    // carrier for scratch registers and choose the matching copy instruction.
+    pub(super) fn value_bank(&self, register: &VirtualRegister) -> Option<RegFileClass> {
+        if self.float_class == Some(register.class)
+            && let ScalarType::IeeeFloat(format) = register.scalar_type
+        {
+            return Some(match format {
+                selected_instructions::IeeeFloatFormat::Binary32 => RegFileClass::Float32,
+                selected_instructions::IeeeFloatFormat::Binary64 => RegFileClass::Float64,
+            });
+        }
+        self.bank(register.class)
+    }
+
+    pub(super) fn selected_row(&self, kind: SelectedInstructionKind) -> Option<KeyRow<'env>> {
+        let key = self
+            .environment
+            .selected_keys_ref()
+            .for_semantic(machine_semantic_kind(kind))?;
+        let row = self.environment.constraint(key)?;
+        (is_untied(row, row.operands.len()) && row.implicit_defs.is_empty()).then_some((key, row))
     }
 
     pub(super) fn rewrite_caps(
@@ -285,9 +324,14 @@ impl<'env> EmitRows<'env> {
                     .vec
                     .narrow_i16x8_u8x8
                     .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
+            has_sse_zero: self
+                .selected_row(SelectedInstructionKind::PackedSseMaterializeZero)
+                .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_wide_zero: self
-                .wide
-                .row(WideOp::Zero)
+                .selected_row(SelectedInstructionKind::PackedMaterializeZero256)
+                .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
+            has_zmm_zero: self
+                .selected_row(SelectedInstructionKind::PackedMaterializeZero512)
                 .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_vec_zero: self
                 .vec
@@ -321,9 +365,19 @@ impl<'env> EmitRows<'env> {
         self.arch == Architecture::Aarch64 && egraph::valid_extract(shift, width)
     }
 
+    #[cfg(test)]
     pub(super) fn can_emit_node(&self, node: ENode, live_units: &[RegisterUnitId]) -> bool {
+        self.can_emit_form(&[], node, live_units)
+    }
+
+    pub(super) fn can_emit_form(
+        &self,
+        forms: &[SelectedInstructionKind],
+        node: ENode,
+        live_units: &[RegisterUnitId],
+    ) -> bool {
         let row = match node {
-            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_) => return true,
+            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalBank(..) => return true,
             ENode::Const(_) => self.mat_row,
             ENode::Add(_, _) => self.add_row,
             ENode::Sub(_, _) | ENode::And(_, _) | ENode::Or(_, _) | ENode::Xor(_, _) => {
@@ -424,7 +478,7 @@ impl<'env> EmitRows<'env> {
                     None => return false,
                 }
             }
-            ENode::Wide(operation, _) => match self.wide.row(operation) {
+            ENode::PureOp(operation, _) => match self.selected_row(operation.kind(forms)) {
                 Some((_, row)) => row,
                 None => return false,
             },
@@ -633,7 +687,15 @@ impl<'env> EmitRows<'env> {
             ),
             egraph::RegFileClass::Vec256 => (
                 SelectedInstructionKind::PackedCopy256Reg,
-                self.wide.row(WideOp::Copy)?,
+                self.selected_row(SelectedInstructionKind::PackedCopy256Reg)?,
+            ),
+            RegFileClass::Vec512 => (
+                SelectedInstructionKind::PackedCopy512Reg,
+                self.selected_row(SelectedInstructionKind::PackedCopy512Reg)?,
+            ),
+            RegFileClass::Float32 | RegFileClass::Float64 => (
+                SelectedInstructionKind::CopyFloat64,
+                self.selected_row(SelectedInstructionKind::CopyFloat64)?,
             ),
             egraph::RegFileClass::Gpr => return None,
         };
@@ -649,8 +711,21 @@ impl<'env> EmitRows<'env> {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn build_instruction(
         &self,
+        node: ENode,
+        destination: VirtualRegisterId,
+        id: SelectedInstructionId,
+        provenance: SelectedInstructionProvenance,
+        resolve: impl FnMut(EClassId) -> Option<VirtualRegisterId>,
+    ) -> Option<SelectedInstruction> {
+        self.build_form(&[], node, destination, id, provenance, resolve)
+    }
+
+    pub(super) fn build_form(
+        &self,
+        forms: &[SelectedInstructionKind],
         node: ENode,
         destination: VirtualRegisterId,
         id: SelectedInstructionId,
@@ -674,7 +749,7 @@ impl<'env> EmitRows<'env> {
         };
 
         Some(match node {
-            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_) => return None,
+            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalBank(..) => return None,
             ENode::Const(value) => make(
                 SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(u128::from(value)),
@@ -874,13 +949,17 @@ impl<'env> EmitRows<'env> {
                 let kind = materialize_boolean_kind(cond)?;
                 make(kind, key, row, &[destination])
             }
-            ENode::Wide(operation, children) => {
-                let (key, row) = self.wide.row(operation)?;
+            ENode::PureOp(operation, children) => {
+                let kind = operation.kind(forms);
+                let (key, row) = self.selected_row(kind)?;
+                if row.operands.len() != operation.arity() + 1 {
+                    return None;
+                }
                 let mut registers = [destination; 4];
                 for index in 0..operation.arity() {
                     registers[index] = resolve(children[index])?;
                 }
-                make(operation.kind(), key, row, &registers[..=operation.arity()])
+                make(kind, key, row, &registers[..=operation.arity()])
             }
             ENode::VecZero => {
                 let (key, row) = self.vec.zero?;
@@ -1197,18 +1276,18 @@ impl<'env> EmitRows<'env> {
     }
 }
 
-// `aegraph` only admits untied, non-fixed-view, non-early-clobber rows so
-// extracted nodes can be freely scheduled without introducing physical-register
-// constraints before RA.
+// A destination may require early clobber. Its constraint is preserved by
+// make_operands, so allocation will keep it disjoint from the inputs.
 pub(super) fn is_untied(row: &RegisterInstructionConstraint, arity: usize) -> bool {
     arity >= 1
         && row.operands.len() == arity
-        && row.operands.iter().all(|operand| {
-            operand.tied_to.is_none() && operand.fixed_view.is_none() && !operand.early_clobber
-        })
-        && row.operands[..arity - 1]
+        && row
+            .operands
             .iter()
-            .all(|operand| operand.access == register_model::RegisterOperandAccess::Use)
+            .all(|operand| operand.tied_to.is_none() && operand.fixed_view.is_none())
+        && row.operands[..arity - 1].iter().all(|operand| {
+            !operand.early_clobber && operand.access == register_model::RegisterOperandAccess::Use
+        })
         && row.operands[arity - 1].access == register_model::RegisterOperandAccess::Def
 }
 
@@ -1326,12 +1405,20 @@ pub(super) fn alloc_scratch_vreg(
 ) -> VirtualRegisterId {
     let id = VirtualRegisterId(*next_vreg_id);
     *next_vreg_id = next_vreg_id.saturating_add(1);
-    let bits = match bank {
-        egraph::RegFileClass::Gpr => 64,
-        egraph::RegFileClass::Vec128 => 128,
-        egraph::RegFileClass::Vec256 => 256,
+    let integer =
+        |bits| ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap());
+    let scalar_type = match bank {
+        RegFileClass::Gpr => integer(64),
+        RegFileClass::Vec128 => integer(128),
+        RegFileClass::Vec256 => integer(256),
+        RegFileClass::Vec512 => integer(512),
+        RegFileClass::Float32 => {
+            ScalarType::IeeeFloat(selected_instructions::IeeeFloatFormat::Binary32)
+        }
+        RegFileClass::Float64 => {
+            ScalarType::IeeeFloat(selected_instructions::IeeeFloatFormat::Binary64)
+        }
     };
-    let scalar_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap());
     out.push(VirtualRegister {
         id,
         scalar_type,

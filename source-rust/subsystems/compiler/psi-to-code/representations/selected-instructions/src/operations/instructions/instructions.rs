@@ -1184,6 +1184,14 @@ pub enum SelectedInstructionKind {
     BitwiseOrI64,
     BitwiseXorI64,
     BitwiseNotI64,
+    LzcntU64,
+    LzcntU32,
+    // BSR and BSF leave the destination undefined for zero. These forms
+    // require a nonzero proof at the source use in the final selected CFG.
+    LeadingZerosNonZeroU64,
+    LeadingZerosNonZeroU32,
+    TrailingZerosNonZeroU64,
+    TrailingZerosNonZeroU32,
     Bmi1TrailingZerosU64,
     Bmi1TrailingZerosU32,
     TrailingZerosU64,
@@ -1718,6 +1726,8 @@ define_instruction_forms! {
         ExactDivideI64 { .. }, ExactRemainderI64 { .. }, MultiplyHighU64, MultiplyHighI64,
         WrappingAddI64, WrappingSubtractI64, WrappingMultiplyI64, CopyI64, Bmi1AndnI64,
         Bmi1BlsrI64, Bmi2BzhiU64, BitwiseAndI64, BitwiseOrI64, BitwiseXorI64, BitwiseNotI64,
+        LzcntU64, LzcntU32, LeadingZerosNonZeroU64, LeadingZerosNonZeroU32,
+        TrailingZerosNonZeroU64, TrailingZerosNonZeroU32,
         Bmi1TrailingZerosU64, Bmi1TrailingZerosU32, TrailingZerosU64, TrailingZerosU32,
         LeadingZerosU64, LeadingZerosU32, SwapBytesU64, SwapBytesU32, CountOnesU64, CountOnesU32,
         Sse42CountOnesU64, Sse42CountOnesU32, WrappingShiftLeftI64, WrappingShiftRightI64,

@@ -3,9 +3,18 @@
 
 use super::byte_oracle::{Choice, Graph, Solution, search, verify};
 
-// Distinguish widths within a class, but both views occupy the same bank.
+// Distinguish widths within a class, but all SIMD views occupy the same bank.
 fn result_class(choice: &Choice) -> super::RegFileClass {
-    if choice.name.starts_with("vector256~") || choice.name.starts_with("Wide(") {
+    if choice.name.starts_with("Vec512") || choice.name.starts_with("vector512~") {
+        super::RegFileClass::Vec512
+    } else if choice.name.starts_with("Float32") || choice.name.starts_with("float32~") {
+        super::RegFileClass::Float32
+    } else if choice.name.starts_with("Float64") || choice.name.starts_with("float64~") {
+        super::RegFileClass::Float64
+    } else if choice.name.starts_with("Vec256")
+        || choice.name.starts_with("vector256~")
+        || choice.name.starts_with("Wide(")
+    {
         super::RegFileClass::Vec256
     } else if choice.name.starts_with("vector~") || choice.name.starts_with("Vec") {
         super::RegFileClass::Vec128
@@ -95,6 +104,9 @@ impl Lifetimes {
                 if choice.name.starts_with("input~")
                     || choice.name.starts_with("vector~")
                     || choice.name.starts_with("vector256~")
+                    || choice.name.starts_with("vector512~")
+                    || choice.name.starts_with("float32~")
+                    || choice.name.starts_with("float64~")
                 {
                     let limit = fields.next()?.parse::<usize>().ok()?;
                     if limit > graph.roots.len() || !choice.children.is_empty() {

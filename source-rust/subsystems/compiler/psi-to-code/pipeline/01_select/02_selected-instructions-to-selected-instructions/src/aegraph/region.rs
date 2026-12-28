@@ -14,7 +14,6 @@ use super::emit_rows::{
 };
 use super::placement;
 use super::rewrites::{self, KnownFlagOutcome};
-use super::wide::WideOp;
 use register_model::{RegisterClassId, RegisterOperandAccess, RegisterUnitId};
 use selected_instructions::{
     SelectedInstruction, SelectedInstructionKind, SelectedInstructionProvenance, VirtualRegister,
@@ -55,6 +54,8 @@ struct RegionClassSlot {
     schedule_position: u32,
     // The first occurrence's right operand can become a folded x86 memory source.
     original_right_class: u32,
+    // The image fixup needs the original operation on the address itself.
+    image_origin: u32,
     primary_root: Option<(VirtualRegisterId, usize)>,
     checked_operand: Option<(VirtualRegisterId, usize)>,
 }
@@ -64,6 +65,7 @@ impl Default for RegionClassSlot {
         Self {
             schedule_position: NO_REGION_POS,
             original_right_class: NO_REGION_POS,
+            image_origin: NO_REGION_POS,
             primary_root: None,
             checked_operand: None,
         }
@@ -241,7 +243,8 @@ pub(super) struct RegionContext<'a> {
     pub(super) entry_ranges: &'a [Option<operation_evidence::value_ranges::ValueRange>],
     pub(super) entry_range_lanes: Option<&'a [super::egraph::VectorLaneWidth]>,
     pub(super) is_vec128: &'a [bool],
-    pub(super) is_vec256: &'a [bool],
+    pub(super) banks: &'a [Option<RegFileClass>],
+    pub(super) features: selected_instruction_analyses::AvailableFeatures,
     pub(super) emit_rows: &'a EmitRows<'a>,
     pub(super) model: &'a TargetCostModel,
     pub(super) gpr64_class: RegisterClassId,
@@ -265,29 +268,34 @@ impl RegionScratch {
             entry_ranges,
             entry_range_lanes,
             is_vec128,
-            is_vec256,
+            banks,
+            features,
             emit_rows,
             model,
             gpr64_class,
         } = context;
-        if region.len() >= NO_REGION_POS as usize {
+        // A live implicit result must survive even when algebra eliminates
+        // the explicit result or makes a different instruction cheaper.
+        if region.len() >= NO_REGION_POS as usize
+            || region.iter().any(|row| {
+                row.clobbers
+                    .iter()
+                    .any(|unit| scratch.region_live_units.contains(unit))
+            })
+        {
             return None;
         }
         scratch.reset_touched();
 
         let bank = |register: VirtualRegisterId| {
-            if is_vec256[register.0 as usize] {
-                RegFileClass::Vec256
-            } else if is_vec128[register.0 as usize] {
-                RegFileClass::Vec128
-            } else {
-                RegFileClass::Gpr
-            }
+            banks[register.0 as usize].expect("admitted register bank")
         };
         let register_class = |bank| match bank {
             RegFileClass::Gpr => Some(gpr64_class),
             RegFileClass::Vec128 => emit_rows.vec128_class,
             RegFileClass::Vec256 => emit_rows.vec256_class,
+            RegFileClass::Vec512 => emit_rows.vec512_class,
+            RegFileClass::Float32 | RegFileClass::Float64 => emit_rows.float_class,
         };
         // Count uses internal to this region so we know which defs are live-out.
         for inst in region {
@@ -325,10 +333,6 @@ impl RegionScratch {
                     && row.provenance.operations.is_empty()
                     && row.provenance.edges.is_empty()
                     && row.provenance.inlined_obligations().is_empty()
-                    && row
-                        .clobbers
-                        .iter()
-                        .all(|unit| !scratch.region_live_units.contains(unit))
             }) {
                 #[cfg(feature = "dag-bytes")]
                 if let Some(capture) = capture {
@@ -387,7 +391,10 @@ impl RegionScratch {
                 let leaf = match bank(register) {
                     RegFileClass::Gpr => ENode::External(register),
                     RegFileClass::Vec128 => ENode::ExternalVec(register),
-                    RegFileClass::Vec256 => ENode::ExternalVec256(register),
+                    other @ (RegFileClass::Vec256
+                    | RegFileClass::Vec512
+                    | RegFileClass::Float32
+                    | RegFileClass::Float64) => ENode::ExternalBank(register, other),
                 };
                 let class = graph.add(leaf);
                 if !vector_region
@@ -928,16 +935,16 @@ impl RegionScratch {
                 graph.add(node)
             }
             kind => {
-                let operation = WideOp::from_kind(kind)?;
+                let inputs = inst.operands.len().checked_sub(1)?;
                 let mut children = [EClassId(0); 3];
-                for (child, operand) in children.iter_mut().zip(&inst.operands[..operation.arity()]) {
+                for (child, operand) in children.get_mut(..inputs)?.iter_mut().zip(inst.operands.iter()) {
                     *child = get_or_external(&mut graph, register_to_class, operand.virtual_register);
                 }
-                if operation == WideOp::Copy {
+                if matches!(kind, SelectedInstructionKind::PackedCopy256Reg | SelectedInstructionKind::PackedCopy512Reg) {
                     baseline_cycles = baseline_cycles.saturating_add(model.table.simd.copy.latency);
                     children[0]
                 } else {
-                    let node = ENode::Wide(operation, children);
+                    let node = graph.pure_node(kind, bank(destination), &children[..inputs])?;
                     baseline_cycles = baseline_cycles.saturating_add(model.node_latency(node));
                     graph.add(node)
                 }
@@ -953,6 +960,7 @@ impl RegionScratch {
                         inst.kind,
                         SelectedInstructionKind::PackedCopy128Reg
                             | SelectedInstructionKind::PackedCopy256Reg
+                            | SelectedInstructionKind::PackedCopy512Reg
                     )
                 {
                     // Before saturation each vector producer has exactly one form.
@@ -972,7 +980,12 @@ impl RegionScratch {
                 register_to_class[destination_index].register_to_class = class.0;
             }
 
-            let caps = emit_rows.rewrite_caps(&scratch.region_live_units, known_flags);
+            let mut caps = emit_rows.rewrite_caps(&scratch.region_live_units, known_flags);
+            let supported = |kind| super::admission::features_allow(kind, emit_rows.arch, features);
+            caps.has_sse_zero &= supported(SelectedInstructionKind::PackedSseMaterializeZero);
+            caps.has_wide_zero &= supported(SelectedInstructionKind::PackedMaterializeZero256);
+            caps.has_zmm_zero &= supported(SelectedInstructionKind::PackedMaterializeZero512);
+            caps.has_vec_zero &= supported(SelectedInstructionKind::PackedMaterializeZero);
             let pre_saturation_nodes = graph.node_count();
             let saturation_changed =
                 saturate_scratch_slot.saturate(&mut graph, caps, MAX_SATURATION_ITERS);
@@ -1023,7 +1036,9 @@ impl RegionScratch {
                 model,
                 &scratch.root_classes,
                 super::dp_extract::DpSolveCallbacks {
-                    can_emit: |node| emit_rows.can_emit_node(node, &scratch.region_live_units),
+                    can_emit: |node| {
+                        emit_rows.can_emit_form(&graph.forms, node, &scratch.region_live_units)
+                    },
                     price: |node| prices.borrow_mut().node_bytes(&graph, emit_rows, node),
                     preserves_exact: |class: EClassId, node| {
                         if checked_arithmetic.is_empty() {
@@ -1074,11 +1089,14 @@ impl RegionScratch {
             classes.clear();
             classes.resize(class_count, RegionClassSlot::default());
             for (original_position, inst) in region.iter().enumerate() {
+                if matches!(inst.kind, SelectedInstructionKind::ImageAddress { .. }) {
+                    let destination = inst.operands.last()?.virtual_register;
+                    let class = graph.find_const(scratch.vreg_class_at(destination.0 as usize)?);
+                    classes[class.0 as usize].image_origin = original_position as u32;
+                }
                 // Hash-cons both operand orders, but preserve the selected order
                 // for emission. Only the right source can fold a reload on x86.
-                if model.wide_region
-                    && WideOp::from_kind(inst.kind).is_some_and(WideOp::is_commutative)
-                {
+                if inst.operands.len() == 3 && inst.kind.algebraic_properties().commutative {
                     let class_of = |index: usize| {
                         let register = inst.operands[index].virtual_register;
                         scratch
@@ -1125,7 +1143,7 @@ impl RegionScratch {
                     if let Some(child_cost) = dp.class_cost(&graph, child_root)
                         && let ENode::External(register)
                         | ENode::ExternalVec(register)
-                        | ENode::ExternalVec256(register) = graph.node(child_cost.best_node)
+                        | ENode::ExternalBank(register, _) = graph.node(child_cost.best_node)
                         && (register.0 as usize) < virtual_register_capacity
                     {
                         scratch.vregs[register.0 as usize].new_last_external_use =
@@ -1139,7 +1157,7 @@ impl RegionScratch {
                 let cost = dp.class_cost(&graph, root_class)?;
                 if let ENode::External(register)
                 | ENode::ExternalVec(register)
-                | ENode::ExternalVec256(register) = graph.node(cost.best_node)
+                | ENode::ExternalBank(register, _) = graph.node(cost.best_node)
                     && (register.0 as usize) < virtual_register_capacity
                 {
                     scratch.vregs[register.0 as usize].new_last_external_use =
@@ -1157,7 +1175,7 @@ impl RegionScratch {
                 let cost = dp.class_cost(&graph, root_class)?;
                 if let ENode::External(source)
                 | ENode::ExternalVec(source)
-                | ENode::ExternalVec256(source) = graph.node(cost.best_node)
+                | ENode::ExternalBank(source, _) = graph.node(cost.best_node)
                 {
                     if source != destination_register {
                         external_copies.push((source, destination_register, original_position));
@@ -1227,7 +1245,8 @@ impl RegionScratch {
                     &scratch.root_classes,
                     model.arch,
                     |node| {
-                        if !emit_rows.can_emit_node(node, &scratch.region_live_units) {
+                        if !emit_rows.can_emit_form(&graph.forms, node, &scratch.region_live_units)
+                        {
                             return None;
                         }
                         prices.borrow_mut().node_bytes(&graph, emit_rows, node)
@@ -1252,7 +1271,11 @@ impl RegionScratch {
                                 }
                             };
                             model.node_latency(node) == 1
-                                && emit_rows.can_emit_node(node, &scratch.region_live_units)
+                                && emit_rows.can_emit_form(
+                                    &graph.forms,
+                                    node,
+                                    &scratch.region_live_units,
+                                )
                                 && prices.borrow_mut().node_bytes(&graph, emit_rows, node)
                                     == Some(bytes)
                         });
@@ -1279,7 +1302,7 @@ impl RegionScratch {
                     .unwrap_or(best);
                 if matches!(
                     emitted_node,
-                    ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_)
+                    ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalBank(..)
                 ) {
                     continue;
                 }
@@ -1355,7 +1378,7 @@ impl RegionScratch {
                     .unwrap_or(best);
                 if let ENode::External(source)
                 | ENode::ExternalVec(source)
-                | ENode::ExternalVec256(source) = node
+                | ENode::ExternalBank(source, _) = node
                 {
                     let register = direct
                         .as_ref()
@@ -1431,7 +1454,7 @@ impl RegionScratch {
                     .unwrap_or_else(|| graph.node(cost.best_node));
                 if let ENode::External(source)
                 | ENode::ExternalVec(source)
-                | ENode::ExternalVec256(source) = node
+                | ENode::ExternalBank(source, _) = node
                 {
                     let register = class_vreg[root.0 as usize].unwrap_or(source);
                     class_vreg[root.0 as usize] = Some(register);
@@ -1549,15 +1572,16 @@ impl RegionScratch {
                     }
                 }
                 let mut node = node;
-                if let ENode::Wide(operation, children) = &mut node
-                    && operation.is_commutative()
+                if let ENode::PureOp(operation, children) = &mut node
+                    && operation.commutative
                     && classes[root.0 as usize].original_right_class
                         == graph.find_const(children[0]).0
                 {
                     children.swap(0, 1);
                 }
                 let mut matched_checked_uses: u8 = 0;
-                let mut inst = emit_rows.build_instruction(
+                let mut inst = emit_rows.build_form(
+                    &graph.forms,
                     node,
                     destination_register,
                     inst_id,
@@ -1592,7 +1616,19 @@ impl RegionScratch {
                         class_vreg[child_root.0 as usize]
                     },
                 )?;
-                if let Some(original_position) = original_position_option {
+                if matches!(inst.kind, SelectedInstructionKind::ImageAddress { .. }) {
+                    // The winning address may define a scratch or a different
+                    // live-out. Keep its fixup provenance on the selected row.
+                    let position = original_position_option
+                        .filter(|&position| region[position].kind == inst.kind)
+                        .unwrap_or(classes[root.0 as usize].image_origin as usize);
+                    let original = region.get(position)?;
+                    if original.kind != inst.kind {
+                        return None;
+                    }
+                    inst.provenance = original.provenance.clone();
+                    preserved_original_position[position] = true;
+                } else if let Some(original_position) = original_position_option {
                     preserved_original_position[original_position] = true;
                 }
                 if let Some((position, kind)) = preferred {
@@ -1706,7 +1742,8 @@ impl RegionScratch {
                             let original = &region[position];
                             let provenance = original.provenance.clone();
                             let mut matched_checked_uses: u8 = 0;
-                            if let Some(mut exact_inst) = emit_rows.build_instruction(
+                            if let Some(mut exact_inst) = emit_rows.build_form(
+                                &graph.forms,
                                 selected_node,
                                 destination,
                                 original.id,
@@ -1784,7 +1821,10 @@ impl RegionScratch {
                 if preserved_original_position[position] || inst.provenance.is_empty() {
                     continue;
                 }
-                let host = emitted.first_mut()?;
+                // Image fixups can use the trailing operation as their key.
+                let host = emitted.iter_mut().find(|row| {
+                    !matches!(row.kind, SelectedInstructionKind::ImageAddress { .. })
+                })?;
                 merge_provenance_into(&mut host.provenance, &inst.provenance);
             }
 
@@ -1966,7 +2006,7 @@ fn schedule_peak_live_regs(
         if let Some(cost) = dp.class_cost(graph, class)
             && !matches!(
                 graph.node(cost.best_node),
-                ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_)
+                ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalBank(..)
             )
         {
             is_computed[graph.find_const(class).0 as usize] = true;

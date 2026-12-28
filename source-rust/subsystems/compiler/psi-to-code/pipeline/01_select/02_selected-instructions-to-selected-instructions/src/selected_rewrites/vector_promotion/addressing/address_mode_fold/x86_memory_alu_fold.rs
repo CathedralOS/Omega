@@ -85,6 +85,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                     | SelectedInstructionKind::BitwiseOrI64
                     | SelectedInstructionKind::BitwiseXorI64
                     | SelectedInstructionKind::BitwiseNotI64
+                    | SelectedInstructionKind::LzcntU64
+                    | SelectedInstructionKind::LzcntU32
+                    | SelectedInstructionKind::LeadingZerosNonZeroU64
+                    | SelectedInstructionKind::LeadingZerosNonZeroU32
+                    | SelectedInstructionKind::TrailingZerosNonZeroU64
+                    | SelectedInstructionKind::TrailingZerosNonZeroU32
                     | SelectedInstructionKind::Bmi1TrailingZerosU64
                     | SelectedInstructionKind::Bmi1TrailingZerosU32
                     | SelectedInstructionKind::TrailingZerosU64

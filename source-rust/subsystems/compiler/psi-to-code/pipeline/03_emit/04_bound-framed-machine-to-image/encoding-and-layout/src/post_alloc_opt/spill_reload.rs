@@ -8,26 +8,27 @@
 //    with a register-to-register move.
 // 3. Register-to-register copy propagation -> copy the cached slot binding.
 // 4. Conservative aliasing & call safety: overlapping SP-relative stores
-//    invalidate affected slots; if a stack address escapes (`StackEscapeInfo`),
+//    invalidate affected slots; if a stack address escapes (`FrameSlotEscapeFacts`),
 //    non-SP stores and calls invalidate escaping slots while preserving
 //    non-escaping slots and universal callee-saved GPRs across calls.
 
 use std::collections::VecDeque;
 use std::num::NonZeroU8;
 
+#[cfg(test)]
+use machine_code::FunctionTargetFrameLayout;
 use machine_code::{
     FunctionFragment, FunctionFragmentBranchEvidence, FunctionFragmentControlProvenance,
-    FunctionFragmentInstructionSpan, FunctionTargetFrameLayout,
+    FunctionFragmentInstructionSpan,
 };
 use selected_instructions::{MachineAlternativeFamily, SelectedBlockId};
 use target::Architecture;
 
-use super::ForeignSiteSet;
 use super::aarch64::decode::{
     MemAccess, MemLoc, REG_SP, SingleRegClass, decode_aarch64, match_single_mem_op, read_u32_le,
 };
-use super::x86::decode::decode_x86_64;
 use super::x86::peephole::{VexMemEffect, classify_vex_simd_mem};
+use super::{ForeignSiteSet, FrameSlotEscapeFacts};
 
 const MAX_REGS: usize = 31;
 const X86_RSP: u8 = 4;
@@ -53,6 +54,11 @@ impl SlotKey {
         let offset = i32::try_from(offset).ok()?;
         let size = NonZeroU8::new(size)?;
         Some(Self { offset, size })
+    }
+
+    #[inline]
+    fn is_non_escaping(self, facts: &FrameSlotEscapeFacts) -> bool {
+        facts.is_range_non_escaping(i64::from(self.offset), self.size.get())
     }
 
     #[inline]
@@ -130,11 +136,11 @@ impl SlotState {
     }
 
     #[inline]
-    fn keep_only_non_escaping(&mut self, escape: &StackEscapeInfo) {
-        if !escape.any_escape || self.occupied == 0 {
+    fn keep_only_non_escaping(&mut self, escape: &FrameSlotEscapeFacts) {
+        if self.occupied == 0 {
             return;
         }
-        if escape.unknown_escape {
+        if escape.is_empty() {
             self.clear();
             return;
         }
@@ -142,18 +148,14 @@ impl SlotState {
         while mask != 0 {
             let register = mask.trailing_zeros() as usize;
             mask &= mask - 1;
-            if !escape.is_slot_non_escaping(self.regs[register]) {
+            if !self.regs[register].is_non_escaping(escape) {
                 self.occupied &= !(1u32 << register);
             }
         }
     }
 
     #[inline]
-    fn keep_only_mask_and_non_escaping(&mut self, keep_mask: u32, escape: &StackEscapeInfo) {
-        if escape.unknown_escape {
-            self.clear();
-            return;
-        }
+    fn keep_only_mask_and_non_escaping(&mut self, keep_mask: u32, escape: &FrameSlotEscapeFacts) {
         self.occupied &= keep_mask;
         self.keep_only_non_escaping(escape);
     }
@@ -328,7 +330,7 @@ impl ForwardReloadScratch {
         fragment: &mut FunctionFragment,
         architecture: Architecture,
         successors: &SuccessorGraph,
-        escape: &StackEscapeInfo,
+        escape: &FrameSlotEscapeFacts,
         foreign_sites: &mut ForeignSiteSet,
     ) -> bool {
         forward_reloads_into(
@@ -354,7 +356,10 @@ pub(super) fn forward_reloads(
 ) -> bool {
     let mut scratch = ForwardReloadScratch::default();
     let mut foreign_sites = ForeignSiteSet::default();
-    let escape = StackEscapeInfo::build(fragment, architecture, frame_layout);
+    let escape = frame_layout
+        .filter(|layout| layout.machine == fragment.machine)
+        .map(FrameSlotEscapeFacts::from_layout)
+        .unwrap_or_default();
     scratch.forward_reloads(
         fragment,
         architecture,
@@ -368,7 +373,7 @@ fn forward_reloads_into(
     fragment: &mut FunctionFragment,
     architecture: Architecture,
     successors: &SuccessorGraph,
-    escape: &StackEscapeInfo,
+    escape: &FrameSlotEscapeFacts,
     foreign_sites: &mut ForeignSiteSet,
     scratch: &mut ForwardReloadScratch,
 ) -> bool {
@@ -472,13 +477,13 @@ pub(super) fn promote_loop_invariant_reloads(
     fragment: &mut FunctionFragment,
     successors: &SuccessorGraph,
     live_in: &[u32],
-    escape: &StackEscapeInfo,
+    escape: &FrameSlotEscapeFacts,
 ) -> bool {
     let block_count = fragment.blocks.len();
     if !(2..=512).contains(&block_count) || live_in.len() != block_count {
         return false;
     }
-    if escape.unknown_escape {
+    if escape.is_empty() {
         return false;
     }
 
@@ -778,8 +783,7 @@ pub(super) fn promote_loop_invariant_reloads(
                 let not_stored = !written_slots
                     .iter()
                     .any(|store| store.overlaps(i64::from(key.offset), key.size.get()));
-                let escape_safe = !escape.any_escape || escape.is_slot_non_escaping(key);
-                not_stored && escape_safe && (!has_call_in_loop || escape_safe)
+                not_stored && key.is_non_escaping(escape)
             });
             let return_regs = if has_call_in_loop {
                 (1u32 << 0) | (1u32 << 2)
@@ -1130,215 +1134,6 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorG
     Some(SuccessorGraph { data })
 }
 
-/// Per-function stack-escape classification distinguishing non-escaping compiler
-/// spill/local slots from address-taken `stable_address_loans` slots.
-pub(super) struct StackEscapeInfo {
-    /// True if any instruction in the function materializes a stack address.
-    any_escape: bool,
-    /// True if an untracked stack escape exists (no `FunctionTargetFrameLayout`
-    /// or non-`FrameAddress` SP-reading instruction / hosted byte op).
-    unknown_escape: bool,
-    /// SP-relative `[start, end)` intervals of local/spill slots guaranteed not to
-    /// be address-taken (not in `layout.stable_address_loans` and with fixed SP offset).
-    non_escaping_ranges: Vec<(i64, i64)>,
-}
-
-impl StackEscapeInfo {
-    pub(super) fn build(
-        fragment: &FunctionFragment,
-        architecture: Architecture,
-        frame_layout: Option<&FunctionTargetFrameLayout>,
-    ) -> Self {
-        let mut any_escape = false;
-        let mut unknown_escape = false;
-        let mut frame_address_offsets: Vec<i64> = Vec::new();
-        for block in &fragment.blocks {
-            for row in &block.instructions {
-                if matches!(
-                    row.alternative.family,
-                    MachineAlternativeFamily::HostedWriteByteI32
-                        | MachineAlternativeFamily::SaveFloatingControl
-                        | MachineAlternativeFamily::RestoreFloatingControl
-                ) {
-                    any_escape = true;
-                    unknown_escape = true;
-                    break;
-                }
-                if row.alternative.family == MachineAlternativeFamily::FrameAddress {
-                    if row.bytes.is_empty() || row.bytes.as_slice() == [0xc5, 0xf8, 0x77] {
-                        continue;
-                    }
-                    any_escape = true;
-                    if let Some(offset) = match_frame_address_sp_offset(&row.bytes, architecture) {
-                        frame_address_offsets.push(offset);
-                    } else {
-                        unknown_escape = true;
-                        break;
-                    }
-                    continue;
-                }
-                if row.bytes.is_empty()
-                    || row.branch.is_some()
-                    || !matches!(row.control, FunctionFragmentControlProvenance::None)
-                {
-                    continue;
-                }
-                match architecture {
-                    Architecture::X86_64 => {
-                        let decoded = decode_x86_64(&row.bytes);
-                        let decoded_sp_escape = !decoded.is_barrier
-                            && ((matches!(decoded.mem, MemAccess::None)
-                                && (decoded.reads & (1u128 << X86_RSP)) != 0)
-                                || (matches!(decoded.mem, MemAccess::Store(_))
-                                    && x86_64_stores_rsp(&row.bytes)));
-                        let barrier_sp_escape =
-                            decoded.is_barrier && x86_64_barrier_escapes_rsp(&row.bytes);
-                        if decoded_sp_escape || barrier_sp_escape {
-                            any_escape = true;
-                            unknown_escape = true;
-                            break;
-                        }
-                    }
-                    Architecture::Aarch64 => {
-                        let (chunks, remainder) = row.bytes.as_chunks::<4>();
-                        if !remainder.is_empty() {
-                            any_escape = true;
-                            unknown_escape = true;
-                            break;
-                        }
-                        for &chunk in chunks {
-                            let word = u32::from_le_bytes(chunk);
-                            let decoded = decode_aarch64(word);
-                            let decoded_sp_escape = !decoded.is_barrier
-                                && matches!(decoded.mem, MemAccess::None)
-                                && (decoded.reads & REG_SP) != 0;
-                            // `add`/`adds`/`sub`/`subs` (extended register) with `Rn = SP (31)`
-                            // and a GPR destination (`Rd != 31`) escapes an SP-derived address.
-                            let extended_sp_escape = (word & 0x1fe0_0000) == 0x0b20_0000
-                                && ((word >> 5) & 0x1f) == 31
-                                && (word & 0x1f) != 31;
-                            if decoded_sp_escape || extended_sp_escape {
-                                any_escape = true;
-                                unknown_escape = true;
-                                break;
-                            }
-                        }
-                        if unknown_escape {
-                            break;
-                        }
-                    }
-                    Architecture::Riscv64
-                    | Architecture::Alpha
-                    | Architecture::Wasm32
-                    | Architecture::Wasm64 => {}
-                }
-            }
-            if unknown_escape {
-                break;
-            }
-        }
-
-        let mut non_escaping_ranges = Vec::new();
-        if any_escape && !unknown_escape {
-            if let Some(layout) = frame_layout
-                && let Ok(red_zone) = i64::try_from(layout.red_zone_resident_bytes)
-            {
-                let mut escaping_ranges = Vec::new();
-                for slot in &layout.local_storage_slots {
-                    if layout.stable_address_loans.binary_search(&slot.id).is_ok() {
-                        if let Ok(offset) = i64::try_from(slot.frame_offset_bytes)
-                            && let Some(start) = offset.checked_sub(red_zone)
-                            && let Some(end) = start.checked_add(i64::from(slot.size_bytes))
-                        {
-                            escaping_ranges.push((start, end));
-                        } else {
-                            unknown_escape = true;
-                            break;
-                        }
-                    }
-                }
-                if !unknown_escape {
-                    for slot in &layout.local_storage_slots {
-                        if layout.stable_address_loans.binary_search(&slot.id).is_ok()
-                            || slot.alignment_bytes > layout.abi_stack_alignment_bytes
-                        {
-                            continue;
-                        }
-                        if let Ok(offset) = i64::try_from(slot.frame_offset_bytes)
-                            && let Some(start) = offset.checked_sub(red_zone)
-                            && let Some(end) = start.checked_add(i64::from(slot.size_bytes))
-                            && !escaping_ranges
-                                .iter()
-                                .any(|&(esc_start, esc_end)| start < esc_end && esc_start < end)
-                            && !frame_address_offsets
-                                .iter()
-                                .any(|&addr_off| start <= addr_off && addr_off < end)
-                        {
-                            non_escaping_ranges.push((start, end));
-                        }
-                    }
-                }
-            } else {
-                unknown_escape = true;
-            }
-        }
-
-        canonicalize_non_escaping_ranges(&mut non_escaping_ranges);
-
-        Self {
-            any_escape,
-            unknown_escape,
-            non_escaping_ranges,
-        }
-    }
-
-    #[inline]
-    pub(super) fn is_range_non_escaping(&self, offset: i64, size: u8) -> bool {
-        if !self.any_escape {
-            return true;
-        }
-        if self.unknown_escape || size == 0 {
-            return false;
-        }
-        let Some(end) = offset.checked_add(i64::from(size)) else {
-            return false;
-        };
-        let position = self
-            .non_escaping_ranges
-            .partition_point(|&(range_low, _)| range_low <= offset);
-        position > 0 && end <= self.non_escaping_ranges[position - 1].1
-    }
-
-    #[inline]
-    fn is_slot_non_escaping(&self, slot: SlotKey) -> bool {
-        self.is_range_non_escaping(i64::from(slot.offset), slot.size.get())
-    }
-}
-
-/// Sort `(lo, hi)` ranges by `(lo, Reverse(hi))` and drop any interval
-/// dominated by an earlier one (`hi <= max_hi`), leaving both `lo` and `hi`
-/// strictly increasing so exact containment reduces to one `partition_point`.
-fn canonicalize_non_escaping_ranges(ranges: &mut Vec<(i64, i64)>) {
-    if ranges.len() <= 1 {
-        return;
-    }
-    ranges.sort_unstable_by_key(|&(range_low, range_high)| {
-        (range_low, std::cmp::Reverse(range_high))
-    });
-    let mut write_index = 0usize;
-    let mut max_hi = i64::MIN;
-    for read_index in 0..ranges.len() {
-        let (range_low, range_high) = ranges[read_index];
-        if write_index > 0 && range_high <= max_hi {
-            continue;
-        }
-        ranges[write_index] = (range_low, range_high);
-        write_index += 1;
-        max_hi = range_high;
-    }
-    ranges.truncate(write_index);
-}
-
 fn is_rewritable_row(
     row: &FunctionFragmentInstructionSpan,
     foreign_sites: &ForeignSiteSet,
@@ -1402,7 +1197,7 @@ pub(super) fn remove_overwritten_stores(
     rows: &mut [FunctionFragmentInstructionSpan],
     architecture: Architecture,
     foreign_sites: &ForeignSiteSet,
-    escape: &StackEscapeInfo,
+    escape: &FrameSlotEscapeFacts,
 ) -> bool {
     let mut changed = false;
     let mut previous: Option<(usize, SlotKey)> = None;
@@ -1421,7 +1216,7 @@ pub(super) fn remove_overwritten_stores(
         };
         if let Some((prior, prior_slot)) = previous
             && prior_slot == slot
-            && escape.is_slot_non_escaping(slot)
+            && slot.is_non_escaping(escape)
         {
             rows[prior].bytes.clear();
             changed = true;
@@ -1435,7 +1230,7 @@ fn step_row_analyze(
     row: &FunctionFragmentInstructionSpan,
     state: &mut SlotState,
     architecture: Architecture,
-    escape: &StackEscapeInfo,
+    escape: &FrameSlotEscapeFacts,
 ) {
     if row.branch.is_some() {
         return;
@@ -1482,7 +1277,7 @@ fn step_row_rewrite(
     state: &mut SlotState,
     architecture: Architecture,
     register_count: usize,
-    escape: &StackEscapeInfo,
+    escape: &FrameSlotEscapeFacts,
     foreign_sites: &ForeignSiteSet,
 ) -> bool {
     if row.branch.is_some() {
@@ -1559,7 +1354,11 @@ fn step_row_rewrite(
 }
 
 #[inline]
-fn apply_call_effect(state: &mut SlotState, architecture: Architecture, escape: &StackEscapeInfo) {
+fn apply_call_effect(
+    state: &mut SlotState,
+    architecture: Architecture,
+    escape: &FrameSlotEscapeFacts,
+) {
     match architecture {
         Architecture::X86_64 => {
             state.keep_only_mask_and_non_escaping(X86_CALLEE_SAVED_MASK, escape);
@@ -1611,7 +1410,7 @@ fn classify_wide_frame_move(bytes: &[u8]) -> Option<VexMemEffect> {
     })
 }
 
-fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeInfo) {
+fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &FrameSlotEscapeFacts) {
     if let Some((destination, key)) = match_x86_64_stack_operand(bytes, 0x8b) {
         state.set(usize::from(destination), Some(key));
         return;
@@ -1689,7 +1488,7 @@ fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeIn
     state.clear_mask(written_gprs);
 }
 
-fn step_aarch64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeInfo) {
+fn step_aarch64_bytes(bytes: &[u8], state: &mut SlotState, escape: &FrameSlotEscapeFacts) {
     let Some(word) = read_u32_le(bytes) else {
         state.clear();
         return;
@@ -1823,189 +1622,6 @@ fn match_x86_64_reg_only_write(bytes: &[u8]) -> Option<u8> {
     }
 }
 
-/// Decode the exact SP-relative displacement materialized by a `FrameAddress`
-/// instruction row. Returns `None` for multi-instruction large-offset forms or
-/// unrecognized encodings so `StackEscapeInfo` fails closed to `unknown_escape`.
-fn match_frame_address_sp_offset(bytes: &[u8], architecture: Architecture) -> Option<i64> {
-    match architecture {
-        Architecture::X86_64 => {
-            if let Some((_, address)) = match_x86_64_stack_operand(bytes, 0x8d)
-                && address.size.get() == 8
-            {
-                return Some(i64::from(address.offset));
-            }
-            if let Some((source, _)) = match_x86_64_mov_r64_r64(bytes)
-                && source == X86_RSP
-            {
-                return Some(0);
-            }
-            None
-        }
-        Architecture::Aarch64 => {
-            if let Some(word) = read_u32_le(bytes) {
-                return decode_aarch64_sp_add_sub_imm(word).map(|(_, offset)| offset);
-            }
-            if bytes.len() == 8 {
-                let first_word = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-                let second_word = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
-                let (destination_register, base_offset) =
-                    decode_aarch64_sp_add_sub_imm(first_word)?;
-                // Second instruction: `add xd, xd, #imm12[, lsl #12]` (same Rd and Rn).
-                if (second_word & 0xff80_0000) == 0x9100_0000
-                    && ((second_word >> 5) & 0x1f) == destination_register
-                    && (second_word & 0x1f) == destination_register
-                {
-                    let imm12 = i64::from((second_word >> 10) & 0xfff);
-                    let shift = ((second_word >> 22) & 1) * 12;
-                    return base_offset.checked_add(imm12 << shift);
-                }
-            }
-            None
-        }
-        Architecture::Riscv64
-        | Architecture::Alpha
-        | Architecture::Wasm32
-        | Architecture::Wasm64 => None,
-    }
-}
-
-/// Decode AArch64 `add`/`sub xd, sp, #imm12[, lsl #12]` (`rd != 31`), returning `(rd, signed_offset)`.
-fn decode_aarch64_sp_add_sub_imm(word: u32) -> Option<(u32, i64)> {
-    let destination_register = word & 0x1f;
-    if destination_register == 31 {
-        return None;
-    }
-    let imm12 = i64::from((word >> 10) & 0xfff);
-    let shift = ((word >> 22) & 1) * 12;
-    let delta = imm12 << shift;
-    match word & 0xff80_03e0 {
-        0x9100_03e0 => Some((destination_register, delta)),
-        0xd100_03e0 => Some((destination_register, -delta)),
-        _ => None,
-    }
-}
-
-/// Returns `true` if a decoded x86-64 `mov [mem], r` (`0x89`/`0x88`) stores `%rsp`
-/// (or `%esp`/`%spl`) into memory.
-fn x86_64_stores_rsp(bytes: &[u8]) -> bool {
-    let mut index = usize::from(bytes.first() == Some(&0x66));
-    let rex = if let Some(&byte) = bytes.get(index)
-        && (byte & 0xf0) == 0x40
-    {
-        index += 1;
-        byte
-    } else {
-        0
-    };
-    let Some(&opcode) = bytes.get(index) else {
-        return false;
-    };
-    if !matches!(opcode, 0x88 | 0x89) {
-        return false;
-    }
-    if opcode == 0x88 && rex == 0 {
-        return false;
-    }
-    let Some(&modrm) = bytes.get(index + 1) else {
-        return false;
-    };
-    let register = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
-    register == X86_RSP
-}
-
-/// Detect x86-64 forms that `decode_x86_64` treats as barriers yet copy or move
-/// `%rsp` into another register or memory (`push rsp`, `xchg` with `rsp`,
-/// `cmovcc` reading `rsp`, `vmovd`/`vmovq xmm, rsp`, BMI2 shifts reading `rsp`).
-fn x86_64_barrier_escapes_rsp(bytes: &[u8]) -> bool {
-    let decoded = super::x86::decode::decode_liveness(bytes);
-    if !decoded.is_barrier && (decoded.reads & (1u128 << X86_RSP)) != 0 {
-        return true;
-    }
-    // Strip optional 0x66 operand-size prefix for legacy forms.
-    let has_66 = bytes.first() == Some(&0x66);
-    let body = bytes.strip_prefix(&[0x66]).unwrap_or(bytes);
-    if has_66 {
-        // 16-bit `mov`/`lea` (`0x66 [REX]? 0x89/0x8b/0x8d`) reading or storing `%sp`
-        // and legacy SSE `movd`/`movq xmm, rsp` (`0x66 [REX]? 0x0f 0x6e`, mod 3, rm 4).
-        let (rex, rest) = match body {
-            [rex, rest @ ..] if (*rex & 0xf0) == 0x40 => (*rex, rest),
-            _ => (0u8, body),
-        };
-        let rex_r = ((rex >> 2) & 1) << 3;
-        let rex_b = (rex & 1) << 3;
-        let reads_stack = match rest {
-            [0x89, modrm, ..] => (((*modrm >> 3) & 7) | rex_r) == X86_RSP,
-            [0x8b, modrm] | [0x0f, 0x6e, modrm] if (*modrm >> 6) == 3 => {
-                ((*modrm & 7) | rex_b) == X86_RSP
-            }
-            [0x8d, modrm, sib, ..] if (*modrm >> 6) != 3 && (*modrm & 7) == 4 => {
-                ((*sib & 7) | rex_b) == X86_RSP
-            }
-            _ => false,
-        };
-        if reads_stack {
-            return true;
-        }
-    }
-    match body {
-        // `push %rsp` (with or without REX)
-        [0x54] => return true,
-        [rex, 0x54] if (*rex & 0xf0) == 0x40 => return true,
-        // `xchg %rax, %rsp` (`0x94`, REX.B=0)
-        [0x94] => return true,
-        [rex, 0x94] if (*rex & 0xf0) == 0x40 && (*rex & 1) == 0 => return true,
-        // `xchg r, r/m` (`0x87 /r`) touching `rsp` in reg or rm
-        [0x87, modrm, ..] => {
-            if ((*modrm >> 3) & 7) == X86_RSP || ((*modrm >> 6) == 3 && (*modrm & 7) == X86_RSP) {
-                return true;
-            }
-        }
-        [rex, 0x87, modrm, ..] if (*rex & 0xf0) == 0x40 => {
-            let register = ((*modrm >> 3) & 7) | (((*rex >> 2) & 1) << 3);
-            let rm = (*modrm & 7) | ((*rex & 1) << 3);
-            if register == X86_RSP || ((*modrm >> 6) == 3 && rm == X86_RSP) {
-                return true;
-            }
-        }
-        // `cmovcc r, rsp` (`0x0f 0x40..=0x4f`, mod == 3)
-        [0x0f, 0x40..=0x4f, modrm] if (*modrm >> 6) == 3 => {
-            if (*modrm & 7) == X86_RSP {
-                return true;
-            }
-        }
-        [rex, 0x0f, 0x40..=0x4f, modrm] if (*rex & 0xf2) == 0x40 && (*modrm >> 6) == 3 => {
-            if ((*modrm & 7) | ((*rex & 1) << 3)) == X86_RSP {
-                return true;
-            }
-        }
-        // VEX `vmovd`/`vmovq xmm, rsp` (`map 1, pp 1, op 0x6e`) or `vpinsrw xmm, xmm, rsp, imm8` (`map 1, pp 1, op 0xc4`)
-        [0xc5, b1, 0x6e, modrm] | [0xc5, b1, 0xc4, modrm, _]
-            if (*b1 & 3) == 1 && (*modrm >> 6) == 3 && (*modrm & 7) == 4 =>
-        {
-            return true;
-        }
-        [0xc4, b1, b2, 0x6e, modrm] | [0xc4, b1, b2, 0xc4, modrm, _]
-            if (*b1 & 0x1f) == 1
-                && (*b2 & 3) == 1
-                && (*modrm >> 6) == 3
-                && (((*modrm & 7) | ((((*b1 >> 5) & 1) ^ 1) << 3)) == 4) =>
-        {
-            return true;
-        }
-        // VEX `vpinsrb`/`vpinsrd`/`vpinsrq xmm, xmm, rsp, imm8` (`map 3, pp 1, op 0x20|0x22, mod 3, rm 4`)
-        [0xc4, b1, b2, 0x20 | 0x22, modrm, _]
-            if (*b1 & 0x1f) == 3
-                && (*b2 & 3) == 1
-                && (*modrm >> 6) == 3
-                && (((*modrm & 7) | ((((*b1 >> 5) & 1) ^ 1) << 3)) == 4) =>
-        {
-            return true;
-        }
-        _ => return false,
-    }
-    false
-}
-
 /// Match AArch64 `mov xDst, xSrc` (`orr xDst, xzr, xSrc`, both `< 31`).
 /// Returns `Some((src, dst))`.
 fn match_aarch64_mov_x(word: u32) -> Option<(u8, u8)> {
@@ -2033,11 +1649,7 @@ mod tests {
 
     #[test]
     fn wide_frame_stores_invalidate_only_overlapping_words() {
-        let escape = StackEscapeInfo {
-            any_escape: false,
-            unknown_escape: false,
-            non_escaping_ranges: Vec::new(),
-        };
+        let escape = FrameSlotEscapeFacts::default();
         for (bytes, start, width) in [
             (&[0xc5, 0xfe, 0x7f, 0x44, 0x24, 0x40][..], 64, 32),
             (&[0x62, 0xe1, 0x7e, 0x28, 0x7f, 0x44, 0x24, 0xfe], -64, 32),
@@ -2061,38 +1673,6 @@ mod tests {
             assert_eq!(state.occupied, 0b1111);
             step_x86_64_bytes(bytes, &mut state, &escape);
             assert_eq!(state.occupied, 0b1001, "{bytes:x?}");
-        }
-    }
-
-    #[test]
-    fn canonicalized_non_escaping_ranges_match_linear_scan() {
-        let raw = vec![
-            (16i64, 24i64),
-            (-16i64, -8i64),
-            (0i64, 8i64),
-            (2i64, 6i64),
-            (0i64, 4i64),
-            (4i64, 12i64),
-            (24i64, 32i64),
-        ];
-        let mut canonical = raw.clone();
-        canonicalize_non_escaping_ranges(&mut canonical);
-        let escape = StackEscapeInfo {
-            any_escape: true,
-            unknown_escape: false,
-            non_escaping_ranges: canonical,
-        };
-        for offset in -20i64..=36i64 {
-            for size in [1u8, 2, 4, 8, 12] {
-                let slot = SlotKey::new(offset, size).expect("in-range test slot");
-                let end = offset + i64::from(size);
-                let expected = raw.iter().any(|&(lo, hi)| offset >= lo && end <= hi);
-                assert_eq!(
-                    escape.is_slot_non_escaping(slot),
-                    expected,
-                    "mismatch for slot [{offset}, {end})"
-                );
-            }
         }
     }
 

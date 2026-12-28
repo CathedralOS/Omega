@@ -1,173 +1,81 @@
-// Decide whether a selected instruction is a pure, single-def 64-bit scalar or packed register op eligible for `aegraph` region construction rather than a region barrier.
+//! Region admission. Target rows own register shape and architectural
+//! effects. The algebraic table owns value purity and required features.
 
+use super::egraph::RegFileClass;
 use super::emit_rows::{EmitRows, integer_value_to_u64};
-use super::wide::WideOp;
-use register_model::RegisterOperandAccess;
-use selected_instructions::{SelectedInstruction, SelectedInstructionId, SelectedInstructionKind};
+use super::pure::always_total;
+use selected_instruction_analyses::AvailableFeatures;
+use selected_instructions::{
+    AlgebraicProperties, OperandValueWidth, SelectedInstruction, SelectedInstructionId,
+    SelectedInstructionKind,
+};
 use semantic_vocabulary::IntegerValue;
-use target::{X86FeatureSet, X86TargetFeature};
+use target::{Architecture, X86FeatureSet, X86TargetFeature};
 
-/// Fast read-only pre-check matching the exact superset of instruction kinds
-/// accepted by `admits_instruction_kind` (both vector and scalar) so candidate-free
-/// functions can exit before initializing per-vreg tables or range propagation.
-// Subset pre-filter over the 600+ variant ISA `SelectedInstructionKind` catalog matching `admits_instruction_kind`.
-#[allow(clippy::wildcard_enum_match_arm)]
+/// Already-proven exact arithmetic retains its original fact during extraction.
+/// Select is a separate flag-dependent node, isolated from flag writes.
 pub(crate) fn might_be_pure_aegraph_kind(kind: SelectedInstructionKind) -> bool {
-    if WideOp::from_kind(kind).is_some() {
-        return true;
-    }
-    matches!(
-        kind,
-        SelectedInstructionKind::PackedMaterializeZero
-            | SelectedInstructionKind::PackedCopy128Reg
-            | SelectedInstructionKind::PackedAddI16x8Reg
-            | SelectedInstructionKind::PackedSubI16x8Reg
-            | SelectedInstructionKind::PackedMulI16x8Reg
-            | SelectedInstructionKind::PackedMulAddI16x8Reg
-            | SelectedInstructionKind::PackedMulSubI16x8Reg
-            | SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { .. }
-            | SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg
-            | SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
-            | SelectedInstructionKind::PackedAddU32x4Reg
-            | SelectedInstructionKind::PackedSubI32x4Reg
-            | SelectedInstructionKind::PackedMulI32x4Reg
-            | SelectedInstructionKind::PackedMulAddI32x4Reg
-            | SelectedInstructionKind::PackedMulSubI32x4Reg
-            | SelectedInstructionKind::PackedAddF32x4Reg
-            | SelectedInstructionKind::PackedSubF32x4Reg
-            | SelectedInstructionKind::PackedMulF32x4Reg
-            | SelectedInstructionKind::PackedFmaF32x4Reg
-            | SelectedInstructionKind::PackedAddF64x2Reg
-            | SelectedInstructionKind::PackedSubF64x2Reg
-            | SelectedInstructionKind::PackedMulF64x2Reg
-            | SelectedInstructionKind::PackedFmaF64x2Reg
-            | SelectedInstructionKind::PackedBitXorU64x2Reg
-            | SelectedInstructionKind::PackedBitXorU32x4Reg
-            | SelectedInstructionKind::PackedBitAndU32x4Reg
-            | SelectedInstructionKind::PackedBitOrU32x4Reg
-            | SelectedInstructionKind::PackedBitAndI16x8Reg
-            | SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg
-            | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
-            | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
-            | SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
-            | SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
-            | SelectedInstructionKind::PackedSaturatingAddI16x8Reg
-            | SelectedInstructionKind::PackedSaturatingSubI16x8Reg
-            | SelectedInstructionKind::MaterializeI64 { .. }
-            | SelectedInstructionKind::CopyI64
-            | SelectedInstructionKind::BitwiseNotI64
-            | SelectedInstructionKind::ZeroExtendU8
-            | SelectedInstructionKind::ZeroExtendU16
-            | SelectedInstructionKind::ZeroExtendU32
-            | SelectedInstructionKind::SignExtendI8
-            | SelectedInstructionKind::SignExtendI16
-            | SelectedInstructionKind::SignExtendI32
-            | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
-            | SelectedInstructionKind::ShiftRightU64Immediate { .. }
-            | SelectedInstructionKind::ShiftRightI64Immediate { .. }
-            | SelectedInstructionKind::ExtractBitsU64 { .. }
-            | SelectedInstructionKind::BitwiseAndI64Mask { .. }
-            | SelectedInstructionKind::WrappingAddI64Immediate { .. }
-            | SelectedInstructionKind::ExactAddI64Immediate { .. }
-            | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
-            | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
-            | SelectedInstructionKind::WrappingAddI64
-            | SelectedInstructionKind::ExactAddI64 { .. }
-            | SelectedInstructionKind::WrappingSubtractI64
-            | SelectedInstructionKind::ExactSubtractI64 { .. }
-            | SelectedInstructionKind::WrappingMultiplyI64
-            | SelectedInstructionKind::ExactMultiplyI64 { .. }
-            | SelectedInstructionKind::BitwiseAndI64
-            | SelectedInstructionKind::BitwiseOrI64
-            | SelectedInstructionKind::BitwiseXorI64
-            | SelectedInstructionKind::AddShiftedLeftI64 { .. }
-            | SelectedInstructionKind::ShiftedAluI64 { .. }
-            | SelectedInstructionKind::MultiplyAddI64
-            | SelectedInstructionKind::SelectI64 { .. }
-    )
+    always_total(kind)
+        || matches!(kind, SelectedInstructionKind::SelectI64 { .. })
+        || (kind.algebraic_properties().is_pure_value_op
+            && matches!(
+                kind,
+                SelectedInstructionKind::ExactAddI64 { .. }
+                    | SelectedInstructionKind::ExactSubtractI64 { .. }
+                    | SelectedInstructionKind::ExactMultiplyI64 { .. }
+                    | SelectedInstructionKind::ExactAddI64Immediate { .. }
+                    | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+            ))
 }
 
-/// Returns `true` iff `inst` is a pure, side-effect-free, non-trapping 64-bit
-/// scalar or packed register operation eligible for `AeGraph` construction.
+/// The selected form can require an encoding feature in addition to the
+/// operation's feature. Check both at the point of execution or motion.
+pub(crate) fn x86_supports(properties: AlgebraicProperties, available: X86FeatureSet) -> bool {
+    properties.required_x86_feature.is_none_or(|required| {
+        available.contains(required)
+            && (required != X86TargetFeature::Fma3
+                || properties.value_width != OperandValueWidth::Vec256
+                || available.contains(X86TargetFeature::Avx2))
+            && (required != X86TargetFeature::Avx512Vnni
+                || properties.value_width == OperandValueWidth::Vec512
+                || available.contains(X86TargetFeature::Avx512vl))
+    })
+}
+
+pub(super) fn features_allow(
+    kind: SelectedInstructionKind,
+    arch: Architecture,
+    features: AvailableFeatures,
+) -> bool {
+    let properties = kind.algebraic_properties();
+    match arch {
+        Architecture::X86_64 => x86_supports(properties, features.x86_features()),
+        Architecture::Aarch64 => properties
+            .required_aarch64_feature
+            .is_none_or(|feature| features.aarch64_features().contains(feature)),
+        Architecture::Alpha
+        | Architecture::Riscv64
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => false,
+    }
+}
+
 pub(super) fn is_pure_aegraph_inst(
     instruction: &SelectedInstruction,
     def_count: &[u32],
-    is_gpr64: &[bool],
-    is_vec128: &[bool],
-    is_vec256: &[bool],
-    features: X86FeatureSet,
+    banks: &[Option<RegFileClass>],
+    features: AvailableFeatures,
     is_edge_transfer_argument: &[bool],
     mem_inst_ids: &[SelectedInstructionId],
     protected_foreign_ops: &[semantic_vocabulary::OperationId],
     emit_rows: &EmitRows<'_>,
 ) -> bool {
-    let operand_count = instruction.operands.len();
-    if operand_count == 0 {
-        return false;
-    }
-    let is_select = matches!(instruction.kind, SelectedInstructionKind::SelectI64 { .. });
-    let select_uses_match = is_select
-        && emit_rows
-            .select_key
-            .is_some_and(|(_, row)| instruction.implicit_uses == row.implicit_uses);
-    if (!is_select && !instruction.implicit_uses.is_empty())
-        || (is_select && !select_uses_match)
-        || !instruction.implicit_defs.is_empty()
+    let kind = instruction.kind;
+    if !might_be_pure_aegraph_kind(kind)
+        || !features_allow(kind, emit_rows.arch, features)
         || !instruction.provenance.edges.is_empty()
-    {
-        return false;
-    }
-
-    let destination_index = instruction.operands[operand_count - 1].virtual_register.0 as usize;
-    // Stage 07 assigns each edge-transfer argument and its target block
-    // parameter to one `SameHomeComponent` and refuses if they interfere
-    // (`UnsupportedEdgeTransfer`). Treat definitions of edge-transfer arguments
-    // as region barriers so `aegraph` never folds snapshot copies into them or
-    // reorders them ahead of a parallel-copy read of the target parameter.
-    if destination_index >= def_count.len()
-        || def_count[destination_index] != 1
-        || is_edge_transfer_argument[destination_index]
-    {
-        return false;
-    }
-
-    if emit_rows.arch == target::Architecture::X86_64
-        && matches!(
-            instruction.kind,
-            SelectedInstructionKind::PackedFmaF32x4Reg | SelectedInstructionKind::PackedFmaF64x2Reg
-        )
-        && !features.contains(X86TargetFeature::Fma3)
-    {
-        return false;
-    }
-    let expect_vec = is_vec128[destination_index];
-    let wide_row = if let Some(operation) = WideOp::from_kind(instruction.kind) {
-        if emit_rows.arch != target::Architecture::X86_64
-            || !features.contains(X86TargetFeature::Avx2)
-            || (operation.requires_fma() && !features.contains(X86TargetFeature::Fma3))
-        {
-            return false;
-        }
-        let Some((key, row)) = emit_rows.wide.row(operation) else {
-            return false;
-        };
-        if instruction.constraint != key
-            || operand_count != row.operands.len()
-            || instruction.clobbers != row.clobbers
-        {
-            return false;
-        }
-        Some(row)
-    } else {
-        if is_vec256[destination_index]
-            || !admits_instruction_kind(instruction, operand_count, expect_vec, emit_rows)
-        {
-            return false;
-        }
-        None
-    };
-
-    if (!mem_inst_ids.is_empty() && mem_inst_ids.binary_search(&instruction.id).is_ok())
+        || !instruction.implicit_defs.is_empty()
+        || mem_inst_ids.binary_search(&instruction.id).is_ok()
         || (!protected_foreign_ops.is_empty()
             && crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op(
                 instruction,
@@ -177,190 +85,59 @@ pub(super) fn is_pure_aegraph_inst(
         return false;
     }
 
-    for (operand_index, operand) in instruction.operands.iter().enumerate() {
-        let register_index = operand.virtual_register.0 as usize;
-        if register_index >= def_count.len() {
-            return false;
-        }
-        if let Some(row) = wide_row {
-            // Widening and broadcast rows explicitly name their XMM or GPR
-            // sources. Check the actual vreg as well as the selected operand.
-            let expected = &row.operands[operand_index];
-            let actual_class = if is_vec256[register_index] {
-                emit_rows.vec256_class
-            } else if is_vec128[register_index] {
-                emit_rows.vec128_class
-            } else if is_gpr64[register_index] {
-                Some(emit_rows.mat_row.operands[0].class)
-            } else {
-                None
-            };
-            if actual_class != Some(expected.class)
-                || operand.class != expected.class
-                || operand.operand != expected.operand
-            {
-                return false;
-            }
-        } else if expect_vec {
-            if !is_vec128[register_index] {
-                return false;
-            }
-        } else if !is_gpr64[register_index] {
-            return false;
-        }
-        if operand.fixed_view.is_some() || operand.tied_to.is_some() || operand.early_clobber {
-            return false;
-        }
-        let expected_access = if operand_index + 1 == operand_count {
-            RegisterOperandAccess::Def
-        } else {
-            RegisterOperandAccess::Use
-        };
-        if operand.access != expected_access {
-            return false;
-        }
+    let Some((key, row)) = emit_rows.selected_row(kind) else {
+        return false;
+    };
+    let operand_count = instruction.operands.len();
+    if instruction.constraint != key
+        || operand_count != row.operands.len()
+        || operand_count > 4
+        || instruction.clobbers != row.clobbers
+        || instruction.implicit_uses != row.implicit_uses
+        || !valid_encoding(instruction, emit_rows)
+    {
+        return false;
     }
 
-    true
+    // A parallel edge copy must not be rescheduled ahead of a read of its
+    // target parameter. Do not change the producer of an edge argument.
+    let destination = instruction.operands[operand_count - 1].virtual_register.0 as usize;
+    if def_count.get(destination) != Some(&1) || is_edge_transfer_argument[destination] {
+        return false;
+    }
+    instruction
+        .operands
+        .iter()
+        .zip(&row.operands)
+        .all(|(operand, expected)| {
+            let index = operand.virtual_register.0 as usize;
+            index < def_count.len()
+                && match banks[index] {
+                    Some(RegFileClass::Float32 | RegFileClass::Float64) => {
+                        emit_rows.float_class == Some(expected.class)
+                    }
+                    Some(bank) => Some(bank) == emit_rows.bank(expected.class),
+                    None => false,
+                }
+                && operand.class == expected.class
+                && operand.operand == expected.operand
+                && operand.access == expected.access
+                && operand.fixed_view.is_none()
+                && operand.tied_to.is_none()
+                && operand.early_clobber == expected.early_clobber
+        })
 }
 
-fn admits_instruction_kind(
-    instruction: &SelectedInstruction,
-    operand_count: usize,
-    expect_vec: bool,
-    emit_rows: &EmitRows<'_>,
-) -> bool {
-    if expect_vec {
-        #[allow(clippy::wildcard_enum_match_arm)]
-        // Conservative whitelist of pure, untied 128-bit vector register forms.
-        return match instruction.kind {
-            SelectedInstructionKind::PackedMaterializeZero => {
-                operand_count == 1 && emit_rows.vec.zero.is_some()
-            }
-            SelectedInstructionKind::PackedCopy128Reg => {
-                operand_count == 2 && emit_rows.vec.copy_128.is_some()
-            }
-            SelectedInstructionKind::PackedAddI16x8Reg => {
-                operand_count == 3 && emit_rows.vec.add_i16x8.is_some()
-            }
-            SelectedInstructionKind::PackedSubI16x8Reg => {
-                operand_count == 3 && emit_rows.vec.sub_i16x8.is_some()
-            }
-            SelectedInstructionKind::PackedMulI16x8Reg => {
-                operand_count == 3 && emit_rows.vec.mul_i16x8.is_some()
-            }
-            SelectedInstructionKind::PackedMulAddI16x8Reg
-            | SelectedInstructionKind::PackedMulSubI16x8Reg => {
-                operand_count == 4 && emit_rows.vec.mul_add_i16x8.is_some()
-            }
-            SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count } => {
-                operand_count == 2 && (1..=16).contains(&count) && emit_rows.vec.sra_i16x8.is_some()
-            }
-            SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg => {
-                operand_count == 2 && emit_rows.vec.narrow_i16x8_u8x8.is_some()
-            }
-            SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
-                count,
-            } => {
-                operand_count == 2
-                    && emit_rows.arch == target::Architecture::Aarch64
-                    && (1..=8).contains(&count)
-                    && emit_rows.vec.narrow_i16x8_u8x8.is_some()
-            }
-            SelectedInstructionKind::PackedAddU32x4Reg => {
-                operand_count == 3 && emit_rows.vec.add_u32x4.is_some()
-            }
-            SelectedInstructionKind::PackedSubI32x4Reg => {
-                operand_count == 3 && emit_rows.vec.sub_i32x4.is_some()
-            }
-            SelectedInstructionKind::PackedMulI32x4Reg => {
-                operand_count == 3 && emit_rows.vec.mul_i32x4.is_some()
-            }
-            SelectedInstructionKind::PackedMulAddI32x4Reg
-            | SelectedInstructionKind::PackedMulSubI32x4Reg => {
-                operand_count == 4
-                    && emit_rows.arch == target::Architecture::Aarch64
-                    && emit_rows.vec.fma_f32x4.is_some()
-            }
-            SelectedInstructionKind::PackedAddF32x4Reg => {
-                operand_count == 3 && emit_rows.vec.add_f32x4.is_some()
-            }
-            SelectedInstructionKind::PackedSubF32x4Reg => {
-                operand_count == 3 && emit_rows.vec.sub_f32x4.is_some()
-            }
-            SelectedInstructionKind::PackedMulF32x4Reg => {
-                operand_count == 3 && emit_rows.vec.mul_f32x4.is_some()
-            }
-            SelectedInstructionKind::PackedFmaF32x4Reg => {
-                operand_count == 4 && emit_rows.vec.fma_f32x4.is_some()
-            }
-            SelectedInstructionKind::PackedAddF64x2Reg => {
-                operand_count == 3 && emit_rows.vec.add_f64x2.is_some()
-            }
-            SelectedInstructionKind::PackedSubF64x2Reg => {
-                operand_count == 3 && emit_rows.vec.sub_f64x2.is_some()
-            }
-            SelectedInstructionKind::PackedMulF64x2Reg => {
-                operand_count == 3 && emit_rows.vec.mul_f64x2.is_some()
-            }
-            SelectedInstructionKind::PackedFmaF64x2Reg => {
-                operand_count == 4 && emit_rows.vec.fma_f64x2.is_some()
-            }
-            SelectedInstructionKind::PackedBitXorU64x2Reg => {
-                operand_count == 3 && emit_rows.vec.xor_u64x2.is_some()
-            }
-            SelectedInstructionKind::PackedBitXorU32x4Reg => {
-                operand_count == 3 && emit_rows.vec.xor_u32x4.is_some()
-            }
-            SelectedInstructionKind::PackedBitAndU32x4Reg => {
-                operand_count == 3 && emit_rows.vec.and_u32x4.is_some()
-            }
-            SelectedInstructionKind::PackedBitOrU32x4Reg => {
-                operand_count == 3 && emit_rows.vec.or_u32x4.is_some()
-            }
-            SelectedInstructionKind::PackedBitAndI16x8Reg => {
-                operand_count == 3 && emit_rows.vec.and_i16x8.is_some()
-            }
-            SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg => {
-                operand_count == 2 && emit_rows.vec.widen_u8x8_i16x8.is_some()
-            }
-            SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg => {
-                operand_count == 2 && emit_rows.vec.widen_low_i16x8_i32x4.is_some()
-            }
-            SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg => {
-                operand_count == 2 && emit_rows.vec.widen_high_i16x8_i32x4.is_some()
-            }
-            SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg => {
-                operand_count == 3 && emit_rows.vec.pack_i32x4_pair_i16x8_sat.is_some()
-            }
-            SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { count } => {
-                operand_count == 2 && (1..=31).contains(&count) && emit_rows.vec.sra_i32x4.is_some()
-            }
-            SelectedInstructionKind::PackedSaturatingAddI16x8Reg => {
-                operand_count == 3 && emit_rows.vec.sat_add_i16x8.is_some()
-            }
-            SelectedInstructionKind::PackedSaturatingSubI16x8Reg => {
-                operand_count == 3 && emit_rows.vec.sat_sub_i16x8.is_some()
-            }
-            _ => false,
-        };
-    }
-
-    #[allow(clippy::wildcard_enum_match_arm)]
-    // Conservative whitelist of pure, side-effect-free, non-trapping 64-bit
-    // scalar ALU forms; all other selected instructions act as barriers.
+// These bounds cover forms whose immediate is interpreted by the graph or
+// carried by an encoding with a restricted domain. Other forms retain the
+// selected payload unchanged and have already passed the purity and row gates.
+#[allow(clippy::wildcard_enum_match_arm)]
+fn valid_encoding(instruction: &SelectedInstruction, emit_rows: &EmitRows<'_>) -> bool {
+    let operand_count = instruction.operands.len();
     match instruction.kind {
         SelectedInstructionKind::MaterializeI64 { value } => {
             operand_count == 1 && integer_value_to_u64(value).is_some()
         }
-        SelectedInstructionKind::CopyI64
-        | SelectedInstructionKind::BitwiseNotI64
-        | SelectedInstructionKind::ZeroExtendU8
-        | SelectedInstructionKind::ZeroExtendU16
-        | SelectedInstructionKind::ZeroExtendU32
-        | SelectedInstructionKind::SignExtendI8
-        | SelectedInstructionKind::SignExtendI16
-        | SelectedInstructionKind::SignExtendI32 => operand_count == 2,
         SelectedInstructionKind::ShiftLeftI64Immediate { shift }
         | SelectedInstructionKind::ShiftRightU64Immediate { shift }
         | SelectedInstructionKind::ShiftRightI64Immediate { shift } => {
@@ -403,15 +180,6 @@ fn admits_instruction_kind(
                     register_environment::admits_scalar_unsigned_immediate(emit_rows.arch, value)
                 })
         }
-        SelectedInstructionKind::WrappingAddI64
-        | SelectedInstructionKind::ExactAddI64 { .. }
-        | SelectedInstructionKind::WrappingSubtractI64
-        | SelectedInstructionKind::ExactSubtractI64 { .. }
-        | SelectedInstructionKind::WrappingMultiplyI64
-        | SelectedInstructionKind::ExactMultiplyI64 { .. }
-        | SelectedInstructionKind::BitwiseAndI64
-        | SelectedInstructionKind::BitwiseOrI64
-        | SelectedInstructionKind::BitwiseXorI64 => operand_count == 3,
         SelectedInstructionKind::AddShiftedLeftI64 { shift } => {
             let max_shift = match emit_rows.arch {
                 target::Architecture::Aarch64 => 63,
@@ -428,13 +196,27 @@ fn admits_instruction_kind(
                 && emit_rows.arch == target::Architecture::Aarch64
                 && (1..=63).contains(&shift)
         }
-        SelectedInstructionKind::MultiplyAddI64 => {
-            operand_count == 4 && emit_rows.madd_key.is_some()
+
+        SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count } => {
+            (1..=16).contains(&count)
         }
+        SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { count } => {
+            (1..=31).contains(&count)
+        }
+        SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+            count,
+        } => (1..=8).contains(&count),
+        SelectedInstructionKind::PackedBroadcastGpr256 { lane_bytes }
+        | SelectedInstructionKind::PackedBroadcastGpr512 { lane_bytes } => {
+            matches!(lane_bytes, 1 | 2 | 4 | 8)
+        }
+        SelectedInstructionKind::PackedAlignRightBytesU8x32Reg { count } => count <= 15,
+        SelectedInstructionKind::PackedCmpF32x8Reg { predicate } => predicate <= 31,
         SelectedInstructionKind::SelectI64 { .. } => {
-            operand_count == 3 && emit_rows.select_key.is_some() && instruction.clobbers.is_empty()
+            emit_rows.select_key.is_some() && instruction.clobbers.is_empty()
         }
-        _ => false,
+        SelectedInstructionKind::MultiplyAddI64 => emit_rows.madd_key.is_some(),
+        selected => might_be_pure_aegraph_kind(selected),
     }
 }
 
@@ -442,7 +224,7 @@ fn admits_instruction_kind(
 mod tests {
     use super::*;
     use register_environment::baseline_target_register_environment;
-    use register_model::RegisterConstraintKey;
+    use register_model::{RegisterConstraintKey, RegisterOperandAccess};
     use selected_instructions::{
         SelectedInstructionProvenance, SelectedOperand, VirtualRegisterId,
     };
@@ -473,7 +255,7 @@ mod tests {
         let mut add = SelectedInstruction {
             id: SelectedInstructionId(7),
             kind: SelectedInstructionKind::WrappingAddI64,
-            constraint: RegisterConstraintKey::instruction(0),
+            constraint: keys.add_i64,
             operands: (vec![
                 make_operand(0, 0, RegisterOperandAccess::Use),
                 make_operand(1, 1, RegisterOperandAccess::Use),
@@ -486,17 +268,14 @@ mod tests {
             provenance: SelectedInstructionProvenance::default(),
         };
         let def_count = [1u32, 1, 1];
-        let is_gpr64 = [true, true, true];
-        let is_vec128 = [false, false, false];
+        let banks = [Some(RegFileClass::Gpr); 3];
         let edge_argument = [false, false, false];
 
         assert!(is_pure_aegraph_inst(
             &add,
             &def_count,
-            &is_gpr64,
-            &is_vec128,
-            &[false; 3],
-            X86FeatureSet::EMPTY,
+            &banks,
+            AvailableFeatures::None,
             &edge_argument,
             &[],
             &[],
@@ -506,10 +285,8 @@ mod tests {
         assert!(!is_pure_aegraph_inst(
             &add,
             &def_count,
-            &is_gpr64,
-            &is_vec128,
-            &[false; 3],
-            X86FeatureSet::EMPTY,
+            &banks,
+            AvailableFeatures::None,
             &edge_argument,
             &[SelectedInstructionId(7)],
             &[],
@@ -519,10 +296,8 @@ mod tests {
         assert!(!is_pure_aegraph_inst(
             &add,
             &def_count,
-            &is_gpr64,
-            &is_vec128,
-            &[false; 3],
-            X86FeatureSet::EMPTY,
+            &banks,
+            AvailableFeatures::None,
             &[false, false, true],
             &[],
             &[],
@@ -534,10 +309,8 @@ mod tests {
         assert!(!is_pure_aegraph_inst(
             &add,
             &def_count,
-            &is_gpr64,
-            &is_vec128,
-            &[false; 3],
-            X86FeatureSet::EMPTY,
+            &banks,
+            AvailableFeatures::None,
             &edge_argument,
             &[],
             &[foreign_op],
@@ -549,25 +322,21 @@ mod tests {
         assert!(!is_pure_aegraph_inst(
             &add,
             &def_count,
-            &is_gpr64,
-            &is_vec128,
-            &[false; 3],
-            X86FeatureSet::EMPTY,
+            &banks,
+            AvailableFeatures::None,
             &edge_argument,
             &[],
             &[],
             &emit_rows,
         ));
         add.operands[0].tied_to = None;
-        // Early-clobber operand rejects admission so re-emission never drops it.
+        // An early clobber that disagrees with the selected row is malformed.
         add.operands[2].early_clobber = true;
         assert!(!is_pure_aegraph_inst(
             &add,
             &def_count,
-            &is_gpr64,
-            &is_vec128,
-            &[false; 3],
-            X86FeatureSet::EMPTY,
+            &banks,
+            AvailableFeatures::None,
             &edge_argument,
             &[],
             &[],
@@ -591,10 +360,8 @@ mod tests {
         assert!(!is_pure_aegraph_inst(
             &bad_shift,
             &def_count,
-            &is_gpr64,
-            &is_vec128,
-            &[false; 3],
-            X86FeatureSet::EMPTY,
+            &banks,
+            AvailableFeatures::None,
             &edge_argument,
             &[],
             &[],
@@ -624,10 +391,8 @@ mod tests {
         assert!(is_pure_aegraph_inst(
             &select_instruction,
             &def_count,
-            &is_gpr64,
-            &is_vec128,
-            &[false; 3],
-            X86FeatureSet::EMPTY,
+            &banks,
+            AvailableFeatures::None,
             &edge_argument,
             &[],
             &[],
@@ -638,10 +403,8 @@ mod tests {
             !is_pure_aegraph_inst(
                 &select_instruction,
                 &def_count,
-                &is_gpr64,
-                &is_vec128,
-                &[false; 3],
-                X86FeatureSet::EMPTY,
+                &banks,
+                AvailableFeatures::None,
                 &edge_argument,
                 &[],
                 &[],
@@ -674,11 +437,17 @@ mod tests {
             |kind, operands: Vec<selected_instructions::SelectedOperand>| SelectedInstruction {
                 id: SelectedInstructionId(10),
                 kind,
-                constraint: RegisterConstraintKey::instruction(0),
+                constraint: x64_rows.selected_row(kind).unwrap().0,
                 operands: (operands).into(),
                 implicit_uses: Default::default(),
                 implicit_defs: Default::default(),
-                clobbers: Default::default(),
+                clobbers: x64_rows
+                    .selected_row(kind)
+                    .unwrap()
+                    .1
+                    .clobbers
+                    .as_slice()
+                    .into(),
                 provenance: SelectedInstructionProvenance::default(),
             };
         let ok_lea = make_x64_instruction(
@@ -714,10 +483,8 @@ mod tests {
         assert!(is_pure_aegraph_inst(
             &ok_lea,
             &def_count,
-            &is_gpr64,
-            &is_vec128,
-            &[false; 3],
-            X86FeatureSet::EMPTY,
+            &banks,
+            AvailableFeatures::None,
             &edge_argument,
             &[],
             &[],
@@ -726,10 +493,8 @@ mod tests {
         assert!(!is_pure_aegraph_inst(
             &bad_lea,
             &def_count,
-            &is_gpr64,
-            &is_vec128,
-            &[false; 3],
-            X86FeatureSet::EMPTY,
+            &banks,
+            AvailableFeatures::None,
             &edge_argument,
             &[],
             &[],
@@ -738,10 +503,8 @@ mod tests {
         assert!(is_pure_aegraph_inst(
             &ok_mask,
             &def_count,
-            &is_gpr64,
-            &is_vec128,
-            &[false; 3],
-            X86FeatureSet::EMPTY,
+            &banks,
+            AvailableFeatures::None,
             &edge_argument,
             &[],
             &[],
@@ -750,10 +513,8 @@ mod tests {
         assert!(!is_pure_aegraph_inst(
             &bad_mask,
             &def_count,
-            &is_gpr64,
-            &is_vec128,
-            &[false; 3],
-            X86FeatureSet::EMPTY,
+            &banks,
+            AvailableFeatures::None,
             &edge_argument,
             &[],
             &[],

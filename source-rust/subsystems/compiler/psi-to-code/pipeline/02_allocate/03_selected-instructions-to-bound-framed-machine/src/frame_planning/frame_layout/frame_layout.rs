@@ -41,10 +41,12 @@ use register_model::{RegisterUnitId, ValidatedPreservationStorageCatalog};
 use std::sync::Arc;
 use target::NativeTarget;
 
+mod allocated_facts;
 mod callee_save_storage;
 mod scalar;
 mod storage;
 
+pub(crate) use allocated_facts::{bind_allocated_facts, verify_allocated_facts};
 pub(crate) use callee_save_storage::{
     derive_storage_function, stage_non_authoritative_callee_save_storage,
 };
@@ -190,6 +192,12 @@ fn derive_frame_layout(
                     callee_save_slots,
                 )?;
                 layout.use_vex_xmm_saves = use_vex_xmm_saves.get(index).copied().unwrap_or(false);
+                let selected = machine_plan
+                    .selected
+                    .functions
+                    .get(index)
+                    .ok_or(TargetFrameLayoutError::FunctionRosterMismatch)?;
+                bind_allocated_facts(&mut layout, selected, machine_function, environment)?;
                 Ok(layout)
             };
         use worker_budget::prelude::*;
@@ -569,6 +577,7 @@ pub(crate) fn function_layout(
         outgoing_abi_area,
         local_storage_slots,
         stable_address_loans,
+        allocated_facts: Default::default(),
         callee_save_slots,
         return_address,
         stack_probe,

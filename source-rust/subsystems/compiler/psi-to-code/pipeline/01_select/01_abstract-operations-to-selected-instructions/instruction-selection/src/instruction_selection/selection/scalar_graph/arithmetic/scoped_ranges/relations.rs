@@ -4,7 +4,9 @@ use super::{ConditionDef, GuardComparisons, OutgoingEdge, ScopedValueRanges};
 use legalized_operations::{
     LegalizedScalarComparison, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
 };
-use operation_evidence::value_ranges::{ProvedValueRanges, SealedIndexOrder, ValueOrder};
+use operation_evidence::value_ranges::{
+    ProvedValueRanges, SealedIndexOrder, ValueOrder, ValueRange,
+};
 use optimization_core::AcceptedObligationFactIdentity;
 use semantic_vocabulary::{MachineId, ValueId};
 
@@ -280,7 +282,74 @@ impl<'a> CheckedAccess<'a> {
     }
 }
 
+/// Preserve the mathematical predicate alongside the immutable SSA result.
+/// Selection may remove that result and its defining comparison entirely.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct OrderComparison {
+    pub(super) result: ValueId,
+    pub(super) block_index: usize,
+    pub(super) order: ValueOrder,
+    pub(super) left: ValueId,
+    pub(super) right: ValueId,
+}
+
+impl OrderComparison {
+    fn outcome(self, range: ValueRange) -> Option<ValueOrder> {
+        match (range.min, range.max) {
+            (1, 1) => Some(self.order),
+            (0, 0) => Some(self.order.negated()),
+            _ => None,
+        }
+    }
+}
+
 impl ScopedValueRanges {
+    /// The comparison decision belongs only to its definition block. On
+    /// other paths use the Boolean guard outcomes already joined by the
+    /// interval analysis. A path that disagrees or lacks a guard leaves
+    /// no singleton to transport. A sealed witness stays site-local.
+    pub(crate) fn block_orders(
+        &self,
+        machine: MachineId,
+        contracts: &ProvedValueRanges,
+    ) -> Vec<(usize, ValueId, ValueId, ValueOrder)> {
+        let comparisons = &self.boolean_guards.comparisons;
+        if comparisons.is_empty() {
+            return Vec::new();
+        }
+        let mut orders = Vec::new();
+        let mut record = |block, comparison: OrderComparison, outcome: Option<ValueOrder>| {
+            if self.sealed_index_decision(comparison.result).is_some() {
+                return;
+            }
+            let order = contracts
+                .comparison_order(machine, comparison.left, comparison.right)
+                .unwrap_or(ValueOrder::ANY)
+                .intersect(outcome.unwrap_or(ValueOrder::ANY));
+            if order != ValueOrder::ANY && order.raw_bits() != 0 {
+                orders.push((block, comparison.left, comparison.right, order));
+            }
+        };
+        for &comparison in comparisons {
+            let outcome = self
+                .def_range(comparison.result)
+                .and_then(|range| comparison.outcome(range));
+            record(comparison.block_index, comparison, outcome);
+        }
+        for block in 0..self.block_refinement_offsets.len().saturating_sub(1) {
+            for &(result, range) in self.block_refinements(block) {
+                if let Ok(index) = comparisons.binary_search_by_key(&result, |row| row.result) {
+                    let comparison = comparisons[index];
+                    if let Some(order) = comparison.outcome(range) {
+                        record(block, comparison, Some(order));
+                    }
+                }
+            }
+        }
+        orders.sort_unstable_by_key(|row| row.0);
+        orders
+    }
+
     /// This decision records the exact evidence used, independently of any
     /// implication the interval or branch analyses could also discover.
     pub(crate) fn sealed_index_decision(
@@ -311,7 +380,7 @@ pub(super) struct ComparisonFacts<'a> {
     pub entry: u32,
 }
 
-fn ordering(predicate: LegalizedScalarComparison) -> ValueOrder {
+pub(super) fn ordering(predicate: LegalizedScalarComparison) -> ValueOrder {
     match predicate {
         LegalizedScalarComparison::Equal => ValueOrder::EQUAL,
         LegalizedScalarComparison::LessThan => ValueOrder::LESS,

@@ -1,7 +1,8 @@
 // Score native SIMD schedules and measure placed scalar pressure with
 // the same backward dependency and liveness walk.
 
-use super::super::wide::WideOp;
+#[cfg(test)]
+use super::super::{RegFileClass, pure::PureOp};
 use super::{
     AeGraph, DpExtraction, EClassId, ENode, OpCost, PortPressure, ScheduleEntry, TargetCostModel,
 };
@@ -107,7 +108,7 @@ pub(super) fn graph_score(
         let node = graph.node(cost.best_node);
         if matches!(
             node,
-            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_)
+            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalBank(..)
         ) {
             continue;
         }
@@ -116,8 +117,16 @@ pub(super) fn graph_score(
             model.node_schedule_entry(node),
         );
         let (children, count) = node.children();
-        let from_gpr = matches!(node, ENode::Wide(WideOp::Broadcast { .. }, _));
+
         for &child in &children[..count] {
+            let from_gpr = matches!(
+                graph.node(
+                    plan.class_cost(graph, child)
+                        .expect("scheduled input")
+                        .best_node
+                ),
+                ENode::External(_)
+            );
             work.require_source(
                 &mut tails[graph.find_const(child).0 as usize],
                 latency,
@@ -147,7 +156,9 @@ pub(in super::super) fn placed_score(
         let base = model.table.simd.instruction_entry(instruction.kind);
         let cost = if matches!(
             instruction.kind,
-            SelectedInstructionKind::PackedCopy128Reg | SelectedInstructionKind::PackedCopy256Reg
+            SelectedInstructionKind::PackedCopy128Reg
+                | SelectedInstructionKind::PackedCopy256Reg
+                | SelectedInstructionKind::PackedCopy512Reg
         ) {
             model.table.simd.copy
         } else {
@@ -203,6 +214,7 @@ fn placed_schedule(
         let from_gpr = matches!(
             instruction.kind,
             SelectedInstructionKind::PackedBroadcastGpr256 { .. }
+                | SelectedInstructionKind::PackedBroadcastGpr512 { .. }
         );
         for source in sources {
             work.require_source(
@@ -233,7 +245,7 @@ mod tests {
 
     fn fixed_width_bytes(node: ENode) -> Option<u32> {
         Some(
-            if matches!(node, ENode::ExternalVec(_) | ENode::ExternalVec256(_)) {
+            if matches!(node, ENode::ExternalVec(_) | ENode::ExternalBank(..)) {
                 0
             } else {
                 4
@@ -244,9 +256,19 @@ mod tests {
     #[test]
     fn unpriced_avx2_alternative_uses_the_simd_bottleneck() {
         let mut graph = AeGraph::with_capacity(4);
-        let input = graph.add(ENode::ExternalVec256(VirtualRegisterId(0)));
-        let result = graph.add(ENode::Wide(WideOp::XorU8x32, [input, input, EClassId(0)]));
-        let zero = ENode::Wide(WideOp::Zero, [EClassId(0); 3]);
+        let input = graph.add(ENode::ExternalBank(
+            VirtualRegisterId(0),
+            RegFileClass::Vec256,
+        ));
+        let xor = graph
+            .pure_node(
+                SelectedInstructionKind::PackedXorU8x32Reg,
+                RegFileClass::Vec256,
+                &[input, input],
+            )
+            .unwrap();
+        let result = graph.add(xor);
+        let zero = ENode::PureOp(PureOp::ZERO256, [EClassId(0); 3]);
         assert!(graph.add_equivalent(result, zero));
         let model = TargetCostModel::for_architecture(Architecture::X86_64).for_wide_region();
         let mut route = Err("unreported");
@@ -271,10 +293,14 @@ mod tests {
         let mut graph = AeGraph::with_capacity(6);
         let scalar = graph.add(ENode::External(VirtualRegisterId(0)));
         let narrow = graph.add(ENode::ExternalVec(VirtualRegisterId(1)));
-        let broadcast = graph.add(ENode::Wide(
-            WideOp::Broadcast { lane_bytes: 4 },
-            [scalar, EClassId(0), EClassId(0)],
-        ));
+        let form = graph
+            .pure_node(
+                SelectedInstructionKind::PackedBroadcastGpr256 { lane_bytes: 4 },
+                RegFileClass::Vec256,
+                &[scalar],
+            )
+            .unwrap();
+        let broadcast = graph.add(form);
         let roots = [narrow, broadcast];
         let mut model = TargetCostModel::for_architecture(Architecture::X86_64).for_wide_region();
         let plan = DpExtraction::solve_roots(&graph, &model, &roots);
@@ -386,7 +412,10 @@ mod tests {
                     entry_ranges: &[None; 6],
                     entry_range_lanes: None,
                     is_vec128: &[true; 6],
-                    is_vec256: &[false; 6],
+                    banks: &[Some(crate::aegraph::RegFileClass::Vec128); 6],
+                    features: selected_instruction_analyses::AvailableFeatures::Aarch64(
+                        target::Aarch64FeatureSet::BASELINE_AARCH64,
+                    ),
                     emit_rows: &rows,
                     model: &model,
                     gpr64_class: gpr,
@@ -517,7 +546,10 @@ mod tests {
                     entry_ranges: &vec![None; capacity],
                     entry_range_lanes: None,
                     is_vec128: &vec![true; capacity],
-                    is_vec256: &vec![false; capacity],
+                    banks: &vec![Some(crate::aegraph::RegFileClass::Vec128); capacity],
+                    features: selected_instruction_analyses::AvailableFeatures::Aarch64(
+                        target::Aarch64FeatureSet::BASELINE_AARCH64,
+                    ),
                     emit_rows: &rows,
                     model: &model,
                     gpr64_class: gpr,
@@ -581,7 +613,10 @@ mod tests {
                         entry_ranges: &[None; 3],
                         entry_range_lanes: None,
                         is_vec128: &[true; 3],
-                        is_vec256: &[false; 3],
+                        banks: &[Some(crate::aegraph::RegFileClass::Vec128); 3],
+                        features: selected_instruction_analyses::AvailableFeatures::Aarch64(
+                            target::Aarch64FeatureSet::BASELINE_AARCH64,
+                        ),
                         emit_rows: &rows,
                         model: &TargetCostModel::for_target(target),
                         gpr64_class: gpr,

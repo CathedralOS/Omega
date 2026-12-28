@@ -737,6 +737,13 @@ machine write_cpu_feature_debug(
                 19u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Avx512Vnni"),
                 20u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Bmi2"),
                 21u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Bmi1"),
+                22u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Lzcnt"),
+                23u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Popcnt"),
+                24u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Movbe"),
+                25u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Adx"),
+                26u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Avx512Vbmi"),
+                27u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Avx512Vbmi2"),
+                28u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Avx512Bitalg"),
                 _ -> {
                     cursor.ok = false;
                 }
@@ -751,6 +758,14 @@ machine write_cpu_feature_debug(
                 3u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Pmull"),
                 4u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Sha3"),
                 5u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Sve"),
+                6u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Lse"),
+                7u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Fp16"),
+                8u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Rdm"),
+                9u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Crc32"),
+                10u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Aes"),
+                11u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Sha2"),
+                12u8 -> |format_primitives|::write_slice(cursor, output_bytes, "I8mm"),
+                13u8 -> |format_primitives|::write_slice(cursor, output_bytes, "Cssc"),
                 _ -> {
                     cursor.ok = false;
                 }

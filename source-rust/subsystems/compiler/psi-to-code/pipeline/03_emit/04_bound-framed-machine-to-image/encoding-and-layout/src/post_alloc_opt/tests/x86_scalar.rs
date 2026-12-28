@@ -3,6 +3,10 @@ use super::super::{
     x86::peephole::optimize_x86_64_region,
 };
 use super::make_x86_single_block_fragment;
+use selected_instructions::{
+    MachineAlternativeFamily as ScanFamily, SelectedBlockId, SelectedValueRanges,
+    VirtualRegisterId, value_ranges::ValueRange,
+};
 use target::{Architecture, X86FeatureSet, X86TargetFeature};
 
 fn optimize(instructions: &[&[u8]], live: u16) -> Vec<Vec<u8>> {
@@ -274,104 +278,284 @@ fn bmi2_preserves_a_comparison_unless_it_changes_a_compared_register() {
     }
 }
 
+fn specialize_scan(
+    instructions: &[&[u8]],
+    family: ScanFamily,
+    source: &str,
+    range: ValueRange,
+) -> Vec<u8> {
+    let mut fragment = make_x86_single_block_fragment(instructions);
+    let mut frame = super::test_frame(fragment.machine, Vec::new());
+    let scan = &mut fragment.blocks[0].instructions[0];
+    scan.alternative.family = family;
+    let register = VirtualRegisterId(9);
+    let view = isa_x86_64::validated_x86_64_physical_register_model()
+        .model()
+        .view_named(source)
+        .unwrap()
+        .id;
+    frame.set_allocated_facts(
+        Box::new([]),
+        Box::new([(scan.instruction, SelectedBlockId(0), family, register, view)]),
+    );
+    let ranges = SelectedValueRanges {
+        register_ranges: [(register, range)].into(),
+        block_offsets: [].into(),
+        block_entries: [].into(),
+    };
+    let contracts = selected_instructions::SelectedProgramContracts::default()
+        .with_selected_value_ranges(vec![(fragment.machine, ranges.into())]);
+    let mut controls = crate::pgo_layout::ResolvedControls::unchanged_owned(
+        machine_code::EncodedControlIndex::new(&[]).unwrap(),
+    );
+    let optimized = super::replay_optimized_source(
+        &fragment,
+        Architecture::X86_64,
+        Some(super::super::PlacementContext {
+            controls: &mut controls,
+            contracts: Some(&contracts),
+            value_ranges: None,
+            next_machine: None,
+            preserve_unwritten_volatiles: false,
+            ipra_enabled: false,
+        }),
+        Some(&frame),
+    )
+    .unwrap();
+    optimized.blocks[0].instructions[0].bytes.to_vec()
+}
+
 #[test]
-fn baseline_scan_proves_nonzero_at_the_scanned_width_only() {
-    let set = [0x48, 0x83, 0xca, 1]; // or rdx, 1
-    let copy = [0x48, 0x89, 0xd1];
-    let high_only = [0x48, 0xba, 0, 0, 0, 0, 1, 0, 0, 0];
-    for wide in [false, true] {
-        for leading in [false, true] {
-            let width = if wide { 64 } else { 32 };
-            let mut scan = if wide { vec![0x48] } else { vec![] };
-            scan.extend([0x0f, if leading { 0xbd } else { 0xbc }, 0xc1]);
-            let mut baseline = scan.clone();
-            baseline.extend([
-                0x75,
-                5,
-                0xb8,
-                if leading { 2 * width - 1 } else { width },
-                0,
-                0,
-                0,
-            ]);
-            if leading {
-                baseline.extend([0x83, 0xf0, width - 1]);
-                scan.extend([0x83, 0xf0, width - 1]);
-            }
-            assert_eq!(optimize(&[&set, &copy, &baseline], u16::MAX)[2], scan);
-            assert_eq!(
-                optimize(&[&high_only, &copy, &baseline], u16::MAX)[2],
-                if wide { &scan } else { &baseline }.as_slice()
-            );
-            for invalidation in [
-                &[0x31, 0xd2][..],
-                &[0x0f, 0x94, 0xc2],
-                &[0x48, 0x29, 0xda],
-                &[0x0f, 0xa2],
-                &[0x48, 0x8b, 0x14, 0x24],
-            ] {
-                assert_eq!(
-                    optimize(&[&set, invalidation, &copy, &baseline], u16::MAX)[3],
-                    baseline
-                );
-            }
-            assert_eq!(
-                optimize(&[&[0x48, 0x83, 0xca, 0], &copy, &baseline], u16::MAX)[2],
-                baseline
-            );
+fn baseline_scan_uses_the_proved_operand_at_the_scanned_width_only() {
+    for (family, wide, leading) in [
+        (ScanFamily::LeadingZerosU32, false, true),
+        (ScanFamily::LeadingZerosU64, true, true),
+        (ScanFamily::TrailingZerosU32, false, false),
+        (ScanFamily::TrailingZerosU64, true, false),
+    ] {
+        let width = if wide { 64 } else { 32 };
+        let mut scan = if wide { vec![0x48] } else { vec![] };
+        scan.extend([0x0f, if leading { 0xbd } else { 0xbc }, 0xc1]);
+        let mut baseline = scan.clone();
+        baseline.extend([
+            0x75,
+            5,
+            0xb8,
+            if leading { 2 * width - 1 } else { width },
+            0,
+            0,
+            0,
+        ]);
+        if leading {
+            baseline.extend([0x83, 0xf0, width - 1]);
+            scan.extend([0x83, 0xf0, width - 1]);
         }
+        let specialize =
+            |min, max| specialize_scan(&[&baseline], family, "rcx", ValueRange { min, max });
+        assert_eq!(specialize(1, 31), scan);
+        assert_eq!(specialize(-10, -1), scan);
+        assert_eq!(specialize(0, 31), baseline);
+        assert_eq!(specialize(10, 5), baseline);
+        assert_eq!(
+            specialize(1 << 32, 1 << 32),
+            if wide { &scan } else { &baseline }.as_slice()
+        );
+        assert_eq!(specialize(1 << 64, 1 << 64), baseline);
     }
 }
 
 #[test]
-fn nonzero_or_can_share_the_scan_destination_but_subtraction_can_produce_zero() {
-    let scan = [0x0f, 0xbd, 0xd2, 0x75, 5, 0xba, 63, 0, 0, 0, 0x83, 0xf2, 31];
-    let copied_or = [0x48, 0x89, 0xf2, 0x48, 0x83, 0xca, 1];
+fn scan_requires_the_exact_allocated_use_and_block_refinement() {
+    use super::super::{BitScanFacts, x86::peephole::optimize_with_branch_with_scratch};
+    use selected_instructions::SelectedInstructionId;
+
+    let baseline = [0x0f, 0xbd, 0xd2, 0x75, 5, 0xba, 63, 0, 0, 0, 0x83, 0xf2, 31];
+    let leading = ScanFamily::LeadingZerosU32;
+    let register = VirtualRegisterId(9);
+    let ranges = SelectedValueRanges {
+        register_ranges: [(register, ValueRange { min: 0, max: 255 })].into(),
+        block_offsets: [0, 0, 1].into(),
+        block_entries: [(register, ValueRange { min: 1, max: 127 })].into(),
+    };
+    let specialize = |block, instruction, family, source, operand| {
+        let mut fragment = make_x86_single_block_fragment(&[&baseline]);
+        let mut frame = super::test_frame(fragment.machine, Vec::new());
+        let view = isa_x86_64::validated_x86_64_physical_register_model()
+            .model()
+            .view_named(source)
+            .unwrap()
+            .id;
+        frame.set_allocated_facts(
+            Box::new([]),
+            Box::new([(
+                SelectedInstructionId(instruction),
+                SelectedBlockId(1),
+                family,
+                operand,
+                view,
+            )]),
+        );
+        let rows = &mut fragment.blocks[0].instructions;
+        rows[0].alternative.family = leading;
+        optimize_with_branch_with_scratch(
+            rows,
+            false,
+            u16::MAX,
+            None,
+            &mut Vec::new(),
+            Some(BitScanFacts {
+                block: SelectedBlockId(block),
+                frame: &frame,
+                ranges: &ranges,
+            }),
+        );
+        rows[0].bytes.to_vec()
+    };
     assert_eq!(
-        optimize(&[&copied_or, &scan], u16::MAX)[1],
+        specialize(1, 0, leading, "rdx", register),
         [0x0f, 0xbd, 0xd2, 0x83, 0xf2, 31]
     );
-    let subtract = [0x48, 0x29, 0xea];
-    assert_eq!(optimize(&[&copied_or, &subtract, &scan], u16::MAX)[2], scan);
+    assert_eq!(specialize(0, 0, leading, "rdx", register), baseline);
+    assert_eq!(specialize(1, 1, leading, "rdx", register), baseline);
+    assert_eq!(specialize(1, 0, leading, "rcx", register), baseline);
+    assert_eq!(
+        specialize(1, 0, leading, "rdx", VirtualRegisterId(8)),
+        baseline
+    );
+    assert_eq!(
+        specialize(1, 0, ScanFamily::LeadingZerosU64, "rdx", register),
+        baseline
+    );
+    let range = ValueRange { min: 1, max: 3 };
+    assert_eq!(
+        specialize_scan(&[&baseline], ScanFamily::TrailingZerosU32, "rdx", range),
+        baseline
+    );
+}
+
+#[test]
+fn reused_scan_home_does_not_transfer_the_previous_operands_proof() {
+    use super::super::{BitScanFacts, x86::peephole::optimize_with_branch_with_scratch};
+    let baseline = [0x0f, 0xbc, 0xc2, 0x75, 5, 0xb8, 32, 0, 0, 0];
+    let mut instructions = vec![&[0x48, 0x83, 0xc1, 1][..]; 20];
+    instructions.extend_from_slice(&[&baseline, &[0x48, 0x8b, 0x14, 0x24], &baseline]);
+    let mut fragment = make_x86_single_block_fragment(&instructions);
+    let mut frame = super::test_frame(fragment.machine, Vec::new());
+    let rows = &mut fragment.blocks[0].instructions;
+    let family = ScanFamily::TrailingZerosU32;
+    let source = isa_x86_64::validated_x86_64_physical_register_model()
+        .model()
+        .view_named("rdx")
+        .unwrap()
+        .id;
+    let block = SelectedBlockId(0);
+    let proved = VirtualRegisterId(5);
+    let unknown = VirtualRegisterId(7);
+    rows[20].alternative.family = family;
+    rows[22].alternative.family = family;
+    frame.set_allocated_facts(
+        Box::new([]),
+        Box::new([
+            (rows[20].instruction, block, family, proved, source),
+            (rows[22].instruction, block, family, unknown, source),
+        ]),
+    );
+    let ranges = SelectedValueRanges {
+        register_ranges: [(proved, ValueRange { min: 1, max: 127 })].into(),
+        block_offsets: [].into(),
+        block_entries: [].into(),
+    };
+    optimize_with_branch_with_scratch(
+        rows,
+        false,
+        u16::MAX,
+        None,
+        &mut Vec::new(),
+        Some(BitScanFacts {
+            block,
+            frame: &frame,
+            ranges: &ranges,
+        }),
+    );
+    assert_eq!(rows[20].bytes, [0x0f, 0xbc, 0xc2]);
+    assert_eq!(rows[22].bytes, baseline);
+}
+
+#[test]
+fn scan_keeps_the_baseline_without_proof_even_after_a_nonzero_or_and_copy() {
+    let scan = [0x0f, 0xbd, 0xd2, 0x75, 5, 0xba, 63, 0, 0, 0, 0x83, 0xf2, 31];
+    let copied_or = [0x48, 0x89, 0xf2, 0x48, 0x83, 0xca, 1];
+    let kill = [0x4c, 0x89, 0xcb];
+    assert_eq!(optimize(&[&copied_or, &scan, &kill], u16::MAX)[1], scan);
+    let set = [0x48, 0x83, 0xc9, 1];
+    let copy = [0x48, 0x89, 0xca];
+    assert_eq!(optimize(&[&set, &copy, &scan, &kill], u16::MAX)[2], scan);
     // RSP and the scan result cannot be scratch even when overwritten later.
     for overwrite in [&[0x48, 0x89, 0xec], &[0x48, 0x89, 0xea]] {
-        assert_eq!(optimize(&[&scan, overwrite], u16::MAX)[0], scan);
+        assert_eq!(
+            specialize_scan(
+                &[&scan, overwrite],
+                ScanFamily::LeadingZerosU32,
+                "rdx",
+                ValueRange { min: 0, max: 31 }
+            ),
+            scan
+        );
     }
 }
 
 #[test]
-fn unknown_scan_selects_the_zero_sentinel_only_with_local_scratch() {
+fn scan_range_including_zero_selects_the_sentinel_only_with_local_scratch() {
     let leading = [
         0x4c, 0x0f, 0xbd, 0xca, 0x75, 6, 0x41, 0xb9, 127, 0, 0, 0, 0x41, 0x83, 0xf1, 63,
     ];
     let adjust = [0x4d, 0x8d, 0x49, 0xd0];
     let kill = [0x4c, 0x89, 0xcb];
-    let output = optimize(&[&leading, &adjust, &kill], u16::MAX);
+    let optimize_leading = |instructions: &[&[u8]]| {
+        specialize_scan(
+            instructions,
+            ScanFamily::LeadingZerosU64,
+            "rdx",
+            ValueRange {
+                min: 0,
+                max: i128::from(u64::MAX),
+            },
+        )
+    };
+    let output = optimize_leading(&[&leading, &adjust, &kill]);
     assert_eq!(
-        output[0],
+        output,
         [
             0x4c, 0x0f, 0xbd, 0xca, 0xbb, 127, 0, 0, 0, 0x44, 0x0f, 0x44, 0xcb, 0x41, 0x83, 0xf1,
             63
         ]
     );
     let trailing = [0x0f, 0xbc, 0xc0, 0x75, 5, 0xb8, 32, 0, 0, 0];
-    let result = optimize(&[&trailing, &[0x49, 0x89, 0xc5]], u16::MAX);
+    let result = specialize_scan(
+        &[&trailing, &[0x49, 0x89, 0xc5]],
+        ScanFamily::TrailingZerosU32,
+        "rax",
+        ValueRange {
+            min: 0,
+            max: i128::from(u32::MAX),
+        },
+    );
     assert_eq!(
-        result[0],
+        result,
         [
             0x0f, 0xbc, 0xc0, 0x41, 0xbd, 32, 0, 0, 0, 0x41, 0x0f, 0x44, 0xc5
         ]
     );
     for input in [0_u64, 1, 2, 1 << 31, 1 << 32, 1 << 63, u64::MAX] {
         let index = if input == 0 {
-            u32::from(output[0][5])
+            u32::from(output[5])
         } else {
             input.ilog2()
         };
-        assert_eq!(index ^ u32::from(output[0][16]), input.leading_zeros());
+        assert_eq!(index ^ u32::from(output[16]), input.leading_zeros());
         let low = input as u32;
         let index = if low == 0 {
-            u32::from(result[0][5])
+            u32::from(result[5])
         } else {
             low.isolate_lowest_one().ilog2()
         };
@@ -382,13 +566,13 @@ fn unknown_scan_selects_the_zero_sentinel_only_with_local_scratch() {
         &[0x0f, 0xa2],           // barrier
         &[0x0f, 0x94, 0xc3],     // partial write
     ] {
-        assert_eq!(optimize(&[&leading, later, &kill], u16::MAX)[0], leading);
+        assert_eq!(optimize_leading(&[&leading, later, &kill]), leading);
     }
-    assert_eq!(optimize(&[&leading, &adjust], 0)[0], leading);
+    assert_eq!(optimize_leading(&[&leading, &adjust]), leading);
     for byte in [4, 5, 7, 8, 14, 15] {
         let mut malformed = leading;
         malformed[byte] ^= 1;
-        assert_eq!(optimize(&[&malformed, &kill], u16::MAX)[0], malformed);
+        assert_eq!(optimize_leading(&[&malformed, &kill]), malformed);
     }
 }
 
@@ -405,11 +589,7 @@ fn masked_field_requires_bmi2_dead_flags_and_no_retained_wraparound() {
             0xffff,
             None,
             true,
-            &crate::post_alloc_opt::spill_reload::StackEscapeInfo::build(
-                &crate::post_alloc_opt::tests::make_x86_single_block_fragment(&[]),
-                Architecture::X86_64,
-                None,
-            ),
+            &crate::post_alloc_opt::FrameSlotEscapeFacts::default(),
             X86FeatureSet::from_feature(feature),
             &mut ForeignSiteSet::default(),
             false,
@@ -417,6 +597,7 @@ fn masked_field_requires_bmi2_dead_flags_and_no_retained_wraparound() {
             &mut Vec::new(),
             &mut Vec::new(),
             &mut crate::post_alloc_opt::scheduler::SchedulerScratch::default(),
+            None,
             None,
         );
         rows.iter()
@@ -1178,11 +1359,7 @@ fn single_block_x86_liveness_drops_dead_mov_before_zero_bytes_and_call() {
         let return_live = x86_64_return_live_out(entry, contracts);
         let mut scratch = LivenessScratch::default();
         let mut row_transfers = Vec::new();
-        let escape = crate::post_alloc_opt::spill_reload::StackEscapeInfo::build(
-            &frag,
-            Architecture::X86_64,
-            None,
-        );
+        let escape = crate::post_alloc_opt::FrameSlotEscapeFacts::default();
         compute_x86_64_live_in_out_into(
             &frag,
             contracts,
@@ -1207,6 +1384,7 @@ fn single_block_x86_liveness_drops_dead_mov_before_zero_bytes_and_call() {
             &mut Vec::new(),
             &mut Vec::new(),
             &mut crate::post_alloc_opt::scheduler::SchedulerScratch::default(),
+            None,
             None,
         );
         frag
@@ -1332,11 +1510,7 @@ fn multi_block_x86_return_liveness_folds_movslq_pair_unless_rdx_returned() {
         let mut frag = build_fragment();
         let mut scratch = LivenessScratch::default();
         let mut row_transfers = Vec::new();
-        let escape = crate::post_alloc_opt::spill_reload::StackEscapeInfo::build(
-            &frag,
-            Architecture::X86_64,
-            None,
-        );
+        let escape = crate::post_alloc_opt::FrameSlotEscapeFacts::default();
         compute_x86_64_live_in_out_into(
             &frag,
             Some(&contracts),
@@ -1364,6 +1538,7 @@ fn multi_block_x86_return_liveness_folds_movslq_pair_unless_rdx_returned() {
             &mut Vec::new(),
             &mut crate::post_alloc_opt::scheduler::SchedulerScratch::default(),
             Some(&row_transfers[range]),
+            None,
         );
         frag
     };

@@ -15,6 +15,9 @@ pub mod issuer;
 
 pub mod entries;
 
+mod frame_slot_escape;
+pub use frame_slot_escape::FrameSlotEscapeFacts;
+
 use crate::issuer::BindingIssuer;
 use machine_code::layout::BoundEncodingRequirements;
 use physical_recipes::frame_protocol::PlannedFunctionBody;

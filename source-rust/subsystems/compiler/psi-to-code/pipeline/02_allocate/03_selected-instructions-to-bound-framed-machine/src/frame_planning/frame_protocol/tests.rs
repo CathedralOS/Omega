@@ -32,6 +32,7 @@ fn plans_frame_effects_for_gpr_and_xmm_callee_saves_on_windows_x64() {
         },
         local_storage_slots: Vec::new(),
         stable_address_loans: Vec::new(),
+        allocated_facts: Default::default(),
         callee_save_slots: Vec::new(),
         return_address: ReturnAddressFrameCustody::CallerActivationStack {
             post_prologue_offset_bytes: 40,

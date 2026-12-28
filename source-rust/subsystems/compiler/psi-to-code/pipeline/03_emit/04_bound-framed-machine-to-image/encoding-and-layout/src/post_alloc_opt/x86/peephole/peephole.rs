@@ -14,6 +14,7 @@
 //    and forward consecutive XMM stack-lane stores into YMM reloads.
 // 6. Reuse unchanged stack values and fold self-extensions into their producers.
 
+use crate::post_alloc_opt::BitScanFacts;
 use crate::post_alloc_opt::aarch64::decode::{MemAccess, MemLoc, REG_FLAGS};
 use crate::post_alloc_opt::x86::decode::decode_x86_64;
 use machine_code::FunctionFragmentInstructionSpan;
@@ -64,6 +65,7 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch(
         live_gpr_at_end,
         final_branch,
         &mut live_after,
+        None,
     )
 }
 
@@ -75,6 +77,7 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
     live_gpr_at_end: u16,
     final_branch: Option<&[u8]>,
     live_after: &mut Vec<u32>,
+    bit_scan_facts: Option<BitScanFacts<'_>>,
 ) -> bool {
     const OP_LEA: u32 = 1 << 0;
     const OP_VEX: u32 = 1 << 1;
@@ -139,7 +142,10 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
             index += 1;
             continue;
         }
-        if region[index].bytes.len() >= 10 && specialize_bit_scan(region, index) {
+        if let Some(facts) = bit_scan_facts
+            && region[index].bytes.len() >= 10
+            && specialize_bit_scan(region, index, facts)
+        {
             changed = true;
             pass_changed = true;
             known_flags = None;

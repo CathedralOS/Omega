@@ -1,12 +1,13 @@
 // Diamond arm safety checks, flag liveness, arm shared-def lowering, and branch extraction.
 // Mirrors Omega `control_flow/if-convert/arm_lowering_and_branch_extract.omg`.
 
+use super::super::licm::owns_only_obligation;
 use super::super::literal_speculation::LiteralSpeculationSite;
 use super::diamond_rewrite::{collect_resolved_subst_targets, resolve_subst_vreg};
 use super::*;
 use operation_evidence::value_ranges::ValueRange;
 use selected_instructions::{
-    SelectI64Condition, SelectedCasePayloadTransport, SelectedStructuralTransport,
+    ObligationSafety, SelectI64Condition, SelectedCasePayloadTransport, SelectedStructuralTransport,
 };
 
 pub(super) fn local_frame_store_target(
@@ -130,10 +131,6 @@ pub(super) fn materialize_boolean_for_select(
         | SelectI64Condition::U64GreaterThan
         | SelectI64Condition::I64GreaterThan => None,
     }
-}
-
-pub(super) fn is_if_convert_pure_kind(kind: &SelectedInstructionKind) -> bool {
-    kind.is_if_convert_pure()
 }
 
 pub(super) fn find_trailing_flag_group_start<'a>(
@@ -277,32 +274,209 @@ pub(super) fn ordered_difference_compared_pair(
 fn is_ordered_difference_exact_subtract(
     instruction: &SelectedInstruction,
     compared_pair: Option<(VirtualRegisterId, VirtualRegisterId)>,
+    vreg_info: &DenseIdMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
 ) -> bool {
-    let Some((lhs, rhs)) = compared_pair else {
+    let Some((first, second)) = compared_pair else {
         return false;
     };
     let SelectedInstructionKind::ExactSubtractI64 { obligation, .. } = instruction.kind else {
         return false;
     };
-    let [left, right, _] = instruction.operands.as_slice() else {
+    let [left, right, output] = instruction.operands.as_slice() else {
         return false;
     };
-    let matches_pair = (left.virtual_register == lhs && right.virtual_register == rhs)
-        || (left.virtual_register == rhs && right.virtual_register == lhs);
-    matches_pair && owns_only_obligation(instruction, obligation)
+    let Some(output_info @ &(_, ScalarType::Integer(integer))) =
+        vreg_info.get(&output.virtual_register)
+    else {
+        return false;
+    };
+    let matches_pair = (left.virtual_register == first && right.virtual_register == second)
+        || (left.virtual_register == second && right.virtual_register == first);
+    matches_pair
+        && left.access == RegisterOperandAccess::Use
+        && right.access == RegisterOperandAccess::Use
+        && output.access == RegisterOperandAccess::Def
+        && integer.bits() == Some(64)
+        && vreg_info.get(&left.virtual_register) == Some(output_info)
+        && vreg_info.get(&right.virtual_register) == Some(output_info)
+        && owns_only_obligation(instruction, obligation)
 }
 
-fn owns_only_obligation(
+/// Both operands and the result must retain their original integer domain.
+/// Only header facts may justify an operation on the newly exposed path.
+struct IntegerInputs {
+    carrier: ValueRange,
+    width: u16,
+    left: Option<ValueRange>,
+    right: ValueRange,
+}
+
+fn integer_inputs(
     instruction: &SelectedInstruction,
-    obligation: semantic_vocabulary::ObligationId,
+    vreg_info: &DenseIdMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
+    speculation: &ArmSpeculationContext<'_, '_>,
+    safety: ObligationSafety,
+) -> Option<IntegerInputs> {
+    use SelectedInstructionKind as Kind;
+    let (output, inputs) = instruction.operands.split_last()?;
+    let (left, rest) = inputs.split_first()?;
+    let &(_, scalar_type @ ScalarType::Integer(integer)) =
+        vreg_info.get(&output.virtual_register)?
+    else {
+        return None;
+    };
+    if output.access != RegisterOperandAccess::Def
+        || inputs
+            .iter()
+            .any(|operand| operand.access != RegisterOperandAccess::Use)
+        || vreg_info.get(&left.virtual_register) != vreg_info.get(&output.virtual_register)
+    {
+        return None;
+    }
+    let carrier = ValueRange::from_scalar_type(scalar_type)?;
+    // Decode the accepted token and encoded operand. Inline traps have no
+    // accepted token and need an extra scratch definition. They cannot
+    // participate in this single-result rewrite.
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "reject unknown guarded operand encodings"
+    )]
+    let (obligation, immediate) = match instruction.kind {
+        Kind::ExactAddI64Immediate {
+            obligation,
+            immediate,
+            ..
+        }
+        | Kind::ExactSubtractI64Immediate {
+            obligation,
+            immediate,
+            ..
+        } => {
+            let value = match immediate {
+                IntegerValue::Signed(value) => value,
+                IntegerValue::Unsigned(value) => i128::try_from(value).ok()?,
+            };
+            (obligation, Some(value))
+        }
+        Kind::ExactMultiplyI64Immediate {
+            obligation,
+            immediate,
+            ..
+        } => (obligation, Some(i128::from(immediate))),
+        Kind::ExactAddI64 { obligation, .. }
+        | Kind::ExactSubtractI64 { obligation, .. }
+        | Kind::ExactMultiplyI64 { obligation, .. }
+        | Kind::ExactShiftLeftI64 { obligation, .. }
+        | Kind::ExactShiftRightI64 { obligation, .. }
+        | Kind::ExactShiftRightU64 { obligation, .. }
+        | Kind::Bmi2ExactShiftI64 { obligation, .. } => (obligation, None),
+        Kind::ExactDivideU64 { obligation, .. } | Kind::ExactRemainderU64 { obligation, .. }
+            if integer.sign() == IntegerSign::Unsigned =>
+        {
+            (obligation, None)
+        }
+        Kind::ExactDivideI64 { obligation, .. }
+        | Kind::ExactRemainderI64 { obligation, .. }
+        | Kind::WrappingDivideI64 { obligation, .. }
+        | Kind::WrappingRemainderI64 { obligation, .. }
+            if integer.sign() == IntegerSign::Signed =>
+        {
+            (obligation, None)
+        }
+        Kind::SaturatingDivide {
+            carrier,
+            obligation,
+            ..
+        }
+        | Kind::SaturatingRemainder {
+            carrier,
+            obligation,
+            ..
+        } if carrier.integer_type() == integer => (obligation, None),
+        _ => return None,
+    };
+    if !owns_only_obligation(instruction, obligation) {
+        return None;
+    }
+    let right = match (rest, immediate) {
+        ([], Some(value)) => ValueRange::new(value, value)?,
+        ([right], None) => {
+            let &(_, right_type @ ScalarType::Integer(_)) =
+                vreg_info.get(&right.virtual_register)?
+            else {
+                return None;
+            };
+            if !matches!(safety, ObligationSafety::ShiftCountBelowWidth { .. })
+                && vreg_info.get(&right.virtual_register) != vreg_info.get(&output.virtual_register)
+            {
+                return None;
+            }
+            let range = (speculation.header_range)(right.virtual_register)?;
+            if range.intersect(ValueRange::from_scalar_type(right_type)?) != Some(range) {
+                return None;
+            }
+            range
+        }
+        _ => return None,
+    };
+    if immediate.is_some() && right.intersect(carrier) != Some(right) {
+        return None;
+    }
+    let left = (speculation.header_range)(left.virtual_register);
+    if left.is_some_and(|range| range.intersect(carrier) != Some(range)) {
+        return None;
+    }
+    Some(IntegerInputs {
+        carrier,
+        width: integer.bits()?,
+        left,
+        right,
+    })
+}
+
+fn exact_arithmetic_fits(
+    kind: SelectedInstructionKind,
+    inputs: IntegerInputs,
+    signed: bool,
 ) -> bool {
-    match (
-        instruction.provenance.obligations.as_slice(),
-        instruction.provenance.inlined_obligations(),
-    ) {
-        ([local], []) => *local == obligation,
-        ([], [(machine, source)]) => {
-            *source == obligation && instruction.provenance.inlined_machine() == Some(*machine)
+    use SelectedInstructionKind as Kind;
+    let IntegerInputs {
+        carrier,
+        left,
+        right,
+        ..
+    } = inputs;
+    // I64 add/subtract/multiply can transport unsigned and narrow values.
+    // Check mathematical extrema before any clipping to the source carrier.
+    let fits = |result| carrier.min <= result && result <= carrier.max;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "no bounds proof for unrecognized arithmetic"
+    )]
+    match kind {
+        Kind::ExactAddI64 { .. } | Kind::ExactAddI64Immediate { .. } => {
+            left.is_some_and(|value| fits(value.min + right.min) && fits(value.max + right.max))
+        }
+        Kind::ExactSubtractI64 { .. } | Kind::ExactSubtractI64Immediate { .. } => {
+            left.is_some_and(|value| fits(value.min - right.max) && fits(value.max - right.min))
+        }
+        Kind::ExactMultiplyI64 { .. } | Kind::ExactMultiplyI64Immediate { .. } => {
+            left.is_some_and(|value| {
+                // Two u64 endpoints can overflow i128.
+                [value.min, value.max].into_iter().all(|factor| {
+                    [right.min, right.max]
+                        .into_iter()
+                        .all(|other| factor.checked_mul(other).is_some_and(fits))
+                })
+            })
+        }
+        Kind::ExactDivideI64 { .. } | Kind::ExactRemainderI64 { .. } => {
+            // The quotient must be defined even for remainder.
+            (right.min > 0 || right.max < 0)
+                && (!signed
+                    || right.min > -1
+                    || right.max < -1
+                    || left.is_some_and(|value| value.min > carrier.min))
         }
         _ => false,
     }
@@ -315,105 +489,63 @@ fn speculation_preserves_obligations(
     vreg_info: &DenseIdMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
     speculation: &ArmSpeculationContext<'_, '_>,
 ) -> bool {
-    use SelectedInstructionKind as Kind;
-    use selected_instructions::instructions::Bmi2ShiftDirection;
-
-    // A runtime CPU probe may have established BMI2 on the arm alone.
-    // With no probe, an already selected BMI2 form has entry evidence.
+    let properties = instruction.kind.algebraic_properties();
+    // A runtime CPU probe may have established a feature on the arm alone.
     if speculation.has_feature_probe
-        && matches!(
-            instruction.kind,
-            Kind::Bmi2ExactShiftI64 { .. } | Kind::Bmi2WrappingShiftI64 { .. }
+        && (properties.required_x86_feature.is_some()
+            || properties.required_aarch64_feature.is_some())
+    {
+        return false;
+    }
+    let inputs = || {
+        integer_inputs(
+            instruction,
+            vreg_info,
+            speculation,
+            properties.obligation_safety,
         )
-    {
-        return false;
-    }
-    let (Kind::ExactAddI64 { obligation, .. }
-    | Kind::ExactSubtractI64 { obligation, .. }
-    | Kind::ExactShiftLeftI64 { obligation, .. }
-    | Kind::ExactShiftRightI64 { obligation, .. }
-    | Kind::ExactShiftRightU64 { obligation, .. }
-    | Kind::Bmi2ExactShiftI64 { obligation, .. }) = instruction.kind
-    else {
-        // Wrapping shifts are total and have no count obligation. Any
-        // additional obligation on one must still block speculation.
-        return !instruction.provenance.has_any_obligations()
-            || is_unconditionally_total_imm_shift(&instruction.kind);
     };
-    if is_ordered_difference_exact_subtract(instruction, speculation.ordered_difference_pair) {
-        return true;
-    }
-    let [left, right, output] = instruction.operands.as_slice() else {
-        return false;
-    };
-    if left.access != RegisterOperandAccess::Use
-        || right.access != RegisterOperandAccess::Use
-        || output.access != RegisterOperandAccess::Def
-        || !owns_only_obligation(instruction, obligation)
-    {
-        return false;
-    }
-    let Some(&(_, scalar_type @ ScalarType::Integer(integer))) =
-        vreg_info.get(&output.virtual_register)
-    else {
-        return false;
-    };
-    let (Some(carrier), Some(width)) = (ValueRange::from_scalar_type(scalar_type), integer.bits())
-    else {
-        return false;
-    };
-    if vreg_info.get(&left.virtual_register) != vreg_info.get(&output.virtual_register) {
-        return false;
-    }
-    let Some(right_range) = (speculation.header_range)(right.virtual_register) else {
-        return false;
-    };
-    if matches!(
-        instruction.kind,
-        Kind::ExactAddI64 { .. } | Kind::ExactSubtractI64 { .. }
-    ) {
-        let Some(left_range) = (speculation.header_range)(left.virtual_register) else {
-            return false;
-        };
-        if vreg_info.get(&right.virtual_register) != vreg_info.get(&output.virtual_register)
-            || left_range.intersect(carrier) != Some(left_range)
-            || right_range.intersect(carrier) != Some(right_range)
-        {
-            return false;
-        }
-        // Both inputs fit their <=64-bit carrier, so i128 holds the
-        // untruncated extrema, including unsigned subtraction below zero.
-        let (minimum, maximum) = if matches!(instruction.kind, Kind::ExactAddI64 { .. }) {
-            (
-                left_range.min + right_range.min,
-                left_range.max + right_range.max,
-            )
-        } else {
-            (
-                left_range.min - right_range.max,
-                left_range.max - right_range.min,
-            )
-        };
-        return minimum >= carrier.min && maximum <= carrier.max;
-    }
-    if right_range.min < 0 || right_range.max >= i128::from(width) {
-        return false;
-    }
-    // Left shift also needs a representable result at the largest
-    // possible count. Arithmetic right shift gives the signed lower limit.
-    let left_shift = matches!(
-        instruction.kind,
-        Kind::ExactShiftLeftI64 { .. }
-            | Kind::Bmi2ExactShiftI64 {
-                direction: Bmi2ShiftDirection::Left,
-                ..
+    match properties.obligation_safety {
+        ObligationSafety::MemoryOrBarrier => false,
+        ObligationSafety::AlwaysTotal => {
+            if !properties.is_pure_value_op || !instruction.provenance.has_any_obligations() {
+                return properties.is_pure_value_op;
             }
-    );
-    !left_shift
-        || (speculation.header_range)(left.virtual_register).is_some_and(|value| {
-            value.min >= carrier.min >> right_range.max
-                && value.max <= carrier.max >> right_range.max
-        })
+            // A lowered constant shift may retain its discharged count
+            // obligation. It cannot discharge unrelated obligations.
+            let provenance = &instruction.provenance;
+            let (([obligation], []) | ([], [(_, obligation)])) = (
+                provenance.obligations.as_slice(),
+                provenance.inlined_obligations(),
+            ) else {
+                return false;
+            };
+            is_unconditionally_total_imm_shift(&instruction.kind)
+                && owns_only_obligation(instruction, *obligation)
+        }
+        ObligationSafety::ShiftCountBelowWidth { width_bits } => inputs().is_some_and(|values| {
+            let limit = values.width.min(u16::from(width_bits));
+            let count = values.right;
+            count.min >= 0
+                && count.max < i128::from(limit)
+                && (!properties.requires_shift_result_proof
+                    || values.left.is_some_and(|value| {
+                        value.min >= values.carrier.min >> count.max
+                            && value.max <= values.carrier.max >> count.max
+                    }))
+        }),
+        ObligationSafety::ExactIntArithmetic { signed } => {
+            is_ordered_difference_exact_subtract(
+                instruction,
+                speculation.ordered_difference_pair,
+                vreg_info,
+            ) || inputs()
+                .is_some_and(|values| exact_arithmetic_fits(instruction.kind, values, signed))
+        }
+        ObligationSafety::DivisionByNonZero => {
+            inputs().is_some_and(|values| values.right.min > 0 || values.right.max < 0)
+        }
+    }
 }
 
 pub(super) fn successor_is_plain(succ: &selected_instructions::SelectedSuccessor) -> bool {
@@ -594,17 +726,17 @@ pub(super) fn arm_instructions_are_safe_with_limits(
         let speculative_literal_load = speculation
             .literal
             .is_some_and(|site| site.admits(instruction));
-        if !speculative_literal_load
-            && (mem_access_insts.contains(&instruction.id)
-                || !speculation_preserves_obligations(instruction, vreg_info, &speculation))
-        {
+        if !speculative_literal_load && mem_access_insts.contains(&instruction.id) {
             return false;
         }
+        // Local flag chains have their own proof and no integer obligations.
+        // They are not independently speculatable value instructions.
         if is_pure_flag_setter(instruction) {
             let Some(flags) = clobberable_flag_units else {
                 return false;
             };
-            if !instruction.implicit_uses.is_empty()
+            if instruction.provenance.has_any_obligations()
+                || !instruction.implicit_uses.is_empty()
                 || instruction.implicit_defs.is_empty()
                 || !instruction
                     .implicit_defs
@@ -633,7 +765,8 @@ pub(super) fn arm_instructions_are_safe_with_limits(
             let Some(flags) = clobberable_flag_units else {
                 return false;
             };
-            if !*local_flags_defined
+            if instruction.provenance.has_any_obligations()
+                || !*local_flags_defined
                 || instruction.implicit_uses.is_empty()
                 || !instruction
                     .implicit_uses
@@ -667,7 +800,8 @@ pub(super) fn arm_instructions_are_safe_with_limits(
             let Some(flags) = clobberable_flag_units else {
                 return false;
             };
-            if !*local_flags_defined
+            if instruction.provenance.has_any_obligations()
+                || !*local_flags_defined
                 || instruction.implicit_uses.is_empty()
                 || !instruction
                     .implicit_uses
@@ -715,7 +849,9 @@ pub(super) fn arm_instructions_are_safe_with_limits(
             }
             continue;
         }
-        if !speculative_literal_load && !is_if_convert_pure_kind(&instruction.kind) {
+        if !speculative_literal_load
+            && !speculation_preserves_obligations(instruction, vreg_info, &speculation)
+        {
             return false;
         }
         let clobbers_ok = instruction.clobbers.is_empty()
@@ -783,6 +919,15 @@ pub(super) fn arm_instructions_are_safe(
     )
 }
 
+/// Wrapping and saturating divisions also carry a fact about the original
+/// divisor. Neither arm remapping nor join forwarding may replace that input.
+pub(super) fn preserves_operand_identity(instruction: &SelectedInstruction) -> bool {
+    crate::selected_rewrites::carries_exact_token(&instruction.kind)
+        || (instruction.provenance.has_any_obligations()
+            && instruction.kind.algebraic_properties().obligation_safety
+                == ObligationSafety::DivisionByNonZero)
+}
+
 /// Lowering an arm redirects each multi-def write to a scratch register
 /// (or to a copy source). Only uses following that write are renamed.
 pub(super) fn collect_renamable_arm_defs(
@@ -791,7 +936,7 @@ pub(super) fn collect_renamable_arm_defs(
     written: &mut SmallVregSet,
 ) -> bool {
     for instruction in instructions {
-        if crate::selected_rewrites::carries_exact_token(&instruction.kind)
+        if preserves_operand_identity(instruction)
             && instruction
                 .vreg_uses()
                 .any(|register| written.contains(&register))
@@ -1374,7 +1519,7 @@ pub(super) fn arm_inst_may_be_convertible(
     inst: &SelectedInstruction,
     has_publication: bool,
 ) -> bool {
-    if is_if_convert_pure_kind(&inst.kind)
+    if inst.kind.algebraic_properties().obligation_safety != ObligationSafety::MemoryOrBarrier
         || is_pure_flag_setter(inst)
         || is_pure_flag_updater(&inst.kind)
         || is_pure_flag_consumer(&inst.kind)

@@ -32,6 +32,73 @@ fn plain_register_instruction(
 }
 
 #[test]
+fn licm_checks_preheader_features_and_exact_ownership() {
+    use SelectedInstructionKind as Kind;
+    use semantic_vocabulary::ObligationId;
+
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let available =
+        |feature| AvailableFeatures::X86_64(X86FeatureSet::from_feature(feature).with_implied());
+    let packed = Kind::PackedAddI16x16Reg.algebraic_properties();
+    assert!(!preheader_supports(
+        packed,
+        available(X86TargetFeature::Avx)
+    ));
+    assert!(preheader_supports(
+        packed,
+        available(X86TargetFeature::Avx2)
+    ));
+    let word = Kind::PackedBroadcastGpr512 { lane_bytes: 2 }.algebraic_properties();
+    assert!(!preheader_supports(
+        word,
+        available(X86TargetFeature::Avx512f)
+    ));
+    assert!(preheader_supports(
+        word,
+        available(X86TargetFeature::Avx512bw)
+    ));
+
+    let obligation = ObligationId::new(1).unwrap();
+    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]);
+    let mut value = plain_register_instruction(
+        1,
+        Kind::ExactAddI64 {
+            obligation,
+            accepted_fact,
+        },
+        keys.add_i64,
+        env.constraint(keys.add_i64).unwrap(),
+        &[
+            VirtualRegisterId(0),
+            VirtualRegisterId(1),
+            VirtualRegisterId(2),
+        ],
+    );
+    let baseline = available(X86TargetFeature::Sse2);
+    assert!(!can_move_pure_register(&value, baseline));
+    value.provenance.obligations.push(obligation);
+    assert!(can_move_pure_register(&value, baseline));
+    value
+        .provenance
+        .obligations
+        .push(ObligationId::new(2).unwrap());
+    assert!(!can_move_pure_register(&value, baseline));
+    value.provenance.obligations.pop();
+    value.kind = Kind::ExactShiftLeftI64 {
+        obligation,
+        accepted_fact,
+    };
+    assert!(!can_move_pure_register(&value, baseline));
+    value.kind = Kind::ExactDivideI64 {
+        obligation,
+        accepted_fact,
+    };
+    assert!(!can_move_pure_register(&value, baseline));
+}
+
+#[test]
 fn licm_hoists_narrow_scalar_loads_with_width_cse_and_refuses_mutable_store() {
     let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
         .unwrap();
@@ -398,8 +465,61 @@ fn licm_hoists_ephemeral_gpr_for_vec_load_and_cses_duplicate_loads() {
         ]),
     };
 
-    let changed = hoist_loop_invariants(&mut func, &env, vec_class, |_| 0, |_| false);
-    assert!(changed);
+    let mut unproved = func.clone();
+    assert!(hoist_loop_invariants(
+        &mut unproved,
+        &env,
+        vec_class,
+        |_| 0,
+        |_| false
+    ));
+    assert!(
+        unproved.blocks[1]
+            .instructions
+            .iter()
+            .any(
+                |instruction| instruction.kind == SelectedInstructionKind::PackedAddI16x8Reg
+                    && instruction.operands[0].virtual_register == vec_a
+            )
+    );
+
+    let machine = FunctionMachineContext::from_policies(
+        &func,
+        &env,
+        calling_conventions::CallingPolicy::native_for_target(env.target()),
+        target::TargetCpuFeaturePolicies::Aarch64 {
+            guaranteed: target::Aarch64FeatureSet::BASELINE_AARCH64,
+            disabled: target::Aarch64FeatureSet::EMPTY,
+        },
+        X86FeatureSet::EMPTY,
+    );
+    let hoist = |function: &mut SelectedFunction| {
+        hoist_invariants_for_machine(
+            &machine,
+            function,
+            &env,
+            vec_class,
+            |_| 0,
+            |_| false,
+            LicmHoistOptions::default(),
+        ) == HoistOutcome::Changed
+    };
+    let mut with_implicit_input = func.clone();
+    let compare = env.constraint(keys.compare_i64_zero).unwrap();
+    assert!(!compare.implicit_defs.is_empty());
+    with_implicit_input.blocks[1]
+        .instructions
+        .last_mut()
+        .unwrap()
+        .implicit_uses = compare.implicit_defs.as_slice().into();
+    assert!(hoist(&mut with_implicit_input));
+    assert!(
+        with_implicit_input.blocks[1]
+            .instructions
+            .iter()
+            .any(|instruction| instruction.kind == SelectedInstructionKind::PackedAddI16x8Reg)
+    );
+    assert!(hoist(&mut func));
     let preheader_vec_loads = func.blocks[0]
         .instructions
         .iter()
@@ -416,11 +536,11 @@ fn licm_hoists_ephemeral_gpr_for_vec_load_and_cses_duplicate_loads() {
             .any(|i| matches!(i.kind, SelectedInstructionKind::PackedFromGpr64Pair)),
         "expected ephemeral MaterializeI64 + PackedFromGpr64Pair to hoist"
     );
-    let add = func.blocks[1]
+    let add = func.blocks[0]
         .instructions
         .iter()
         .find(|i| matches!(i.kind, SelectedInstructionKind::PackedAddI16x8Reg))
-        .unwrap();
+        .expect("NEON proof in the preheader allows the invariant packed add to move");
     assert_eq!(
         add.operands[0].virtual_register, vec_a,
         "duplicate PackedLoad128 must CSE to the hoisted vec_a register"

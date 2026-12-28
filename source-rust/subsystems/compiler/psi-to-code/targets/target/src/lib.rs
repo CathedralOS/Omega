@@ -36,7 +36,9 @@ mod target_semantics;
 
 pub use image::entry_contract;
 
-pub use features::aarch64_features::Aarch64FeatureRequirement;
+pub use features::aarch64_features::{
+    Aarch64FeatureRequirement, aarch64_linux_probe, aarch64_macos_probe, aarch64_windows_probe,
+};
 pub use features::cpu_feature_policies::target_cpu_feature_policies;
 pub use features::float_realization::{
     CANONICAL_FLOAT_OPERATIONS, CanonicalFloatRealization, CheckedFloatMachine,

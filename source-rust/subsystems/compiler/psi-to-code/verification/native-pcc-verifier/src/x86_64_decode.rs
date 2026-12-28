@@ -2622,6 +2622,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn decodes_count_and_scan_register_effects() {
+        use iced_x86::Mnemonic;
+
+        let samples: &[(&[u8], Mnemonic, u8, u8)] = &[
+            (
+                &[0xf3, 0x4d, 0x0f, 0xbd, 0xd4],
+                Mnemonic::Lzcnt,
+                X86_REG_R12,
+                X86_REG_R10,
+            ),
+            (
+                &[0xf3, 0x0f, 0xbd, 0xc6],
+                Mnemonic::Lzcnt,
+                X86_REG_RSI,
+                X86_REG_RAX,
+            ),
+            (
+                &[0x4d, 0x0f, 0xbd, 0xd4],
+                Mnemonic::Bsr,
+                X86_REG_R12,
+                X86_REG_R10,
+            ),
+            (
+                &[0x41, 0x83, 0xf2, 0x3f],
+                Mnemonic::Xor,
+                X86_REG_R10,
+                X86_REG_R10,
+            ),
+            (&[0x0f, 0xbc, 0xc6], Mnemonic::Bsf, X86_REG_RSI, X86_REG_RAX),
+        ];
+        for &(bytes, mnemonic, source, destination) in samples {
+            let decoded = decode_x86_64_instruction(bytes).unwrap();
+            assert_eq!(decoded.kind, X86InsnKind::Alu);
+            assert_eq!(decoded.gpr_reads, gpr_bit(source));
+            assert_eq!(decoded.gpr_writes, gpr_bit(destination));
+            assert_eq!(decoded.mem_access, None);
+            assert_eq!(usize::from(decoded.len), bytes.len());
+            let instruction =
+                iced_x86::Decoder::new(64, bytes, iced_x86::DecoderOptions::NONE).decode();
+            assert_eq!(instruction.mnemonic(), mnemonic);
+            assert_eq!(instruction.len(), bytes.len());
+        }
+    }
+
+    #[test]
     fn decodes_core_prologue_body_trap_epilogue_and_matches_iced_x86() {
         let samples: &[(&[u8], X86InsnKind)] = &[
             (&[0x53], X86InsnKind::Push { reg: X86_REG_RBX }),

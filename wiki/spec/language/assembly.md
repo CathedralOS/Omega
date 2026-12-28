@@ -348,23 +348,13 @@ per-extension or separate crash causes.
 Each supported ISA family owns a self-contained core module under
 `{omega}/language/core/hardware/<isa>.omg` (such as `x86_64.omg` and
 `aarch64.omg`; future ISAs such as `riscv64` or `wasm` add their own modules
-without modifying existing ones). Each module defines its closed
-`public data Feature [copy]` enum and one pure query machine:
+without modifying existing ones). The [x86-64](../../../source/library/core/hardware/x86_64.omg) and
+[AArch64](../../../source/library/core/hardware/aarch64.omg) modules each
+define a closed `public data Feature [copy]` enum and one pure query machine.
 
 ```omega
-// source/library/core/hardware/x86_64.omg
-public data Feature [copy] {
-    case Sse2;
-    case Ssse3;
-    case Sse4_1;
-    case Avx2;
-    case Fma;
-    case Avx512f;
-    case Avx512bw;
-    case Pclmulqdq;
-}
-
-public machine cpu_supports(feature: Feature) -> bool8;
+public machine cpu_supports(feature: Feature) -> bool8
+    reaches none;
 ```
 
 An instruction requiring `|<isa>|::Feature::<Extension>` has site guard

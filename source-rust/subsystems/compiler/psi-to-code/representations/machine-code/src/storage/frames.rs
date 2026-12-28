@@ -10,7 +10,9 @@ use register_model::{
     PreservationStorageCatalogIdentity, PreservationStorageGroupId, RegisterUnitId, RegisterViewId,
     TargetRegisterEnvironmentIdentity,
 };
-use selected_instructions::{SelectedBlockId, SelectedInstructionId};
+use selected_instructions::{
+    MachineAlternativeFamily, SelectedBlockId, SelectedInstructionId, VirtualRegisterId,
+};
 use semantic_vocabulary::{EdgeId, MachineId};
 use std::sync::Arc;
 use target::NativeTarget;
@@ -135,6 +137,43 @@ pub struct FrameUnwindPlan {
     pub return_address: ReturnAddressFrameCustody,
 }
 
+/// Instruction identity, owning block, exact scan family, input and physical home.
+type BitScanSource = (
+    SelectedInstructionId,
+    SelectedBlockId,
+    MachineAlternativeFamily,
+    VirtualRegisterId,
+    RegisterViewId,
+);
+
+/// Finalized register and slot identities for one function. Only bit scans
+/// need a source binding. Private slots follow the dense local layout order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AllocatedFunctionFacts {
+    private_slots: Box<[bool]>,
+    scan_sources: Box<[BitScanSource]>,
+}
+
+impl AllocatedFunctionFacts {
+    pub fn private_slots(&self) -> &[bool] {
+        &self.private_slots
+    }
+
+    pub fn bit_scan_source(
+        &self,
+        block: SelectedBlockId,
+        instruction: SelectedInstructionId,
+        family: MachineAlternativeFamily,
+    ) -> Option<(VirtualRegisterId, RegisterViewId)> {
+        let index = self
+            .scan_sources
+            .binary_search_by_key(&instruction, |row| row.0)
+            .ok()?;
+        let (_, owner, scan, register, view) = self.scan_sources[index];
+        (owner == block && scan == family).then_some((register, view))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionTargetFrameLayout {
     pub machine: MachineId,
@@ -146,6 +185,7 @@ pub struct FunctionTargetFrameLayout {
     pub abi_stack_alignment_bytes: u16,
     pub outgoing_abi_area: OutgoingAbiFrameArea,
     pub local_storage_slots: Vec<LocalStorageFrameSlot>,
+    pub allocated_facts: AllocatedFunctionFacts,
     pub stable_address_loans: Vec<selected_instructions::LocalStorageSlotId>, // Canonical ascending local slots whose addresses are materialized into program values
     pub callee_save_slots: Vec<CalleeSaveFrameSlot>,
     pub return_address: ReturnAddressFrameCustody,
@@ -157,6 +197,26 @@ pub struct FunctionTargetFrameLayout {
 }
 
 impl FunctionTargetFrameLayout {
+    /// Seal the allocator's dense slot mask and sparse input bindings. A
+    /// mismatched roster or an ambiguous instruction provides no proof.
+    pub fn set_allocated_facts(
+        &mut self,
+        private_slots: Box<[bool]>,
+        mut scan_sources: Box<[BitScanSource]>,
+    ) {
+        scan_sources.sort_unstable_by_key(|row| row.0);
+        if private_slots.len() != self.local_storage_slots.len()
+            || scan_sources.windows(2).any(|pair| pair[0].0 == pair[1].0)
+        {
+            self.allocated_facts = AllocatedFunctionFacts::default();
+            return;
+        }
+        self.allocated_facts = AllocatedFunctionFacts {
+            private_slots,
+            scan_sources,
+        };
+    }
+
     pub fn local_storage_slot(
         &self,
         id: selected_instructions::LocalStorageSlotId,

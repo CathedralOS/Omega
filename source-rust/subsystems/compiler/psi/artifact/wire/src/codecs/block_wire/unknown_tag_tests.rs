@@ -112,7 +112,7 @@ fn cpu_feature_query_rejects_unknown_isa_and_feature_tags() {
         decode_proposition(&mut Reader::new(&[1, 0, 0, 0, 30, 2, 1])),
         Err(CodecError::InvalidTag("CpuFeatureArchitecture", 2))
     ));
-    for (architecture, tag) in [(0, 0), (0, 22), (1, 6), (1, 255)] {
+    for (architecture, tag) in [(0, 0), (0, 29), (1, 14), (1, 255)] {
         assert!(matches!(
             decode_operation_kind(&mut Reader::new(&[159, architecture, tag])),
             Err(CodecError::InvalidTag("CpuFeature", rejected)) if rejected == tag

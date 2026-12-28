@@ -1,4 +1,4 @@
-//! Drive AVX2 admission and placement with the target's actual constraint rows.
+//! Drive scalar and SIMD admission and placement with the target's actual constraint rows.
 
 use super::{
     TargetCostModel, VirtualRegisterId, dp_extract, optimize_function_aegraph_with_model,
@@ -29,7 +29,7 @@ fn row(
     inputs: &[u32],
 ) -> SelectedInstruction {
     let key = environment
-        .selected_keys()
+        .selected_keys_ref()
         .for_semantic(machine_semantic_kind(kind))
         .unwrap();
     let registers = inputs
@@ -72,6 +72,11 @@ fn optimize(features: &[Feature], program: &[(Kind, &[u32])]) -> Vec<SelectedIns
         .unwrap()
         .operands[0]
         .class;
+    let zmm = environment
+        .constraint(keys.packed_copy_512_reg.unwrap())
+        .unwrap()
+        .operands[0]
+        .class;
     let vector_type =
         |bits| ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap());
     let registers = &mut std::sync::Arc::make_mut(&mut function.contracts).virtual_registers;
@@ -80,7 +85,13 @@ fn optimize(features: &[Feature], program: &[(Kind, &[u32])]) -> Vec<SelectedIns
         let register = &mut registers[destination.virtual_register.0 as usize];
         register.class = destination.class;
         if register.class != general {
-            register.scalar_type = vector_type(if register.class == wide { 256 } else { 128 });
+            register.scalar_type = vector_type(if register.class == wide {
+                256
+            } else if register.class == zmm {
+                512
+            } else {
+                128
+            });
         }
         register.origin = VirtualRegisterOrigin::InstructionScratch {
             instruction: instruction.id,
@@ -121,6 +132,8 @@ fn optimize(features: &[Feature], program: &[(Kind, &[u32])]) -> Vec<SelectedIns
             assert_eq!(register.class, operand.class, "{instruction:?}");
             if register.class == wide {
                 assert_eq!(register.scalar_type, vector_type(256));
+            } else if register.class == zmm {
+                assert_eq!(register.scalar_type, vector_type(512));
             } else if register.class == narrow {
                 assert_eq!(register.scalar_type, vector_type(128));
             }
@@ -508,13 +521,107 @@ fn extract_and_reinsert_share_only_matching_halves() {
 
 #[test]
 fn equivalence_merges_reject_scalar_xmm_and_ymm_mismatches() {
-    use super::{AeGraph, EClassId, ENode, wide::WideOp};
+    use super::{AeGraph, EClassId, ENode, pure::PureOp};
     let mut graph = AeGraph::with_capacity(3);
-    let wide = graph.add(ENode::Wide(WideOp::Zero, [EClassId(0); 3]));
+    let wide = graph.add(ENode::PureOp(PureOp::ZERO256, [EClassId(0); 3]));
     for node in [ENode::Const(0), ENode::VecZero] {
         let other = graph.add(node);
         assert!(!graph.union_acyclic(wide, other));
         assert!(!graph.add_equivalent(wide, node));
         assert_ne!(graph.find_const(wide), graph.find_const(other));
     }
+}
+
+// Keep a live YMM consumer after crossing a ZMM boundary, so the verifier
+// checks both the extracted value and every temporary used by the rewrite.
+#[test]
+fn zmm_cse_folds_only_when_the_selected_lane_feature_dominates() {
+    use selected_instructions::instructions::IntegerBinary512;
+    let left = PackedLoad512 { byte_offset: 0 };
+    let right = PackedLoad512 { byte_offset: 64 };
+    let add = PackedIntegerBinary512 {
+        operation: IntegerBinary512::AddWord,
+    };
+    let xor = PackedIntegerBinary512 {
+        operation: IntegerBinary512::Xor,
+    };
+    let extract = PackedExtract256Of512Reg {
+        high: true,
+        linear_pack: false,
+    };
+    let program: &[(Kind, &[u32])] = &[
+        (left, &[0]),
+        (right, &[0]),
+        (add, &[1, 2]),
+        (add, &[2, 1]),
+        (xor, &[3, 4]),
+        (extract, &[5]),
+    ];
+    assert_eq!(
+        kinds(&[Feature::Avx512f, Feature::Avx512bw], program),
+        [left, right, PackedMaterializeZero512, extract]
+    );
+    assert_eq!(
+        kinds(&[Feature::Avx512f], program),
+        [left, right, add, add, xor, extract]
+    );
+}
+
+#[test]
+fn table_folds_associative_idempotence_and_keeps_asymmetric_zero_ordered() {
+    let min = PackedMinU16x16Reg;
+    let selected = kinds(
+        AVX2,
+        &[
+            (LOAD_LEFT, &[0]),
+            (LOAD_RIGHT, &[0]),
+            (min, &[1, 2]),
+            (min, &[3, 2]),
+            (PackedAbsI8x32Reg, &[2]), // unused
+            (PackedCopy256Reg, &[4]),
+        ],
+    );
+    assert_eq!(selected, [LOAD_LEFT, LOAD_RIGHT, min]);
+    let ordered = kinds(
+        AVX2,
+        &[
+            (LOAD_LEFT, &[0]),
+            (PackedMaterializeZero256, &[]),
+            (PackedAndNotU8x32Reg, &[1, 2]),
+            (PackedCopy256Reg, &[3]),
+        ],
+    );
+    assert_eq!(ordered, [LOAD_LEFT, PackedMaterializeZero256]);
+}
+
+#[test]
+fn scalar_and_xmm_operations_outside_the_specialized_graph_share_producers() {
+    let broadcast = PackedBroadcastGpr256 { lane_bytes: 4 };
+    let selected = kinds(
+        AVX2,
+        &[
+            (SwapBytesU64, &[0]),
+            (SwapBytesU64, &[0]),
+            (BitwiseXorI64, &[1, 2]),
+            (broadcast, &[3]),
+        ],
+    );
+    assert!(!selected.contains(&SwapBytesU64), "{selected:?}");
+    let load = PackedLoad128 { byte_offset: 0 };
+    let add = PackedAddU8x16Reg;
+    let selected = kinds(
+        AVX2,
+        &[
+            (load, &[0]),
+            (PackedAbsI8x16Reg, &[1]),
+            (add, &[1, 2]),
+            (add, &[2, 1]),
+            (PackedInsertHigh128Of256Reg, &[3, 4]),
+        ],
+    );
+    assert_eq!(
+        selected.iter().filter(|&&kind| kind == add).count(),
+        1,
+        "{selected:?}"
+    );
 }

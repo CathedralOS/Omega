@@ -738,6 +738,12 @@ fn encoded_effects(
         Semantic::ExtendIntegerWord
         | Semantic::Bmi1TrailingZerosU64
         | Semantic::Bmi1TrailingZerosU32
+        | Semantic::LzcntU64
+        | Semantic::LzcntU32
+        | Semantic::LeadingZerosNonZeroU64
+        | Semantic::LeadingZerosNonZeroU32
+        | Semantic::TrailingZerosNonZeroU64
+        | Semantic::TrailingZerosNonZeroU32
         | Semantic::Bmi1BlsrI64
         | Semantic::Sse42CountOnesU64
         | Semantic::Sse42CountOnesU32
@@ -1564,14 +1570,20 @@ fn size(semantic: Semantic) -> Result<Size, X86_64MachineEffectCatalogValidation
         | Semantic::SwapBytesU64
         | Semantic::BitwiseXorI64 => crate::encoder_resolved(3, Some(6)),
         Semantic::SwapBytesU32 => crate::encoder_resolved(2, Some(6)),
-        // Baseline BSF/BSR + JNZ + MOV r32,imm32 (+ XOR r32,imm8 for leading zeros); the maxima add REX.B
-        // on an extended destination (encode_trailing_zeros/ppend_baseline_bit_scan).
-        Semantic::Bmi1TrailingZerosU64 | Semantic::Sse42CountOnesU64 => Size::ExactBytes(5),
-        Semantic::Bmi1TrailingZerosU32 | Semantic::Sse42CountOnesU32 => {
+        Semantic::Bmi1TrailingZerosU64 | Semantic::LzcntU64 | Semantic::Sse42CountOnesU64 => {
+            Size::ExactBytes(5)
+        }
+        Semantic::Bmi1TrailingZerosU32 | Semantic::LzcntU32 | Semantic::Sse42CountOnesU32 => {
             crate::encoder_resolved(4, Some(5))
         }
         Semantic::CountOnesU64 => crate::encoder_resolved(80, Some(104)),
         Semantic::CountOnesU32 => crate::encoder_resolved(40, Some(60)),
+        // BSF or BSR + XOR r32,imm8. A 32-bit operation needs REX for extended registers.
+        Semantic::TrailingZerosNonZeroU64 => Size::ExactBytes(4),
+        Semantic::TrailingZerosNonZeroU32 => crate::encoder_resolved(3, Some(4)),
+        Semantic::LeadingZerosNonZeroU64 => crate::encoder_resolved(7, Some(8)),
+        Semantic::LeadingZerosNonZeroU32 => crate::encoder_resolved(6, Some(8)),
+        // If zero remains possible, add JNZ and MOV r32,imm32 (7 or 8 bytes).
         Semantic::TrailingZerosU64 => crate::encoder_resolved(11, Some(12)),
         Semantic::TrailingZerosU32 => crate::encoder_resolved(10, Some(12)),
         Semantic::LeadingZerosU64 => crate::encoder_resolved(14, Some(16)),

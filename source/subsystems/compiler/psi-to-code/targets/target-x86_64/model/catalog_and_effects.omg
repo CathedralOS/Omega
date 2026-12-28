@@ -413,8 +413,14 @@ public const MSEM_PACKED_LOAD_256_INDEXED: u16 = 233u16;
 public const MSEM_PACKED_STORE_256_INDEXED: u16 = 234u16;
 public const MSEM_PACKED_MUL_SUB_I32X4_REG: u16 = 235u16;
 public const MSEM_PACKED_LANE_TO_GPR: u16 = 236u16;
+public const MSEM_LZCNT_U64: u16 = 237u16;
+public const MSEM_LZCNT_U32: u16 = 238u16;
+public const MSEM_LEADING_ZEROS_NON_ZERO_U64: u16 = 239u16;
+public const MSEM_LEADING_ZEROS_NON_ZERO_U32: u16 = 240u16;
+public const MSEM_TRAILING_ZEROS_NON_ZERO_U64: u16 = 241u16;
+public const MSEM_TRAILING_ZEROS_NON_ZERO_U32: u16 = 242u16;
 
-public const MSEM_CATALOG_MAX: u16 = 236u16;
+public const MSEM_CATALOG_MAX: u16 = 242u16;
 
 // Core x86-64 RegisterConstraintKey instruction indices (`operation_keys.rs`).
 public const KEY_SYSTEM_V_RETURN_IDX: u32 = 0u32;
@@ -2158,7 +2164,7 @@ public machine x86_64_machine_effect_decl(
         94u16 -> plain_range_decl(semantic, variant, 4u16, 5u16, 1u16, 2u16, 0u8),
         95u16 -> plain_range_decl(semantic, variant, 5u16, 6u16, 1u16, 2u16, 0u8),
         _ -> {
-            match semantic >= MSEM_BMI1_BLSR_I64 && semantic <= MSEM_TRAPPING_INTEGER {
+            match (semantic >= MSEM_BMI1_BLSR_I64 && semantic <= MSEM_TRAPPING_INTEGER) || (semantic >= MSEM_LZCNT_U64 && semantic <= MSEM_TRAILING_ZEROS_NON_ZERO_U32) {
                 true -> extended_scalar_effect_decl(semantic, variant),
                 false -> packed_effect_decl(semantic, variant)
             }
@@ -2550,6 +2556,12 @@ machine extended_scalar_effect_decl(
         102u16 -> clobber_flags_range_decl(semantic, variant, 10u16, 12u16, 1u16, 2u16),
         103u16 -> clobber_flags_range_decl(semantic, variant, 14u16, 16u16, 1u16, 2u16),
         104u16 -> clobber_flags_range_decl(semantic, variant, 13u16, 16u16, 1u16, 2u16),
+        237u16 -> clobber_flags_exact_decl(semantic, variant, 5u16, 1u16, 2u16),
+        238u16 -> clobber_flags_range_decl(semantic, variant, 4u16, 5u16, 1u16, 2u16),
+        239u16 -> clobber_flags_range_decl(semantic, variant, 7u16, 8u16, 1u16, 2u16),
+        240u16 -> clobber_flags_range_decl(semantic, variant, 6u16, 8u16, 1u16, 2u16),
+        241u16 -> clobber_flags_exact_decl(semantic, variant, 4u16, 1u16, 2u16),
+        242u16 -> clobber_flags_range_decl(semantic, variant, 3u16, 4u16, 1u16, 2u16),
         105u16 -> plain_exact_decl(semantic, variant, 5u16, 3u16, 4u16),
         106u16 -> plain_exact_decl(semantic, variant, 5u16, 3u16, 4u16),
         // Bitwise, byte-swap, address-LEA, immediate add/sub.

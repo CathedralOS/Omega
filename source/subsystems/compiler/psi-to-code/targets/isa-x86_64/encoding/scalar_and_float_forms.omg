@@ -1521,6 +1521,79 @@ public machine encode_bmi2_shift64(
     outcome
 }
 
+// BSF/BSR leave their destination undefined on zero. Only selected forms
+// with a nonzero proof may omit the JNZ and replacement MOV.
+machine append_zero_case(
+    is_64: bool8,
+    leading: bool8,
+    destination: u8,
+    out: @mutable [u8],
+    position: u64
+) -> |selected_form_encoding|::AppendResult
+    requires position <= out.length && destination < 16u8
+    ensures result.next_len <= out.length
+{
+    let width: u32 = match is_64 {
+        true -> 64u32,
+        false -> 32u32
+    };
+    let replacement: u32 = match leading {
+        true -> width | (width - 1u32),
+        false -> width
+    };
+    let mov_opcode: u8 = 0xb8u8 | (destination & 7u8);
+    let after_mov: |selected_form_encoding|::AppendResult = match destination >= 8u8 {
+        true -> p4(out, position, 0x75u8, 6u8, 0x41u8, mov_opcode),
+        false -> p3(out, position, 0x75u8, 5u8, mov_opcode)
+    };
+    transition after_mov.ok && after_mov.next_len <= out.length {
+        true -> p_u32(out, after_mov.next_len, replacement),
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
+    }
+}
+
+machine encode_baseline_bit_scan(
+    is_64: bool8,
+    leading: bool8,
+    guard_zero: bool8,
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |selected_form_encoding|::AppendResult
+    requires source < 16u8 && destination < 16u8
+    ensures result.next_len <= out.length
+{
+    let opcode: u8 = match leading {
+        true -> 0xbdu8,
+        false -> 0xbcu8
+    };
+    let prefix: u8 = |selected_form_encoding|::rex(is_64, destination, 0u8, source);
+    let operands: u8 = |selected_form_encoding|::modrm(3u8, destination, source);
+    let scan: |selected_form_encoding|::AppendResult = match prefix != 0x40u8 {
+        true -> p4(out, 0u64, prefix, 0x0fu8, opcode, operands),
+        false -> p3(out, 0u64, 0x0fu8, opcode, operands)
+    };
+    let count: |selected_form_encoding|::AppendResult = match guard_zero && scan.ok && scan.next_len <= out.length {
+        true -> append_zero_case(is_64, leading, destination, out, scan.next_len),
+        false -> scan
+    };
+    let mask: u8 = match is_64 {
+        true -> 63u8,
+        false -> 31u8
+    };
+    let xor_operands: u8 = |selected_form_encoding|::modrm(3u8, 6u8, destination);
+    let outcome: |selected_form_encoding|::AppendResult = match leading && count.ok && count.next_len <= out.length {
+        true -> {
+            match destination >= 8u8 {
+                true -> p4(out, count.next_len, 0x41u8, 0x83u8, xor_operands, mask),
+                false -> p3(out, count.next_len, 0x83u8, xor_operands, mask)
+            }
+        },
+        false -> count
+    };
+    outcome
+}
+
 public machine encode_trailing_zeros(
     is_64: bool8,
     source: u8,
@@ -1530,40 +1603,7 @@ public machine encode_trailing_zeros(
     requires source < 16u8 && destination < 16u8
     ensures result.next_len <= out.length
 {
-    let after_rex_prefix: |selected_form_encoding|::AppendResult = match is_64 {
-        true -> p4(out, 0u64, |selected_form_encoding|::rex64(destination, 0u8, source), 15u8, 188u8, |selected_form_encoding|::modrm(3u8, destination, source)),
-        false -> {
-            let rb: u8 = |selected_form_encoding|::rex(false, destination, 0u8, source);
-            match rb != 64u8 {
-                true -> p4(out, 0u64, rb, 15u8, 188u8, |selected_form_encoding|::modrm(3u8, destination, source)),
-                false -> p3(out, 0u64, 15u8, 188u8, |selected_form_encoding|::modrm(3u8, destination, source))
-            }
-        }
-    };
-    let outcome: |selected_form_encoding|::AppendResult = match after_rex_prefix.ok && after_rex_prefix.next_len <= out.length {
-        true -> {
-            let mov_length: u8 = match destination >= 8u8 {
-                true -> 6u8,
-                false -> 5u8
-            };
-            let byte_append_1: |selected_form_encoding|::AppendResult = match destination >= 8u8 {
-                true -> p4(out, after_rex_prefix.next_len, 117u8, mov_length, 65u8, 184u8 | (destination & 7u8)),
-                false -> p3(out, after_rex_prefix.next_len, 117u8, mov_length, 184u8 | (destination & 7u8))
-            };
-            match byte_append_1.ok && byte_append_1.next_len <= out.length {
-                true -> {
-                    let zero_res: u32 = match is_64 {
-                        true -> 64u32,
-                        false -> 32u32
-                    };
-                    p_u32(out, byte_append_1.next_len, zero_res)
-                },
-                false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
-            }
-        },
-        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
-    };
-    outcome
+    encode_baseline_bit_scan(is_64, false, true, source, destination, out)
 }
 
 public machine encode_leading_zeros(
@@ -1575,53 +1615,31 @@ public machine encode_leading_zeros(
     requires source < 16u8 && destination < 16u8
     ensures result.next_len <= out.length
 {
-    let after_rex_prefix: |selected_form_encoding|::AppendResult = match is_64 {
-        true -> p4(out, 0u64, |selected_form_encoding|::rex64(destination, 0u8, source), 15u8, 189u8, |selected_form_encoding|::modrm(3u8, destination, source)),
-        false -> {
-            let rb: u8 = |selected_form_encoding|::rex(false, destination, 0u8, source);
-            match rb != 64u8 {
-                true -> p4(out, 0u64, rb, 15u8, 189u8, |selected_form_encoding|::modrm(3u8, destination, source)),
-                false -> p3(out, 0u64, 15u8, 189u8, |selected_form_encoding|::modrm(3u8, destination, source))
-            }
-        }
-    };
-    let outcome: |selected_form_encoding|::AppendResult = match after_rex_prefix.ok && after_rex_prefix.next_len <= out.length {
-        true -> {
-            let mov_length: u8 = match destination >= 8u8 {
-                true -> 6u8,
-                false -> 5u8
-            };
-            let byte_append_1: |selected_form_encoding|::AppendResult = match destination >= 8u8 {
-                true -> p4(out, after_rex_prefix.next_len, 117u8, mov_length, 65u8, 184u8 | (destination & 7u8)),
-                false -> p3(out, after_rex_prefix.next_len, 117u8, mov_length, 184u8 | (destination & 7u8))
-            };
-            match byte_append_1.ok && byte_append_1.next_len <= out.length {
-                true -> {
-                    let sentinel: u32 = match is_64 {
-                        true -> 127u32,
-                        false -> 63u32
-                    };
-                    let after_p_u32: |selected_form_encoding|::AppendResult = p_u32(out, byte_append_1.next_len, sentinel);
-                    match !after_p_u32.ok {
-                        true -> after_p_u32,
-                        false -> {
-                            let xmask: u8 = match is_64 {
-                                true -> 63u8,
-                                false -> 31u8
-                            };
-                            match destination >= 8u8 {
-                                true -> p4(out, after_p_u32.next_len, 65u8, 131u8, |selected_form_encoding|::modrm(3u8, 6u8, destination), xmask),
-                                false -> p3(out, after_p_u32.next_len, 131u8, |selected_form_encoding|::modrm(3u8, 6u8, destination), xmask)
-                            }
-                        }
-                    }
-                },
-                false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
-            }
-        },
-        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
-    };
-    outcome
+    encode_baseline_bit_scan(is_64, true, true, source, destination, out)
+}
+
+public machine encode_trailing_zeros_non_zero(
+    is_64: bool8,
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |selected_form_encoding|::AppendResult
+    requires source < 16u8 && destination < 16u8
+    ensures result.next_len <= out.length
+{
+    encode_baseline_bit_scan(is_64, false, false, source, destination, out)
+}
+
+public machine encode_leading_zeros_non_zero(
+    is_64: bool8,
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |selected_form_encoding|::AppendResult
+    requires source < 16u8 && destination < 16u8
+    ensures result.next_len <= out.length
+{
+    encode_baseline_bit_scan(is_64, true, false, source, destination, out)
 }
 
 public machine encode_swap_bytes(
@@ -1660,6 +1678,29 @@ public machine encode_swap_bytes(
     outcome
 }
 
+machine encode_f3_bit_count(
+    opcode: u8,
+    is_64: bool8,
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= out.length
+{
+    let outcome: |selected_form_encoding|::AppendResult = match source < 16u8 && destination < 16u8 {
+        true -> {
+            let prefix: u8 = |selected_form_encoding|::rex(is_64, destination, 0u8, source);
+            let operands: u8 = |selected_form_encoding|::modrm(3u8, destination, source);
+            match prefix != 0x40u8 {
+                true -> p5(out, 0u64, 0xf3u8, prefix, 0x0fu8, opcode, operands),
+                false -> p4(out, 0u64, 0xf3u8, 0x0fu8, opcode, operands)
+            }
+        },
+        false -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
+    };
+    outcome
+}
+
 public machine encode_count_ones_sse42(
     is_64: bool8,
     source: u8,
@@ -1669,26 +1710,7 @@ public machine encode_count_ones_sse42(
     requires source < 16u8 && destination < 16u8
     ensures result.next_len <= out.length
 {
-    let outcome: |selected_form_encoding|::AppendResult = match is_64 {
-        true ->
-            p5(
-                out,
-                0u64,
-                0xf3u8,
-                |selected_form_encoding|::rex64(destination, 0u8, source),
-                0x0fu8,
-                0xb8u8,
-                |selected_form_encoding|::modrm(3u8, destination, source)
-            ),
-        false -> {
-            let rb: u8 = |selected_form_encoding|::rex(false, destination, 0u8, source);
-            match rb != 64u8 {
-                true -> p5(out, 0u64, 0xf3u8, rb, 0x0fu8, 0xb8u8, |selected_form_encoding|::modrm(3u8, destination, source)),
-                false -> p4(out, 0u64, 0xf3u8, 0x0fu8, 0xb8u8, |selected_form_encoding|::modrm(3u8, destination, source))
-            }
-        }
-    };
-    outcome
+    encode_f3_bit_count(0xb8u8, is_64, source, destination, out)
 }
 
 machine append_slice_loop(
@@ -1738,31 +1760,18 @@ public machine encode_bmi1_trailing_zeros(
 ) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= out.length
 {
-    let outcome: |selected_form_encoding|::AppendResult = match source >= 16u8 || destination >= 16u8 {
-        true -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
-        false -> {
-            match is_64 {
-                true ->
-                    p5(
-                        out,
-                        0u64,
-                        0xf3u8,
-                        |selected_form_encoding|::rex64(destination, 0u8, source),
-                        0x0fu8,
-                        0xbcu8,
-                        |selected_form_encoding|::modrm(3u8, destination, source)
-                    ),
-                false -> {
-                    let rb: u8 = |selected_form_encoding|::rex(false, destination, 0u8, source);
-                    match rb != 64u8 {
-                        true -> p5(out, 0u64, 0xf3u8, rb, 0x0fu8, 0xbcu8, |selected_form_encoding|::modrm(3u8, destination, source)),
-                        false -> p4(out, 0u64, 0xf3u8, 0x0fu8, 0xbcu8, |selected_form_encoding|::modrm(3u8, destination, source))
-                    }
-                }
-            }
-        }
-    };
-    outcome
+    encode_f3_bit_count(0xbcu8, is_64, source, destination, out)
+}
+
+public machine encode_lzcnt(
+    is_64: bool8,
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= out.length
+{
+    encode_f3_bit_count(0xbdu8, is_64, source, destination, out)
 }
 
 public machine encode_bmi1_blsr_i64(

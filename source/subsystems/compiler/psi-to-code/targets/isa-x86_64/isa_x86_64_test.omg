@@ -3448,12 +3448,66 @@ machine check_x86_cpu_probe_all_features(
     };
 }
 
+machine check_feature_query(
+    feature: u8,
+    leaf: u8,
+    register: u8,
+    bit: u8,
+    needs_zmm: bool8,
+    output: @mutable [u8]
+)
+    requires output.length >= 128u64
+    crashes? Trap
+{
+    let encoded: |selected_form_encoding|::AppendResult = |cpu_feat|::encode_x86_64_cpu_feature_probe(feature, 0u8, output);
+    assert_true(encoded.ok);
+    let query: [u8; 16] = [
+        0xb8,
+        leaf,
+        0,
+        0,
+        0,
+        0xb9,
+        0,
+        0,
+        0,
+        0,
+        0x0f,
+        0xa2,
+        0x0f,
+        0xba,
+        register,
+        bit
+    ];
+    assert_true(find_pattern(@output[0u64..encoded.next_len], @query[..], 0u64).found);
+    let state: [u8; 9] = [0x0f, 0x01, 0xd0, 0x81, 0xe0, 0xe6, 0, 0, 0];
+    assert_true(find_pattern(@output[0u64..encoded.next_len], @state[..], 0u64).found == needs_zmm);
+}
+
 public machine test_x86_cpu_feature_probes(
     bufs: @mutable IsaX86Bufs
 )
     crashes? Trap
 {
     check_x86_cpu_probe_all_features(0u64, @mutable bufs.sel_buf[..]);
+    check_feature_query(|x86_features|::X86_FEAT_MOVBE, 1, 0xe1, 22, false, @mutable bufs.sel_buf[..]);
+    check_feature_query(|x86_features|::X86_FEAT_POPCNT, 1, 0xe1, 23, false, @mutable bufs.sel_buf[..]);
+    check_feature_query(|x86_features|::X86_FEAT_ADX, 7, 0xe3, 19, false, @mutable bufs.sel_buf[..]);
+    check_feature_query(|x86_features|::X86_FEAT_AVX512_VBMI, 7, 0xe1, 1, true, @mutable bufs.sel_buf[..]);
+    check_feature_query(|x86_features|::X86_FEAT_AVX512_VBMI2, 7, 0xe1, 6, true, @mutable bufs.sel_buf[..]);
+    check_feature_query(|x86_features|::X86_FEAT_AVX512_BITALG, 7, 0xe1, 12, true, @mutable bufs.sel_buf[..]);
+    // CPUID(0x80000000), cmp eax,0x80000001, jb +24 skips the query and lands on xor eax,eax.
+    let lzcnt: |selected_form_encoding|::AppendResult = |cpu_feat|::encode_x86_64_cpu_feature_probe(
+        |x86_features|::X86_FEAT_LZCNT,
+        0u8,
+        @mutable bufs.sel_buf[..]
+    );
+    let guarded_query: [u8; 36] = [
+        0xb8, 0, 0, 0, 0x80, 0xb9, 0, 0, 0, 0, 0x0f, 0xa2, 0x81, 0xf8, 1, 0, 0, 0x80, 0x72, 24, 0xb8, 1, 0, 0, 0x80, 0xb9, 0, 0, 0, 0, 0x0f, 0xa2, 0x0f, 0xba,
+        0xe1, 5
+    ];
+    assert_true(lzcnt.ok && lzcnt.next_len == 55u64 && bytes_eq(@bufs.sel_buf[3u64..39u64], @guarded_query[..]));
+    assert_true(bufs.sel_buf[47u64] == 0x31u8 && bufs.sel_buf[48u64] == 0xc0u8);
     assert_true(!|cpu_feat|::encode_x86_64_cpu_feature_probe(0u8, 0u8, @mutable bufs.sel_buf[..]).ok);
     assert_true(!|cpu_feat|::encode_x86_64_cpu_feature_probe(|x86_features|::X86_FEAT_SSE2, 16u8, @mutable bufs.sel_buf[..]).ok);
 }
@@ -4179,6 +4233,30 @@ public machine test_scalar_bmi_swar_shift_cl_and_mask(
     assert_true(!|scalar_and_float_forms|::encode_bmi1_trailing_zeros(true, 16u8, 0u8, @mutable bufs.sel_buf[..]).ok);
     assert_true(!|scalar_and_float_forms|::encode_bmi1_trailing_zeros(false, 0u8, 16u8, @mutable bufs.sel_buf[..]).ok);
     assert_true(!|scalar_and_float_forms|::encode_bmi1_trailing_zeros(true, 0u8, 0u8, @mutable bufs.sel_buf[0u64..4u64]).ok);
+
+    // LZCNT and the two branchless scans for proven nonzero inputs.
+    let lzcnt64_expected: [u8; 5] = [0xf3u8, 0x4du8, 0x0fu8, 0xbdu8, 0xd4u8];
+    let lzcnt64: |selected_form_encoding|::AppendResult = |x86_entry|::x86_encode_lzcnt(true, 12u8, 10u8, @mutable bufs.sel_buf[..]);
+    assert_true(lzcnt64.ok && lzcnt64.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @lzcnt64_expected[..]));
+    let lzcnt32_expected: [u8; 4] = [0xf3u8, 0x0fu8, 0xbdu8, 0xc6u8];
+    let lzcnt32: |selected_form_encoding|::AppendResult = |x86_entry|::x86_encode_lzcnt(false, 6u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(lzcnt32.ok && lzcnt32.next_len == 4u64 && bytes_eq(@bufs.sel_buf[0u64..4u64], @lzcnt32_expected[..]));
+    let bsr64_expected: [u8; 8] = [0x4du8, 0x0fu8, 0xbdu8, 0xd4u8, 0x41u8, 0x83u8, 0xf2u8, 0x3fu8];
+    let bsr64: |selected_form_encoding|::AppendResult = |x86_entry|::x86_encode_leading_zeros_non_zero(true, 12u8, 10u8, @mutable bufs.sel_buf[..]);
+    assert_true(bsr64.ok && bsr64.next_len == 8u64 && bytes_eq(@bufs.sel_buf[0u64..8u64], @bsr64_expected[..]));
+    let bsr32_expected: [u8; 6] = [0x0fu8, 0xbdu8, 0xc6u8, 0x83u8, 0xf0u8, 0x1fu8];
+    let bsr32: |selected_form_encoding|::AppendResult = |x86_entry|::x86_encode_leading_zeros_non_zero(false, 6u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(bsr32.ok && bsr32.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @bsr32_expected[..]));
+    let bsf64_expected: [u8; 4] = [0x4du8, 0x0fu8, 0xbcu8, 0xd4u8];
+    let bsf64: |selected_form_encoding|::AppendResult = |x86_entry|::x86_encode_trailing_zeros_non_zero(true, 12u8, 10u8, @mutable bufs.sel_buf[..]);
+    assert_true(bsf64.ok && bsf64.next_len == 4u64 && bytes_eq(@bufs.sel_buf[0u64..4u64], @bsf64_expected[..]));
+    let bsf32_expected: [u8; 3] = [0x0fu8, 0xbcu8, 0xc6u8];
+    let bsf32: |selected_form_encoding|::AppendResult = |x86_entry|::x86_encode_trailing_zeros_non_zero(false, 6u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(bsf32.ok && bsf32.next_len == 3u64 && bytes_eq(@bufs.sel_buf[0u64..3u64], @bsf32_expected[..]));
+    assert_true(!|x86_entry|::x86_encode_lzcnt(true, 16u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|x86_entry|::x86_encode_lzcnt(true, 12u8, 10u8, @mutable bufs.sel_buf[0u64..4u64]).ok);
+    assert_true(!|x86_entry|::x86_encode_leading_zeros_non_zero(true, 12u8, 10u8, @mutable bufs.sel_buf[0u64..7u64]).ok);
+    assert_true(!|x86_entry|::x86_encode_trailing_zeros_non_zero(false, 6u8, 0u8, @mutable bufs.sel_buf[0u64..2u64]).ok);
 
     // 2. BMI1 BLSR (Bmi1BlsrI64)
     let blsr_hi_exp: [u8; 5] = [0xc4u8, 0xc2u8, 0x88u8, 0xf3u8, 0xceu8];

@@ -1,7 +1,7 @@
 // Flat-arena acyclic e-graph (`AeGraph`) with open-addressed hash-consing,
 // acyclicity-preserving union-find, and sound interval propagation for `aegraph`.
 
-use super::wide::WideOp;
+use super::pure::PureOp;
 use operation_evidence::value_ranges::ValueRange;
 use selected_instructions::{SelectI64Condition, ShiftDirection, ShiftedAluOp, VirtualRegisterId};
 
@@ -164,12 +164,15 @@ fn unsigned_field_range(input: Option<ValueRange>, shift: u8, width: u8) -> Opti
     }
 }
 
-/// Value width for graph identity and emission. Both vector widths share physical registers.
+/// Value width for graph identity and emission. SIMD widths share physical registers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum RegFileClass {
     Gpr,
     Vec128,
     Vec256,
+    Vec512,
+    Float32,
+    Float64,
 }
 
 /// Identifier for an equivalence class in [`AeGraph`].
@@ -260,10 +263,10 @@ pub(crate) enum ENode {
     MaterializeBool(SelectI64Condition),
     /// Leaf 128-bit vector register defined outside the current pure DAG.
     ExternalVec(VirtualRegisterId),
-    /// External YMM value, distinct from the XMM and scalar leaves.
-    ExternalVec256(VirtualRegisterId),
+    /// A YMM, ZMM or floating-point input with its selected register class.
+    ExternalBank(VirtualRegisterId, RegFileClass),
     /// The opcode includes any immediate. Unused children are always zero.
-    Wide(WideOp, [EClassId; 3]),
+    PureOp(PureOp, [EClassId; 3]),
     /// 128-bit all-zero vector (`PackedMaterializeZero`: `movi v, #0` / `pxor xmm, xmm`).
     VecZero,
     /// 128-bit `i16x8` lane addition (commutative).
@@ -433,8 +436,8 @@ impl ENode {
             | Self::VecSraI32x4(..)
             | Self::VecSatAddI16x8(..)
             | Self::VecSatSubI16x8(..) => RegFileClass::Vec128,
-            Self::Wide(operation, _) if operation.result_is_xmm() => RegFileClass::Vec128,
-            Self::ExternalVec256(_) | Self::Wide(..) => RegFileClass::Vec256,
+            Self::PureOp(operation, _) => operation.result,
+            Self::ExternalBank(_, bank) => bank,
         }
     }
 
@@ -504,8 +507,8 @@ impl ENode {
             | Self::VecSubF64x2(..)
             | Self::VecMulF64x2(..)
             | Self::VecFmaF64x2 { .. }
-            | Self::Wide(..)
-            | Self::ExternalVec256(_) => None,
+            | Self::PureOp(..)
+            | Self::ExternalBank(..) => None,
         }
     }
 
@@ -518,9 +521,9 @@ impl ENode {
             | Self::Const(_)
             | Self::MaterializeBool(_)
             | Self::ExternalVec(_)
-            | Self::ExternalVec256(_)
+            | Self::ExternalBank(..)
             | Self::VecZero => ([zero, zero, zero], 0),
-            Self::Wide(operation, children) => (children, operation.arity()),
+            Self::PureOp(operation, children) => (children, operation.arity()),
             Self::MulImm(operand, _)
             | Self::AddImm(operand, _)
             | Self::SubImm(operand, _)
@@ -583,13 +586,63 @@ impl ENode {
         }
     }
 
+    /// Specialized encodings retain extra strength-reduction and interval
+    /// rules. Their binary value laws come from the same selected forms.
+    #[allow(clippy::wildcard_enum_match_arm)]
+    pub(super) const fn binary_form(
+        self,
+    ) -> Option<selected_instructions::SelectedInstructionKind> {
+        use selected_instructions::SelectedInstructionKind as Kind;
+        Some(match self {
+            Self::Add(..) => Kind::WrappingAddI64,
+            Self::Sub(..) => Kind::WrappingSubtractI64,
+            Self::Mul(..) => Kind::WrappingMultiplyI64,
+            Self::And(..) => Kind::BitwiseAndI64,
+            Self::Or(..) => Kind::BitwiseOrI64,
+            Self::Xor(..) => Kind::BitwiseXorI64,
+            Self::VecAddI16x8(..) => Kind::PackedAddI16x8Reg,
+            Self::VecSubI16x8(..) => Kind::PackedSubI16x8Reg,
+            Self::VecMulI16x8(..) => Kind::PackedMulI16x8Reg,
+            Self::VecAddU32x4(..) => Kind::PackedAddU32x4Reg,
+            Self::VecSubI32x4(..) => Kind::PackedSubI32x4Reg,
+            Self::VecMulI32x4(..) => Kind::PackedMulI32x4Reg,
+            Self::VecXorU64x2(..) => Kind::PackedBitXorU64x2Reg,
+            Self::VecXorU32x4(..) => Kind::PackedBitXorU32x4Reg,
+            Self::VecAndU32x4(..) => Kind::PackedBitAndU32x4Reg,
+            Self::VecOrU32x4(..) => Kind::PackedBitOrU32x4Reg,
+            Self::VecAndI16x8(..) => Kind::PackedBitAndI16x8Reg,
+            Self::VecSatAddI16x8(..) => Kind::PackedSaturatingAddI16x8Reg,
+            Self::VecSatSubI16x8(..) => Kind::PackedSaturatingSubI16x8Reg,
+            _ => return None,
+        })
+    }
+
     /// Canonicalizes child IDs through `find` and orders commutative operand pairs.
     #[inline]
     pub(crate) fn canonicalize(self, mut find: impl FnMut(EClassId) -> EClassId) -> Self {
         let mut order_pair = |left: EClassId, right: EClassId| {
             let canonical_left = find(left);
             let canonical_right = find(right);
-            if canonical_left <= canonical_right {
+            // A multiply-accumulate permutes only its product inputs.
+            use selected_instructions::SelectedInstructionKind as Kind;
+            let product = if matches!(self, Self::Madd { .. }) {
+                Some(Kind::WrappingMultiplyI64)
+            } else if matches!(
+                self,
+                Self::VecMulAddI16x8 { .. } | Self::VecMulSubI16x8 { .. }
+            ) {
+                Some(Kind::PackedMulI16x8Reg)
+            } else if matches!(
+                self,
+                Self::VecMulAddI32x4 { .. } | Self::VecMulSubI32x4 { .. }
+            ) {
+                Some(Kind::PackedMulI32x4Reg)
+            } else {
+                self.binary_form()
+            };
+            if canonical_left <= canonical_right
+                || !product.is_some_and(|kind| kind.algebraic_properties().commutative)
+            {
                 (canonical_left, canonical_right)
             } else {
                 (canonical_right, canonical_left)
@@ -669,16 +722,16 @@ impl ENode {
             },
             Self::MaterializeBool(cond) => Self::MaterializeBool(cond),
             Self::ExternalVec(register) => Self::ExternalVec(register),
-            Self::ExternalVec256(register) => Self::ExternalVec256(register),
-            Self::Wide(operation, children) => {
+            Self::ExternalBank(register, bank) => Self::ExternalBank(register, bank),
+            Self::PureOp(operation, children) => {
                 let mut canonical = [EClassId(0); 3];
                 for index in 0..operation.arity() {
                     canonical[index] = find(children[index]);
                 }
-                if operation.is_commutative() && canonical[0] > canonical[1] {
+                if operation.commutative && canonical[0] > canonical[1] {
                     canonical.swap(0, 1);
                 }
-                Self::Wide(operation, canonical)
+                Self::PureOp(operation, canonical)
             }
             Self::VecZero => Self::VecZero,
             Self::VecAddI16x8(left, right) => {
@@ -935,11 +988,12 @@ impl ENode {
                 mix(u64::from(true_val.0));
                 mix(u64::from(false_val.0));
             }
-            Self::ExternalVec256(register) => {
+            Self::ExternalBank(register, bank) => {
                 mix(60);
+                mix(bank as u64);
                 mix(u64::from(register.0));
             }
-            Self::Wide(operation, children) => {
+            Self::PureOp(operation, children) => {
                 mix(61);
                 mix(operation.hash_key());
                 for child in &children[..operation.arity()] {
@@ -1373,6 +1427,7 @@ impl ClassNodes {
 /// Arena-backed acyclic e-graph over pure basic-block scalar expressions.
 #[derive(Debug)]
 pub(crate) struct AeGraph {
+    pub(super) forms: Vec<selected_instructions::SelectedInstructionKind>,
     /// All allocated e-nodes indexed by `ENodeId.0`.
     nodes: Vec<ENode>,
     /// E-class owning each e-node (`node_class[node_id]`).
@@ -1383,7 +1438,7 @@ pub(crate) struct AeGraph {
     class_nodes: Vec<ClassNodes>,
     /// Known constant value for each canonical e-class, if any.
     const_val: Vec<Option<u64>>,
-    /// Whether this canonical e-class is known to equal the 128-bit all-zero vector.
+    /// Whether this canonical e-class is known to equal an all-zero vector.
     is_vec_zero: Vec<bool>,
     /// Stage-03 proved integer range for each canonical e-class, if any.
     value_range: Vec<Option<ValueRange>>,
@@ -1409,6 +1464,7 @@ pub(crate) struct AeGraph {
 impl AeGraph {
     pub(crate) fn empty() -> Self {
         Self {
+            forms: Vec::new(),
             nodes: Vec::new(),
             node_class: Vec::new(),
             parent: Vec::new(),
@@ -1429,6 +1485,7 @@ impl AeGraph {
     }
 
     pub(crate) fn reset_for(&mut self, estimated_nodes: usize) {
+        self.forms.clear();
         self.nodes.clear();
         self.node_class.clear();
         self.parent.clear();
@@ -1449,6 +1506,7 @@ impl AeGraph {
     #[cfg(test)]
     pub(crate) fn with_capacity(estimated_nodes: usize) -> Self {
         Self {
+            forms: Vec::new(),
             nodes: Vec::with_capacity(estimated_nodes),
             node_class: Vec::with_capacity(estimated_nodes),
             parent: Vec::with_capacity(estimated_nodes),
@@ -1619,7 +1677,10 @@ impl AeGraph {
         } else {
             None
         };
-        let is_vec_zero = matches!(canon, ENode::VecZero | ENode::Wide(WideOp::Zero, _));
+        let is_vec_zero = matches!(
+            canon,
+            ENode::VecZero | ENode::PureOp(PureOp::SSE_ZERO | PureOp::ZERO256 | PureOp::ZERO512, _)
+        );
         let (derived_range, derived_lane) = match self.derive_node_range(&canon) {
             Some((range, lane)) => (Some(range), lane),
             None => (None, VectorLaneWidth::Any),
@@ -1708,7 +1769,10 @@ impl AeGraph {
         if let ENode::Const(constant) = canon {
             self.const_val[target.0 as usize] = Some(constant);
         }
-        if matches!(canon, ENode::VecZero | ENode::Wide(WideOp::Zero, _)) {
+        if matches!(
+            canon,
+            ENode::VecZero | ENode::PureOp(PureOp::SSE_ZERO | PureOp::ZERO256 | PureOp::ZERO512, _)
+        ) {
             self.is_vec_zero[target.0 as usize] = true;
         }
         if let Some((range, lane)) = self.derive_node_range(&canon) {
@@ -2415,8 +2479,8 @@ impl AeGraph {
             | ENode::ShrUImm(..)
             | ENode::ShrSImm(..)
             | ENode::ExternalVec(_)
-            | ENode::ExternalVec256(_)
-            | ENode::Wide(..)
+            | ENode::ExternalBank(..)
+            | ENode::PureOp(..)
             | ENode::VecSraI16x8(..)
             | ENode::VecSraI32x4(..)
             | ENode::VecNarrowI16x8ToU8x8Sat(_)

@@ -127,7 +127,7 @@ pub use program::functions::{SelectedCallSummary, SelectedFunctions};
 pub use program::program_contracts::{
     InlinedCalleeRecord, SelectedProgramContracts, SpecializedCalleeRecord,
 };
-pub use program::value_ranges::SelectedValueRanges;
+pub use program::value_ranges::{SelectedValueOrder, SelectedValueRanges};
 pub use provenance::{SelectedInstructionProvenance, SelectedInstructionProvenanceData};
 pub use structural_case::{
     SelectedCaseDispatchSource, SelectedCasePayloadBinding, SelectedCasePayloadTransport,

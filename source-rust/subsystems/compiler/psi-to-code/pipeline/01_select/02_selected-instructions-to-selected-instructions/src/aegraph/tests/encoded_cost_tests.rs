@@ -58,7 +58,10 @@ fn optimize_with_range<const REGISTERS: usize>(
             entry_ranges: &ranges,
             entry_range_lanes: None,
             is_vec128: &[false; REGISTERS],
-            is_vec256: &[false; REGISTERS],
+            banks: &[Some(crate::aegraph::RegFileClass::Gpr); REGISTERS],
+            features: selected_instruction_analyses::AvailableFeatures::Aarch64(
+                target::Aarch64FeatureSet::BASELINE_AARCH64,
+            ),
             emit_rows: &rows,
             model: &TargetCostModel::for_architecture(target.architecture),
             gpr64_class: class,
@@ -166,7 +169,10 @@ fn equal_addends_after_rebuild_preserve_both_exact_actions() {
                 entry_ranges: &ranges,
                 entry_range_lanes: None,
                 is_vec128: &[false; 4],
-                is_vec256: &[false; 4],
+                banks: &[Some(crate::aegraph::RegFileClass::Gpr); 4],
+                features: selected_instruction_analyses::AvailableFeatures::Aarch64(
+                    target::Aarch64FeatureSet::BASELINE_AARCH64,
+                ),
                 emit_rows: &rows,
                 model: &TargetCostModel::for_architecture(target.architecture),
                 gpr64_class: class,

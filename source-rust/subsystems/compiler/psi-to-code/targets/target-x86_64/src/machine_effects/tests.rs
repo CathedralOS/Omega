@@ -451,6 +451,21 @@ fn bit_count_sizes_account_for_optional_rex_prefix() {
     let catalog = x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints()).unwrap();
     for (semantic, size) in [
         (Semantic::Bmi1TrailingZerosU64, Size::ExactBytes(5)),
+        (Semantic::LzcntU64, Size::ExactBytes(5)),
+        (Semantic::LzcntU32, crate::encoder_resolved(4, Some(5))),
+        (Semantic::TrailingZerosNonZeroU64, Size::ExactBytes(4)),
+        (
+            Semantic::TrailingZerosNonZeroU32,
+            crate::encoder_resolved(3, Some(4)),
+        ),
+        (
+            Semantic::LeadingZerosNonZeroU64,
+            crate::encoder_resolved(7, Some(8)),
+        ),
+        (
+            Semantic::LeadingZerosNonZeroU32,
+            crate::encoder_resolved(6, Some(8)),
+        ),
         (
             Semantic::Bmi1TrailingZerosU32,
             crate::encoder_resolved(4, Some(5)),

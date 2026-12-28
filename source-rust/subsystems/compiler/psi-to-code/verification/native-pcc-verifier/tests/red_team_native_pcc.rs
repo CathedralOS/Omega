@@ -2105,6 +2105,31 @@ fn regression_aarch64_large_probe_prologue_above_64kib_and_cpu_probe_stub() {
         verify_native_body(&artifact, &text, &witness)
             .expect("hosted AArch64 Mach-O CpuFeatureProbe stub must verify cleanly");
 
+        for suffix in [
+            "LSE", "FP16", "RDM", "CRC32", "AES", "SHA256", "I8MM", "CSSC",
+        ] {
+            let mut probe = text.clone();
+            let mut proof = witness.clone();
+            let key = format!("hw.optional.arm.FEAT_{suffix}");
+            probe[NAME_OFFSET..PROBE_BYTES].fill(0);
+            probe[NAME_OFFSET..NAME_OFFSET + key.len()].copy_from_slice(key.as_bytes());
+            recompute_witness_outer_hashes(&mut proof, &probe).unwrap();
+            verify_native_body(&artifact, &probe, &proof)
+                .expect("documented Darwin CPU feature keys must verify");
+        }
+
+        // A feature without a Windows ID must skip the reserved relocation
+        // slot and return false. The whole span is ordinary executable code.
+        let mut unavailable = 0xd503_201fu32.to_le_bytes().repeat(PROBE_BYTES / 4);
+        unavailable[..4].copy_from_slice(&0x5280_000cu32.to_le_bytes()); // mov w12,#0
+        unavailable[4..8].copy_from_slice(&0x1400_0057u32.to_le_bytes()); // b +348
+        unavailable[144..148].copy_from_slice(&0x9400_0000u32.to_le_bytes());
+        unavailable.extend_from_slice(&0xd65f_03c0u32.to_le_bytes());
+        let mut proof = witness.clone();
+        recompute_witness_outer_hashes(&mut proof, &unavailable).unwrap();
+        verify_native_body(&artifact, &unavailable, &proof)
+            .expect("constant false AArch64 probe must verify");
+
         // Tamper 1: corrupt literal pool string + rehash -> MUST REJECT!
         let mut bad_pool_text = text.clone();
         let mut bad_pool_witness = witness.clone();

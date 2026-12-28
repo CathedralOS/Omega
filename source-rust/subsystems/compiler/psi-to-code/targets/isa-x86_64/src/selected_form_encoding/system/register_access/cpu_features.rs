@@ -36,7 +36,7 @@ pub(super) fn encode(feature: X86TargetFeature, destination: u8) -> Result<Vec<u
     if destination > 15 || destination == 4 {
         return Err(Error::EncodedFormMismatch);
     }
-    let (leaf, register, bit) = match feature {
+    let (leaf, register, bit): (u32, Register, u8) = match feature {
         Sse2 => (1, Edx, 26),
         Sse3 => (1, Ecx, 0),
         Pclmulqdq => (1, Ecx, 1),
@@ -45,6 +45,8 @@ pub(super) fn encode(feature: X86TargetFeature, destination: u8) -> Result<Vec<u
         CompareExchange16Bytes => (1, Ecx, 13),
         Sse4_1 => (1, Ecx, 19),
         Sse4_2 => (1, Ecx, 20),
+        Movbe => (1, Ecx, 22),
+        Popcnt => (1, Ecx, 23),
         AesNi => (1, Ecx, 25),
         Avx => (1, Ecx, 28),
         F16c => (1, Ecx, 29),
@@ -53,18 +55,25 @@ pub(super) fn encode(feature: X86TargetFeature, destination: u8) -> Result<Vec<u
         Bmi2 => (7, Ebx, 8),
         Avx512f => (7, Ebx, 16),
         Avx512dq => (7, Ebx, 17),
+        Adx => (7, Ebx, 19),
         ShaNi => (7, Ebx, 29),
         Avx512bw => (7, Ebx, 30),
         Avx512vl => (7, Ebx, 31),
+        Avx512Vbmi => (7, Ecx, 1),
+        Avx512Vbmi2 => (7, Ecx, 6),
         Avx512Vnni => (7, Ecx, 11),
+        Avx512Bitalg => (7, Ecx, 12),
         AvxVnni => (7, Eax, 4),
+        Lzcnt => (0x8000_0001, Ecx, 5),
     };
     let required = target::X86FeatureSet::from_feature(feature).with_implied();
     let needs_vector_state = required.contains(Avx);
-    let capacity = match (needs_vector_state, leaf) {
-        (true, _) => 128,
-        (false, 7) => 64,
-        (false, _) => 32,
+    let capacity = if needs_vector_state {
+        128
+    } else if leaf == 1 {
+        32
+    } else {
+        64
     };
     let mut bytes = Vec::with_capacity(capacity);
     // At most four guards branch to the same false result. A displacement
@@ -75,6 +84,13 @@ pub(super) fn encode(feature: X86TargetFeature, destination: u8) -> Result<Vec<u
     if leaf == 7 {
         cpuid(&mut bytes, 0, 0);
         bytes.extend([0x83, 0xf8, 7, 0x72, 0]); // cmp eax,7; jb false
+        failure_offsets[0] = bytes.len() - 1;
+    } else if leaf >= 0x8000_0001 {
+        // Basic and extended CPUID namespaces have independent upper bounds.
+        cpuid(&mut bytes, 0x8000_0000, 0);
+        bytes.extend([0x81, 0xf8]); // cmp eax,leaf
+        bytes.extend(leaf.to_le_bytes());
+        bytes.extend([0x72, 0]); // jb false (unsigned)
         failure_offsets[0] = bytes.len() - 1;
     }
     if needs_vector_state {
@@ -124,13 +140,61 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bmi_probes_read_distinct_leaf_seven_bits() {
-        for (feature, bit) in [(X86TargetFeature::Bmi1, 3), (X86TargetFeature::Bmi2, 8)] {
+    fn lzcnt_guards_the_extended_leaf_and_skips_the_query_when_absent() {
+        let bytes = encode(X86TargetFeature::Lzcnt, 0).unwrap();
+        let guard = [
+            0xb8, 0, 0, 0, 0x80, 0xb9, 0, 0, 0, 0, 0x0f, 0xa2, 0x81, 0xf8, 1, 0, 0, 0x80, 0x72,
+        ];
+        let probe = &bytes[3..]; // skip the RBX save
+        assert!(probe.starts_with(&guard));
+        let query = &probe[guard.len() + 1..];
+        assert!(query.starts_with(&[
+            0xb8, 1, 0, 0, 0x80, 0xb9, 0, 0, 0, 0, 0x0f, 0xa2, 0x0f, 0xba, 0xe1, 5, 0x0f, 0x92,
+            0xc0, 0x0f, 0xb6, 0xc0, 0xeb, 2,
+        ]));
+        let failure = usize::from(probe[guard.len()]);
+        assert_eq!(failure, 24);
+        assert_eq!(&query[failure..failure + 2], &[0x31, 0xc0]);
+    }
+
+    #[test]
+    fn scalar_and_vector_probes_read_the_exact_leaf_register_and_bit() {
+        use X86TargetFeature::*;
+        for (feature, leaf, register, bit, needs_zmm) in [
+            (Movbe, 1, 0xe1, 22, false),
+            (Popcnt, 1, 0xe1, 23, false),
+            (Bmi1, 7, 0xe3, 3, false),
+            (Bmi2, 7, 0xe3, 8, false),
+            (Adx, 7, 0xe3, 19, false),
+            (Avx512Vbmi, 7, 0xe1, 1, true),
+            (Avx512Vbmi2, 7, 0xe1, 6, true),
+            (Avx512Bitalg, 7, 0xe1, 12, true),
+        ] {
             let bytes = encode(feature, 0).unwrap();
             let query = [
-                0xb8, 7, 0, 0, 0, 0xb9, 0, 0, 0, 0, 0x0f, 0xa2, 0x0f, 0xba, 0xe3, bit,
+                0xb8, leaf, 0, 0, 0, 0xb9, 0, 0, 0, 0, 0x0f, 0xa2, 0x0f, 0xba, register, bit,
             ];
-            assert!(bytes.windows(query.len()).any(|window| window == query));
+            let query_offset = bytes
+                .windows(query.len())
+                .position(|window| window == query)
+                .unwrap();
+            let guards = &bytes[3..query_offset];
+            if leaf == 7 {
+                assert!(guards.starts_with(&[
+                    0xb8, 0, 0, 0, 0, 0xb9, 0, 0, 0, 0, 0x0f, 0xa2, 0x83, 0xf8, 7, 0x72
+                ]));
+                let failure = 20 + usize::from(guards[16]);
+                assert_eq!(&bytes[failure..failure + 2], &[0x31, 0xc0]);
+            } else {
+                assert!(guards.is_empty());
+            }
+            let state = [
+                0x0f, 0x01, 0xd0, 0x81, 0xe0, 0xe6, 0, 0, 0, 0x81, 0xf8, 0xe6, 0, 0, 0, 0x75,
+            ];
+            assert_eq!(
+                guards.windows(state.len()).any(|window| window == state),
+                needs_zmm
+            );
         }
     }
 

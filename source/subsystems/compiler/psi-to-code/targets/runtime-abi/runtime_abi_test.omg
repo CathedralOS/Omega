@@ -1328,9 +1328,13 @@ public machine test_host_cpu_observations_keep_only_catalogued_features(
     require_true(bmi1 != 0 && bmi2 != 0 && bmi1 != bmi2);
     require_true(|host_cpu_features|::capture_host_cpu_features(host, host, |host_cpu_features|::CPU_FEATURE_ISA_X86_64, baseline | bmi1).bits == (baseline | bmi1));
     require_true(|host_cpu_features|::capture_host_cpu_features(host, host, |host_cpu_features|::CPU_FEATURE_ISA_X86_64, baseline | bmi2).bits == (baseline | bmi2));
+    let lzcnt: u32 = |x86|::x86_feature_bit(|x86|::X86_FEAT_LZCNT);
+    let popcnt: u32 = |x86|::x86_feature_bit(|x86|::X86_FEAT_POPCNT);
+    require_true(lzcnt != 0 && popcnt != 0 && lzcnt != popcnt);
+    require_true(|host_cpu_features|::capture_host_cpu_features(host, host, |host_cpu_features|::CPU_FEATURE_ISA_X86_64, baseline | lzcnt | popcnt).bits == (baseline | lzcnt | popcnt));
     require_true(|host_cpu_features|::capture_host_cpu_features(host, host, |host_cpu_features|::CPU_FEATURE_ISA_X86_64, ~0u32).bits == |x86|::X86_SET_ALL_BITS);
     let arm_host: u8 = |targets|::PROFILE_LINUX_ARM64;
-    require_true(|host_cpu_features|::capture_host_cpu_features(arm_host, arm_host, |host_cpu_features|::CPU_FEATURE_ISA_AARCH64, ~0u32).bits == 31u32);
+    require_true(|host_cpu_features|::capture_host_cpu_features(arm_host, arm_host, |host_cpu_features|::CPU_FEATURE_ISA_AARCH64, ~0u32).bits == |arm|::AARCH64_SET_ALL_BITS);
 }
 
 public machine test_host_cpu_features_observation_boundaries(
@@ -1405,7 +1409,7 @@ public machine test_host_cpu_features_observation_boundaries(
         0u32
     ).available);
 
-    // macOS ARM64 requires NEON | DOT_PROD | PMULL | SHA3 (15u32).
+    // macOS ARM64 requires the full Apple Silicon baseline.
     let mac_arm_obs: |host_cpu_features|::CpuFeatureObservation = |host_cpu_features|::capture_host_cpu_features(
         |runtime_abi|::PROFILE_MACOS_ARM64,
         |runtime_abi|::PROFILE_MACOS_ARM64,

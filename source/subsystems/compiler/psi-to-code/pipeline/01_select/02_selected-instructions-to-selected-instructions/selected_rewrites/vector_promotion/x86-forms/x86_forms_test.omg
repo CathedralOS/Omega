@@ -1,4 +1,5 @@
 use x86_forms.omg;
+use {selected_instruction_program}/ranges_and_sets/value_ranges.omg;
 
 public trait X86FormsTests {
     machine run()
@@ -101,15 +102,20 @@ public machine test_x86_forms_blsr_tzcnt_popcnt_vex_and_sse2()
     let uses: [u32; 3] = [2u32, 1u32, 1u32];
     let definitions: [u32; 3] = [1u32, 1u32, 1u32];
     mutable output_rows: [|x86_forms|::X86InstRow; 6];
+    mutable ranges: [|value_ranges|::RegisterRangeEntry; 1];
     let full_feats: u32 = |x86_forms|::X86_FEAT_AVX | |x86_forms|::X86_FEAT_BMI1 | |x86_forms|::X86_FEAT_SSE4_2;
     require_true(|x86_forms|::has_x86_form_candidate(@block[..]));
-    require_true(|x86_forms|::block_needs_x86_form_rewrite(@block[..], full_feats));
+    require_true(|x86_forms|::block_needs_x86_form_rewrite(@block[..], full_feats, 0u32, @ranges[0u64..0u64], @uses[0u64..0u64], @ranges[0u64..0u64]));
     require_true(!|x86_forms|::needs_sse2_fallback(@block[..], full_feats));
     require_true(|x86_forms|::needs_sse2_fallback(@block[..], 0u32));
 
     let plan: |x86_forms|::X86BlockRewritePlan = |x86_forms|::plan_x86_form_block_rewrite(
         @block[..],
         full_feats,
+        0u32,
+        @ranges[0u64..0u64],
+        @uses[0u64..0u64],
+        @ranges[0u64..0u64],
         false,
         @uses[..],
         @definitions[..],
@@ -126,6 +132,10 @@ public machine test_x86_forms_blsr_tzcnt_popcnt_vex_and_sse2()
     let settled: |x86_forms|::X86BlockRewritePlan = |x86_forms|::plan_x86_form_block_rewrite(
         @block[..],
         |x86_forms|::X86_FEAT_BMI1,
+        0u32,
+        @ranges[0u64..0u64],
+        @uses[0u64..0u64],
+        @ranges[0u64..0u64],
         true,
         @uses[..],
         @definitions[..],
@@ -137,6 +147,10 @@ public machine test_x86_forms_blsr_tzcnt_popcnt_vex_and_sse2()
     let no_fold: |x86_forms|::X86BlockRewritePlan = |x86_forms|::plan_x86_form_block_rewrite(
         @block[..],
         |x86_forms|::X86_FEAT_BMI1,
+        0u32,
+        @ranges[0u64..0u64],
+        @uses[0u64..0u64],
+        @ranges[0u64..0u64],
         false,
         @multi_uses[..],
         @definitions[..],
@@ -152,10 +166,119 @@ public machine test_x86_forms_blsr_tzcnt_popcnt_vex_and_sse2()
     let sse_plan: |x86_forms|::X86BlockRewritePlan = |x86_forms|::plan_x86_form_block_rewrite(
         @pair_block[..],
         0u32,
+        0u32,
+        @ranges[0u64..0u64],
+        @uses[0u64..0u64],
+        @ranges[0u64..0u64],
         false,
         @uses[..],
         @definitions[..],
         @mutable output_rows[..]
     );
     require_true(sse_plan.changed && sse_plan.use_sse2 && sse_plan.needs_renumber && output_rows[0u64].kind == |x86_forms|::X86_KIND_PACKED_SSE_MATERIALIZE_ZERO);
+}
+
+machine source_range(
+    lower: i64,
+    upper: i64
+) -> |value_ranges|::RegisterRangeEntry {
+    |value_ranges|::RegisterRangeEntry {
+        register: 0u32,
+        range: |value_ranges|::ValueRange {
+            min: |value_ranges|::i128_from_i64(lower),
+            max: |value_ranges|::i128_from_i64(upper)
+        }
+    }
+}
+
+public machine test_block_scoped_bit_counts()
+    satisfies X86FormsTests::run
+    crashes? Trap
+{
+    let rows: [|x86_forms|::X86InstRow; 6] = [
+        plain_row(1u32, |x86_forms|::X86_KIND_LEADING_ZEROS_U64),
+        plain_row(2u32, |x86_forms|::X86_KIND_LEADING_ZEROS_U32),
+        plain_row(3u32, |x86_forms|::X86_KIND_TRAILING_ZEROS_U64),
+        plain_row(4u32, |x86_forms|::X86_KIND_TRAILING_ZEROS_U32),
+        plain_row(5u32, |x86_forms|::X86_KIND_COUNT_ONES_U64),
+        plain_row(6u32, |x86_forms|::X86_KIND_COUNT_ONES_U32)
+    ];
+    mutable output: [|x86_forms|::X86InstRow; 6];
+    let uses: [u32; 2] = [6u32, 0u32];
+    let definitions: [u32; 2] = [1u32, 6u32];
+    let ranges: [|value_ranges|::RegisterRangeEntry; 1] = [source_range(0i64, 4294967297i64)];
+    let offsets: [u32; 4] = [0u32, 0u32, 1u32, 2u32];
+    let entries: [|value_ranges|::RegisterRangeEntry; 2] = [
+        source_range(1i64, 99i64),
+        source_range(4294967295i64, 4294967297i64)
+    ];
+
+    // Block 0 admits zero, while block 1 refines only the source to [1, 99].
+    require_true(!|x86_forms|::block_needs_x86_form_rewrite(@rows[..], 0u32, 0u32, @ranges[..], @offsets[..], @entries[..]));
+    require_true(|x86_forms|::block_needs_x86_form_rewrite(@rows[..], 0u32, 1u32, @ranges[..], @offsets[..], @entries[..]));
+    let baseline: |x86_forms|::X86BlockRewritePlan = |x86_forms|::plan_x86_form_block_rewrite(
+        @rows[..],
+        0u32,
+        1u32,
+        @ranges[..],
+        @offsets[..],
+        @entries[..],
+        false,
+        @uses[..],
+        @definitions[..],
+        @mutable output[..]
+    );
+    require_true(baseline.changed && baseline.use_nonzero_scan && !baseline.use_tzcnt && !baseline.use_lzcnt);
+    require_true(output[0u64].kind == |x86_forms|::X86_KIND_LEADING_ZEROS_NON_ZERO_U64 && output[1u64].kind == |x86_forms|::X86_KIND_LEADING_ZEROS_NON_ZERO_U32);
+    require_true(output[2u64].kind == |x86_forms|::X86_KIND_TRAILING_ZEROS_NON_ZERO_U64 && output[3u64].kind == |x86_forms|::X86_KIND_TRAILING_ZEROS_NON_ZERO_U32);
+
+    // Block 2 includes 2^32, forcing the narrow scans to retain their zero guard.
+    let narrow: |x86_forms|::X86BlockRewritePlan = |x86_forms|::plan_x86_form_block_rewrite(
+        @rows[..],
+        0u32,
+        2u32,
+        @ranges[..],
+        @offsets[..],
+        @entries[..],
+        false,
+        @uses[..],
+        @definitions[..],
+        @mutable output[..]
+    );
+    require_true(narrow.use_nonzero_scan && output[0u64].kind == |x86_forms|::X86_KIND_LEADING_ZEROS_NON_ZERO_U64 && output[1u64].kind == rows[1u64].kind);
+    require_true(output[2u64].kind == |x86_forms|::X86_KIND_TRAILING_ZEROS_NON_ZERO_U64 && output[3u64].kind == rows[3u64].kind);
+
+    // BMI1 does not grant LZCNT. Standalone POPCNT does not require SSE4.2.
+    let standalone: |x86_forms|::X86BlockRewritePlan = |x86_forms|::plan_x86_form_block_rewrite(
+        @rows[..],
+        |x86_forms|::X86_FEAT_BMI1 | |x86_forms|::X86_FEAT_POPCNT,
+        0u32,
+        @ranges[..],
+        @offsets[..],
+        @entries[..],
+        false,
+        @uses[..],
+        @definitions[..],
+        @mutable output[..]
+    );
+    require_true(standalone.use_tzcnt && !standalone.use_lzcnt && standalone.use_popcnt && !standalone.use_nonzero_scan);
+    require_true(output[0u64].kind == rows[0u64].kind && output[1u64].kind == rows[1u64].kind);
+    require_true(output[2u64].kind == |x86_forms|::X86_KIND_BMI1_TZCNT_U64 && output[3u64].kind == |x86_forms|::X86_KIND_BMI1_TZCNT_U32);
+    require_true(output[4u64].kind == |x86_forms|::X86_KIND_SSE42_POPCNT_U64 && output[5u64].kind == |x86_forms|::X86_KIND_SSE42_POPCNT_U32);
+
+    let hardware: |x86_forms|::X86BlockRewritePlan = |x86_forms|::plan_x86_form_block_rewrite(
+        @rows[..],
+        |x86_forms|::X86_FEAT_LZCNT | |x86_forms|::X86_FEAT_SSE4_2,
+        1u32,
+        @ranges[..],
+        @offsets[..],
+        @entries[..],
+        false,
+        @uses[..],
+        @definitions[..],
+        @mutable output[..]
+    );
+    require_true(hardware.use_lzcnt && hardware.use_popcnt && !hardware.use_tzcnt);
+    require_true(output[0u64].kind == |x86_forms|::X86_KIND_LZCNT_U64 && output[1u64].kind == |x86_forms|::X86_KIND_LZCNT_U32);
+    require_true(output[2u64].kind == |x86_forms|::X86_KIND_TRAILING_ZEROS_NON_ZERO_U64 && output[3u64].kind == |x86_forms|::X86_KIND_TRAILING_ZEROS_NON_ZERO_U32);
 }

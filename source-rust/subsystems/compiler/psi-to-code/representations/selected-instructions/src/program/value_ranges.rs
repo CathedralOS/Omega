@@ -1,24 +1,22 @@
-// Flat CSR per-virtual-register proved integer intervals (`SelectedValueRanges`) carried from Stage-05 selection into downstream optimization stages.
+// Integer intervals and scoped order relations for selected virtual registers.
 
 use std::sync::Arc;
 
-use operation_evidence::value_ranges::ValueRange;
+pub use super::value_order::SelectedValueOrder;
+pub use operation_evidence::value_ranges::{ValueOrder, ValueRange};
 
 use crate::{SelectedBlockId, SelectedFunction, VirtualRegisterId};
 
-/// Flat dense-ID Stage-05 proved integer intervals for one `SelectedFunction`.
+/// Dense-ID interval and relational facts for one `SelectedFunction`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedValueRanges {
     /// Strictly sorted unique `(VirtualRegisterId, ValueRange)` pairs for
     /// single-definition virtual registers.
     pub register_ranges: Arc<[(VirtualRegisterId, ValueRange)]>,
-    /// Optional CSR offsets indexed by `SelectedBlockId::0`.
-    /// Either empty (with empty `block_entries`) or length `block_count + 1`
-    /// starting at `0` and ending at `block_entries.len()`.
+    /// Shared block index. Construct with interval offsets starting at zero,
+    /// then attach relations with `set_order`. Use `block_count` for its domain.
     pub block_offsets: Arc<[u32]>,
-    /// Per-block strictly narrower branch-guard refinements sliced by
-    /// `block_offsets[block.0]..block_offsets[block.0 + 1]`. Each block slice is
-    /// strictly sorted with unique `VirtualRegisterId` keys.
+    /// Per-block guard refinements, sorted by unique virtual register ID.
     pub block_entries: Arc<[(VirtualRegisterId, ValueRange)]>,
 }
 
@@ -79,11 +77,22 @@ impl SelectedValueRanges {
             remap(&self.register_ranges, &mut registers);
             self.register_ranges = registers.into();
         }
-        if self.block_entries.iter().any(changed) {
+        let remap_intervals = self.block_entries.iter().any(changed);
+        if !remap_intervals
+            && !self
+                .orders()
+                .any(|(_, left, right, _)| map(left) != Some(left) || map(right) != Some(right))
+        {
+            return;
+        }
+        let order = SelectedValueOrder::from_entries(self.orders().filter_map(
+            |(block, left, right, relation)| Some((block, map(left)?, map(right)?, relation)),
+        ));
+        if remap_intervals {
             let mut entries = Vec::with_capacity(self.block_entries.len());
-            let mut offsets = Vec::with_capacity(self.block_offsets.len());
+            let mut offsets = Vec::with_capacity(self.interval_offsets().len());
             offsets.push(0);
-            for window in self.block_offsets.windows(2) {
+            for window in self.interval_offsets().windows(2) {
                 remap(
                     &self.block_entries[window[0] as usize..window[1] as usize],
                     &mut entries,
@@ -91,7 +100,9 @@ impl SelectedValueRanges {
                 offsets.push(entries.len() as u32);
             }
             self.block_entries = entries.into();
-            self.block_offsets = offsets.into();
+            self.block_offsets = order.index(&offsets);
+        } else {
+            self.set_order(order);
         }
     }
 
@@ -103,25 +114,26 @@ impl SelectedValueRanges {
         map: impl Fn(SelectedBlockId) -> Option<SelectedBlockId>,
         widened: impl Fn(SelectedBlockId) -> bool,
     ) {
-        if self.block_offsets.is_empty() {
+        let Some(old_count) = self.block_count() else {
             return;
-        }
+        };
         // The common append-only case can share the entire entry table.
-        if new_block_count + 1 >= self.block_offsets.len()
-            && (0..self.block_offsets.len() - 1).all(|index| {
+        if new_block_count >= old_count
+            && (0..old_count).all(|index| {
                 let old = SelectedBlockId(index as u32);
                 map(old) == Some(old) && !widened(old)
             })
         {
-            if new_block_count + 1 != self.block_offsets.len() {
-                let mut offsets = self.block_offsets.to_vec();
+            if new_block_count != old_count {
+                let mut offsets = self.interval_offsets().to_vec();
                 offsets.resize(new_block_count + 1, self.block_entries.len() as u32);
-                self.block_offsets = offsets.into();
+                self.block_offsets =
+                    SelectedValueOrder::from_entries(self.orders()).index(&offsets);
             }
             return;
         }
         let mut rows = vec![&[][..]; new_block_count];
-        for (index, offsets) in self.block_offsets.windows(2).enumerate() {
+        for (index, offsets) in self.interval_offsets().windows(2).enumerate() {
             if offsets[0] == offsets[1] {
                 continue;
             }
@@ -139,12 +151,18 @@ impl SelectedValueRanges {
             entries.extend_from_slice(row);
             offsets.push(entries.len() as u32);
         }
-        self.block_offsets = offsets.into();
+        let order = SelectedValueOrder::from_entries(self.orders().filter_map(
+            |(block, left, right, relation)| {
+                let destination = map(block)?;
+                (!widened(block)).then_some((destination, left, right, relation))
+            },
+        ));
+        self.block_offsets = order.index(&offsets);
         self.block_entries = entries.into();
     }
 
     pub fn is_empty(&self) -> bool {
-        self.register_ranges.is_empty() && self.block_entries.is_empty()
+        self.register_ranges.is_empty() && self.block_entries.is_empty() && !self.has_orders()
     }
 
     pub fn register_range(&self, register: VirtualRegisterId) -> Option<ValueRange> {
@@ -162,10 +180,11 @@ impl SelectedValueRanges {
 
     pub fn block_refinements(&self, block: SelectedBlockId) -> &[(VirtualRegisterId, ValueRange)] {
         let block_index = block.0 as usize;
-        let Some(&start) = self.block_offsets.get(block_index) else {
+        let offsets = self.interval_offsets();
+        let Some(&start) = offsets.get(block_index) else {
             return &[];
         };
-        let Some(&end) = self.block_offsets.get(block_index + 1) else {
+        let Some(&end) = offsets.get(block_index + 1) else {
             return &[];
         };
         let start_index = start as usize;
@@ -208,15 +227,17 @@ impl SelectedValueRanges {
             }
             return Ok(());
         }
-        if self.block_offsets[0] != 0 {
+        self.verify_orders()?;
+        let offsets = self.interval_offsets();
+        if offsets.first() != Some(&0) {
             return Err("selected value range CSR offsets must start at zero");
         }
         let expected_end = u32::try_from(self.block_entries.len())
             .map_err(|_| "selected value range block entry count exceeds u32")?;
-        if *self.block_offsets.last().unwrap_or(&0) != expected_end {
+        if *offsets.last().unwrap_or(&0) != expected_end {
             return Err("selected value range CSR terminal offset disagrees with entry length");
         }
-        for window in self.block_offsets.windows(2) {
+        for window in offsets.windows(2) {
             let start = window[0] as usize;
             let end = window[1] as usize;
             if start > end || end > self.block_entries.len() {
@@ -233,7 +254,7 @@ impl SelectedValueRanges {
         self.verify_invariants()?;
         let declared = DeclaredRegisterLookup::new(
             function,
-            self.register_ranges.len() + self.block_entries.len(),
+            self.register_ranges.len() + self.block_entries.len() + self.order_operand_count(),
         );
         for &(register, _) in self.register_ranges.iter() {
             if !declared.contains(register) {
@@ -249,10 +270,15 @@ impl SelectedValueRanges {
             {
                 return Err("selected value range CSR block offsets require dense block IDs");
             }
-            if self.block_offsets.len() != function.blocks.len() + 1 {
+            if self.block_count() != Some(function.blocks.len()) {
                 return Err(
                     "selected value range CSR offset length differs from function block count",
                 );
+            }
+        }
+        for (_, left, right, _) in self.orders() {
+            if !declared.contains(left) || !declared.contains(right) {
+                return Err("selected order references undeclared virtual register");
             }
         }
         for &(register, _) in self.block_entries.iter() {
@@ -295,7 +321,7 @@ impl SelectedValueRanges {
                     }
                 }
             }
-            if !self.block_entries.is_empty() {
+            if !self.block_entries.is_empty() || self.has_orders() {
                 for edge in crate::terminator_successors(&block.terminator) {
                     if let Some(target) = widened.get_mut(edge.block.0 as usize) {
                         *target = true;
@@ -685,6 +711,93 @@ mod tests {
             inverted_and_unsorted.verify_invariants(),
             Err("selected value range has inverted interval bounds")
         );
+    }
+
+    #[test]
+    fn orders_share_interval_scopes_across_permutations_and_widening() {
+        let first = VirtualRegisterId(0);
+        let second = VirtualRegisterId(1);
+        let entry = SelectedBlockId(0);
+        let next = SelectedBlockId(1);
+        let narrow = ValueRange::new(5, 9).unwrap();
+        let mut ranges = SelectedValueRanges {
+            register_ranges: [].into(),
+            block_offsets: [0, 1, 1].into(),
+            block_entries: [(first, narrow)].into(),
+        };
+        ranges.set_order(SelectedValueOrder::from_entries([
+            (entry, first, second, ValueOrder::LESS_OR_EQUAL),
+            (entry, second, first, ValueOrder::EQUAL.negated()),
+            (next, second, first, ValueOrder::EQUAL.negated()),
+        ]));
+        ranges.verify_invariants().unwrap();
+        assert_eq!(
+            ranges.order_at_block(first, second, entry),
+            Some(ValueOrder::LESS)
+        );
+        assert_eq!(
+            ranges.order_at_block(first, second, next),
+            Some(ValueOrder::EQUAL.negated())
+        );
+        ranges.remap_registers(|register| Some(VirtualRegisterId(1 - register.0)));
+        ranges.remap_blocks(3, Some, |_| false);
+        ranges.verify_invariants().unwrap();
+        assert_eq!(
+            ranges.order_at_block(second, first, entry),
+            Some(ValueOrder::LESS)
+        );
+        assert_eq!(ranges.range_at_block(second, entry), Some(narrow));
+        assert_eq!(
+            ranges.order_at_block(first, second, SelectedBlockId(2)),
+            None
+        );
+        ranges.remap_blocks(2, Some, |block| block == entry);
+        assert_eq!(ranges.order_at_block(second, first, entry), None);
+        assert_eq!(ranges.range_at_block(second, entry), None);
+        assert_eq!(
+            ranges.order_at_block(first, second, next),
+            Some(ValueOrder::EQUAL.negated())
+        );
+        ranges.remap_blocks(2, Some, |block| block == next);
+        assert!(ranges.is_empty());
+    }
+
+    #[test]
+    fn malformed_unknown_and_contradictory_orders_cannot_license_folds() {
+        let function = sample_function_with_two_registers();
+        let first = VirtualRegisterId(0);
+        let second = VirtualRegisterId(1);
+        let block = SelectedBlockId(0);
+        let mut ranges = SelectedValueRanges {
+            register_ranges: [].into(),
+            block_offsets: [0, 0].into(),
+            block_entries: [].into(),
+        };
+        ranges.set_order(SelectedValueOrder::from_entries([
+            (block, first, second, ValueOrder::LESS),
+            (block, second, first, ValueOrder::LESS),
+        ]));
+        assert!(ranges.is_empty());
+        ranges.set_order(SelectedValueOrder::from_entries([(
+            block,
+            first,
+            VirtualRegisterId(2),
+            ValueOrder::LESS,
+        )]));
+        assert!(ranges.verify_for_function(&function).is_err());
+        ranges.set_order(SelectedValueOrder::from_entries([(
+            block,
+            first,
+            second,
+            ValueOrder::LESS,
+        )]));
+        ranges.verify_for_function(&function).unwrap();
+        *Arc::make_mut(&mut ranges.block_offsets).last_mut().unwrap() = 7;
+        assert!(ranges.verify_invariants().is_err());
+        assert_eq!(ranges.order_at_block(first, second, block), None);
+        ranges.block_offsets = [4, 9, 0, 0].into();
+        assert!(ranges.verify_invariants().is_err());
+        assert_eq!(ranges.order_at_block(first, second, block), None);
     }
 
     #[test]

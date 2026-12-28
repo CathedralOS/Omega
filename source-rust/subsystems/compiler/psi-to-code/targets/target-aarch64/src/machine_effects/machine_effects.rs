@@ -1555,6 +1555,12 @@ fn encoded_effects(
         | S::PackedAvxVnniDotAddU8I8x32Reg
         | S::Bmi1TrailingZerosU64
         | S::Bmi1TrailingZerosU32
+        | S::LzcntU64
+        | S::LzcntU32
+        | S::LeadingZerosNonZeroU64
+        | S::LeadingZerosNonZeroU32
+        | S::TrailingZerosNonZeroU64
+        | S::TrailingZerosNonZeroU32
         | S::Sse42CountOnesU64
         | S::Sse42CountOnesU32
         | S::PackedMovemaskU8x32Reg

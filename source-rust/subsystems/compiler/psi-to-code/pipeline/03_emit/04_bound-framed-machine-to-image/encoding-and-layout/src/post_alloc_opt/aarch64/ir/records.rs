@@ -1125,6 +1125,7 @@ mod tests {
             },
             local_storage_slots: Vec::new(),
             stable_address_loans: Vec::new(),
+            allocated_facts: Default::default(),
             callee_save_slots: Vec::new(),
             return_address: ReturnAddressFrameCustody::CallerActivationStack {
                 post_prologue_offset_bytes: 32,

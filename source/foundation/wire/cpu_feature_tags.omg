@@ -3,14 +3,15 @@
 // readers need only the published tag ranges, independent of the build host.
 public const X86_64: u8 = 0u8;
 public const AARCH64: u8 = 1u8;
-public const X86_FEATURE_COUNT: u64 = 21u64;
-public const AARCH64_FEATURE_COUNT: u64 = 5u64;
+public const X86_FEATURE_COUNT: u64 = 28u64;
+public const AARCH64_FEATURE_COUNT: u64 = 13u64;
 
 public machine is_valid(
     architecture: u8,
     tag: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition {
         tag == 0 -> false,
         architecture == X86_64 -> (tag as u64) <= X86_FEATURE_COUNT,

@@ -161,6 +161,41 @@ public machine x86_encode_bmi1_trailing_zeros(
     |scalar_and_float_forms|::encode_bmi1_trailing_zeros(is_64, source, destination, out)
 }
 
+public machine x86_encode_lzcnt(
+    is_64: bool8,
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= out.length
+{
+    |scalar_and_float_forms|::encode_lzcnt(is_64, source, destination, out)
+}
+
+public machine x86_encode_leading_zeros_non_zero(
+    is_64: bool8,
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |selected_form_encoding|::AppendResult
+    requires source < 16u8 && destination < 16u8
+    ensures result.next_len <= out.length
+{
+    |scalar_and_float_forms|::encode_leading_zeros_non_zero(is_64, source, destination, out)
+}
+
+public machine x86_encode_trailing_zeros_non_zero(
+    is_64: bool8,
+    source: u8,
+    destination: u8,
+    out: @mutable [u8]
+) -> |selected_form_encoding|::AppendResult
+    requires source < 16u8 && destination < 16u8
+    ensures result.next_len <= out.length
+{
+    |scalar_and_float_forms|::encode_trailing_zeros_non_zero(is_64, source, destination, out)
+}
+
 public machine x86_encode_bmi1_blsr_i64(
     source: u8,
     destination: u8,

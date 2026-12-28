@@ -16,12 +16,12 @@
 //   into offset-addressed accesses against the existing anchor register, and
 // - same-region 64-bit/32-bit store-to-load forwarding.
 
+use crate::post_alloc_opt::FrameSlotEscapeFacts;
 use crate::post_alloc_opt::aarch64::decode::{
     MemAccess, MemLoc, PairRegClass, SingleRegClass, decode_aarch64, encode_ldp_stp, gpr_or_sp,
     gpr_or_zr, match_signed_offset_pair_op, match_single_mem_op, simd_reg,
 };
 use crate::post_alloc_opt::aarch64::ldpstp::may_alias_loc;
-use crate::post_alloc_opt::spill_reload::StackEscapeInfo;
 
 const REGISTER: u32 = 31;
 const WIDTH: u32 = 1 << 31;
@@ -949,7 +949,7 @@ fn rewrite_unsigned_load(word: u32, new_base: u32, new_off: i64) -> Option<u32> 
 ///    via `fmov xD, dV` / `mov xD, vV.d[1]` / `fmov wD, sV`.
 pub(in crate::post_alloc_opt) fn fold_q_copy_loads(
     words: &mut [Option<u32>],
-    escape: &StackEscapeInfo,
+    escape: &FrameSlotEscapeFacts,
 ) -> bool {
     #[derive(Clone, Copy)]
     struct PendingQLoad {
@@ -1687,12 +1687,7 @@ mod tests {
 
     #[test]
     fn forwards_q_copy_sublane_loads_and_non_copy_fmov_without_umov_or_smov() {
-        use crate::post_alloc_opt::spill_reload::StackEscapeInfo;
-        let no_escape = StackEscapeInfo::build(
-            &crate::post_alloc_opt::tests::make_x86_single_block_fragment(&[]),
-            target::Architecture::Aarch64,
-            None,
-        );
+        let no_escape = crate::post_alloc_opt::tests::private_slot_facts(0, 128);
 
         // Positive 1: multi-Q sp->sp copy (q0 overwritten by second chunk) +
         // sub-lane loads (`ldrb`, `ldrh`, `ldr w`, `ldr x`, `ldrsw`).
@@ -1761,17 +1756,8 @@ mod tests {
         let mut clob_q = [Some(str_q1_sp20), Some(0x3dc0_07e1), Some(ldr_x0_sp20)];
         assert!(!fold_q_copy_loads(&mut clob_q, &no_escape));
 
-        // Negative 3: `reg -> sp` copy refuses when `StackEscapeInfo` has unknown escape.
-        let mut escaped_frag = crate::post_alloc_opt::tests::make_x86_single_block_fragment(&[]);
-        escaped_frag.blocks[0]
-            .instructions
-            .push(crate::post_alloc_opt::tests::make_row(
-                0,
-                0,
-                0x9100_43e0u32.to_le_bytes().to_vec(), // add x0, sp, #0x10 (escapes SP)
-                machine_code::FunctionFragmentControlProvenance::None,
-            ));
-        let escaped = StackEscapeInfo::build(&escaped_frag, target::Architecture::Aarch64, None);
+        // A missing escape proof must block an indirect copy into the frame.
+        let escaped = super::FrameSlotEscapeFacts::default();
         let ldr_q0_x0 = 0x3dc0_0000;
         let mut reg_to_sp_escaped = [
             Some(ldr_q0_x0),

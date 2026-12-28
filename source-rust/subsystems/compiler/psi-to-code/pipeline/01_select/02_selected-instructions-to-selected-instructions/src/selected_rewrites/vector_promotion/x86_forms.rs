@@ -15,6 +15,13 @@ use selected_instructions::{
 use std::sync::Arc;
 use target::{Architecture, X86TargetFeature};
 
+pub(crate) const X86_FORM_FEATURES: &[X86TargetFeature] = &[
+    X86TargetFeature::Avx,
+    X86TargetFeature::Bmi1,
+    X86TargetFeature::Lzcnt,
+    X86TargetFeature::Popcnt,
+];
+
 pub(crate) fn select_x86_forms_for_function(
     function: &mut SelectedFunction,
     entry: target::X86FeatureSet,
@@ -50,11 +57,7 @@ pub(crate) fn select_x86_forms(
     let entries = FunctionMachineContext::entry_features(
         &function_refs,
         Some(&plan.contracts),
-        &[
-            X86TargetFeature::Avx,
-            X86TargetFeature::Bmi1,
-            X86TargetFeature::Sse4_2,
-        ],
+        X86_FORM_FEATURES,
     );
     let contracts = Arc::clone(&plan.contracts);
     let check_needs_edit =
@@ -67,7 +70,11 @@ pub(crate) fn select_x86_forms(
             let machine = machines.for_function(function, entry)?;
             let needs_edit = function.blocks.iter().any(|block| {
                 let features = machine.x86_features_at_block(block.id);
-                block_needs_x86_form_rewrite(block, features)
+                block_needs_x86_form_rewrite(
+                    block,
+                    features,
+                    contracts.selected_value_ranges(function.machine),
+                )
             });
             needs_edit.then_some((index, entry))
         };
@@ -112,15 +119,8 @@ pub(crate) fn select_x86_forms_in_place(
     if !has_any_candidate {
         return Ok(false);
     }
-    let entries = FunctionMachineContext::entry_features(
-        functions,
-        Some(contracts),
-        &[
-            X86TargetFeature::Avx,
-            X86TargetFeature::Bmi1,
-            X86TargetFeature::Sse4_2,
-        ],
-    );
+    let entries =
+        FunctionMachineContext::entry_features(functions, Some(contracts), X86_FORM_FEATURES);
     let contracts_ref = Arc::clone(contracts);
     let run = |machines: &mut super::MachineContexts<'_>,
                (function, &entry): (&mut SelectedFunction, &target::X86FeatureSet)|
@@ -161,7 +161,9 @@ fn has_x86_form_candidate(function: &SelectedFunction) -> bool {
             || block.instructions.iter().any(|instruction| {
                 matches!(
                     instruction.kind,
-                    Kind::TrailingZerosU64
+                    Kind::LeadingZerosU64
+                        | Kind::LeadingZerosU32
+                        | Kind::TrailingZerosU64
                         | Kind::TrailingZerosU32
                         | Kind::CountOnesU64
                         | Kind::CountOnesU32
@@ -237,18 +239,72 @@ fn needs_sse2_fallback(
         })
 }
 
+// A block refinement applies to the single-definition source, including
+// after register compaction. Check the actual scan width: a wider nonzero
+// interval can still include a value with all of its low 32 bits clear.
+fn scan_form(
+    instruction: &selected_instructions::SelectedInstruction,
+    block: selected_instructions::SelectedBlockId,
+    features: target::X86FeatureSet,
+    ranges: Option<&SelectedValueRanges>,
+) -> Option<Kind> {
+    let (feature, hardware, nonzero, width) = if instruction.kind == Kind::LeadingZerosU64 {
+        (
+            X86TargetFeature::Lzcnt,
+            Kind::LzcntU64,
+            Kind::LeadingZerosNonZeroU64,
+            64,
+        )
+    } else if instruction.kind == Kind::LeadingZerosU32 {
+        (
+            X86TargetFeature::Lzcnt,
+            Kind::LzcntU32,
+            Kind::LeadingZerosNonZeroU32,
+            32,
+        )
+    } else if instruction.kind == Kind::TrailingZerosU64 {
+        (
+            X86TargetFeature::Bmi1,
+            Kind::Bmi1TrailingZerosU64,
+            Kind::TrailingZerosNonZeroU64,
+            64,
+        )
+    } else if instruction.kind == Kind::TrailingZerosU32 {
+        (
+            X86TargetFeature::Bmi1,
+            Kind::Bmi1TrailingZerosU32,
+            Kind::TrailingZerosNonZeroU32,
+            32,
+        )
+    } else {
+        return None;
+    };
+    if features.contains(feature) {
+        return Some(hardware);
+    }
+    let [source, _destination] = instruction.operands.as_slice() else {
+        return None;
+    };
+    let range = ranges?.range_at_block(source.virtual_register, block)?;
+    let modulus = 1_i128 << width;
+    // A closed interval excludes every multiple of 2^width iff it starts
+    // between multiples and its endpoints lie in the same quotient bucket.
+    (range.min <= range.max
+        && range.min & (modulus - 1) != 0
+        && range.min >> width == range.max >> width)
+        .then_some(nonzero)
+}
+
 fn block_needs_x86_form_rewrite(
     block: &selected_instructions::SelectedBlock,
     features: target::X86FeatureSet,
+    ranges: Option<&SelectedValueRanges>,
 ) -> bool {
-    let use_tzcnt = features.contains(X86TargetFeature::Bmi1)
-        && block.instructions.iter().any(|instruction| {
-            matches!(
-                instruction.kind,
-                Kind::TrailingZerosU64 | Kind::TrailingZerosU32
-            )
-        });
-    let use_popcnt = features.contains(X86TargetFeature::Sse4_2)
+    let use_scan = block
+        .instructions
+        .iter()
+        .any(|instruction| scan_form(instruction, block.id, features, ranges).is_some());
+    let use_popcnt = features.contains(X86TargetFeature::Popcnt)
         && block
             .instructions
             .iter()
@@ -264,7 +320,7 @@ fn block_needs_x86_form_rewrite(
             )
         });
     let use_blsr = features.contains(X86TargetFeature::Bmi1) && block_has_blsr_pair(block);
-    use_tzcnt || use_blsr || use_popcnt || use_sse2 || use_vex_shift
+    use_scan || use_blsr || use_popcnt || use_sse2 || use_vex_shift
 }
 
 fn apply_x86_forms_to_function(
@@ -278,14 +334,15 @@ fn apply_x86_forms_to_function(
     for block_index in 0..function.blocks.len() {
         let block = &function.blocks[block_index];
         let features = machine.x86_features_at_block(block.id);
-        let use_tzcnt = features.contains(X86TargetFeature::Bmi1)
-            && block.instructions.iter().any(|instruction| {
-                matches!(
-                    instruction.kind,
-                    Kind::TrailingZerosU64 | Kind::TrailingZerosU32
-                )
-            });
-        let use_popcnt = features.contains(X86TargetFeature::Sse4_2)
+        let block_id = block.id;
+        for instruction in &mut function.blocks[block_index].instructions {
+            if let Some(kind) = scan_form(instruction, block_id, features, ranges.as_deref()) {
+                instruction.kind = kind;
+                changed = true;
+            }
+        }
+        let block = &function.blocks[block_index];
+        let use_popcnt = features.contains(X86TargetFeature::Popcnt)
             && block.instructions.iter().any(|instruction| {
                 matches!(instruction.kind, Kind::CountOnesU64 | Kind::CountOnesU32)
             });
@@ -298,7 +355,6 @@ fn apply_x86_forms_to_function(
                         | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
                 )
             });
-        let block_id = block.id;
         let has_block_settlement = function
             .boundary_settlements
             .iter()
@@ -307,7 +363,7 @@ fn apply_x86_forms_to_function(
             && !has_block_settlement
             && block_has_blsr_pair(block);
         let use_sse2 = needs_sse2_fallback(block, features);
-        if !use_tzcnt && !use_blsr && !use_popcnt && !use_sse2 && !use_vex_shift {
+        if !use_blsr && !use_popcnt && !use_sse2 && !use_vex_shift {
             continue;
         }
         changed = true;
@@ -337,15 +393,6 @@ fn apply_x86_forms_to_function(
                         row.provenance.clone(),
                         constraint_row(environment, key)?,
                     )?;
-                }
-            }
-        }
-        if use_tzcnt {
-            for instruction in &mut function.blocks[block_index].instructions {
-                if instruction.kind == Kind::TrailingZerosU64 {
-                    instruction.kind = Kind::Bmi1TrailingZerosU64;
-                } else if instruction.kind == Kind::TrailingZerosU32 {
-                    instruction.kind = Kind::Bmi1TrailingZerosU32;
                 }
             }
         }

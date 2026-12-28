@@ -303,7 +303,7 @@ pub(super) fn if_convert_diamonds_core(
         next_inst_id = next_inst_id.max(instruction.id.0.saturating_add(1));
         // Join-parameter substitution and store forwarding rewrite all uses.
         // An exact token must still name the operand checked at its source.
-        if crate::selected_rewrites::carries_exact_token(&instruction.kind) {
+        if preserves_operand_identity(instruction) {
             for register in instruction.vreg_uses() {
                 identity_bound_uses.insert(register);
             }
@@ -2087,7 +2087,7 @@ pub(super) fn if_convert_diamonds_core(
                         }
                         break;
                     }
-                    if is_if_convert_pure_kind(&inst.kind)
+                    if inst.kind.algebraic_properties().is_pure_value_op
                         || is_pure_flag_setter(inst)
                         || is_pure_flag_consumer(&inst.kind)
                         || is_pure_flag_updater(&inst.kind)

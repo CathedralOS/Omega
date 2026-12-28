@@ -516,7 +516,7 @@ mod loop_unroll;
 mod pair_memory;
 mod x86_forms;
 pub(crate) use x86_forms::{
-    select_x86_forms, select_x86_forms_for_function, select_x86_forms_in_place,
+    X86_FORM_FEATURES, select_x86_forms, select_x86_forms_for_function, select_x86_forms_in_place,
 };
 #[path = "scalar/scalar_immediates.rs"]
 mod scalar_immediates;
@@ -1012,10 +1012,8 @@ fn invalidate_hoisted_ranges(
 ) {
     if let Some(ranges) = ranges.as_mut().map(Arc::make_mut) {
         ranges.remap_registers(|old| (!scratch.invalidated(old)).then_some(old));
-        if !ranges.block_entries.is_empty() {
-            ranges.remap_blocks(ranges.block_offsets.len() - 1, Some, |old| {
-                scratch.widened(old)
-            });
+        if let Some(block_count) = ranges.block_count() {
+            ranges.remap_blocks(block_count, Some, |old| scratch.widened(old));
         }
     }
 }

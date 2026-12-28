@@ -227,20 +227,38 @@ fn convert_arithmetic_return(
     let output = VirtualRegisterId(2);
     #[allow(
         clippy::wildcard_enum_match_arm,
-        reason = "test only builds binary arithmetic arms"
+        reason = "test only builds selected arithmetic arms"
     )]
     let key = match kind {
         Kind::ExactShiftLeftI64 { .. }
         | Kind::ExactShiftRightI64 { .. }
         | Kind::ExactShiftRightU64 { .. } => keys.shift_i64,
         Kind::ExactSubtractI64 { .. } => keys.subtract_i64,
+        Kind::ExactAddI64Immediate { .. } => keys.add_i64_immediate,
+        Kind::ExactMultiplyI64 { .. } => keys.multiply_i64,
+        Kind::ExactDivideU64 { .. } => keys.divide_u64,
+        Kind::ExactDivideI64 { .. } | Kind::WrappingDivideI64 { .. } => keys.divide_i64,
+        Kind::ExactRemainderI64 { .. } => keys.remainder_i64,
+        Kind::MultiplyHighI64 => keys.remainder_u64,
+        Kind::Load64 { .. } => keys.load64.unwrap(),
         Kind::ExactAddI64 { .. }
         | Kind::Bmi2WrappingShiftI64 { .. }
         | Kind::Bmi2ExactShiftI64 { .. } => keys.add_i64,
         _ => panic!("unexpected arithmetic fixture {kind:?}"),
     };
-    let mut arm = row(2, kind, key, &[input, right, output]);
-    if !matches!(kind, Kind::Bmi2WrappingShiftI64 { .. }) {
+    let mut arm = if matches!(
+        kind,
+        Kind::ExactAddI64Immediate { .. } | Kind::Load64 { .. }
+    ) {
+        row(2, kind, key, &[input, output])
+    } else {
+        row(2, kind, key, &[input, right, output])
+    };
+    let carries_obligation = !matches!(
+        kind,
+        Kind::Bmi2WrappingShiftI64 { .. } | Kind::MultiplyHighI64 | Kind::Load64 { .. }
+    );
+    if carries_obligation {
         arm.provenance
             .obligations
             .push(semantic_vocabulary::ObligationId::new(1).unwrap());
@@ -309,7 +327,7 @@ fn convert_arithmetic_return(
                 .any(|row| matches!(row.kind, Kind::SelectI64 { .. }))
         );
         assert!(function.instructions().any(|row| row.kind == kind
-            && (matches!(kind, Kind::Bmi2WrappingShiftI64 { .. })
+            && (!carries_obligation
                 || row.provenance.obligations
                     == [semantic_vocabulary::ObligationId::new(1).unwrap()])));
         assert!(scratch.invalidated(output));
@@ -317,6 +335,43 @@ fn convert_arithmetic_return(
         assert!(!scratch.widened(SelectedBlockId(0)));
     }
     converted
+}
+
+#[test]
+fn total_high_product_speculates_without_ranges_but_memory_and_unrelated_facts_do_not() {
+    let target = target::NativeTarget::macos_arm64();
+    let ranges = SelectedValueRanges {
+        register_ranges: Default::default(),
+        block_offsets: Default::default(),
+        block_entries: Default::default(),
+    };
+    let product = SelectedInstructionKind::MultiplyHighI64;
+    assert!(convert_arithmetic_return(
+        target,
+        test_i64_scalar(),
+        product,
+        &ranges,
+        |_| {}
+    ));
+    assert!(!convert_arithmetic_return(
+        target,
+        test_i64_scalar(),
+        product,
+        &ranges,
+        |function| {
+            function.blocks[1].instructions[0]
+                .provenance
+                .obligations
+                .push(semantic_vocabulary::ObligationId::new(1).unwrap());
+        }
+    ));
+    assert!(!convert_arithmetic_return(
+        target,
+        test_i64_scalar(),
+        SelectedInstructionKind::Load64 { byte_offset: 0 },
+        &ranges,
+        |_| {}
+    ));
 }
 
 #[test]
@@ -484,6 +539,31 @@ fn exact_arithmetic_speculation_checks_signed_unsigned_and_narrow_endpoints() {
         obligation,
         accepted_fact,
     };
+    let add_one = Kind::ExactAddI64Immediate {
+        immediate: IntegerValue::Unsigned(1),
+        obligation,
+        accepted_fact,
+    };
+    let multiply = Kind::ExactMultiplyI64 {
+        obligation,
+        accepted_fact,
+    };
+    let divide = Kind::ExactDivideI64 {
+        obligation,
+        accepted_fact,
+    };
+    let remainder = Kind::ExactRemainderI64 {
+        obligation,
+        accepted_fact,
+    };
+    let unsigned_divide = Kind::ExactDivideU64 {
+        obligation,
+        accepted_fact,
+    };
+    let wrapping_divide = Kind::WrappingDivideI64 {
+        obligation,
+        accepted_fact,
+    };
     let shift = Kind::ExactShiftLeftI64 {
         obligation,
         accepted_fact,
@@ -507,6 +587,27 @@ fn exact_arithmetic_speculation_checks_signed_unsigned_and_narrow_endpoints() {
         (subtract, signed, (0, signed_max), (-1, 0), false),
         (subtract, unsigned, (1, unsigned_max), (0, 1), true),
         (subtract, unsigned, (0, unsigned_max), (0, 1), false),
+        (add_one, narrow, (0, 254), (0, 0), true),
+        (add_one, narrow, (0, 255), (0, 0), false),
+        (multiply, narrow, (0, 85), (2, 3), true),
+        (multiply, narrow, (0, 86), (2, 3), false),
+        (
+            multiply,
+            unsigned,
+            (0, unsigned_max),
+            (1, unsigned_max),
+            false,
+        ),
+        (multiply, signed, (signed_min, 1), (-1, 0), false),
+        (divide, signed, (signed_min, 1), (-5, -2), true),
+        (divide, signed, (signed_min, 1), (-5, -1), false),
+        (divide, signed, (signed_min + 1, 1), (-5, 0), false),
+        (remainder, signed, (signed_min + 1, 1), (-5, -1), true),
+        (remainder, signed, (signed_min, 1), (-5, -1), false),
+        (unsigned_divide, unsigned, (0, unsigned_max), (1, 16), true),
+        (unsigned_divide, unsigned, (0, unsigned_max), (0, 16), false),
+        (wrapping_divide, signed, (signed_min, 1), (-5, -1), true),
+        (wrapping_divide, signed, (signed_min, 1), (-5, 1), false),
         (shift, signed, (-1, 0), (0, 63), true),
         (shift, signed, (-1, 1), (0, 63), false),
         (shift, unsigned, (0, 1), (0, 63), true),

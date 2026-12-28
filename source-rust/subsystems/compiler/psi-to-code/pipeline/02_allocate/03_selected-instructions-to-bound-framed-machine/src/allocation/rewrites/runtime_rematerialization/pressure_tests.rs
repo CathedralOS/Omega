@@ -82,7 +82,7 @@ fn pressure_program(
         keys.load64.unwrap(),
         &[0, 1],
     );
-    if key == keys.add_i64 {
+    if environment.constraint(key).unwrap().operands.len() == 3 {
         emit(kind, key, &[0, 1, 2]);
     } else {
         emit(kind, key, &[0, 2]);
@@ -342,6 +342,103 @@ fn x86_rebuilding_scalar_values_avoids_spills_and_preserves_live_flags() {
             flags.operands[0].virtual_register,
             output.operands[1].virtual_register
         );
+    }
+}
+
+#[test]
+fn remat_tier_admits_cheap_register_alu_only_where_flags_are_dead() {
+    let environment =
+        baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+    let keys = environment.selected_keys();
+    for (kind, key, eligible) in [
+        (Kind::BitwiseOrI64, keys.subtract_i64, true),
+        (
+            Kind::ShiftLeftI64Immediate { shift: 1 },
+            keys.extend_integer_word,
+            true,
+        ),
+        (Kind::WrappingMultiplyI64, keys.multiply_i64, false),
+    ] {
+        let mut selected = pressure_program(&environment, kind, key, 3);
+        assert_eq!(
+            rematerializable_kind(
+                &selected.plan.functions[0],
+                environment.target().architecture,
+                VirtualRegisterId(2),
+                None,
+            )
+            .is_some(),
+            eligible,
+            "{kind:?}"
+        );
+        assert!(try_rebuild(&selected, &environment).is_none(), "{kind:?}");
+
+        // Move the derived store before the compare so its copy can
+        // clobber flags without destroying the comparison result.
+        let block = &mut Arc::make_mut(&mut selected.plan).functions[0].blocks[0];
+        block.instructions.swap(3, 4);
+        let rebuilt = try_rebuild(&selected, &environment);
+        assert_eq!(rebuilt.is_some(), eligible, "{kind:?}");
+        if let Some(rebuilt) = rebuilt {
+            let instructions = &rebuilt.transformed().functions[0].blocks[0].instructions;
+            let copy = &instructions[3];
+            assert_eq!(copy.kind, kind);
+            assert_eq!(copy.clobbers, instructions[5].implicit_defs);
+            assert!(copy.vreg_uses().eq(instructions[1].vreg_uses()));
+            assert!(
+                copy.vreg_defs()
+                    .eq([instructions[4].operands[1].virtual_register])
+            );
+        }
+    }
+}
+
+#[test]
+fn packed_recomputation_uses_the_tier_even_when_two_kinds_share_a_constraint() {
+    let environment =
+        baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+    let keys = environment.selected_keys();
+    let key = keys.packed_add_f32x8_reg.unwrap();
+    for (kind, eligible) in [
+        (Kind::PackedAddI16x16Reg, true),
+        (Kind::PackedMulI16x16Reg, false),
+    ] {
+        let mut selected = pressure_program(&environment, kind, key, 3);
+        let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
+        for register in &mut Arc::make_mut(&mut function.contracts).virtual_registers[1..=2] {
+            register.class = environment.constraint(key).unwrap().operands[0].class;
+            register.scalar_type =
+                ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 256).unwrap());
+        }
+        // Load v1, compute v2 from two reads of v1 and store both vectors
+        // so that the input remains live through the derived store.
+        let instructions = &mut function.blocks[0].instructions;
+        instructions[0] = crate::allocation::rewrites::instruction(
+            instructions[0].id,
+            Kind::PackedLoad256 { byte_offset: 0 },
+            environment
+                .constraint(keys.packed_load_256.unwrap())
+                .unwrap(),
+            &[VirtualRegisterId(0), VirtualRegisterId(1)],
+        );
+        instructions[1].operands[0].virtual_register = VirtualRegisterId(1);
+        for (position, value, byte_offset) in [(4, 2, 32), (6, 1, 64)] {
+            instructions[position] = crate::allocation::rewrites::instruction(
+                instructions[position].id,
+                Kind::PackedStore256 { byte_offset },
+                environment
+                    .constraint(keys.packed_store_256.unwrap())
+                    .unwrap(),
+                &[VirtualRegisterId(0), VirtualRegisterId(value)],
+            );
+        }
+        let rebuilt = try_rebuild(&selected, &environment);
+        assert_eq!(rebuilt.is_some(), eligible, "{kind:?}");
+        if let Some(rebuilt) = rebuilt {
+            let copy = &rebuilt.transformed().functions[0].blocks[0].instructions[4];
+            assert_eq!(copy.kind, kind);
+            assert!(copy.vreg_uses().eq([VirtualRegisterId(1); 2]));
+        }
     }
 }
 

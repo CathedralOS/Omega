@@ -1671,6 +1671,7 @@ mod tests {
                             size_bytes: 8,
                         },
                 },
+                allocated_facts: Default::default(),
                 use_vex_xmm_saves: false,
             }]);
         let instruction = EditableInstruction {
@@ -2431,6 +2432,7 @@ mod tests {
                         size_bytes: 8,
                     },
                 },
+                allocated_facts: Default::default(),
                 use_vex_xmm_saves: false,
             }]);
         frame.post_allocation_machine =

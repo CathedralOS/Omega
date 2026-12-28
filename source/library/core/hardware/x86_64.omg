@@ -21,6 +21,13 @@ public data Feature [copy] {
     case Avx512Vnni;
     case Bmi2;
     case Bmi1;
+    case Lzcnt;
+    case Popcnt;
+    case Movbe;
+    case Adx;
+    case Avx512Vbmi;
+    case Avx512Vbmi2;
+    case Avx512Bitalg;
 }
 
 public machine cpu_supports(

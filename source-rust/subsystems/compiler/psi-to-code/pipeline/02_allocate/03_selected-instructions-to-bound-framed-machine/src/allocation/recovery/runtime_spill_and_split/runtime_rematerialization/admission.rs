@@ -7,11 +7,11 @@ use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 use selected_instructions::{
-    FrameStorageSlotId, LocalStorageSlotId, RematerializationClass, SelectedCasePayloadTransport,
-    SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionProvenance, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
-    SelectedStructuralTransport, SelectedValueTransport, VirtualRegister, VirtualRegisterId,
-    VirtualRegisterOrigin,
+    FrameStorageSlotId, LocalStorageSlotId, ObligationSafety, RematTier, RematerializationClass,
+    SelectedCasePayloadTransport, SelectedFunction, SelectedInstruction, SelectedInstructionId,
+    SelectedInstructionKind, SelectedInstructionProvenance, SelectedMemoryAccessOrigin,
+    SelectedMemoryAccessRole, SelectedStructuralTransport, SelectedValueTransport, VirtualRegister,
+    VirtualRegisterId, VirtualRegisterOrigin,
 };
 use semantic_vocabulary::{OperationId, PlaceId, ScalarType, ValueId};
 
@@ -254,39 +254,44 @@ pub(crate) fn admit_in_batch<'source>(
     )
 }
 
-/// Only encodings that preserve flags for every legal assignment, including
-/// when the destination aliases an input. For example, a shift by one can
-/// become SHL instead of LEA after coloring and must stay out of this list.
-pub(crate) fn x86_scalar_input_count(
+// Recovery's candidate ranking still imports this name and only tests
+// `is_some()`. Admission now derives arity from the target constraint.
+pub(crate) use candidate_tier as x86_scalar_input_count;
+
+pub(crate) fn candidate_tier(
     architecture: target::Architecture,
     kind: SelectedInstructionKind,
-) -> Option<usize> {
-    use SelectedInstructionKind as Kind;
-    if architecture != target::Architecture::X86_64 {
-        return None;
+) -> Option<RematTier> {
+    let properties = kind.algebraic_properties();
+    match properties.remat_tier {
+        RematTier::Never => return None,
+        RematTier::ReadOnlyMemory => return Some(RematTier::ReadOnlyMemory),
+        RematTier::ZeroCostConstant | RematTier::CheapAddress | RematTier::CheapSingleAlu => {
+            if !properties.is_pure_value_op
+                || properties.obligation_safety != ObligationSafety::AlwaysTotal
+            {
+                return None;
+            }
+        }
     }
-    if matches!(
-        kind,
-        Kind::AddShiftedLeftI64 { shift: 1..=3 } | Kind::ByteViewAddress | Kind::WrappingAddI64
-    ) {
-        return Some(2);
+    // The x86 address rows describe flag-preserving LEAs. Keep their
+    // displacement and scale limits even when the flags are dead.
+    if architecture == target::Architecture::X86_64 {
+        use SelectedInstructionKind as Kind;
+        if (matches!(kind, Kind::AddressOffset { .. })
+            && !super::single_lea_offset(architecture, kind))
+            || matches!(kind, Kind::AddShiftedLeftI64 { shift } if !(1..=3).contains(&shift))
+        {
+            return None;
+        }
+        if let Kind::WrappingSubtractI64Immediate { immediate } = kind
+            && !matches!(immediate, semantic_vocabulary::IntegerValue::Unsigned(value)
+                if value <= i32::MAX as u128)
+        {
+            return None;
+        }
     }
-    let extension = matches!(
-        kind,
-        Kind::ZeroExtendU8
-            | Kind::ZeroExtendU16
-            | Kind::ZeroExtendU32
-            | Kind::SignExtendI8
-            | Kind::SignExtendI16
-            | Kind::SignExtendI32
-    );
-    let subtract = matches!(
-        kind,
-        Kind::WrappingSubtractI64Immediate {
-            immediate: semantic_vocabulary::IntegerValue::Unsigned(value)
-        } if value <= i32::MAX as u128
-    );
-    (extension || subtract || super::single_lea_offset(architecture, kind)).then_some(1)
+    Some(properties.remat_tier)
 }
 
 fn admit_inner<'source>(
@@ -348,7 +353,6 @@ fn admit_inner<'source>(
         .ok_or(RuntimeRematerializationError::UnsupportedValue)?;
     let keys = environment.selected_keys_ref();
     let mut initializer = None;
-    let mut input_count = 0;
     let abi_stack_alignment_bytes = 16u16;
     let mut frame_address_alignment_is_one = false;
     let valid_pure_lineage = || match lineage {
@@ -368,73 +372,35 @@ fn admit_inner<'source>(
             .iter()
             .any(|access| access.instruction == definition),
     };
-    let remat_class = defined_instruction.kind.rematerialization_class();
-    let is_pure_constant = defined_instruction
-        .kind
-        .is_pure_constant_rematerialization();
-    let scalar_inputs =
-        x86_scalar_input_count(environment.target().architecture, defined_instruction.kind);
-    let row_key = match remat_class {
-        RematerializationClass::MaterializeI64 => {
-            let scalar_payload = match victim.scalar_type {
-                ScalarType::Callable(_) | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => {
-                    true
-                }
-                ScalarType::Integer(integer) => {
-                    matches!(integer.bits(), Some(1..=64))
-                }
-            };
+    let kind = defined_instruction.kind;
+    let tier = candidate_tier(environment.target().architecture, kind)
+        .ok_or(RuntimeRematerializationError::UnsupportedValue)?;
+    let remat_class = kind.rematerialization_class();
+    let is_pure_constant = tier == RematTier::ZeroCostConstant;
+    let register_recipe = matches!(tier, RematTier::CheapSingleAlu | RematTier::CheapAddress)
+        && remat_class == RematerializationClass::None;
+
+    // The tier admits the recipe. Storage and broadcast classes identify
+    // additional evidence the generic register checks cannot establish.
+    let input_count = match tier {
+        RematTier::ZeroCostConstant => {
+            let invalid_integer = remat_class == RematerializationClass::MaterializeI64
+                && matches!(victim.scalar_type, ScalarType::Integer(integer)
+                    if !matches!(integer.bits(), Some(1..=64)));
+            let invalid_float = remat_class
+                == RematerializationClass::MaterializeScalarFloatImmediate
+                && !matches!(victim.scalar_type, ScalarType::IeeeFloat(_));
             if !valid_pure_lineage()
-                || !scalar_payload
+                || invalid_integer
+                || invalid_float
                 || !function.blocks.has_materialize_definition(register)
                 || has_memory_access()
             {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
-            keys.materialize_i64
+            0
         }
-        RematerializationClass::MaterializeScalarFloatImmediate => {
-            if !valid_pure_lineage()
-                || !matches!(victim.scalar_type, ScalarType::IeeeFloat(_))
-                || !function.blocks.has_materialize_definition(register)
-                || has_memory_access()
-            {
-                return Err(RuntimeRematerializationError::UnsupportedValue);
-            }
-            keys.materialize_scalar_float_immediate
-                .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
-        }
-        RematerializationClass::PackedMaterializeZero => {
-            if !valid_pure_lineage()
-                || !function.blocks.has_materialize_definition(register)
-                || has_memory_access()
-            {
-                return Err(RuntimeRematerializationError::UnsupportedValue);
-            }
-            keys.packed_materialize_zero
-                .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
-        }
-        RematerializationClass::PackedMaterializeZero256 => {
-            if !valid_pure_lineage()
-                || !function.blocks.has_materialize_definition(register)
-                || has_memory_access()
-            {
-                return Err(RuntimeRematerializationError::UnsupportedValue);
-            }
-            keys.packed_materialize_zero_256
-                .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
-        }
-        RematerializationClass::PackedMaterializeZero512 => {
-            if !valid_pure_lineage()
-                || !function.blocks.has_materialize_definition(register)
-                || has_memory_access()
-            {
-                return Err(RuntimeRematerializationError::UnsupportedValue);
-            }
-            keys.packed_materialize_zero_512
-                .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
-        }
-        RematerializationClass::LocalFrameAddress => {
+        RematTier::CheapAddress if remat_class == RematerializationClass::LocalFrameAddress => {
             let SelectedInstructionKind::FrameAddress {
                 slot: FrameStorageSlotId::Local(slot),
                 byte_offset,
@@ -536,10 +502,9 @@ fn admit_inner<'source>(
                     check_access(access)?;
                 }
             }
-            keys.frame_address
-                .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+            0
         }
-        RematerializationClass::IncomingFrameAddress => {
+        RematTier::CheapAddress if remat_class == RematerializationClass::IncomingFrameAddress => {
             if local_batch
                 || !valid_pure_lineage()
                 || !matches!(victim.scalar_type, ScalarType::Integer(integer) if integer.bits() == Some(64))
@@ -548,67 +513,24 @@ fn admit_inner<'source>(
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
             frame_address_alignment_is_one = true;
-            keys.frame_address
-                .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+            0
         }
-        RematerializationClass::ByteLiteralImageAddress => {
+        RematTier::CheapAddress
+            if remat_class == RematerializationClass::ByteLiteralImageAddress =>
+        {
             if local_batch || !valid_pure_lineage() || has_memory_access() {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
-            keys.byte_literal_image_address
-                .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+            0
         }
-        RematerializationClass::IncomingFrameLoad => {
+        RematTier::ReadOnlyMemory if remat_class == RematerializationClass::IncomingFrameLoad => {
             if local_batch || !valid_pure_lineage() || has_memory_access() {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
             frame_address_alignment_is_one = true;
-            let incoming_key = if matches!(
-                defined_instruction.kind,
-                SelectedInstructionKind::Load64Frame {
-                    slot: FrameStorageSlotId::Incoming { .. },
-                    ..
-                }
-            ) {
-                keys.load64_frame
-            } else if matches!(
-                defined_instruction.kind,
-                SelectedInstructionKind::Load32Frame {
-                    slot: FrameStorageSlotId::Incoming { .. },
-                    ..
-                }
-            ) {
-                keys.load32_frame
-            } else if matches!(
-                defined_instruction.kind,
-                SelectedInstructionKind::Load16Frame {
-                    slot: FrameStorageSlotId::Incoming { .. },
-                    ..
-                }
-            ) {
-                keys.load16_frame
-            } else if matches!(
-                defined_instruction.kind,
-                SelectedInstructionKind::Load8Frame {
-                    slot: FrameStorageSlotId::Incoming { .. },
-                    ..
-                }
-            ) {
-                keys.load8_frame
-            } else if matches!(
-                defined_instruction.kind,
-                SelectedInstructionKind::LoadFloat64Frame {
-                    slot: FrameStorageSlotId::Incoming { .. },
-                    ..
-                }
-            ) {
-                keys.load_float64_frame
-            } else {
-                return Err(RuntimeRematerializationError::UnsupportedValue);
-            };
-            incoming_key.ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+            0
         }
-        RematerializationClass::PackedBroadcastGpr => {
+        RematTier::CheapSingleAlu if remat_class == RematerializationClass::PackedBroadcastGpr => {
             let [scalar, _] = defined_instruction.operands.as_slice() else {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             };
@@ -629,29 +551,9 @@ fn admit_inner<'source>(
             {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
-            input_count = 1;
-            // Wide GPR broadcasts use the corresponding GPR-to-vector load row.
-            let key = if matches!(
-                defined_instruction.kind,
-                SelectedInstructionKind::PackedBroadcastGpr512 { .. }
-            ) {
-                keys.packed_load_512
-            } else if matches!(
-                defined_instruction.kind,
-                SelectedInstructionKind::PackedBroadcastGpr256 { .. }
-            ) {
-                keys.packed_load_256
-            } else if matches!(
-                defined_instruction.kind,
-                SelectedInstructionKind::PackedBroadcastGpr { .. }
-            ) {
-                keys.packed_broadcast_gpr
-            } else {
-                return Err(RuntimeRematerializationError::UnsupportedValue);
-            };
-            key.ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+            1
         }
-        RematerializationClass::ReadOnlyPackedLoad => {
+        RematTier::ReadOnlyMemory if remat_class == RematerializationClass::ReadOnlyPackedLoad => {
             if local_batch || !valid_pure_lineage() {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
@@ -677,41 +579,33 @@ fn admit_inner<'source>(
             ) {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
-            input_count = 1;
-            let load_key = if matches!(
-                defined_instruction.kind,
-                SelectedInstructionKind::PackedLoad512 { .. }
-            ) {
-                keys.packed_load_512
-            } else if matches!(
-                defined_instruction.kind,
-                SelectedInstructionKind::PackedLoad256 { .. }
-            ) {
-                keys.packed_load_256
-            } else if matches!(
-                defined_instruction.kind,
-                SelectedInstructionKind::PackedLoad128 { .. }
-            ) {
-                keys.packed_load_128
-            } else {
-                return Err(RuntimeRematerializationError::UnsupportedValue);
-            };
-            load_key.ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+            1
         }
-        RematerializationClass::None => {
-            input_count = scalar_inputs.ok_or(RuntimeRematerializationError::UnsupportedValue)?;
-            if local_batch || !valid_pure_lineage() || has_memory_access() {
+        RematTier::CheapSingleAlu | RematTier::CheapAddress => {
+            if !register_recipe || local_batch || !valid_pure_lineage() || has_memory_access() {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
-            keys.for_semantic(selected_instructions::instructions::machine_semantic_kind(
-                defined_instruction.kind,
-            ))
-            .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+            // Every input must already be live at each insertion and have a
+            // unique definition dominating the computation (checked below).
+            defined_instruction
+                .operands
+                .len()
+                .checked_sub(1)
+                .filter(|&count| count != 0)
+                .ok_or(RuntimeRematerializationError::UnsupportedValue)?
+        }
+        RematTier::Never | RematTier::ReadOnlyMemory => {
+            return Err(RuntimeRematerializationError::UnsupportedValue);
         }
     };
     if local_batch && initializer.is_none() {
         return Err(RuntimeRematerializationError::UnsupportedValue);
     }
+    let row_key = keys
+        .for_semantic(selected_instructions::instructions::machine_semantic_kind(
+            kind,
+        ))
+        .ok_or(RuntimeRematerializationError::ConstraintMismatch)?;
     let row = environment
         .constraint(row_key)
         .ok_or(RuntimeRematerializationError::ConstraintMismatch)?;
@@ -761,8 +655,8 @@ fn admit_inner<'source>(
                 .implicit_uses
                 .iter()
                 .any(|unit| row.clobbers.contains(unit)))
-        || ((is_pure_constant || scalar_inputs.is_some())
-            && (!row.implicit_uses.is_empty() || !row.clobbers.is_empty()))
+        || ((is_pure_constant || register_recipe) && !row.implicit_uses.is_empty())
+        || (is_pure_constant && !row.clobbers.is_empty())
         || row_operand.access != RegisterOperandAccess::Def
         || row_operand.class != victim.class
         || row_operand.fixed_view.is_some()
@@ -950,9 +844,9 @@ fn admit_inner<'source>(
                 }
             }
         }
-        // Scalar recipes handle instruction reads only. An outgoing argument
+        // Register recipes require all inputs live at instruction reads. An outgoing argument
         // or a terminator use would need a separate proof of input liveness.
-        if scalar_inputs.is_some() && uses != previous_uses {
+        if register_recipe && uses != previous_uses {
             return Err(RuntimeRematerializationError::UnsupportedUse);
         }
         if let Some((start_idx, end_idx)) = function
@@ -997,7 +891,7 @@ fn admit_inner<'source>(
                                 continue;
                             }
                             // Foreign-call bindings retain a separate producer identity.
-                            if scalar_inputs.is_some()
+                            if register_recipe
                                 && matches!(
                                     instruction.kind,
                                     SelectedInstructionKind::NormalizedForeignCall { .. }
@@ -1033,7 +927,7 @@ fn admit_inner<'source>(
             }
         }
         if uses != previous_uses {
-            if scalar_inputs.is_some() {
+            if register_recipe {
                 let (last_use, _) =
                     body_use.ok_or(RuntimeRematerializationError::UnsupportedUse)?;
                 if !inputs.iter().all(|input| {
@@ -1056,7 +950,7 @@ fn admit_inner<'source>(
     // Rebuilding a fresh copy immediately before its only consumer makes
     // no progress, even when the consumer reads that copy more than once.
     if !inputs.is_empty()
-        && (scalar_inputs.is_some() || uses == 1)
+        && (register_recipe || uses == 1)
         && use_blocks.as_slice() == [block_index]
         && function
             .blocks
@@ -1071,7 +965,7 @@ fn admit_inner<'source>(
     {
         return Err(RuntimeRematerializationError::UnsupportedValue);
     }
-    if scalar_inputs.is_some() {
+    if register_recipe {
         for (position, input) in inputs.iter().enumerate() {
             if inputs[..position]
                 .iter()
@@ -1151,8 +1045,8 @@ fn admit_inner<'source>(
             }
         }
     } else if track_positions {
-        // x86-64 `FrameAddress` with `alignment_bytes != 1` clobbers the
-        // condition flags, so no copy may land where a flag value is still live.
+        // Both ALU instructions and over-aligned frame addresses can
+        // overwrite flags. Verify every insertion before copying the row.
         unit_effects::preserve_live_units(
             function_index,
             function,

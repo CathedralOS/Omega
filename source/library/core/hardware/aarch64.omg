@@ -5,6 +5,14 @@ public data Feature [copy] {
     case Pmull;
     case Sha3;
     case Sve;
+    case Lse;
+    case Fp16;
+    case Rdm;
+    case Crc32;
+    case Aes;
+    case Sha2;
+    case I8mm;
+    case Cssc;
 }
 
 public machine cpu_supports(

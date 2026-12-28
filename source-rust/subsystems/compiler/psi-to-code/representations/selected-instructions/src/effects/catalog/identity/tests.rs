@@ -858,7 +858,7 @@ macro_rules! pinned_family_tags {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 720] = pinned_family_tags! {
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 726] = pinned_family_tags! {
     unit {
         InterruptControl => 256, MemoryFence => 257, CpuPause => 1902, PrefetchRead => 1903,
         InvokeNoNormal => 258, GlobalDescriptorTableLoad => 259,
@@ -1114,6 +1114,12 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 720] = p
         WrappingRemainderI64 => 57, WrappingAddI64 => 58, NormalizedForeignCall => 87,
         ExactMultiplyI64 => 88, ExactRemainderU64 => 89, WrappingSubtractI64 => 90,
         WrappingMultiplyI64 => 91, WrappingDivideI64 => 92, BitwiseOrI64 => 93,
+        LzcntU64 => 2050,
+        LzcntU32 => 2051,
+        LeadingZerosNonZeroU64 => 2052,
+        LeadingZerosNonZeroU32 => 2053,
+        TrailingZerosNonZeroU64 => 2054,
+        TrailingZerosNonZeroU32 => 2055,
         BitwiseNotI64 => 94, Bmi1TrailingZerosU64 => 1991, Bmi1TrailingZerosU32 => 1992,
         PackedMovemaskU8x32Reg => 2025, PackedSrlI16x16Reg => 2026, CountOnesU64 => 2027,
         CountOnesU32 => 2028, Sse42CountOnesU64 => 2029, Sse42CountOnesU32 => 2030,
