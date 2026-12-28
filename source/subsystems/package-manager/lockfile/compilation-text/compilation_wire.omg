@@ -67,7 +67,20 @@ public data CompilationRecoveryResult [copy] {
 
 data WriteCursor [copy] {
     ok: bool8;
-    pos: u64;
+    position: u64;
+    limit: u64;
+    dry_run: bool8;
+}
+
+data TextReader [copy] {
+    status: u64;
+    position: u64;
+    dry_run: bool8;
+}
+
+data ByteSpan [copy] {
+    offset: u64;
+    length: u64;
 }
 
 data LineSplit [copy] {
@@ -78,7 +91,7 @@ data LineSplit [copy] {
 
 data SpaceSplit [copy] {
     found: bool8;
-    space_pos: u64;
+    space_position: u64;
 }
 
 data HexDigestResult [copy] {
@@ -91,29 +104,14 @@ data U64ParseResult [copy] {
     value: u64;
 }
 
-data SectionReadResult [copy] {
-    ok: bool8;
-    payload_offset: u64;
-    payload_length: u64;
-    next_offset: u64;
+data OptionalDigest [copy] {
+    present: bool8;
+    digest: [u8; 32];
 }
 
-data ClassMaskReadResult [copy] {
-    status: u64;
-    class_mask: u16;
-    next_offset: u64;
-}
-
-data PermLoopResult [copy] {
-    status: u64;
-    next_offset: u64;
-    perm_used: u64;
-}
-
-data BindingLoopResult [copy] {
-    status: u64;
-    next_offset: u64;
-    perm_used: u64;
+data RecoveryCounters [copy] {
+    permission_used: u64;
+    native_byte_count: u64;
 }
 
 public machine is_valid_role_tag(
@@ -215,7 +213,7 @@ machine bytes_equal(
     }
 }
 
-machine bytes_lt_loop(
+machine bytes_less_than_loop(
     left: @[u8],
     right: @[u8],
     byte_index: u64
@@ -230,27 +228,27 @@ machine bytes_lt_loop(
             match {
                 left[byte_index] < right[byte_index] -> true,
                 left[byte_index] > right[byte_index] -> false,
-                _ -> bytes_lt_loop(left, right, byte_index + 1u64)
+                _ -> bytes_less_than_loop(left, right, byte_index + 1u64)
             }
     };
     outcome
 }
 
-machine bytes_strictly_lt(
+machine bytes_strictly_less_than(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    bytes_lt_loop(left, right, 0u64)
+    bytes_less_than_loop(left, right, 0u64)
 }
 
 machine popcount_u16_mask(
     mask: u16
 ) -> u64 {
-    let x0: u64 = mask as u64;
-    let x1: u64 = (x0 & 0x5555u64) +% ((x0 >> 1u64) & 0x5555u64);
-    let x2: u64 = (x1 & 0x3333u64) +% ((x1 >> 2u64) & 0x3333u64);
-    let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0fu64;
-    (x3 +% (x3 >> 8u64)) & 0x1fu64
+    let bits: u64 = mask as u64;
+    let pairs: u64 = (bits & 0x5555u64) +% ((bits >> 1u64) & 0x5555u64);
+    let nibbles: u64 = (pairs & 0x3333u64) +% ((pairs >> 2u64) & 0x3333u64);
+    let bytes: u64 = (nibbles +% (nibbles >> 4u64)) & 0x0f0fu64;
+    (bytes +% (bytes >> 8u64)) & 0x1fu64
 }
 
 machine hex_nibble(
@@ -284,59 +282,69 @@ machine copy_bytes_at(
     };
 }
 
-machine append_slice(
+// =========================================================================
+// Unified dry-run / emit writer matching `lockfile/text/compilation.rs::write`
+// =========================================================================
+
+machine write_slice(
     output: @mutable [u8],
-    cursor: WriteCursor,
-    bytes: @[u8],
-    max_bytes: u64
-) -> WriteCursor
-    requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
-    let outcome: WriteCursor = match !cursor.ok || bytes.length > output.length - cursor.pos || cursor.pos > max_bytes || bytes.length > max_bytes - cursor.pos {
-        true -> WriteCursor { ok: false, pos: cursor.pos },
+    cursor: @mutable WriteCursor,
+    bytes: @[u8]
+) {
+    match !cursor.ok || cursor.position > cursor.limit || bytes.length > cursor.limit - cursor.position {
+        true -> {
+            cursor.ok = false;
+        },
         false -> {
-            copy_bytes_at(output, cursor.pos, bytes, 0u64);
-            WriteCursor { ok: true, pos: cursor.pos + bytes.length }
+            match cursor.dry_run {
+                true -> {
+                    cursor.position = cursor.position + bytes.length;
+                },
+                false -> {
+                    match cursor.position <= output.length && bytes.length <= output.length - cursor.position {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            copy_bytes_at(output, cursor.position, bytes, 0u64);
+                            cursor.position = cursor.position + bytes.length;
+                        }
+                    };
+                }
+            };
         }
     };
-    outcome
 }
 
-machine append_hex_bytes_loop(
+machine write_hex_bytes_loop(
     output: @mutable [u8],
-    cursor: WriteCursor,
+    cursor: @mutable WriteCursor,
     raw: @[u8],
-    byte_index: u64,
-    max_bytes: u64
-) -> WriteCursor
-    requires cursor.pos <= output.length
+    byte_index: u64
+)
     requires byte_index <= raw.length
-    ensures result.pos <= output.length
     terminates by raw.length - byte_index
 {
-    let outcome: WriteCursor = match byte_index < raw.length && cursor.ok {
-        false -> cursor,
+    match byte_index < raw.length && cursor.ok {
+        false -> {},
         true -> {
-            let byte: u8 = raw[byte_index];
-            let pair: [u8; 2] = [hex_nibble((byte >> 4u8) & 15u8), hex_nibble(byte & 15u8)];
-            let next_c: WriteCursor = append_slice(output, cursor, @pair[..], max_bytes);
-            append_hex_bytes_loop(output, next_c, raw, byte_index + 1u64, max_bytes)
+            let raw_byte: u8 = raw[byte_index];
+            let hex_pair: [u8; 2] = [
+                hex_nibble((raw_byte >> 4u8) & 15u8),
+                hex_nibble(raw_byte & 15u8)
+            ];
+            write_slice(output, cursor, @hex_pair[..]);
+            write_hex_bytes_loop(output, cursor, raw, byte_index + 1u64)
         }
     };
-    outcome
 }
 
-machine append_hex_digest(
+machine write_hex_digest(
     output: @mutable [u8],
-    cursor: WriteCursor,
-    digest: @[u8; 32],
-    max_bytes: u64
-) -> WriteCursor
-    requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
-    append_hex_bytes_loop(output, cursor, @digest[..], 0u64, max_bytes)
+    cursor: @mutable WriteCursor,
+    digest: @[u8; 32]
+) {
+    write_hex_bytes_loop(output, cursor, @digest[..], 0u64);
 }
 
 machine count_decimal_digits_loop(
@@ -355,7 +363,7 @@ machine count_decimal_digits_loop(
     }
 }
 
-machine write_decimal_rev_loop(
+machine write_decimal_reverse_loop(
     buffer: @mutable [u8; 20],
     position: u64,
     value: u64
@@ -364,473 +372,225 @@ machine write_decimal_rev_loop(
     terminates by position
 {
     buffer[position] = ((value % 10u64) as u8) + ASCII_ZERO;
-    transition position > 0u64 {
+    match position > 0u64 {
         false -> {},
-        true -> write_decimal_rev_loop(buffer, position - 1u64, value / 10u64)
-    }
+        true -> write_decimal_reverse_loop(buffer, position - 1u64, value / 10u64)
+    };
 }
 
-machine append_u64_decimal(
+machine write_u64_decimal(
     output: @mutable [u8],
-    cursor: WriteCursor,
-    value: u64,
-    max_bytes: u64
-) -> WriteCursor
-    requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
-    let digits: u64 = count_decimal_digits_loop(value, 1u64);
-    mutable buffer: [u8; 20] = zero_value::<[u8; 20]>();
-    write_decimal_rev_loop(@mutable buffer, digits - 1u64, value);
-    append_slice(output, cursor, @buffer[0u64..digits], max_bytes)
+    cursor: @mutable WriteCursor,
+    value: u64
+) {
+    let digit_count: u64 = count_decimal_digits_loop(value, 1u64);
+    mutable decimal_buffer: [u8; 20] = zero_value::<[u8; 20]>();
+    write_decimal_reverse_loop(@mutable decimal_buffer, digit_count - 1u64, value);
+    write_slice(output, cursor, @decimal_buffer[0u64..digit_count]);
 }
 
-machine append_row_str(
+machine write_row_text(
     output: @mutable [u8],
-    cursor: WriteCursor,
+    cursor: @mutable WriteCursor,
     label: @[u8],
-    value: @[u8],
-    max_bytes: u64
-) -> WriteCursor
-    requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
-    let after_label: WriteCursor = append_slice(output, cursor, label, max_bytes);
-    let after_separator: WriteCursor = append_slice(output, after_label, " ", max_bytes);
-    let after_value: WriteCursor = append_slice(output, after_separator, value, max_bytes);
-    append_slice(output, after_value, "\n", max_bytes)
+    value: @[u8]
+) {
+    write_slice(output, cursor, label);
+    write_slice(output, cursor, " ");
+    write_slice(output, cursor, value);
+    write_slice(output, cursor, "\n");
 }
 
-machine append_row_u64(
+machine write_row_u64(
     output: @mutable [u8],
-    cursor: WriteCursor,
+    cursor: @mutable WriteCursor,
     label: @[u8],
-    value: u64,
-    max_bytes: u64
-) -> WriteCursor
-    requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
-    let after_label: WriteCursor = append_slice(output, cursor, label, max_bytes);
-    let after_separator: WriteCursor = append_slice(output, after_label, " ", max_bytes);
-    let after_value: WriteCursor = append_u64_decimal(output, after_separator, value, max_bytes);
-    append_slice(output, after_value, "\n", max_bytes)
+    value: u64
+) {
+    write_slice(output, cursor, label);
+    write_slice(output, cursor, " ");
+    write_u64_decimal(output, cursor, value);
+    write_slice(output, cursor, "\n");
 }
 
-machine append_row_digest(
+machine write_row_digest(
     output: @mutable [u8],
-    cursor: WriteCursor,
+    cursor: @mutable WriteCursor,
     label: @[u8],
-    digest: @[u8; 32],
-    max_bytes: u64
-) -> WriteCursor
-    requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
-    let after_label: WriteCursor = append_slice(output, cursor, label, max_bytes);
-    let after_separator: WriteCursor = append_slice(output, after_label, " ", max_bytes);
-    let after_digest: WriteCursor = append_hex_digest(output, after_separator, digest, max_bytes);
-    append_slice(output, after_digest, "\n", max_bytes)
+    digest: @[u8; 32]
+) {
+    write_slice(output, cursor, label);
+    write_slice(output, cursor, " ");
+    write_hex_digest(output, cursor, digest);
+    write_slice(output, cursor, "\n");
 }
 
 // Length-delimited section matching `lockfile/text/framing.rs::Writer::section`:
 // `<label> <len>\n<payload_bytes>` with NO trailing newline appended after payload.
-machine append_framed_section(
+machine write_framed_section(
     output: @mutable [u8],
-    cursor: WriteCursor,
+    cursor: @mutable WriteCursor,
     label: @[u8],
-    payload: @[u8],
-    max_bytes: u64
-) -> WriteCursor
-    requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
-    let after_length: WriteCursor = append_row_u64(output, cursor, label, payload.length, max_bytes);
-    append_slice(output, after_length, payload, max_bytes)
+    payload: @[u8]
+) {
+    write_row_u64(output, cursor, label, payload.length);
+    write_slice(output, cursor, payload);
 }
 
-machine append_class_rows_loop(
+machine write_class_rows_loop(
     output: @mutable [u8],
-    cursor: WriteCursor,
+    cursor: @mutable WriteCursor,
     class_mask: u16,
-    bit_index: u64,
-    max_bytes: u64
-) -> WriteCursor
-    requires cursor.pos <= output.length
+    bit_index: u64
+)
     requires bit_index <= MAX_AUTHORITY_CLASS_COUNT
-    ensures result.pos <= output.length
     terminates by MAX_AUTHORITY_CLASS_COUNT - bit_index
 {
-    let outcome: WriteCursor = match bit_index < MAX_AUTHORITY_CLASS_COUNT && cursor.ok {
-        false -> cursor,
+    match bit_index < MAX_AUTHORITY_CLASS_COUNT && cursor.ok {
+        false -> {},
         true -> {
-            let bit: u16 = 1u16 << (bit_index as u16);
-            let next_c: WriteCursor = match (class_mask & bit) != 0u16 {
-                true -> append_row_u64(output, cursor, "class", bit_index, max_bytes),
-                false -> cursor
+            let class_bit: u16 = 1u16 << (bit_index as u16);
+            match (class_mask & class_bit) != 0u16 {
+                true -> write_row_u64(output, cursor, "class", bit_index),
+                false -> {}
             };
-            append_class_rows_loop(output, next_c, class_mask, bit_index + 1u64, max_bytes)
+            write_class_rows_loop(output, cursor, class_mask, bit_index + 1u64)
         }
     };
-    outcome
 }
 
-machine encode_permissions_loop(
+machine write_permissions_loop(
     output: @mutable [u8],
-    cursor: WriteCursor,
-    perms: @[CanonicalPermissionRecord],
+    cursor: @mutable WriteCursor,
+    permissions: @[CanonicalPermissionRecord],
     text_pool: @[u8],
     base_offset: u64,
-    rel_index: u64,
-    perm_count: u64,
-    max_bytes: u64
-) -> WriteCursor
-    requires cursor.pos <= output.length
-    requires base_offset <= perms.length
-    requires perm_count <= perms.length - base_offset
-    requires rel_index <= perm_count
-    ensures result.pos <= output.length
-    terminates by perm_count - rel_index
+    relative_index: u64,
+    permission_count: u64
+)
+    requires base_offset <= permissions.length
+    requires permission_count <= permissions.length - base_offset
+    requires relative_index <= permission_count
+    terminates by permission_count - relative_index
 {
-    let outcome: WriteCursor = match rel_index < perm_count && cursor.ok {
-        false -> cursor,
+    match relative_index < permission_count && cursor.ok {
+        false -> {},
         true -> {
-            let p_idx: u64 = base_offset + rel_index;
-            let perm: CanonicalPermissionRecord = perms[p_idx];
-            let requirement_text_offset: u64 = perm.requirement_offset;
-            let requirement_text_length: u64 = perm.requirement_length;
-            match requirement_text_offset <= text_pool.length && requirement_text_length <= text_pool.length - requirement_text_offset {
-                false -> WriteCursor { ok: false, pos: cursor.pos },
+            let permission_index: u64 = base_offset + relative_index;
+            let permission: CanonicalPermissionRecord = permissions[permission_index];
+            let requirement_offset: u64 = permission.requirement_offset;
+            let requirement_length: u64 = permission.requirement_length;
+            match requirement_offset <= text_pool.length && requirement_length <= text_pool.length - requirement_offset {
+                false -> {
+                    cursor.ok = false;
+                },
                 true -> {
-                    let requirement_bytes: @[u8] = slice_span(text_pool, requirement_text_offset, requirement_text_length);
-                    let order_ok: bool8 = match rel_index == 0u64 {
+                    let requirement_bytes: @[u8] = slice_span(text_pool, requirement_offset, requirement_length);
+                    let order_valid: bool8 = match relative_index == 0u64 {
                         true -> true,
                         false -> {
-                            let prev: CanonicalPermissionRecord = perms[p_idx - 1u64];
-                            let previous_offset: u64 = prev.requirement_offset;
-                            let previous_length: u64 = prev.requirement_length;
+                            let previous_permission: CanonicalPermissionRecord = permissions[permission_index - 1u64];
+                            let previous_offset: u64 = previous_permission.requirement_offset;
+                            let previous_length: u64 = previous_permission.requirement_length;
                             match previous_offset <= text_pool.length && previous_length <= text_pool.length - previous_offset {
                                 false -> false,
-                                true -> bytes_strictly_lt(slice_span(text_pool, previous_offset, previous_length), requirement_bytes)
+                                true -> bytes_strictly_less_than(slice_span(text_pool, previous_offset, previous_length), requirement_bytes)
                             }
                         }
                     };
-                    match !order_ok {
-                        true -> WriteCursor { ok: false, pos: cursor.pos },
-                        false -> {
-                            let after_schema: WriteCursor = append_row_digest(output, cursor, "schema", @perm.schema, max_bytes);
-                            let after_request_bytes: WriteCursor = append_framed_section(output, after_schema, "requirement", requirement_bytes, max_bytes);
-                            let class_count: u64 = popcount_u16_mask(perm.class_mask);
-                            let after_class_count: WriteCursor = append_row_u64(output, after_request_bytes, "classes", class_count, max_bytes);
-                            let after_class_rows_loop: WriteCursor = append_class_rows_loop(output, after_class_count, perm.class_mask, 0u64, max_bytes);
-                            encode_permissions_loop(output, after_class_rows_loop, perms, text_pool, base_offset, rel_index + 1u64, perm_count, max_bytes)
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine encode_bindings_loop(
-    output: @mutable [u8],
-    cursor: WriteCursor,
-    bindings: @[CanonicalBindingRecord],
-    perms: @[CanonicalPermissionRecord],
-    text_pool: @[u8],
-    binding_index: u64,
-    binding_count: u64,
-    max_bytes: u64
-) -> WriteCursor
-    requires cursor.pos <= output.length
-    requires binding_count <= bindings.length
-    requires binding_index <= binding_count
-    ensures result.pos <= output.length
-    terminates by binding_count - binding_index
-{
-    let outcome: WriteCursor = match binding_index < binding_count && cursor.ok {
-        false -> cursor,
-        true -> {
-            let right: CanonicalBindingRecord = bindings[binding_index];
-            let valid_b: bool8 = is_valid_role_tag(right.role_tag) && digest_is_nonzero(@right.owner) && right.declaration_length > 0u64 && right.declaration_offset <= text_pool.length
-                && right.declaration_length <= text_pool.length - right.declaration_offset && right.perm_offset <= perms.length && right.perm_count <= perms.length - right.perm_offset;
-            match !valid_b {
-                true -> WriteCursor { ok: false, pos: cursor.pos },
-                false -> {
-                    let declaration_bytes: @[u8] = slice_span(text_pool, right.declaration_offset, right.declaration_length);
-                    let after_role_tag: WriteCursor = append_row_u64(output, cursor, "role", right.role_tag, max_bytes);
-                    let after_owner: WriteCursor = append_row_digest(output, after_role_tag, "owner", @right.owner, max_bytes);
-                    let after_declaration_bytes: WriteCursor = append_framed_section(output, after_owner, "declaration", declaration_bytes, max_bytes);
-                    let after_schema: WriteCursor = append_row_digest(output, after_declaration_bytes, "schema", @right.schema, max_bytes);
-                    let after_plan: WriteCursor = match right.has_plan {
-                        true -> append_row_digest(output, after_schema, "plan", @right.plan, max_bytes),
-                        false -> append_row_str(output, after_schema, "plan", "none", max_bytes)
-                    };
-                    let after_permission_count: WriteCursor = append_row_u64(output, after_plan, "permissions", right.perm_count, max_bytes);
-                    let after_permissions: WriteCursor = encode_permissions_loop(
-                        output,
-                        after_permission_count,
-                        perms,
-                        text_pool,
-                        right.perm_offset,
-                        0u64,
-                        right.perm_count,
-                        max_bytes
-                    );
-                    encode_bindings_loop(output, after_permissions, bindings, perms, text_pool, binding_index + 1u64, binding_count, max_bytes)
-                }
-            }
-        }
-    };
-    outcome
-}
-
-data CompEncodeBudget [copy] {
-    fits: bool8;
-    remaining: u64;
-}
-
-machine consume_comp_budget(
-    remaining: u64,
-    need: u64
-) -> CompEncodeBudget {
-    transition need <= remaining {
-        true -> CompEncodeBudget { fits: true, remaining: remaining - need },
-        false -> CompEncodeBudget { fits: false, remaining: 0u64 }
-    }
-}
-
-machine measure_class_rows_bytes_loop(
-    class_mask: u16,
-    bit_index: u64,
-    accumulator: u64
-) -> u64
-    requires bit_index <= MAX_AUTHORITY_CLASS_COUNT
-    requires accumulator <= bit_index * 9u64
-    ensures result <= 144u64
-    terminates by MAX_AUTHORITY_CLASS_COUNT - bit_index
-{
-    let outcome: u64 = match bit_index < MAX_AUTHORITY_CLASS_COUNT {
-        false -> accumulator,
-        true -> {
-            let bit: u16 = 1u16 << (bit_index as u16);
-            let add_bytes: u64 = match (class_mask & bit) != 0u16 {
-                false -> 0u64,
-                true ->
-                    match bit_index < 10u64 {
-                        true -> 8u64,
-                        false -> 9u64
-                    }
-            };
-            measure_class_rows_bytes_loop(class_mask, bit_index + 1u64, accumulator + add_bytes)
-        }
-    };
-    outcome
-}
-
-machine measure_encode_permissions_loop(
-    perms: @[CanonicalPermissionRecord],
-    text_pool: @[u8],
-    base_offset: u64,
-    rel_index: u64,
-    perm_count: u64,
-    remaining: u64
-) -> CompEncodeBudget
-    requires base_offset <= perms.length
-    requires perm_count <= perms.length - base_offset
-    requires rel_index <= perm_count
-    terminates by perm_count - rel_index
-{
-    let outcome: CompEncodeBudget = match rel_index < perm_count {
-        false -> CompEncodeBudget { fits: true, remaining: remaining },
-        true -> {
-            let p_idx: u64 = base_offset + rel_index;
-            let perm: CanonicalPermissionRecord = perms[p_idx];
-            let requirement_text_offset: u64 = perm.requirement_offset;
-            let requirement_text_length: u64 = perm.requirement_length;
-            match requirement_text_offset <= text_pool.length && requirement_text_length <= text_pool.length - requirement_text_offset {
-                false -> CompEncodeBudget { fits: false, remaining: 0u64 },
-                true -> {
-                    let requirement_bytes: @[u8] = slice_span(text_pool, requirement_text_offset, requirement_text_length);
-                    let order_ok: bool8 = match rel_index == 0u64 {
-                        true -> true,
-                        false -> {
-                            let prev: CanonicalPermissionRecord = perms[p_idx - 1u64];
-                            let previous_offset: u64 = prev.requirement_offset;
-                            let previous_length: u64 = prev.requirement_length;
-                            match previous_offset <= text_pool.length && previous_length <= text_pool.length - previous_offset {
-                                false -> false,
-                                true -> bytes_strictly_lt(slice_span(text_pool, previous_offset, previous_length), requirement_bytes)
-                            }
-                        }
-                    };
-                    match !order_ok {
-                        true -> CompEncodeBudget { fits: false, remaining: 0u64 },
-                        false -> {
-                            // "schema " + 64 + "\n" (72) + "requirement " + digits(req_len) + "\n" + req_len (13 + digits + req_len)
-                            // + "classes " + digits(class_count) + "\n" (9 + digits) + class_rows_bytes
-                            let requirement_digits: u64 = count_decimal_digits_loop(requirement_text_length, 1u64);
-                            let class_count: u64 = popcount_u16_mask(perm.class_mask);
-                            let cls_digits: u64 = count_decimal_digits_loop(class_count, 1u64);
-                            let cls_rows_bytes: u64 = measure_class_rows_bytes_loop(perm.class_mask, 0u64, 0u64);
-                            let fixed_need: u64 = 94u64 + requirement_digits + cls_digits + cls_rows_bytes;
-                            let compilation_encode_budget: CompEncodeBudget = consume_comp_budget(remaining, fixed_need);
-                            match compilation_encode_budget.fits {
-                                false -> compilation_encode_budget,
-                                true -> {
-                                    let compilation_encode_budget_2: CompEncodeBudget = consume_comp_budget(
-                                        compilation_encode_budget.remaining,
-                                        requirement_text_length
-                                    );
-                                    match compilation_encode_budget_2.fits {
-                                        false -> compilation_encode_budget_2,
-                                        true ->
-                                            measure_encode_permissions_loop(
-                                                perms,
-                                                text_pool,
-                                                base_offset,
-                                                rel_index + 1u64,
-                                                perm_count,
-                                                compilation_encode_budget_2.remaining
-                                            )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_encode_bindings_loop(
-    bindings: @[CanonicalBindingRecord],
-    perms: @[CanonicalPermissionRecord],
-    text_pool: @[u8],
-    binding_index: u64,
-    binding_count: u64,
-    remaining: u64
-) -> CompEncodeBudget
-    requires binding_count <= bindings.length
-    requires binding_index <= binding_count
-    terminates by binding_count - binding_index
-{
-    let outcome: CompEncodeBudget = match binding_index < binding_count {
-        false -> CompEncodeBudget { fits: true, remaining: remaining },
-        true -> {
-            let right: CanonicalBindingRecord = bindings[binding_index];
-            let valid_b: bool8 = is_valid_role_tag(right.role_tag) && digest_is_nonzero(@right.owner) && right.declaration_length > 0u64 && right.declaration_offset <= text_pool.length
-                && right.declaration_length <= text_pool.length - right.declaration_offset && right.perm_offset <= perms.length && right.perm_count <= perms.length - right.perm_offset;
-            match !valid_b {
-                true -> CompEncodeBudget { fits: false, remaining: 0u64 },
-                false -> {
-                    // role (6 + d) + owner (71) + declaration (13 + d + len) + schema (72) + plan (70|10) + permissions (13 + d)
-                    let role_digits: u64 = count_decimal_digits_loop(right.role_tag, 1u64);
-                    let declaration_digits: u64 = count_decimal_digits_loop(right.declaration_length, 1u64);
-                    let plan_bytes: u64 = match right.has_plan {
-                        true -> 70u64,
-                        false -> 10u64
-                    };
-                    let perm_digits: u64 = count_decimal_digits_loop(right.perm_count, 1u64);
-                    let fixed_need: u64 = 175u64 + role_digits + declaration_digits + plan_bytes + perm_digits;
-                    let compilation_encode_budget: CompEncodeBudget = consume_comp_budget(remaining, fixed_need);
-                    match compilation_encode_budget.fits {
-                        false -> compilation_encode_budget,
+                    match !order_valid {
                         true -> {
-                            let compilation_encode_budget_2: CompEncodeBudget = consume_comp_budget(
-                                compilation_encode_budget.remaining,
-                                right.declaration_length
-                            );
-                            match compilation_encode_budget_2.fits {
-                                false -> compilation_encode_budget_2,
-                                true -> {
-                                    let compilation_encode_budget_3: CompEncodeBudget = measure_encode_permissions_loop(
-                                        perms,
-                                        text_pool,
-                                        right.perm_offset,
-                                        0u64,
-                                        right.perm_count,
-                                        compilation_encode_budget_2.remaining
-                                    );
-                                    match compilation_encode_budget_3.fits {
-                                        false -> compilation_encode_budget_3,
-                                        true ->
-                                            measure_encode_bindings_loop(
-                                                bindings,
-                                                perms,
-                                                text_pool,
-                                                binding_index + 1u64,
-                                                binding_count,
-                                                compilation_encode_budget_3.remaining
-                                            )
-                                    }
-                                }
-                            }
+                            cursor.ok = false;
+                        },
+                        false -> {
+                            write_row_digest(output, cursor, "schema", @permission.schema);
+                            write_framed_section(output, cursor, "requirement", requirement_bytes);
+                            write_row_u64(output, cursor, "classes", popcount_u16_mask(permission.class_mask));
+                            write_class_rows_loop(output, cursor, permission.class_mask, 0u64);
+                            write_permissions_loop(output, cursor, permissions, text_pool, base_offset, relative_index + 1u64, permission_count)
                         }
                     }
                 }
             }
         }
     };
-    outcome
 }
 
-machine consume_if_fits(
-    budget: CompEncodeBudget,
-    need: u64
-) -> CompEncodeBudget {
-    transition budget.fits {
-        false -> budget,
-        true -> consume_comp_budget(budget.remaining, need)
-    }
+machine write_bindings_loop(
+    output: @mutable [u8],
+    cursor: @mutable WriteCursor,
+    bindings: @[CanonicalBindingRecord],
+    permissions: @[CanonicalPermissionRecord],
+    text_pool: @[u8],
+    binding_index: u64,
+    binding_count: u64
+)
+    requires binding_count <= bindings.length
+    requires binding_index <= binding_count
+    terminates by binding_count - binding_index
+{
+    match binding_index < binding_count && cursor.ok {
+        false -> {},
+        true -> {
+            let binding: CanonicalBindingRecord = bindings[binding_index];
+            let binding_valid: bool8 = is_valid_role_tag(binding.role_tag) && digest_is_nonzero(@binding.owner) && binding.declaration_length > 0u64
+                && binding.declaration_offset <= text_pool.length && binding.declaration_length <= text_pool.length - binding.declaration_offset
+                && binding.perm_offset <= permissions.length && binding.perm_count <= permissions.length - binding.perm_offset;
+            match !binding_valid {
+                true -> {
+                    cursor.ok = false;
+                },
+                false -> {
+                    let declaration_bytes: @[u8] = slice_span(text_pool, binding.declaration_offset, binding.declaration_length);
+                    write_row_u64(output, cursor, "role", binding.role_tag);
+                    write_row_digest(output, cursor, "owner", @binding.owner);
+                    write_framed_section(output, cursor, "declaration", declaration_bytes);
+                    write_row_digest(output, cursor, "schema", @binding.schema);
+                    match binding.has_plan {
+                        true -> write_row_digest(output, cursor, "plan", @binding.plan),
+                        false -> write_row_text(output, cursor, "plan", "none")
+                    };
+                    write_row_u64(output, cursor, "permissions", binding.perm_count);
+                    write_permissions_loop(output, cursor, permissions, text_pool, binding.perm_offset, 0u64, binding.perm_count);
+                    write_bindings_loop(output, cursor, bindings, permissions, text_pool, binding_index + 1u64, binding_count)
+                }
+            }
+        }
+    };
 }
 
-machine measure_compilation_section_fits(
-    purpose_length: u64,
-    target_length: u64,
-    execution_length: u64,
+machine write_compilation_section_pass(
+    compiler_identity: @[u8; 32],
+    package_identity: @[u8; 32],
+    purpose_name: @[u8],
+    target_identity: @[u8],
+    execution_identity: @[u8],
     bindings: @[CanonicalBindingRecord],
     binding_count: u64,
-    perms: @[CanonicalPermissionRecord],
+    permissions: @[CanonicalPermissionRecord],
     text_pool: @[u8],
-    native_len: u64,
-    effective_limit: u64
-) -> bool8
+    native_bindings_bytes: @[u8],
+    cursor: @mutable WriteCursor,
+    output: @mutable [u8]
+)
     requires binding_count <= bindings.length
 {
-    // compiler (74) + package (73) + purpose (9+len) + target (8+len) + execution (11+len) + bindings (10+digits) = 185 + lens + digits
-    let binding_count_digits: u64 = count_decimal_digits_loop(binding_count, 1u64);
-    let after_fixed: CompEncodeBudget = consume_comp_budget(effective_limit, 185u64 + binding_count_digits);
-    let after_purpose: CompEncodeBudget = consume_if_fits(after_fixed, purpose_length);
-    let after_target: CompEncodeBudget = consume_if_fits(after_purpose, target_length);
-    let after_execution: CompEncodeBudget = consume_if_fits(after_target, execution_length);
-    let after_bindings: CompEncodeBudget = match after_execution.fits {
-        false -> after_execution,
-        true -> measure_encode_bindings_loop(bindings, perms, text_pool, 0u64, binding_count, after_execution.remaining)
+    write_row_digest(output, cursor, "compiler", compiler_identity);
+    write_row_digest(output, cursor, "package", package_identity);
+    write_row_text(output, cursor, "purpose", purpose_name);
+    write_row_text(output, cursor, "target", target_identity);
+    write_row_text(output, cursor, "execution", execution_identity);
+    write_row_u64(output, cursor, "bindings", binding_count);
+    write_bindings_loop(output, cursor, bindings, permissions, text_pool, 0u64, binding_count);
+    match native_bindings_bytes.length > 0u64 {
+        false -> {},
+        true -> {
+            write_slice(output, cursor, "native_bindings_v1 ");
+            write_hex_bytes_loop(output, cursor, native_bindings_bytes, 0u64);
+            write_slice(output, cursor, "\n");
+        }
     };
-    transition after_bindings.fits {
-        false -> false,
-        true -> native_tail_fits(after_bindings.remaining, native_len)
-    }
-
-    machine native_tail_fits(
-        remaining: u64,
-        native_len: u64
-    ) -> bool8 {
-        let outcome: bool8 = match native_len > 0u64 {
-            false -> "end_compilation\n".length <= remaining,
-            true -> {
-                // "native_bindings_v1 " (19) + 2*native_len + "\n" (1) + "end_compilation\n" (16) = 36 + 2*native_len
-                let after_labels: CompEncodeBudget = consume_comp_budget(remaining, 36u64);
-                let after_high_nibbles: CompEncodeBudget = consume_if_fits(after_labels, native_len);
-                after_high_nibbles.fits && native_len <= after_high_nibbles.remaining
-            }
-        };
-        outcome
-    }
+    write_slice(output, cursor, "end_compilation\n");
 }
 
 // Encodes canonical lockfile `compilation` section bytes directly into `output`,
@@ -852,81 +612,54 @@ public machine encode_compilation_section(
 ) -> CompilationEncodeResult
     ensures result.written <= output.length
 {
-    let outcome: CompilationEncodeResult = match !digest_is_nonzero(compiler_identity) {
-        true -> CompilationEncodeResult {
-                status: |compilation_text|::ERR_COMPILER_IDENTITY,
-                written: 0u64
-            },
-        false -> {
-            match binding_count > bindings.length || !digest_is_nonzero(package_identity) {
-                true -> CompilationEncodeResult {
-                        status: |compilation_text|::ERR_INVALID_FRAMING,
-                        written: 0u64
-                    },
+    let outcome: CompilationEncodeResult = match {
+        !digest_is_nonzero(compiler_identity) -> CompilationEncodeResult { status: |compilation_text|::ERR_COMPILER_IDENTITY, .. },
+        binding_count > bindings.length || !digest_is_nonzero(package_identity) ->
+            CompilationEncodeResult { status: |compilation_text|::ERR_INVALID_FRAMING, .. },
+        _ -> {
+            let effective_limit: u64 = match max_bytes < output.length {
+                true -> max_bytes,
+                false -> output.length
+            };
+            mutable dry_cursor: WriteCursor = WriteCursor { ok: true, limit: effective_limit, dry_run: true, .. };
+            write_compilation_section_pass(
+                compiler_identity,
+                package_identity,
+                purpose_name,
+                target_identity,
+                execution_identity,
+                bindings,
+                binding_count,
+                perms,
+                text_pool,
+                native_bindings_bytes,
+                @mutable dry_cursor,
+                output
+            );
+            match !dry_cursor.ok {
+                true -> CompilationEncodeResult { status: |compilation_text|::ERR_INVALID_FRAMING, .. },
                 false -> {
-                    let effective_limit: u64 = match max_bytes < output.length {
-                        true -> max_bytes,
-                        false -> output.length
-                    };
-                    match measure_compilation_section_fits(
-                            purpose_name.length,
-                            target_identity.length,
-                            execution_identity.length,
-                            bindings,
-                            binding_count,
-                            perms,
-                            text_pool,
-                            native_bindings_bytes.length,
-                            effective_limit
-                        ) {
-                        false -> CompilationEncodeResult {
-                                status: |compilation_text|::ERR_INVALID_FRAMING,
-                                written: 0u64
+                    mutable write_cursor: WriteCursor = WriteCursor { ok: true, limit: effective_limit, dry_run: false, .. };
+                    write_compilation_section_pass(
+                        compiler_identity,
+                        package_identity,
+                        purpose_name,
+                        target_identity,
+                        execution_identity,
+                        bindings,
+                        binding_count,
+                        perms,
+                        text_pool,
+                        native_bindings_bytes,
+                        @mutable write_cursor,
+                        output
+                    );
+                    match write_cursor.ok && write_cursor.position <= output.length {
+                        true -> CompilationEncodeResult {
+                                status: |compilation_text|::COMP_OK,
+                                written: write_cursor.position
                             },
-                        true -> {
-                            let write_cursor: WriteCursor = WriteCursor { ok: true, pos: 0u64 };
-                            let after_compiler_identity: WriteCursor = append_row_digest(output, write_cursor, "compiler", compiler_identity, max_bytes);
-                            let after_package_identity: WriteCursor = append_row_digest(output, after_compiler_identity, "package", package_identity, max_bytes);
-                            let after_purpose_name: WriteCursor = append_row_str(output, after_package_identity, "purpose", purpose_name, max_bytes);
-                            let after_target_identity: WriteCursor = append_row_str(output, after_purpose_name, "target", target_identity, max_bytes);
-                            let after_execution_identity: WriteCursor = append_row_str(
-                                output,
-                                after_target_identity,
-                                "execution",
-                                execution_identity,
-                                max_bytes
-                            );
-                            let after_binding_count: WriteCursor = append_row_u64(output, after_execution_identity, "bindings", binding_count, max_bytes);
-                            let after_binding_count_2: WriteCursor = encode_bindings_loop(
-                                output,
-                                after_binding_count,
-                                bindings,
-                                perms,
-                                text_pool,
-                                0u64,
-                                binding_count,
-                                max_bytes
-                            );
-                            let after_separator: WriteCursor = match native_bindings_bytes.length > 0u64 {
-                                false -> after_binding_count_2,
-                                true -> {
-                                    let ca: WriteCursor = append_slice(output, after_binding_count_2, "native_bindings_v1 ", max_bytes);
-                                    let after_hex_bytes_loop: WriteCursor = append_hex_bytes_loop(output, ca, native_bindings_bytes, 0u64, max_bytes);
-                                    append_slice(output, after_hex_bytes_loop, "\n", max_bytes)
-                                }
-                            };
-                            let after_separator_2: WriteCursor = append_slice(output, after_separator, "end_compilation\n", max_bytes);
-                            match after_separator_2.ok {
-                                true -> CompilationEncodeResult {
-                                        status: |compilation_text|::COMP_OK,
-                                        written: after_separator_2.pos
-                                    },
-                                false -> CompilationEncodeResult {
-                                        status: |compilation_text|::ERR_INVALID_FRAMING,
-                                        written: 0u64
-                                    }
-                            }
-                        }
+                        false -> CompilationEncodeResult { status: |compilation_text|::ERR_INVALID_FRAMING, .. }
                     }
                 }
             }
@@ -938,6 +671,18 @@ public machine encode_compilation_section(
 // =========================================================================
 // Streaming recovery parser matching `lockfile/text/compilation.rs::read`
 // =========================================================================
+
+machine fail_reader(
+    reader: @mutable TextReader,
+    status: u64
+) {
+    match reader.status == |compilation_text|::COMP_OK {
+        true -> {
+            reader.status = status;
+        },
+        false -> {}
+    };
+}
 
 machine find_lf_loop(
     text: @[u8],
@@ -952,12 +697,11 @@ machine find_lf_loop(
 {
     let outcome: LineSplit = match offset < text.length {
         false -> LineSplit { found: false, line_end: offset, next_offset: offset },
-        true -> {
+        true ->
             match text[offset] == ASCII_LF {
                 true -> LineSplit { found: true, line_end: offset, next_offset: offset + 1u64 },
                 false -> find_lf_loop(text, offset + 1u64)
             }
-        }
     };
     outcome
 }
@@ -967,18 +711,17 @@ machine find_space_loop(
     offset: u64
 ) -> SpaceSplit
     requires offset <= line.length
-    ensures result.space_pos >= offset
-    ensures result.space_pos <= line.length
+    ensures result.space_position >= offset
+    ensures result.space_position <= line.length
     terminates by line.length - offset
 {
     let outcome: SpaceSplit = match offset < line.length {
-        false -> SpaceSplit { found: false, space_pos: offset },
-        true -> {
+        false -> SpaceSplit { found: false, space_position: offset },
+        true ->
             match line[offset] == ASCII_SPACE {
-                true -> SpaceSplit { found: true, space_pos: offset },
+                true -> SpaceSplit { found: true, space_position: offset },
                 false -> find_space_loop(line, offset + 1u64)
             }
-        }
     };
     outcome
 }
@@ -1023,12 +766,12 @@ machine decode_hex_digest_loop(
     let outcome: bool8 = match byte_index < DIGEST_BYTES {
         false -> true,
         true -> {
-            let hi: u8 = decode_nibble(hex[byte_index * 2u64]);
-            let lo: u8 = decode_nibble(hex[(byte_index * 2u64) + 1u64]);
-            match hi < 16u8 && lo < 16u8 {
+            let high_nibble: u8 = decode_nibble(hex[byte_index * 2u64]);
+            let low_nibble: u8 = decode_nibble(hex[(byte_index * 2u64) + 1u64]);
+            match high_nibble < 16u8 && low_nibble < 16u8 {
                 false -> false,
                 true -> {
-                    output_bytes[byte_index] = (hi << 4u8) | lo;
+                    output_bytes[byte_index] = (high_nibble << 4u8) | low_nibble;
                     decode_hex_digest_loop(hex, byte_index + 1u64, output_bytes)
                 }
             }
@@ -1044,8 +787,8 @@ machine parse_hex_digest(
     let outcome: HexDigestResult = match hex.length == HEX_DIGEST_BYTES {
         false -> HexDigestResult { ok: false, digest: digest },
         true -> {
-            let ok: bool8 = decode_hex_digest_loop(hex, 0u64, @mutable digest);
-            HexDigestResult { ok: ok, digest: digest }
+            let decoded_ok: bool8 = decode_hex_digest_loop(hex, 0u64, @mutable digest);
+            HexDigestResult { ok: decoded_ok, digest: digest }
         }
     };
     outcome
@@ -1063,22 +806,21 @@ machine decode_hex_slice_loop(
 {
     let outcome: bool8 = match byte_index < byte_count {
         false -> hex.length == 0u64,
-        true -> {
+        true ->
             match hex.length >= 2u64 {
                 false -> false,
                 true -> {
-                    let hi: u8 = decode_nibble(hex[0u64]);
-                    let lo: u8 = decode_nibble(hex[1u64]);
-                    match hi < 16u8 && lo < 16u8 {
+                    let high_nibble: u8 = decode_nibble(hex[0u64]);
+                    let low_nibble: u8 = decode_nibble(hex[1u64]);
+                    match high_nibble < 16u8 && low_nibble < 16u8 {
                         false -> false,
                         true -> {
-                            output_bytes[byte_index] = (hi << 4u8) | lo;
+                            output_bytes[byte_index] = (high_nibble << 4u8) | low_nibble;
                             decode_hex_slice_loop(@hex[2u64..hex.length], output_bytes, byte_index + 1u64, byte_count)
                         }
                     }
                 }
             }
-        }
     };
     outcome
 }
@@ -1094,13 +836,13 @@ machine parse_u64_loop(
     let outcome: U64ParseResult = match digit_index < digits.length {
         false -> U64ParseResult { ok: true, value: accumulator },
         true -> {
-            let byte: u8 = digits[digit_index];
-            match byte >= ASCII_ZERO && byte <= ASCII_NINE {
-                false -> U64ParseResult { ok: false, value: 0u64 },
+            let digit_byte: u8 = digits[digit_index];
+            match digit_byte >= ASCII_ZERO && digit_byte <= ASCII_NINE {
+                false -> U64ParseResult { ok: false, .. },
                 true -> {
-                    let digit: u64 = (byte - ASCII_ZERO) as u64;
+                    let digit: u64 = (digit_byte - ASCII_ZERO) as u64;
                     match accumulator < U64_MAX_DIV_10 || (accumulator == U64_MAX_DIV_10 && digit <= U64_MAX_MOD_10) {
-                        false -> U64ParseResult { ok: false, value: 0u64 },
+                        false -> U64ParseResult { ok: false, .. },
                         true -> parse_u64_loop(digits, digit_index + 1u64, (accumulator * 10u64) + digit)
                     }
                 }
@@ -1113,45 +855,42 @@ machine parse_u64_loop(
 machine parse_canonical_u64(
     digits: @[u8]
 ) -> U64ParseResult {
-    let outcome: U64ParseResult = match digits.length == 0u64 || digits.length > 20u64 {
-        true -> U64ParseResult { ok: false, value: 0u64 },
-        false -> {
-            match digits.length > 1u64 && digits[0u64] == ASCII_ZERO {
-                true -> U64ParseResult { ok: false, value: 0u64 },
-                false -> parse_u64_loop(digits, 0u64, 0u64)
-            }
-        }
+    let outcome: U64ParseResult = match digits.length == 0u64 || digits.length > 20u64 || (digits.length > 1u64 && digits[0u64] == ASCII_ZERO) {
+        true -> U64ParseResult { ok: false, .. },
+        false -> parse_u64_loop(digits, 0u64, 0u64)
     };
     outcome
 }
 
-machine parse_labeled_field(
+// Reads `<expected_label> <value>\n` and returns the slice of `<value>`.
+machine read_labeled_value(
     text: @[u8],
-    offset: u64,
+    reader: @mutable TextReader,
     expected_label: @[u8]
-) -> LineSplit
-    requires offset <= text.length
-    ensures result.line_end >= offset
-    ensures result.line_end <= text.length
-    ensures result.next_offset <= text.length
-{
-    let split: LineSplit = find_lf_loop(text, offset);
-    let outcome: LineSplit = match !split.found {
-        true -> LineSplit { found: false, line_end: offset, next_offset: offset },
+) -> @[u8] {
+    let outcome: @[u8] = match reader.status != |compilation_text|::COMP_OK || reader.position > text.length {
+        true -> "",
         false -> {
-            let line: @[u8] = slice_span(text, offset, split.line_end - offset);
-            let space_split: SpaceSplit = find_space_loop(line, 0u64);
-            match space_split.found && space_split.space_pos < line.length {
-                false -> LineSplit { found: false, line_end: offset, next_offset: offset },
+            let line_start: u64 = reader.position;
+            let split: LineSplit = find_lf_loop(text, line_start);
+            match !split.found {
                 true -> {
-                    let label: @[u8] = @line[0u64..space_split.space_pos];
-                    match bytes_equal(label, expected_label) {
-                        false -> LineSplit { found: false, line_end: offset, next_offset: offset },
-                        true -> LineSplit {
-                                found: true,
-                                line_end: split.line_end,
-                                next_offset: split.next_offset
-                            }
+                    fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING);
+                    ""
+                },
+                false -> {
+                    let line: @[u8] = slice_span(text, line_start, split.line_end - line_start);
+                    let space_split: SpaceSplit = find_space_loop(line, 0u64);
+                    match space_split.found && space_split.space_position < line.length && bytes_equal(@line[0u64..space_split.space_position], expected_label) {
+                        false -> {
+                            fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING);
+                            ""
+                        },
+                        true -> {
+                            reader.position = split.next_offset;
+                            let value_start: u64 = space_split.space_position + 1u64;
+                            @line[value_start..line.length]
+                        }
                     }
                 }
             }
@@ -1160,1179 +899,472 @@ machine parse_labeled_field(
     outcome
 }
 
-machine slice_after_label(
-    line_slice: @[u8],
-    label_length: u64
-) -> @[u8]
-    requires label_length < line_slice.length
-{
-    let value_start: u64 = label_length + 1u64;
-    @line_slice[value_start..line_slice.length]
-}
-
-machine field_value_slice(
+machine read_labeled_hex(
     text: @[u8],
-    line_start: u64,
-    line_end: u64,
-    label_length: u64
-) -> @[u8]
-    requires line_start <= line_end
-    requires line_end <= text.length
-    requires label_length < line_end - line_start
-{
-    let line_slice: @[u8] = slice_span(text, line_start, line_end - line_start);
-    slice_after_label(line_slice, label_length)
-}
-
-machine read_framed_section(
-    text: @[u8],
-    offset: u64,
+    reader: @mutable TextReader,
     label: @[u8],
-    max_section_bytes: u64
-) -> SectionReadResult
-    requires offset <= text.length
-    ensures result.payload_offset <= text.length
-    ensures result.payload_length <= text.length - result.payload_offset
-    ensures result.next_offset <= text.length
-{
-    let line: LineSplit = parse_labeled_field(text, offset, label);
-    let outcome: SectionReadResult = match line.found && label.length < line.line_end - offset {
-        false -> SectionReadResult {
-                ok: false,
-                payload_offset: offset,
-                payload_length: 0u64,
-                next_offset: offset
-            },
-        true -> {
-            let item_value: @[u8] = field_value_slice(text, offset, line.line_end, label.length);
-            let parsed_length: U64ParseResult = parse_canonical_u64(item_value);
-            match parsed_length.ok && parsed_length.value <= max_section_bytes && parsed_length.value <= text.length - line.next_offset {
-                false -> SectionReadResult {
-                        ok: false,
-                        payload_offset: offset,
-                        payload_length: 0u64,
-                        next_offset: offset
-                    },
-                true ->
-                    SectionReadResult {
-                        ok: true,
-                        payload_offset: line.next_offset,
-                        payload_length: parsed_length.value,
-                        next_offset: line.next_offset + parsed_length.value
+    allow_none: bool8
+) -> OptionalDigest {
+    let value: @[u8] = read_labeled_value(text, reader, label);
+    let outcome: OptionalDigest = match reader.status != |compilation_text|::COMP_OK {
+        true -> OptionalDigest { .. },
+        false ->
+            match allow_none && bytes_equal(value, "none") {
+                true -> OptionalDigest { present: false, .. },
+                false -> {
+                    let parsed: HexDigestResult = parse_hex_digest(value);
+                    match parsed.ok {
+                        false -> {
+                            fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING);
+                            OptionalDigest { .. }
+                        },
+                        true -> OptionalDigest { present: true, digest: parsed.digest }
                     }
+                }
+            }
+    };
+    outcome
+}
+
+machine read_labeled_u64(
+    text: @[u8],
+    reader: @mutable TextReader,
+    label: @[u8]
+) -> u64 {
+    let value: @[u8] = read_labeled_value(text, reader, label);
+    let outcome: u64 = match reader.status != |compilation_text|::COMP_OK {
+        true -> 0u64,
+        false -> {
+            let parsed: U64ParseResult = parse_canonical_u64(value);
+            match parsed.ok {
+                false -> {
+                    fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING);
+                    0u64
+                },
+                true -> parsed.value
             }
         }
     };
     outcome
 }
 
-machine charge_entries(
-    budget: @mutable |compilation_text|::CompBudget,
-    count: u64,
-    entry_bytes: u64
-) -> u64 {
-    transition count <= 100000u64 && entry_bytes <= 4096u64 {
-        true -> |compilation_text|::comp_budget_owned(budget, count * entry_bytes),
-        false -> |compilation_text|::ERR_ALLOC_LIMIT
-    }
+machine read_framed_section(
+    text: @[u8],
+    reader: @mutable TextReader,
+    label: @[u8],
+    maximum_section_bytes: u64
+) -> ByteSpan {
+    let payload_length: u64 = read_labeled_u64(text, reader, label);
+    let outcome: ByteSpan = match reader.status != |compilation_text|::COMP_OK || reader.position > text.length {
+        true -> ByteSpan { .. },
+        false -> {
+            let payload_offset: u64 = reader.position;
+            match payload_length <= maximum_section_bytes && payload_length <= text.length - payload_offset {
+                false -> {
+                    fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING);
+                    ByteSpan { .. }
+                },
+                true -> {
+                    reader.position = payload_offset + payload_length;
+                    ByteSpan { offset: payload_offset, length: payload_length }
+                }
+            }
+        }
+    };
+    outcome
 }
 
-// Charges the element ceiling first, then the owned bytes of those elements.
 machine charge_elements_and_entries(
     budget: @mutable |compilation_text|::CompBudget,
     count: u64,
     entry_bytes: u64
 ) -> u64 {
     let element_status: u64 = |compilation_text|::comp_budget_elements(budget, count);
-    transition element_status != |compilation_text|::COMP_OK {
+    let outcome: u64 = match element_status != |compilation_text|::COMP_OK {
         true -> element_status,
-        false -> charge_entries(budget, count, entry_bytes)
-    }
+        false ->
+            match count <= 100000u64 && entry_bytes <= 4096u64 {
+                true -> |compilation_text|::comp_budget_owned(budget, count * entry_bytes),
+                false -> |compilation_text|::ERR_ALLOC_LIMIT
+            }
+    };
+    outcome
 }
 
 machine read_classes_loop(
     text: @[u8],
-    offset: u64,
+    reader: @mutable TextReader,
     class_index: u64,
     class_count: u64,
     has_previous: bool8,
     previous_tag: u64,
     accumulator_mask: u16
-) -> ClassMaskReadResult
-    requires offset <= text.length
+) -> u16
     requires class_index <= class_count
-    ensures result.next_offset <= text.length
     terminates by class_count - class_index
 {
-    let outcome: ClassMaskReadResult = match class_index < class_count {
-        false -> ClassMaskReadResult {
-                status: |compilation_text|::COMP_OK,
-                class_mask: accumulator_mask,
-                next_offset: offset
-            },
+    let outcome: u16 = match class_index < class_count && reader.status == |compilation_text|::COMP_OK {
+        false -> accumulator_mask,
         true -> {
-            let line: LineSplit = parse_labeled_field(text, offset, "class");
-            match line.found && 5u64 < line.line_end - offset {
-                false -> ClassMaskReadResult {
-                        status: |compilation_text|::ERR_INVALID_FRAMING,
-                        class_mask: 0u16,
-                        next_offset: offset
-                    },
+            let class_tag: u64 = read_labeled_u64(text, reader, "class");
+            match reader.status == |compilation_text|::COMP_OK && class_tag < MAX_AUTHORITY_CLASS_COUNT && (!has_previous || class_tag > previous_tag) {
+                false -> {
+                    fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING);
+                    0u16
+                },
                 true -> {
-                    let item_value: @[u8] = field_value_slice(text, offset, line.line_end, 5u64);
-                    let parsed_tag: U64ParseResult = parse_canonical_u64(item_value);
-                    match parsed_tag.ok && parsed_tag.value < MAX_AUTHORITY_CLASS_COUNT && (!has_previous || parsed_tag.value > previous_tag) {
-                        false -> ClassMaskReadResult {
-                                status: |compilation_text|::ERR_INVALID_FRAMING,
-                                class_mask: 0u16,
-                                next_offset: offset
-                            },
-                        true -> {
-                            let bit: u16 = 1u16 << (parsed_tag.value as u16);
-                            read_classes_loop(text, line.next_offset, class_index + 1u64, class_count, true, parsed_tag.value, accumulator_mask | bit)
-                        }
-                    }
+                    let class_bit: u16 = 1u16 << (class_tag as u16);
+                    read_classes_loop(text, reader, class_index + 1u64, class_count, true, class_tag, accumulator_mask | class_bit)
                 }
             }
         }
     };
     outcome
-}
-
-data LabeledHexRow [copy] {
-    ok: bool8;
-    is_none: bool8;
-    digest: [u8; 32];
-    next_offset: u64;
-}
-
-// Reads `<label> <64hex>`, or `<label> none` when `allow_none` is set.
-machine parse_labeled_hex_row(
-    text: @[u8],
-    offset: u64,
-    label: @[u8],
-    allow_none: bool8
-) -> LabeledHexRow
-    requires offset <= text.length
-    ensures result.next_offset <= text.length
-{
-    let line: LineSplit = parse_labeled_field(text, offset, label);
-    let outcome: LabeledHexRow = match line.found && label.length < line.line_end - offset {
-        false -> LabeledHexRow {
-                ok: false,
-                is_none: false,
-                digest: zero_value::<[u8; 32]>(),
-                next_offset: offset
-            },
-        true -> {
-            let value: @[u8] = field_value_slice(text, offset, line.line_end, label.length);
-            let is_none: bool8 = allow_none && bytes_equal(value, "none");
-            let parsed: HexDigestResult = match is_none {
-                true -> HexDigestResult { ok: true, digest: zero_value::<[u8; 32]>() },
-                false -> parse_hex_digest(value)
-            };
-            LabeledHexRow {
-                ok: parsed.ok,
-                is_none: is_none,
-                digest: parsed.digest,
-                next_offset: line.next_offset
-            }
-        }
-    };
-    outcome
-}
-
-data LabeledU64Row [copy] {
-    ok: bool8;
-    value: u64;
-    next_offset: u64;
-}
-
-// Reads `<label> <canonical decimal u64>`.
-machine parse_labeled_u64_row(
-    text: @[u8],
-    offset: u64,
-    label: @[u8]
-) -> LabeledU64Row
-    requires offset <= text.length
-    ensures result.next_offset <= text.length
-{
-    let line: LineSplit = parse_labeled_field(text, offset, label);
-    let outcome: LabeledU64Row = match line.found && label.length < line.line_end - offset {
-        false -> LabeledU64Row { ok: false, value: 0u64, next_offset: offset },
-        true -> {
-            let parsed: U64ParseResult = parse_canonical_u64(field_value_slice(text, offset, line.line_end, label.length));
-            LabeledU64Row {
-                ok: parsed.ok,
-                value: parsed.value,
-                next_offset: line.next_offset
-            }
-        }
-    };
-    outcome
-}
-
-// The requirement span of the preceding permission in the same binding.
-// `addressable` is false when a preceding row must exist but has no record.
-data PreviousRequirement [copy] {
-    present: bool8;
-    addressable: bool8;
-    offset: u64;
-    length: u64;
-}
-
-data PermissionRow [copy] {
-    status: u64;
-    schema: [u8; 32];
-    requirement_offset: u64;
-    requirement_length: u64;
-    class_mask: u16;
-    next_offset: u64;
-}
-
-machine permission_row_error(
-    status: u64
-) -> PermissionRow
-    ensures result.requirement_offset == 0u64
-    ensures result.requirement_length == 0u64
-    ensures result.next_offset == 0u64
-{
-    PermissionRow {
-        status: status,
-        schema: zero_value::<[u8; 32]>(),
-        requirement_offset: 0u64,
-        requirement_length: 0u64,
-        class_mask: 0u16,
-        next_offset: 0u64
-    }
-}
-
-// Reads one permission row and charges its class entries. The verifying and
-// recording passes share this grammar.
-machine read_permission_row(
-    text: @[u8],
-    offset: u64,
-    previous: PreviousRequirement,
-    budget: @mutable |compilation_text|::CompBudget
-) -> PermissionRow
-    requires offset <= text.length
-    ensures result.requirement_offset <= text.length
-    ensures result.requirement_length <= text.length - result.requirement_offset
-    ensures result.next_offset <= text.length
-{
-    // schema <64hex>
-    let schema_row: LabeledHexRow = parse_labeled_hex_row(text, offset, "schema", false);
-    transition schema_row.ok {
-        false -> permission_row_error(|compilation_text|::ERR_INVALID_FRAMING),
-        true -> read_requirement(text, schema_row.next_offset, schema_row.digest, previous, budget)
-    }
-
-    machine read_requirement(
-        text: @[u8],
-        offset: u64,
-        schema: [u8; 32],
-        previous: PreviousRequirement,
-        budget: @mutable |compilation_text|::CompBudget
-    ) -> PermissionRow
-        requires offset <= text.length
-        ensures result.requirement_offset <= text.length
-        ensures result.requirement_length <= text.length - result.requirement_offset
-        ensures result.next_offset <= text.length
-    {
-        // requirement <len>\n<bytes>
-        let requirement: SectionReadResult = read_framed_section(text, offset, "requirement", MAXIMUM_POLICY_TEXT_BYTES);
-        let outcome: PermissionRow = match requirement.ok && follows_previous(text, previous, requirement.payload_offset, requirement.payload_length) {
-            false -> permission_row_error(|compilation_text|::ERR_INVALID_FRAMING),
-            true -> read_classes(text, requirement.next_offset, schema, requirement.payload_offset, requirement.payload_length, budget)
-        };
-        outcome
-    }
-
-    machine follows_previous(
-        text: @[u8],
-        previous: PreviousRequirement,
-        requirement_offset: u64,
-        requirement_length: u64
-    ) -> bool8
-        requires requirement_offset <= text.length
-        requires requirement_length <= text.length - requirement_offset
-    {
-        let outcome: bool8 = match previous.present {
-            false -> true,
-            true ->
-                match previous.addressable && previous.offset <= text.length && previous.length <= text.length - previous.offset {
-                    false -> false,
-                    true -> bytes_strictly_lt(slice_span(text, previous.offset, previous.length), slice_span(text, requirement_offset, requirement_length))
-                }
-        };
-        outcome
-    }
-
-    machine read_classes(
-        text: @[u8],
-        offset: u64,
-        schema: [u8; 32],
-        requirement_offset: u64,
-        requirement_length: u64,
-        budget: @mutable |compilation_text|::CompBudget
-    ) -> PermissionRow
-        requires offset <= text.length
-        requires requirement_offset <= text.length
-        requires requirement_length <= text.length - requirement_offset
-        ensures result.requirement_offset <= text.length
-        ensures result.requirement_length <= text.length - result.requirement_offset
-        ensures result.next_offset <= text.length
-    {
-        // classes <count>
-        let count_row: LabeledU64Row = parse_labeled_u64_row(text, offset, "classes");
-        let outcome: PermissionRow = match count_row.ok && count_row.value <= MAX_AUTHORITY_CLASS_COUNT {
-            false -> permission_row_error(|compilation_text|::ERR_INVALID_FRAMING),
-            true -> {
-                let charge_status: u64 = charge_elements_and_entries(budget, count_row.value, |compilation_text|::CLASS_ENTRY_BYTES);
-                match charge_status != |compilation_text|::COMP_OK {
-                    true -> permission_row_error(charge_status),
-                    false -> {
-                        let classes: ClassMaskReadResult = read_classes_loop(text, count_row.next_offset, 0u64, count_row.value, false, 0u64, 0u16);
-                        match classes.status != |compilation_text|::COMP_OK {
-                            true -> permission_row_error(classes.status),
-                            false ->
-                                PermissionRow {
-                                    status: |compilation_text|::COMP_OK,
-                                    schema: schema,
-                                    requirement_offset: requirement_offset,
-                                    requirement_length: requirement_length,
-                                    class_mask: classes.class_mask,
-                                    next_offset: classes.next_offset
-                                }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
 }
 
 machine read_permissions_loop(
     text: @[u8],
-    offset: u64,
-    rel_index: u64,
-    perm_count: u64,
-    perm_used: u64,
+    reader: @mutable TextReader,
+    relative_index: u64,
+    permission_count: u64,
+    has_previous: bool8,
+    previous_span: ByteSpan,
     budget: @mutable |compilation_text|::CompBudget,
-    perms_out: @mutable [CanonicalPermissionRecord]
-) -> PermLoopResult
-    requires offset <= text.length
-    requires rel_index <= perm_count
-    requires perm_used <= perms_out.length
-    ensures result.next_offset <= text.length
-    ensures result.perm_used <= perms_out.length
-    terminates by perm_count - rel_index
+    counters: @mutable RecoveryCounters,
+    permissions_out: @mutable [CanonicalPermissionRecord]
+)
+    requires relative_index <= permission_count
+    terminates by permission_count - relative_index
 {
-    let outcome: PermLoopResult = match rel_index < perm_count {
-        false -> PermLoopResult {
-                status: |compilation_text|::COMP_OK,
-                next_offset: offset,
-                perm_used: perm_used
-            },
+    match relative_index < permission_count && reader.status == |compilation_text|::COMP_OK {
+        false -> {},
         true -> {
-            match perm_used < perms_out.length {
-                false -> PermLoopResult {
-                        status: |compilation_text|::ERR_COUNT_LIMIT,
-                        next_offset: offset,
-                        perm_used: perm_used
-                    },
+            match counters.permission_used < permissions_out.length {
+                false -> {
+                    fail_reader(reader, |compilation_text|::ERR_COUNT_LIMIT);
+                },
                 true -> {
-                    let previous: PreviousRequirement = match perm_used > 0u64 {
-                        false -> PreviousRequirement {
-                                present: rel_index > 0u64,
-                                addressable: false,
-                                offset: 0u64,
-                                length: 0u64
-                            },
+                    let schema: OptionalDigest = read_labeled_hex(text, reader, "schema", false);
+                    let requirement: ByteSpan = read_framed_section(text, reader, "requirement", MAXIMUM_POLICY_TEXT_BYTES);
+                    let order_valid: bool8 = match reader.status != |compilation_text|::COMP_OK {
+                        true -> false,
+                        false ->
+                            match !has_previous {
+                                true -> true,
+                                false ->
+                                    match previous_span.offset <= text.length && previous_span.length <= text.length - previous_span.offset && requirement.offset <= text.length
+                                            && requirement.length <= text.length - requirement.offset {
+                                        false -> false,
+                                        true ->
+                                            bytes_strictly_less_than(
+                                                slice_span(text, previous_span.offset, previous_span.length),
+                                                slice_span(text, requirement.offset, requirement.length)
+                                            )
+                                    }
+                            }
+                    };
+                    match !order_valid {
                         true -> {
-                            let previous_record: CanonicalPermissionRecord = perms_out[perm_used - 1u64];
-                            PreviousRequirement {
-                                present: rel_index > 0u64,
-                                addressable: true,
-                                offset: previous_record.requirement_offset,
-                                length: previous_record.requirement_length
+                            fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING);
+                        },
+                        false -> {
+                            let class_count: u64 = read_labeled_u64(text, reader, "classes");
+                            match reader.status != |compilation_text|::COMP_OK || class_count > MAX_AUTHORITY_CLASS_COUNT {
+                                true -> {
+                                    fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING);
+                                },
+                                false -> {
+                                    let charge_status: u64 = charge_elements_and_entries(budget, class_count, |compilation_text|::CLASS_ENTRY_BYTES);
+                                    match charge_status != |compilation_text|::COMP_OK {
+                                        true -> {
+                                            fail_reader(reader, charge_status);
+                                        },
+                                        false -> {
+                                            let class_mask: u16 = read_classes_loop(text, reader, 0u64, class_count, false, 0u64, 0u16);
+                                            match reader.status != |compilation_text|::COMP_OK {
+                                                true -> {},
+                                                false -> {
+                                                    let slot_index: u64 = counters.permission_used;
+                                                    match !reader.dry_run && slot_index < permissions_out.length {
+                                                        true -> {
+                                                            permissions_out[slot_index] = CanonicalPermissionRecord {
+                                                                schema: schema.digest,
+                                                                requirement_offset: requirement.offset,
+                                                                requirement_length: requirement.length,
+                                                                class_mask: class_mask
+                                                            };
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    counters.permission_used = slot_index + 1u64;
+                                                    read_permissions_loop(
+                                                        text,
+                                                        reader,
+                                                        relative_index + 1u64,
+                                                        permission_count,
+                                                        true,
+                                                        requirement,
+                                                        budget,
+                                                        counters,
+                                                        permissions_out
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
-                    };
-                    let row: PermissionRow = read_permission_row(text, offset, previous, budget);
-                    match row.status != |compilation_text|::COMP_OK {
-                        true -> PermLoopResult {
-                                status: row.status,
-                                next_offset: offset,
-                                perm_used: perm_used
-                            },
-                        false -> {
-                            perms_out[perm_used] = CanonicalPermissionRecord {
-                                schema: row.schema,
-                                requirement_offset: row.requirement_offset,
-                                requirement_length: row.requirement_length,
-                                class_mask: row.class_mask
-                            };
-                            read_permissions_loop(text, row.next_offset, rel_index + 1u64, perm_count, perm_used + 1u64, budget, perms_out)
-                        }
                     }
                 }
             }
         }
     };
-    outcome
-}
-
-data BindingHeader [copy] {
-    ok: bool8;
-    role_tag: u64;
-    owner: [u8; 32];
-    declaration_offset: u64;
-    declaration_length: u64;
-    schema: [u8; 32];
-    has_plan: bool8;
-    plan: [u8; 32];
-    permission_count: u64;
-    next_offset: u64;
-}
-
-machine invalid_binding_header(
-) -> BindingHeader
-    ensures result.next_offset == 0u64
-{
-    BindingHeader {
-        ok: false,
-        role_tag: 0u64,
-        owner: zero_value::<[u8; 32]>(),
-        declaration_offset: 0u64,
-        declaration_length: 0u64,
-        schema: zero_value::<[u8; 32]>(),
-        has_plan: false,
-        plan: zero_value::<[u8; 32]>(),
-        permission_count: 0u64,
-        next_offset: 0u64
-    }
-}
-
-// Reads one binding from `role` through its `permissions` count. Every refusal
-// here is a framing error and charges nothing. The verifying and recording
-// passes share this grammar.
-machine read_binding_header(
-    text: @[u8],
-    offset: u64
-) -> BindingHeader
-    requires offset <= text.length
-    ensures result.next_offset <= text.length
-{
-    // role <u8>
-    let role_row: LabeledU64Row = parse_labeled_u64_row(text, offset, "role");
-    let outcome: BindingHeader = match role_row.ok && is_valid_role_tag(role_row.value) {
-        false -> invalid_binding_header(),
-        true -> {
-            // owner <64hex> (non-zero)
-            let owner_row: LabeledHexRow = parse_labeled_hex_row(text, role_row.next_offset, "owner", false);
-            match owner_row.ok && digest_is_nonzero(@owner_row.digest) {
-                false -> invalid_binding_header(),
-                true -> read_declaration(text, owner_row.next_offset, role_row.value, owner_row.digest)
-            }
-        }
-    };
-    outcome
-
-    machine read_declaration(
-        text: @[u8],
-        offset: u64,
-        role_tag: u64,
-        owner: [u8; 32]
-    ) -> BindingHeader
-        requires offset <= text.length
-        ensures result.next_offset <= text.length
-    {
-        // declaration <len>\n<bytes> (non-empty)
-        let declaration: SectionReadResult = read_framed_section(text, offset, "declaration", MAXIMUM_POLICY_TEXT_BYTES);
-        transition declaration.ok && declaration.payload_length > 0u64 {
-            false -> invalid_binding_header(),
-            true -> read_schema_and_plan(text, declaration.next_offset, role_tag, owner, declaration.payload_offset, declaration.payload_length)
-        }
-    }
-
-    machine read_schema_and_plan(
-        text: @[u8],
-        offset: u64,
-        role_tag: u64,
-        owner: [u8; 32],
-        declaration_offset: u64,
-        declaration_length: u64
-    ) -> BindingHeader
-        requires offset <= text.length
-        ensures result.next_offset <= text.length
-    {
-        // schema <64hex>
-        let schema_row: LabeledHexRow = parse_labeled_hex_row(text, offset, "schema", false);
-        let outcome: BindingHeader = match schema_row.ok {
-            false -> invalid_binding_header(),
-            true -> {
-                // plan (none | <64hex>)
-                let plan_row: LabeledHexRow = parse_labeled_hex_row(text, schema_row.next_offset, "plan", true);
-                match plan_row.ok {
-                    false -> invalid_binding_header(),
-                    true -> {
-                        // permissions <count>
-                        let count_row: LabeledU64Row = parse_labeled_u64_row(text, plan_row.next_offset, "permissions");
-                        match count_row.ok {
-                            false -> invalid_binding_header(),
-                            true ->
-                                BindingHeader {
-                                    ok: true,
-                                    role_tag: role_tag,
-                                    owner: owner,
-                                    declaration_offset: declaration_offset,
-                                    declaration_length: declaration_length,
-                                    schema: schema_row.digest,
-                                    has_plan: !plan_row.is_none,
-                                    plan: plan_row.digest,
-                                    permission_count: count_row.value,
-                                    next_offset: count_row.next_offset
-                                }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-}
-
-// Checks a declared permission count against the text that could hold it, the
-// budget, then the remaining record capacity. An empty list charges nothing.
-machine admit_permission_count(
-    text_length: u64,
-    permission_count: u64,
-    remaining_capacity: u64,
-    budget: @mutable |compilation_text|::CompBudget
-) -> u64 {
-    let outcome: u64 = match {
-        permission_count == 0u64 -> |compilation_text|::COMP_OK,
-        permission_count > text_length / 32u64 -> |compilation_text|::ERR_INVALID_FRAMING,
-        _ -> {
-            let charge_status: u64 = charge_elements_and_entries(budget, permission_count, |compilation_text|::PERMISSION_ENTRY_BYTES);
-            match charge_status == |compilation_text|::COMP_OK && permission_count > remaining_capacity {
-                true -> |compilation_text|::ERR_COUNT_LIMIT,
-                false -> charge_status
-            }
-        }
-    };
-    outcome
-}
-
-machine binding_loop_error(
-    status: u64,
-    offset: u64,
-    perm_used: u64
-) -> BindingLoopResult
-    ensures result.next_offset == offset
-    ensures result.perm_used == perm_used
-{
-    BindingLoopResult { status: status, next_offset: offset, perm_used: perm_used }
 }
 
 machine read_bindings_loop(
     text: @[u8],
-    offset: u64,
+    reader: @mutable TextReader,
     binding_index: u64,
     binding_count: u64,
-    perm_used: u64,
     budget: @mutable |compilation_text|::CompBudget,
+    counters: @mutable RecoveryCounters,
     bindings_out: @mutable [CanonicalBindingRecord],
-    perms_out: @mutable [CanonicalPermissionRecord]
-) -> BindingLoopResult
-    requires offset <= text.length
+    permissions_out: @mutable [CanonicalPermissionRecord]
+)
     requires binding_count <= bindings_out.length
     requires binding_index <= binding_count
-    requires perm_used <= perms_out.length
-    ensures result.next_offset <= text.length
-    ensures result.perm_used <= perms_out.length
     terminates by binding_count - binding_index
 {
-    let outcome: BindingLoopResult = match binding_index < binding_count {
-        false -> BindingLoopResult {
-                status: |compilation_text|::COMP_OK,
-                next_offset: offset,
-                perm_used: perm_used
-            },
+    match binding_index < binding_count && reader.status == |compilation_text|::COMP_OK {
+        false -> {},
         true -> {
-            let header: BindingHeader = read_binding_header(text, offset);
-            match header.ok {
-                false -> binding_loop_error(|compilation_text|::ERR_INVALID_FRAMING, offset, perm_used),
-                true -> {
-                    let admission: u64 = admit_permission_count(text.length, header.permission_count, perms_out.length - perm_used, budget);
-                    match admission != |compilation_text|::COMP_OK {
-                        true -> binding_loop_error(admission, offset, perm_used),
-                        false -> {
-                            let permissions: PermLoopResult = read_permissions_loop(
-                                text,
-                                header.next_offset,
-                                0u64,
-                                header.permission_count,
-                                perm_used,
-                                budget,
-                                perms_out
-                            );
-                            match permissions.status != |compilation_text|::COMP_OK {
-                                true -> binding_loop_error(permissions.status, offset, perm_used),
+            let role_tag: u64 = read_labeled_u64(text, reader, "role");
+            match reader.status != |compilation_text|::COMP_OK || !is_valid_role_tag(role_tag) {
+                true -> fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING),
+                false -> {}
+            };
+            let owner: OptionalDigest = read_labeled_hex(text, reader, "owner", false);
+            match reader.status != |compilation_text|::COMP_OK || !digest_is_nonzero(@owner.digest) {
+                true -> fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING),
+                false -> {}
+            };
+            let declaration: ByteSpan = read_framed_section(text, reader, "declaration", MAXIMUM_POLICY_TEXT_BYTES);
+            match reader.status != |compilation_text|::COMP_OK || declaration.length == 0u64 {
+                true -> fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING),
+                false -> {}
+            };
+            let schema: OptionalDigest = read_labeled_hex(text, reader, "schema", false);
+            let plan: OptionalDigest = read_labeled_hex(text, reader, "plan", true);
+            let permission_count: u64 = read_labeled_u64(text, reader, "permissions");
+            match reader.status != |compilation_text|::COMP_OK {
+                true -> {},
+                false -> {
+                    let permission_base: u64 = counters.permission_used;
+                    let remaining_capacity: u64 = match permission_base <= permissions_out.length {
+                        true -> permissions_out.length - permission_base,
+                        false -> 0u64
+                    };
+                    match permission_count > 0u64 {
+                        false -> {},
+                        true ->
+                            match permission_count > text.length / 32u64 {
+                                true -> fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING),
                                 false -> {
-                                    bindings_out[binding_index] = CanonicalBindingRecord {
-                                        role_tag: header.role_tag,
-                                        owner: header.owner,
-                                        declaration_offset: header.declaration_offset,
-                                        declaration_length: header.declaration_length,
-                                        schema: header.schema,
-                                        has_plan: header.has_plan,
-                                        plan: header.plan,
-                                        perm_offset: perm_used,
-                                        perm_count: header.permission_count
+                                    let charge_status: u64 = charge_elements_and_entries(budget, permission_count, |compilation_text|::PERMISSION_ENTRY_BYTES);
+                                    match {
+                                        charge_status != |compilation_text|::COMP_OK -> fail_reader(reader, charge_status),
+                                        permission_count > remaining_capacity -> fail_reader(reader, |compilation_text|::ERR_COUNT_LIMIT),
+                                        _ -> {}
                                     };
-                                    read_bindings_loop(
-                                        text,
-                                        permissions.next_offset,
-                                        binding_index + 1u64,
-                                        binding_count,
-                                        permissions.perm_used,
-                                        budget,
-                                        bindings_out,
-                                        perms_out
-                                    )
                                 }
                             }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine recovery_err(
-    status: u64
-) -> CompilationRecoveryResult
-    ensures result.binding_count == 0u64
-    ensures result.permission_count == 0u64
-    ensures result.native_byte_count == 0u64
-{
-    CompilationRecoveryResult {
-        status: status,
-        compiler_identity: zero_value::<[u8; 32]>(),
-        binding_count: 0u64,
-        permission_count: 0u64,
-        native_byte_count: 0u64
-    }
-}
-
-machine verify_permissions_loop(
-    text: @[u8],
-    offset: u64,
-    rel_index: u64,
-    perm_count: u64,
-    perm_used: u64,
-    perms_capacity: u64,
-    has_previous_requirement: bool8,
-    previous_requirement_offset: u64,
-    previous_requirement_length: u64,
-    budget: @mutable |compilation_text|::CompBudget
-) -> PermLoopResult
-    requires offset <= text.length
-    requires rel_index <= perm_count
-    requires perm_used <= perms_capacity
-    requires previous_requirement_offset <= text.length && previous_requirement_length <= text.length - previous_requirement_offset
-    ensures result.next_offset <= text.length
-    ensures result.perm_used <= perms_capacity
-    terminates by perm_count - rel_index
-{
-    let outcome: PermLoopResult = match rel_index < perm_count {
-        false -> PermLoopResult {
-                status: |compilation_text|::COMP_OK,
-                next_offset: offset,
-                perm_used: perm_used
-            },
-        true -> {
-            match perm_used < perms_capacity {
-                false -> PermLoopResult {
-                        status: |compilation_text|::ERR_COUNT_LIMIT,
-                        next_offset: offset,
-                        perm_used: perm_used
-                    },
-                true -> {
-                    let previous: PreviousRequirement = PreviousRequirement {
-                        present: has_previous_requirement,
-                        addressable: true,
-                        offset: previous_requirement_offset,
-                        length: previous_requirement_length
                     };
-                    let row: PermissionRow = read_permission_row(text, offset, previous, budget);
-                    match row.status != |compilation_text|::COMP_OK {
-                        true -> PermLoopResult {
-                                status: row.status,
-                                next_offset: offset,
-                                perm_used: perm_used
-                            },
-                        false ->
-                            verify_permissions_loop(
-                                text,
-                                row.next_offset,
-                                rel_index + 1u64,
-                                perm_count,
-                                perm_used + 1u64,
-                                perms_capacity,
-                                true,
-                                row.requirement_offset,
-                                row.requirement_length,
-                                budget
-                            )
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine verify_bindings_loop(
-    text: @[u8],
-    offset: u64,
-    binding_index: u64,
-    binding_count: u64,
-    perm_used: u64,
-    perms_capacity: u64,
-    budget: @mutable |compilation_text|::CompBudget
-) -> BindingLoopResult
-    requires offset <= text.length
-    requires binding_index <= binding_count
-    requires perm_used <= perms_capacity
-    ensures result.next_offset <= text.length
-    ensures result.perm_used <= perms_capacity
-    terminates by binding_count - binding_index
-{
-    let outcome: BindingLoopResult = match binding_index < binding_count {
-        false -> BindingLoopResult {
-                status: |compilation_text|::COMP_OK,
-                next_offset: offset,
-                perm_used: perm_used
-            },
-        true -> {
-            let header: BindingHeader = read_binding_header(text, offset);
-            match header.ok {
-                false -> binding_loop_error(|compilation_text|::ERR_INVALID_FRAMING, offset, perm_used),
-                true -> {
-                    let admission: u64 = admit_permission_count(text.length, header.permission_count, perms_capacity - perm_used, budget);
-                    match admission != |compilation_text|::COMP_OK {
-                        true -> binding_loop_error(admission, offset, perm_used),
+                    read_permissions_loop(text, reader, 0u64, permission_count, false, ByteSpan { .. }, budget, counters, permissions_out);
+                    match reader.status != |compilation_text|::COMP_OK {
+                        true -> {},
                         false -> {
-                            let permissions: PermLoopResult = verify_permissions_loop(
-                                text,
-                                header.next_offset,
-                                0u64,
-                                header.permission_count,
-                                perm_used,
-                                perms_capacity,
-                                false,
-                                0u64,
-                                0u64,
-                                budget
-                            );
-                            match permissions.status != |compilation_text|::COMP_OK {
-                                true -> binding_loop_error(permissions.status, offset, perm_used),
-                                false ->
-                                    verify_bindings_loop(
-                                        text,
-                                        permissions.next_offset,
-                                        binding_index + 1u64,
-                                        binding_count,
-                                        permissions.perm_used,
-                                        perms_capacity,
-                                        budget
-                                    )
-                            }
+                            match !reader.dry_run {
+                                true -> {
+                                    bindings_out[binding_index] = CanonicalBindingRecord {
+                                        role_tag: role_tag,
+                                        owner: owner.digest,
+                                        declaration_offset: declaration.offset,
+                                        declaration_length: declaration.length,
+                                        schema: schema.digest,
+                                        has_plan: plan.present,
+                                        plan: plan.digest,
+                                        perm_offset: permission_base,
+                                        perm_count: permission_count
+                                    };
+                                },
+                                false -> {}
+                            };
+                            read_bindings_loop(text, reader, binding_index + 1u64, binding_count, budget, counters, bindings_out, permissions_out)
                         }
                     }
                 }
             }
         }
     };
-    outcome
 }
 
-data SectionHeader [copy] {
-    status: u64;
-    compiler_identity: [u8; 32];
-    next_offset: u64;
-}
-
-machine section_header_error(
-    status: u64
-) -> SectionHeader
-    ensures result.next_offset == 0u64
-{
-    SectionHeader {
-        status: status,
-        compiler_identity: zero_value::<[u8; 32]>(),
-        next_offset: 0u64
-    }
-}
-
-data ExpectedTextRow [copy] {
-    ok: bool8;
-    matches: bool8;
-    next_offset: u64;
-}
-
-// Reads `<label> <text>` and compares the text with the expected coordinate.
-machine parse_expected_text_row(
-    text: @[u8],
-    offset: u64,
-    label: @[u8],
-    expected: @[u8]
-) -> ExpectedTextRow
-    requires offset <= text.length
-    ensures result.next_offset <= text.length
-{
-    let line: LineSplit = parse_labeled_field(text, offset, label);
-    let outcome: ExpectedTextRow = match line.found && label.length < line.line_end - offset {
-        false -> ExpectedTextRow { ok: false, matches: false, next_offset: offset },
-        true ->
-            ExpectedTextRow {
-                ok: true,
-                matches: bytes_equal(field_value_slice(text, offset, line.line_end, label.length), expected),
-                next_offset: line.next_offset
-            }
-    };
-    outcome
-}
-
-// Reads the compiler identity and the four occurrence coordinates. All four
-// rows must be framed correctly before a mismatch reports coverage.
-machine read_section_header(
-    text: @[u8],
-    expected_package: @[u8; 32],
-    expected_purpose: @[u8],
-    expected_target: @[u8],
-    expected_execution: @[u8]
-) -> SectionHeader
-    ensures result.next_offset <= text.length
-{
-    // compiler <64hex> (non-zero; any framing or digest error maps to ERR_COMPILER_IDENTITY)
-    let compiler_row: LabeledHexRow = parse_labeled_hex_row(text, 0u64, "compiler", false);
-    let outcome: SectionHeader = match compiler_row.ok && digest_is_nonzero(@compiler_row.digest) {
-        false -> section_header_error(|compilation_text|::ERR_COMPILER_IDENTITY),
-        true -> {
-            // package <64hex>
-            let package_row: LabeledHexRow = parse_labeled_hex_row(text, compiler_row.next_offset, "package", false);
-            match package_row.ok {
-                false -> section_header_error(|compilation_text|::ERR_INVALID_FRAMING),
-                true ->
-                    read_text_coordinates(
-                        text,
-                        package_row.next_offset,
-                        compiler_row.digest,
-                        digests_equal(@package_row.digest, expected_package),
-                        expected_purpose,
-                        expected_target,
-                        expected_execution
-                    )
-            }
-        }
-    };
-    outcome
-
-    machine read_text_coordinates(
-        text: @[u8],
-        offset: u64,
-        compiler_identity: [u8; 32],
-        package_matches: bool8,
-        expected_purpose: @[u8],
-        expected_target: @[u8],
-        expected_execution: @[u8]
-    ) -> SectionHeader
-        requires offset <= text.length
-        ensures result.next_offset <= text.length
-    {
-        // purpose <str>, target <str>, execution <str>
-        let purpose_row: ExpectedTextRow = parse_expected_text_row(text, offset, "purpose", expected_purpose);
-        let target_row: ExpectedTextRow = parse_expected_text_row(text, purpose_row.next_offset, "target", expected_target);
-        let execution_row: ExpectedTextRow = parse_expected_text_row(text, target_row.next_offset, "execution", expected_execution);
-        let outcome: SectionHeader = match purpose_row.ok && target_row.ok && execution_row.ok {
-            false -> section_header_error(|compilation_text|::ERR_INVALID_FRAMING),
-            true ->
-                match package_matches && purpose_row.matches && target_row.matches && execution_row.matches {
-                    false -> section_header_error(|compilation_text|::ERR_OCCURRENCE_COVERAGE),
-                    true -> SectionHeader {
-                            status: |compilation_text|::COMP_OK,
-                            compiler_identity: compiler_identity,
-                            next_offset: execution_row.next_offset
-                        }
-                }
-        };
-        outcome
-    }
-}
-
-data SectionTail [copy] {
-    status: u64;
-    native_hex_offset: u64;
-    native_hex_length: u64;
-    native_byte_count: u64;
-}
-
-machine section_tail_without_native(
-    status: u64
-) -> SectionTail
-    ensures result.native_hex_offset == 0u64
-    ensures result.native_hex_length == 0u64
-    ensures result.native_byte_count == 0u64
-{
-    SectionTail {
-        status: status,
-        native_hex_offset: 0u64,
-        native_hex_length: 0u64,
-        native_byte_count: 0u64
-    }
-}
-
-// Reads the optional `native_bindings_v1 <hex>\n`, then the exact
-// `end_compilation\n` that must finish the section.
 machine read_section_tail(
     text: @[u8],
-    offset: u64,
-    native_capacity: u64,
-    budget: @mutable |compilation_text|::CompBudget
-) -> SectionTail
-    requires offset <= text.length
-    ensures result.native_hex_offset <= text.length
-    ensures result.native_hex_length <= text.length - result.native_hex_offset
-    ensures result.native_byte_count <= native_capacity
-{
-    let line: LineSplit = find_lf_loop(text, offset);
-    let outcome: SectionTail = match line.found {
-        false -> section_tail_without_native(|compilation_text|::ERR_INVALID_FRAMING),
-        true -> {
-            let content: @[u8] = slice_span(text, offset, line.line_end - offset);
-            match bytes_equal(content, "end_compilation") {
-                true ->
-                    match line.next_offset == text.length {
-                        false -> section_tail_without_native(|compilation_text|::ERR_INVALID_FRAMING),
-                        true -> section_tail_without_native(|compilation_text|::COMP_OK)
-                    },
+    reader: @mutable TextReader,
+    budget: @mutable |compilation_text|::CompBudget,
+    counters: @mutable RecoveryCounters,
+    native_out: @mutable [u8]
+) {
+    match reader.status != |compilation_text|::COMP_OK || reader.position > text.length {
+        true -> {},
+        false -> {
+            let line_start: u64 = reader.position;
+            let split: LineSplit = find_lf_loop(text, line_start);
+            match !split.found {
+                true -> fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING),
                 false -> {
-                    let label_length: u64 = 19u64; // "native_bindings_v1 "
-                    match line.line_end - offset > label_length && content.length > label_length && bytes_equal(
-                            @content[0u64..label_length],
-                            "native_bindings_v1 "
-                        ) {
-                        false -> section_tail_without_native(|compilation_text|::ERR_INVALID_FRAMING),
-                        true -> read_native_hex(text, offset + label_length, line.line_end, line.next_offset, native_capacity, budget)
-                    }
+                    let line_content: @[u8] = slice_span(text, line_start, split.line_end - line_start);
+                    match bytes_equal(line_content, "end_compilation") {
+                        true ->
+                            match split.next_offset == text.length {
+                                true -> {
+                                    reader.position = split.next_offset;
+                                },
+                                false -> fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING)
+                            },
+                        false -> {
+                            let prefix_length: u64 = 19u64; // "native_bindings_v1 "
+                            match line_content.length > prefix_length && bytes_equal(@line_content[0u64..prefix_length], "native_bindings_v1 ") {
+                                false -> fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING),
+                                true -> {
+                                    let hex_slice: @[u8] = @line_content[prefix_length..line_content.length];
+                                    let byte_count: u64 = hex_slice.length / 2u64;
+                                    match byte_count > 0u64 && byte_count <= 1073741824u64 && hex_slice.length == byte_count * 2u64 && is_lower_hex_loop(
+                                            hex_slice,
+                                            0u64
+                                        ) {
+                                        false -> fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING),
+                                        true -> {
+                                            let owned_status: u64 = |compilation_text|::comp_budget_owned(budget, byte_count);
+                                            match {
+                                                owned_status != |compilation_text|::COMP_OK -> fail_reader(reader, owned_status),
+                                                byte_count > native_out.length -> fail_reader(reader, |compilation_text|::ERR_ALLOC_LIMIT),
+                                                !bytes_equal(@text[split.next_offset..text.length], "end_compilation\n") ->
+                                                    fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING),
+                                                _ -> {
+                                                    match !reader.dry_run {
+                                                        true ->
+                                                            match decode_hex_slice_loop(hex_slice, native_out, 0u64, byte_count) {
+                                                                true -> {},
+                                                                false -> fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING)
+                                                            },
+                                                        false -> {}
+                                                    };
+                                                    counters.native_byte_count = byte_count;
+                                                    reader.position = text.length;
+                                                }
+                                            };
+                                        }
+                                    };
+                                }
+                            };
+                        }
+                    };
                 }
-            }
+            };
         }
     };
-    outcome
-
-    machine read_native_hex(
-        text: @[u8],
-        hex_start: u64,
-        hex_end: u64,
-        trailer_offset: u64,
-        native_capacity: u64,
-        budget: @mutable |compilation_text|::CompBudget
-    ) -> SectionTail
-        requires hex_start <= hex_end
-        requires hex_end <= text.length
-        requires trailer_offset <= text.length
-        ensures result.native_hex_offset <= text.length
-        ensures result.native_hex_length <= text.length - result.native_hex_offset
-        ensures result.native_byte_count <= native_capacity
-    {
-        let hex_length: u64 = hex_end - hex_start;
-        let byte_count: u64 = hex_length / 2u64;
-        let outcome: SectionTail = match byte_count > 0u64 && byte_count <= 1073741824u64 && hex_length == byte_count * 2u64 && is_lower_hex_loop(
-                slice_span(text, hex_start, hex_length),
-                0u64
-            ) {
-            false -> section_tail_without_native(|compilation_text|::ERR_INVALID_FRAMING),
-            true -> {
-                let owned_status: u64 = |compilation_text|::comp_budget_owned(budget, byte_count);
-                match owned_status != |compilation_text|::COMP_OK {
-                    true -> section_tail_without_native(owned_status),
-                    false ->
-                        match byte_count > native_capacity {
-                            true -> section_tail_without_native(|compilation_text|::ERR_ALLOC_LIMIT),
-                            false ->
-                                match bytes_equal(@text[trailer_offset..text.length], "end_compilation\n") {
-                                    false -> section_tail_without_native(|compilation_text|::ERR_INVALID_FRAMING),
-                                    true ->
-                                        SectionTail {
-                                            status: |compilation_text|::COMP_OK,
-                                            native_hex_offset: hex_start,
-                                            native_hex_length: hex_length,
-                                            native_byte_count: byte_count
-                                        }
-                                }
-                        }
-                }
-            }
-        };
-        outcome
-    }
 }
 
-data VerifiedSection [copy] {
-    status: u64;
-    compiler_identity: [u8; 32];
-    bindings_offset: u64;
-    binding_count: u64;
-    native_hex_offset: u64;
-    native_hex_length: u64;
-    native_byte_count: u64;
-}
-
-machine verified_section_error(
-    status: u64
-) -> VerifiedSection
-    ensures result.bindings_offset == 0u64
-    ensures result.binding_count == 0u64
-    ensures result.native_hex_offset == 0u64
-    ensures result.native_hex_length == 0u64
-    ensures result.native_byte_count == 0u64
-{
-    VerifiedSection {
-        status: status,
-        compiler_identity: zero_value::<[u8; 32]>(),
-        bindings_offset: 0u64,
-        binding_count: 0u64,
-        native_hex_offset: 0u64,
-        native_hex_length: 0u64,
-        native_byte_count: 0u64
-    }
-}
-
-// Checks the whole section, its trailer, every output capacity and the budget
-// without writing records. `budget` is the caller's scratch copy.
-machine verify_compilation_section(
+machine parse_compilation_section_pass(
     text: @[u8],
     expected_package: @[u8; 32],
     expected_purpose: @[u8],
     expected_target: @[u8],
     expected_execution: @[u8],
-    bindings_capacity: u64,
-    perms_capacity: u64,
-    native_capacity: u64,
-    budget: @mutable |compilation_text|::CompBudget
-) -> VerifiedSection
-    ensures result.bindings_offset <= text.length
-    ensures result.binding_count <= bindings_capacity
-    ensures result.native_hex_offset <= text.length
-    ensures result.native_hex_length <= text.length - result.native_hex_offset
-    ensures result.native_byte_count <= native_capacity
+    dry_run: bool8,
+    budget: @mutable |compilation_text|::CompBudget,
+    bindings_out: @mutable [CanonicalBindingRecord],
+    permissions_out: @mutable [CanonicalPermissionRecord],
+    native_out: @mutable [u8]
+) -> CompilationRecoveryResult
+    ensures result.binding_count <= bindings_out.length
+    ensures result.permission_count <= permissions_out.length
+    ensures result.native_byte_count <= native_out.length
 {
+    mutable reader: TextReader = TextReader {
+        status: |compilation_text|::COMP_OK,
+        position: 0u64,
+        dry_run: dry_run
+    };
     let owned_status: u64 = |compilation_text|::comp_budget_owned(budget, text.length);
-    let outcome: VerifiedSection = match owned_status != |compilation_text|::COMP_OK {
-        true -> verified_section_error(owned_status),
-        false -> {
-            let header: SectionHeader = read_section_header(text, expected_package, expected_purpose, expected_target, expected_execution);
-            match header.status != |compilation_text|::COMP_OK {
-                true -> verified_section_error(header.status),
-                false -> verify_binding_count(text, header.next_offset, header.compiler_identity, bindings_capacity, perms_capacity, native_capacity, budget)
-            }
+    match owned_status != |compilation_text|::COMP_OK {
+        true -> fail_reader(@mutable reader, owned_status),
+        false -> {}
+    };
+    // compiler <64hex> (non-zero; any framing or digest error maps to ERR_COMPILER_IDENTITY)
+    let compiler: OptionalDigest = read_labeled_hex(text, @mutable reader, "compiler", false);
+    match reader.status == |compilation_text|::ERR_INVALID_FRAMING || (reader.status == |compilation_text|::COMP_OK && !digest_is_nonzero(@compiler.digest)) {
+        true -> {
+            reader.status = |compilation_text|::ERR_COMPILER_IDENTITY;
+        },
+        false -> {}
+    };
+    // package <64hex>, purpose <str>, target <str>, execution <str>:
+    // all four rows must be framed correctly before a mismatch reports coverage.
+    let package_row: OptionalDigest = read_labeled_hex(text, @mutable reader, "package", false);
+    let purpose_value: @[u8] = read_labeled_value(text, @mutable reader, "purpose");
+    let target_value: @[u8] = read_labeled_value(text, @mutable reader, "target");
+    let execution_value: @[u8] = read_labeled_value(text, @mutable reader, "execution");
+    match reader.status == |compilation_text|::COMP_OK {
+        false -> {},
+        true -> {
+            let coordinates_match: bool8 = digests_equal(@package_row.digest, expected_package) && bytes_equal(purpose_value, expected_purpose)
+                && bytes_equal(target_value, expected_target) && bytes_equal(execution_value, expected_execution);
+            match !coordinates_match {
+                true -> fail_reader(@mutable reader, |compilation_text|::ERR_OCCURRENCE_COVERAGE),
+                false -> {}
+            };
         }
     };
+    let binding_count: u64 = read_labeled_u64(text, @mutable reader, "bindings");
+    match reader.status == |compilation_text|::COMP_OK {
+        false -> {},
+        true ->
+            match binding_count > text.length / 32u64 {
+                true -> fail_reader(@mutable reader, |compilation_text|::ERR_INVALID_FRAMING),
+                false -> {
+                    let charge_status: u64 = charge_elements_and_entries(budget, binding_count, |compilation_text|::BINDING_ENTRY_BYTES);
+                    match {
+                        charge_status != |compilation_text|::COMP_OK -> fail_reader(@mutable reader, charge_status),
+                        binding_count > bindings_out.length -> fail_reader(@mutable reader, |compilation_text|::ERR_COUNT_LIMIT),
+                        _ -> {}
+                    };
+                }
+            }
+    };
+    mutable counters: RecoveryCounters = RecoveryCounters { .. };
+    match reader.status == |compilation_text|::COMP_OK && binding_count <= bindings_out.length {
+        true -> {
+            read_bindings_loop(text, @mutable reader, 0u64, binding_count, budget, @mutable counters, bindings_out, permissions_out);
+            read_section_tail(text, @mutable reader, budget, @mutable counters, native_out);
+        },
+        false -> {}
+    };
+    let outcome: CompilationRecoveryResult = match reader.status == |compilation_text|::COMP_OK && binding_count <= bindings_out.length && counters.permission_used <= permissions_out.length
+            && counters.native_byte_count <= native_out.length {
+        false -> CompilationRecoveryResult { status: reader.status, .. },
+        true ->
+            CompilationRecoveryResult {
+                status: |compilation_text|::COMP_OK,
+                compiler_identity: compiler.digest,
+                binding_count: binding_count,
+                permission_count: counters.permission_used,
+                native_byte_count: counters.native_byte_count
+            }
+    };
     outcome
-
-    machine verify_binding_count(
-        text: @[u8],
-        offset: u64,
-        compiler_identity: [u8; 32],
-        bindings_capacity: u64,
-        perms_capacity: u64,
-        native_capacity: u64,
-        budget: @mutable |compilation_text|::CompBudget
-    ) -> VerifiedSection
-        requires offset <= text.length
-        ensures result.bindings_offset <= text.length
-        ensures result.binding_count <= bindings_capacity
-        ensures result.native_hex_offset <= text.length
-        ensures result.native_hex_length <= text.length - result.native_hex_offset
-        ensures result.native_byte_count <= native_capacity
-    {
-        // bindings <count>
-        let count_row: LabeledU64Row = parse_labeled_u64_row(text, offset, "bindings");
-        let outcome: VerifiedSection = match count_row.ok && count_row.value <= text.length / 32u64 {
-            false -> verified_section_error(|compilation_text|::ERR_INVALID_FRAMING),
-            true -> {
-                let charge_status: u64 = charge_elements_and_entries(budget, count_row.value, |compilation_text|::BINDING_ENTRY_BYTES);
-                match charge_status != |compilation_text|::COMP_OK {
-                    true -> verified_section_error(charge_status),
-                    false ->
-                        match count_row.value > bindings_capacity {
-                            true -> verified_section_error(|compilation_text|::ERR_COUNT_LIMIT),
-                            false ->
-                                verify_bindings_and_tail(
-                                    text,
-                                    count_row.next_offset,
-                                    compiler_identity,
-                                    count_row.value,
-                                    bindings_capacity,
-                                    perms_capacity,
-                                    native_capacity,
-                                    budget
-                                )
-                        }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine verify_bindings_and_tail(
-        text: @[u8],
-        bindings_offset: u64,
-        compiler_identity: [u8; 32],
-        binding_count: u64,
-        bindings_capacity: u64,
-        perms_capacity: u64,
-        native_capacity: u64,
-        budget: @mutable |compilation_text|::CompBudget
-    ) -> VerifiedSection
-        requires bindings_offset <= text.length
-        requires binding_count <= bindings_capacity
-        ensures result.bindings_offset <= text.length
-        ensures result.binding_count <= bindings_capacity
-        ensures result.native_hex_offset <= text.length
-        ensures result.native_hex_length <= text.length - result.native_hex_offset
-        ensures result.native_byte_count <= native_capacity
-    {
-        let bindings: BindingLoopResult = verify_bindings_loop(text, bindings_offset, 0u64, binding_count, 0u64, perms_capacity, budget);
-        let outcome: VerifiedSection = match bindings.status != |compilation_text|::COMP_OK {
-            true -> verified_section_error(bindings.status),
-            false -> {
-                let tail: SectionTail = read_section_tail(text, bindings.next_offset, native_capacity, budget);
-                match tail.status != |compilation_text|::COMP_OK {
-                    true -> verified_section_error(tail.status),
-                    false ->
-                        VerifiedSection {
-                            status: |compilation_text|::COMP_OK,
-                            compiler_identity: compiler_identity,
-                            bindings_offset: bindings_offset,
-                            binding_count: binding_count,
-                            native_hex_offset: tail.native_hex_offset,
-                            native_hex_length: tail.native_hex_length,
-                            native_byte_count: tail.native_byte_count
-                        }
-                }
-            }
-        };
-        outcome
-    }
 }
 
 // Parses and validates a canonical lockfile `compilation` section matching
@@ -2359,54 +1391,43 @@ public machine recover_compilation_section(
         remaining_owned_bytes: budget.remaining_owned_bytes,
         remaining_elements: budget.remaining_elements
     };
-    let verified: VerifiedSection = verify_compilation_section(
+    let verified: CompilationRecoveryResult = parse_compilation_section_pass(
         text,
         expected_package,
         expected_purpose,
         expected_target,
         expected_execution,
-        bindings_out.length,
-        perms_out.length,
-        native_out.length,
-        @mutable dry_budget
+        true,
+        @mutable dry_budget,
+        bindings_out,
+        perms_out,
+        native_out
     );
     let outcome: CompilationRecoveryResult = match verified.status != |compilation_text|::COMP_OK {
-        true -> recovery_err(verified.status),
+        true -> CompilationRecoveryResult { status: verified.status, .. },
         false -> {
             mutable write_budget: |compilation_text|::CompBudget = |compilation_text|::CompBudget {
                 remaining_owned_bytes: budget.remaining_owned_bytes,
                 remaining_elements: budget.remaining_elements
             };
-            let recorded: BindingLoopResult = read_bindings_loop(
+            let populated: CompilationRecoveryResult = parse_compilation_section_pass(
                 text,
-                verified.bindings_offset,
-                0u64,
-                verified.binding_count,
-                0u64,
+                expected_package,
+                expected_purpose,
+                expected_target,
+                expected_execution,
+                false,
                 @mutable write_budget,
                 bindings_out,
-                perms_out
+                perms_out,
+                native_out
             );
-            match recorded.status != |compilation_text|::COMP_OK {
-                true -> recovery_err(recorded.status),
+            match populated.status != |compilation_text|::COMP_OK {
+                true -> CompilationRecoveryResult { status: populated.status, .. },
                 false -> {
-                    // Without native bindings both the hex span and byte count are empty.
-                    let native_hex: @[u8] = slice_span(text, verified.native_hex_offset, verified.native_hex_length);
-                    let native_decoded: bool8 = decode_hex_slice_loop(native_hex, native_out, 0u64, verified.native_byte_count);
-                    match native_decoded {
-                        false -> recovery_err(|compilation_text|::ERR_INVALID_FRAMING),
-                        true -> {
-                            budget.remaining_owned_bytes = dry_budget.remaining_owned_bytes;
-                            budget.remaining_elements = dry_budget.remaining_elements;
-                            CompilationRecoveryResult {
-                                status: |compilation_text|::COMP_OK,
-                                compiler_identity: verified.compiler_identity,
-                                binding_count: verified.binding_count,
-                                permission_count: recorded.perm_used,
-                                native_byte_count: verified.native_byte_count
-                            }
-                        }
-                    }
+                    budget.remaining_owned_bytes = dry_budget.remaining_owned_bytes;
+                    budget.remaining_elements = dry_budget.remaining_elements;
+                    populated
                 }
             }
         }

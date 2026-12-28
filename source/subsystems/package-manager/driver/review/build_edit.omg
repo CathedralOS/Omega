@@ -63,18 +63,94 @@ public data GitManualPatchResult [copy] {
     proposal_length: u64;
 }
 
+data RenderCursor [copy] {
+    ok: bool8;
+    position: u64;
+}
+
+data MatchScanResult [copy] {
+    match_count: u64;
+    first_index: u64;
+}
+
 machine empty_outcome(
     status: EditPlanStatus,
     digest: [u8; 32]
 ) -> EditPlanOutcome {
+    EditPlanOutcome { status: status, expected_sha256: digest, .. }
+}
+
+machine manual_outcome(
+    reason: ManualReason,
+    digest: [u8; 32],
+    manual_current_length: u64,
+    manual_proposal_length: u64,
+    matched_row_index: u64
+) -> EditPlanOutcome {
     EditPlanOutcome {
-        status: status,
+        status: EditPlanStatus::Manual { reason: reason },
         expected_sha256: digest,
         replacement_length: 0u64,
-        manual_current_length: 0u64,
-        manual_proposal_length: 0u64,
-        matched_row_index: 0u64
+        manual_current_length: manual_current_length,
+        manual_proposal_length: manual_proposal_length,
+        matched_row_index: matched_row_index
     }
+}
+
+machine write_text(
+    output: @mutable [u8],
+    cursor: @mutable RenderCursor,
+    text: @[u8]
+) {
+    match cursor.ok && cursor.position <= output.length {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> {
+            let written: |rendering|::WriteResult = |rendering|::append_bytes(output, cursor.position, text);
+            match written.ok && written.len <= output.length {
+                true -> {
+                    cursor.position = written.len;
+                },
+                false -> {
+                    cursor.ok = false;
+                }
+            };
+        }
+    };
+}
+
+machine write_display_literal(
+    output: @mutable [u8],
+    cursor: @mutable RenderCursor,
+    text: @[u8]
+) {
+    match cursor.ok && cursor.position <= output.length {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> {
+            let written: |rendering|::WriteResult = |rendering|::append_display_literal_bytes(output, cursor.position, text);
+            match written.ok && written.len <= output.length {
+                true -> {
+                    cursor.position = written.len;
+                },
+                false -> {
+                    cursor.ok = false;
+                }
+            };
+        }
+    };
+}
+
+machine finish_render(
+    cursor: RenderCursor
+) -> |rendering|::WriteResult {
+    let outcome: |rendering|::WriteResult = match cursor.ok {
+        true -> |rendering|::WriteResult { ok: true, len: cursor.position },
+        false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+    };
+    outcome
 }
 
 public machine manual_reason_message(
@@ -223,47 +299,44 @@ machine selection_kind_to_projection(
     }
 }
 
+machine row_matches_request_with_revision(
+    pool: @[u8],
+    row: @|projection|::ProjectedRow,
+    request_bytes: @[u8],
+    request: @DependencyRequest,
+    override_revision: bool8,
+    override_revision_bytes: @[u8]
+) -> bool8 {
+    let expected_kind: u8 = request_kind_to_projection(request.source_kind);
+    let alias_matches: bool8 = !request.has_alias || field_span_equals_text_span(pool, row.alias_span, request_bytes, request.alias);
+    let outcome: bool8 = match {
+        row.source_kind != expected_kind || row.has_alias != request.has_alias -> false,
+        !alias_matches || !field_span_equals_text_span(pool, row.primary_span, request_bytes, request.primary) -> false,
+        request.source_kind != |rendering|::SRC_GIT -> true,
+        _ -> {
+            let expected_selection: u8 = selection_kind_to_projection(request.selection_kind);
+            let revision_matches: bool8 = match override_revision {
+                true -> text_span_equals_bytes(pool, row.revision_span, override_revision_bytes),
+                false -> field_span_equals_text_span(pool, row.revision_span, request_bytes, request.revision)
+            };
+            row.selection_kind == expected_selection && revision_matches && (request.selection_kind != |rendering|::SEL_NAMED || field_span_equals_text_span(
+                pool,
+                row.selection_package,
+                request_bytes,
+                request.selection_package
+            ))
+        }
+    };
+    outcome
+}
+
 public machine projected_row_matches_request(
     pool: @[u8],
     row: @|projection|::ProjectedRow,
     request_bytes: @[u8],
     request: @DependencyRequest
 ) -> bool8 {
-    let expected_kind: u8 = request_kind_to_projection(request.source_kind);
-    let outcome: bool8 = match row.source_kind != expected_kind || row.has_alias != request.has_alias {
-        true -> false,
-        false -> {
-            let alias_matches: bool8 = match request.has_alias {
-                false -> true,
-                true -> field_span_equals_text_span(pool, row.alias_span, request_bytes, request.alias)
-            };
-            match !alias_matches || !field_span_equals_text_span(pool, row.primary_span, request_bytes, request.primary) {
-                true -> false,
-                false -> {
-                    match request.source_kind != |rendering|::SRC_GIT {
-                        true -> true,
-                        false -> {
-                            let expected_selection: u8 = selection_kind_to_projection(request.selection_kind);
-                            match row.selection_kind != expected_selection || !field_span_equals_text_span(
-                                    pool,
-                                    row.revision_span,
-                                    request_bytes,
-                                    request.revision
-                                ) {
-                                true -> false,
-                                false ->
-                                    match request.selection_kind == |rendering|::SEL_NAMED {
-                                        false -> true,
-                                        true -> field_span_equals_text_span(pool, row.selection_package, request_bytes, request.selection_package)
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
+    row_matches_request_with_revision(pool, row, request_bytes, request, false, @"" [..])
 }
 
 machine projected_row_matches_git_candidate(
@@ -273,28 +346,9 @@ machine projected_row_matches_git_candidate(
     accepted: @DependencyRequest,
     next_revision: @[u8]
 ) -> bool8 {
-    let outcome: bool8 = match accepted.source_kind != |rendering|::SRC_GIT || row.source_kind != |projection|::SOURCE_KIND_GIT || row.has_alias != accepted.has_alias {
-        true -> false,
-        false -> {
-            let alias_matches: bool8 = match accepted.has_alias {
-                false -> true,
-                true -> field_span_equals_text_span(pool, row.alias_span, request_bytes, accepted.alias)
-            };
-            let expected_selection: u8 = selection_kind_to_projection(accepted.selection_kind);
-            match !alias_matches || row.selection_kind != expected_selection || !field_span_equals_text_span(
-                    pool,
-                    row.primary_span,
-                    request_bytes,
-                    accepted.primary
-                ) || !text_span_equals_bytes(pool, row.revision_span, next_revision) {
-                true -> false,
-                false ->
-                    match accepted.selection_kind == |rendering|::SEL_NAMED {
-                        false -> true,
-                        true -> field_span_equals_text_span(pool, row.selection_package, request_bytes, accepted.selection_package)
-                    }
-            }
-        }
+    let outcome: bool8 = match accepted.source_kind == |rendering|::SRC_GIT {
+        false -> false,
+        true -> row_matches_request_with_revision(pool, row, request_bytes, accepted, true, next_revision)
     };
     outcome
 }
@@ -305,91 +359,47 @@ public machine projected_rows_equal(
     right_pool: @[u8],
     right_row: @|projection|::ProjectedRow
 ) -> bool8 {
-    let outcome: bool8 = match left_row.source_kind != right_row.source_kind || left_row.has_alias != right_row.has_alias {
-        true -> false,
-        false -> {
-            let alias_matches: bool8 = match left_row.has_alias {
-                false -> true,
-                true -> text_spans_equal(left_pool, left_row.alias_span, right_pool, right_row.alias_span)
+    let alias_matches: bool8 = !left_row.has_alias || text_spans_equal(left_pool, left_row.alias_span, right_pool, right_row.alias_span);
+    let outcome: bool8 = match {
+        left_row.source_kind != right_row.source_kind || left_row.has_alias != right_row.has_alias -> false,
+        !alias_matches || !text_spans_equal(left_pool, left_row.primary_span, right_pool, right_row.primary_span) -> false,
+        left_row.source_kind != |projection|::SOURCE_KIND_GIT -> true,
+        left_row.selection_kind != right_row.selection_kind || !text_spans_equal(left_pool, left_row.revision_span, right_pool, right_row.revision_span) ->
+            false,
+        left_row.selection_kind != |projection|::SELECTION_NAMED -> true,
+        _ -> text_spans_equal(left_pool, left_row.selection_package, right_pool, right_row.selection_package)
+    };
+    outcome
+}
+
+machine rows_contain_match_loop(
+    pool: @[u8],
+    rows: @[|projection|::ProjectedRow],
+    row_count: u64,
+    row_index: u64,
+    request_bytes: @[u8],
+    request: @DependencyRequest,
+    override_revision: bool8,
+    override_revision_bytes: @[u8]
+) -> bool8
+    requires row_count <= rows.length
+    requires row_index <= row_count
+    terminates by row_count - row_index
+{
+    let outcome: bool8 = match row_index < row_count {
+        false -> false,
+        true -> {
+            let matched: bool8 = match override_revision {
+                true -> projected_row_matches_git_candidate(pool, @rows[row_index], request_bytes, request, override_revision_bytes),
+                false -> projected_row_matches_request(pool, @rows[row_index], request_bytes, request)
             };
-            match !alias_matches || !text_spans_equal(left_pool, left_row.primary_span, right_pool, right_row.primary_span) {
-                true -> false,
-                false -> {
-                    match left_row.source_kind != |projection|::SOURCE_KIND_GIT {
-                        true -> true,
-                        false -> {
-                            match left_row.selection_kind != right_row.selection_kind || !text_spans_equal(
-                                    left_pool,
-                                    left_row.revision_span,
-                                    right_pool,
-                                    right_row.revision_span
-                                ) {
-                                true -> false,
-                                false ->
-                                    match left_row.selection_kind == |projection|::SELECTION_NAMED {
-                                        false -> true,
-                                        true -> text_spans_equal(left_pool, left_row.selection_package, right_pool, right_row.selection_package)
-                                    }
-                            }
-                        }
-                    }
-                }
+            match matched {
+                true -> true,
+                false -> rows_contain_match_loop(pool, rows, row_count, row_index + 1u64, request_bytes, request, override_revision, override_revision_bytes)
             }
         }
     };
     outcome
-}
-
-machine rows_contain_request_loop(
-    pool: @[u8],
-    rows: @[|projection|::ProjectedRow],
-    row_count: u64,
-    row_index: u64,
-    request_bytes: @[u8],
-    request: @DependencyRequest
-) -> bool8
-    requires row_count <= rows.length
-    requires row_index <= row_count
-    terminates by row_count - row_index
-{
-    let outcome: bool8 = match row_index < row_count {
-        false -> false,
-        true ->
-            match projected_row_matches_request(pool, @rows[row_index], request_bytes, request) {
-                true -> true,
-                false -> rows_contain_request_loop(pool, rows, row_count, row_index + 1u64, request_bytes, request)
-            }
-    };
-    outcome
-}
-
-machine rows_contain_git_candidate_loop(
-    pool: @[u8],
-    rows: @[|projection|::ProjectedRow],
-    row_count: u64,
-    row_index: u64,
-    request_bytes: @[u8],
-    accepted: @DependencyRequest,
-    next_revision: @[u8]
-) -> bool8
-    requires row_count <= rows.length
-    requires row_index <= row_count
-    terminates by row_count - row_index
-{
-    let outcome: bool8 = match row_index < row_count {
-        false -> false,
-        true ->
-            match projected_row_matches_git_candidate(pool, @rows[row_index], request_bytes, accepted, next_revision) {
-                true -> true,
-                false -> rows_contain_git_candidate_loop(pool, rows, row_count, row_index + 1u64, request_bytes, accepted, next_revision)
-            }
-    };
-    outcome
-}
-
-data MatchScanResult [copy] {
-    match_count: u64;
-    first_index: u64;
 }
 
 machine count_matching_rows_loop(
@@ -408,7 +418,7 @@ machine count_matching_rows_loop(
 {
     let outcome: MatchScanResult = match row_index < row_count {
         false -> MatchScanResult { match_count: found_count, first_index: first_index },
-        true -> {
+        true ->
             match projected_row_matches_request(pool, @rows[row_index], request_bytes, accepted) {
                 false -> count_matching_rows_loop(pool, rows, row_count, row_index + 1u64, request_bytes, accepted, found_count, first_index),
                 true -> {
@@ -423,7 +433,6 @@ machine count_matching_rows_loop(
                     count_matching_rows_loop(pool, rows, row_count, row_index + 1u64, request_bytes, accepted, next_count, next_first)
                 }
             }
-        }
     };
     outcome
 }
@@ -435,36 +444,23 @@ public machine format_manual_proposal_with_import(
     statement: @[u8],
     output: @mutable [u8]
 ) -> |rendering|::WriteResult {
-    let outcome: |rendering|::WriteResult = match !insert_import {
-        true -> |rendering|::append_bytes(output, 0u64, statement),
-        false -> {
-            let is_default: bool8 = bytes_equal(import_alias, "dependency");
-            let step1: |rendering|::WriteResult = |rendering|::append_bytes(output, 0u64, "Add at file scope\nuse {omega}/build/dependency.omg");
-            let step2: |rendering|::WriteResult = match step1.ok && step1.len <= output.length {
-                false -> |rendering|::WriteResult { ok: false, len: 0u64 },
-                true ->
-                    match is_default {
-                        true -> step1,
-                        false -> {
-                            let step2a: |rendering|::WriteResult = |rendering|::append_bytes(output, step1.len, " as ");
-                            match step2a.ok && step2a.len <= output.length {
-                                true -> |rendering|::append_bytes(output, step2a.len, import_alias),
-                                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-                            }
-                        }
-                    }
+    mutable cursor: RenderCursor = RenderCursor { ok: true, position: 0u64 };
+    match insert_import {
+        false -> write_text(output, @mutable cursor, statement),
+        true -> {
+            write_text(output, @mutable cursor, "Add at file scope\nuse {omega}/build/dependency.omg");
+            match bytes_equal(import_alias, "dependency") {
+                true -> {},
+                false -> {
+                    write_text(output, @mutable cursor, " as ");
+                    write_text(output, @mutable cursor, import_alias);
+                }
             };
-            let step3: |rendering|::WriteResult = match step2.ok && step2.len <= output.length {
-                true -> |rendering|::append_bytes(output, step2.len, ";\n\nAdd inside the Build machine\n"),
-                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-            };
-            match step3.ok && step3.len <= output.length {
-                true -> |rendering|::append_bytes(output, step3.len, statement),
-                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-            }
+            write_text(output, @mutable cursor, ";\n\nAdd inside the Build machine\n");
+            write_text(output, @mutable cursor, statement);
         }
     };
-    outcome
+    finish_render(cursor)
 }
 
 // 1:1 port of `planning.rs:88-111` manual patch formatting for Git revision updates.
@@ -478,68 +474,39 @@ public machine format_git_revision_manual_patch(
     current_output: @mutable [u8],
     proposal_output: @mutable [u8]
 ) -> GitManualPatchResult {
-    let separator_write_result: |rendering|::WriteResult = |rendering|::append_bytes(current_output, 0u64, "revision: ");
-    let current_revision_write_result: |rendering|::WriteResult = match separator_write_result.ok && separator_write_result.len <= current_output.length {
-        true -> |rendering|::append_display_literal_bytes(current_output, separator_write_result.len, current_revision),
-        false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-    };
-    let outcome: GitManualPatchResult = match !current_revision_write_result.ok {
-        true -> GitManualPatchResult { ok: false, current_length: 0u64, proposal_length: 0u64 },
+    mutable current_cursor: RenderCursor = RenderCursor { ok: true, position: 0u64 };
+    write_text(current_output, @mutable current_cursor, "revision: ");
+    write_display_literal(current_output, @mutable current_cursor, current_revision);
+    let outcome: GitManualPatchResult = match !current_cursor.ok {
+        true -> GitManualPatchResult { .. },
         false -> {
             let owner_prefix: @[u8] = match purpose_is_product {
                 true -> "In the Build that supplies ",
                 false -> "In the preparing Build that supplies "
             };
-            let owner_prefix_write_result: |rendering|::WriteResult = |rendering|::append_bytes(proposal_output, 0u64, owner_prefix);
-            let repository_write_result: |rendering|::WriteResult = match owner_prefix_write_result.ok && owner_prefix_write_result.len <= proposal_output.length {
-                true -> |rendering|::append_display_literal_bytes(proposal_output, owner_prefix_write_result.len, repository),
-                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
+            mutable proposal_cursor: RenderCursor = RenderCursor { ok: true, position: 0u64 };
+            write_text(proposal_output, @mutable proposal_cursor, owner_prefix);
+            write_display_literal(proposal_output, @mutable proposal_cursor, repository);
+            match has_alias {
+                false -> {},
+                true -> {
+                    write_text(proposal_output, @mutable proposal_cursor, " as `");
+                    write_text(proposal_output, @mutable proposal_cursor, alias);
+                    write_text(proposal_output, @mutable proposal_cursor, "`");
+                }
             };
-            let separator_write_result_2: |rendering|::WriteResult = match repository_write_result.ok && repository_write_result.len <= proposal_output.length {
-                false -> |rendering|::WriteResult { ok: false, len: 0u64 },
-                true ->
-                    match !has_alias {
-                        true -> repository_write_result,
-                        false -> {
-                            let p3a: |rendering|::WriteResult = |rendering|::append_bytes(proposal_output, repository_write_result.len, " as `");
-                            let p3b: |rendering|::WriteResult = match p3a.ok && p3a.len <= proposal_output.length {
-                                true -> |rendering|::append_bytes(proposal_output, p3a.len, alias),
-                                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-                            };
-                            match p3b.ok && p3b.len <= proposal_output.length {
-                                true -> |rendering|::append_bytes(proposal_output, p3b.len, "`"),
-                                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-                            }
-                        }
-                    }
-            };
-            let separator_write_result_3: |rendering|::WriteResult = match separator_write_result_2.ok && separator_write_result_2.len <= proposal_output.length {
-                true -> |rendering|::append_bytes(proposal_output, separator_write_result_2.len, ", change revision "),
-                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-            };
-            let current_revision_write_result_2: |rendering|::WriteResult = match separator_write_result_3.ok && separator_write_result_3.len <= proposal_output.length {
-                true -> |rendering|::append_display_literal_bytes(proposal_output, separator_write_result_3.len, current_revision),
-                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-            };
-            let separator_write_result_4: |rendering|::WriteResult = match current_revision_write_result_2.ok && current_revision_write_result_2.len <= proposal_output.length {
-                true -> |rendering|::append_bytes(proposal_output, current_revision_write_result_2.len, " to "),
-                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-            };
-            let next_revision_write_result: |rendering|::WriteResult = match separator_write_result_4.ok && separator_write_result_4.len <= proposal_output.length {
-                true -> |rendering|::append_display_literal_bytes(proposal_output, separator_write_result_4.len, next_revision),
-                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-            };
-            let separator_write_result_5: |rendering|::WriteResult = match next_revision_write_result.ok && next_revision_write_result.len <= proposal_output.length {
-                true -> |rendering|::append_bytes(proposal_output, next_revision_write_result.len, "."),
-                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-            };
-            match separator_write_result_5.ok {
+            write_text(proposal_output, @mutable proposal_cursor, ", change revision ");
+            write_display_literal(proposal_output, @mutable proposal_cursor, current_revision);
+            write_text(proposal_output, @mutable proposal_cursor, " to ");
+            write_display_literal(proposal_output, @mutable proposal_cursor, next_revision);
+            write_text(proposal_output, @mutable proposal_cursor, ".");
+            match proposal_cursor.ok {
                 true -> GitManualPatchResult {
                         ok: true,
-                        current_length: current_revision_write_result.len,
-                        proposal_length: separator_write_result_5.len
+                        current_length: current_cursor.position,
+                        proposal_length: proposal_cursor.position
                     },
-                false -> GitManualPatchResult { ok: false, current_length: 0u64, proposal_length: 0u64 }
+                false -> GitManualPatchResult { .. }
             }
         }
     };
@@ -552,28 +519,13 @@ public machine format_manual_patch_diagnostic(
     proposed_statement: @[u8],
     output: @mutable [u8]
 ) -> |rendering|::WriteResult {
-    let separator_write_result: |rendering|::WriteResult = |rendering|::append_bytes(output, 0u64, "build.omg needs a manually placed dependency edit: ");
-    let write_result: |rendering|::WriteResult = match separator_write_result.ok && separator_write_result.len <= output.length {
-        true -> |rendering|::append_bytes(output, separator_write_result.len, manual_reason_message(reason)),
-        false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-    };
-    let separator_write_result_2: |rendering|::WriteResult = match write_result.ok && write_result.len <= output.length {
-        true -> |rendering|::append_bytes(output, write_result.len, "\n"),
-        false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-    };
-    let proposed_statement_write_result: |rendering|::WriteResult = match separator_write_result_2.ok && separator_write_result_2.len <= output.length {
-        true -> |rendering|::append_bytes(output, separator_write_result_2.len, proposed_statement),
-        false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-    };
-    transition proposed_statement_write_result.ok && proposed_statement_write_result.len <= output.length {
-        true ->
-            |rendering|::append_bytes(
-                output,
-                proposed_statement_write_result.len,
-                "\nAccepted project files are unchanged; edit the declaration and run omega packages update to review it."
-            ),
-        false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-    }
+    mutable cursor: RenderCursor = RenderCursor { ok: true, position: 0u64 };
+    write_text(output, @mutable cursor, "build.omg needs a manually placed dependency edit: ");
+    write_text(output, @mutable cursor, manual_reason_message(reason));
+    write_text(output, @mutable cursor, "\n");
+    write_text(output, @mutable cursor, proposed_statement);
+    write_text(output, @mutable cursor, "\nAccepted project files are unchanged; edit the declaration and run omega packages update to review it.");
+    finish_render(cursor)
 }
 
 machine request_spans_valid(
@@ -582,14 +534,8 @@ machine request_spans_valid(
 ) -> bool8 {
     let primary_ok: bool8 = |views|::field_span_within(request.primary, request_bytes.length);
     let alias_ok: bool8 = !request.has_alias || |views|::field_span_within(request.alias, request_bytes.length);
-    let git_ok: bool8 = match request.source_kind == |rendering|::SRC_GIT {
-        false -> true,
-        true ->
-            |views|::field_span_within(request.revision, request_bytes.length) && (request.selection_kind != |rendering|::SEL_NAMED || |views|::field_span_within(
-                request.selection_package,
-                request_bytes.length
-            ))
-    };
+    let git_ok: bool8 = request.source_kind != |rendering|::SRC_GIT || (|views|::field_span_within(request.revision, request_bytes.length) && (request.selection_kind != |rendering|::SEL_NAMED
+        || |views|::field_span_within(request.selection_package, request_bytes.length)));
     primary_ok && alias_ok && git_ok
 }
 
@@ -627,130 +573,103 @@ public machine plan_dependency_addition_from_projected(
     manual_proposal_output: @mutable [u8]
 ) -> EditPlanOutcome {
     let digest: [u8; 32] = |rendering|::source_digest(source);
-    let outcome: EditPlanOutcome = match projected_row_count > projected_rows.length || !request_spans_valid(request_bytes, request) {
-        true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
-        false -> {
-            match rows_contain_request_loop(projection_pool, projected_rows, projected_row_count, 0u64, request_bytes, request) {
-                true -> empty_outcome(EditPlanStatus::Unchanged, digest),
+    let outcome: EditPlanOutcome = match {
+        projected_row_count > projected_rows.length || !request_spans_valid(request_bytes, request) -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
+        rows_contain_match_loop(projection_pool, projected_rows, projected_row_count, 0u64, request_bytes, request, false, @"" [..]) ->
+            empty_outcome(EditPlanStatus::Unchanged, digest),
+        _ -> {
+            mutable alias_buffer: [u8; 64];
+            let import_choice: |rendering|::DependencyImportChoice = |rendering|::dependency_import_for_edit(
+                import_aliases,
+                import_pool,
+                request.has_alias,
+                @mutable alias_buffer[..]
+            );
+            match !import_choice.ok || import_choice.alias_len > alias_buffer.length {
+                true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
                 false -> {
-                    mutable alias_buffer: [u8; 64];
-                    let import_choice: |rendering|::DependencyImportChoice = |rendering|::dependency_import_for_edit(
-                        import_aliases,
-                        import_pool,
+                    let import_alias: @[u8] = @alias_buffer[0u64..import_choice.alias_len];
+                    let alias_slice: @[u8] = match request.has_alias {
+                        true -> slice_field(request_bytes, request.alias),
+                        false -> @"" [..]
+                    };
+                    let primary_slice: @[u8] = slice_field(request_bytes, request.primary);
+                    let revision_slice: @[u8] = match request.source_kind == |rendering|::SRC_GIT {
+                        true -> slice_field(request_bytes, request.revision),
+                        false -> @"" [..]
+                    };
+                    let selection_slice: @[u8] = match request.source_kind == |rendering|::SRC_GIT && request.selection_kind == |rendering|::SEL_NAMED {
+                        true -> slice_field(request_bytes, request.selection_package),
+                        false -> @"" [..]
+                    };
+                    mutable scratch_base: [u8; 64];
+                    mutable scratch_reg: [u8; 80];
+                    mutable scratch_dep: [u8; 80];
+                    let statement_result: |rendering|::WriteResult = |rendering|::canonical_dependency_statement(
+                        request.source_kind,
                         request.has_alias,
-                        @mutable alias_buffer[..]
+                        alias_slice,
+                        primary_slice,
+                        revision_slice,
+                        request.selection_kind,
+                        selection_slice,
+                        source,
+                        import_alias,
+                        receiver_name,
+                        @mutable scratch_base,
+                        @mutable scratch_reg,
+                        @mutable scratch_dep,
+                        statement_scratch
                     );
-                    match !import_choice.ok || import_choice.alias_len > alias_buffer.length {
+                    match !statement_result.ok || statement_result.len > statement_scratch.length {
                         true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
                         false -> {
-                            let import_alias: @[u8] = @alias_buffer[0u64..import_choice.alias_len];
-                            let alias_slice: @[u8] = match request.has_alias {
-                                true -> slice_field(request_bytes, request.alias),
-                                false -> @"" [..]
-                            };
-                            let primary_slice: @[u8] = slice_field(request_bytes, request.primary);
-                            let revision_slice: @[u8] = match request.source_kind == |rendering|::SRC_GIT {
-                                true -> slice_field(request_bytes, request.revision),
-                                false -> @"" [..]
-                            };
-                            let selection_slice: @[u8] = match request.source_kind == |rendering|::SRC_GIT && request.selection_kind == |rendering|::SEL_NAMED {
-                                true -> slice_field(request_bytes, request.selection_package),
-                                false -> @"" [..]
-                            };
-                            mutable scratch_base: [u8; 64];
-                            mutable scratch_reg: [u8; 80];
-                            mutable scratch_dep: [u8; 80];
-                            let statement_result: |rendering|::WriteResult = |rendering|::canonical_dependency_statement(
-                                request.source_kind,
-                                request.has_alias,
-                                alias_slice,
-                                primary_slice,
-                                revision_slice,
-                                request.selection_kind,
-                                selection_slice,
-                                source,
+                            let statement: @[u8] = @statement_scratch[0u64..statement_result.len];
+                            let proposal_result: |rendering|::WriteResult = format_manual_proposal_with_import(
                                 import_alias,
-                                receiver_name,
-                                @mutable scratch_base,
-                                @mutable scratch_reg,
-                                @mutable scratch_dep,
-                                statement_scratch
+                                import_choice.insert,
+                                statement,
+                                manual_proposal_output
                             );
-                            match !statement_result.ok || statement_result.len > statement_scratch.length {
+                            match !proposal_result.ok {
                                 true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
-                                false -> {
-                                    let statement: @[u8] = @statement_scratch[0u64..statement_result.len];
-                                    let proposal_result: |rendering|::WriteResult = format_manual_proposal_with_import(
-                                        import_alias,
-                                        import_choice.insert,
-                                        statement,
-                                        manual_proposal_output
-                                    );
-                                    match !proposal_result.ok {
-                                        true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
-                                        false -> {
-                                            match layout_discovery {
-                                                LayoutDiscovery::NonCanonicalBodyLayout ->
-                                                    EditPlanOutcome {
-                                                        status: EditPlanStatus::Manual { reason: ManualReason::NonCanonicalBuildBodyLayout },
-                                                        expected_sha256: digest,
-                                                        replacement_length: 0u64,
-                                                        manual_current_length: 0u64,
-                                                        manual_proposal_length: proposal_result.len,
-                                                        matched_row_index: 0u64
-                                                    },
-                                                LayoutDiscovery::NonCanonicalSignature ->
-                                                    EditPlanOutcome {
-                                                        status: EditPlanStatus::Manual { reason: ManualReason::NonCanonicalBuildSignature },
-                                                        expected_sha256: digest,
-                                                        replacement_length: 0u64,
-                                                        manual_current_length: 0u64,
-                                                        manual_proposal_length: proposal_result.len,
-                                                        matched_row_index: 0u64
-                                                    },
-                                                LayoutDiscovery::Found { layout } -> {
-                                                    let inserted_result: |rendering|::WriteResult = |rendering|::layout_insert_statement(
-                                                        layout,
-                                                        source,
-                                                        statement,
-                                                        inserted_scratch
+                                false ->
+                                    match layout_discovery {
+                                        LayoutDiscovery::NonCanonicalBodyLayout ->
+                                            manual_outcome(ManualReason::NonCanonicalBuildBodyLayout, digest, 0u64, proposal_result.len, 0u64),
+                                        LayoutDiscovery::NonCanonicalSignature ->
+                                            manual_outcome(ManualReason::NonCanonicalBuildSignature, digest, 0u64, proposal_result.len, 0u64),
+                                        LayoutDiscovery::Found { layout } -> {
+                                            let inserted_result: |rendering|::WriteResult = |rendering|::layout_insert_statement(
+                                                layout,
+                                                source,
+                                                statement,
+                                                inserted_scratch
+                                            );
+                                            match !inserted_result.ok || inserted_result.len > inserted_scratch.length {
+                                                true -> manual_outcome(ManualReason::NonCanonicalBuildBodyLayout, digest, 0u64, proposal_result.len, 0u64),
+                                                false -> {
+                                                    let included_result: |rendering|::WriteResult = |rendering|::dependency_import_include_in(
+                                                        import_alias,
+                                                        import_choice.insert,
+                                                        @inserted_scratch[0u64..inserted_result.len],
+                                                        replacement_output
                                                     );
-                                                    match !inserted_result.ok || inserted_result.len > inserted_scratch.length {
-                                                        true ->
+                                                    match !included_result.ok {
+                                                        true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
+                                                        false ->
                                                             EditPlanOutcome {
-                                                                status: EditPlanStatus::Manual { reason: ManualReason::NonCanonicalBuildBodyLayout },
+                                                                status: EditPlanStatus::Automatic,
                                                                 expected_sha256: digest,
-                                                                replacement_length: 0u64,
-                                                                manual_current_length: 0u64,
+                                                                replacement_length: included_result.len,
                                                                 manual_proposal_length: proposal_result.len,
-                                                                matched_row_index: 0u64
-                                                            },
-                                                        false -> {
-                                                            let included_result: |rendering|::WriteResult = |rendering|::dependency_import_include_in(
-                                                                import_alias,
-                                                                import_choice.insert,
-                                                                @inserted_scratch[0u64..inserted_result.len],
-                                                                replacement_output
-                                                            );
-                                                            match !included_result.ok {
-                                                                true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
-                                                                false ->
-                                                                    EditPlanOutcome {
-                                                                        status: EditPlanStatus::Automatic,
-                                                                        expected_sha256: digest,
-                                                                        replacement_length: included_result.len,
-                                                                        manual_current_length: 0u64,
-                                                                        manual_proposal_length: proposal_result.len,
-                                                                        matched_row_index: 0u64
-                                                                    }
+                                                                ..
                                                             }
-                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                                }
                             }
                         }
                     }
@@ -829,134 +748,76 @@ public machine plan_git_revision_from_projected(
     manual_proposal_output: @mutable [u8]
 ) -> EditPlanOutcome {
     let digest: [u8; 32] = |rendering|::source_digest(source);
-    let outcome: EditPlanOutcome = match accepted.source_kind != |rendering|::SRC_GIT {
-        true -> empty_outcome(EditPlanStatus::ExpectedGitDependency, digest),
-        false -> {
-            match projected_row_count > projected_rows.length || !request_spans_valid(request_bytes, accepted) {
-                true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
-                false -> {
-                    let repository: @[u8] = slice_field(request_bytes, accepted.primary);
-                    let current_revision: @[u8] = slice_field(request_bytes, accepted.revision);
-                    let alias: @[u8] = match accepted.has_alias {
-                        true -> slice_field(request_bytes, accepted.alias),
-                        false -> @"" [..]
-                    };
-                    let patch: GitManualPatchResult = format_git_revision_manual_patch(
-                        purpose_is_product,
-                        repository,
-                        accepted.has_alias,
-                        alias,
-                        current_revision,
-                        next_revision,
-                        manual_current_output,
-                        manual_proposal_output
+    let outcome: EditPlanOutcome = match {
+        accepted.source_kind != |rendering|::SRC_GIT -> empty_outcome(EditPlanStatus::ExpectedGitDependency, digest),
+        projected_row_count > projected_rows.length || !request_spans_valid(request_bytes, accepted) -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
+        _ -> {
+            let repository: @[u8] = slice_field(request_bytes, accepted.primary);
+            let current_revision: @[u8] = slice_field(request_bytes, accepted.revision);
+            let alias: @[u8] = match accepted.has_alias {
+                true -> slice_field(request_bytes, accepted.alias),
+                false -> @"" [..]
+            };
+            let patch: GitManualPatchResult = format_git_revision_manual_patch(
+                purpose_is_product,
+                repository,
+                accepted.has_alias,
+                alias,
+                current_revision,
+                next_revision,
+                manual_current_output,
+                manual_proposal_output
+            );
+            match {
+                !patch.ok -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
+                !purpose_is_product -> manual_outcome(ManualReason::AcceptedRequestMissing, digest, patch.current_length, patch.proposal_length, 0u64),
+                _ -> {
+                    let scan: MatchScanResult = count_matching_rows_loop(
+                        projection_pool,
+                        projected_rows,
+                        projected_row_count,
+                        0u64,
+                        request_bytes,
+                        accepted,
+                        0u64,
+                        0u64
                     );
-                    match !patch.ok {
-                        true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
-                        false -> {
-                            match !purpose_is_product {
+                    match {
+                        scan.match_count == 0u64 ->
+                            manual_outcome(ManualReason::AcceptedRequestMissing, digest, patch.current_length, patch.proposal_length, 0u64),
+                        bytes_equal(current_revision, next_revision) ->
+                            EditPlanOutcome {
+                                status: EditPlanStatus::Unchanged,
+                                expected_sha256: digest,
+                                replacement_length: 0u64,
+                                manual_current_length: patch.current_length,
+                                manual_proposal_length: patch.proposal_length,
+                                matched_row_index: scan.first_index
+                            },
+                        scan.match_count > 1u64 ->
+                            manual_outcome(ManualReason::AcceptedRequestAmbiguous, digest, patch.current_length, patch.proposal_length, scan.first_index),
+                        rows_contain_match_loop(projection_pool, projected_rows, projected_row_count, 0u64, request_bytes, accepted, true, next_revision) ->
+                            manual_outcome(ManualReason::CandidateAlreadyPresent, digest, patch.current_length, patch.proposal_length, scan.first_index),
+                        !has_revision_span || revision_value_span.offset > source.length || revision_value_span.length > source.length - revision_value_span.offset ->
+                            manual_outcome(ManualReason::GeneratedEditRejected, digest, patch.current_length, patch.proposal_length, scan.first_index),
+                        _ -> {
+                            let span_start: u64 = revision_value_span.offset;
+                            let span_end: u64 = span_start + revision_value_span.length;
+                            mutable splice_cursor: RenderCursor = RenderCursor { ok: true, position: 0u64 };
+                            write_text(replacement_output, @mutable splice_cursor, @source[0u64..span_start]);
+                            write_display_literal(replacement_output, @mutable splice_cursor, next_revision);
+                            write_text(replacement_output, @mutable splice_cursor, @source[span_end..source.length]);
+                            match splice_cursor.ok {
+                                false -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
                                 true ->
                                     EditPlanOutcome {
-                                        status: EditPlanStatus::Manual { reason: ManualReason::AcceptedRequestMissing },
+                                        status: EditPlanStatus::Automatic,
                                         expected_sha256: digest,
-                                        replacement_length: 0u64,
+                                        replacement_length: splice_cursor.position,
                                         manual_current_length: patch.current_length,
                                         manual_proposal_length: patch.proposal_length,
-                                        matched_row_index: 0u64
-                                    },
-                                false -> {
-                                    let scan: MatchScanResult = count_matching_rows_loop(
-                                        projection_pool,
-                                        projected_rows,
-                                        projected_row_count,
-                                        0u64,
-                                        request_bytes,
-                                        accepted,
-                                        0u64,
-                                        0u64
-                                    );
-                                    match {
-                                        scan.match_count == 0u64 ->
-                                            EditPlanOutcome {
-                                                status: EditPlanStatus::Manual { reason: ManualReason::AcceptedRequestMissing },
-                                                expected_sha256: digest,
-                                                replacement_length: 0u64,
-                                                manual_current_length: patch.current_length,
-                                                manual_proposal_length: patch.proposal_length,
-                                                matched_row_index: 0u64
-                                            },
-                                        bytes_equal(current_revision, next_revision) ->
-                                            EditPlanOutcome {
-                                                status: EditPlanStatus::Unchanged,
-                                                expected_sha256: digest,
-                                                replacement_length: 0u64,
-                                                manual_current_length: patch.current_length,
-                                                manual_proposal_length: patch.proposal_length,
-                                                matched_row_index: scan.first_index
-                                            },
-                                        scan.match_count > 1u64 ->
-                                            EditPlanOutcome {
-                                                status: EditPlanStatus::Manual { reason: ManualReason::AcceptedRequestAmbiguous },
-                                                expected_sha256: digest,
-                                                replacement_length: 0u64,
-                                                manual_current_length: patch.current_length,
-                                                manual_proposal_length: patch.proposal_length,
-                                                matched_row_index: scan.first_index
-                                            },
-                                        rows_contain_git_candidate_loop(projection_pool, projected_rows, projected_row_count, 0u64, request_bytes, accepted, next_revision) ->
-                                            EditPlanOutcome {
-                                                status: EditPlanStatus::Manual { reason: ManualReason::CandidateAlreadyPresent },
-                                                expected_sha256: digest,
-                                                replacement_length: 0u64,
-                                                manual_current_length: patch.current_length,
-                                                manual_proposal_length: patch.proposal_length,
-                                                matched_row_index: scan.first_index
-                                            },
-                                        !has_revision_span || revision_value_span.offset > source.length || revision_value_span.length > source.length - revision_value_span.offset ->
-                                            EditPlanOutcome {
-                                                status: EditPlanStatus::Manual { reason: ManualReason::GeneratedEditRejected },
-                                                expected_sha256: digest,
-                                                replacement_length: 0u64,
-                                                manual_current_length: patch.current_length,
-                                                manual_proposal_length: patch.proposal_length,
-                                                matched_row_index: scan.first_index
-                                            },
-                                        _ -> {
-                                            let span_start: u64 = revision_value_span.offset;
-                                            let span_end: u64 = span_start + revision_value_span.length;
-                                            let source_write_result: |rendering|::WriteResult = |rendering|::append_bytes(
-                                                replacement_output,
-                                                0u64,
-                                                @source[0u64..span_start]
-                                            );
-                                            let next_revision_write_result: |rendering|::WriteResult = match source_write_result.ok && source_write_result.len <= replacement_output.length {
-                                                true -> |rendering|::append_display_literal_bytes(replacement_output, source_write_result.len, next_revision),
-                                                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-                                            };
-                                            let source_write_result_2: |rendering|::WriteResult = match next_revision_write_result.ok && next_revision_write_result.len <= replacement_output.length {
-                                                true ->
-                                                    |rendering|::append_bytes(
-                                                        replacement_output,
-                                                        next_revision_write_result.len,
-                                                        @source[span_end..source.length]
-                                                    ),
-                                                false -> |rendering|::WriteResult { ok: false, len: 0u64 }
-                                            };
-                                            match source_write_result_2.ok {
-                                                false -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
-                                                true ->
-                                                    EditPlanOutcome {
-                                                        status: EditPlanStatus::Automatic,
-                                                        expected_sha256: digest,
-                                                        replacement_length: source_write_result_2.len,
-                                                        manual_current_length: patch.current_length,
-                                                        manual_proposal_length: patch.proposal_length,
-                                                        matched_row_index: scan.first_index
-                                                    }
-                                            }
-                                        }
+                                        matched_row_index: scan.first_index
                                     }
-                                }
                             }
                         }
                     }

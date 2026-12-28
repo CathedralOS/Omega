@@ -55,280 +55,63 @@ public data ReadResolutionResult [copy] {
     err: u64;
 }
 
-machine label_res_bundled(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            114u8, 101u8, 115u8, 111u8, 108u8, 117u8, 116u8, 105u8, 111u8, 110u8, 32u8, 98u8, 117u8, 110u8, 100u8, 108u8, 101u8, 100u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 18u64
-    }
+data ReadSelectionResult [copy] {
+    kind: u64;
+    name: |text_framing|::Bytes32;
+    err: u64;
 }
 
-machine label_res_workspace(
+machine bytes32_from_slice(
+    text: @[u8]
 ) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            114u8, 101u8, 115u8, 111u8, 108u8, 117u8, 116u8, 105u8, 111u8, 110u8, 32u8, 119u8, 111u8, 114u8, 107u8, 115u8, 112u8, 97u8, 99u8, 101u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 20u64
-    }
-}
+    mutable output: |text_framing|::Bytes32 = |text_framing|::empty_bytes32();
+    let count: u64 = match text.length <= 32u64 {
+        true -> text.length,
+        false -> 32u64
+    };
+    copy_into_bytes32(@mutable output.bytes, text, 0u64, count);
+    output.len = count;
+    output
 
-machine label_res_local(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            114u8, 101u8, 115u8, 111u8, 108u8, 117u8, 116u8, 105u8, 111u8, 110u8, 32u8, 101u8, 120u8, 116u8, 101u8, 114u8, 110u8, 97u8, 108u8, 45u8, 108u8,
-            111u8, 99u8, 97u8, 108u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 25u64
-    }
-}
-
-machine word_resolution(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            114u8, 101u8, 115u8, 111u8, 108u8, 117u8, 116u8, 105u8, 111u8, 110u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 10u64
-    }
-}
-
-machine word_bundled(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            98u8, 117u8, 110u8, 100u8, 108u8, 101u8, 100u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 7u64
-    }
-}
-
-machine word_workspace(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            119u8, 111u8, 114u8, 107u8, 115u8, 112u8, 97u8, 99u8, 101u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 9u64
-    }
-}
-
-machine word_external_local(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            101u8, 120u8, 116u8, 101u8, 114u8, 110u8, 97u8, 108u8, 45u8, 108u8, 111u8, 99u8, 97u8, 108u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 14u64
-    }
-}
-
-machine label_req_bundled(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            114u8, 101u8, 113u8, 117u8, 101u8, 115u8, 116u8, 32u8, 98u8, 117u8, 110u8, 100u8, 108u8, 101u8, 100u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 15u64
-    }
-}
-
-machine label_req_path(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            114u8, 101u8, 113u8, 117u8, 101u8, 115u8, 116u8, 32u8, 112u8, 97u8, 116u8, 104u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 12u64
-    }
-}
-
-machine label_alias_none(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            97u8, 108u8, 105u8, 97u8, 115u8, 32u8, 110u8, 111u8, 110u8, 101u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 10u64
-    }
-}
-
-machine label_alias_named(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            97u8, 108u8, 105u8, 97u8, 115u8, 32u8, 110u8, 97u8, 109u8, 101u8, 100u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 11u64
-    }
-}
-
-machine word_request(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            114u8, 101u8, 113u8, 117u8, 101u8, 115u8, 116u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 7u64
-    }
-}
-
-machine word_path(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            112u8, 97u8, 116u8, 104u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8
-        ],
-        len: 4u64
-    }
-}
-
-machine word_alias(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            97u8, 108u8, 105u8, 97u8, 115u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8
-        ],
-        len: 5u64
-    }
-}
-
-machine word_none(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            110u8, 111u8, 110u8, 101u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8
-        ],
-        len: 4u64
-    }
-}
-
-machine word_named(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            110u8, 97u8, 109u8, 101u8, 100u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8
-        ],
-        len: 5u64
-    }
-}
-
-machine label_res_git(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            114u8, 101u8, 115u8, 111u8, 108u8, 117u8, 116u8, 105u8, 111u8, 110u8, 32u8, 103u8, 105u8, 116u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 14u64
-    }
-}
-
-machine word_git(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            103u8, 105u8, 116u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8
-        ],
-        len: 3u64
-    }
-}
-
-machine label_req_git(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            114u8, 101u8, 113u8, 117u8, 101u8, 115u8, 116u8, 32u8, 103u8, 105u8, 116u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 11u64
-    }
-}
-
-machine word_selection(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            115u8, 101u8, 108u8, 101u8, 99u8, 116u8, 105u8, 111u8, 110u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 9u64
-    }
-}
-
-machine word_root(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            114u8, 111u8, 111u8, 116u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8
-        ],
-        len: 4u64
-    }
-}
-
-machine label_selection_root(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            115u8, 101u8, 108u8, 101u8, 99u8, 116u8, 105u8, 111u8, 110u8, 32u8, 114u8, 111u8, 111u8, 116u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 14u64
-    }
-}
-
-machine label_selection_named(
-) -> |text_framing|::Bytes32 {
-    |text_framing|::Bytes32 {
-        bytes: [
-            115u8, 101u8, 108u8, 101u8, 99u8, 116u8, 105u8, 111u8, 110u8, 32u8, 110u8, 97u8, 109u8, 101u8, 100u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-        ],
-        len: 15u64
+    machine copy_into_bytes32(
+        destination: @mutable [u8; 32],
+        source: @[u8],
+        byte_index: u64,
+        count: u64
+    )
+        requires count <= 32u64 && count <= source.length && byte_index <= count
+        terminates by count - byte_index
+    {
+        match byte_index < count {
+            false -> {},
+            true -> {
+                destination[byte_index] = source[byte_index];
+                copy_into_bytes32(destination, source, byte_index + 1u64, count)
+            }
+        };
     }
 }
 
 machine is_lower_hex_byte(
-    byte: u8
+    byte_value: u8
 ) -> bool8 {
-    (byte >= 48u8 && byte <= 57u8) || (byte >= 97u8 && byte <= 102u8)
+    (byte_value >= 48u8 && byte_value <= 57u8) || (byte_value >= 97u8 && byte_value <= 102u8)
 }
 
 machine is_valid_hex8_loop(
     bytes: @[u8; 32],
-    index: u64
+    byte_index: u64
 ) -> bool8
-    requires index <= 8u64
-    terminates by 8u64 - index
+    requires byte_index <= 8u64
+    terminates by 8u64 - byte_index
 {
-    let outcome: bool8 = match (index < 8u64) {
-        true -> {
-            match (is_lower_hex_byte(bytes[index])) {
-                true -> is_valid_hex8_loop(bytes, index + 1u64),
+    let outcome: bool8 = match byte_index < 8u64 {
+        false -> true,
+        true ->
+            match is_lower_hex_byte(bytes[byte_index]) {
+                true -> is_valid_hex8_loop(bytes, byte_index + 1u64),
                 false -> false
             }
-        },
-        false -> true
     };
     outcome
 }
@@ -336,10 +119,21 @@ machine is_valid_hex8_loop(
 machine is_valid_hex8(
     value: |text_framing|::Bytes32
 ) -> bool8 {
-    transition (value.len == 8u64) {
+    transition value.len == 8u64 {
         true -> is_valid_hex8_loop(@value.bytes, 0u64),
         false -> false
     }
+}
+
+machine set_writer_unexpected(
+    writer: @mutable |text_framing|::WriterState
+) {
+    match writer.err == |text_framing|::ERR_OK {
+        true -> {
+            writer.err = |text_framing|::ERR_UNEXPECTED_FIELD;
+        },
+        false -> {}
+    };
 }
 
 public machine write_resolution(
@@ -347,46 +141,23 @@ public machine write_resolution(
     outcome: ResolutionRecord
 ) {
     let valid_kind: bool8 = outcome.kind == RES_BUNDLED || outcome.kind == RES_WORKSPACE || outcome.kind == RES_EXTERNAL_LOCAL || outcome.kind == RES_GIT;
-    match (!valid_kind) {
-        true -> {
-            match (writer.err == |text_framing|::ERR_OK) {
-                true -> {
-                    writer.err = |text_framing|::ERR_UNEXPECTED_FIELD;
-                },
-                false -> {}
-            }
-        },
+    match !valid_kind {
+        true -> set_writer_unexpected(writer),
         false -> {
             |text_framing|::writer_charge(writer, 64u64);
             let content_hex: |text_framing|::Bytes32 = |text_framing|::encode_hex4(outcome.content);
-            match (outcome.kind == RES_BUNDLED) {
-                true -> {
-                    |text_framing|::writer_row1(writer, label_res_bundled(), content_hex);
-                },
-                false -> {
-                    match (outcome.kind == RES_WORKSPACE) {
-                        true -> {
-                            |text_framing|::writer_row1(writer, label_res_workspace(), content_hex);
-                        },
-                        false -> {
-                            match (outcome.kind == RES_EXTERNAL_LOCAL) {
-                                true -> {
-                                    |text_framing|::writer_row1(writer, label_res_local(), content_hex);
-                                },
-                                false -> {
-                                    let commit_hex: |text_framing|::Bytes32 = |text_framing|::encode_hex4(outcome.commit);
-                                    let tree_hex: |text_framing|::Bytes32 = |text_framing|::encode_hex4(outcome.tree);
-                                    |text_framing|::writer_append_b32(writer, label_res_git());
-                                    |text_framing|::writer_quoted_field(writer, commit_hex);
-                                    |text_framing|::writer_quoted_field(writer, tree_hex);
-                                    |text_framing|::writer_quoted_field(writer, content_hex);
-                                    |text_framing|::writer_append_byte(writer, 10u8);
-                                }
-                            }
-                        }
-                    }
+            match {
+                outcome.kind == RES_BUNDLED -> |text_framing|::writer_row1(writer, bytes32_from_slice("resolution bundled"), content_hex),
+                outcome.kind == RES_WORKSPACE -> |text_framing|::writer_row1(writer, bytes32_from_slice("resolution workspace"), content_hex),
+                outcome.kind == RES_EXTERNAL_LOCAL -> |text_framing|::writer_row1(writer, bytes32_from_slice("resolution external-local"), content_hex),
+                _ -> {
+                    |text_framing|::writer_append_b32(writer, bytes32_from_slice("resolution git"));
+                    |text_framing|::writer_quoted_field(writer, |text_framing|::encode_hex4(outcome.commit));
+                    |text_framing|::writer_quoted_field(writer, |text_framing|::encode_hex4(outcome.tree));
+                    |text_framing|::writer_quoted_field(writer, content_hex);
+                    |text_framing|::writer_append_byte(writer, 10u8);
                 }
-            }
+            };
         }
     };
 }
@@ -395,111 +166,12 @@ machine read_checked_hex8(
     reader: @mutable |text_framing|::ReaderState
 ) -> |text_framing|::BytesResult {
     let hex_field: |text_framing|::BytesResult = |text_framing|::reader_bytes(reader, 8u64);
-    let outcome: |text_framing|::BytesResult = match (hex_field.err != |text_framing|::ERR_OK) {
-        true -> hex_field,
-        false -> {
-            match (is_valid_hex8(hex_field.bytes)) {
-                true -> hex_field,
-                false -> {
-                    reader.err = |text_framing|::ERR_INVALID_HEX;
-                    |text_framing|::BytesResult {
-                        bytes: |text_framing|::empty_bytes32(),
-                        err: |text_framing|::ERR_INVALID_HEX
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-public machine read_resolution(
-    reader: @mutable |text_framing|::ReaderState
-) -> ReadResolutionResult {
-    let reader_expect_result: u64 = |text_framing|::reader_expect(reader, word_resolution());
-    let outcome: ReadResolutionResult = match (reader_expect_result != |text_framing|::ERR_OK) {
-        true -> ReadResolutionResult {
-                kind: 0u64,
-                content_hex: |text_framing|::empty_bytes32(),
-                err: reader_expect_result
-            },
-        false -> {
-            let tag: |text_framing|::BytesResult = |text_framing|::reader_atom(reader);
-            match (tag.err != |text_framing|::ERR_OK) {
-                true -> ReadResolutionResult {
-                        kind: 0u64,
-                        content_hex: |text_framing|::empty_bytes32(),
-                        err: tag.err
-                    },
-                false -> {
-                    let kind: u64 = classify_resolution_tag(tag.bytes);
-                    match (kind == 0u64) {
-                        true -> {
-                            reader.err = |text_framing|::ERR_UNEXPECTED_FIELD;
-                            ReadResolutionResult {
-                                kind: 0u64,
-                                content_hex: |text_framing|::empty_bytes32(),
-                                err: |text_framing|::ERR_UNEXPECTED_FIELD
-                            }
-                        },
-                        false -> {
-                            match (kind == RES_GIT) {
-                                true -> {
-                                    let commit_field: |text_framing|::BytesResult = read_checked_hex8(reader);
-                                    match (commit_field.err != |text_framing|::ERR_OK) {
-                                        true -> ReadResolutionResult {
-                                                kind: 0u64,
-                                                content_hex: |text_framing|::empty_bytes32(),
-                                                err: commit_field.err
-                                            },
-                                        false -> {
-                                            let tree_field: |text_framing|::BytesResult = read_checked_hex8(reader);
-                                            match (tree_field.err != |text_framing|::ERR_OK) {
-                                                true -> ReadResolutionResult {
-                                                        kind: 0u64,
-                                                        content_hex: |text_framing|::empty_bytes32(),
-                                                        err: tree_field.err
-                                                    },
-                                                false -> {
-                                                    let hex_field: |text_framing|::BytesResult = read_checked_hex8(reader);
-                                                    match (hex_field.err != |text_framing|::ERR_OK) {
-                                                        true ->
-                                                            ReadResolutionResult {
-                                                                kind: 0u64,
-                                                                content_hex: |text_framing|::empty_bytes32(),
-                                                                err: hex_field.err
-                                                            },
-                                                        false -> ReadResolutionResult {
-                                                                kind: kind,
-                                                                content_hex: hex_field.bytes,
-                                                                err: |text_framing|::ERR_OK
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    let hex_field: |text_framing|::BytesResult = read_checked_hex8(reader);
-                                    match (hex_field.err != |text_framing|::ERR_OK) {
-                                        true -> ReadResolutionResult {
-                                                kind: 0u64,
-                                                content_hex: |text_framing|::empty_bytes32(),
-                                                err: hex_field.err
-                                            },
-                                        false -> ReadResolutionResult {
-                                                kind: kind,
-                                                content_hex: hex_field.bytes,
-                                                err: |text_framing|::ERR_OK
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    let outcome: |text_framing|::BytesResult = match {
+        hex_field.err != |text_framing|::ERR_OK -> hex_field,
+        is_valid_hex8(hex_field.bytes) -> hex_field,
+        _ -> {
+            reader.err = |text_framing|::ERR_INVALID_HEX;
+            |text_framing|::BytesResult { err: |text_framing|::ERR_INVALID_HEX, .. }
         }
     };
     outcome
@@ -508,20 +180,46 @@ public machine read_resolution(
 machine classify_resolution_tag(
     tag: |text_framing|::Bytes32
 ) -> u64 {
-    let outcome: u64 = match (|text_framing|::bytes32_eq(tag, word_bundled())) {
-        true -> RES_BUNDLED,
+    let outcome: u64 = match {
+        |text_framing|::bytes32_eq(tag, bytes32_from_slice("bundled")) -> RES_BUNDLED,
+        |text_framing|::bytes32_eq(tag, bytes32_from_slice("workspace")) -> RES_WORKSPACE,
+        |text_framing|::bytes32_eq(tag, bytes32_from_slice("external-local")) -> RES_EXTERNAL_LOCAL,
+        |text_framing|::bytes32_eq(tag, bytes32_from_slice("git")) -> RES_GIT,
+        _ -> 0u64
+    };
+    outcome
+}
+
+public machine read_resolution(
+    reader: @mutable |text_framing|::ReaderState
+) -> ReadResolutionResult {
+    _ = |text_framing|::reader_expect(reader, bytes32_from_slice("resolution"));
+    let tag: |text_framing|::BytesResult = |text_framing|::reader_atom(reader);
+    let outcome: ReadResolutionResult = match reader.err != |text_framing|::ERR_OK {
+        true -> ReadResolutionResult { err: reader.err, .. },
         false -> {
-            match (|text_framing|::bytes32_eq(tag, word_workspace())) {
-                true -> RES_WORKSPACE,
+            let kind: u64 = classify_resolution_tag(tag.bytes);
+            match kind == 0u64 {
+                true -> {
+                    reader.err = |text_framing|::ERR_UNEXPECTED_FIELD;
+                    ReadResolutionResult { err: |text_framing|::ERR_UNEXPECTED_FIELD, .. }
+                },
                 false -> {
-                    match (|text_framing|::bytes32_eq(tag, word_external_local())) {
-                        true -> RES_EXTERNAL_LOCAL,
-                        false -> {
-                            match (|text_framing|::bytes32_eq(tag, word_git())) {
-                                true -> RES_GIT,
-                                false -> 0u64
+                    match kind == RES_GIT {
+                        true -> {
+                            _ = read_checked_hex8(reader);
+                            _ = read_checked_hex8(reader);
+                        },
+                        false -> {}
+                    };
+                    let content_field: |text_framing|::BytesResult = read_checked_hex8(reader);
+                    match content_field.err != |text_framing|::ERR_OK {
+                        true -> ReadResolutionResult { err: content_field.err, .. },
+                        false -> ReadResolutionResult {
+                                kind: kind,
+                                content_hex: content_field.bytes,
+                                err: |text_framing|::ERR_OK
                             }
-                        }
                     }
                 }
             }
@@ -530,326 +228,99 @@ machine classify_resolution_tag(
     outcome
 }
 
+machine is_nonempty_bytes32(
+    value: |text_framing|::Bytes32
+) -> bool8 {
+    value.len > 0u64 && value.len <= 32u64
+}
+
 machine is_valid_dep_request(
     dependency_request_record: DepRequestRecord
 ) -> bool8 {
-    let alias_ok: bool8 = !dependency_request_record.has_alias || (dependency_request_record.alias_name.len > 0u64 && dependency_request_record.alias_name.len <= 32u64);
-    let body_ok: bool8 = match (dependency_request_record.kind == REQ_BUNDLED || dependency_request_record.kind == REQ_PATH) {
-        true -> dependency_request_record.field_a.len > 0u64 && dependency_request_record.field_a.len <= 32u64,
-        false ->
-            match (dependency_request_record.kind == REQ_GIT) {
-                true -> {
-                    let fields_ok: bool8 = dependency_request_record.field_a.len > 0u64 && dependency_request_record.field_a.len <= 32u64 && dependency_request_record.field_b.len > 0u64
-                        && dependency_request_record.field_b.len <= 32u64;
-                    let sel_ok: bool8 = dependency_request_record.selection_kind == SEL_ROOT || (dependency_request_record.selection_kind == SEL_NAMED
-                        && dependency_request_record.selection_name.len > 0u64 && dependency_request_record.selection_name.len <= 32u64);
-                    fields_ok && sel_ok
-                },
-                false -> false
-            }
+    let alias_ok: bool8 = !dependency_request_record.has_alias || is_nonempty_bytes32(dependency_request_record.alias_name);
+    let body_ok: bool8 = match {
+        dependency_request_record.kind == REQ_BUNDLED || dependency_request_record.kind == REQ_PATH -> is_nonempty_bytes32(dependency_request_record.field_a),
+        dependency_request_record.kind == REQ_GIT -> {
+            let fields_ok: bool8 = is_nonempty_bytes32(dependency_request_record.field_a) && is_nonempty_bytes32(dependency_request_record.field_b);
+            let selection_ok: bool8 = dependency_request_record.selection_kind == SEL_ROOT || (dependency_request_record.selection_kind == SEL_NAMED
+                && is_nonempty_bytes32(dependency_request_record.selection_name));
+            fields_ok && selection_ok
+        },
+        _ -> false
     };
     alias_ok && body_ok
-}
-
-machine write_request_body(
-    writer: @mutable |text_framing|::WriterState,
-    dependency_request_record: DepRequestRecord
-) {
-    match (dependency_request_record.kind == REQ_BUNDLED) {
-        true -> {
-            |text_framing|::writer_row1(writer, label_req_bundled(), dependency_request_record.field_a);
-        },
-        false -> {
-            match (dependency_request_record.kind == REQ_PATH) {
-                true -> {
-                    |text_framing|::writer_row1(writer, label_req_path(), dependency_request_record.field_a);
-                },
-                false -> {
-                    match (dependency_request_record.kind == REQ_GIT) {
-                        true -> {
-                            |text_framing|::writer_row2(writer, label_req_git(), dependency_request_record.field_a, dependency_request_record.field_b);
-                            match (dependency_request_record.selection_kind == SEL_ROOT) {
-                                true -> {
-                                    |text_framing|::writer_row0(writer, label_selection_root());
-                                },
-                                false -> {
-                                    |text_framing|::writer_row1(writer, label_selection_named(), dependency_request_record.selection_name);
-                                }
-                            }
-                        },
-                        false -> {
-                            match (writer.err == |text_framing|::ERR_OK) {
-                                true -> {
-                                    writer.err = |text_framing|::ERR_UNEXPECTED_FIELD;
-                                },
-                                false -> {}
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
 }
 
 public machine write_request(
     writer: @mutable |text_framing|::WriterState,
     dep_request_record: DepRequestRecord
 ) {
-    match (!is_valid_dep_request(dep_request_record)) {
-        true -> {
-            match (writer.err == |text_framing|::ERR_OK) {
-                true -> {
-                    writer.err = |text_framing|::ERR_UNEXPECTED_FIELD;
-                },
-                false -> {}
-            }
-        },
+    match !is_valid_dep_request(dep_request_record) {
+        true -> set_writer_unexpected(writer),
         false -> {
-            write_request_body(writer, dep_request_record);
-            match (writer.err != |text_framing|::ERR_OK) {
-                true -> {},
-                false -> {
-                    match (dep_request_record.has_alias) {
-                        true -> {
-                            |text_framing|::writer_row1(writer, label_alias_named(), dep_request_record.alias_name);
-                        },
-                        false -> {
-                            |text_framing|::writer_row0(writer, label_alias_none());
-                        }
-                    }
-                }
-            }
+            match {
+                dep_request_record.kind == REQ_BUNDLED -> |text_framing|::writer_row1(writer, bytes32_from_slice("request bundled"), dep_request_record.field_a),
+                dep_request_record.kind == REQ_PATH -> |text_framing|::writer_row1(writer, bytes32_from_slice("request path"), dep_request_record.field_a),
+                dep_request_record.kind == REQ_GIT -> {
+                    |text_framing|::writer_row2(writer, bytes32_from_slice("request git"), dep_request_record.field_a, dep_request_record.field_b);
+                    match dep_request_record.selection_kind == SEL_ROOT {
+                        true -> |text_framing|::writer_row0(writer, bytes32_from_slice("selection root")),
+                        false -> |text_framing|::writer_row1(writer, bytes32_from_slice("selection named"), dep_request_record.selection_name)
+                    };
+                },
+                _ -> set_writer_unexpected(writer)
+            };
+            match dep_request_record.has_alias {
+                true -> |text_framing|::writer_row1(writer, bytes32_from_slice("alias named"), dep_request_record.alias_name),
+                false -> |text_framing|::writer_row0(writer, bytes32_from_slice("alias none"))
+            };
         }
     };
 }
 
-machine empty_dep_request(
-) -> DepRequestRecord {
-    DepRequestRecord {
-        kind: 0u64,
-        field_a: |text_framing|::empty_bytes32(),
-        field_b: |text_framing|::empty_bytes32(),
-        selection_kind: SEL_ROOT,
-        selection_name: |text_framing|::empty_bytes32(),
-        has_alias: false,
-        alias_name: |text_framing|::empty_bytes32()
-    }
-}
-
-data ReadSelectionResult [copy] {
-    kind: u64;
-    name: |text_framing|::Bytes32;
-    err: u64;
+machine read_nonempty_field(
+    reader: @mutable |text_framing|::ReaderState,
+    maximum_bytes: u64
+) -> |text_framing|::Bytes32 {
+    let field: |text_framing|::BytesResult = |text_framing|::reader_bytes(reader, maximum_bytes);
+    let outcome: |text_framing|::Bytes32 = match {
+        field.err != |text_framing|::ERR_OK -> |text_framing|::empty_bytes32(),
+        field.bytes.len == 0u64 -> {
+            reader.err = |text_framing|::ERR_UNEXPECTED_FIELD;
+            |text_framing|::empty_bytes32()
+        },
+        _ -> field.bytes
+    };
+    outcome
 }
 
 machine read_selection(
     reader: @mutable |text_framing|::ReaderState,
-    max_id: u64
+    maximum_identity_bytes: u64
 ) -> ReadSelectionResult {
-    let es: u64 = |text_framing|::reader_expect(reader, word_selection());
-    let outcome: ReadSelectionResult = match (es != |text_framing|::ERR_OK) {
-        true -> ReadSelectionResult {
-                kind: SEL_ROOT,
-                name: |text_framing|::empty_bytes32(),
-                err: es
-            },
-        false -> {
-            let opt: |text_framing|::BytesResult = |text_framing|::reader_atom(reader);
-            match (opt.err != |text_framing|::ERR_OK) {
-                true -> ReadSelectionResult {
-                        kind: SEL_ROOT,
-                        name: |text_framing|::empty_bytes32(),
-                        err: opt.err
-                    },
-                false -> {
-                    match (|text_framing|::bytes32_eq(opt.bytes, word_root())) {
-                        true -> ReadSelectionResult {
-                                kind: SEL_ROOT,
-                                name: |text_framing|::empty_bytes32(),
+    _ = |text_framing|::reader_expect(reader, bytes32_from_slice("selection"));
+    let option: |text_framing|::BytesResult = |text_framing|::reader_atom(reader);
+    let outcome: ReadSelectionResult = match reader.err != |text_framing|::ERR_OK {
+        true -> ReadSelectionResult { kind: SEL_ROOT, err: reader.err, .. },
+        false ->
+            match {
+                |text_framing|::bytes32_eq(option.bytes, bytes32_from_slice("root")) -> ReadSelectionResult { kind: SEL_ROOT, err: |text_framing|::ERR_OK, .. },
+                |text_framing|::bytes32_eq(option.bytes, bytes32_from_slice("named")) -> {
+                    let package_name: |text_framing|::Bytes32 = read_nonempty_field(reader, maximum_identity_bytes);
+                    match reader.err != |text_framing|::ERR_OK {
+                        true -> ReadSelectionResult { kind: SEL_ROOT, err: reader.err, .. },
+                        false -> ReadSelectionResult {
+                                kind: SEL_NAMED,
+                                name: package_name,
                                 err: |text_framing|::ERR_OK
-                            },
-                        false -> {
-                            match (|text_framing|::bytes32_eq(opt.bytes, word_named())) {
-                                true -> {
-                                    let package_result: |text_framing|::BytesResult = |text_framing|::reader_bytes(reader, max_id);
-                                    match (package_result.err != |text_framing|::ERR_OK) {
-                                        true -> ReadSelectionResult {
-                                                kind: SEL_ROOT,
-                                                name: |text_framing|::empty_bytes32(),
-                                                err: package_result.err
-                                            },
-                                        false -> {
-                                            match (package_result.bytes.len == 0u64) {
-                                                true -> {
-                                                    reader.err = |text_framing|::ERR_UNEXPECTED_FIELD;
-                                                    ReadSelectionResult {
-                                                        kind: SEL_ROOT,
-                                                        name: |text_framing|::empty_bytes32(),
-                                                        err: |text_framing|::ERR_UNEXPECTED_FIELD
-                                                    }
-                                                },
-                                                false -> ReadSelectionResult {
-                                                        kind: SEL_NAMED,
-                                                        name: package_result.bytes,
-                                                        err: |text_framing|::ERR_OK
-                                                    }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    reader.err = |text_framing|::ERR_UNEXPECTED_FIELD;
-                                    ReadSelectionResult {
-                                        kind: SEL_ROOT,
-                                        name: |text_framing|::empty_bytes32(),
-                                        err: |text_framing|::ERR_UNEXPECTED_FIELD
-                                    }
-                                }
                             }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine read_alias_tail(
-    reader: @mutable |text_framing|::ReaderState,
-    kind: u64,
-    field_a: |text_framing|::Bytes32,
-    field_b: |text_framing|::Bytes32,
-    selection_kind: u64,
-    selection_name: |text_framing|::Bytes32,
-    max_id: u64
-) -> ReadDepRequestResult {
-    let ea: u64 = |text_framing|::reader_expect(reader, word_alias());
-    let outcome: ReadDepRequestResult = match (ea != |text_framing|::ERR_OK) {
-        true -> ReadDepRequestResult { record: empty_dep_request(), err: ea },
-        false -> {
-            let opt: |text_framing|::BytesResult = |text_framing|::reader_atom(reader);
-            match (opt.err != |text_framing|::ERR_OK) {
-                true -> ReadDepRequestResult { record: empty_dep_request(), err: opt.err },
-                false -> {
-                    match (|text_framing|::bytes32_eq(opt.bytes, word_none())) {
-                        true ->
-                            ReadDepRequestResult {
-                                record: DepRequestRecord {
-                                    kind: kind,
-                                    field_a: field_a,
-                                    field_b: field_b,
-                                    selection_kind: selection_kind,
-                                    selection_name: selection_name,
-                                    has_alias: false,
-                                    alias_name: |text_framing|::empty_bytes32()
-                                },
-                                err: |text_framing|::ERR_OK
-                            },
-                        false -> {
-                            match (|text_framing|::bytes32_eq(opt.bytes, word_named())) {
-                                true -> {
-                                    let alias_result: |text_framing|::BytesResult = |text_framing|::reader_bytes(reader, max_id);
-                                    match (alias_result.err != |text_framing|::ERR_OK) {
-                                        true -> ReadDepRequestResult { record: empty_dep_request(), err: alias_result.err },
-                                        false -> {
-                                            match (alias_result.bytes.len == 0u64) {
-                                                true -> {
-                                                    reader.err = |text_framing|::ERR_UNEXPECTED_FIELD;
-                                                    ReadDepRequestResult {
-                                                        record: empty_dep_request(),
-                                                        err: |text_framing|::ERR_UNEXPECTED_FIELD
-                                                    }
-                                                },
-                                                false ->
-                                                    ReadDepRequestResult {
-                                                        record: DepRequestRecord {
-                                                            kind: kind,
-                                                            field_a: field_a,
-                                                            field_b: field_b,
-                                                            selection_kind: selection_kind,
-                                                            selection_name: selection_name,
-                                                            has_alias: true,
-                                                            alias_name: alias_result.bytes
-                                                        },
-                                                        err: |text_framing|::ERR_OK
-                                                    }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    reader.err = |text_framing|::ERR_UNEXPECTED_FIELD;
-                                    ReadDepRequestResult {
-                                        record: empty_dep_request(),
-                                        err: |text_framing|::ERR_UNEXPECTED_FIELD
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine read_path_request(
-    reader: @mutable |text_framing|::ReaderState,
-    max_id: u64
-) -> ReadDepRequestResult {
-    let item_value: |text_framing|::BytesResult = |text_framing|::reader_bytes(reader, max_id);
-    let outcome: ReadDepRequestResult = match (item_value.err != |text_framing|::ERR_OK) {
-        true -> ReadDepRequestResult { record: empty_dep_request(), err: item_value.err },
-        false -> {
-            match (item_value.bytes.len == 0u64) {
-                true -> {
-                    reader.err = |text_framing|::ERR_UNEXPECTED_FIELD;
-                    ReadDepRequestResult {
-                        record: empty_dep_request(),
-                        err: |text_framing|::ERR_UNEXPECTED_FIELD
                     }
                 },
-                false -> read_alias_tail(reader, REQ_PATH, item_value.bytes, |text_framing|::empty_bytes32(), SEL_ROOT, |text_framing|::empty_bytes32(), max_id)
-            }
-        }
-    };
-    outcome
-}
-
-machine read_git_request(
-    reader: @mutable |text_framing|::ReaderState,
-    max_id: u64
-) -> ReadDepRequestResult {
-    let loc: |text_framing|::BytesResult = |text_framing|::reader_bytes(reader, max_id);
-    let outcome: ReadDepRequestResult = match (loc.err != |text_framing|::ERR_OK) {
-        true -> ReadDepRequestResult { record: empty_dep_request(), err: loc.err },
-        false -> {
-            let bytes_result: |text_framing|::BytesResult = |text_framing|::reader_bytes(reader, max_id);
-            match (bytes_result.err != |text_framing|::ERR_OK) {
-                true -> ReadDepRequestResult { record: empty_dep_request(), err: bytes_result.err },
-                false -> {
-                    match (loc.bytes.len == 0u64 || bytes_result.bytes.len == 0u64) {
-                        true -> {
-                            reader.err = |text_framing|::ERR_UNEXPECTED_FIELD;
-                            ReadDepRequestResult {
-                                record: empty_dep_request(),
-                                err: |text_framing|::ERR_UNEXPECTED_FIELD
-                            }
-                        },
-                        false -> {
-                            let selection_read: ReadSelectionResult = read_selection(reader, max_id);
-                            match (selection_read.err != |text_framing|::ERR_OK) {
-                                true -> ReadDepRequestResult { record: empty_dep_request(), err: selection_read.err },
-                                false -> read_alias_tail(reader, REQ_GIT, loc.bytes, bytes_result.bytes, selection_read.kind, selection_read.name, max_id)
-                            }
-                        }
-                    }
+                _ -> {
+                    reader.err = |text_framing|::ERR_UNEXPECTED_FIELD;
+                    ReadSelectionResult { kind: SEL_ROOT, err: |text_framing|::ERR_UNEXPECTED_FIELD, .. }
                 }
             }
-        }
     };
     outcome
 }
@@ -858,61 +329,54 @@ public machine read_request(
     reader: @mutable |text_framing|::ReaderState,
     max_id: u64
 ) -> ReadDepRequestResult {
-    let reader_expect_result: u64 = |text_framing|::reader_expect(reader, word_request());
-    let outcome: ReadDepRequestResult = match (reader_expect_result != |text_framing|::ERR_OK) {
-        true -> ReadDepRequestResult { record: empty_dep_request(), err: reader_expect_result },
+    _ = |text_framing|::reader_expect(reader, bytes32_from_slice("request"));
+    let tag: |text_framing|::BytesResult = |text_framing|::reader_atom(reader);
+    let outcome: ReadDepRequestResult = match reader.err != |text_framing|::ERR_OK {
+        true -> ReadDepRequestResult { err: reader.err, .. },
         false -> {
-            let tag: |text_framing|::BytesResult = |text_framing|::reader_atom(reader);
-            match (tag.err != |text_framing|::ERR_OK) {
-                true -> ReadDepRequestResult { record: empty_dep_request(), err: tag.err },
-                false -> {
-                    match (|text_framing|::bytes32_eq(tag.bytes, word_bundled())) {
-                        true -> {
-                            let value: |text_framing|::BytesResult = |text_framing|::reader_bytes(reader, max_id);
-                            match (value.err != |text_framing|::ERR_OK) {
-                                true -> ReadDepRequestResult { record: empty_dep_request(), err: value.err },
-                                false -> {
-                                    match (value.bytes.len == 0u64) {
-                                        true -> {
-                                            reader.err = |text_framing|::ERR_UNEXPECTED_FIELD;
-                                            ReadDepRequestResult {
-                                                record: empty_dep_request(),
-                                                err: |text_framing|::ERR_UNEXPECTED_FIELD
-                                            }
-                                        },
-                                        false ->
-                                            read_alias_tail(
-                                                reader,
-                                                REQ_BUNDLED,
-                                                value.bytes,
-                                                |text_framing|::empty_bytes32(),
-                                                SEL_ROOT,
-                                                |text_framing|::empty_bytes32(),
-                                                max_id
-                                            )
-                                    }
-                                }
+            mutable record: DepRequestRecord = DepRequestRecord { selection_kind: SEL_ROOT, .. };
+            match {
+                |text_framing|::bytes32_eq(tag.bytes, bytes32_from_slice("bundled")) -> {
+                    record.kind = REQ_BUNDLED;
+                    record.field_a = read_nonempty_field(reader, max_id);
+                },
+                |text_framing|::bytes32_eq(tag.bytes, bytes32_from_slice("path")) -> {
+                    record.kind = REQ_PATH;
+                    record.field_a = read_nonempty_field(reader, max_id);
+                },
+                |text_framing|::bytes32_eq(tag.bytes, bytes32_from_slice("git")) -> {
+                    record.kind = REQ_GIT;
+                    record.field_a = read_nonempty_field(reader, max_id);
+                    record.field_b = read_nonempty_field(reader, max_id);
+                    let selection: ReadSelectionResult = read_selection(reader, max_id);
+                    record.selection_kind = selection.kind;
+                    record.selection_name = selection.name;
+                },
+                _ -> {
+                    reader.err = |text_framing|::ERR_UNEXPECTED_FIELD;
+                }
+            };
+            _ = |text_framing|::reader_expect(reader, bytes32_from_slice("alias"));
+            let alias_option: |text_framing|::BytesResult = |text_framing|::reader_atom(reader);
+            match reader.err != |text_framing|::ERR_OK {
+                true -> ReadDepRequestResult { err: reader.err, .. },
+                false ->
+                    match {
+                        |text_framing|::bytes32_eq(alias_option.bytes, bytes32_from_slice("none")) ->
+                            ReadDepRequestResult { record: record, err: |text_framing|::ERR_OK },
+                        |text_framing|::bytes32_eq(alias_option.bytes, bytes32_from_slice("named")) -> {
+                            record.has_alias = true;
+                            record.alias_name = read_nonempty_field(reader, max_id);
+                            match reader.err != |text_framing|::ERR_OK {
+                                true -> ReadDepRequestResult { err: reader.err, .. },
+                                false -> ReadDepRequestResult { record: record, err: |text_framing|::ERR_OK }
                             }
                         },
-                        false -> {
-                            match (|text_framing|::bytes32_eq(tag.bytes, word_path())) {
-                                true -> read_path_request(reader, max_id),
-                                false -> {
-                                    match (|text_framing|::bytes32_eq(tag.bytes, word_git())) {
-                                        true -> read_git_request(reader, max_id),
-                                        false -> {
-                                            reader.err = |text_framing|::ERR_UNEXPECTED_FIELD;
-                                            ReadDepRequestResult {
-                                                record: empty_dep_request(),
-                                                err: |text_framing|::ERR_UNEXPECTED_FIELD
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        _ -> {
+                            reader.err = |text_framing|::ERR_UNEXPECTED_FIELD;
+                            ReadDepRequestResult { err: |text_framing|::ERR_UNEXPECTED_FIELD, .. }
                         }
                     }
-                }
             }
         }
     };

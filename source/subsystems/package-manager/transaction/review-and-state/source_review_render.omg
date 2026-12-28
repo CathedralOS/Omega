@@ -40,14 +40,22 @@ public data SourceReviewAssemblyOutcome [copy] {
     fallback_count: u64;
 }
 
-data WriteStep [copy] {
+data WriteCursor [copy] {
     ok: bool8;
-    written: u64;
+    position: u64;
+    limit: u64;
+    dry_run: bool8;
 }
 
 data DecimalDigits [copy] {
     bytes: [u8; 20];
     start: u64;
+}
+
+data AssemblyCounts [copy] {
+    status: u64;
+    appended_patches: u64;
+    fallback_count: u64;
 }
 
 machine source_diff_header_bytes(
@@ -87,22 +95,32 @@ machine copy_bytes_into_loop(
     };
 }
 
-machine append_bytes(
+machine write_bytes(
     output: @mutable [u8],
-    cursor: u64,
+    cursor: @mutable WriteCursor,
     bytes: @[u8]
-) -> WriteStep
-    requires cursor <= output.length
-    ensures result.written <= output.length
-{
-    let outcome: WriteStep = match bytes.length <= output.length - cursor {
-        false -> WriteStep { ok: false, written: cursor },
+) {
+    match !cursor.ok || cursor.position > cursor.limit || bytes.length > cursor.limit - cursor.position {
         true -> {
-            copy_bytes_into_loop(bytes, output, cursor, 0u64);
-            WriteStep { ok: true, written: cursor + bytes.length }
-        }
+            cursor.ok = false;
+        },
+        false ->
+            match cursor.dry_run {
+                true -> {
+                    cursor.position = cursor.position + bytes.length;
+                },
+                false ->
+                    match cursor.position <= output.length && bytes.length <= output.length - cursor.position {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            copy_bytes_into_loop(bytes, output, cursor.position, 0u64);
+                            cursor.position = cursor.position + bytes.length;
+                        }
+                    }
+            }
     };
-    outcome
 }
 
 machine hex_nibble_ascii(
@@ -127,10 +145,8 @@ machine encode_identity_prefix_loop(
         false -> {},
         true -> {
             let value: u8 = prefix[byte_index];
-            let high_nibble: u8 = (value >> 4u8) & 15u8;
-            let low_nibble: u8 = value & 15u8;
-            output_bytes[byte_index * 2u64] = hex_nibble_ascii(high_nibble);
-            output_bytes[byte_index * 2u64 + 1u64] = hex_nibble_ascii(low_nibble);
+            output_bytes[byte_index * 2u64] = hex_nibble_ascii(value >> 4u8);
+            output_bytes[byte_index * 2u64 + 1u64] = hex_nibble_ascii(value);
             encode_identity_prefix_loop(prefix, output_bytes, byte_index + 1u64)
         }
     };
@@ -139,9 +155,9 @@ machine encode_identity_prefix_loop(
 machine encode_identity_prefix12(
     prefix: @[u8; 6]
 ) -> [u8; 12] {
-    mutable hex_buf: [u8; 12];
-    encode_identity_prefix_loop(prefix, @mutable hex_buf, 0u64);
-    hex_buf
+    mutable hex_buffer: [u8; 12];
+    encode_identity_prefix_loop(prefix, @mutable hex_buffer, 0u64);
+    hex_buffer
 }
 
 machine format_u64_digits_loop(
@@ -156,8 +172,7 @@ machine format_u64_digits_loop(
     let outcome: u64 = match remaining == 0u64 || position == 0u64 {
         true -> position,
         false -> {
-            let digit: u8 = (remaining % 10u64) as u8;
-            buffer[position - 1u64] = 48u8 + digit;
+            buffer[position - 1u64] = 48u8 + ((remaining % 10u64) as u8);
             format_u64_digits_loop(remaining / 10u64, buffer, position - 1u64)
         }
     };
@@ -176,147 +191,73 @@ machine format_u64_decimal(
             DecimalDigits { bytes: digits, start: 19u64 }
         },
         false -> {
-            let start_position: u64 = format_u64_digits_loop(value, @mutable digits, 20u64);
-            DecimalDigits { bytes: digits, start: start_position }
+            let start_index: u64 = format_u64_digits_loop(value, @mutable digits, 20u64);
+            DecimalDigits { bytes: digits, start: start_index }
         }
     };
     outcome
 }
 
-machine append_label_name_identity(
-    report: @mutable [u8],
-    cursor: u64,
+machine write_label_name_identity(
+    output: @mutable [u8],
+    cursor: @mutable WriteCursor,
     label: @[u8],
     name: @[u8],
     identity_hex: @[u8; 12]
-) -> WriteStep
-    requires cursor <= report.length
-    ensures result.written <= report.length
-{
-    let after_label: WriteStep = append_bytes(report, cursor, label);
-    let outcome: WriteStep = match after_label.ok {
-        false -> after_label,
-        true -> {
-            let after_name: WriteStep = append_bytes(report, after_label.written, name);
-            match after_name.ok {
-                false -> after_name,
-                true -> {
-                    let after_separator: WriteStep = append_bytes(report, after_name.written, " [");
-                    match after_separator.ok {
-                        false -> after_separator,
-                        true -> {
-                            let after_identity_hex: WriteStep = append_bytes(report, after_separator.written, @identity_hex[..]);
-                            match after_identity_hex.ok {
-                                false -> after_identity_hex,
-                                true -> append_bytes(report, after_identity_hex.written, "]: ")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
+) {
+    write_bytes(output, cursor, label);
+    write_bytes(output, cursor, name);
+    write_bytes(output, cursor, " [");
+    write_bytes(output, cursor, @identity_hex[..]);
+    write_bytes(output, cursor, "]: ");
 }
 
-machine append_baseline_preamble(
+machine write_baseline_preamble(
     report: @mutable [u8],
-    cursor: u64,
+    cursor: @mutable WriteCursor,
     baseline_kind: u8,
     name: @[u8],
     identity_hex: @[u8; 12],
     reason: @[u8]
-) -> WriteStep
-    requires cursor <= report.length
-    ensures result.written <= report.length
-{
-    let outcome: WriteStep = match baseline_kind == BASELINE_NONE {
-        true -> {
-            let s1: WriteStep = append_label_name_identity(report, cursor, "New package source: ", name, identity_hex);
-            match s1.ok {
-                false -> s1,
-                true -> append_bytes(report, s1.written, "no prior revision to compare.\n")
-            }
+) {
+    match {
+        baseline_kind == BASELINE_NONE -> {
+            write_label_name_identity(report, cursor, "New package source: ", name, identity_hex);
+            write_bytes(report, cursor, "no prior revision to compare.\n");
         },
-        false -> {
-            match baseline_kind == BASELINE_UNAVAILABLE {
-                false -> WriteStep { ok: true, written: cursor },
-                true -> {
-                    let s1: WriteStep = append_label_name_identity(report, cursor, "Source diff unavailable: ", name, identity_hex);
-                    match s1.ok {
-                        false -> s1,
-                        true -> {
-                            let after_reason: WriteStep = append_bytes(report, s1.written, reason);
-                            match after_reason.ok {
-                                false -> after_reason,
-                                true -> append_bytes(report, after_reason.written, "; standalone candidate audit only.\n")
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        baseline_kind == BASELINE_UNAVAILABLE -> {
+            write_label_name_identity(report, cursor, "Source diff unavailable: ", name, identity_hex);
+            write_bytes(report, cursor, reason);
+            write_bytes(report, cursor, "; standalone candidate audit only.\n");
+        },
+        _ -> {}
     };
-    outcome
 }
 
-machine append_patch_success_report(
+machine write_patch_success_report(
     report: @mutable [u8],
-    cursor: u64,
+    cursor: @mutable WriteCursor,
     has_baseline: bool8,
     name: @[u8],
     identity_hex: @[u8; 12],
     changed_entries: u64,
     requires_standalone_audit: bool8
-) -> WriteStep
-    requires cursor <= report.length
-    ensures result.written <= report.length
-{
+) {
     let kind_label: @[u8] = match has_baseline {
         true -> "Source diff: ",
         false -> "Standalone candidate source: "
     };
-    let after_identity_hex: WriteStep = append_label_name_identity(report, cursor, kind_label, name, identity_hex);
-    let outcome: WriteStep = match after_identity_hex.ok {
-        false -> after_identity_hex,
+    write_label_name_identity(report, cursor, kind_label, name, identity_hex);
+    let decimal_digits: DecimalDigits = format_u64_decimal(changed_entries);
+    write_bytes(report, cursor, @decimal_digits.bytes[decimal_digits.start..20u64]);
+    write_bytes(report, cursor, " changed entries.\n");
+    match requires_standalone_audit {
         true -> {
-            let decimal_digits: DecimalDigits = format_u64_decimal(changed_entries);
-            let after_decimal_bytes: WriteStep = append_bytes(report, after_identity_hex.written, @decimal_digits.bytes[decimal_digits.start..20u64]);
-            match after_decimal_bytes.ok {
-                false -> after_decimal_bytes,
-                true -> {
-                    let after_separator: WriteStep = append_bytes(report, after_decimal_bytes.written, " changed entries.\n");
-                    match after_separator.ok {
-                        false -> after_separator,
-                        true -> {
-                            match requires_standalone_audit {
-                                false -> after_separator,
-                                true -> {
-                                    let after_identity_hex_2: WriteStep = append_label_name_identity(
-                                        report,
-                                        after_separator.written,
-                                        "Source view incomplete: ",
-                                        name,
-                                        identity_hex
-                                    );
-                                    match after_identity_hex_2.ok {
-                                        false -> after_identity_hex_2,
-                                        true ->
-                                            append_bytes(
-                                                report,
-                                                after_identity_hex_2.written,
-                                                "binary or non-UTF-8 content is represented by commitments only; if auditing, inspect the raw source.\n"
-                                            )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+            write_label_name_identity(report, cursor, "Source view incomplete: ", name, identity_hex);
+            write_bytes(report, cursor, "binary or non-UTF-8 content is represented by commitments only; if auditing, inspect the raw source.\n");
+        },
+        false -> {}
     };
-    outcome
 }
 
 machine fallback_reason_text(
@@ -329,28 +270,16 @@ machine fallback_reason_text(
     }
 }
 
-machine append_fallback_report_line(
-    report: @mutable [u8],
-    cursor: u64,
+machine write_fallback_report_line(
+    output: @mutable [u8],
+    cursor: @mutable WriteCursor,
     name: @[u8],
     identity_hex: @[u8; 12],
     patch_status: u8
-) -> WriteStep
-    requires cursor <= report.length
-    ensures result.written <= report.length
-{
-    let after_identity_hex: WriteStep = append_label_name_identity(report, cursor, "Source output unavailable: ", name, identity_hex);
-    let outcome: WriteStep = match after_identity_hex.ok {
-        false -> after_identity_hex,
-        true -> {
-            let write_step: WriteStep = append_bytes(report, after_identity_hex.written, fallback_reason_text(patch_status));
-            match write_step.ok {
-                false -> write_step,
-                true -> append_bytes(report, write_step.written, "; obtain the exact sources for standalone audit.\n")
-            }
-        }
-    };
-    outcome
+) {
+    write_label_name_identity(output, cursor, "Source output unavailable: ", name, identity_hex);
+    write_bytes(output, cursor, fallback_reason_text(patch_status));
+    write_bytes(output, cursor, "; obtain the exact sources for standalone audit.\n");
 }
 
 machine span_in_bounds(
@@ -365,13 +294,13 @@ machine span_in_bounds(
 }
 
 machine fits_within_limit(
-    cursor: u64,
+    cursor_position: u64,
     add_length: u64,
     byte_limit: u64
 ) -> bool8 {
-    transition cursor <= byte_limit {
+    transition cursor_position <= byte_limit {
         false -> false,
-        true -> add_length <= byte_limit - cursor
+        true -> add_length <= byte_limit - cursor_position
     }
 }
 
@@ -387,11 +316,16 @@ machine rows_valid_loop(
         false -> true,
         true -> {
             let row: SourceReviewPackageRow = rows[row_index];
-            let tags_ok: bool8 = row.baseline_kind <= BASELINE_UNAVAILABLE && row.patch_status <= PATCH_ERR_RESOURCE_LIMIT;
-            let name_ok: bool8 = span_in_bounds(row.name_offset, row.name_length, pool_length);
-            let reason_ok: bool8 = span_in_bounds(row.baseline_reason_offset, row.baseline_reason_length, pool_length);
-            let patch_ok: bool8 = span_in_bounds(row.patch_offset, row.patch_length, pool_length);
-            match tags_ok && name_ok && reason_ok && patch_ok {
+            let valid_row: bool8 = row.baseline_kind <= BASELINE_UNAVAILABLE && row.patch_status <= PATCH_ERR_RESOURCE_LIMIT && span_in_bounds(
+                row.name_offset,
+                row.name_length,
+                pool_length
+            ) && span_in_bounds(row.baseline_reason_offset, row.baseline_reason_length, pool_length) && span_in_bounds(
+                row.patch_offset,
+                row.patch_length,
+                pool_length
+            );
+            match valid_row {
                 false -> false,
                 true -> rows_valid_loop(rows, pool_length, row_index + 1u64)
             }
@@ -400,513 +334,147 @@ machine rows_valid_loop(
     outcome
 }
 
-machine assemble_rows_loop(
+machine process_source_review_rows_loop(
     rows: @[SourceReviewPackageRow],
     text_pool: @[u8],
     row_index: u64,
+    appended_patches: u64,
+    fallback_count: u64,
     document_byte_limit: u64,
     document_out: @mutable [u8],
-    doc_cursor: u64,
+    document_cursor: @mutable WriteCursor,
     report_out: @mutable [u8],
-    rep_cursor: u64,
-    appended_patches: u64,
-    fallback_count: u64
-) -> SourceReviewAssemblyOutcome
+    report_cursor: @mutable WriteCursor,
+    counts: @mutable AssemblyCounts
+)
     requires row_index <= rows.length
-    requires doc_cursor <= document_out.length
-    requires rep_cursor <= report_out.length
     requires appended_patches <= row_index
     requires fallback_count <= row_index
     terminates by rows.length - row_index
-    ensures result.document_written <= document_out.length
-    ensures result.report_written <= report_out.length
 {
-    let outcome: SourceReviewAssemblyOutcome = match row_index < rows.length {
-        false ->
-            SourceReviewAssemblyOutcome {
-                status: SOURCE_REVIEW_OK,
-                document_written: doc_cursor,
-                report_written: rep_cursor,
-                appended_patches: appended_patches,
-                fallback_count: fallback_count
-            },
+    counts.appended_patches = appended_patches;
+    counts.fallback_count = fallback_count;
+    match row_index < rows.length && counts.status == SOURCE_REVIEW_OK && document_cursor.ok && report_cursor.ok {
+        false -> {},
         true -> {
             let row: SourceReviewPackageRow = rows[row_index];
-            let name_off: u64 = row.name_offset;
-            let name_len: u64 = row.name_length;
-            let reason_off: u64 = row.baseline_reason_offset;
-            let reason_length: u64 = row.baseline_reason_length;
-            let patch_off: u64 = row.patch_offset;
-            let patch_len: u64 = row.patch_length;
-            match name_off <= text_pool.length && reason_off <= text_pool.length && patch_off <= text_pool.length {
-                false ->
-                    SourceReviewAssemblyOutcome {
-                        status: SOURCE_REVIEW_ERR_INVALID_INPUT,
-                        document_written: 0u64,
-                        report_written: 0u64,
-                        appended_patches: 0u64,
-                        fallback_count: 0u64
-                    },
+            let spans_ok: bool8 = row.name_offset <= text_pool.length && row.name_length <= text_pool.length - row.name_offset && row.baseline_reason_offset <= text_pool.length
+                && row.baseline_reason_length <= text_pool.length - row.baseline_reason_offset && row.patch_offset <= text_pool.length && row.patch_length <= text_pool.length - row.patch_offset;
+            match !spans_ok {
                 true -> {
-                    match name_len <= text_pool.length - name_off && reason_length <= text_pool.length - reason_off && patch_len <= text_pool.length - patch_off {
-                        false ->
-                            SourceReviewAssemblyOutcome {
-                                status: SOURCE_REVIEW_ERR_INVALID_INPUT,
-                                document_written: 0u64,
-                                report_written: 0u64,
-                                appended_patches: 0u64,
-                                fallback_count: 0u64
-                            },
-                        true -> {
-                            let name_slice: @[u8] = slice_text_span(text_pool, name_off, name_len);
-                            let reason_slice: @[u8] = slice_text_span(text_pool, reason_off, reason_length);
-                            let patch_slice: @[u8] = slice_text_span(text_pool, patch_off, patch_len);
-                            let id_prefix: [u8; 6] = row.identity_prefix;
-                            let id_hex: [u8; 12] = encode_identity_prefix12(@id_prefix);
-
-                            let pre_step: WriteStep = append_baseline_preamble(report_out, rep_cursor, row.baseline_kind, name_slice, @id_hex, reason_slice);
-                            match pre_step.ok {
-                                false ->
-                                    SourceReviewAssemblyOutcome {
-                                        status: SOURCE_REVIEW_ERR_CAPACITY,
-                                        document_written: 0u64,
-                                        report_written: 0u64,
-                                        appended_patches: 0u64,
-                                        fallback_count: 0u64
-                                    },
-                                true -> {
-                                    let fits_semantic_limit: bool8 = row.patch_status == PATCH_OK && fits_within_limit(
-                                        doc_cursor,
-                                        patch_slice.length,
-                                        document_byte_limit
-                                    );
-                                    match fits_semantic_limit {
-                                        true -> {
-                                            let rep_step: WriteStep = append_patch_success_report(
-                                                report_out,
-                                                pre_step.written,
-                                                row.baseline_kind == BASELINE_PRESENT,
-                                                name_slice,
-                                                @id_hex,
-                                                row.changed_entries,
-                                                row.requires_standalone_audit
-                                            );
-                                            match rep_step.ok {
-                                                false ->
-                                                    SourceReviewAssemblyOutcome {
-                                                        status: SOURCE_REVIEW_ERR_CAPACITY,
-                                                        document_written: 0u64,
-                                                        report_written: 0u64,
-                                                        appended_patches: 0u64,
-                                                        fallback_count: 0u64
-                                                    },
-                                                true -> {
-                                                    let doc_step: WriteStep = append_bytes(document_out, doc_cursor, patch_slice);
-                                                    match doc_step.ok {
-                                                        false ->
-                                                            SourceReviewAssemblyOutcome {
-                                                                status: SOURCE_REVIEW_ERR_CAPACITY,
-                                                                document_written: 0u64,
-                                                                report_written: 0u64,
-                                                                appended_patches: 0u64,
-                                                                fallback_count: 0u64
-                                                            },
-                                                        true ->
-                                                            assemble_rows_loop(
-                                                                rows,
-                                                                text_pool,
-                                                                row_index + 1u64,
-                                                                document_byte_limit,
-                                                                document_out,
-                                                                doc_step.written,
-                                                                report_out,
-                                                                rep_step.written,
-                                                                appended_patches + 1u64,
-                                                                fallback_count
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            let message_start: u64 = pre_step.written;
-                                            let fb_step: WriteStep = append_fallback_report_line(
-                                                report_out,
-                                                message_start,
-                                                name_slice,
-                                                @id_hex,
-                                                row.patch_status
-                                            );
-                                            match fb_step.ok && message_start <= fb_step.written {
-                                                false ->
-                                                    SourceReviewAssemblyOutcome {
-                                                        status: SOURCE_REVIEW_ERR_CAPACITY,
-                                                        document_written: 0u64,
-                                                        report_written: 0u64,
-                                                        appended_patches: 0u64,
-                                                        fallback_count: 0u64
-                                                    },
-                                                true -> {
-                                                    let message_length: u64 = fb_step.written - message_start;
-                                                    let fb_fits_limit: bool8 = fits_within_limit(doc_cursor, message_length, document_byte_limit);
-                                                    match fb_fits_limit {
-                                                        false ->
-                                                            assemble_rows_loop(
-                                                                rows,
-                                                                text_pool,
-                                                                row_index + 1u64,
-                                                                document_byte_limit,
-                                                                document_out,
-                                                                doc_cursor,
-                                                                report_out,
-                                                                fb_step.written,
-                                                                appended_patches,
-                                                                fallback_count + 1u64
-                                                            ),
-                                                        true -> {
-                                                            let doc_step: WriteStep = append_bytes(
-                                                                document_out,
-                                                                doc_cursor,
-                                                                @report_out[message_start..fb_step.written]
-                                                            );
-                                                            match doc_step.ok {
-                                                                false ->
-                                                                    SourceReviewAssemblyOutcome {
-                                                                        status: SOURCE_REVIEW_ERR_CAPACITY,
-                                                                        document_written: 0u64,
-                                                                        report_written: 0u64,
-                                                                        appended_patches: 0u64,
-                                                                        fallback_count: 0u64
-                                                                    },
-                                                                true ->
-                                                                    assemble_rows_loop(
-                                                                        rows,
-                                                                        text_pool,
-                                                                        row_index + 1u64,
-                                                                        document_byte_limit,
-                                                                        document_out,
-                                                                        doc_step.written,
-                                                                        report_out,
-                                                                        fb_step.written,
-                                                                        appended_patches,
-                                                                        fallback_count + 1u64
-                                                                    )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine append_report_footer(
-    report_out: @mutable [u8],
-    cursor: u64,
-    has_accepted_lock: bool8,
-    output_path: @[u8]
-) -> WriteStep
-    requires cursor <= report_out.length
-    ensures result.written <= report_out.length
-{
-    let after_note: WriteStep = match has_accepted_lock {
-        true -> append_bytes(report_out, cursor, "Capability comparison uses accepted lock policy independently of old-source availability.\n"),
-        false -> WriteStep { ok: true, written: cursor }
-    };
-    let outcome: WriteStep = match after_note.ok {
-        false -> after_note,
-        true -> {
-            let after_separator: WriteStep = append_bytes(report_out, after_note.written, "Source-code output (separate from editable capability review): ");
-            match after_separator.ok {
-                false -> after_separator,
-                true -> {
-                    let after_output_path: WriteStep = append_bytes(report_out, after_separator.written, output_path);
-                    match after_output_path.ok {
-                        false -> after_output_path,
-                        true -> append_bytes(report_out, after_output_path.written, "\n")
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-data SourceReviewBudget [copy] {
-    fits: bool8;
-    remaining: u64;
-}
-
-machine consume_source_review_budget(
-    remaining: u64,
-    need: u64
-) -> SourceReviewBudget {
-    transition need <= remaining {
-        true -> SourceReviewBudget { fits: true, remaining: remaining - need },
-        false -> SourceReviewBudget { fits: false, remaining: 0u64 }
-    }
-}
-
-machine measure_label_name_identity(
-    remaining: u64,
-    label_length: u64,
-    name_length: u64
-) -> SourceReviewBudget {
-    // label + name + " [" (2) + 12 hex + "]: " (3) = label_len + name_len + 17
-    let source_review_budget: SourceReviewBudget = consume_source_review_budget(remaining, label_length);
-    let outcome: SourceReviewBudget = match source_review_budget.fits {
-        false -> source_review_budget,
-        true -> {
-            let source_review_budget_2: SourceReviewBudget = consume_source_review_budget(source_review_budget.remaining, name_length);
-            match source_review_budget_2.fits {
-                false -> source_review_budget_2,
-                true -> consume_source_review_budget(source_review_budget_2.remaining, 17u64)
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_baseline_preamble(
-    remaining: u64,
-    baseline_kind: u8,
-    name_length: u64,
-    reason_length: u64
-) -> SourceReviewBudget {
-    let outcome: SourceReviewBudget = match baseline_kind == BASELINE_NONE {
-        true -> {
-            let s1: SourceReviewBudget = measure_label_name_identity(remaining, "New package source: ".length, name_length);
-            match s1.fits {
-                false -> s1,
-                true -> consume_source_review_budget(s1.remaining, "no prior revision to compare.\n".length)
-            }
-        },
-        false -> {
-            match baseline_kind == BASELINE_UNAVAILABLE {
-                false -> SourceReviewBudget { fits: true, remaining: remaining },
-                true -> {
-                    let s1: SourceReviewBudget = measure_label_name_identity(remaining, "Source diff unavailable: ".length, name_length);
-                    match s1.fits {
-                        false -> s1,
-                        true -> {
-                            let source_review_budget: SourceReviewBudget = consume_source_review_budget(s1.remaining, reason_length);
-                            match source_review_budget.fits {
-                                false -> source_review_budget,
-                                true -> consume_source_review_budget(source_review_budget.remaining, "; standalone candidate audit only.\n".length)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_patch_success_report(
-    remaining: u64,
-    has_baseline: bool8,
-    name_length: u64,
-    changed_entries: u64,
-    requires_standalone_audit: bool8
-) -> SourceReviewBudget {
-    let kind_length: u64 = match has_baseline {
-        true -> "Source diff: ".length,
-        false -> "Standalone candidate source: ".length
-    };
-    let source_review_budget: SourceReviewBudget = measure_label_name_identity(remaining, kind_length, name_length);
-    let outcome: SourceReviewBudget = match source_review_budget.fits {
-        false -> source_review_budget,
-        true -> {
-            let decimal_digits: DecimalDigits = format_u64_decimal(changed_entries);
-            let digits_length: u64 = 20u64 - decimal_digits.start;
-            let source_review_budget_2: SourceReviewBudget = consume_source_review_budget(
-                source_review_budget.remaining,
-                digits_length + " changed entries.\n".length
-            );
-            match source_review_budget_2.fits {
-                false -> source_review_budget_2,
-                true -> {
-                    match requires_standalone_audit {
-                        false -> source_review_budget_2,
-                        true -> {
-                            let source_review_budget_3: SourceReviewBudget = measure_label_name_identity(
-                                source_review_budget_2.remaining,
-                                "Source view incomplete: ".length,
-                                name_length
-                            );
-                            match source_review_budget_3.fits {
-                                false -> source_review_budget_3,
-                                true ->
-                                    consume_source_review_budget(
-                                        source_review_budget_3.remaining,
-                                        "binary or non-UTF-8 content is represented by commitments only; if auditing, inspect the raw source.\n".length
-                                    )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_fallback_report_line(
-    remaining: u64,
-    name_length: u64,
-    patch_status: u8
-) -> SourceReviewBudget {
-    let source_review_budget: SourceReviewBudget = measure_label_name_identity(remaining, "Source output unavailable: ".length, name_length);
-    let outcome: SourceReviewBudget = match source_review_budget.fits {
-        false -> source_review_budget,
-        true -> {
-            let source_review_budget_2: SourceReviewBudget = consume_source_review_budget(
-                source_review_budget.remaining,
-                fallback_reason_text(patch_status).length
-            );
-            match source_review_budget_2.fits {
-                false -> source_review_budget_2,
-                true -> consume_source_review_budget(source_review_budget_2.remaining, "; obtain the exact sources for standalone audit.\n".length)
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_report_footer(
-    remaining: u64,
-    has_accepted_lock: bool8,
-    output_path_length: u64
-) -> SourceReviewBudget {
-    let note_length: u64 = "Capability comparison uses accepted lock policy independently of old-source availability.\n".length;
-    let source_review_budget: SourceReviewBudget = match has_accepted_lock {
-        true -> consume_source_review_budget(remaining, note_length),
-        false -> SourceReviewBudget { fits: true, remaining: remaining }
-    };
-    let outcome: SourceReviewBudget = match source_review_budget.fits {
-        false -> source_review_budget,
-        true -> {
-            let source_review_budget_2: SourceReviewBudget = consume_source_review_budget(
-                source_review_budget.remaining,
-                "Source-code output (separate from editable capability review): ".length
-            );
-            match source_review_budget_2.fits {
-                false -> source_review_budget_2,
-                true -> {
-                    let source_review_budget_3: SourceReviewBudget = consume_source_review_budget(source_review_budget_2.remaining, output_path_length);
-                    match source_review_budget_3.fits {
-                        false -> source_review_budget_3,
-                        true -> consume_source_review_budget(source_review_budget_3.remaining, 1u64)
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_source_review_rows_loop(
-    rows: @[SourceReviewPackageRow],
-    row_index: u64,
-    document_byte_limit: u64,
-    doc_cursor: u64,
-    doc_capacity: u64,
-    rep_remaining: u64,
-    has_accepted_lock: bool8,
-    output_path_length: u64
-) -> bool8
-    requires row_index <= rows.length
-    requires doc_cursor <= doc_capacity
-    terminates by rows.length - row_index
-{
-    let outcome: bool8 = match row_index < rows.length {
-        false -> measure_report_footer(rep_remaining, has_accepted_lock, output_path_length).fits,
-        true -> {
-            let row: SourceReviewPackageRow = rows[row_index];
-            let pre_fit: SourceReviewBudget = measure_baseline_preamble(rep_remaining, row.baseline_kind, row.name_length, row.baseline_reason_length);
-            match pre_fit.fits {
-                false -> false,
-                true -> {
-                    let fits_semantic_limit: bool8 = row.patch_status == PATCH_OK && fits_within_limit(doc_cursor, row.patch_length, document_byte_limit);
+                    counts.status = SOURCE_REVIEW_ERR_INVALID_INPUT;
+                },
+                false -> {
+                    let name_slice: @[u8] = slice_text_span(text_pool, row.name_offset, row.name_length);
+                    let reason_slice: @[u8] = slice_text_span(text_pool, row.baseline_reason_offset, row.baseline_reason_length);
+                    let patch_slice: @[u8] = slice_text_span(text_pool, row.patch_offset, row.patch_length);
+                    let identity_prefix: [u8; 6] = row.identity_prefix;
+                    let identity_hex: [u8; 12] = encode_identity_prefix12(@identity_prefix);
+                    write_baseline_preamble(report_out, report_cursor, row.baseline_kind, name_slice, @identity_hex, reason_slice);
+                    let fits_semantic_limit: bool8 = row.patch_status == PATCH_OK && fits_within_limit(
+                        document_cursor.position,
+                        patch_slice.length,
+                        document_byte_limit
+                    );
                     match fits_semantic_limit {
                         true -> {
-                            let rep_fit: SourceReviewBudget = measure_patch_success_report(
-                                pre_fit.remaining,
+                            write_patch_success_report(
+                                report_out,
+                                report_cursor,
                                 row.baseline_kind == BASELINE_PRESENT,
-                                row.name_length,
+                                name_slice,
+                                @identity_hex,
                                 row.changed_entries,
                                 row.requires_standalone_audit
                             );
-                            match rep_fit.fits && row.patch_length <= doc_capacity - doc_cursor {
-                                false -> false,
-                                true ->
-                                    measure_source_review_rows_loop(
-                                        rows,
-                                        row_index + 1u64,
-                                        document_byte_limit,
-                                        doc_cursor + row.patch_length,
-                                        doc_capacity,
-                                        rep_fit.remaining,
-                                        has_accepted_lock,
-                                        output_path_length
-                                    )
-                            }
+                            write_bytes(document_out, document_cursor, patch_slice);
+                            process_source_review_rows_loop(
+                                rows,
+                                text_pool,
+                                row_index + 1u64,
+                                appended_patches + 1u64,
+                                fallback_count,
+                                document_byte_limit,
+                                document_out,
+                                document_cursor,
+                                report_out,
+                                report_cursor,
+                                counts
+                            )
                         },
                         false -> {
-                            let fb_fit: SourceReviewBudget = measure_fallback_report_line(pre_fit.remaining, row.name_length, row.patch_status);
-                            match fb_fit.fits && fb_fit.remaining <= pre_fit.remaining {
-                                false -> false,
+                            let message_start: u64 = report_cursor.position;
+                            write_fallback_report_line(report_out, report_cursor, name_slice, @identity_hex, row.patch_status);
+                            match report_cursor.ok && message_start <= report_cursor.position {
+                                false -> {},
                                 true -> {
-                                    let message_length: u64 = pre_fit.remaining - fb_fit.remaining;
-                                    let fb_fits_limit: bool8 = fits_within_limit(doc_cursor, message_length, document_byte_limit);
-                                    match fb_fits_limit {
-                                        false ->
-                                            measure_source_review_rows_loop(
-                                                rows,
-                                                row_index + 1u64,
-                                                document_byte_limit,
-                                                doc_cursor,
-                                                doc_capacity,
-                                                fb_fit.remaining,
-                                                has_accepted_lock,
-                                                output_path_length
-                                            ),
-                                        true -> {
-                                            match message_length <= doc_capacity - doc_cursor {
-                                                false -> false,
-                                                true ->
-                                                    measure_source_review_rows_loop(
-                                                        rows,
-                                                        row_index + 1u64,
-                                                        document_byte_limit,
-                                                        doc_cursor + message_length,
-                                                        doc_capacity,
-                                                        fb_fit.remaining,
-                                                        has_accepted_lock,
-                                                        output_path_length
-                                                    )
-                                            }
-                                        }
-                                    }
+                                    let message_length: u64 = report_cursor.position - message_start;
+                                    match fits_within_limit(document_cursor.position, message_length, document_byte_limit) {
+                                        true -> write_fallback_report_line(document_out, document_cursor, name_slice, @identity_hex, row.patch_status),
+                                        false -> {}
+                                    };
                                 }
-                            }
+                            };
+                            process_source_review_rows_loop(
+                                rows,
+                                text_pool,
+                                row_index + 1u64,
+                                appended_patches,
+                                fallback_count + 1u64,
+                                document_byte_limit,
+                                document_out,
+                                document_cursor,
+                                report_out,
+                                report_cursor,
+                                counts
+                            )
                         }
                     }
                 }
             }
         }
     };
-    outcome
+}
+
+machine run_source_review_pass(
+    rows: @[SourceReviewPackageRow],
+    text_pool: @[u8],
+    has_accepted_lock: bool8,
+    output_path: @[u8],
+    document_byte_limit: u64,
+    document_out: @mutable [u8],
+    document_cursor: @mutable WriteCursor,
+    report_out: @mutable [u8],
+    report_cursor: @mutable WriteCursor
+) -> AssemblyCounts {
+    mutable counts: AssemblyCounts = AssemblyCounts { status: SOURCE_REVIEW_OK, .. };
+    write_bytes(document_out, document_cursor, source_diff_header_bytes());
+    process_source_review_rows_loop(
+        rows,
+        text_pool,
+        0u64,
+        0u64,
+        0u64,
+        document_byte_limit,
+        document_out,
+        document_cursor,
+        report_out,
+        report_cursor,
+        @mutable counts
+    );
+    match counts.status == SOURCE_REVIEW_OK && document_cursor.ok && report_cursor.ok {
+        false -> {},
+        true -> {
+            match has_accepted_lock {
+                true -> write_bytes(report_out, report_cursor, "Capability comparison uses accepted lock policy independently of old-source availability.\n"),
+                false -> {}
+            };
+            write_bytes(report_out, report_cursor, "Source-code output (separate from editable capability review): ");
+            write_bytes(report_out, report_cursor, output_path);
+            write_bytes(report_out, report_cursor, "\n");
+        }
+    };
+    counts
 }
 
 // Assemble canonical `source-diff.txt` and source-review report text for `rows`,
@@ -925,101 +493,49 @@ public machine assemble_source_review(
     ensures result.report_written <= report_out.length
 {
     let outcome: SourceReviewAssemblyOutcome = match rows_valid_loop(rows, text_pool.length, 0u64) {
-        false ->
-            SourceReviewAssemblyOutcome {
-                status: SOURCE_REVIEW_ERR_INVALID_INPUT,
-                document_written: 0u64,
-                report_written: 0u64,
-                appended_patches: 0u64,
-                fallback_count: 0u64
-            },
+        false -> SourceReviewAssemblyOutcome { status: SOURCE_REVIEW_ERR_INVALID_INPUT, .. },
         true -> {
-            let header: @[u8] = source_diff_header_bytes();
-            match header.length <= document_out.length {
-                false ->
-                    SourceReviewAssemblyOutcome {
-                        status: SOURCE_REVIEW_ERR_CAPACITY,
-                        document_written: 0u64,
-                        report_written: 0u64,
-                        appended_patches: 0u64,
-                        fallback_count: 0u64
-                    },
-                true -> {
-                    let fits_all: bool8 = measure_source_review_rows_loop(
+            mutable dry_document: WriteCursor = WriteCursor { ok: true, limit: document_out.length, dry_run: true, .. };
+            mutable dry_report: WriteCursor = WriteCursor { ok: true, limit: report_out.length, dry_run: true, .. };
+            let preflight: AssemblyCounts = run_source_review_pass(
+                rows,
+                text_pool,
+                has_accepted_lock,
+                output_path,
+                document_byte_limit,
+                document_out,
+                @mutable dry_document,
+                report_out,
+                @mutable dry_report
+            );
+            match {
+                preflight.status != SOURCE_REVIEW_OK -> SourceReviewAssemblyOutcome { status: preflight.status, .. },
+                !dry_document.ok || !dry_report.ok -> SourceReviewAssemblyOutcome { status: SOURCE_REVIEW_ERR_CAPACITY, .. },
+                _ -> {
+                    mutable write_document: WriteCursor = WriteCursor { ok: true, limit: document_out.length, dry_run: false, .. };
+                    mutable write_report: WriteCursor = WriteCursor { ok: true, limit: report_out.length, dry_run: false, .. };
+                    let written: AssemblyCounts = run_source_review_pass(
                         rows,
-                        0u64,
-                        document_byte_limit,
-                        header.length,
-                        document_out.length,
-                        report_out.length,
+                        text_pool,
                         has_accepted_lock,
-                        output_path.length
+                        output_path,
+                        document_byte_limit,
+                        document_out,
+                        @mutable write_document,
+                        report_out,
+                        @mutable write_report
                     );
-                    match fits_all {
-                        false ->
+                    match written.status == SOURCE_REVIEW_OK && write_document.ok && write_report.ok && write_document.position <= document_out.length
+                            && write_report.position <= report_out.length {
+                        false -> SourceReviewAssemblyOutcome { status: SOURCE_REVIEW_ERR_CAPACITY, .. },
+                        true ->
                             SourceReviewAssemblyOutcome {
-                                status: SOURCE_REVIEW_ERR_CAPACITY,
-                                document_written: 0u64,
-                                report_written: 0u64,
-                                appended_patches: 0u64,
-                                fallback_count: 0u64
-                            },
-                        true -> {
-                            let header_step: WriteStep = append_bytes(document_out, 0u64, header);
-                            match header_step.ok {
-                                false ->
-                                    SourceReviewAssemblyOutcome {
-                                        status: SOURCE_REVIEW_ERR_CAPACITY,
-                                        document_written: 0u64,
-                                        report_written: 0u64,
-                                        appended_patches: 0u64,
-                                        fallback_count: 0u64
-                                    },
-                                true -> {
-                                    let rows_result: SourceReviewAssemblyOutcome = assemble_rows_loop(
-                                        rows,
-                                        text_pool,
-                                        0u64,
-                                        document_byte_limit,
-                                        document_out,
-                                        header_step.written,
-                                        report_out,
-                                        0u64,
-                                        0u64,
-                                        0u64
-                                    );
-                                    match rows_result.status == SOURCE_REVIEW_OK {
-                                        false -> rows_result,
-                                        true -> {
-                                            let footer_step: WriteStep = append_report_footer(
-                                                report_out,
-                                                rows_result.report_written,
-                                                has_accepted_lock,
-                                                output_path
-                                            );
-                                            match footer_step.ok {
-                                                false ->
-                                                    SourceReviewAssemblyOutcome {
-                                                        status: SOURCE_REVIEW_ERR_CAPACITY,
-                                                        document_written: 0u64,
-                                                        report_written: 0u64,
-                                                        appended_patches: 0u64,
-                                                        fallback_count: 0u64
-                                                    },
-                                                true ->
-                                                    SourceReviewAssemblyOutcome {
-                                                        status: SOURCE_REVIEW_OK,
-                                                        document_written: rows_result.document_written,
-                                                        report_written: footer_step.written,
-                                                        appended_patches: rows_result.appended_patches,
-                                                        fallback_count: rows_result.fallback_count
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
+                                status: SOURCE_REVIEW_OK,
+                                document_written: write_document.position,
+                                report_written: write_report.position,
+                                appended_patches: written.appended_patches,
+                                fallback_count: written.fallback_count
                             }
-                        }
                     }
                 }
             }

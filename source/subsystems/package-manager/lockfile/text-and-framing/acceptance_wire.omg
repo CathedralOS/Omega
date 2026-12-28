@@ -54,7 +54,20 @@ public data AcceptanceWireRecoveryResult [copy] {
 
 data WriteCursor [copy] {
     ok: bool8;
-    pos: u64;
+    position: u64;
+    limit: u64;
+    dry_run: bool8;
+}
+
+data TextReader [copy] {
+    status: u64;
+    position: u64;
+    dry_run: bool8;
+}
+
+data ByteSpan [copy] {
+    offset: u64;
+    length: u64;
 }
 
 data LineSplit [copy] {
@@ -65,7 +78,7 @@ data LineSplit [copy] {
 
 data SpaceSplit [copy] {
     found: bool8;
-    space_pos: u64;
+    space_position: u64;
 }
 
 data HexDigestResult [copy] {
@@ -76,18 +89,6 @@ data HexDigestResult [copy] {
 data U64ParseResult [copy] {
     ok: bool8;
     value: u64;
-}
-
-data SectionReadResult [copy] {
-    ok: bool8;
-    payload_offset: u64;
-    payload_length: u64;
-    next_offset: u64;
-}
-
-data RowLoopResult [copy] {
-    status: u64;
-    next_offset: u64;
 }
 
 public machine row_kind_name(
@@ -194,7 +195,7 @@ machine digests_equal_loop(
     outcome
 }
 
-machine digests_lt_loop(
+machine digests_less_than_loop(
     left: @[u8; 32],
     right: @[u8; 32],
     byte_index: u64
@@ -208,7 +209,7 @@ machine digests_lt_loop(
             match {
                 left[byte_index] < right[byte_index] -> true,
                 left[byte_index] > right[byte_index] -> false,
-                _ -> digests_lt_loop(left, right, byte_index + 1u64)
+                _ -> digests_less_than_loop(left, right, byte_index + 1u64)
             }
     };
     outcome
@@ -223,7 +224,7 @@ public machine acceptance_row_key_lt(
     transition {
         left_kind < right_kind -> true,
         left_kind > right_kind -> false,
-        _ -> digests_lt_loop(left_key, right_key, 0u64)
+        _ -> digests_less_than_loop(left_key, right_key, 0u64)
     }
 }
 
@@ -258,50 +259,59 @@ machine copy_bytes_at(
     };
 }
 
-machine append_slice(
+// =========================================================================
+// Unified dry-run / emit writer matching `lockfile/text/acceptance.rs::write`
+// =========================================================================
+
+machine write_slice(
     output: @mutable [u8],
-    cursor: WriteCursor,
-    bytes: @[u8],
-    max_bytes: u64
-) -> WriteCursor
-    requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
-    let outcome: WriteCursor = match !cursor.ok || bytes.length > output.length - cursor.pos || cursor.pos > max_bytes || bytes.length > max_bytes - cursor.pos {
-        true -> WriteCursor { ok: false, pos: cursor.pos },
-        false -> {
-            copy_bytes_at(output, cursor.pos, bytes, 0u64);
-            WriteCursor { ok: true, pos: cursor.pos + bytes.length }
-        }
+    cursor: @mutable WriteCursor,
+    bytes: @[u8]
+) {
+    match !cursor.ok || cursor.position > cursor.limit || bytes.length > cursor.limit - cursor.position {
+        true -> {
+            cursor.ok = false;
+        },
+        false ->
+            match cursor.dry_run {
+                true -> {
+                    cursor.position = cursor.position + bytes.length;
+                },
+                false ->
+                    match cursor.position <= output.length && bytes.length <= output.length - cursor.position {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            copy_bytes_at(output, cursor.position, bytes, 0u64);
+                            cursor.position = cursor.position + bytes.length;
+                        }
+                    }
+            }
     };
-    outcome
 }
 
-machine append_hex_digest_loop(
+machine write_hex_digest_loop(
     output: @mutable [u8],
-    cursor: WriteCursor,
+    cursor: @mutable WriteCursor,
     digest: @[u8; 32],
-    byte_index: u64,
-    max_bytes: u64
-) -> WriteCursor
-    requires cursor.pos <= output.length
+    byte_index: u64
+)
     requires byte_index <= DIGEST_BYTES
-    ensures result.pos <= output.length
     terminates by DIGEST_BYTES - byte_index
 {
-    let outcome: WriteCursor = match byte_index < DIGEST_BYTES && cursor.ok {
-        false -> cursor,
+    match byte_index < DIGEST_BYTES && cursor.ok {
+        false -> {},
         true -> {
             let digest_byte: u8 = digest[byte_index];
-            let pair: [u8; 2] = [
+            let hex_pair: [u8; 2] = [
                 hex_nibble((digest_byte >> 4u8) & 15u8),
                 hex_nibble(digest_byte & 15u8)
             ];
-            let next_cursor: WriteCursor = append_slice(output, cursor, @pair[..], max_bytes);
-            append_hex_digest_loop(output, next_cursor, digest, byte_index + 1u64, max_bytes)
+            write_slice(output, cursor, @hex_pair[..]);
+            write_hex_digest_loop(output, cursor, digest, byte_index + 1u64)
         }
     };
-    outcome
 }
 
 machine count_decimal_digits_loop(
@@ -320,7 +330,7 @@ machine count_decimal_digits_loop(
     }
 }
 
-machine write_decimal_rev_loop(
+machine write_decimal_reverse_loop(
     buffer: @mutable [u8; 20],
     position: u64,
     value: u64
@@ -329,185 +339,101 @@ machine write_decimal_rev_loop(
     terminates by position
 {
     buffer[position] = ((value % 10u64) as u8) + ASCII_ZERO;
-    transition position > 0u64 {
+    match position > 0u64 {
         false -> {},
-        true -> write_decimal_rev_loop(buffer, position - 1u64, value / 10u64)
-    }
+        true -> write_decimal_reverse_loop(buffer, position - 1u64, value / 10u64)
+    };
 }
 
-machine append_u64_decimal(
+machine write_u64_decimal(
     output: @mutable [u8],
-    cursor: WriteCursor,
-    value: u64,
-    max_bytes: u64
-) -> WriteCursor
-    requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
-    let digits: u64 = count_decimal_digits_loop(value, 1u64);
-    mutable buffer: [u8; 20] = zero_value::<[u8; 20]>();
-    write_decimal_rev_loop(@mutable buffer, digits - 1u64, value);
-    append_slice(output, cursor, @buffer[0u64..digits], max_bytes)
+    cursor: @mutable WriteCursor,
+    value: u64
+) {
+    let digit_count: u64 = count_decimal_digits_loop(value, 1u64);
+    mutable decimal_buffer: [u8; 20] = zero_value::<[u8; 20]>();
+    write_decimal_reverse_loop(@mutable decimal_buffer, digit_count - 1u64, value);
+    write_slice(output, cursor, @decimal_buffer[0u64..digit_count]);
 }
 
-machine append_row_u64(
+machine write_row_u64(
     output: @mutable [u8],
-    cursor: WriteCursor,
+    cursor: @mutable WriteCursor,
     label: @[u8],
-    value: u64,
-    max_bytes: u64
-) -> WriteCursor
-    requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
-    let after_label: WriteCursor = append_slice(output, cursor, label, max_bytes);
-    let after_space: WriteCursor = append_slice(output, after_label, " ", max_bytes);
-    let after_value: WriteCursor = append_u64_decimal(output, after_space, value, max_bytes);
-    append_slice(output, after_value, "\n", max_bytes)
+    value: u64
+) {
+    write_slice(output, cursor, label);
+    write_slice(output, cursor, " ");
+    write_u64_decimal(output, cursor, value);
+    write_slice(output, cursor, "\n");
 }
 
-machine encode_rows_loop(
+machine write_rows_loop(
     output: @mutable [u8],
-    cursor: WriteCursor,
+    cursor: @mutable WriteCursor,
     rows: @[CanonicalAcceptanceRow],
     text_pool: @[u8],
     row_index: u64,
-    row_count: u64,
-    max_bytes: u64
-) -> WriteCursor
-    requires cursor.pos <= output.length
+    row_count: u64
+)
     requires row_count <= rows.length
     requires row_index <= row_count
-    ensures result.pos <= output.length
     terminates by row_count - row_index
 {
-    let outcome: WriteCursor = match row_index < row_count && cursor.ok {
-        false -> cursor,
+    match row_index < row_count && cursor.ok {
+        false -> {},
         true -> {
             let row: CanonicalAcceptanceRow = rows[row_index];
             let meaning_offset: u64 = row.meaning_offset;
             let meaning_length: u64 = row.meaning_length;
-            let order_ok: bool8 = match row_index == 0u64 {
+            let order_valid: bool8 = match row_index == 0u64 {
                 true -> true,
                 false -> {
-                    let prev: CanonicalAcceptanceRow = rows[row_index - 1u64];
-                    acceptance_row_key_lt(prev.kind, @prev.key, row.kind, @row.key)
+                    let previous_row: CanonicalAcceptanceRow = rows[row_index - 1u64];
+                    acceptance_row_key_lt(previous_row.kind, @previous_row.key, row.kind, @row.key)
                 }
             };
-            match row.kind <= |lock_acceptance_and_budget|::MAX_VALID_ROW_KIND && order_ok && meaning_length > 0u64 && meaning_offset <= text_pool.length
+            match row.kind <= |lock_acceptance_and_budget|::MAX_VALID_ROW_KIND && order_valid && meaning_length > 0u64 && meaning_offset <= text_pool.length
                     && meaning_length <= text_pool.length - meaning_offset {
-                false -> WriteCursor { ok: false, pos: cursor.pos },
+                false -> {
+                    cursor.ok = false;
+                },
                 true -> {
                     let meaning: @[u8] = slice_span(text_pool, meaning_offset, meaning_length);
-                    match meaning[meaning_length - 1u64] == ASCII_LF {
-                        false -> WriteCursor { ok: false, pos: cursor.pos },
-                        true -> {
-                            let after_row_prefix: WriteCursor = append_slice(output, cursor, "row ", max_bytes);
-                            let after_kind: WriteCursor = append_slice(output, after_row_prefix, row_kind_name(row.kind), max_bytes);
-                            let after_key_prefix: WriteCursor = append_slice(output, after_kind, "\nkey ", max_bytes);
-                            let after_digest: WriteCursor = append_hex_digest_loop(output, after_key_prefix, @row.key, 0u64, max_bytes);
-                            let after_key_newline: WriteCursor = append_slice(output, after_digest, "\n", max_bytes);
-                            let after_meaning_header: WriteCursor = append_row_u64(output, after_key_newline, "meaning", meaning_length, max_bytes);
-                            let after_meaning: WriteCursor = append_slice(output, after_meaning_header, meaning, max_bytes);
-                            encode_rows_loop(output, after_meaning, rows, text_pool, row_index + 1u64, row_count, max_bytes)
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-data AcceptanceBudget [copy] {
-    fits: bool8;
-    remaining: u64;
-}
-
-machine consume_acceptance_budget(
-    remaining: u64,
-    need: u64
-) -> AcceptanceBudget {
-    transition need <= remaining {
-        true -> AcceptanceBudget { fits: true, remaining: remaining - need },
-        false -> AcceptanceBudget { fits: false, remaining: 0u64 }
-    }
-}
-
-machine consume_row_budget(
-    remaining: u64,
-    kind_length: u64,
-    digits_length: u64,
-    meaning_length: u64
-) -> AcceptanceBudget {
-    let after_fixed: AcceptanceBudget = consume_acceptance_budget(remaining, 83u64);
-    let outcome: AcceptanceBudget = match !after_fixed.fits {
-        true -> AcceptanceBudget { fits: false, remaining: 0u64 },
-        false -> {
-            let after_kind: AcceptanceBudget = consume_acceptance_budget(after_fixed.remaining, kind_length);
-            match !after_kind.fits {
-                true -> AcceptanceBudget { fits: false, remaining: 0u64 },
-                false -> {
-                    let after_digits: AcceptanceBudget = consume_acceptance_budget(after_kind.remaining, digits_length);
-                    match !after_digits.fits {
-                        true -> AcceptanceBudget { fits: false, remaining: 0u64 },
-                        false -> consume_acceptance_budget(after_digits.remaining, meaning_length)
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_encode_rows_loop(
-    rows: @[CanonicalAcceptanceRow],
-    text_pool: @[u8],
-    row_index: u64,
-    row_count: u64,
-    remaining: u64
-) -> bool8
-    requires row_count <= rows.length
-    requires row_index <= row_count
-    terminates by row_count - row_index
-{
-    let outcome: bool8 = match row_index < row_count {
-        false -> "end_acceptance\n".length <= remaining,
-        true -> {
-            let row: CanonicalAcceptanceRow = rows[row_index];
-            let meaning_offset: u64 = row.meaning_offset;
-            let meaning_length: u64 = row.meaning_length;
-            let order_ok: bool8 = match row_index == 0u64 {
-                true -> true,
-                false -> {
-                    let prev: CanonicalAcceptanceRow = rows[row_index - 1u64];
-                    acceptance_row_key_lt(prev.kind, @prev.key, row.kind, @row.key)
-                }
-            };
-            let row_bounds_ok: bool8 = row.kind <= |lock_acceptance_and_budget|::MAX_VALID_ROW_KIND && order_ok && meaning_length > 0u64 && meaning_offset <= text_pool.length
-                && meaning_length <= text_pool.length - meaning_offset;
-            match !row_bounds_ok {
-                true -> false,
-                false -> {
-                    let meaning: @[u8] = slice_span(text_pool, meaning_offset, meaning_length);
                     match meaning[meaning_length - 1u64] != ASCII_LF {
-                        true -> false,
+                        true -> {
+                            cursor.ok = false;
+                        },
                         false -> {
-                            // "row " (4) + kind_name + "\nkey " (5) + 64 hex + "\nmeaning " (9) + digits + "\n" (1) + meaning_length
-                            let kind_length: u64 = row_kind_name(row.kind).length;
-                            let digits_length: u64 = count_decimal_digits_loop(meaning_length, 1u64);
-                            let next_budget: AcceptanceBudget = consume_row_budget(remaining, kind_length, digits_length, meaning_length);
-                            match !next_budget.fits {
-                                true -> false,
-                                false -> measure_encode_rows_loop(rows, text_pool, row_index + 1u64, row_count, next_budget.remaining)
-                            }
+                            write_slice(output, cursor, "row ");
+                            write_slice(output, cursor, row_kind_name(row.kind));
+                            write_slice(output, cursor, "\nkey ");
+                            write_hex_digest_loop(output, cursor, @row.key, 0u64);
+                            write_slice(output, cursor, "\n");
+                            write_row_u64(output, cursor, "meaning", meaning_length);
+                            write_slice(output, cursor, meaning);
+                            write_rows_loop(output, cursor, rows, text_pool, row_index + 1u64, row_count)
                         }
                     }
                 }
             }
         }
     };
-    outcome
+}
+
+machine write_acceptance_section_pass(
+    rows: @[CanonicalAcceptanceRow],
+    row_count: u64,
+    text_pool: @[u8],
+    cursor: @mutable WriteCursor,
+    output: @mutable [u8]
+)
+    requires row_count <= rows.length
+{
+    write_row_u64(output, cursor, "acceptance_schema", |lock_acceptance_and_budget|::CURRENT_ACCEPTANCE_SCHEMA);
+    write_row_u64(output, cursor, "rows", row_count);
+    write_rows_loop(output, cursor, rows, text_pool, 0u64, row_count);
+    write_slice(output, cursor, "end_acceptance\n");
 }
 
 // Encodes canonical lockfile `acceptance` section bytes directly into `output`,
@@ -523,46 +449,25 @@ public machine encode_acceptance_section(
     ensures result.written <= output.length
 {
     let outcome: AcceptanceEncodeResult = match row_count > rows.length {
-        true -> AcceptanceEncodeResult {
-                status: |lock_acceptance_and_budget|::ERR_INVALID_FRAMING,
-                written: 0u64
-            },
+        true -> AcceptanceEncodeResult { status: |lock_acceptance_and_budget|::ERR_INVALID_FRAMING, .. },
         false -> {
             let effective_limit: u64 = match max_bytes < output.length {
                 true -> max_bytes,
                 false -> output.length
             };
-            let schema_digits: u64 = count_decimal_digits_loop(|lock_acceptance_and_budget|::CURRENT_ACCEPTANCE_SCHEMA, 1u64);
-            let rows_digits: u64 = count_decimal_digits_loop(row_count, 1u64);
-            // "acceptance_schema " (18) + schema_digits + "\n" (1) + "rows " (5) + rows_digits + "\n" (1) = 25 + schema_digits + rows_digits
-            let header_need: u64 = 25u64 + schema_digits + rows_digits;
-            let after_header_budget: AcceptanceBudget = consume_acceptance_budget(effective_limit, header_need);
-            match after_header_budget.fits && measure_encode_rows_loop(rows, text_pool, 0u64, row_count, after_header_budget.remaining) {
-                false -> AcceptanceEncodeResult {
-                        status: |lock_acceptance_and_budget|::ERR_INVALID_FRAMING,
-                        written: 0u64
-                    },
-                true -> {
-                    let initial_cursor: WriteCursor = WriteCursor { ok: true, pos: 0u64 };
-                    let after_schema: WriteCursor = append_row_u64(
-                        output,
-                        initial_cursor,
-                        "acceptance_schema",
-                        |lock_acceptance_and_budget|::CURRENT_ACCEPTANCE_SCHEMA,
-                        max_bytes
-                    );
-                    let after_row_count: WriteCursor = append_row_u64(output, after_schema, "rows", row_count, max_bytes);
-                    let after_rows: WriteCursor = encode_rows_loop(output, after_row_count, rows, text_pool, 0u64, row_count, max_bytes);
-                    let after_trailer: WriteCursor = append_slice(output, after_rows, "end_acceptance\n", max_bytes);
-                    match after_trailer.ok {
+            mutable dry_cursor: WriteCursor = WriteCursor { ok: true, limit: effective_limit, dry_run: true, .. };
+            write_acceptance_section_pass(rows, row_count, text_pool, @mutable dry_cursor, output);
+            match !dry_cursor.ok {
+                true -> AcceptanceEncodeResult { status: |lock_acceptance_and_budget|::ERR_INVALID_FRAMING, .. },
+                false -> {
+                    mutable write_cursor: WriteCursor = WriteCursor { ok: true, limit: effective_limit, dry_run: false, .. };
+                    write_acceptance_section_pass(rows, row_count, text_pool, @mutable write_cursor, output);
+                    match write_cursor.ok && write_cursor.position <= output.length {
                         true -> AcceptanceEncodeResult {
                                 status: |lock_acceptance_and_budget|::TEXT_OK,
-                                written: after_trailer.pos
+                                written: write_cursor.position
                             },
-                        false -> AcceptanceEncodeResult {
-                                status: |lock_acceptance_and_budget|::ERR_INVALID_FRAMING,
-                                written: 0u64
-                            }
+                        false -> AcceptanceEncodeResult { status: |lock_acceptance_and_budget|::ERR_INVALID_FRAMING, .. }
                     }
                 }
             }
@@ -574,6 +479,18 @@ public machine encode_acceptance_section(
 // =========================================================================
 // Streaming recovery parser matching `lockfile/text/acceptance.rs::read`
 // =========================================================================
+
+machine fail_reader(
+    reader: @mutable TextReader,
+    status: u64
+) {
+    match reader.status == |lock_acceptance_and_budget|::TEXT_OK {
+        true -> {
+            reader.status = status;
+        },
+        false -> {}
+    };
+}
 
 machine find_lf_loop(
     text: @[u8],
@@ -588,12 +505,11 @@ machine find_lf_loop(
 {
     let outcome: LineSplit = match offset < text.length {
         false -> LineSplit { found: false, line_end: offset, next_offset: offset },
-        true -> {
+        true ->
             match text[offset] == ASCII_LF {
                 true -> LineSplit { found: true, line_end: offset, next_offset: offset + 1u64 },
                 false -> find_lf_loop(text, offset + 1u64)
             }
-        }
     };
     outcome
 }
@@ -603,18 +519,17 @@ machine find_space_loop(
     offset: u64
 ) -> SpaceSplit
     requires offset <= line.length
-    ensures result.space_pos >= offset
-    ensures result.space_pos <= line.length
+    ensures result.space_position >= offset
+    ensures result.space_position <= line.length
     terminates by line.length - offset
 {
     let outcome: SpaceSplit = match offset < line.length {
-        false -> SpaceSplit { found: false, space_pos: offset },
-        true -> {
+        false -> SpaceSplit { found: false, space_position: offset },
+        true ->
             match line[offset] == ASCII_SPACE {
-                true -> SpaceSplit { found: true, space_pos: offset },
+                true -> SpaceSplit { found: true, space_position: offset },
                 false -> find_space_loop(line, offset + 1u64)
             }
-        }
     };
     outcome
 }
@@ -641,12 +556,12 @@ machine decode_hex_digest_loop(
     let outcome: bool8 = match byte_index < DIGEST_BYTES {
         false -> true,
         true -> {
-            let hi: u8 = decode_nibble(hex[byte_index * 2u64]);
-            let lo: u8 = decode_nibble(hex[(byte_index * 2u64) + 1u64]);
-            match hi < 16u8 && lo < 16u8 {
+            let high_nibble: u8 = decode_nibble(hex[byte_index * 2u64]);
+            let low_nibble: u8 = decode_nibble(hex[(byte_index * 2u64) + 1u64]);
+            match high_nibble < 16u8 && low_nibble < 16u8 {
                 false -> false,
                 true -> {
-                    output_bytes[byte_index] = (hi << 4u8) | lo;
+                    output_bytes[byte_index] = (high_nibble << 4u8) | low_nibble;
                     decode_hex_digest_loop(hex, byte_index + 1u64, output_bytes)
                 }
             }
@@ -662,8 +577,8 @@ machine parse_hex_digest(
     let outcome: HexDigestResult = match hex.length == HEX_DIGEST_BYTES {
         false -> HexDigestResult { ok: false, digest: digest },
         true -> {
-            let ok: bool8 = decode_hex_digest_loop(hex, 0u64, @mutable digest);
-            HexDigestResult { ok: ok, digest: digest }
+            let decoded_ok: bool8 = decode_hex_digest_loop(hex, 0u64, @mutable digest);
+            HexDigestResult { ok: decoded_ok, digest: digest }
         }
     };
     outcome
@@ -680,13 +595,13 @@ machine parse_u64_loop(
     let outcome: U64ParseResult = match digit_index < digits.length {
         false -> U64ParseResult { ok: true, value: accumulator },
         true -> {
-            let byte: u8 = digits[digit_index];
-            match byte >= ASCII_ZERO && byte <= ASCII_NINE {
-                false -> U64ParseResult { ok: false, value: 0u64 },
+            let digit_byte: u8 = digits[digit_index];
+            match digit_byte >= ASCII_ZERO && digit_byte <= ASCII_NINE {
+                false -> U64ParseResult { ok: false, .. },
                 true -> {
-                    let digit: u64 = (byte - ASCII_ZERO) as u64;
+                    let digit: u64 = (digit_byte - ASCII_ZERO) as u64;
                     match accumulator < U64_MAX_DIV_10 || (accumulator == U64_MAX_DIV_10 && digit <= U64_MAX_MOD_10) {
-                        false -> U64ParseResult { ok: false, value: 0u64 },
+                        false -> U64ParseResult { ok: false, .. },
                         true -> parse_u64_loop(digits, digit_index + 1u64, (accumulator * 10u64) + digit)
                     }
                 }
@@ -699,45 +614,41 @@ machine parse_u64_loop(
 machine parse_canonical_u64(
     digits: @[u8]
 ) -> U64ParseResult {
-    let outcome: U64ParseResult = match digits.length == 0u64 || digits.length > 20u64 {
-        true -> U64ParseResult { ok: false, value: 0u64 },
-        false -> {
-            match digits.length > 1u64 && digits[0u64] == ASCII_ZERO {
-                true -> U64ParseResult { ok: false, value: 0u64 },
-                false -> parse_u64_loop(digits, 0u64, 0u64)
-            }
-        }
+    let outcome: U64ParseResult = match digits.length == 0u64 || digits.length > 20u64 || (digits.length > 1u64 && digits[0u64] == ASCII_ZERO) {
+        true -> U64ParseResult { ok: false, .. },
+        false -> parse_u64_loop(digits, 0u64, 0u64)
     };
     outcome
 }
 
-machine parse_labeled_field(
+machine read_labeled_value(
     text: @[u8],
-    offset: u64,
+    reader: @mutable TextReader,
     expected_label: @[u8]
-) -> LineSplit
-    requires offset <= text.length
-    ensures result.line_end >= offset
-    ensures result.line_end <= text.length
-    ensures result.next_offset <= text.length
-{
-    let split: LineSplit = find_lf_loop(text, offset);
-    let outcome: LineSplit = match !split.found {
-        true -> LineSplit { found: false, line_end: offset, next_offset: offset },
+) -> @[u8] {
+    let outcome: @[u8] = match reader.status != |lock_acceptance_and_budget|::TEXT_OK || reader.position > text.length {
+        true -> "",
         false -> {
-            let line: @[u8] = slice_span(text, offset, split.line_end - offset);
-            let space_split: SpaceSplit = find_space_loop(line, 0u64);
-            match space_split.found && space_split.space_pos < line.length {
-                false -> LineSplit { found: false, line_end: offset, next_offset: offset },
+            let line_start: u64 = reader.position;
+            let split: LineSplit = find_lf_loop(text, line_start);
+            match !split.found {
                 true -> {
-                    let label: @[u8] = @line[0u64..space_split.space_pos];
-                    match bytes_equal(label, expected_label) {
-                        false -> LineSplit { found: false, line_end: offset, next_offset: offset },
-                        true -> LineSplit {
-                                found: true,
-                                line_end: split.line_end,
-                                next_offset: split.next_offset
-                            }
+                    fail_reader(reader, |lock_acceptance_and_budget|::ERR_INVALID_FRAMING);
+                    ""
+                },
+                false -> {
+                    let line: @[u8] = slice_span(text, line_start, split.line_end - line_start);
+                    let space_split: SpaceSplit = find_space_loop(line, 0u64);
+                    match space_split.found && space_split.space_position < line.length && bytes_equal(@line[0u64..space_split.space_position], expected_label) {
+                        false -> {
+                            fail_reader(reader, |lock_acceptance_and_budget|::ERR_INVALID_FRAMING);
+                            ""
+                        },
+                        true -> {
+                            reader.position = split.next_offset;
+                            let value_start: u64 = space_split.space_position + 1u64;
+                            @line[value_start..line.length]
+                        }
                     }
                 }
             }
@@ -746,160 +657,47 @@ machine parse_labeled_field(
     outcome
 }
 
-machine slice_after_label(
-    line_slice: @[u8],
-    label_length: u64
-) -> @[u8]
-    requires label_length < line_slice.length
-{
-    let value_start: u64 = label_length + 1u64;
-    @line_slice[value_start..line_slice.length]
-}
-
-machine field_value_slice(
+machine read_labeled_u64(
     text: @[u8],
-    line_start: u64,
-    line_end: u64,
-    label_length: u64
-) -> @[u8]
-    requires line_start <= line_end
-    requires line_end <= text.length
-    requires label_length < line_end - line_start
-{
-    let line_slice: @[u8] = slice_span(text, line_start, line_end - line_start);
-    slice_after_label(line_slice, label_length)
+    reader: @mutable TextReader,
+    label: @[u8]
+) -> u64 {
+    let value: @[u8] = read_labeled_value(text, reader, label);
+    let outcome: u64 = match reader.status != |lock_acceptance_and_budget|::TEXT_OK {
+        true -> 0u64,
+        false -> {
+            let parsed: U64ParseResult = parse_canonical_u64(value);
+            match parsed.ok {
+                false -> {
+                    fail_reader(reader, |lock_acceptance_and_budget|::ERR_INVALID_FRAMING);
+                    0u64
+                },
+                true -> parsed.value
+            }
+        }
+    };
+    outcome
 }
 
 machine read_framed_section(
     text: @[u8],
-    offset: u64,
+    reader: @mutable TextReader,
     label: @[u8],
-    max_section_bytes: u64
-) -> SectionReadResult
-    requires offset <= text.length
-    ensures result.payload_offset <= text.length
-    ensures result.payload_length <= text.length - result.payload_offset
-    ensures result.next_offset <= text.length
-{
-    let line: LineSplit = parse_labeled_field(text, offset, label);
-    let outcome: SectionReadResult = match line.found && label.length < line.line_end - offset {
-        false -> SectionReadResult {
-                ok: false,
-                payload_offset: offset,
-                payload_length: 0u64,
-                next_offset: offset
-            },
-        true -> {
-            let item_value: @[u8] = field_value_slice(text, offset, line.line_end, label.length);
-            let parsed_length: U64ParseResult = parse_canonical_u64(item_value);
-            match parsed_length.ok && parsed_length.value <= max_section_bytes && parsed_length.value <= text.length - line.next_offset {
-                false -> SectionReadResult {
-                        ok: false,
-                        payload_offset: offset,
-                        payload_length: 0u64,
-                        next_offset: offset
-                    },
-                true ->
-                    SectionReadResult {
-                        ok: true,
-                        payload_offset: line.next_offset,
-                        payload_length: parsed_length.value,
-                        next_offset: line.next_offset + parsed_length.value
-                    }
-            }
-        }
-    };
-    outcome
-}
-
-data ParsedAcceptanceRow [copy] {
-    ok: bool8;
-    row: CanonicalAcceptanceRow;
-    next_offset: u64;
-}
-
-machine parsed_acceptance_row_err(
-    offset: u64
-) -> ParsedAcceptanceRow
-    ensures result.next_offset == offset
-{
-    ParsedAcceptanceRow {
-        ok: false,
-        row: CanonicalAcceptanceRow {
-            kind: 0u64,
-            key: zero_value::<[u8; 32]>(),
-            meaning_offset: 0u64,
-            meaning_length: 0u64
-        },
-        next_offset: offset
-    }
-}
-
-machine parse_acceptance_row_meaning(
-    text: @[u8],
-    offset: u64,
-    meaning_start: u64,
-    kind: u64,
-    digest: [u8; 32]
-) -> ParsedAcceptanceRow
-    requires offset <= text.length
-    requires meaning_start <= text.length
-    ensures result.next_offset <= text.length
-{
-    let meaning_sec: SectionReadResult = read_framed_section(text, meaning_start, "meaning", MAXIMUM_ACCEPTANCE_TEXT_BYTES);
-    let outcome: ParsedAcceptanceRow = match !(meaning_sec.ok && meaning_sec.payload_length > 0u64) {
-        true -> parsed_acceptance_row_err(offset),
+    maximum_section_bytes: u64
+) -> ByteSpan {
+    let payload_length: u64 = read_labeled_u64(text, reader, label);
+    let outcome: ByteSpan = match reader.status != |lock_acceptance_and_budget|::TEXT_OK || reader.position > text.length {
+        true -> ByteSpan { .. },
         false -> {
-            let meaning: @[u8] = slice_span(text, meaning_sec.payload_offset, meaning_sec.payload_length);
-            match meaning[meaning_sec.payload_length - 1u64] != ASCII_LF {
-                true -> parsed_acceptance_row_err(offset),
-                false ->
-                    ParsedAcceptanceRow {
-                        ok: true,
-                        row: CanonicalAcceptanceRow {
-                            kind: kind,
-                            key: digest,
-                            meaning_offset: meaning_sec.payload_offset,
-                            meaning_length: meaning_sec.payload_length
-                        },
-                        next_offset: meaning_sec.next_offset
-                    }
-            }
-        }
-    };
-    outcome
-}
-
-machine parse_next_acceptance_row(
-    text: @[u8],
-    offset: u64,
-    has_previous: bool8,
-    previous_kind: u64,
-    previous_key: [u8; 32]
-) -> ParsedAcceptanceRow
-    requires offset <= text.length
-    ensures result.next_offset <= text.length
-{
-    let row_line: LineSplit = parse_labeled_field(text, offset, "row");
-    let outcome: ParsedAcceptanceRow = match !(row_line.found && 3u64 < row_line.line_end - offset) {
-        true -> parsed_acceptance_row_err(offset),
-        false -> {
-            let kind: u64 = parse_row_kind_name(field_value_slice(text, offset, row_line.line_end, 3u64));
-            let key_start: u64 = row_line.next_offset;
-            let key_line: LineSplit = parse_labeled_field(text, key_start, "key");
-            match {
-                kind > |lock_acceptance_and_budget|::MAX_VALID_ROW_KIND -> parsed_acceptance_row_err(offset),
-                !(key_line.found && 3u64 < key_line.line_end - key_start) -> parsed_acceptance_row_err(offset),
-                _ -> {
-                    let key_result: HexDigestResult = parse_hex_digest(field_value_slice(text, key_start, key_line.line_end, 3u64));
-                    let order_ok: bool8 = match has_previous {
-                        false -> true,
-                        true -> acceptance_row_key_lt(previous_kind, @previous_key, kind, @key_result.digest)
-                    };
-                    match !key_result.ok || !order_ok {
-                        true -> parsed_acceptance_row_err(offset),
-                        false -> parse_acceptance_row_meaning(text, offset, key_line.next_offset, kind, key_result.digest)
-                    }
+            let payload_offset: u64 = reader.position;
+            match payload_length <= maximum_section_bytes && payload_length <= text.length - payload_offset {
+                false -> {
+                    fail_reader(reader, |lock_acceptance_and_budget|::ERR_INVALID_FRAMING);
+                    ByteSpan { .. }
+                },
+                true -> {
+                    reader.position = payload_offset + payload_length;
+                    ByteSpan { offset: payload_offset, length: payload_length }
                 }
             }
         }
@@ -907,173 +705,65 @@ machine parse_next_acceptance_row(
     outcome
 }
 
-machine verify_rows_loop(
+machine read_rows_loop(
     text: @[u8],
-    offset: u64,
+    reader: @mutable TextReader,
     row_index: u64,
     row_count: u64,
     has_previous: bool8,
     previous_kind: u64,
-    previous_key: [u8; 32]
-) -> RowLoopResult
-    requires offset <= text.length
-    requires row_index <= row_count
-    ensures result.next_offset <= text.length
-    terminates by row_count - row_index
-{
-    let outcome: RowLoopResult = match row_index < row_count {
-        false -> RowLoopResult {
-                status: |lock_acceptance_and_budget|::TEXT_OK,
-                next_offset: offset
-            },
-        true -> {
-            let parsed: ParsedAcceptanceRow = parse_next_acceptance_row(text, offset, has_previous, previous_kind, previous_key);
-            match !parsed.ok {
-                true -> RowLoopResult {
-                        status: |lock_acceptance_and_budget|::ERR_INVALID_FRAMING,
-                        next_offset: offset
-                    },
-                false -> verify_rows_loop(text, parsed.next_offset, row_index + 1u64, row_count, true, parsed.row.kind, parsed.row.key)
-            }
-        }
-    };
-    outcome
-}
-
-machine recover_rows_loop(
-    text: @[u8],
-    offset: u64,
-    row_index: u64,
-    row_count: u64,
+    previous_key: [u8; 32],
     rows_out: @mutable [CanonicalAcceptanceRow]
-) -> RowLoopResult
-    requires offset <= text.length
+)
     requires row_count <= rows_out.length
     requires row_index <= row_count
-    ensures result.next_offset <= text.length
     terminates by row_count - row_index
 {
-    let outcome: RowLoopResult = match row_index < row_count {
-        false -> RowLoopResult {
-                status: |lock_acceptance_and_budget|::TEXT_OK,
-                next_offset: offset
-            },
+    match row_index < row_count && reader.status == |lock_acceptance_and_budget|::TEXT_OK {
+        false -> {},
         true -> {
-            let has_previous: bool8 = row_index > 0u64;
-            let previous_kind: u64 = match has_previous {
-                true -> rows_out[row_index - 1u64].kind,
-                false -> 0u64
+            let kind_token: @[u8] = read_labeled_value(text, reader, "row");
+            let kind: u64 = parse_row_kind_name(kind_token);
+            let key_token: @[u8] = read_labeled_value(text, reader, "key");
+            let parsed_key: HexDigestResult = parse_hex_digest(key_token);
+            let order_valid: bool8 = match has_previous {
+                false -> true,
+                true -> acceptance_row_key_lt(previous_kind, @previous_key, kind, @parsed_key.digest)
             };
-            let previous_key: [u8; 32] = match has_previous {
-                true -> rows_out[row_index - 1u64].key,
-                false -> zero_value::<[u8; 32]>()
-            };
-            let parsed: ParsedAcceptanceRow = parse_next_acceptance_row(text, offset, has_previous, previous_kind, previous_key);
-            match !parsed.ok {
-                true -> RowLoopResult {
-                        status: |lock_acceptance_and_budget|::ERR_INVALID_FRAMING,
-                        next_offset: offset
-                    },
+            match reader.status != |lock_acceptance_and_budget|::TEXT_OK || kind > |lock_acceptance_and_budget|::MAX_VALID_ROW_KIND || !parsed_key.ok
+                    || !order_valid {
+                true -> fail_reader(reader, |lock_acceptance_and_budget|::ERR_INVALID_FRAMING),
                 false -> {
-                    rows_out[row_index] = parsed.row;
-                    recover_rows_loop(text, parsed.next_offset, row_index + 1u64, row_count, rows_out)
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine recovery_err(
-    status: u64
-) -> AcceptanceWireRecoveryResult
-    ensures result.row_count == 0u64
-{
-    AcceptanceWireRecoveryResult { status: status, row_count: 0u64, owned_bytes: 0u64 }
-}
-
-data AcceptanceHeaderResult [copy] {
-    status: u64;
-    row_count: u64;
-    rows_offset: u64;
-}
-
-machine acceptance_header_err(
-    status: u64
-) -> AcceptanceHeaderResult
-    ensures result.rows_offset == 0u64
-{
-    AcceptanceHeaderResult { status: status, row_count: 0u64, rows_offset: 0u64 }
-}
-
-machine parse_acceptance_header(
-    text: @[u8]
-) -> AcceptanceHeaderResult
-    ensures result.rows_offset <= text.length
-{
-    let schema_line: LineSplit = parse_labeled_field(text, 0u64, "acceptance_schema");
-    let outcome: AcceptanceHeaderResult = match !(schema_line.found && 17u64 < schema_line.line_end) {
-        true -> acceptance_header_err(|lock_acceptance_and_budget|::ERR_INVALID_FRAMING),
-        false -> {
-            let schema_result: U64ParseResult = parse_canonical_u64(field_value_slice(text, 0u64, schema_line.line_end, 17u64));
-            let rows_start: u64 = schema_line.next_offset;
-            let rows_line: LineSplit = parse_labeled_field(text, rows_start, "rows");
-            match {
-                !schema_result.ok -> acceptance_header_err(|lock_acceptance_and_budget|::ERR_INVALID_FRAMING),
-                schema_result.value != |lock_acceptance_and_budget|::CURRENT_ACCEPTANCE_SCHEMA ->
-                    acceptance_header_err(|lock_acceptance_and_budget|::ERR_UNSUPPORTED_VERSION),
-                !(rows_line.found && 4u64 < rows_line.line_end - rows_start) -> acceptance_header_err(|lock_acceptance_and_budget|::ERR_INVALID_FRAMING),
-                _ -> {
-                    let count_result: U64ParseResult = parse_canonical_u64(field_value_slice(text, rows_start, rows_line.line_end, 4u64));
-                    match !count_result.ok {
-                        true -> acceptance_header_err(|lock_acceptance_and_budget|::ERR_INVALID_FRAMING),
-                        false ->
-                            AcceptanceHeaderResult {
-                                status: |lock_acceptance_and_budget|::TEXT_OK,
-                                row_count: count_result.value,
-                                rows_offset: rows_line.next_offset
+                    let meaning_span: ByteSpan = read_framed_section(text, reader, "meaning", MAXIMUM_ACCEPTANCE_TEXT_BYTES);
+                    let meaning_valid: bool8 = reader.status == |lock_acceptance_and_budget|::TEXT_OK && meaning_span.length > 0u64 && meaning_span.offset <= text.length
+                        && meaning_span.length <= text.length - meaning_span.offset;
+                    match !meaning_valid {
+                        true -> fail_reader(reader, |lock_acceptance_and_budget|::ERR_INVALID_FRAMING),
+                        false -> {
+                            let meaning: @[u8] = slice_span(text, meaning_span.offset, meaning_span.length);
+                            match meaning[meaning_span.length - 1u64] != ASCII_LF {
+                                true -> fail_reader(reader, |lock_acceptance_and_budget|::ERR_INVALID_FRAMING),
+                                false -> {
+                                    match !reader.dry_run {
+                                        true -> {
+                                            rows_out[row_index] = CanonicalAcceptanceRow {
+                                                kind: kind,
+                                                key: parsed_key.digest,
+                                                meaning_offset: meaning_span.offset,
+                                                meaning_length: meaning_span.length
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    read_rows_loop(text, reader, row_index + 1u64, row_count, true, kind, parsed_key.digest, rows_out)
+                                }
                             }
+                        }
                     }
                 }
             }
         }
     };
-    outcome
-}
-
-machine recover_verified_acceptance_rows(
-    text: @[u8],
-    rows_offset: u64,
-    row_count: u64,
-    owned_bytes: u64,
-    rows_out: @mutable [CanonicalAcceptanceRow]
-) -> AcceptanceWireRecoveryResult
-    requires rows_offset <= text.length
-    requires row_count <= rows_out.length
-    ensures result.row_count <= rows_out.length
-{
-    let verify_result: RowLoopResult = verify_rows_loop(text, rows_offset, 0u64, row_count, false, 0u64, zero_value::<[u8; 32]>());
-    let outcome: AcceptanceWireRecoveryResult = match verify_result.status != |lock_acceptance_and_budget|::TEXT_OK {
-        true -> recovery_err(verify_result.status),
-        false -> {
-            let verify_trailer: @[u8] = @text[verify_result.next_offset..text.length];
-            match !bytes_equal(verify_trailer, "end_acceptance\n") {
-                true -> recovery_err(|lock_acceptance_and_budget|::ERR_INVALID_FRAMING),
-                false -> {
-                    let loop_result: RowLoopResult = recover_rows_loop(text, rows_offset, 0u64, row_count, rows_out);
-                    match loop_result.status != |lock_acceptance_and_budget|::TEXT_OK {
-                        true -> recovery_err(loop_result.status),
-                        false -> AcceptanceWireRecoveryResult {
-                                status: |lock_acceptance_and_budget|::TEXT_OK,
-                                row_count: row_count,
-                                owned_bytes: owned_bytes
-                            }
-                    }
-                }
-            }
-        }
-    };
-    outcome
 }
 
 // Parses and validates canonical lockfile `acceptance` section bytes matching
@@ -1086,27 +776,56 @@ public machine recover_acceptance_section(
 ) -> AcceptanceWireRecoveryResult
     ensures result.row_count <= rows_out.length
 {
-    let header: AcceptanceHeaderResult = parse_acceptance_header(text);
-    let outcome: AcceptanceWireRecoveryResult = match header.status != |lock_acceptance_and_budget|::TEXT_OK {
-        true -> recovery_err(header.status),
-        false -> {
-            let row_count: u64 = header.row_count;
+    mutable reader: TextReader = TextReader {
+        status: |lock_acceptance_and_budget|::TEXT_OK,
+        position: 0u64,
+        dry_run: true
+    };
+    let schema_version: u64 = read_labeled_u64(text, @mutable reader, "acceptance_schema");
+    match reader.status == |lock_acceptance_and_budget|::TEXT_OK && schema_version != |lock_acceptance_and_budget|::CURRENT_ACCEPTANCE_SCHEMA {
+        true -> fail_reader(@mutable reader, |lock_acceptance_and_budget|::ERR_UNSUPPORTED_VERSION),
+        false -> {}
+    };
+    let row_count: u64 = read_labeled_u64(text, @mutable reader, "rows");
+    let rows_offset: u64 = reader.position;
+    let owned_bytes: u64 = match reader.status == |lock_acceptance_and_budget|::TEXT_OK && row_count <= 1000000u64 && text.length <= 1073741824u64 {
+        true -> (row_count * |lock_acceptance_and_budget|::ACCEPTANCE_ROW_OWNED_BYTES) + text.length,
+        false -> 0u64
+    };
+    match reader.status == |lock_acceptance_and_budget|::TEXT_OK {
+        false -> {},
+        true ->
             match {
-                row_count > maximum_rows -> recovery_err(|lock_acceptance_and_budget|::ERR_COUNT_LIMIT_EXCEEDED),
-                row_count > 1000000u64 || text.length > 1073741824u64 -> recovery_err(|lock_acceptance_and_budget|::ERR_ALLOC_LIMIT),
+                row_count > maximum_rows -> fail_reader(@mutable reader, |lock_acceptance_and_budget|::ERR_COUNT_LIMIT_EXCEEDED),
+                row_count > 1000000u64 || text.length > 1073741824u64 || owned_bytes > maximum_owned ->
+                    fail_reader(@mutable reader, |lock_acceptance_and_budget|::ERR_ALLOC_LIMIT),
+                row_count > text.length / |lock_acceptance_and_budget|::MIN_ACCEPTANCE_ROW_TEXT_BYTES ->
+                    fail_reader(@mutable reader, |lock_acceptance_and_budget|::ERR_INVALID_FRAMING),
+                row_count > rows_out.length -> fail_reader(@mutable reader, |lock_acceptance_and_budget|::ERR_COUNT_LIMIT_EXCEEDED),
                 _ -> {
-                    let row_bytes: u64 = row_count * |lock_acceptance_and_budget|::ACCEPTANCE_ROW_OWNED_BYTES;
-                    let owned_bytes: u64 = row_bytes + text.length;
-                    match {
-                        owned_bytes > maximum_owned -> recovery_err(|lock_acceptance_and_budget|::ERR_ALLOC_LIMIT),
-                        row_count > text.length / |lock_acceptance_and_budget|::MIN_ACCEPTANCE_ROW_TEXT_BYTES ->
-                            recovery_err(|lock_acceptance_and_budget|::ERR_INVALID_FRAMING),
-                        row_count > rows_out.length -> recovery_err(|lock_acceptance_and_budget|::ERR_COUNT_LIMIT_EXCEEDED),
-                        _ -> recover_verified_acceptance_rows(text, header.rows_offset, row_count, owned_bytes, rows_out)
-                    }
+                    read_rows_loop(text, @mutable reader, 0u64, row_count, false, 0u64, zero_value::<[u8; 32]>(), rows_out);
+                    match reader.status == |lock_acceptance_and_budget|::TEXT_OK {
+                        false -> {},
+                        true ->
+                            match reader.position <= text.length && bytes_equal(@text[reader.position..text.length], "end_acceptance\n") {
+                                false -> fail_reader(@mutable reader, |lock_acceptance_and_budget|::ERR_INVALID_FRAMING),
+                                true -> {
+                                    reader.position = rows_offset;
+                                    reader.dry_run = false;
+                                    read_rows_loop(text, @mutable reader, 0u64, row_count, false, 0u64, zero_value::<[u8; 32]>(), rows_out);
+                                }
+                            }
+                    };
                 }
             }
-        }
+    };
+    let outcome: AcceptanceWireRecoveryResult = match reader.status == |lock_acceptance_and_budget|::TEXT_OK && row_count <= rows_out.length {
+        false -> AcceptanceWireRecoveryResult { status: reader.status, .. },
+        true -> AcceptanceWireRecoveryResult {
+                status: |lock_acceptance_and_budget|::TEXT_OK,
+                row_count: row_count,
+                owned_bytes: owned_bytes
+            }
     };
     outcome
 }

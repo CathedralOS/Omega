@@ -11,23 +11,23 @@
 // `policy_membership`.
 // Mirrors `source-rust/subsystems/package-manager/lockfile/{lockfile.rs,validation.rs,publication/transaction.rs}`.
 
-use {compiler_build_model}/native_bindings.omg as native;
+use {compiler_build_model}/native_bindings.omg;
 use {omega_record_storage}/reader.omg;
 use {omega_record_storage}/limits.omg;
-use {pm_subject_encoding}/subject_encoding.omg as subject;
+use {pm_subject_encoding}/subject_encoding.omg;
 use {package_manager_subject_text_framing}/source_closure_wire.omg;
 use {pm_lockfile_compilation_text}/compilation_text.omg;
 use {pm_lockfile_compilation_text}/compilation_wire.omg;
 use {pm_lockfile_compilation_text}/lockfile_reader.omg;
 use {pm_lockfile_decisions}/historical_decisions.omg;
 use {pm_lockfile_decisions}/text_codec.omg;
-use {pm_publication_transaction}/publication_transaction.omg as pubtx;
+use {pm_publication_transaction}/publication_transaction.omg;
 use {pm_lockfile_target_and_acceptance}/lockfile_target_validation.omg;
 use {pm_lockfile_target_and_acceptance}/occurrence_and_acceptance.omg;
 use {pm_lockfile_text_and_framing}/acceptance_wire.omg;
 use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg;
 use {pm_lockfile_text_and_framing}/text_framing.omg;
-use roster/occurrence_roster.omg as oros;
+use roster/occurrence_roster.omg;
 use roster/policy_membership.omg;
 use wire/hex_and_canonical.omg;
 use wire/lockfile_wire.omg;
@@ -56,6 +56,32 @@ public data LockfilePublishCheckResult [copy] {
     status: u64;
     framed_bytes: u64;
     has_next_step: bool8;
+}
+
+machine is_reader_verdict_ok(
+    verdict: |lockfile_reader|::LockReaderVerdict
+) -> bool8 {
+    transition verdict {
+        |lockfile_reader|::LockReaderVerdict::Ok -> true,
+        |lockfile_reader|::LockReaderVerdict::EmptyTargets -> false,
+        |lockfile_reader|::LockReaderVerdict::TargetOrder -> false,
+        |lockfile_reader|::LockReaderVerdict::TargetMismatch -> false,
+        |lockfile_reader|::LockReaderVerdict::SourceGraphMismatch -> false,
+        |lockfile_reader|::LockReaderVerdict::OccurrenceCoverage -> false,
+        |lockfile_reader|::LockReaderVerdict::CountLimitExceeded -> false,
+        |lockfile_reader|::LockReaderVerdict::InvalidFraming -> false
+    }
+}
+
+machine is_membership_verdict_valid(
+    verdict: |policy_membership|::MembershipVerdict
+) -> bool8 {
+    transition verdict {
+        |policy_membership|::MembershipVerdict::Valid -> true,
+        |policy_membership|::MembershipVerdict::MissingSourcePackage -> false,
+        |policy_membership|::MembershipVerdict::BoundaryApplicationMismatch -> false,
+        |policy_membership|::MembershipVerdict::AllocationLimitExceeded -> false
+    }
 }
 
 // End-to-end unbounded-slice lockfile validation and recovery composing:
@@ -112,34 +138,20 @@ public machine admit_package_lock_recovery_slice(
         lock_limits
     );
     let outcome: LockfileRecoveryResult = match target_result.status != |occurrence_and_acceptance|::LOCK_OK {
-        true ->
-            LockfileRecoveryResult {
+        true -> LockfileRecoveryResult {
                 status: LOCK_ERR_TARGETS,
                 detail_code: target_result.status,
-                targets_validated: 0u64,
-                acceptance_rows: 0u64,
-                decisions_captured: 0u64
+                ..
             },
         false -> {
-            let rec_result: |lockfile_reader|::LockRecoveryOutcome = |lockfile_reader|::recover_lock_targets_and_aggregate_limits(
+            let recovery_result: |lockfile_reader|::LockRecoveryOutcome = |lockfile_reader|::recover_lock_targets_and_aggregate_limits(
                 reader_targets,
                 target_count,
                 reader_occurrences,
                 reader_limits
             );
-            let rec_ok: bool8 = match rec_result.verdict {
-                |lockfile_reader|::LockReaderVerdict::Ok -> true,
-                _ -> false
-            };
-            match !rec_ok {
-                true ->
-                    LockfileRecoveryResult {
-                        status: LOCK_ERR_READER_RECOVERY,
-                        detail_code: 1u64,
-                        targets_validated: 0u64,
-                        acceptance_rows: 0u64,
-                        decisions_captured: 0u64
-                    },
+            match !is_reader_verdict_ok(recovery_result.verdict) {
+                true -> LockfileRecoveryResult { status: LOCK_ERR_READER_RECOVERY, detail_code: 1u64, .. },
                 false -> {
                     let acceptance_result: |lock_acceptance_and_budget|::AcceptanceReadOutcome = |lock_acceptance_and_budget|::validate_acceptance_rows_stream_in_slice(
                         acceptance_schema,
@@ -154,9 +166,8 @@ public machine admit_package_lock_recovery_slice(
                             LockfileRecoveryResult {
                                 status: LOCK_ERR_ACCEPTANCE_STREAM,
                                 detail_code: acceptance_result.status,
-                                targets_validated: rec_result.targets_validated,
-                                acceptance_rows: 0u64,
-                                decisions_captured: 0u64
+                                targets_validated: recovery_result.targets_validated,
+                                ..
                             },
                         false -> {
                             let compilation_result: |compilation_text|::CompReadOutcome = |compilation_text|::validate_compilation_record_in_slice(
@@ -179,9 +190,9 @@ public machine admit_package_lock_recovery_slice(
                                     LockfileRecoveryResult {
                                         status: LOCK_ERR_COMPILATION_RECORD,
                                         detail_code: compilation_result.status,
-                                        targets_validated: rec_result.targets_validated,
+                                        targets_validated: recovery_result.targets_validated,
                                         acceptance_rows: acceptance_result.row_count,
-                                        decisions_captured: 0u64
+                                        ..
                                     },
                                 false -> {
                                     let decision_result: |historical_decisions|::CapturePolicyOutcome = |historical_decisions|::capture_policy_decisions_in_slice(
@@ -199,34 +210,31 @@ public machine admit_package_lock_recovery_slice(
                                             LockfileRecoveryResult {
                                                 status: LOCK_ERR_POLICY_DECISIONS,
                                                 detail_code: decision_result.status,
-                                                targets_validated: rec_result.targets_validated,
+                                                targets_validated: recovery_result.targets_validated,
                                                 acceptance_rows: acceptance_result.row_count,
-                                                decisions_captured: 0u64
+                                                ..
                                             },
                                         false -> {
-                                            let mem_ok: bool8 = match |policy_membership|::validate_policy_source_membership(
-                                                    sorted_package_ids,
-                                                    package_id_count,
-                                                    baselines,
-                                                    baseline_count
-                                                ) {
-                                                |policy_membership|::MembershipVerdict::Valid -> true,
-                                                _ -> false
-                                            };
-                                            match !mem_ok {
-                                                true ->
+                                            let membership_verdict: |policy_membership|::MembershipVerdict = |policy_membership|::validate_policy_source_membership(
+                                                sorted_package_ids,
+                                                package_id_count,
+                                                baselines,
+                                                baseline_count
+                                            );
+                                            match is_membership_verdict_valid(membership_verdict) {
+                                                false ->
                                                     LockfileRecoveryResult {
                                                         status: LOCK_ERR_POLICY_MEMBERSHIP,
                                                         detail_code: 1u64,
-                                                        targets_validated: rec_result.targets_validated,
+                                                        targets_validated: recovery_result.targets_validated,
                                                         acceptance_rows: acceptance_result.row_count,
                                                         decisions_captured: decision_result.captured_count
                                                     },
-                                                false ->
+                                                true ->
                                                     LockfileRecoveryResult {
                                                         status: LOCK_ADMIT_OK,
                                                         detail_code: 0u64,
-                                                        targets_validated: rec_result.targets_validated,
+                                                        targets_validated: recovery_result.targets_validated,
                                                         acceptance_rows: acceptance_result.row_count,
                                                         decisions_captured: decision_result.captured_count
                                                     }
@@ -252,66 +260,54 @@ public machine admit_lockfile_publication_step(
     lock_matches_before: bool8,
     proposal_present: bool8,
     proposal_digest_matches: bool8,
-    current_step: |pubtx|::PublicationStep,
+    current_step: |publication_transaction|::PublicationStep,
     target_count: u64,
     max_framed_bytes: u64
 ) -> LockfilePublishCheckResult {
-    let pub_pre: |pubtx|::PublishPreconditionStatus = |pubtx|::evaluate_publish_preconditions(
+    let publish_precondition: |publication_transaction|::PublishPreconditionStatus = |publication_transaction|::evaluate_publish_preconditions(
         has_pending_journal,
         build_matches_before,
         lock_matches_before,
         proposal_present,
         proposal_digest_matches
     );
-    let pub_ok: bool8 = match pub_pre {
-        |pubtx|::PublishPreconditionStatus::ReadyToRecordIntent -> true,
+    let publish_ready: bool8 = match publish_precondition {
+        |publication_transaction|::PublishPreconditionStatus::ReadyToRecordIntent -> true,
         _ -> false
     };
-    let outcome: LockfilePublishCheckResult = match !pub_ok {
-        true -> LockfilePublishCheckResult {
-                status: LOCK_ERR_PUBLISH_PRECONDITION,
-                framed_bytes: 0u64,
-                has_next_step: false
-            },
+    let outcome: LockfilePublishCheckResult = match !publish_ready {
+        true -> LockfilePublishCheckResult { status: LOCK_ERR_PUBLISH_PRECONDITION, .. },
         false -> {
-            let apply_pre: |pubtx|::ApplyPreconditionStatus = |pubtx|::evaluate_apply_preconditions(
+            let apply_precondition: |publication_transaction|::ApplyPreconditionStatus = |publication_transaction|::evaluate_apply_preconditions(
                 proposal_present,
-                |pubtx|::FileContentMatch::MatchesBefore,
-                |pubtx|::FileContentMatch::MatchesBefore
+                |publication_transaction|::FileContentMatch::MatchesBefore,
+                |publication_transaction|::FileContentMatch::MatchesBefore
             );
-            let apply_ok: bool8 = match apply_pre {
-                |pubtx|::ApplyPreconditionStatus::Admitted -> true,
+            let apply_admitted: bool8 = match apply_precondition {
+                |publication_transaction|::ApplyPreconditionStatus::Admitted -> true,
                 _ -> false
             };
-            match !apply_ok {
-                true -> LockfilePublishCheckResult {
-                        status: LOCK_ERR_APPLY_PRECONDITION,
-                        framed_bytes: 0u64,
-                        has_next_step: false
-                    },
+            match !apply_admitted {
+                true -> LockfilePublishCheckResult { status: LOCK_ERR_APPLY_PRECONDITION, .. },
                 false -> {
                     mutable framed_buffer: [u8; 64] = zero_value::<[u8; 64]>();
                     mutable writer: |text_framing|::FramedSliceWriter = |text_framing|::slice_writer_new(max_framed_bytes, false);
-                    let w_rc: u64 = |text_framing|::slice_writer_row_u64(@mutable writer, @mutable framed_buffer[..], "targets", target_count);
-                    match w_rc != |text_framing|::FRM_OK {
-                        true -> LockfilePublishCheckResult {
-                                status: LOCK_ERR_FRAMING,
-                                framed_bytes: 0u64,
-                                has_next_step: false
-                            },
+                    let writer_status: u64 = |text_framing|::slice_writer_row_u64(@mutable writer, @mutable framed_buffer[..], "targets", target_count);
+                    match writer_status != |text_framing|::FRM_OK {
+                        true -> LockfilePublishCheckResult { status: LOCK_ERR_FRAMING, .. },
                         false -> {
                             // Exercise top-level hex/roster helper invariants alongside transaction step progression.
-                            let zero_tag: u8 = |oros|::PURPOSE_PRODUCT;
-                            let _u64_chk: |hex_and_canonical|::CanonicalU64Result = |hex_and_canonical|::parse_canonical_u64("");
-                            let has_next: bool8 = match |pubtx|::next_publication_step(current_step) {
-                                |pubtx|::PublicationStep::IntentRecorded -> true,
-                                |pubtx|::PublicationStep::BuildReplaced -> true,
-                                |pubtx|::PublicationStep::LockReplaced -> zero_tag != 0u8
+                            let zero_tag: u8 = |occurrence_roster|::PURPOSE_PRODUCT;
+                            let _u64_check: |hex_and_canonical|::CanonicalU64Result = |hex_and_canonical|::parse_canonical_u64("");
+                            let has_next_step: bool8 = match |publication_transaction|::next_publication_step(current_step) {
+                                |publication_transaction|::PublicationStep::IntentRecorded -> true,
+                                |publication_transaction|::PublicationStep::BuildReplaced -> true,
+                                |publication_transaction|::PublicationStep::LockReplaced -> zero_tag != 0u8
                             };
                             LockfilePublishCheckResult {
                                 status: LOCK_ADMIT_OK,
                                 framed_bytes: writer.len,
-                                has_next_step: has_next
+                                has_next_step: has_next_step
                             }
                         }
                     }
@@ -626,15 +622,15 @@ public machine lockfile_derive_occurrence_purpose_masks_csr(
     package_key_ids: @[u64],
     package_count: u64,
     root_key_id: u64,
-    requests: @[|oros|::DependencyRequestEdge],
+    requests: @[|occurrence_roster|::DependencyRequestEdge],
     request_count: u64,
     edge_starts: @mutable [u32],
     edge_ends: @mutable [u32],
     edge_targets: @mutable [u32],
     pending: @mutable [u32],
     purpose_masks: @mutable [u8]
-) -> |oros|::OccurrenceRosterVerdict {
-    |oros|::derive_occurrence_purpose_masks_csr(
+) -> |occurrence_roster|::OccurrenceRosterVerdict {
+    |occurrence_roster|::derive_occurrence_purpose_masks_csr(
         package_key_ids,
         package_count,
         root_key_id,
@@ -656,9 +652,9 @@ public machine lockfile_validate_lock_target_occurrences_csr(
     sorted_package_identities: @[u64],
     package_count: u64,
     root_key_id: u64,
-    requests: @[|oros|::DependencyRequestEdge],
+    requests: @[|occurrence_roster|::DependencyRequestEdge],
     request_count: u64,
-    occurrences: @[|oros|::LockOccurrenceRow],
+    occurrences: @[|occurrence_roster|::LockOccurrenceRow],
     occurrence_count: u64,
     target_profile: u64,
     source_subject_digest: u64,
@@ -668,8 +664,8 @@ public machine lockfile_validate_lock_target_occurrences_csr(
     edge_targets: @mutable [u32],
     pending: @mutable [u32],
     purpose_masks: @mutable [u8]
-) -> |oros|::LockTargetVerdict {
-    |oros|::validate_lock_target_occurrences_csr(
+) -> |occurrence_roster|::LockTargetVerdict {
+    |occurrence_roster|::validate_lock_target_occurrences_csr(
         has_workspace_root_catalog_input,
         has_catalog_preparation,
         package_key_ids,
@@ -797,7 +793,7 @@ public machine lockfile_count_product_occurrences(
     count_product_occurrences_loop(occurrences, occurrence_offset + occurrence_count, occurrence_offset, 0u64)
 }
 
-machine host_proj_err(
+machine host_projection_error(
     status: u64,
     detail_code: u64,
     target_id: u64
@@ -806,10 +802,7 @@ machine host_proj_err(
         status: status,
         detail_code: detail_code,
         target_id: target_id,
-        target_index: 0u64,
-        occurrence_offset: 0u64,
-        occurrence_count: 0u64,
-        product_occurrence_count: 0u64
+        ..
     }
 }
 
@@ -823,34 +816,38 @@ public machine lockfile_select_host_lock_target_by_id(
     occurrences_out: @mutable [|lockfile_wire|::LockOccurrenceWireRecord]
 ) -> HostLockTargetSelection {
     let outcome: HostLockTargetSelection = match target_id == |lockfile_wire|::TARGET_NONE || target_id > |lockfile_wire|::MAX_TARGET_ID {
-        true -> host_proj_err(HOST_LOCK_PROJ_ERR_UNKNOWN_TARGET, 0u64, target_id),
+        true -> host_projection_error(HOST_LOCK_PROJ_ERR_UNKNOWN_TARGET, 0u64, target_id),
         false -> {
             let recovered: |lockfile_wire|::LockWireRecoveryResult = lockfile_recover_omega_lock_v4(lock_text, limits, targets_out, occurrences_out);
             match recovered.status != |lockfile_wire|::LOCK_WIRE_OK {
-                true -> host_proj_err(HOST_LOCK_PROJ_ERR_WIRE, recovered.status, target_id),
+                true -> host_projection_error(HOST_LOCK_PROJ_ERR_WIRE, recovered.status, target_id),
                 false -> {
                     let targets_view: @[|lockfile_wire|::LockTargetWireRecord] = @targets_out[..];
                     let graph_status: u64 = lockfile_verify_targets_same_source_graph(lock_text, targets_view, recovered.target_count);
                     match graph_status != |lockfile_wire|::LOCK_WIRE_OK {
-                        true -> host_proj_err(HOST_LOCK_PROJ_ERR_SOURCE_GRAPH, graph_status, target_id),
+                        true -> host_projection_error(HOST_LOCK_PROJ_ERR_SOURCE_GRAPH, graph_status, target_id),
                         false -> {
                             let target_index: u64 = lockfile_find_target_index(targets_view, recovered.target_count, target_id);
                             match target_index == recovered.target_count {
-                                true -> host_proj_err(HOST_LOCK_PROJ_ERR_MISSING_TARGET, 0u64, target_id),
+                                true -> host_projection_error(HOST_LOCK_PROJ_ERR_MISSING_TARGET, 0u64, target_id),
                                 false -> {
-                                    let rec: |lockfile_wire|::LockTargetWireRecord = targets_view[target_index];
-                                    let occs_view: @[|lockfile_wire|::LockOccurrenceWireRecord] = @occurrences_out[..];
-                                    match rec.occurrence_offset <= occs_view.length && rec.occurrence_count <= occs_view.length - rec.occurrence_offset {
-                                        false -> host_proj_err(HOST_LOCK_PROJ_ERR_WIRE, |lockfile_wire|::LOCK_WIRE_ERR_INVALID_FRAMING, target_id),
+                                    let target_record: |lockfile_wire|::LockTargetWireRecord = targets_view[target_index];
+                                    let occurrences_view: @[|lockfile_wire|::LockOccurrenceWireRecord] = @occurrences_out[..];
+                                    match target_record.occurrence_offset <= occurrences_view.length && target_record.occurrence_count <= occurrences_view.length - target_record.occurrence_offset {
+                                        false -> host_projection_error(HOST_LOCK_PROJ_ERR_WIRE, |lockfile_wire|::LOCK_WIRE_ERR_INVALID_FRAMING, target_id),
                                         true -> {
-                                            let product_count: u64 = lockfile_count_product_occurrences(occs_view, rec.occurrence_offset, rec.occurrence_count);
+                                            let product_count: u64 = lockfile_count_product_occurrences(
+                                                occurrences_view,
+                                                target_record.occurrence_offset,
+                                                target_record.occurrence_count
+                                            );
                                             HostLockTargetSelection {
                                                 status: HOST_LOCK_PROJ_OK,
                                                 detail_code: 0u64,
                                                 target_id: target_id,
                                                 target_index: target_index,
-                                                occurrence_offset: rec.occurrence_offset,
-                                                occurrence_count: rec.occurrence_count,
+                                                occurrence_offset: target_record.occurrence_offset,
+                                                occurrence_count: target_record.occurrence_count,
                                                 product_occurrence_count: product_count
                                             }
                                         }
@@ -910,7 +907,7 @@ data ProviderProjectionState [copy] {
     has_root: bool8;
     product_count: u64;
     build_count: u64;
-    acc_rows: u64;
+    acceptance_rows: u64;
     root_bindings: u64;
     native_used: u64;
     native_count: u64;
@@ -928,24 +925,14 @@ data SeenRoleBitset [copy] {
     words: [u64; 4];
 }
 
-machine provider_proj_err(
+machine provider_projection_error(
     status: u64,
     detail_code: u64
 ) -> HostLockProviderProjectionResult {
-    HostLockProviderProjectionResult {
-        status: status,
-        detail_code: detail_code,
-        product_occurrence_count: 0u64,
-        skipped_build_occurrence_count: 0u64,
-        total_acceptance_rows: 0u64,
-        root_binding_count: 0u64,
-        total_native_bytes: 0u64,
-        native_binding_count: 0u64,
-        decision_count: 0u64
-    }
+    HostLockProviderProjectionResult { status: status, detail_code: detail_code, .. }
 }
 
-machine provider_step_err(
+machine provider_step_error(
     status: u64,
     detail_code: u64,
     state: ProviderProjectionState
@@ -1166,13 +1153,13 @@ machine recover_native_bindings(
     target_id: u64,
     budget: @mutable |compilation_text|::CompBudget,
     slots: @mutable [|reader|::SharedSlot],
-    rows: @mutable [|native|::Binding]
-) -> |native|::Recovery {
+    rows: @mutable [|native_bindings|::Binding]
+) -> |native_bindings|::Recovery {
     let target: @[u8] = |lockfile_wire|::target_profile_identity_bytes(target_id);
     let prefix: @[u8] = "omega.target-profile.v1:";
-    let outcome: |native|::Recovery = match {
-        bytes.length == 0u64 -> |native|::Recovery { status: |limits|::status_ok(0u64), binding_count: 0u64 },
-        target.length <= prefix.length -> |native|::Recovery {
+    let outcome: |native_bindings|::Recovery = match {
+        bytes.length == 0u64 -> |native_bindings|::Recovery { status: |limits|::status_ok(0u64), binding_count: 0u64 },
+        target.length <= prefix.length -> |native_bindings|::Recovery {
                 status: |limits|::status_err(|limits|::REC_ERR_INVALID_TAG, 0u64),
                 binding_count: 0u64
             },
@@ -1181,7 +1168,15 @@ machine recover_native_bindings(
             bounds.bytes = bytes.length;
             bounds.allocation = budget.remaining_owned_bytes;
             bounds.elements = budget.remaining_elements;
-            let result: |native|::Recovery = |native|::recover(bytes, frame_offset, supplier, @target [prefix.length..], @mutable bounds, slots, rows);
+            let result: |native_bindings|::Recovery = |native_bindings|::recover(
+                bytes,
+                frame_offset,
+                supplier,
+                @target [prefix.length..],
+                @mutable bounds,
+                slots,
+                rows
+            );
             budget.remaining_owned_bytes = bounds.allocation;
             budget.remaining_elements = bounds.elements;
             result
@@ -1205,28 +1200,32 @@ machine record_product_occurrence(
     requires state.product_count < U64_MAX_VALUE
 {
     let outcome: ProviderStepOutcome = match {
-        is_root && (state.has_root || product_present_out[package_index]) -> provider_step_err(HOST_LOCK_PROJ_ERR_DUPLICATE_ROOT_OCCURRENCE, 0u64, state),
-        product_present_out[package_index] -> provider_step_err(HOST_LOCK_PROJ_ERR_OCCURRENCE_COVERAGE, 0u64, state),
-        state.acc_rows > U64_MAX_VALUE - acceptance_row_count || state.native_used > U64_MAX_VALUE - compilation.native_byte_count || state.native_count > U64_MAX_VALUE - native_count ->
-            provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
+        is_root && (state.has_root || product_present_out[package_index]) -> provider_step_error(HOST_LOCK_PROJ_ERR_DUPLICATE_ROOT_OCCURRENCE, 0u64, state),
+        product_present_out[package_index] -> provider_step_error(HOST_LOCK_PROJ_ERR_OCCURRENCE_COVERAGE, 0u64, state),
+        state.acceptance_rows > U64_MAX_VALUE - acceptance_row_count || state.native_used > U64_MAX_VALUE - compilation.native_byte_count || state.native_count > U64_MAX_VALUE - native_count ->
+            provider_step_error(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
         is_root && (compilation.binding_count > root_bindings_out.length || compilation.binding_count > comp_bindings_scratch.length) ->
-            provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
+            provider_step_error(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
         _ -> {
-            mutable next: ProviderProjectionState = state;
+            mutable next_state: ProviderProjectionState = state;
             product_present_out[package_index] = true;
-            next.product_count = state.product_count + 1u64;
-            next.acc_rows = state.acc_rows + acceptance_row_count;
-            next.native_used = state.native_used + compilation.native_byte_count;
-            next.native_count = state.native_count + native_count;
+            next_state.product_count = state.product_count + 1u64;
+            next_state.acceptance_rows = state.acceptance_rows + acceptance_row_count;
+            next_state.native_used = state.native_used + compilation.native_byte_count;
+            next_state.native_count = state.native_count + native_count;
             match is_root {
                 true -> {
                     copy_bindings_loop(root_bindings_out, comp_bindings_scratch, compilation.binding_count, 0u64);
-                    next.has_root = true;
-                    next.root_bindings = compilation.binding_count;
+                    next_state.has_root = true;
+                    next_state.root_bindings = compilation.binding_count;
                 },
                 false -> {}
             };
-            ProviderStepOutcome { status: HOST_LOCK_PROJ_OK, detail_code: 0u64, state: next }
+            ProviderStepOutcome {
+                status: HOST_LOCK_PROJ_OK,
+                detail_code: 0u64,
+                state: next_state
+            }
         }
     };
     outcome
@@ -1235,7 +1234,7 @@ machine record_product_occurrence(
 machine project_one_product_occurrence(
     lock_text: @[u8],
     target_id: u64,
-    occ: |lockfile_wire|::LockOccurrenceWireRecord,
+    occurrence: |lockfile_wire|::LockOccurrenceWireRecord,
     header: @|source_closure_wire|::WireSubjectHeader,
     packages: @[|source_closure_wire|::WirePackageEntry],
     source_pool: @[u8],
@@ -1248,26 +1247,26 @@ machine project_one_product_occurrence(
     root_bindings_out: @mutable [|compilation_wire|::CanonicalBindingRecord],
     comp_perms_out: @mutable [|compilation_wire|::CanonicalPermissionRecord],
     native_out: @mutable [u8],
-    native_rows: @mutable [|native|::Binding],
+    native_rows: @mutable [|native_bindings|::Binding],
     shared_slots: @mutable [|reader|::SharedSlot],
     product_present_out: @mutable [bool8],
     state: ProviderProjectionState
 ) -> ProviderStepOutcome
-    requires occ.package_index < packages.length
-    requires occ.package_index < package_digests.length
-    requires occ.package_index < product_present_out.length
+    requires occurrence.package_index < packages.length
+    requires occurrence.package_index < package_digests.length
+    requires occurrence.package_index < product_present_out.length
     requires state.native_used <= native_out.length
     requires state.product_count < U64_MAX_VALUE
 {
-    let outcome: ProviderStepOutcome = match occ.checked_target_id == target_id {
-        false -> provider_step_err(HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH, 0u64, state),
+    let outcome: ProviderStepOutcome = match occurrence.checked_target_id == target_id {
+        false -> provider_step_error(HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH, 0u64, state),
         true -> {
-            let acceptance_span_valid: bool8 = occ.acceptance_offset <= lock_text.length && occ.acceptance_length <= lock_text.length - occ.acceptance_offset;
-            let comp_ok: bool8 = occ.compilation_offset <= lock_text.length && occ.compilation_length <= lock_text.length - occ.compilation_offset;
-            match acceptance_span_valid && comp_ok {
-                false -> provider_step_err(HOST_LOCK_PROJ_ERR_WIRE, |lockfile_wire|::LOCK_WIRE_ERR_INVALID_FRAMING, state),
+            let acceptance_span_valid: bool8 = occurrence.acceptance_offset <= lock_text.length && occurrence.acceptance_length <= lock_text.length - occurrence.acceptance_offset;
+            let compilation_span_valid: bool8 = occurrence.compilation_offset <= lock_text.length && occurrence.compilation_length <= lock_text.length - occurrence.compilation_offset;
+            match acceptance_span_valid && compilation_span_valid {
+                false -> provider_step_error(HOST_LOCK_PROJ_ERR_WIRE, |lockfile_wire|::LOCK_WIRE_ERR_INVALID_FRAMING, state),
                 true -> {
-                    let acceptance_bytes: @[u8] = slice_lock_span(lock_text, occ.acceptance_offset, occ.acceptance_length);
+                    let acceptance_bytes: @[u8] = slice_lock_span(lock_text, occurrence.acceptance_offset, occurrence.acceptance_length);
                     let acceptance_result: |acceptance_wire|::AcceptanceWireRecoveryResult = |acceptance_wire|::recover_acceptance_section(
                         acceptance_bytes,
                         maximum_acceptance_rows,
@@ -1275,43 +1274,47 @@ machine project_one_product_occurrence(
                         output_acceptance_rows
                     );
                     match acceptance_result.status != |lock_acceptance_and_budget|::TEXT_OK {
-                        true -> provider_step_err(HOST_LOCK_PROJ_ERR_CHILD_ACCEPTANCE, acceptance_result.status, state),
+                        true -> provider_step_error(HOST_LOCK_PROJ_ERR_CHILD_ACCEPTANCE, acceptance_result.status, state),
                         false -> {
-                            let comp_slice: @[u8] = slice_lock_span(lock_text, occ.compilation_offset, occ.compilation_length);
-                            let native_cap: u64 = native_out.length;
+                            let compilation_slice: @[u8] = slice_lock_span(lock_text, occurrence.compilation_offset, occurrence.compilation_length);
+                            let native_capacity: u64 = native_out.length;
                             let compilation_result: |compilation_wire|::CompilationRecoveryResult = |compilation_wire|::recover_compilation_section(
-                                comp_slice,
-                                @package_digests[occ.package_index],
+                                compilation_slice,
+                                @package_digests[occurrence.package_index],
                                 "product",
-                                |lockfile_wire|::target_profile_identity_bytes(occ.checked_target_id),
-                                |lockfile_wire|::execution_profile_bytes(occ.execution_target_id),
+                                |lockfile_wire|::target_profile_identity_bytes(occurrence.checked_target_id),
+                                |lockfile_wire|::execution_profile_bytes(occurrence.execution_target_id),
                                 comp_budget,
                                 comp_bindings_scratch,
                                 comp_perms_out,
-                                @mutable native_out[state.native_used..native_cap]
+                                @mutable native_out[state.native_used..native_capacity]
                             );
                             match {
                                 compilation_result.status != |compilation_text|::COMP_OK ->
-                                    provider_step_err(HOST_LOCK_PROJ_ERR_CHILD_COMPILATION, compilation_result.status, state),
-                                state.native_count > native_rows.length || compilation_result.native_byte_count > native_cap - state.native_used ->
-                                    provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
+                                    provider_step_error(HOST_LOCK_PROJ_ERR_CHILD_COMPILATION, compilation_result.status, state),
+                                state.native_count > native_rows.length || compilation_result.native_byte_count > native_capacity - state.native_used ->
+                                    provider_step_error(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
                                 _ -> {
                                     let frame: @[u8] = @native_out[state.native_used..state.native_used + compilation_result.native_byte_count];
-                                    let bindings: |native|::Recovery = recover_native_bindings(
+                                    let bindings: |native_bindings|::Recovery = recover_native_bindings(
                                         frame,
                                         state.native_used,
-                                        @package_digests[occ.package_index],
+                                        @package_digests[occurrence.package_index],
                                         target_id,
                                         comp_budget,
                                         shared_slots,
                                         @mutable native_rows[state.native_count..]
                                     );
-                                    let is_root: bool8 = package_keys_equal(source_pool, packages[occ.package_index].source.key, header.root.selected.key);
+                                    let is_root: bool8 = package_keys_equal(
+                                        source_pool,
+                                        packages[occurrence.package_index].source.key,
+                                        header.root.selected.key
+                                    );
                                     match bindings.status.code {
                                         |limits|::REC_OK ->
                                             record_product_occurrence(
                                                 is_root,
-                                                occ.package_index,
+                                                occurrence.package_index,
                                                 acceptance_result.row_count,
                                                 compilation_result,
                                                 bindings.binding_count,
@@ -1320,8 +1323,8 @@ machine project_one_product_occurrence(
                                                 product_present_out,
                                                 state
                                             ),
-                                        |limits|::REC_ERR_BUFFER_CAP -> provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
-                                        _ -> provider_step_err(HOST_LOCK_PROJ_ERR_NATIVE_BINDING, bindings.status.code as u64, state)
+                                        |limits|::REC_ERR_BUFFER_CAP -> provider_step_error(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
+                                        _ -> provider_step_error(HOST_LOCK_PROJ_ERR_NATIVE_BINDING, bindings.status.code as u64, state)
                                     }
                                 }
                             }
@@ -1339,7 +1342,7 @@ machine project_occurrences_loop(
     target_id: u64,
     execution_profile: u64,
     occurrences: @[|lockfile_wire|::LockOccurrenceWireRecord],
-    occ_end: u64,
+    occurrence_end: u64,
     header: @|source_closure_wire|::WireSubjectHeader,
     packages: @[|source_closure_wire|::WirePackageEntry],
     source_pool: @[u8],
@@ -1352,37 +1355,39 @@ machine project_occurrences_loop(
     root_bindings_out: @mutable [|compilation_wire|::CanonicalBindingRecord],
     comp_perms_out: @mutable [|compilation_wire|::CanonicalPermissionRecord],
     native_out: @mutable [u8],
-    native_rows: @mutable [|native|::Binding],
+    native_rows: @mutable [|native_bindings|::Binding],
     shared_slots: @mutable [|reader|::SharedSlot],
     product_present_out: @mutable [bool8],
-    occ_index: u64,
+    occurrence_index: u64,
     state: ProviderProjectionState
 ) -> ProviderStepOutcome
-    requires occ_end <= occurrences.length && occ_index <= occ_end
+    requires occurrence_end <= occurrences.length && occurrence_index <= occurrence_end
     requires header.package_count <= packages.length
     requires header.package_count <= package_digests.length
     requires header.package_count <= product_present_out.length
     requires state.native_used <= native_out.length
-    requires state.product_count <= occ_index && state.build_count <= occ_index
-    terminates by occ_end - occ_index
+    requires state.product_count <= occurrence_index && state.build_count <= occurrence_index
+    terminates by occurrence_end - occurrence_index
 {
-    let outcome: ProviderStepOutcome = match occ_index == occ_end {
+    let outcome: ProviderStepOutcome = match occurrence_index == occurrence_end {
         true -> ProviderStepOutcome { status: HOST_LOCK_PROJ_OK, detail_code: 0u64, state: state },
         false -> {
-            let occ: |lockfile_wire|::LockOccurrenceWireRecord = occurrences[occ_index];
-            match |lockfile_wire|::verify_occurrence_package_coverage(header, @occ) != |lockfile_wire|::LOCK_WIRE_OK || occ.package_index >= header.package_count {
-                true -> provider_step_err(HOST_LOCK_PROJ_ERR_OCCURRENCE_COVERAGE, 0u64, state),
+            let occurrence: |lockfile_wire|::LockOccurrenceWireRecord = occurrences[occurrence_index];
+            match |lockfile_wire|::verify_occurrence_package_coverage(header, @occurrence) != |lockfile_wire|::LOCK_WIRE_OK || occurrence.package_index >= header.package_count {
+                true -> provider_step_error(HOST_LOCK_PROJ_ERR_OCCURRENCE_COVERAGE, 0u64, state),
                 false ->
                     match {
-                        occ.execution_target_id != execution_profile || execution_profile > |lockfile_wire|::MAX_TARGET_ID ->
-                            provider_step_err(HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH, 0u64, state),
-                        occ.purpose == |lockfile_wire|::PURPOSE_BUILD ->
+                        occurrence.execution_target_id != execution_profile || execution_profile > |lockfile_wire|::MAX_TARGET_ID ->
+                            provider_step_error(HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH, 0u64, state),
+                        occurrence.purpose == |lockfile_wire|::PURPOSE_BUILD -> {
+                            mutable next_state: ProviderProjectionState = state;
+                            next_state.build_count = state.build_count + 1u64;
                             project_occurrences_loop(
                                 lock_text,
                                 target_id,
                                 execution_profile,
                                 occurrences,
-                                occ_end,
+                                occurrence_end,
                                 header,
                                 packages,
                                 source_pool,
@@ -1398,22 +1403,15 @@ machine project_occurrences_loop(
                                 native_rows,
                                 shared_slots,
                                 product_present_out,
-                                occ_index + 1u64,
-                                ProviderProjectionState {
-                                    has_root: state.has_root,
-                                    product_count: state.product_count,
-                                    build_count: state.build_count + 1u64,
-                                    acc_rows: state.acc_rows,
-                                    root_bindings: state.root_bindings,
-                                    native_used: state.native_used,
-                                    native_count: state.native_count
-                                }
-                            ),
-                        occ.purpose == |lockfile_wire|::PURPOSE_PRODUCT -> {
+                                occurrence_index + 1u64,
+                                next_state
+                            )
+                        },
+                        occurrence.purpose == |lockfile_wire|::PURPOSE_PRODUCT -> {
                             let step: ProviderStepOutcome = project_one_product_occurrence(
                                 lock_text,
                                 target_id,
-                                occ,
+                                occurrence,
                                 header,
                                 packages,
                                 source_pool,
@@ -1434,15 +1432,15 @@ machine project_occurrences_loop(
                             match step.status != HOST_LOCK_PROJ_OK {
                                 true -> step,
                                 false ->
-                                    match step.state.native_used <= native_out.length && step.state.product_count <= occ_index + 1u64 && step.state.build_count <= occ_index + 1u64 {
-                                        false -> provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
+                                    match step.state.native_used <= native_out.length && step.state.product_count <= occurrence_index + 1u64 && step.state.build_count <= occurrence_index + 1u64 {
+                                        false -> provider_step_error(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
                                         true ->
                                             project_occurrences_loop(
                                                 lock_text,
                                                 target_id,
                                                 execution_profile,
                                                 occurrences,
-                                                occ_end,
+                                                occurrence_end,
                                                 header,
                                                 packages,
                                                 source_pool,
@@ -1458,13 +1456,13 @@ machine project_occurrences_loop(
                                                 native_rows,
                                                 shared_slots,
                                                 product_present_out,
-                                                occ_index + 1u64,
+                                                occurrence_index + 1u64,
                                                 step.state
                                             )
                                     }
                             }
                         },
-                        _ -> provider_step_err(HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH, 0u64, state)
+                        _ -> provider_step_error(HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH, 0u64, state)
                     }
             }
         }
@@ -1487,59 +1485,56 @@ machine finalize_host_target_projection(
 ) -> HostLockProviderProjectionResult
     requires package_count <= package_digests.length && package_count <= product_present.length
 {
-    let outcome: HostLockProviderProjectionResult = match
-    state.has_root {
-        false -> provider_proj_err(HOST_LOCK_PROJ_ERR_MISSING_ROOT_OCCURRENCE, 0u64), true -> match
-        state.root_bindings <= root_bindings.length {
-            false -> provider_proj_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64), true -> {
-                mutable seen_roles: SeenRoleBitset = zero_value::<SeenRoleBitset>();
-                let grant_status: u64 = validate_root_bindings_loop(
-                    root_bindings,
-                    state.root_bindings,
-                    package_digests,
-                    product_present,
-                    package_count,
-                    @mutable seen_roles,
-                    0u64
-                );
-                match grant_status != HOST_LOCK_PROJ_OK {
-                    true -> provider_proj_err(grant_status, 0u64),
-                    false -> {
-                        let dec_ok: bool8 = target_record.decisions_offset <= lock_text.length && target_record.decisions_length <= lock_text.length - target_record.decisions_offset;
-                        match dec_ok {
-                            false -> provider_proj_err(HOST_LOCK_PROJ_ERR_WIRE, |lockfile_wire|::LOCK_WIRE_ERR_INVALID_FRAMING),
-                            true -> {
-                                let dec_slice: @[u8] = slice_lock_span(lock_text, target_record.decisions_offset, target_record.decisions_length);
-                                let decision_result: |text_codec|::DecisionsTextRecoveryResult = |text_codec|::recover_decisions_text(
-                                    dec_slice,
-                                    expected_source_subject,
-                                    dec_limits,
-                                    dec_maximum_owned,
-                                    dec_rows_out
-                                );
-                                match decision_result.status != |historical_decisions|::DEC_OK {
-                                    true -> provider_proj_err(HOST_LOCK_PROJ_ERR_CHILD_DECISIONS, decision_result.status),
-                                    false ->
-                                        HostLockProviderProjectionResult {
-                                            status: HOST_LOCK_PROJ_OK,
-                                            detail_code: 0u64,
-                                            product_occurrence_count: state.product_count,
-                                            skipped_build_occurrence_count: state.build_count,
-                                            total_acceptance_rows: state.acc_rows,
-                                            root_binding_count: state.root_bindings,
-                                            total_native_bytes: state.native_used,
-                                            native_binding_count: state.native_count,
-                                            decision_count: decision_result.decision_count
-                                        }
-                                }
+    let outcome: HostLockProviderProjectionResult = match {
+        !state.has_root -> provider_projection_error(HOST_LOCK_PROJ_ERR_MISSING_ROOT_OCCURRENCE, 0u64),
+        state.root_bindings > root_bindings.length -> provider_projection_error(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64),
+        _ -> {
+            mutable seen_roles: SeenRoleBitset = zero_value::<SeenRoleBitset>();
+            let grant_status: u64 = validate_root_bindings_loop(
+                root_bindings,
+                state.root_bindings,
+                package_digests,
+                product_present,
+                package_count,
+                @mutable seen_roles,
+                0u64
+            );
+            match grant_status != HOST_LOCK_PROJ_OK {
+                true -> provider_projection_error(grant_status, 0u64),
+                false -> {
+                    let decisions_span_valid: bool8 = target_record.decisions_offset <= lock_text.length && target_record.decisions_length <= lock_text.length - target_record.decisions_offset;
+                    match decisions_span_valid {
+                        false -> provider_projection_error(HOST_LOCK_PROJ_ERR_WIRE, |lockfile_wire|::LOCK_WIRE_ERR_INVALID_FRAMING),
+                        true -> {
+                            let decisions_slice: @[u8] = slice_lock_span(lock_text, target_record.decisions_offset, target_record.decisions_length);
+                            let decision_result: |text_codec|::DecisionsTextRecoveryResult = |text_codec|::recover_decisions_text(
+                                decisions_slice,
+                                expected_source_subject,
+                                dec_limits,
+                                dec_maximum_owned,
+                                dec_rows_out
+                            );
+                            match decision_result.status != |historical_decisions|::DEC_OK {
+                                true -> provider_projection_error(HOST_LOCK_PROJ_ERR_CHILD_DECISIONS, decision_result.status),
+                                false ->
+                                    HostLockProviderProjectionResult {
+                                        status: HOST_LOCK_PROJ_OK,
+                                        detail_code: 0u64,
+                                        product_occurrence_count: state.product_count,
+                                        skipped_build_occurrence_count: state.build_count,
+                                        total_acceptance_rows: state.acceptance_rows,
+                                        root_binding_count: state.root_bindings,
+                                        total_native_bytes: state.native_used,
+                                        native_binding_count: state.native_count,
+                                        decision_count: decision_result.decision_count
+                                    }
                             }
                         }
                     }
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1577,7 +1572,7 @@ machine count_decimal_digits(
     }
 }
 
-machine write_decimal_rev(
+machine write_decimal_reverse(
     output: @mutable [u8],
     write_index: u64,
     value: u64
@@ -1587,7 +1582,7 @@ machine write_decimal_rev(
 {
     output[write_index] = 48u8 + ((value % 10u64) as u8);
     transition value >= 10u64 && write_index > 0u64 {
-        true -> write_decimal_rev(output, write_index - 1u64, value / 10u64),
+        true -> write_decimal_reverse(output, write_index - 1u64, value / 10u64),
         false -> {}
     }
 }
@@ -1603,7 +1598,7 @@ machine hash_optional_port(
             let port_value: u64 = port as u64;
             let digit_count: u64 = count_decimal_digits(port_value, 1u64);
             mutable digits_buffer: [u8; 20] = zero_value::<[u8; 20]>();
-            write_decimal_rev(@mutable digits_buffer[..], digit_count - 1u64, port_value);
+            write_decimal_reverse(@mutable digits_buffer[..], digit_count - 1u64, port_value);
             |blake3|::update_byte(hasher, 1u8);
             |blake3|::update_field(hasher, @digits_buffer[0u64..digit_count]);
         }
@@ -1621,16 +1616,17 @@ machine hash_wire_git_lineage(
         false -> {
             |blake3|::update_field(hasher, "git");
             |blake3|::update_field(hasher, transport_tag);
-            match hash_optional_span(hasher, pool, lineage.field_a) {
+            match hash_optional_span(hasher, pool, lineage.field_a) && |blake3|::update_field_span_checked(
+                    hasher,
+                    pool,
+                    lineage.field_b.offset,
+                    lineage.field_b.length
+                ) {
                 false -> false,
-                true ->
-                    match |blake3|::update_field_span_checked(hasher, pool, lineage.field_b.offset, lineage.field_b.length) {
-                        false -> false,
-                        true -> {
-                            hash_optional_port(hasher, lineage.has_port, lineage.port);
-                            |blake3|::update_field_span_checked(hasher, pool, lineage.field_c.offset, lineage.field_c.length)
-                        }
-                    }
+                true -> {
+                    hash_optional_port(hasher, lineage.has_port, lineage.port);
+                    |blake3|::update_field_span_checked(hasher, pool, lineage.field_c.offset, lineage.field_c.length)
+                }
             }
         }
     };
@@ -1678,24 +1674,6 @@ machine hash_wire_lineage(
     outcome
 }
 
-machine digest_is_nonzero_loop(
-    digest: @[u8; 32],
-    byte_index: u64
-) -> bool8
-    requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
-    let outcome: bool8 = match byte_index == 32u64 {
-        true -> false,
-        false ->
-            match digest[byte_index] != 0u8 {
-                true -> true,
-                false -> digest_is_nonzero_loop(digest, byte_index + 1u64)
-            }
-    };
-    outcome
-}
-
 // Derives the canonical domain-separated BLAKE3 `PackageKeyIdentity` for one
 // recovered `omega-source-closure 8` package key, mirroring
 // `source-rust/subsystems/package-manager/dependencies/declarations/identity.rs::PackageKey::new`
@@ -1709,22 +1687,22 @@ public machine lockfile_derive_package_key_identity(
 ) -> bool8 {
     mutable hasher: |blake3|::Hasher = |blake3|::init();
     |blake3|::update_field(@mutable hasher, "omega-package-key-identity-v1");
-    let outcome: bool8 = match |blake3|::update_field_span_checked(@mutable hasher, pool, key.name.offset, key.name.length) {
+    let outcome: bool8 = match |blake3|::update_field_span_checked(@mutable hasher, pool, key.name.offset, key.name.length) && hash_wire_lineage(
+            @mutable hasher,
+            pool,
+            @key.lineage
+        ) {
         false -> false,
-        true ->
-            match hash_wire_lineage(@mutable hasher, pool, @key.lineage) {
+        true -> {
+            let derived: [u8; 32] = |blake3|::finalize(@hasher);
+            match |compilation_wire|::digest_is_nonzero(@derived) {
                 false -> false,
                 true -> {
-                    let derived: [u8; 32] = |blake3|::finalize(@hasher);
-                    match digest_is_nonzero_loop(@derived, 0u64) {
-                        false -> false,
-                        true -> {
-                            $digest_out = derived;
-                            true
-                        }
-                    }
+                    $digest_out = derived;
+                    true
                 }
             }
+        }
     };
     outcome
 }
@@ -1783,32 +1761,24 @@ machine project_after_source_verified(
     root_bindings_out: @mutable [|compilation_wire|::CanonicalBindingRecord],
     comp_perms_out: @mutable [|compilation_wire|::CanonicalPermissionRecord],
     native_out: @mutable [u8],
-    native_rows: @mutable [|native|::Binding],
+    native_rows: @mutable [|native_bindings|::Binding],
     shared_slots: @mutable [|reader|::SharedSlot],
     dec_rows_out: @mutable [|text_codec|::CanonicalDecisionRecord],
     product_present_out: @mutable [bool8]
 ) -> HostLockProviderProjectionResult {
     let valid_root_role: bool8 = source_header.root.role == |source_closure_wire|::ROLE_APPLICATION || source_header.root.role == |source_closure_wire|::ROLE_SHARED_LIBRARY;
-    let pkg_count: u64 = source_header.package_count;
-    let occ_ok: bool8 = target_record.occurrence_offset <= occurrences.length && target_record.occurrence_count <= occurrences.length - target_record.occurrence_offset;
+    let package_count: u64 = source_header.package_count;
+    let occurrence_range_valid: bool8 = target_record.occurrence_offset <= occurrences.length && target_record.occurrence_count <= occurrences.length - target_record.occurrence_offset;
     let outcome: HostLockProviderProjectionResult = match {
-        !occ_ok -> provider_proj_err(HOST_LOCK_PROJ_ERR_WIRE, |lockfile_wire|::LOCK_WIRE_ERR_INVALID_FRAMING),
+        !occurrence_range_valid -> provider_projection_error(HOST_LOCK_PROJ_ERR_WIRE, |lockfile_wire|::LOCK_WIRE_ERR_INVALID_FRAMING),
         target_record.occurrence_count == 0u64 || target_record.occurrence_offset >= occurrences.length ->
-            provider_proj_err(HOST_LOCK_PROJ_ERR_MISSING_ROOT_OCCURRENCE, 0u64),
-        !valid_root_role -> provider_proj_err(HOST_LOCK_PROJ_ERR_INVALID_ROOT_ROLE, source_header.root.role),
-        pkg_count != package_digests.length || pkg_count > packages.length || pkg_count > product_present_out.length ->
-            provider_proj_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64),
+            provider_projection_error(HOST_LOCK_PROJ_ERR_MISSING_ROOT_OCCURRENCE, 0u64),
+        !valid_root_role -> provider_projection_error(HOST_LOCK_PROJ_ERR_INVALID_ROOT_ROLE, source_header.root.role),
+        package_count != package_digests.length || package_count > packages.length || package_count > product_present_out.length ->
+            provider_projection_error(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64),
         _ -> {
-            clear_bool_slice_loop(product_present_out, pkg_count, 0u64);
-            let initial_state: ProviderProjectionState = ProviderProjectionState {
-                has_root: false,
-                product_count: 0u64,
-                build_count: 0u64,
-                acc_rows: 0u64,
-                root_bindings: 0u64,
-                native_used: 0u64,
-                native_count: 0u64
-            };
+            clear_bool_slice_loop(product_present_out, package_count, 0u64);
+            let initial_state: ProviderProjectionState = ProviderProjectionState { .. };
             // Build and product occurrences share one execution profile. The
             // product's checked target is a separate coordinate for cross builds.
             let step: ProviderStepOutcome = project_occurrences_loop(
@@ -1836,7 +1806,7 @@ machine project_after_source_verified(
                 initial_state
             );
             match step.status != HOST_LOCK_PROJ_OK {
-                true -> provider_proj_err(step.status, step.detail_code),
+                true -> provider_projection_error(step.status, step.detail_code),
                 false ->
                     finalize_host_target_projection(
                         lock_text,
@@ -1844,7 +1814,7 @@ machine project_after_source_verified(
                         expected_source_subject,
                         package_digests,
                         @product_present_out[..],
-                        pkg_count,
+                        package_count,
                         dec_limits,
                         dec_maximum_owned,
                         @root_bindings_out[..],
@@ -1892,14 +1862,14 @@ public machine lockfile_project_host_target_providers(
     root_bindings_out: @mutable [|compilation_wire|::CanonicalBindingRecord],
     comp_perms_out: @mutable [|compilation_wire|::CanonicalPermissionRecord],
     native_out: @mutable [u8],
-    native_rows: @mutable [|native|::Binding],
+    native_rows: @mutable [|native_bindings|::Binding],
     shared_slots: @mutable [|reader|::SharedSlot],
     dec_rows_out: @mutable [|text_codec|::CanonicalDecisionRecord],
     product_present_out: @mutable [bool8]
 ) -> HostLockProviderProjectionResult {
-    let occ_range_ok: bool8 = target_record.occurrence_offset <= occurrences.length && target_record.occurrence_count <= occurrences.length - target_record.occurrence_offset;
-    let outcome: HostLockProviderProjectionResult = match occ_range_ok {
-        false -> provider_proj_err(HOST_LOCK_PROJ_ERR_WIRE, |lockfile_wire|::LOCK_WIRE_ERR_INVALID_FRAMING),
+    let occurrence_range_valid: bool8 = target_record.occurrence_offset <= occurrences.length && target_record.occurrence_count <= occurrences.length - target_record.occurrence_offset;
+    let outcome: HostLockProviderProjectionResult = match occurrence_range_valid {
+        false -> provider_projection_error(HOST_LOCK_PROJ_ERR_WIRE, |lockfile_wire|::LOCK_WIRE_ERR_INVALID_FRAMING),
         true -> {
             let source_result: |lockfile_wire|::LockSourceCatalogVerifyResult = |lockfile_wire|::verify_recovered_target_source_with_catalog(
                 lock_text,
@@ -1913,11 +1883,11 @@ public machine lockfile_project_host_target_providers(
                 source_pool_out
             );
             match source_result.status != |lockfile_wire|::LOCK_WIRE_OK {
-                true -> provider_proj_err(HOST_LOCK_PROJ_ERR_SOURCE, source_result.status),
+                true -> provider_projection_error(HOST_LOCK_PROJ_ERR_SOURCE, source_result.status),
                 false -> {
                     let source_header: |source_closure_wire|::WireSubjectHeader = source_result.header;
                     mutable fingerprint: [u8; 32];
-                    let bound: bool8 = source_result.catalog_count <= catalogs_out.length && |subject|::fingerprint(
+                    let bound: bool8 = source_result.catalog_count <= catalogs_out.length && |subject_encoding|::fingerprint(
                         @source_pool_out[0u64..source_result.pool_used],
                         @source_header,
                         @packages_out[..],
@@ -1935,9 +1905,9 @@ public machine lockfile_project_host_target_providers(
                         digests_scratch
                     );
                     match {
-                        !bound -> provider_proj_err(HOST_LOCK_PROJ_ERR_SOURCE, |lockfile_wire|::LOCK_WIRE_ERR_CHILD_SOURCE),
-                        derive_status != HOST_LOCK_PROJ_OK -> provider_proj_err(derive_status, 0u64),
-                        source_header.package_count > digests_scratch.length -> provider_proj_err(HOST_LOCK_PROJ_ERR_SOURCE, 0u64),
+                        !bound -> provider_projection_error(HOST_LOCK_PROJ_ERR_SOURCE, |lockfile_wire|::LOCK_WIRE_ERR_CHILD_SOURCE),
+                        derive_status != HOST_LOCK_PROJ_OK -> provider_projection_error(derive_status, 0u64),
+                        source_header.package_count > digests_scratch.length -> provider_projection_error(HOST_LOCK_PROJ_ERR_SOURCE, 0u64),
                         _ ->
                             project_after_source_verified(
                                 lock_text,
