@@ -595,7 +595,7 @@ machine allocate_catalog_for(
 ) -> SessionBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SessionBuffersOutcome = match |storage|::create_catalog_buffers() {
+    let outcome: SessionBuffersOutcome = match |storage|::create_empty_catalog_buffers() {
         |storage|::CatalogBuffersOutcome::Failed -> {
             |tickets|::release_activation_buffers(move activation);
             |group_streams|::release(move groups_streams);
@@ -673,6 +673,14 @@ public machine release_session_buffers(
     |group_streams|::release(move groups_streams);
     |storage|::release_catalog_buffers(move catalog_bufs);
     |dependency_buffers|::release(move host_deps);
+}
+
+public machine release_session_catalog_buffers(
+    buffers: @mutable SessionBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |storage|::release_catalog_buffers_in_place(@mutable buffers.catalog_bufs);
 }
 
 public machine clear(

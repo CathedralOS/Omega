@@ -133,13 +133,20 @@ public data WorkItem [copy] {
     remaining: u32;
 }
 
+public const WORK_INLINE_CAPACITY: u64 = 64u64;
+public const MACHINE_WORK_INLINE_CAPACITY: u64 = 32u64;
+
 public data WorkStack [linear] {
     in_contract: bool8;
     postcondition_owner: u32;
     deferred_guarantee: bool8;
     lexicographic: bool8;
+    items_spilled: bool8;
+    machine_items_spilled: bool8;
+    inline_items: [WorkItem; WORK_INLINE_CAPACITY];
     items: |dynamic_buffer|::DynamicBuffer<WorkItem>;
     len: u64;
+    inline_machine_items: [MachineWorkItem; MACHINE_WORK_INLINE_CAPACITY];
     machine_items: |dynamic_buffer|::DynamicBuffer<MachineWorkItem>;
     machine_len: u64;
 }
@@ -153,19 +160,19 @@ public machine work_stack_create(
 ) -> WorkStackCreateOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: WorkStackCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<WorkItem>(256u64) {
+    let outcome: WorkStackCreateOutcome = match |dynamic_buffer|::allocate::<WorkItem>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed ->
             WorkStackCreateOutcome::Failed {
                 table: |resolved_syntax_side_table|::CapacityTable::WorkItems,
-                requested: 256
+                requested: 0
             },
         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-            match |dynamic_buffer|::allocate_zeroed::<MachineWorkItem>(64u64) {
+            match |dynamic_buffer|::allocate::<MachineWorkItem>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<WorkItem>(move buffer);
                     WorkStackCreateOutcome::Failed {
                         table: |resolved_syntax_side_table|::CapacityTable::MachineWorkItems,
-                        requested: 64
+                        requested: 0
                     }
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as machine_buffer } ->
@@ -175,10 +182,13 @@ public machine work_stack_create(
                             postcondition_owner: 0u32,
                             deferred_guarantee: false,
                             lexicographic: false,
+                            items_spilled: false,
+                            machine_items_spilled: false,
                             items: move buffer,
                             len: 0u64,
                             machine_items: move machine_buffer,
-                            machine_len: 0u64
+                            machine_len: 0u64,
+                            ..
                         }
                     }
             }
@@ -197,8 +207,12 @@ public machine work_stack_release(
         postcondition_owner as _,
         deferred_guarantee as _,
         lexicographic as _,
+        items_spilled as _,
+        machine_items_spilled as _,
+        inline_items as _,
         items,
         len as _,
+        inline_machine_items as _,
         machine_items,
         machine_len as _
     } = move stack;
@@ -219,6 +233,28 @@ public machine work_stack_clear(
     stack.machine_len = 0u64;
 }
 
+public machine work_stack_items_slice<'view>(
+    stack: @'view WorkStack
+) -> @'view [WorkItem]
+    reaches none
+{
+    transition stack.items_spilled {
+        true -> |dynamic_buffer|::as_slice::<WorkItem>(@stack.items),
+        false -> @stack.inline_items[..]
+    }
+}
+
+public machine work_stack_machine_items_slice<'view>(
+    stack: @'view WorkStack
+) -> @'view [MachineWorkItem]
+    reaches none
+{
+    transition stack.machine_items_spilled {
+        true -> |dynamic_buffer|::as_slice::<MachineWorkItem>(@stack.machine_items),
+        false -> @stack.inline_machine_items[..]
+    }
+}
+
 public data MachineWorkItem [copy] {
     parent_symbol: u32;
     machine_slot: u32;
@@ -226,6 +262,8 @@ public data MachineWorkItem [copy] {
 }
 
 public data MachineWorkStack [linear] {
+    items_spilled: bool8;
+    inline_items: [MachineWorkItem; MACHINE_WORK_INLINE_CAPACITY];
     items: |dynamic_buffer|::DynamicBuffer<MachineWorkItem>;
     len: u64;
 }
@@ -239,9 +277,12 @@ public machine machine_work_stack_create(
 ) -> MachineWorkStackCreateOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: MachineWorkStackCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<MachineWorkItem>(64u64) {
+    let outcome: MachineWorkStackCreateOutcome = match |dynamic_buffer|::allocate::<MachineWorkItem>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> MachineWorkStackCreateOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> MachineWorkStackCreateOutcome::Ok { stack: MachineWorkStack { items: move buffer, len: 0u64 } }
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
+            MachineWorkStackCreateOutcome::Ok {
+                stack: MachineWorkStack { items_spilled: false, items: move buffer, len: 0u64, .. }
+            }
     };
     outcome
 }
@@ -251,8 +292,55 @@ public machine machine_work_stack_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { items, len as _ } = move stack;
+    let { items_spilled as _, inline_items as _, items, len as _ } = move stack;
     |dynamic_buffer|::release::<MachineWorkItem>(move items);
+}
+
+public machine machine_work_stack_items_slice<'view>(
+    stack: @'view MachineWorkStack
+) -> @'view [MachineWorkItem]
+    reaches none
+{
+    transition stack.items_spilled {
+        true -> |dynamic_buffer|::as_slice::<MachineWorkItem>(@stack.items),
+        false -> @stack.inline_items[..]
+    }
+}
+
+machine copy_work_prefix(
+    destination: @mutable [WorkItem],
+    source: @[WorkItem],
+    count: u64,
+    offset: u64
+)
+    requires count <= source.length && count <= destination.length && offset <= count
+    terminates by count - offset
+{
+    match offset < count {
+        false -> {},
+        true -> {
+            destination[offset] = source[offset];
+            copy_work_prefix(destination, source, count, offset + 1u64)
+        }
+    };
+}
+
+machine copy_machine_work_prefix(
+    destination: @mutable [MachineWorkItem],
+    source: @[MachineWorkItem],
+    count: u64,
+    offset: u64
+)
+    requires count <= source.length && count <= destination.length && offset <= count
+    terminates by count - offset
+{
+    match offset < count {
+        false -> {},
+        true -> {
+            destination[offset] = source[offset];
+            copy_machine_work_prefix(destination, source, count, offset + 1u64)
+        }
+    };
 }
 
 public machine is_ok(
@@ -299,10 +387,9 @@ public machine push_work_with_span(
         true -> {},
         false -> {
             let slot: u64 = stack.len;
-            match slot < stack.items.length {
+            match !stack.items_spilled && slot < WORK_INLINE_CAPACITY {
                 true -> {
-                    let items_view: @mutable [WorkItem] = |dynamic_buffer|::as_mut_slice::<WorkItem>(@mutable stack.items);
-                    items_view[slot] = WorkItem {
+                    stack.inline_items[slot] = WorkItem {
                         kind: kind,
                         handle: handle,
                         scope_symbol: scope_symbol,
@@ -312,41 +399,113 @@ public machine push_work_with_span(
                     stack.len = slot + 1u64;
                 },
                 false -> {
-                    let doubled: u64 = match stack.items.length <= 9223372036854775807u64 {
-                        true -> stack.items.length + stack.items.length,
-                        false -> 18446744073709551615u64
-                    };
-                    let needed: u64 = match slot < 18446744073709551615u64 {
-                        true ->
-                            match doubled > slot + 1u64 {
-                                true -> doubled,
-                                false -> slot + 1u64
-                            },
-                        false -> 0u64
-                    };
-                    match needed > slot && |dynamic_buffer|::ensure_len_zeroed_in_place::<WorkItem>(@mutable stack.items, needed) {
+                    match !stack.items_spilled {
                         true -> {
-                            let items_view: @mutable [WorkItem] = |dynamic_buffer|::as_mut_slice::<WorkItem>(@mutable stack.items);
-                            items_view[slot] = WorkItem {
-                                kind: kind,
-                                handle: handle,
-                                scope_symbol: scope_symbol,
-                                next: next,
-                                remaining: remaining
+                            let initial_cap: u64 = match slot +| 1u64 > 256u64 {
+                                true -> slot +| 1u64,
+                                false -> 256u64
                             };
-                            stack.len = slot + 1u64;
+                            match slot < 18446744073709551615u64 && initial_cap > slot && |dynamic_buffer|::ensure_len_zeroed_in_place::<WorkItem>(
+                                    @mutable stack.items,
+                                    initial_cap
+                                ) {
+                                true -> {
+                                    let items_view: @mutable [WorkItem] = |dynamic_buffer|::as_mut_slice::<WorkItem>(@mutable stack.items);
+                                    let copy_count: u64 = match slot <= WORK_INLINE_CAPACITY {
+                                        true -> slot,
+                                        false -> WORK_INLINE_CAPACITY
+                                    };
+                                    match copy_count <= items_view.length && slot < items_view.length {
+                                        true -> {
+                                            copy_work_prefix(items_view, @stack.inline_items[..], copy_count, 0u64);
+                                            items_view[slot] = WorkItem {
+                                                kind: kind,
+                                                handle: handle,
+                                                scope_symbol: scope_symbol,
+                                                next: next,
+                                                remaining: remaining
+                                            };
+                                            stack.items_spilled = true;
+                                            stack.len = slot + 1u64;
+                                        },
+                                        false ->
+                                            |resolved_syntax_side_table|::record_capacity(
+                                                resolved,
+                                                |resolved_syntax_side_table|::CapacityTable::WorkItems,
+                                                slot,
+                                                initial_cap,
+                                                0,
+                                                0,
+                                                0,
+                                                0
+                                            )
+                                    }
+                                },
+                                false ->
+                                    |resolved_syntax_side_table|::record_capacity(
+                                        resolved,
+                                        |resolved_syntax_side_table|::CapacityTable::WorkItems,
+                                        slot,
+                                        initial_cap,
+                                        0,
+                                        0,
+                                        0,
+                                        0
+                                    )
+                            }
                         },
                         false ->
-                            |resolved_syntax_side_table|::record_capacity(
-                                resolved,
-                                |resolved_syntax_side_table|::CapacityTable::WorkItems,
-                                slot,
-                                needed,
-                                0,
-                                0,
-                                0,
-                                0
-                            )
+                            match slot < stack.items.length {
+                                true -> {
+                                    let items_view: @mutable [WorkItem] = |dynamic_buffer|::as_mut_slice::<WorkItem>(@mutable stack.items);
+                                    items_view[slot] = WorkItem {
+                                        kind: kind,
+                                        handle: handle,
+                                        scope_symbol: scope_symbol,
+                                        next: next,
+                                        remaining: remaining
+                                    };
+                                    stack.len = slot + 1u64;
+                                },
+                                false -> {
+                                    let doubled: u64 = match stack.items.length <= 9223372036854775807u64 {
+                                        true -> stack.items.length + stack.items.length,
+                                        false -> 18446744073709551615u64
+                                    };
+                                    let needed: u64 = match slot < 18446744073709551615u64 {
+                                        true ->
+                                            match doubled > slot + 1u64 {
+                                                true -> doubled,
+                                                false -> slot + 1u64
+                                            },
+                                        false -> 0u64
+                                    };
+                                    match needed > slot && |dynamic_buffer|::ensure_len_zeroed_in_place::<WorkItem>(@mutable stack.items, needed) {
+                                        true -> {
+                                            let items_view: @mutable [WorkItem] = |dynamic_buffer|::as_mut_slice::<WorkItem>(@mutable stack.items);
+                                            items_view[slot] = WorkItem {
+                                                kind: kind,
+                                                handle: handle,
+                                                scope_symbol: scope_symbol,
+                                                next: next,
+                                                remaining: remaining
+                                            };
+                                            stack.len = slot + 1u64;
+                                        },
+                                        false ->
+                                            |resolved_syntax_side_table|::record_capacity(
+                                                resolved,
+                                                |resolved_syntax_side_table|::CapacityTable::WorkItems,
+                                                slot,
+                                                needed,
+                                                0,
+                                                0,
+                                                0,
+                                                0
+                                            )
+                                    }
+                                }
+                            }
                     }
                 }
             }
@@ -367,10 +526,9 @@ public machine push_work_machine_item(
         false -> {},
         true -> {
             let slot: u64 = stack.machine_len;
-            match slot < stack.machine_items.length {
+            match !stack.machine_items_spilled && slot < MACHINE_WORK_INLINE_CAPACITY {
                 true -> {
-                    let items_view: @mutable [MachineWorkItem] = |dynamic_buffer|::as_mut_slice::<MachineWorkItem>(@mutable stack.machine_items);
-                    items_view[slot] = MachineWorkItem {
+                    stack.inline_machine_items[slot] = MachineWorkItem {
                         parent_symbol: parent_symbol,
                         machine_slot: machine_slot,
                         machine_sym: machine_sym
@@ -378,39 +536,107 @@ public machine push_work_machine_item(
                     stack.machine_len = slot + 1u64;
                 },
                 false -> {
-                    let doubled: u64 = match stack.machine_items.length <= 9223372036854775807u64 {
-                        true -> stack.machine_items.length + stack.machine_items.length,
-                        false -> 18446744073709551615u64
-                    };
-                    let needed: u64 = match slot < 18446744073709551615u64 {
-                        true ->
-                            match doubled > slot + 1u64 {
-                                true -> doubled,
-                                false -> slot + 1u64
-                            },
-                        false -> 0u64
-                    };
-                    match needed > slot && |dynamic_buffer|::ensure_len_zeroed_in_place::<MachineWorkItem>(@mutable stack.machine_items, needed) {
+                    match !stack.machine_items_spilled {
                         true -> {
-                            let items_view: @mutable [MachineWorkItem] = |dynamic_buffer|::as_mut_slice::<MachineWorkItem>(@mutable stack.machine_items);
-                            items_view[slot] = MachineWorkItem {
-                                parent_symbol: parent_symbol,
-                                machine_slot: machine_slot,
-                                machine_sym: machine_sym
+                            let initial_cap: u64 = match slot +| 1u64 > 64u64 {
+                                true -> slot +| 1u64,
+                                false -> 64u64
                             };
-                            stack.machine_len = slot + 1u64;
+                            match slot < 18446744073709551615u64 && initial_cap > slot && |dynamic_buffer|::ensure_len_zeroed_in_place::<MachineWorkItem>(
+                                    @mutable stack.machine_items,
+                                    initial_cap
+                                ) {
+                                true -> {
+                                    let items_view: @mutable [MachineWorkItem] = |dynamic_buffer|::as_mut_slice::<MachineWorkItem>(@mutable stack.machine_items);
+                                    let copy_count: u64 = match slot <= MACHINE_WORK_INLINE_CAPACITY {
+                                        true -> slot,
+                                        false -> MACHINE_WORK_INLINE_CAPACITY
+                                    };
+                                    match copy_count <= items_view.length && slot < items_view.length {
+                                        true -> {
+                                            copy_machine_work_prefix(items_view, @stack.inline_machine_items[..], copy_count, 0u64);
+                                            items_view[slot] = MachineWorkItem {
+                                                parent_symbol: parent_symbol,
+                                                machine_slot: machine_slot,
+                                                machine_sym: machine_sym
+                                            };
+                                            stack.machine_items_spilled = true;
+                                            stack.machine_len = slot + 1u64;
+                                        },
+                                        false ->
+                                            |resolved_syntax_side_table|::record_capacity(
+                                                resolved,
+                                                |resolved_syntax_side_table|::CapacityTable::MachineWorkItems,
+                                                slot,
+                                                initial_cap,
+                                                0,
+                                                0,
+                                                0,
+                                                0
+                                            )
+                                    }
+                                },
+                                false ->
+                                    |resolved_syntax_side_table|::record_capacity(
+                                        resolved,
+                                        |resolved_syntax_side_table|::CapacityTable::MachineWorkItems,
+                                        slot,
+                                        initial_cap,
+                                        0,
+                                        0,
+                                        0,
+                                        0
+                                    )
+                            }
                         },
                         false ->
-                            |resolved_syntax_side_table|::record_capacity(
-                                resolved,
-                                |resolved_syntax_side_table|::CapacityTable::MachineWorkItems,
-                                slot,
-                                needed,
-                                0,
-                                0,
-                                0,
-                                0
-                            )
+                            match slot < stack.machine_items.length {
+                                true -> {
+                                    let items_view: @mutable [MachineWorkItem] = |dynamic_buffer|::as_mut_slice::<MachineWorkItem>(@mutable stack.machine_items);
+                                    items_view[slot] = MachineWorkItem {
+                                        parent_symbol: parent_symbol,
+                                        machine_slot: machine_slot,
+                                        machine_sym: machine_sym
+                                    };
+                                    stack.machine_len = slot + 1u64;
+                                },
+                                false -> {
+                                    let doubled: u64 = match stack.machine_items.length <= 9223372036854775807u64 {
+                                        true -> stack.machine_items.length + stack.machine_items.length,
+                                        false -> 18446744073709551615u64
+                                    };
+                                    let needed: u64 = match slot < 18446744073709551615u64 {
+                                        true ->
+                                            match doubled > slot + 1u64 {
+                                                true -> doubled,
+                                                false -> slot + 1u64
+                                            },
+                                        false -> 0u64
+                                    };
+                                    match needed > slot && |dynamic_buffer|::ensure_len_zeroed_in_place::<MachineWorkItem>(@mutable stack.machine_items, needed) {
+                                        true -> {
+                                            let items_view: @mutable [MachineWorkItem] = |dynamic_buffer|::as_mut_slice::<MachineWorkItem>(@mutable stack.machine_items);
+                                            items_view[slot] = MachineWorkItem {
+                                                parent_symbol: parent_symbol,
+                                                machine_slot: machine_slot,
+                                                machine_sym: machine_sym
+                                            };
+                                            stack.machine_len = slot + 1u64;
+                                        },
+                                        false ->
+                                            |resolved_syntax_side_table|::record_capacity(
+                                                resolved,
+                                                |resolved_syntax_side_table|::CapacityTable::MachineWorkItems,
+                                                slot,
+                                                needed,
+                                                0,
+                                                0,
+                                                0,
+                                                0
+                                            )
+                                    }
+                                }
+                            }
                     }
                 }
             }
@@ -424,13 +650,25 @@ public machine set_work_span(
     next: u32,
     remaining: u32
 ) {
-    let items_view: @mutable [WorkItem] = |dynamic_buffer|::as_mut_slice::<WorkItem>(@mutable stack.items);
-    match slot < items_view.length {
+    match stack.items_spilled {
+        false ->
+            match slot < WORK_INLINE_CAPACITY {
+                true -> {
+                    stack.inline_items[slot].next = next;
+                    stack.inline_items[slot].remaining = remaining;
+                },
+                false -> {}
+            },
         true -> {
-            items_view[slot].next = next;
-            items_view[slot].remaining = remaining;
-        },
-        false -> {}
+            let items_view: @mutable [WorkItem] = |dynamic_buffer|::as_mut_slice::<WorkItem>(@mutable stack.items);
+            match slot < items_view.length {
+                true -> {
+                    items_view[slot].next = next;
+                    items_view[slot].remaining = remaining;
+                },
+                false -> {}
+            }
+        }
     };
 }
 
@@ -447,10 +685,9 @@ public machine push_machine_work(
         false -> {},
         true -> {
             let slot: u64 = stack.len;
-            match slot < stack.items.length {
+            match !stack.items_spilled && slot < MACHINE_WORK_INLINE_CAPACITY {
                 true -> {
-                    let items_view: @mutable [MachineWorkItem] = |dynamic_buffer|::as_mut_slice::<MachineWorkItem>(@mutable stack.items);
-                    items_view[slot] = MachineWorkItem {
+                    stack.inline_items[slot] = MachineWorkItem {
                         parent_symbol: parent_symbol,
                         machine_slot: machine_slot,
                         machine_sym: machine_sym
@@ -458,39 +695,107 @@ public machine push_machine_work(
                     stack.len = slot + 1u64;
                 },
                 false -> {
-                    let doubled: u64 = match stack.items.length <= 9223372036854775807u64 {
-                        true -> stack.items.length + stack.items.length,
-                        false -> 18446744073709551615u64
-                    };
-                    let needed: u64 = match slot < 18446744073709551615u64 {
-                        true ->
-                            match doubled > slot + 1u64 {
-                                true -> doubled,
-                                false -> slot + 1u64
-                            },
-                        false -> 0u64
-                    };
-                    match needed > slot && |dynamic_buffer|::ensure_len_zeroed_in_place::<MachineWorkItem>(@mutable stack.items, needed) {
+                    match !stack.items_spilled {
                         true -> {
-                            let items_view: @mutable [MachineWorkItem] = |dynamic_buffer|::as_mut_slice::<MachineWorkItem>(@mutable stack.items);
-                            items_view[slot] = MachineWorkItem {
-                                parent_symbol: parent_symbol,
-                                machine_slot: machine_slot,
-                                machine_sym: machine_sym
+                            let initial_cap: u64 = match slot +| 1u64 > 64u64 {
+                                true -> slot +| 1u64,
+                                false -> 64u64
                             };
-                            stack.len = slot + 1u64;
+                            match slot < 18446744073709551615u64 && initial_cap > slot && |dynamic_buffer|::ensure_len_zeroed_in_place::<MachineWorkItem>(
+                                    @mutable stack.items,
+                                    initial_cap
+                                ) {
+                                true -> {
+                                    let items_view: @mutable [MachineWorkItem] = |dynamic_buffer|::as_mut_slice::<MachineWorkItem>(@mutable stack.items);
+                                    let copy_count: u64 = match slot <= MACHINE_WORK_INLINE_CAPACITY {
+                                        true -> slot,
+                                        false -> MACHINE_WORK_INLINE_CAPACITY
+                                    };
+                                    match copy_count <= items_view.length && slot < items_view.length {
+                                        true -> {
+                                            copy_machine_work_prefix(items_view, @stack.inline_items[..], copy_count, 0u64);
+                                            items_view[slot] = MachineWorkItem {
+                                                parent_symbol: parent_symbol,
+                                                machine_slot: machine_slot,
+                                                machine_sym: machine_sym
+                                            };
+                                            stack.items_spilled = true;
+                                            stack.len = slot + 1u64;
+                                        },
+                                        false ->
+                                            |resolved_syntax_side_table|::record_capacity(
+                                                resolved,
+                                                |resolved_syntax_side_table|::CapacityTable::MachineWorkItems,
+                                                slot,
+                                                initial_cap,
+                                                0,
+                                                0,
+                                                0,
+                                                0
+                                            )
+                                    }
+                                },
+                                false ->
+                                    |resolved_syntax_side_table|::record_capacity(
+                                        resolved,
+                                        |resolved_syntax_side_table|::CapacityTable::MachineWorkItems,
+                                        slot,
+                                        initial_cap,
+                                        0,
+                                        0,
+                                        0,
+                                        0
+                                    )
+                            }
                         },
                         false ->
-                            |resolved_syntax_side_table|::record_capacity(
-                                resolved,
-                                |resolved_syntax_side_table|::CapacityTable::MachineWorkItems,
-                                slot,
-                                needed,
-                                0,
-                                0,
-                                0,
-                                0
-                            )
+                            match slot < stack.items.length {
+                                true -> {
+                                    let items_view: @mutable [MachineWorkItem] = |dynamic_buffer|::as_mut_slice::<MachineWorkItem>(@mutable stack.items);
+                                    items_view[slot] = MachineWorkItem {
+                                        parent_symbol: parent_symbol,
+                                        machine_slot: machine_slot,
+                                        machine_sym: machine_sym
+                                    };
+                                    stack.len = slot + 1u64;
+                                },
+                                false -> {
+                                    let doubled: u64 = match stack.items.length <= 9223372036854775807u64 {
+                                        true -> stack.items.length + stack.items.length,
+                                        false -> 18446744073709551615u64
+                                    };
+                                    let needed: u64 = match slot < 18446744073709551615u64 {
+                                        true ->
+                                            match doubled > slot + 1u64 {
+                                                true -> doubled,
+                                                false -> slot + 1u64
+                                            },
+                                        false -> 0u64
+                                    };
+                                    match needed > slot && |dynamic_buffer|::ensure_len_zeroed_in_place::<MachineWorkItem>(@mutable stack.items, needed) {
+                                        true -> {
+                                            let items_view: @mutable [MachineWorkItem] = |dynamic_buffer|::as_mut_slice::<MachineWorkItem>(@mutable stack.items);
+                                            items_view[slot] = MachineWorkItem {
+                                                parent_symbol: parent_symbol,
+                                                machine_slot: machine_slot,
+                                                machine_sym: machine_sym
+                                            };
+                                            stack.len = slot + 1u64;
+                                        },
+                                        false ->
+                                            |resolved_syntax_side_table|::record_capacity(
+                                                resolved,
+                                                |resolved_syntax_side_table|::CapacityTable::MachineWorkItems,
+                                                slot,
+                                                needed,
+                                                0,
+                                                0,
+                                                0,
+                                                0
+                                            )
+                                    }
+                                }
+                            }
                     }
                 }
             }

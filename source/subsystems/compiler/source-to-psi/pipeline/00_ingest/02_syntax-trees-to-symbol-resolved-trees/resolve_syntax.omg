@@ -1177,7 +1177,7 @@ machine drain_worklist(
             true -> {
                 let top_index: u64 = stack.len - 1u64;
                 stack.len = top_index;
-                let items_view: @[WorkItem] = |dynamic_buffer|::as_slice::<WorkItem>(@stack.items);
+                let items_view: @[WorkItem] = |primitives|::work_stack_items_slice(@($stack));
                 match top_index < items_view.length {
                     true -> {
                         let item: WorkItem = items_view[top_index];
@@ -3585,7 +3585,7 @@ public machine resolve_machine_header_with_stack(
                 true -> {
                     let top_index: u64 = stack.len - 1u64;
                     stack.len = top_index;
-                    let stack_items: @[WorkItem] = |dynamic_buffer|::as_slice::<WorkItem>(@stack.items);
+                    let stack_items: @[WorkItem] = |primitives|::work_stack_items_slice(@($stack));
                     match top_index < stack_items.length {
                         false -> {},
                         true -> {
@@ -3936,7 +3936,7 @@ machine resolve_body_after_header_with_stack(
             true -> {
                 let top_index: u64 = stack.machine_len - 1u64;
                 stack.machine_len = top_index;
-                let items_view: @[|primitives|::MachineWorkItem] = |dynamic_buffer|::as_slice::<|primitives|::MachineWorkItem>(@stack.machine_items);
+                let items_view: @[|primitives|::MachineWorkItem] = |primitives|::work_stack_machine_items_slice(@($stack));
                 match top_index < items_view.length {
                     true -> {
                         let item: |primitives|::MachineWorkItem = items_view[top_index];

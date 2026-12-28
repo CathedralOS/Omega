@@ -179,6 +179,102 @@ machine integer_carrier(
 // read/clauses/contracts/bytes_and_comparisons.rs selects mathematical
 // comparisons by an embedded term. A bare literal can join that term,
 // but an explicitly typed literal or a runtime value needs its own embed.
+data LiteralWalk [copy] {
+    case Matched;
+    case Rejected;
+    case Overflow;
+}
+
+machine literals_walk(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |spans|::PageHandle,
+    pending: @mutable [u32]
+) -> LiteralWalk {
+    let outcome: LiteralWalk = match pending.length == 0u64 {
+        true -> LiteralWalk::Overflow,
+        false -> {
+            pending[0] = handle.arena_index;
+            visit_walk(@tables.expressions, pending, 1u64, tables.expressions.count)
+        }
+    };
+    outcome
+
+    machine visit_walk(
+        table: @|exprs|::ExpressionTable,
+        pending: @mutable [u32],
+        top: u64,
+        fuel: u64
+    ) -> LiteralWalk
+        terminates by fuel
+    {
+        let outcome: LiteralWalk = match {
+            top == 0u64 -> LiteralWalk::Matched,
+            top > pending.length -> LiteralWalk::Overflow,
+            fuel == 0u64 -> LiteralWalk::Rejected,
+            _ -> {
+                let entry_id: u64 = pending[top - 1u64] as u64;
+                match entry_id > 0u64 && entry_id <= table.count && entry_id <= table.nodes.length {
+                    false -> LiteralWalk::Rejected,
+                    true -> {
+                        match |exprs|::expr_nodes_get(table, entry_id - 1u64) {
+                            |exprs|::ExpressionNode::Integer { slot as int_slot } -> {
+                                match (int_slot as u64) < table.integer_expressions.length && |exprs|::expr_integer_expressions_get(table, int_slot as u64).value.has_landing {
+                                    true -> LiteralWalk::Rejected,
+                                    false -> visit_walk(table, pending, top - 1u64, fuel - 1u64)
+                                }
+                            },
+                            |exprs|::ExpressionNode::Binary { expression } -> {
+                                match expression.policy == |numeric|::ARITH_EXACT && !expression.negation && integer_arithmetic(expression.operator) {
+                                    false -> LiteralWalk::Rejected,
+                                    true ->
+                                        match top < pending.length {
+                                            false -> LiteralWalk::Overflow,
+                                            true -> {
+                                                pending[top - 1u64] = expression.right.arena_index;
+                                                pending[top] = expression.left.arena_index;
+                                                visit_walk(table, pending, top + 1u64, fuel - 1u64)
+                                            }
+                                        }
+                                }
+                            },
+                            _ -> LiteralWalk::Rejected
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine literals_dynamic(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |spans|::PageHandle
+) -> bool8 {
+    mutable pending: [u32; 512];
+    let outcome: bool8 = match literals_walk(tables, handle, @mutable pending[..]) {
+        LiteralWalk::Matched -> true,
+        LiteralWalk::Rejected -> false,
+        LiteralWalk::Overflow -> {
+            let need: u64 = tables.expressions.count +| 1u64;
+            match need <= 512u64 {
+                true -> false,
+                false ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(need) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                            mutable work_buffer: |dynamic_buffer|::DynamicBuffer<u32> = move buffer;
+                            let result: bool8 = literals_into(tables, handle, |dynamic_buffer|::as_mut_slice::<u32>(@mutable work_buffer));
+                            |dynamic_buffer|::release::<u32>(move work_buffer);
+                            result
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
 public machine contract_operands(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|side|::TypedSyntaxSideTable,
@@ -186,29 +282,11 @@ public machine contract_operands(
     left: u32,
     right: u32
 ) -> u32 {
-    let need: u64 = tables.expressions.count +| 1u64;
-    let outcome: u32 = match need <= 512u64 {
-        true -> {
-            mutable pending: [u32; 512];
-            contract_operands_into(tables, typed, expression, left, right, @mutable pending[..])
-        },
-        false ->
-            match |dynamic_buffer|::allocate_zeroed::<u32>(need) {
-                |dynamic_buffer|::CreateOutcome::Failed -> 0u32,
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw } -> {
-                    mutable work_buffer: |dynamic_buffer|::DynamicBuffer<u32> = move raw;
-                    let result: u32 = contract_operands_into(
-                        tables,
-                        typed,
-                        expression,
-                        left,
-                        right,
-                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable work_buffer)
-                    );
-                    |dynamic_buffer|::release::<u32>(move work_buffer);
-                    result
-                }
-            }
+    let outcome: u32 = match {
+        expression.policy != |numeric|::ARITH_EXACT || expression.negation -> 0u32,
+        |side|::type_kind(@typed.pool, left) == |side|::TY_KIND_MATHEMATICAL_INTEGER && (left == right || literals_dynamic(tables, expression.right)) -> left,
+        |side|::type_kind(@typed.pool, right) == |side|::TY_KIND_MATHEMATICAL_INTEGER && literals_dynamic(tables, expression.left) -> right,
+        _ -> 0u32
     };
     outcome
 }
