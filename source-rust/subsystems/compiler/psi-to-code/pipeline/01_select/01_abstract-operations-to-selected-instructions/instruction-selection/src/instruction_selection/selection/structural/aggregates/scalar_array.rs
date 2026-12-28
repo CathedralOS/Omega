@@ -4,6 +4,7 @@
 use super::super::{Builder, LegalizedScalarInstruction, local_storage};
 use super::place_aliasing::PlaceAliasingFacts;
 use crate::instruction_selection::SelectedInstructionError;
+use calling_conventions::terminal_layout::ScalarArrayStorage;
 use legalized_operations::{LegalizedScalarFunction, LegalizedScalarInstructionKind as Kind};
 use semantic_vocabulary::{
     ClosedIntegerType, ClosedScalarType, IntegerSign, IntegerValue, OperationId, PlaceId, ValueId,
@@ -1041,6 +1042,114 @@ fn emit_packed_chunk_array_copy(
     Ok(())
 }
 
+/// Only dense, native-width integer elements can use their existing GPRs
+/// directly as fragments. A projected read must select one complete lane.
+pub(super) fn fragment_width(storage: ScalarArrayStorage) -> Option<u32> {
+    let ClosedScalarType::Integer(integer) = storage.element() else {
+        return None;
+    };
+    let (0, width @ (1 | 2 | 4 | 8)) = storage.element_offset(0)? else {
+        return None;
+    };
+    (storage.shape().byte_size <= 64
+        && !integer.is_address()
+        && integer.bits() == u16::from(width) * 8)
+        .then_some(u32::from(width))
+}
+
+fn establish_in_fragments(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+    established: &terminal_psi::StructuralOperationResult,
+    storage: ScalarArrayStorage,
+    elements: &[ValueId],
+) -> Result<bool, SelectedInstructionError> {
+    let Some(width) = fragment_width(storage) else {
+        return Ok(false);
+    };
+    let place = established.place;
+    let byte_size = storage.shape().byte_size;
+    let transport = &builder.transport;
+    let non_escaping = |candidate| {
+        let facts = transport.place_facts;
+        let index = facts.partition_point(|fact| fact.place < candidate);
+        facts.get(index).is_some_and(|fact| {
+            fact.place == candidate
+                && fact.structural_type == established.structural_type
+                && fact.byte_size == byte_size
+                && !fact.escapes_address
+        }) && facts
+            .get(index + 1)
+            .is_none_or(|next| next.place != candidate)
+    };
+    if !transport.place_facts_sorted
+        || !non_escaping(place)
+        || !row.ownership.is_empty()
+        || !transport.place_aliasing.is_immutable_result(place)
+        || transport.vector_ssa.spec(place).is_some()
+        || transport.byte_slice_aliases.is_aliased_array(row.operation)
+        || u32::try_from(elements.len())
+            .ok()
+            .and_then(|count| count.checked_mul(width))
+            != Some(byte_size)
+        || !transport.place_aliasing.has_only_local_consumers(
+            source,
+            row.operation,
+            place,
+            |read, target| {
+                // A packed chunk copy can subsume a scalar read and still need
+                // the source pointer. Leave that plan and its storage intact.
+                !transport
+                    .byte_slice_aliases
+                    .is_elidable_read(read.operation)
+                    && (target == place || non_escaping(target))
+                    && super::place_aliasing::direct_fragment_scalar_read_geometry(source, read)
+                        .is_some_and(|(read_place, offset, size)| {
+                            read_place == target
+                                && size == width
+                                && offset.is_multiple_of(width)
+                                && offset < byte_size
+                        })
+            },
+        )
+    {
+        return Ok(false);
+    }
+    for (ordinal, &element) in elements.iter().enumerate() {
+        let byte_offset = storage
+            .element_byte_offset(ordinal)
+            .ok_or_else(SelectedInstructionError::custody)?;
+        let (_, register, _, actual) = builder
+            .resolve(element)
+            .ok_or_else(SelectedInstructionError::custody)?;
+        if actual != storage.element()
+            || builder.registers[register.0 as usize].class != builder.class
+        {
+            return Err(SelectedInstructionError::custody());
+        }
+        builder
+            .transport
+            .fragments
+            .push(super::super::TransportFragment {
+                place,
+                byte_offset,
+                byte_size: width,
+                register,
+            });
+    }
+    builder.pending_provenance.operations.push(row.operation);
+    builder
+        .pending_provenance
+        .values
+        .extend_from_slice(elements);
+    builder
+        .pending_provenance
+        .work
+        .extend(row.work.iter().copied());
+    Ok(true)
+}
+
 pub(crate) fn establish(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &LegalizedScalarInstruction,
@@ -1163,6 +1272,9 @@ pub(crate) fn establish(
         {
             return Ok(());
         }
+    }
+    if establish_in_fragments(source, row, builder, established, storage, elements)? {
+        return Ok(());
     }
     let slot = builder.transport.push_structural_local_slot(
         row.operation,
@@ -1813,12 +1925,22 @@ mod tests {
         assert!(!set.contains(PlaceId::new(9999).unwrap()));
     }
 
-    fn run_splat_stack_fallback(
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum ArrayUse {
+        None,
+        Read,
+        DeferredRead,
+        ObserveAddress,
+        Escapes,
+    }
+
+    fn run_runtime_array(
         target: NativeTarget,
         lane_bits: u16,
         lane_count: u64,
         allow_vector128_copy: bool,
         homogeneous: bool,
+        usage: ArrayUse,
     ) -> (usize, usize, usize, usize) {
         let mut counts = (0usize, 0usize, 0usize, 0usize);
         with_builder(target, |builder, _| {
@@ -1951,6 +2073,97 @@ mod tests {
                 },
             )
             .unwrap();
+            let mut instructions = vec![row.clone()];
+            let mut places = vec![terminal_psi::StructuralPlaceDeclaration {
+                id: array_place,
+                kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                    producer: array_op,
+                    structural_type: array_type,
+                },
+            }];
+            let shape = storage.shape();
+            let mut read_place = array_place;
+            if usage == ArrayUse::DeferredRead {
+                read_place = PlaceId::new(2).unwrap();
+                let producer = OperationId::new(21).unwrap();
+                places.push(terminal_psi::StructuralPlaceDeclaration {
+                    id: read_place,
+                    kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                        producer,
+                        structural_type: array_type,
+                    },
+                });
+                let mut result = row.kind.get_structural_result().unwrap().clone();
+                result.place = read_place;
+                instructions.push(LegalizedScalarInstruction {
+                    operation: producer,
+                    kind: LegalizedScalarInstructionKind::EstablishStructuralLocal {
+                        result: result.clone(),
+                        shape,
+                    },
+                    ..row.clone()
+                });
+                instructions.push(LegalizedScalarInstruction {
+                    operation: OperationId::new(22).unwrap(),
+                    kind: LegalizedScalarInstructionKind::StoreStructuralField {
+                        streaming: false,
+                        destination: operation_operands::structural_stores::StructuralWindowRoot::OwnedResult { producer, result },
+                        path: Vec::new().into(),
+                        field: None,
+                        value: array_place,
+                        byte_offset: 0,
+                        shape,
+                        indices: Vec::new().into(),
+                    },
+                    ..row.clone()
+                });
+            }
+            if usage != ArrayUse::None {
+                let facts: Vec<_> = places
+                    .iter()
+                    .map(|place| operation_operands::place_facts::PlaceFact {
+                        place: place.id,
+                        structural_type: array_type,
+                        byte_size: shape.byte_size,
+                        alignment: shape.alignment,
+                        reg_class: operation_operands::place_facts::PlaceRegisterClass::Aggregate,
+                        escapes_address: usage == ArrayUse::Escapes,
+                    })
+                    .collect();
+                builder.transport.place_facts = Box::leak(facts.into_boxed_slice());
+                builder.transport.place_facts_sorted = true;
+                instructions.push(LegalizedScalarInstruction {
+                    operation: OperationId::new(23).unwrap(),
+                    result: Some(legalized_operations::LegalizedValueDefinition {
+                        value: ValueId::new(3).unwrap(),
+                        definition_site:
+                            operation_evidence::provenance::ValueDefinitionSite::Node {
+                                block: block_id,
+                                node: instructions.len() as u32,
+                            },
+                        scalar_type: closed_elem,
+                    }),
+                    kind: LegalizedScalarInstructionKind::PrimitiveScalarRead {
+                        source: read_place,
+                        path: vec![terminal_psi::StructuralPathSegment::FixedIndex(1)].into(),
+                        indices: Vec::new().into(),
+                        storage_scalar: elem_scalar,
+                    },
+                    ..row.clone()
+                });
+            }
+            if usage == ArrayUse::ObserveAddress {
+                instructions.push(LegalizedScalarInstruction {
+                    operation: OperationId::new(24).unwrap(),
+                    kind: LegalizedScalarInstructionKind::ObserveStorageLocation {
+                        query: terminal_psi::StorageLocationQuery::Address,
+                        source: array_place,
+                        path: Vec::new().into(),
+                        indices: Vec::new().into(),
+                    },
+                    ..row.clone()
+                });
+            }
             let legalized = LegalizedScalarFunction {
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
@@ -1962,7 +2175,7 @@ mod tests {
                     parameters: std::sync::Arc::from([]),
                     result: None,
                     structural_types: types.into(),
-                    structural_places: std::sync::Arc::from([]),
+                    structural_places: places.into(),
                     entry_claims: std::sync::Arc::from([]),
                     block_entry_claims: std::sync::Arc::from([]),
                     published_service_ceiling: std::sync::Arc::from([]),
@@ -1971,7 +2184,7 @@ mod tests {
                     id: block_id,
                     parameters: Vec::new(),
                     structural_parameters: Arc::from([]),
-                    instructions: vec![row.clone()],
+                    instructions,
                     terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
                         edge: EdgeId::new(1).unwrap(),
                         value: LegalizedScalarReturnValue::Unit,
@@ -1990,7 +2203,30 @@ mod tests {
             let (declaration, inputs) = legalized.native_layout_inputs();
             let source =
                 NativeFunction::new(&legalized, geometries.get(declaration, inputs).unwrap());
+            builder.transport.place_aliasing = super::PlaceAliasingFacts::analyze(&source, false);
             establish(&source, &row, builder).unwrap();
+            if usage == ArrayUse::DeferredRead {
+                let instructions = &legalized.blocks[0].instructions;
+                super::super::super::structural_local::establish(
+                    &source,
+                    &instructions[1],
+                    builder,
+                )
+                .unwrap();
+                super::super::leaf_copy::reseat(&source, &instructions[2], builder).unwrap();
+            }
+            if matches!(usage, ArrayUse::Read | ArrayUse::DeferredRead) && shape.byte_size <= 64 {
+                assert!(builder.transport.local_slots.is_empty());
+                assert!(builder.pending_provenance.operations.contains(&array_op));
+                let read = legalized.blocks[0].instructions.last().unwrap();
+                let output = super::super::super::read(&source, builder, read).unwrap();
+                assert!(
+                    output == second_register
+                        || builder.instructions.last().unwrap().operands[0].virtual_register
+                            == second_register
+                );
+                assert!(builder.transport.memory.is_empty());
+            }
             let broadcast_count = builder
                 .instructions
                 .iter()
@@ -2039,11 +2275,32 @@ mod tests {
     }
 
     #[test]
+    fn fixed_index_reads_keep_small_runtime_arrays_in_registers_until_their_address_escapes() {
+        for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+            for (bits, count) in [(8, 64), (16, 8), (32, 2), (64, 8)] {
+                for usage in [ArrayUse::Read, ArrayUse::DeferredRead] {
+                    assert_eq!(
+                        run_runtime_array(target, bits, count, true, false, usage),
+                        (0, 0, 0, 0)
+                    );
+                }
+            }
+            for usage in [ArrayUse::ObserveAddress, ArrayUse::Escapes] {
+                assert_eq!(run_runtime_array(target, 32, 2, true, false, usage).3, 2);
+            }
+            assert_eq!(
+                run_runtime_array(target, 64, 9, true, false, ArrayUse::Read).3,
+                9
+            );
+        }
+    }
+
+    #[test]
     fn homogeneous_runtime_splat_stack_fallback_emits_broadcast_and_packed_store() {
         for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
             for (lane_bits, lane_count) in [(8u16, 16u64), (16, 8), (32, 4), (64, 2)] {
                 let (broadcasts, stores128, stores64, scalar_stores) =
-                    run_splat_stack_fallback(target, lane_bits, lane_count, true, true);
+                    run_runtime_array(target, lane_bits, lane_count, true, true, ArrayUse::None);
                 assert_eq!(
                     (broadcasts, stores128, stores64, scalar_stores),
                     (1, 1, 0, 0),
@@ -2051,18 +2308,18 @@ mod tests {
                 );
             }
             let (broadcasts, stores128, stores64, scalar_stores) =
-                run_splat_stack_fallback(target, 8, 8, true, true);
+                run_runtime_array(target, 8, 8, true, true, ArrayUse::None);
             assert_eq!(
                 (broadcasts, stores128, stores64, scalar_stores),
                 (1, 0, 1, 0)
             );
 
             let (broadcasts_off, stores128_off, _, scalar_off) =
-                run_splat_stack_fallback(target, 8, 16, false, true);
+                run_runtime_array(target, 8, 16, false, true, ArrayUse::None);
             assert_eq!((broadcasts_off, stores128_off, scalar_off), (0, 0, 16));
 
             let (broadcasts_mixed, stores128_mixed, _, scalar_mixed) =
-                run_splat_stack_fallback(target, 8, 16, true, false);
+                run_runtime_array(target, 8, 16, true, false, ArrayUse::None);
             assert_eq!(
                 (broadcasts_mixed, stores128_mixed, scalar_mixed),
                 (0, 0, 16)

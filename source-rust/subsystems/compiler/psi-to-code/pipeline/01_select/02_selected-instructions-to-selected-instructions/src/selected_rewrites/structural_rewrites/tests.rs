@@ -359,7 +359,6 @@ fn build_loop_function(
     let store64_row = env.constraint(keys.store64.unwrap()).unwrap();
     let load64_row = env.constraint(keys.load64.unwrap()).unwrap();
     let store_row = env.constraint(keys.store.unwrap()).unwrap();
-    let add_row = env.constraint(keys.packed_add_i16x8.unwrap()).unwrap();
     let mat_row = env.constraint(keys.materialize_i64).unwrap();
     let cmp0_row = env.constraint(keys.compare_i64_zero).unwrap();
     let cbr_row = env.constraint(keys.conditional_branch).unwrap();
@@ -469,6 +468,14 @@ fn build_loop_function(
     next_id += 1;
 
     let mut b2_insts = Vec::new();
+    b2_insts.extend(crate::tests::packed_add_in_place(
+        env,
+        &mut virtual_registers,
+        &mut next_vid,
+        &mut next_id,
+        lp0,
+        ext_in,
+    ));
     if swap_halves_in_body {
         assert_eq!(slot_bytes, 32);
         let lp_hi = VirtualRegisterId(next_vid);
@@ -485,21 +492,15 @@ fn build_loop_function(
             fa_row,
             &[lp_hi],
         ));
-        // Add ext_in into chunk 0 [0..16] and chunk 1 [16..32], then swap chunk 0 <-> chunk 1.
-        b2_insts.push(build_inst(
-            SelectedInstructionId(next_id),
-            SelectedInstructionKind::PackedAddI16x8,
-            add_row,
-            &[lp0, ext_in, lp0],
+        // Update the upper chunk before swapping the two halves.
+        b2_insts.extend(crate::tests::packed_add_in_place(
+            env,
+            &mut virtual_registers,
+            &mut next_vid,
+            &mut next_id,
+            lp_hi,
+            ext_in,
         ));
-        next_id += 1;
-        b2_insts.push(build_inst(
-            SelectedInstructionId(next_id),
-            SelectedInstructionKind::PackedAddI16x8,
-            add_row,
-            &[lp_hi, ext_in, lp_hi],
-        ));
-        next_id += 1;
         let mut a_words = Vec::new();
         let mut b_words = Vec::new();
         for w in 0..2u32 {
@@ -554,14 +555,6 @@ fn build_loop_function(
             ));
             next_id += 1;
         }
-    } else {
-        b2_insts.push(build_inst(
-            SelectedInstructionId(next_id),
-            SelectedInstructionKind::PackedAddI16x8,
-            add_row,
-            &[lp0, ext_in, lp0],
-        ));
-        next_id += 1;
     }
 
     let term_jump_back = build_inst(

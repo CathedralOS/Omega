@@ -4,14 +4,15 @@
 use super::{ForwardingIndex, work::ForwardingWork};
 use crate::selected_rewrites::successors::terminator_successors;
 use register_environment::ValidatedTargetRegisterEnvironment;
-use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
+use register_model::RegisterOperandAccess;
 use selected_instructions::{
     FrameStorageSlotId, LocalStorageSlotId, SelectedCasePayloadTransport, SelectedFunction,
-    SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionProvenance, SelectedMemoryAccess, SelectedMemoryAccessRole,
-    SelectedStructuralTransport, SelectedSuccessor, SelectedValueTransport, VirtualRegisterId,
-    VirtualRegisterOrigin, terminator_instruction,
+    SelectedInstruction, SelectedInstructionKind, SelectedMemoryAccess, SelectedMemoryAccessRole,
+    SelectedStructuralTransport, SelectedSuccessor, SelectedValueTransport, VirtualRegister,
+    VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
 };
+#[cfg(test)]
+use selected_instructions::{SelectedInstructionId, SelectedInstructionProvenance};
 use semantic_vocabulary::PlaceId;
 use terminal_psi::StructuralPlaceDeclaration;
 
@@ -24,16 +25,11 @@ use crate::selected_rewrites::rewrites::place_storage::{
 };
 use crate::selected_rewrites::rewrites::window_hazards::{UnrosteredReach, unrostered_reach};
 
-pub(crate) struct Admission<'source> {
-    pub block_index: usize, // Block containing the load being forwarded.
-    pub load_index: usize,  // Instruction index of the load within `block_index`.
-    pub load_id: SelectedInstructionId, // Original instruction ID preserved on the replacement copy.
-    pub provenance: SelectedInstructionProvenance, // Provenance copied verbatim onto the replacement.
-    pub value: VirtualRegisterId, // Register carrying the forwarded stored or previously loaded value.
-    pub output: VirtualRegisterId, // Destination register originally defined by the load.
-    pub load_access: usize, // Index into `function.memory_accesses` removed when forwarding commits.
-    pub copy: &'source RegisterInstructionConstraint, // Target register constraint for the copy/extend.
-    pub kind: SelectedInstructionKind, // Scalar extension or width-matched register copy.
+pub(super) struct Admission {
+    pub load_access: usize,
+    pub replacement: SelectedInstruction,
+    pub prefix: Vec<SelectedInstruction>,
+    pub scratch: Vec<VirtualRegister>,
 }
 
 struct Forwarded {
@@ -70,15 +66,15 @@ impl Forwarded {
     }
 }
 
-pub(crate) fn admit<'source>(
-    source: &'source impl ValidatedSelectedAnalysis,
+pub(super) fn admit(
+    source: &impl ValidatedSelectedAnalysis,
     function_index: usize,
     block_index: usize,
     load_index: usize,
-    environment: &'source ValidatedTargetRegisterEnvironment,
+    environment: &ValidatedTargetRegisterEnvironment,
     work: &mut ForwardingWork,
     cached_index: &mut Option<std::sync::Arc<ForwardingIndex>>,
-) -> Result<Admission<'source>, StoredLoadForwardingError> {
+) -> Result<Admission, StoredLoadForwardingError> {
     work.scan(1)?;
     let (plan, function) = crate::selected_rewrites::rewrites::plan_function(
         source,
@@ -98,15 +94,6 @@ pub(crate) fn admit<'source>(
         return Err(StoredLoadForwardingError::UnsupportedInstruction);
     }
     let load = forwarded_load.id;
-    let indexed = matches!(forwarded_load.kind, SelectedInstructionKind::Load8Indexed);
-    let (encoded_offset, width) = if indexed {
-        (0, 1)
-    } else {
-        direct_load(forwarded_load.kind).ok_or(StoredLoadForwardingError::UnsupportedInstruction)?
-    };
-    if width > 8 && forwarded_load.provenance.has_any_obligations() {
-        return Err(StoredLoadForwardingError::UnsupportedUse);
-    }
     let index = match cached_index {
         Some(index) => index,
         None => cached_index.insert(std::sync::Arc::new(ForwardingIndex::build(
@@ -130,6 +117,29 @@ pub(crate) fn admit<'source>(
     // outer call site), so never equate them with caller places.
     if index.is_inlined_origin(read.origin) {
         return Err(StoredLoadForwardingError::UnsupportedPair);
+    }
+    if let Some(slot) = index.frames.local(forwarded_load) {
+        let site = super::frame::FrameLoad {
+            plan,
+            function_index,
+            block_index,
+            position: load_index,
+            load_access,
+            slot,
+            environment,
+        };
+        if let Some(admitted) = site.forward(index, work)? {
+            return Ok(admitted);
+        }
+    }
+    let indexed = matches!(forwarded_load.kind, SelectedInstructionKind::Load8Indexed);
+    let (encoded_offset, width) = if indexed {
+        (0, 1)
+    } else {
+        direct_load(forwarded_load.kind).ok_or(StoredLoadForwardingError::UnsupportedInstruction)?
+    };
+    if width > 8 && forwarded_load.provenance.has_any_obligations() {
+        return Err(StoredLoadForwardingError::UnsupportedUse);
     }
     let sequence_index = match read.role {
         SelectedMemoryAccessRole::ReadPlace
@@ -605,15 +615,17 @@ pub(crate) fn admit<'source>(
     work.scan(function.memory_accesses.len())?;
     work.scan(function.virtual_registers.len())?;
     Ok(Admission {
-        block_index,
-        load_index,
-        load_id: load,
-        provenance: forwarded_load.provenance.clone(),
-        value,
-        output,
+        replacement: crate::selected_rewrites::rewrites::selected_operands::copy_shaped(
+            load,
+            kind,
+            copy,
+            value,
+            output,
+            forwarded_load.provenance.clone(),
+        ),
         load_access,
-        copy,
-        kind,
+        prefix: Vec::new(),
+        scratch: Vec::new(),
     })
 }
 
@@ -1187,17 +1199,6 @@ fn reject_unaccounted(instruction: &SelectedInstruction) -> Result<(), StoredLoa
         UnrosteredReach::Store => Err(StoredLoadForwardingError::AliasingWrite),
         UnrosteredReach::Unaccounted => Err(StoredLoadForwardingError::UnsupportedInstruction),
     }
-}
-
-pub(crate) fn forwarded(admitted: &Admission<'_>) -> SelectedInstruction {
-    crate::selected_rewrites::rewrites::selected_operands::copy_shaped(
-        admitted.load_id,
-        admitted.kind,
-        admitted.copy,
-        admitted.value,
-        admitted.output,
-        admitted.provenance.clone(),
-    )
 }
 
 #[cfg(test)]

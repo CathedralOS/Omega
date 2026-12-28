@@ -1968,7 +1968,8 @@ fn rematerializable_kind(
         Class::None if admission::x86_scalar_input_count(architecture, defined.kind).is_some() => {
             Some(RematerializableKind::CheapScalar)
         }
-        Class::PackedMaterializeZero
+        Class::MaterializeScalarFloatImmediate
+        | Class::PackedMaterializeZero
         | Class::PackedMaterializeZero256
         | Class::PackedMaterializeZero512 => Some(RematerializableKind::CheapImmediate),
         Class::MaterializeI64 => {
@@ -2031,7 +2032,220 @@ fn rematerializable_kind(
             && defined.operands[0].fixed_view.is_none())
         .then_some(RematerializableKind::FrameAddress),
         Class::IncomingFrameLoad => Some(RematerializableKind::FrameAddress),
-        Class::None | Class::MaterializeScalarFloatImmediate => None,
+        Class::None => None,
+    }
+}
+
+#[cfg(test)]
+mod scalar_float_pressure {
+    use super::*;
+    use crate::allocation::analyses::{
+        analyze_allocation_legality, analyze_live_ranges, analyze_liveness,
+        materialize_allocator_availability,
+    };
+    use crate::allocation::rewrites::instruction;
+    use crate::allocation::{
+        RegisterHomeError, assign_register_homes, verify_function_register_homes,
+    };
+    use register_environment::{
+        ValidatedTargetRegisterEnvironment, baseline_target_register_environment,
+    };
+    use register_homes::AllocatorAvailabilityPolicy;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunction,
+        SelectedFunctionContracts, SelectedInstructionId, SelectedInstructionKind as Kind,
+        SelectedProgram, SelectedTerminator, VirtualRegister, VirtualRegisterOrigin,
+        test_support::placeholder_plan,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IeeeFloatFormat, IntegerSign, IntegerType, ScalarType, ValueId,
+    };
+    use std::sync::Arc;
+
+    const ZERO: Kind = Kind::MaterializeScalarFloatImmediate {
+        format: IeeeFloatFormat::Binary64,
+        bits: 0,
+    };
+
+    fn pressure_program(
+        environment: &ValidatedTargetRegisterEnvironment,
+        use_immediate: bool,
+    ) -> SelectedProgram {
+        // Keep one more value than the baseline XMM bank can hold. The
+        // first definition is consumed last, after every other store.
+        const LIVE_VALUES: u32 = 17;
+        let keys = environment.selected_keys();
+        let load = environment
+            .constraint(keys.packed_load_64_zero_extend.unwrap())
+            .unwrap();
+        let store = environment
+            .constraint(keys.packed_store_64.unwrap())
+            .unwrap();
+        let immediate = environment
+            .constraint(keys.materialize_scalar_float_immediate.unwrap())
+            .unwrap();
+        let base = VirtualRegisterId(0);
+        let mut registers = vec![VirtualRegister {
+            id: base,
+            class: load.operands[0].class,
+            scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        }];
+        let mut instructions = Vec::new();
+        for index in 0..LIVE_VALUES {
+            let destination = VirtualRegisterId(index + 1);
+            let definition = SelectedInstructionId(index);
+            let constant = use_immediate && index == 0;
+            instructions.push(if constant {
+                instruction(definition, ZERO, immediate, &[destination])
+            } else {
+                instruction(
+                    definition,
+                    Kind::PackedLoad64ZeroExtend {
+                        byte_offset: index * 8,
+                    },
+                    load,
+                    &[base, destination],
+                )
+            });
+            registers.push(VirtualRegister {
+                id: destination,
+                class: immediate.operands[0].class,
+                scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: definition,
+                    operand: if constant { 0 } else { 1 },
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+        }
+        for index in (0..LIVE_VALUES).rev() {
+            instructions.push(instruction(
+                SelectedInstructionId(instructions.len() as u32),
+                Kind::PackedStore64 {
+                    byte_offset: index * 8,
+                },
+                store,
+                &[base, VirtualRegisterId(index + 1)],
+            ));
+        }
+        let mut plan = Arc::unwrap_or_clone(placeholder_plan(1));
+        plan.functions = vec![SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: plan.entry,
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: vec![],
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                virtual_registers: registers,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    instruction: instruction(
+                        SelectedInstructionId(LIVE_VALUES * 2),
+                        Kind::ReturnUnit,
+                        environment.constraint(keys.return_unit).unwrap(),
+                        &[],
+                    ),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        }]
+        .into();
+        SelectedProgram {
+            work_schedule: plan.work_schedule,
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([3; 32]),
+            plan: Arc::new(plan),
+        }
+    }
+
+    #[test]
+    fn x86_rematerializes_scalar_float_immediates_but_spills_mutable_loads() {
+        let environment =
+            baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+        let constraints = environment.allocation_constraint_keys();
+        let availability = materialize_allocator_availability(
+            environment.identity(),
+            environment.target(),
+            environment.physical(),
+            environment.constraints(),
+            environment.reservations(),
+            &constraints,
+            AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+        )
+        .unwrap();
+        for use_immediate in [true, false] {
+            let selected = pressure_program(&environment, use_immediate);
+            let liveness = analyze_liveness(&selected).unwrap();
+            let ranges = analyze_live_ranges(&selected, &liveness).unwrap();
+            let legality = analyze_allocation_legality(
+                &ranges,
+                &availability,
+                environment.identity(),
+                environment.physical(),
+                environment.constraints(),
+                environment.reservations(),
+                &constraints,
+            )
+            .unwrap();
+            let failure = assign_register_homes(&legality, &ranges, &environment).unwrap_err();
+            assert!(matches!(
+                failure,
+                RegisterHomeError::NoCompatibleHome { .. }
+            ));
+            let recovered = recover_single_function(SingleFunctionRecoveryInput {
+                function_index: 0,
+                initial_program: selected,
+                initial_facts: UnsealedRecoveryFacts::from_validated(&liveness, &ranges, &legality),
+                initial_failure: failure,
+                pending_pressure: Vec::new(),
+                environment: &environment,
+                availability: &availability,
+                budget: OptimizationWorkBudget::new(1 << 20, 1 << 20, 1 << 30, 1 << 20, 1 << 20)
+                    .unwrap(),
+            })
+            .unwrap();
+            let function = &recovered.function;
+            verify_function_register_homes(
+                function,
+                &recovered.ranges,
+                &recovered.homes,
+                &environment,
+            )
+            .unwrap();
+            assert_eq!(
+                recovered
+                    .recorded
+                    .contains(&PostAllocationSelectedTransformation::RuntimeRematerialization),
+                use_immediate
+            );
+            assert_eq!(function.local_storage_slots.is_empty(), use_immediate);
+            if use_immediate {
+                let [.., copy, store] = function.blocks[0].instructions.as_slice() else {
+                    panic!("expected the float immediate at its final store")
+                };
+                assert_eq!(copy.kind, ZERO);
+                assert_eq!(store.kind, Kind::PackedStore64 { byte_offset: 0 });
+                assert!(copy.vreg_defs().eq([store.operands[1].virtual_register]));
+            }
+        }
     }
 }
 

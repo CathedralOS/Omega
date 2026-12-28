@@ -724,7 +724,7 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
         ),
         (
             Form(
-                SelectedInstructionKind::PackedAddI16x8,
+                SelectedInstructionKind::PackedAddI16x8Reg,
                 MachineAlternativeFamily::CopyI64,
             ),
             &[],
@@ -1614,62 +1614,7 @@ macro_rules! golden_words {
 }
 
 #[test]
-fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
-    for &(form, word) in &[
-        (form!(PackedCmpEqU8x16), 0x6e21_8c00u32),
-        (form!(PackedCmpGtI8x16), 0x4e21_3400),
-        (form!(PackedBitAndU8x16), 0x4e21_1c00),
-        (form!(PackedSubU8x16), 0x6e21_8400),
-        (form!(PackedMinU8x16), 0x6e21_6c00),
-        (form!(PackedMaxU8x16), 0x6e21_6400),
-        (form!(PackedCmpEqU32x4), 0x6ea1_8c00),
-        (form!(PackedCmpGtI32x4), 0x4ea1_3400),
-        (form!(PackedDivF32x4), 0x6e21_fc00),
-        (form!(PackedAddF64x2), 0x4e61_d400),
-        (form!(PackedSubF64x2), 0x4ee1_d400),
-        (form!(PackedMulF64x2), 0x6e61_dc00),
-        (form!(PackedDivF64x2), 0x6e61_fc00),
-        (form!(PackedMinF32x4), 0x4ea1_c400),
-        (form!(PackedMaxF32x4), 0x4e21_c400),
-        (form!(PackedMinF64x2), 0x4ee1_c400),
-        (form!(PackedMaxF64x2), 0x4e61_c400),
-        (form!(PackedCmpEqF32x4), 0x4e21_e400),
-        (form!(PackedCmpLtF32x4), 0x6ea0_e420),
-        (form!(PackedCmpLeF32x4), 0x6e20_e420),
-        (form!(PackedCmpEqF64x2), 0x4e61_e400),
-        (form!(PackedCmpLtF64x2), 0x6ee0_e420),
-        (form!(PackedCmpLeF64x2), 0x6e60_e420),
-        (form!(PackedMulHighRoundScaleI16x8), 0x6e61_b400),
-        (form!(PackedAddU64x2), 0x4ee1_8400),
-        (form!(PackedSubU64x2), 0x6ee1_8400),
-        (form!(PackedMaxI16x8), 0x4e61_6400),
-        (form!(PackedCmpEqI16x8), 0x6e61_8c00),
-        (form!(PackedSaturatingAddU8x16), 0x6e21_0c00),
-        (form!(PackedSaturatingSubU8x16), 0x6e21_2c00),
-        (form!(PackedSaturatingAddI8x16), 0x4e21_0c00),
-        (form!(PackedSaturatingSubI8x16), 0x4e21_2c00),
-        (form!(PackedSaturatingAddI16x8), 0x4e61_0c00),
-        (form!(PackedSaturatingSubI16x8), 0x4e61_2c00),
-        (form!(PackedSaturatingAddU16x8), 0x6e61_0c00),
-        (form!(PackedSaturatingSubU16x8), 0x6e61_2c00),
-        (form!(PackedMinI8x16), 0x4e21_6c00),
-        (form!(PackedMaxI8x16), 0x4e21_6400),
-        (form!(PackedMinU16x8), 0x6e61_6c00),
-        (form!(PackedMaxU16x8), 0x6e61_6400),
-        (form!(PackedMinI32x4), 0x4ea1_6c00),
-        (form!(PackedMaxI32x4), 0x4ea1_6400),
-        (form!(PackedMinU32x4), 0x6ea1_6c00),
-        (form!(PackedMaxU32x4), 0x6ea1_6400),
-        (form!(PackedAvgU8x16), 0x6e21_1400),
-        (form!(PackedAvgU16x8), 0x6e61_1400),
-        (form!(PackedCmpEqU64x2), 0x6ee1_8c00),
-        (form!(PackedCmpGtI64x2), 0x4ee1_3400),
-    ] {
-        form.check_words(
-            &["x0", "x1", "x2"],
-            &[0x3dc0_0000, 0x3dc0_0021, word, 0x3d80_0040],
-        );
-    }
+fn packed_neon_words_match_golden() {
     for &(form, word) in &[
         (form!(PackedCmpEqU8x16Reg), 0x6e22_8c20u32),
         (form!(PackedCmpGtI8x16Reg), 0x4e22_3420),
@@ -1732,30 +1677,10 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
         form.check_words(&["q1", "q2", "q0"], &[word]);
     }
     for &(form, word) in &[
-        (form!(PackedSqrtF32x4), 0x6ea1_f800u32),
-        (form!(PackedSqrtF64x2), 0x6ee1_f800),
-        (form!(PackedNegF32x4), 0x6ea0_f800),
-        (form!(PackedConvertI32x4ToF32x4), 0x4e21_d800),
-        (form!(PackedConvertF32x4ToI32x4Saturating), 0x4ea1_b800),
-        (form!(PackedShiftLeftI16x8 { count: 7 }), 0x4f17_5400),
-        (
-            form!(PackedShiftRightLogicalI16x8 { count: 15 }),
-            0x6f11_0400,
-        ),
-        (form!(PackedShiftLeftU64x2 { count: 40 }), 0x4f68_5400),
-        (
-            form!(PackedShiftRightLogicalU64x2 { count: 63 }),
-            0x6f41_0400,
-        ),
-    ] {
-        form.check_words(&["x0", "x1"], &[0x3dc0_0000, word, 0x3d80_0020]);
-    }
-    for &(form, word) in &[
         (form!(PackedSqrtF32x4Reg), 0x6ea1_f820u32),
         (form!(PackedNegF32x4Reg), 0x6ea0_f820),
         (form!(PackedNarrowI32x4ToI16x4WrappingReg), 0x0e61_2820),
         (form!(PackedNarrowI32x4ToI16x4SaturatingReg), 0x0e61_4820),
-        (form!(PackedNarrowI16x8ToU8x8SaturatingReg), 0x2e21_2820),
         (form!(PackedWidenHighU8x16ToI16x8Reg), 0x6f08_a420),
         (form!(PackedSqrtF64x2Reg), 0x6ee1_f820),
         (form!(PackedConvertI32x4ToF32x4Reg), 0x4e21_d820),
@@ -1783,31 +1708,33 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
         &[&str],
         &[u32],
     )] = golden_words! {
+        // Keep the memory access as narrow as its source or destination.
+        PackedLoad32ZeroExtend { byte_offset: 0 } ["x0", "q1"] => [0xbd40_0001];
+        PackedWidenU8x8ToI16x8Reg ["q1", "q0"] => [0x2f08_a420];
+        PackedStore128 { byte_offset: 0 } ["x1", "q0"] => [0x3d80_0020];
+        PackedLoad128 { byte_offset: 0 } ["x0", "q1"] => [0x3dc0_0001];
+        PackedNarrowI16x8ToU8x8SaturatingReg ["q1", "q0"] => [0x2e21_2820];
+        PackedStore32 { byte_offset: 0 } ["x1", "q0"] => [0xbd00_0020];
+        PackedLoadI16x4ZeroExtend ["x0", "x1"] => [0xfd40_0000, 0x3d80_0020];
+        PackedDeinterleave3U8x16 ["x0", "x1"] => [0x4c40_4000, 0x4c00_6020];
+        PackedInterleave3U8x16 ["x0", "x1"] => [0x4c40_6000, 0x4c00_4020];
+        PackedDeinterleave4U8x16 ["x0", "x1"] => [0x4c40_0000, 0x4c00_2020];
+        PackedInterleave4U8x16 ["x0", "x1"] => [0x4c40_2000, 0x4c00_0020];
+        PackedInterleave4U8x8 ["x0", "x1"] => [0x0c40_2000, 0x0c00_0020];
+        PackedCmpEqU8x16 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6e21_8c00, 0x3d80_0040];
         PackedMovemaskU8x16 ["x0", "x1", "x9"] => [
             0x3dc0_0000, 0x4f09_0400, 0xd280_4029, 0xf2a1_0089, 0xf2c4_0209, 0xf2f0_0809,
             0x4e08_0d21, 0x4e21_1c00, 0x4f00_0401, 0x4e21_bc00, 0x4e21_bc00, 0x4e21_bc00,
             0xbd00_0020,
         ];
         PackedTblU8x16RawReg ["q1", "q2", "q0"] => [0x4f04_e5ff, 0x4e3f_1c5f, 0x4e1f_0020];
-        PackedMulHighI16x8 ["x0", "x1", "x2"] =>
-            [0x3dc0_0000, 0x3dc0_0021, 0x0e61_c002, 0x4e61_c003, 0x4e43_5840, 0x3d80_0040];
         PackedMulHighI16x8Reg ["q1", "q2", "q0"] => [0x0e62_c03c, 0x4e62_c03d, 0x4e5d_5b80];
-        PackedMulHighU16x8 ["x0", "x1", "x2"] =>
-            [0x3dc0_0000, 0x3dc0_0021, 0x2e61_c002, 0x6e61_c003, 0x4e43_5840, 0x3d80_0040];
-        PackedMulAddWordsToI32x4 ["x0", "x1", "x2"] =>
-            [0x3dc0_0000, 0x3dc0_0021, 0x0e61_c002, 0x4e61_c003, 0x4ea3_bc40, 0x3d80_0040];
-        PackedMulAddBytesU8I8SatToI16x8 ["x0", "x1", "x2"] => [
-            0x3dc0_0000, 0x3dc0_0021, 0x2f08_a402, 0x0f08_a423, 0x4e63_9c42, 0x6f08_a403,
-            0x4f08_a420, 0x4e60_9c63, 0x4e43_1840, 0x4e43_5841, 0x4e61_0c00, 0x3d80_0040,
-        ];
         PackedMulHighU16x8Reg ["q1", "q2", "q0"] => [0x2e62_c03c, 0x6e62_c03d, 0x4e5d_5b80];
         PackedMulAddWordsToI32x4Reg ["q1", "q2", "q0"] => [0x0e62_c03c, 0x4e62_c03d, 0x4ebd_bf80];
         PackedMulAddBytesU8I8SatToI16x8Reg ["q1", "q2", "q0"] => [
             0x2f08_a43c, 0x0f08_a45d, 0x4e7d_9f9c, 0x6f08_a43d, 0x4f08_a45e, 0x4e7e_9fbd,
             0x4e5d_1b9e, 0x4e5d_5b9d, 0x4e7d_0fc0,
         ];
-        PackedBitSelectF32x4 ["x0", "x1", "x2", "x3"] =>
-            [0x3dc0_0000, 0x3dc0_0021, 0x3dc0_0042, 0x6e62_1c20, 0x3d80_0060];
         PackedBitSelectF32x4Reg ["q0", "q1", "q2", "q0"] => [0x6e62_1c20];
         PackedBitSelectF32x4Reg ["q2", "q1", "q0", "q0"] => [0x6ea2_1c20];
         PackedBitSelectF32x4Reg ["q2", "q0", "q1", "q0"] => [0x6ee2_1c20];
@@ -1830,15 +1757,10 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
         PackedLoad128Indexed { byte_offset: 0, scale: 16 } ["x1", "x2", "q0"] => [0x3ce2_7820];
         PackedStore128Indexed { byte_offset: 0, scale: 1 } ["x1", "x2", "q0"] => [0x3ca2_6820];
         PackedStore128Indexed { byte_offset: 0, scale: 16 } ["x1", "x2", "q0"] => [0x3ca2_7820];
-        PackedShiftLeftBytesU8x16 { count: 4 } ["x0", "x1"] =>
-            [0x3dc0_0000, 0x6f00_e401, 0x6e00_6020, 0x3d80_0020];
-        PackedShiftRightBytesU8x16 { count: 15 } ["x0", "x1"] =>
-            [0x3dc0_0000, 0x6f00_e401, 0x6e01_7800, 0x3d80_0020];
         PackedShiftLeftBytesU8x16Reg { count: 4 } ["q1", "q0"] => [0x6f00_e41f, 0x6e01_63e0];
         PackedShiftLeftBytesU8x16Reg { count: 0 } ["q1", "q0"] => [0x6f00_e41f, 0x6e1f_0020];
         PackedShiftRightBytesU8x16Reg { count: 15 } ["q1", "q0"] => [0x6f00_e41f, 0x6e1f_7820];
-        PackedShuffleU32x4 { control: 0x00 } ["x0", "x1"] =>
-            [0x3dc0_0000, 0x4e04_0401, 0x3d80_0021];
+        PackedShuffleU32x4Reg { control: 0x00 } ["q1", "q0"] => [0x4e04_0420];
         PackedShuffleU32x4Reg { control: 0x1b } ["q1", "q0"] => [0x4ea0_0820, 0x6e00_4000];
         PackedShuffleU32x4Reg { control: 0x72 } ["q1", "q0"] =>
             [0x6e04_4420, 0x6e0c_0420, 0x6e14_6420, 0x6e1c_2420];
@@ -1859,20 +1781,6 @@ fn u32x4_shift_and_bitwise_neon_words_match_golden() {
         &[&str],
         &[u32],
     )] = golden_words! {
-        PackedShiftLeftU32x4 { count: 0 } ["x0", "x1"] => [0x3dc0_0000, 0xd503_201f, 0x3d80_0020];
-        PackedShiftLeftU32x4 { count: 31 } ["x0", "x1"] => [0x3dc0_0000, 0x4f3f_5400, 0x3d80_0020];
-        PackedShiftRightLogicalU32x4 { count: 0 } ["x0", "x1"] =>
-            [0x3dc0_0000, 0xd503_201f, 0x3d80_0020];
-        PackedShiftRightLogicalU32x4 { count: 31 } ["x0", "x1"] =>
-            [0x3dc0_0000, 0x6f21_0400, 0x3d80_0020];
-        PackedBitAndU32x4 ["x0", "x1", "x2"] =>
-            [0x3dc0_0000, 0x3dc0_0021, 0x4e21_1c00, 0x3d80_0040];
-        // vpandn_u32x4(mask, value) = !mask & value = bic v0.16b, v1.16b, v0.16b (Rn=1, Rm=0)
-        PackedBitAndNotU32x4 ["x0", "x1", "x2"] =>
-            [0x3dc0_0000, 0x3dc0_0021, 0x4e60_1c20, 0x3d80_0040];
-        PackedBitXorU32x4 ["x0", "x1", "x2"] =>
-            [0x3dc0_0000, 0x3dc0_0021, 0x6e21_1c00, 0x3d80_0040];
-        PackedBitOrU32x4 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x4ea1_1c00, 0x3d80_0040];
         PackedShiftLeftU32x4Reg { count: 0 } ["q1", "q0"] => [0x4ea1_1c20];
         PackedShiftLeftU32x4Reg { count: 31 } ["q1", "q0"] => [0x4f3f_5420];
         PackedShiftRightLogicalU32x4Reg { count: 0 } ["q1", "q0"] => [0x4ea1_1c20];
@@ -1893,19 +1801,11 @@ fn u32x4_shift_and_bitwise_neon_words_match_golden() {
         PackedBitOrU32x4Reg ["q1", "q2", "q0"] => [0x4ea2_1c20];
     };
     check_golden_words(cases, false);
-    for (form, register_names) in [
-        (form!(PackedShiftLeftU32x4 { count: 32 }), &["x0", "x1"][..]),
-        (
-            form!(PackedShiftRightLogicalU32x4 { count: 32 }),
-            &["x0", "x1"],
-        ),
-        (form!(PackedShiftLeftU32x4Reg { count: 32 }), &["q1", "q0"]),
-        (
-            form!(PackedShiftRightLogicalU32x4Reg { count: 32 }),
-            &["q1", "q0"],
-        ),
+    for form in [
+        form!(PackedShiftLeftU32x4Reg { count: 32 }),
+        form!(PackedShiftRightLogicalU32x4Reg { count: 32 }),
     ] {
-        assert!(form.encode(register_names).is_err(), "{:?}", form.0);
+        assert!(form.encode(&["q1", "q0"]).is_err(), "{:?}", form.0);
     }
 }
 
@@ -2747,15 +2647,9 @@ fn arm64_move_wide_one_word_ties_keep_their_original_encoding() {
 fn vfmaddpd_and_vpabsb_vpabsd_neon_words_match_golden() {
     check_golden_words(
         golden_words! {
-            PackedFmaF64x2 ["x0", "x1", "x2", "x3"] =>
-                [0x3dc0_0040, 0x3dc0_0001, 0x3dc0_0022, 0x4e62_cc20, 0x3d80_0060];
             PackedFmaF64x2Reg ["q1", "q2", "q3", "q0"] => [0x4ea3_1c60, 0x4e62_cc20];
-            PackedAbsI8x16 ["x0", "x1"] => [0x3dc0_0000, 0x4e20_b800, 0x3d80_0020];
             PackedAbsI8x16Reg ["q1", "q0"] => [0x4e20_b820];
-            PackedAbsI32x4 ["x0", "x1"] => [0x3dc0_0000, 0x4ea0_b800, 0x3d80_0020];
             PackedAbsI32x4Reg ["q1", "q0"] => [0x4ea0_b820];
-            PackedAlignRightBytesU8x16 { count: 4 } ["x0", "x1", "x2"] =>
-                [0x3dc0_0000, 0x3dc0_0021, 0x6e00_2020, 0x3d80_0040];
             PackedAlignRightBytesU8x16Reg { count: 4 } ["q1", "q2", "q0"] => [0x6e01_2040];
             // In-place accumulator (`d == c`) elides the leading copy; aliasing stages via q31.
             PackedFmaF64x2Reg ["q1", "q2", "q0", "q0"] => [0x4e62_cc20];
@@ -2920,17 +2814,7 @@ fn frame_loads_and_stores_encode_single_sp_offset_word_for_8_16_32_64_128_bits()
 
 #[test]
 fn packed_table_lookup_2_u8x16_encodes_tbl_and_alias_safe_fallback() {
-    // Memory form, consecutive registers, and wrap-around (v31, v0).
-    form!(PackedTableLookup2U8x16).check_words(
-        &["x0", "x1", "x2", "x3"],
-        &[
-            0x3dc0_0000,
-            0x3dc0_0021,
-            0x3dc0_0042,
-            0x4e02_2000,
-            0x3d80_0060,
-        ],
-    );
+    // Consecutive registers and wrap-around (v31, v0).
     let table_lookup_reg = form!(PackedTableLookup2U8x16Reg);
     table_lookup_reg.check_words(&["q4", "q5", "q6", "q7"], &[0x4e06_2087]);
     table_lookup_reg.check_words(&["q31", "q0", "q2", "q3"], &[0x4e02_23e3]);
@@ -3362,16 +3246,6 @@ fn packed_i16x8_mla_mls_and_uaddl_encode_exact_neon_words() {
     let operands = &["q1", "q2", "q3"];
     form!(PackedWidenAddU8x8ToI16x8Reg).check_words(operands, &[0x2e22_0023]);
     form!(PackedWidenAddHighU8x16ToI16x8Reg).check_words(operands, &[0x6e22_0023]);
-
-    // Memory forms: 16 bytes each (ldr + ldr + uaddl/uaddl2 + str)
-    for memory_form in [
-        form!(PackedWidenAddU8x8ToI16x8),
-        form!(PackedWidenAddLowU8x16ToI16x8),
-        form!(PackedWidenAddHighU8x16ToI16x8),
-    ] {
-        let encoded = memory_form.check_variant_roundtrip(0, &["x0", "x1", "x2"]);
-        assert_eq!(encoded.bytes().len(), 16);
-    }
 }
 
 #[test]
@@ -3603,16 +3477,6 @@ fn aarch64_paired_128_loads_stores_and_dot_add_encode_validate_and_reject_invali
                     .len(),
                 24
             );
-        }
-    }
-
-    // Memory-form dot-add across both DotProd (variant 0) and baseline NEON (variant 1).
-    for form in [
-        form!(PackedUdotAddU8x16ToU32x4),
-        form!(PackedSdotAddI8x16ToI32x4),
-    ] {
-        for variant in [0, 1] {
-            form.check_variant_roundtrip(variant, &["x0", "x1", "x2", "x3"]);
         }
     }
 }

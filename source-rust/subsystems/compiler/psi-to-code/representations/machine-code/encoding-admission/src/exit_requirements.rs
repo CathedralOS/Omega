@@ -1226,96 +1226,13 @@ fn unaddressed_memory_kind_match(
             },
         ),
         (
-            SelectedInstructionKind::PackedAddI16x8
-            | SelectedInstructionKind::PackedSubI16x8
-            | SelectedInstructionKind::PackedShuffleI16x8 { .. }
-            | SelectedInstructionKind::PackedAddU8x16
-            | SelectedInstructionKind::PackedMinI16x8
-            | SelectedInstructionKind::PackedCmpGtI16x8
-            | SelectedInstructionKind::PackedBitAndI16x8
-            | SelectedInstructionKind::PackedBitAndNotI16x8
-            | SelectedInstructionKind::PackedAddU32x4
-            | SelectedInstructionKind::PackedUdotU8x16ToU32x4
-            | SelectedInstructionKind::PackedBitXorU64x2
-            | SelectedInstructionKind::PackedClmulStepU64x2
-            | SelectedInstructionKind::PackedAesEncryptRound
+            SelectedInstructionKind::PackedAesEncryptRound
             | SelectedInstructionKind::PackedAesEncryptLastRound
             | SelectedInstructionKind::PackedAesDecryptRound
             | SelectedInstructionKind::PackedAesDecryptLastRound
             | SelectedInstructionKind::PackedSha256Message1
             | SelectedInstructionKind::PackedSha256Message2
-            | SelectedInstructionKind::PackedAddF32x4
-            | SelectedInstructionKind::PackedSubF32x4
-            | SelectedInstructionKind::PackedMulF32x4
-            | SelectedInstructionKind::PackedAbsDiffI16x8
-            | SelectedInstructionKind::PackedMulI16x8
-            | SelectedInstructionKind::PackedTblU8x16
-            | SelectedInstructionKind::PackedAlignRightBytesU8x16 { .. }
-            | SelectedInstructionKind::PackedBitOrU8x16
-            | SelectedInstructionKind::PackedCmpEqU8x16
-            | SelectedInstructionKind::PackedCmpGtI8x16
-            | SelectedInstructionKind::PackedBitAndU8x16
-            | SelectedInstructionKind::PackedBitAndU32x4
-            | SelectedInstructionKind::PackedBitAndNotU32x4
-            | SelectedInstructionKind::PackedBitXorU32x4
-            | SelectedInstructionKind::PackedBitOrU32x4
-            | SelectedInstructionKind::PackedSubU8x16
-            | SelectedInstructionKind::PackedMinU8x16
-            | SelectedInstructionKind::PackedMaxU8x16
-            | SelectedInstructionKind::PackedCmpEqU32x4
-            | SelectedInstructionKind::PackedCmpGtI32x4
-            | SelectedInstructionKind::PackedDivF32x4
-            | SelectedInstructionKind::PackedAddF64x2
-            | SelectedInstructionKind::PackedSubF64x2
-            | SelectedInstructionKind::PackedMulF64x2
-            | SelectedInstructionKind::PackedDivF64x2
-            | SelectedInstructionKind::PackedCmpEqF32x4
-            | SelectedInstructionKind::PackedCmpLtF32x4
-            | SelectedInstructionKind::PackedCmpLeF32x4
-            | SelectedInstructionKind::PackedCmpEqF64x2
-            | SelectedInstructionKind::PackedCmpLtF64x2
-            | SelectedInstructionKind::PackedCmpLeF64x2
-            | SelectedInstructionKind::PackedMinF32x4
-            | SelectedInstructionKind::PackedMaxF32x4
-            | SelectedInstructionKind::PackedMinF64x2
-            | SelectedInstructionKind::PackedMaxF64x2
-            | SelectedInstructionKind::PackedMulHighI16x8
-            | SelectedInstructionKind::PackedMulHighRoundScaleI16x8
-            | SelectedInstructionKind::PackedAddU64x2
-            | SelectedInstructionKind::PackedSubU64x2
-            | SelectedInstructionKind::PackedMaxI16x8
-            | SelectedInstructionKind::PackedCmpEqI16x8
-            | SelectedInstructionKind::PackedSaturatingAddU8x16
-            | SelectedInstructionKind::PackedSaturatingSubU8x16
-            | SelectedInstructionKind::PackedSaturatingAddI8x16
-            | SelectedInstructionKind::PackedSaturatingSubI8x16
-            | SelectedInstructionKind::PackedSaturatingAddI16x8
-            | SelectedInstructionKind::PackedSaturatingSubI16x8
-            | SelectedInstructionKind::PackedSaturatingAddU16x8
-            | SelectedInstructionKind::PackedSaturatingSubU16x8
-            | SelectedInstructionKind::PackedMinI8x16
-            | SelectedInstructionKind::PackedMaxI8x16
-            | SelectedInstructionKind::PackedMinU16x8
-            | SelectedInstructionKind::PackedMaxU16x8
-            | SelectedInstructionKind::PackedMinI32x4
-            | SelectedInstructionKind::PackedMaxI32x4
-            | SelectedInstructionKind::PackedMinU32x4
-            | SelectedInstructionKind::PackedMaxU32x4
-            | SelectedInstructionKind::PackedAvgU8x16
-            | SelectedInstructionKind::PackedAvgU16x8
-            | SelectedInstructionKind::PackedMulHighU16x8
-            | SelectedInstructionKind::PackedMulAddWordsToI32x4
-            | SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8
-            | SelectedInstructionKind::PackedCmpEqU64x2
-            | SelectedInstructionKind::PackedCmpGtI64x2
-            | SelectedInstructionKind::PackedMulI32x4
-            | SelectedInstructionKind::PackedSubI32x4
-            | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
-            | SelectedInstructionKind::PackedConcatU8x8
-            | SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
-            | SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
-            | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8
-            | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating,
+            | SelectedInstructionKind::PackedCmpEqU8x16,
             _,
         ) => {
             matches!(
@@ -1328,13 +1245,7 @@ fn unaddressed_memory_kind_match(
             ) && fault_rw(effects, &[0, 1, 2], &[])
         }
         (
-            SelectedInstructionKind::PackedFmaF32x4
-            | SelectedInstructionKind::PackedSha256Rounds2
-            | SelectedInstructionKind::PackedFmaF64x2
-            | SelectedInstructionKind::PackedBitSelectF32x4
-            | SelectedInstructionKind::PackedTableLookup2U8x16
-            | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4
-            | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4
+            SelectedInstructionKind::PackedSha256Rounds2
             | SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4,
             _,
         ) => {
@@ -1348,40 +1259,8 @@ fn unaddressed_memory_kind_match(
                 },
             ) && fault_rw(effects, &[0, 1, 2, 3], &[])
         }
-        (SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. }, _) => {
-            matches!(
-                effects.memory,
-                MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
-                    left_pointer_operand: 0,
-                    right_pointer_operand: 1,
-                    destination_pointer_operand: 2,
-                },
-            ) && fault_rw(effects, &[0, 1, 2], &[3])
-        }
         (
-            SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { .. }
-            | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
-            | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
-            | SelectedInstructionKind::PackedShiftLeftU32x4 { .. }
-            | SelectedInstructionKind::PackedShiftRightLogicalU32x4 { .. }
-            | SelectedInstructionKind::PackedShiftLeftI16x8 { .. }
-            | SelectedInstructionKind::PackedShiftRightLogicalI16x8 { .. }
-            | SelectedInstructionKind::PackedShiftLeftU64x2 { .. }
-            | SelectedInstructionKind::PackedShiftRightLogicalU64x2 { .. }
-            | SelectedInstructionKind::PackedShiftLeftBytesU8x16 { .. }
-            | SelectedInstructionKind::PackedShiftRightBytesU8x16 { .. }
-            | SelectedInstructionKind::PackedShuffleU32x4 { .. }
-            | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
-            | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
-            | SelectedInstructionKind::PackedAbsI16x8
-            | SelectedInstructionKind::PackedAbsI8x16
-            | SelectedInstructionKind::PackedAbsI32x4
-            | SelectedInstructionKind::PackedSqrtF32x4
-            | SelectedInstructionKind::PackedNegF32x4
-            | SelectedInstructionKind::PackedSqrtF64x2
-            | SelectedInstructionKind::PackedConvertI32x4ToF32x4
-            | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating
-            | SelectedInstructionKind::PackedDeinterleave3U8x16
+            SelectedInstructionKind::PackedDeinterleave3U8x16
             | SelectedInstructionKind::PackedInterleave3U8x16
             | SelectedInstructionKind::PackedDeinterleave4U8x16
             | SelectedInstructionKind::PackedInterleave4U8x16
@@ -1396,12 +1275,7 @@ fn unaddressed_memory_kind_match(
                 },
             ) && fault_rw(effects, &[0, 1], &[])
         }
-        (
-            SelectedInstructionKind::PackedWidenU8x8ToI16x8
-            | SelectedInstructionKind::PackedLoadI16x4ZeroExtend
-            | SelectedInstructionKind::PackedWidenI16x4ToI32x4,
-            _,
-        ) => {
+        (SelectedInstructionKind::PackedLoadI16x4ZeroExtend, _) => {
             matches!(
                 effects.memory,
                 MachineEncodedMemoryEffect::PackedUnary8To16BytesV1 {
@@ -1410,47 +1284,7 @@ fn unaddressed_memory_kind_match(
                 },
             ) && fault_rw(effects, &[0, 1], &[])
         }
-        (
-            SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating
-            | SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating,
-            _,
-        ) => {
-            matches!(
-                effects.memory,
-                MachineEncodedMemoryEffect::PackedUnary16To8BytesV1 {
-                    source_pointer_operand: 0,
-                    destination_pointer_operand: 1,
-                },
-            ) && fault_rw(effects, &[0, 1], &[])
-        }
-        (
-            SelectedInstructionKind::PackedWidenU8x4ToI16x8
-            | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8,
-            _,
-        ) => {
-            matches!(
-                effects.memory,
-                MachineEncodedMemoryEffect::PackedUnary4To16BytesV1 {
-                    source_pointer_operand: 0,
-                    destination_pointer_operand: 1,
-                },
-            ) && fault_rw(effects, &[0, 1], &[])
-        }
-        (SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating, _) => {
-            matches!(
-                effects.memory,
-                MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 {
-                    source_pointer_operand: 0,
-                    destination_pointer_operand: 1,
-                },
-            ) && fault_rw(effects, &[0, 1], &[])
-        }
-        (
-            SelectedInstructionKind::PackedMovemaskU8x16
-            | SelectedInstructionKind::PackedMovemaskU32x4
-            | SelectedInstructionKind::PackedMovemaskU64x2,
-            _,
-        ) => {
+        (SelectedInstructionKind::PackedMovemaskU8x16, _) => {
             matches!(
                 effects.memory,
                 MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 {
@@ -1941,7 +1775,7 @@ fn non_return_effects_reject_missing_memory_effects_and_mismatched_addresses() {
         },
         Kind::AddressOffset { byte_offset: 8 },
         Kind::PackedLoad128 { byte_offset: 0 },
-        Kind::PackedUdotAddU8x16ToU32x4,
+        Kind::PackedSha256Rounds2,
     ] {
         assert_eq!(
             validate_non_return_effects(

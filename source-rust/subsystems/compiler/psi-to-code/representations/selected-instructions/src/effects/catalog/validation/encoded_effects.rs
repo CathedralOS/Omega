@@ -296,88 +296,41 @@ pub(super) fn validate_encoded_effects(
     if !implicit_uses_match {
         return Err(());
     }
+    // These operations still read and write memory in a single instruction.
+    // Their scratch registers are clobbers, never implicit inputs or results.
     if matches!(
         declaration.semantic,
-        packed_binary_without_register_write!() | MachineSemanticKind::PackedShuffleGeneralI16x8
-    ) && (declaration.memory != crate::MachineMemoryEffect::PackedBinary16BytesV1
-        || !matches!(
-            encoded.memory,
-            MachineEncodedMemoryEffect::PackedBinary16BytesV1 { .. }
-        )
-        || declaration.call != crate::MachineCallEffect::NoneV1
-        || !constraint.implicit_uses.is_empty()
-        || !constraint.implicit_defs.is_empty()
-        || constraint.clobbers.is_empty())
-    {
-        return Err(());
-    }
-    if matches!(declaration.semantic, packed_ternary_without_dot_product!())
-        && (declaration.memory != crate::MachineMemoryEffect::PackedTernary16BytesV1
-            || !matches!(
-                encoded.memory,
-                MachineEncodedMemoryEffect::PackedTernary16BytesV1 { .. }
-            )
-            || declaration.call != crate::MachineCallEffect::NoneV1
-            || !constraint.implicit_uses.is_empty()
-            || !constraint.implicit_defs.is_empty()
-            || constraint.clobbers.is_empty())
-    {
-        return Err(());
-    }
-    // Subset dispatch over the 600+ variant ISA `MachineSemanticKind` catalog for packed unary memory forms.
-    #[allow(clippy::wildcard_enum_match_arm)]
-    let expected_unary_memory = match declaration.semantic {
-        packed_unary_16_to_16!() => Some(crate::MachineMemoryEffect::PackedUnary16To16BytesV1),
-        MachineSemanticKind::PackedWidenU8x8ToI16x8
-        | MachineSemanticKind::PackedLoadI16x4ZeroExtend
-        | MachineSemanticKind::PackedWidenI16x4ToI32x4 => {
-            Some(crate::MachineMemoryEffect::PackedUnary8To16BytesV1)
-        }
-        MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating
-        | MachineSemanticKind::PackedNarrowI32x4ToI16x4Saturating => {
-            Some(crate::MachineMemoryEffect::PackedUnary16To8BytesV1)
-        }
-        MachineSemanticKind::PackedWidenU8x4ToI16x8
-        | MachineSemanticKind::PackedWidenDupU8x4ToI16x8 => {
-            Some(crate::MachineMemoryEffect::PackedUnary4To16BytesV1)
-        }
-        MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
-        | MachineSemanticKind::PackedMovemaskU8x16
-        | MachineSemanticKind::PackedMovemaskU32x4
-        | MachineSemanticKind::PackedMovemaskU64x2 => {
-            Some(crate::MachineMemoryEffect::PackedUnary16To4BytesV1)
-        }
-        _ => None,
-    };
-    if let Some(expected_memory) = expected_unary_memory {
+        packed_binary!()
+            | MachineSemanticKind::PackedSha256Rounds2
+            | packed_unary_16_to_16!()
+            | MachineSemanticKind::PackedLoadI16x4ZeroExtend
+            | MachineSemanticKind::PackedMovemaskU8x16
+    ) {
         let encoded_matches = matches!(
-            (declaration.semantic, encoded.memory),
+            (declaration.semantic, declaration.memory, encoded.memory),
             (
+                packed_binary!(),
+                crate::MachineMemoryEffect::PackedBinary16BytesV1,
+                MachineEncodedMemoryEffect::PackedBinary16BytesV1 { .. },
+            ) | (
+                MachineSemanticKind::PackedSha256Rounds2,
+                crate::MachineMemoryEffect::PackedTernary16BytesV1,
+                MachineEncodedMemoryEffect::PackedTernary16BytesV1 { .. },
+            ) | (
                 packed_unary_16_to_16!(),
+                crate::MachineMemoryEffect::PackedUnary16To16BytesV1,
                 MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 { .. },
             ) | (
-                MachineSemanticKind::PackedWidenU8x8ToI16x8
-                    | MachineSemanticKind::PackedLoadI16x4ZeroExtend
-                    | MachineSemanticKind::PackedWidenI16x4ToI32x4,
+                MachineSemanticKind::PackedLoadI16x4ZeroExtend,
+                crate::MachineMemoryEffect::PackedUnary8To16BytesV1,
                 MachineEncodedMemoryEffect::PackedUnary8To16BytesV1 { .. },
             ) | (
-                MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating
-                    | MachineSemanticKind::PackedNarrowI32x4ToI16x4Saturating,
-                MachineEncodedMemoryEffect::PackedUnary16To8BytesV1 { .. },
-            ) | (
-                MachineSemanticKind::PackedWidenU8x4ToI16x8
-                    | MachineSemanticKind::PackedWidenDupU8x4ToI16x8,
-                MachineEncodedMemoryEffect::PackedUnary4To16BytesV1 { .. },
-            ) | (
-                MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
-                    | MachineSemanticKind::PackedMovemaskU8x16
-                    | MachineSemanticKind::PackedMovemaskU32x4
-                    | MachineSemanticKind::PackedMovemaskU64x2,
+                MachineSemanticKind::PackedMovemaskU8x16,
+                crate::MachineMemoryEffect::PackedUnary16To4BytesV1,
                 MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 { .. },
             )
         );
-        if declaration.memory != expected_memory
-            || !encoded_matches
+        if !encoded_matches
             || declaration.call != crate::MachineCallEffect::NoneV1
             || !constraint.implicit_uses.is_empty()
             || !constraint.implicit_defs.is_empty()

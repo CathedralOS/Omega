@@ -103,6 +103,8 @@ fn effect_classification_requires_context_and_rejects_other_architecture() {
         MachineSemanticKind::NormalizedForeignCall,
         MachineSemanticKind::PortWrite,
         MachineSemanticKind::PrivilegedCrash,
+        MachineSemanticKind::PackedIntegerBinary512,
+        MachineSemanticKind::PackedFmaF32x16,
     ] {
         assert!(matches!(
             super::encoded_effects(semantic, true),
@@ -235,6 +237,43 @@ fn every_saturating_carrier_binds_its_shape_key_size_and_flags() {
                     );
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn packed_dot_products_keep_target_specific_register_effects() {
+    let constraints = constraints();
+    for (target, variant, key) in [
+        (
+            NativeTarget::linux_arm64(),
+            1,
+            crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG_NEON,
+        ),
+        (
+            NativeTarget::windows_arm64(),
+            1,
+            crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG_NEON,
+        ),
+        (
+            NativeTarget::macos_arm64(),
+            0,
+            crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG,
+        ),
+    ] {
+        let catalog = aarch64_machine_effect_catalog(target, &constraints).unwrap();
+        let mut expected = MachineEncodedEffects::fallthrough_v1(vec![0, 1, 2], vec![3]);
+        expected.implicit_unit_clobbers = constraints.constraint(key).unwrap().clobbers.clone();
+        for semantic in [
+            MachineSemanticKind::PackedUdotAddU8x16ToU32x4Reg,
+            MachineSemanticKind::PackedSdotAddI8x16ToI32x4Reg,
+        ] {
+            let declaration = catalog.declaration_by_semantic(semantic).unwrap();
+            assert_eq!(declaration.constraint, key);
+            assert_eq!(declaration.alternatives.len(), 1);
+            let alternative = &declaration.alternatives[0];
+            assert_eq!(alternative.key.variant, variant);
+            assert_eq!(alternative.encoded, expected);
         }
     }
 }

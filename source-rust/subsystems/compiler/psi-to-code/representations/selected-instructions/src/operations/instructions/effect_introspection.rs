@@ -267,18 +267,6 @@ macro_rules! with_plain_instruction_groups {
                 PackedSubI64x4Reg, PackedSubU64x2Reg, PackedSubU8x16Reg, PackedSubU8x32Reg,
                 PackedXorU8x32Reg,
             ];
-            (WRITE_MEM, VecIntAlu) => [
-                PackedAbsDiffI16x8, PackedAbsI16x8, PackedAbsI32x4, PackedAbsI8x16,
-                PackedAddI16x8, PackedAddU32x4, PackedAddU64x2, PackedAddU8x16, PackedAvgU16x8,
-                PackedAvgU8x16, PackedBitAndI16x8, PackedBitAndNotI16x8, PackedBitAndNotU32x4,
-                PackedBitAndU32x4, PackedBitAndU8x16, PackedBitOrU32x4, PackedBitOrU8x16,
-                PackedBitXorU32x4, PackedBitXorU64x2, PackedCmpEqI16x8, PackedCmpEqU32x4,
-                PackedCmpEqU64x2, PackedCmpEqU8x16, PackedCmpGtI16x8, PackedCmpGtI32x4,
-                PackedCmpGtI64x2, PackedCmpGtI8x16, PackedMaxI16x8, PackedMaxI32x4,
-                PackedMaxI8x16, PackedMaxU16x8, PackedMaxU32x4, PackedMaxU8x16, PackedMinI16x8,
-                PackedMinI32x4, PackedMinI8x16, PackedMinU16x8, PackedMinU32x4, PackedMinU8x16,
-                PackedSubI16x8, PackedSubI32x4, PackedSubU64x2, PackedSubU8x16,
-            ];
             (PURE_PACKED, VecF32Alu) => [
                 PackedAbsF32x4Reg, PackedAddF32x16, PackedAddF32x4Reg, PackedAddF32x8Reg,
                 PackedBitSelectF32x4Reg, PackedCmpEqF32x4Reg, PackedCmpF32x8Reg { .. },
@@ -291,26 +279,17 @@ macro_rules! with_plain_instruction_groups {
                 PackedCmpLtF64x2Reg, PackedMaxF64x2Reg, PackedMinF64x2Reg, PackedNegF64x2Reg,
                 PackedSubF64x2Reg,
             ];
-            (WRITE_MEM, VecF32Alu) => [
-                PackedAddF32x4, PackedBitSelectF32x4, PackedCmpEqF32x4, PackedCmpLeF32x4,
-                PackedCmpLtF32x4, PackedMaxF32x4, PackedMinF32x4, PackedNegF32x4, PackedSubF32x4,
-            ];
-            (WRITE_MEM, VecF64Alu) => [
-                PackedAddF64x2, PackedCmpEqF64x2, PackedCmpLeF64x2, PackedCmpLtF64x2,
-                PackedMaxF64x2, PackedMinF64x2, PackedSubF64x2,
-            ];
+            (WRITE_MEM, VecIntAlu) => [PackedCmpEqU8x16];
+            (WRITE_MEM, VecGprTransfer) => [PackedMovemaskU8x16];
+            (WRITE_MEM, VecMlaI16) => [PackedUsdotAddU8I8x16ToI32x4];
             (WRITE_MEM, VecCrypto) => [
                 PackedAesDecryptLastRound, PackedAesDecryptRound, PackedAesEncryptLastRound,
-                PackedAesEncryptRound, PackedClmulStepU64x2, PackedSha256Message1,
-                PackedSha256Message2, PackedSha256Rounds2,
+                PackedAesEncryptRound, PackedSha256Message1, PackedSha256Message2,
+                PackedSha256Rounds2,
             ];
             (WRITE_MEM, VecShuffleInLane) => [
-                PackedAlignRightBytesU8x16 { .. }, PackedConcatU8x8, PackedDeinterleave3U8x16,
-                PackedDeinterleave4U8x16, PackedInterleave3U8x16, PackedInterleave4U8x16,
-                PackedInterleave4U8x8, PackedShiftLeftBytesU8x16 { .. },
-                PackedShiftRightBytesU8x16 { .. }, PackedShuffleGeneralI16x8 { .. },
-                PackedShuffleI16x8 { .. }, PackedShuffleU32x4 { .. }, PackedTableLookup2U8x16,
-                PackedTblU8x16,
+                PackedDeinterleave3U8x16, PackedDeinterleave4U8x16, PackedInterleave3U8x16,
+                PackedInterleave4U8x16, PackedInterleave4U8x8,
             ];
             (PURE_PACKED, VecShuffleInLane) => [
                 PackedAlignRightBytesU8x16Reg { .. }, PackedAlignRightBytesU8x32Reg { .. },
@@ -345,18 +324,12 @@ macro_rules! with_plain_instruction_groups {
                 PackedConvertF32x8ToF16x8Reg, PackedConvertF32x8ToI32x8SaturatingReg,
                 PackedConvertI32x4ToF32x4Reg, PackedConvertI32x8ToF32x8Reg,
             ];
-            (WRITE_MEM, VecConvert) => [
-                PackedConvertF32x4ToI32x4Saturating, PackedConvertI32x4ToF32x4,
-            ];
             (PURE_PACKED, VecCopy) => [PackedCopy128Reg, PackedCopy256Reg, PackedCopy512Reg];
             (READ_MEM, VecLoad) => [
                 PackedDeinterleave3U8x16MemToRegs, PackedDeinterleave4U8x16MemToRegs,
                 PackedLoad128Indexed { .. }, PackedLoad256Indexed { .. },
                 PackedLoad32ScaledIndexed { .. }, PackedLoad32ZeroExtendIndexed,
                 PackedLoad64ZeroExtendIndexed { .. }, PackedLoadI16x4ZeroExtend,
-            ];
-            (WRITE_MEM, VecFpDiv) => [
-                PackedDivF32x4, PackedDivF64x2, PackedSqrtF32x4, PackedSqrtF64x2,
             ];
             (PURE_PACKED, VecFpDiv) => [
                 PackedDivF32x4Reg, PackedDivF64x2Reg, PackedSqrtF32x4Reg, PackedSqrtF64x2Reg,
@@ -368,7 +341,6 @@ macro_rules! with_plain_instruction_groups {
             (PURE_PACKED, VecFpFma) => [
                 PackedFmaF32x16, PackedFmaF32x4Reg, PackedFmaF32x8Reg, PackedFmaF64x2Reg,
             ];
-            (WRITE_MEM, VecFpFma) => [PackedFmaF32x4, PackedFmaF64x2];
             (PURE_PACKED_LICM, VecGprTransfer) => [
                 PackedFromGpr64Pair, PackedFromGpr64ZeroExtend, PackedHighToGpr64,
                 PackedLaneToGpr { .. }, PackedMovemaskU32x4Reg, PackedMovemaskU64x2Reg,
@@ -388,18 +360,8 @@ macro_rules! with_plain_instruction_groups {
             (PACKED_ZERO_128, VecZero) => [PackedMaterializeZero, PackedSseMaterializeZero];
             (PACKED_ZERO_256, VecZero) => [PackedMaterializeZero256];
             (PACKED_ZERO_512, VecZero) => [PackedMaterializeZero512];
-            (WRITE_MEM, VecGprTransfer) => [
-                PackedMovemaskU32x4, PackedMovemaskU64x2, PackedMovemaskU8x16,
-            ];
-            (WRITE_MEM, VecMlaI16) => [
-                PackedMulAddBytesU8I8SatToI16x8, PackedMulAddWordsToI32x4,
-                PackedSdotAddI8x16ToI32x4, PackedUdotAddU8x16ToU32x4, PackedUdotU8x16ToU32x4,
-                PackedUsdotAddU8I8x16ToI32x4,
-            ];
             (PURE_PACKED, VecMlaI32) => [PackedMulAddI32x4Reg, PackedMulSubI32x4Reg];
             (PURE_PACKED, VecF32Mul) => [PackedMulF32x16, PackedMulF32x4Reg, PackedMulF32x8Reg];
-            (WRITE_MEM, VecF32Mul) => [PackedMulF32x4];
-            (WRITE_MEM, VecF64Mul) => [PackedMulF64x2];
             (PURE_PACKED, VecF64Mul) => [PackedMulF64x2Reg];
             (PURE_PACKED, VecMulI16) => [
                 PackedMulHighI16x16Reg, PackedMulHighI16x8Reg,
@@ -411,11 +373,6 @@ macro_rules! with_plain_instruction_groups {
                 PackedWidenMulI16x4ToI32x4Reg, PackedWidenMulI32x2ToI64x2Reg,
                 PackedWidenMulU32x2ToU64x2Reg, PackedWidenMulU8x8ToU16x8Reg,
             ];
-            (WRITE_MEM, VecMulI16) => [
-                PackedMulHighI16x8, PackedMulHighRoundScaleI16x8, PackedMulHighU16x8,
-                PackedMulI16x8,
-            ];
-            (WRITE_MEM, VecMulI32) => [PackedMulI32x4];
             (PURE_PACKED, VecMulI32) => [PackedMulI32x4Reg, PackedMulI32x8Reg];
             (PURE_PACKED, VecNarrow) => [
                 PackedNarrowI16x16ToU8x32Reg, PackedNarrowI16x8ToU8x8SaturatingReg,
@@ -430,20 +387,8 @@ macro_rules! with_plain_instruction_groups {
                 PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. },
                 PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. },
             ];
-            (WRITE_MEM, VecNarrow) => [
-                PackedNarrowI16x8ToU8x4Saturating, PackedNarrowI16x8ToU8x8Saturating,
-                PackedNarrowI32x4ToI16x4Saturating, PackedNarrowPairI16x8ToU8x16Saturating,
-                PackedPackI32x4PairToI16x8Saturating,
-            ];
             (PURE_PACKED, VecPermuteCrossLane) => [
                 PackedPermute2x128I16x16Reg { .. }, PackedPermuteVarI32x8Reg,
-            ];
-            (WRITE_MEM, VecShift) => [
-                PackedRoundingShiftRightArithmeticI32x4 { .. }, PackedShiftLeftI16x8 { .. },
-                PackedShiftLeftU32x4 { .. }, PackedShiftLeftU64x2 { .. },
-                PackedShiftRightArithmeticI16x8 { .. }, PackedShiftRightArithmeticI32x4 { .. },
-                PackedShiftRightLogicalI16x8 { .. }, PackedShiftRightLogicalU32x4 { .. },
-                PackedShiftRightLogicalU64x2 { .. },
             ];
             (PURE_PACKED, VecShift) => [
                 PackedRoundingShiftRightArithmeticI32x4Reg { .. }, PackedShiftLanesI16x8Reg,
@@ -467,22 +412,9 @@ macro_rules! with_plain_instruction_groups {
                 PackedSaturatingSubU16x16Reg, PackedSaturatingSubU16x8Reg,
                 PackedSaturatingSubU8x16Reg, PackedSaturatingSubU8x32Reg,
             ];
-            (WRITE_MEM, VecSatAlu) => [
-                PackedSaturatingAddI16x8, PackedSaturatingAddI8x16, PackedSaturatingAddU16x8,
-                PackedSaturatingAddU8x16, PackedSaturatingSubI16x8, PackedSaturatingSubI8x16,
-                PackedSaturatingSubU16x8, PackedSaturatingSubU8x16,
-            ];
-            (WRITE_MEM, VecWidenHigh) => [
-                PackedWidenAddHighU8x16ToI16x8, PackedWidenHighI16x8ToI32x4,
-            ];
             (PURE_PACKED, VecWidenHigh) => [
                 PackedWidenAddHighU8x16ToI16x8Reg, PackedWidenHighI16x8ToI32x4Reg,
                 PackedWidenHighInLanesU8x32Reg, PackedWidenHighU8x16ToI16x8Reg,
-            ];
-            (WRITE_MEM, VecWiden) => [
-                PackedWidenAddLowU8x16ToI16x8, PackedWidenAddU8x8ToI16x8,
-                PackedWidenDupU8x4ToI16x8, PackedWidenI16x4ToI32x4, PackedWidenLowI16x8ToI32x4,
-                PackedWidenU8x4ToI16x8, PackedWidenU8x8ToI16x8,
             ];
             (PURE_PACKED, VecWiden) => [
                 PackedWidenAddU8x8ToI16x8Reg, PackedWidenDupU8x4ToI16x8Reg,

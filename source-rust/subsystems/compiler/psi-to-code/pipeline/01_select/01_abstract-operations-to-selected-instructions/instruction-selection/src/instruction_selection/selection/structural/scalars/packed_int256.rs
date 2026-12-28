@@ -1,7 +1,9 @@
 // Selects 256-bit and 512-bit packed integer (and f16x8<->f32x8) operations across AVX-512 VNNI, AVX2, and 128-bit chunked fallbacks.
 
 use super::super::*;
-use super::packed_f32x8::{push_typed_scratch, vec_u128_scalar_type, vec_u256_scalar_type};
+use super::packed_f32x8::{
+    finish_wide_result, push_typed_scratch, vec_u128_scalar_type, vec_u256_scalar_type,
+};
 use crate::instruction_selection::native_geometry::NativeFunction;
 use crate::instruction_selection::selection::reference_input;
 use selected_instructions::MachineSemanticKind;
@@ -817,7 +819,7 @@ pub(super) fn emit_int256(
     } else {
         Some(ensure_destination(builder)?)
     };
-    let before_instructions = builder.instructions.len();
+    let first_instruction = builder.instructions.len();
     for byte_offset in (0..vector_bytes).step_by(32) {
         let emit_load256 = |builder: &mut Builder<'_>,
                             input_index: usize|
@@ -1070,12 +1072,12 @@ pub(super) fn emit_int256(
                         &[destination, half],
                         provenance(row),
                     )?;
-                    builder.transport.pointers.push((result.place, destination));
                 } else {
                     builder
                         .transport
                         .push_packed_vector(result.place, 0, 16, half);
                 }
+                finish_wide_result(builder, row, result.place, destination, first_instruction);
                 return Ok(());
             }
             LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => {
@@ -1578,15 +1580,7 @@ pub(super) fn emit_int256(
                 .push_packed_vector(result.place, byte_offset, 32, vout);
         }
     }
-    if let Some(destination) = destination {
-        builder.transport.pointers.push((result.place, destination));
-    } else if builder.instructions.len() == before_instructions {
-        builder.pending_provenance.operations.push(row.operation);
-        builder
-            .pending_provenance
-            .work
-            .extend(row.work.iter().cloned());
-    }
+    finish_wide_result(builder, row, result.place, destination, first_instruction);
     Ok(())
 }
 
@@ -1631,6 +1625,7 @@ fn emit_integer_chunks_128(
     destination: Option<VirtualRegisterId>,
     vector_bytes: u32,
 ) -> Result<(), SelectedInstructionError> {
+    let first_instruction = builder.instructions.len();
     let vec_type = vec_u128_scalar_type();
     let store128 = builder.constraints.packed_store_128.ok_or_else(invalid)?;
 
@@ -2648,9 +2643,7 @@ fn emit_integer_chunks_128(
         _ => unreachable!(),
     }
 
-    if let Some(destination) = destination {
-        builder.transport.pointers.push((result.place, destination));
-    }
+    finish_wide_result(builder, row, result.place, destination, first_instruction);
     Ok(())
 }
 
@@ -2744,23 +2737,77 @@ mod tests {
         });
     }
 
+    fn chunk_result() -> terminal_psi::StructuralOperationResult {
+        terminal_psi::StructuralOperationResult {
+            place: PlaceId::new(3).unwrap(),
+            structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn resident_integer_bitcast_preserves_both_halves_and_records_work_once() {
+        use operation_evidence::provenance::WorkSettlement;
+        with_builder(NativeTarget::linux_arm64(), |builder, row| {
+            let source = PlaceId::new(1).unwrap();
+            let result = chunk_result();
+            let mut row = row.clone();
+            row.kind = LegalizedScalarInstructionKind::PackedIntegerUnary {
+                operation: Un::BitcastI16x16ToU8x32,
+                source: terminal_psi::StructuralArgument {
+                    place: source,
+                    access: StructuralAccess::SharedBorrow,
+                    path: Vec::new(),
+                },
+                result: result.clone(),
+            };
+            let settlement = WorkSettlement {
+                site: row.operation.into(),
+                units: 4,
+            };
+            row.work = vec![settlement].into();
+            let key = builder.constraints.packed_load_128.unwrap();
+            for offset in [0, 16] {
+                let half = push_typed_scratch(builder, key, 1, vec_u128_scalar_type()).unwrap();
+                builder
+                    .transport
+                    .push_packed_vector(source, offset, 16, half);
+            }
+            let mut inputs = [(None, source, 0, 0); 3];
+            inputs[0].3 = 32;
+            emit_integer_chunks_128(builder, &row, &result, &inputs, None, 32).unwrap();
+            for offset in [0, 16] {
+                let half = builder
+                    .transport
+                    .packed_vector_chunk(source, offset, 16)
+                    .unwrap();
+                assert_eq!(
+                    builder
+                        .transport
+                        .packed_vector_chunk(result.place, offset, 16),
+                    Some(half)
+                );
+            }
+            assert!(builder.instructions.is_empty());
+            assert!(builder.transport.memory.is_empty());
+            assert_eq!(builder.pending_provenance.operations, [row.operation]);
+            assert_eq!(builder.pending_provenance.work, [settlement]);
+        });
+    }
+
     #[test]
     fn chunked_permutation_keeps_both_results_in_registers() {
-        use terminal_psi::{StructuralArgument, StructuralMultiplicity, StructuralOperationResult};
+        use terminal_psi::StructuralArgument;
 
         with_builder(NativeTarget::linux_arm64(), |builder, row| {
             let values = PlaceId::new(1).unwrap();
             let indices = PlaceId::new(2).unwrap();
-            let result = StructuralOperationResult {
-                place: PlaceId::new(3).unwrap(),
-                structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
-            };
+            let result = chunk_result();
             let argument = |place| StructuralArgument {
                 place,
                 access: StructuralAccess::SharedBorrow,
@@ -2787,6 +2834,7 @@ mod tests {
                 (None, result.place, 0, 0),
             ];
             emit_integer_chunks_128(builder, &row, &result, &inputs, None, 32).unwrap();
+            assert!(builder.pending_provenance.is_empty());
             let mut lookups = builder.instructions.iter().filter(|instruction| {
                 instruction.kind == SelectedInstructionKind::PackedTableLookup2U8x16Reg
             });

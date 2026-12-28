@@ -1,9 +1,7 @@
-use super::super::super::request_validation::byte_loop_registers as loop_regs;
 use super::super::{
-    BINARY_MEM, Error, Family, Fast, FloatLanes, Insn, Kind, MINMAX_LEN, MachineAlternativeKey,
-    PackedSpec, RegisterViewId, ValidatedPhysicalRegisterModel, XMM0_TO_3, XMM01, check_alt,
-    fast_shuffle_reg, float_minmax_num_insns, mem_spec, pure_spec, resolve_xmms, vmovdqu_load,
-    vmovdqu_store, width_changes,
+    Error, Family, Fast, FloatLanes, Insn, Kind, MINMAX_LEN, MachineAlternativeKey, PackedSpec,
+    RegisterViewId, ValidatedPhysicalRegisterModel, XMM0_TO_3, XMM01, check_alt, fast_shuffle_reg,
+    float_minmax_num_insns, pure_spec, resolve_xmms, width_changes,
 };
 use super::{pair_to_xmm01_len, push_pair_to_xmm01};
 
@@ -15,7 +13,7 @@ pub(super) fn try_spec(
 ) -> Option<Result<PackedSpec, Error>> {
     let mut handled = true;
     let result = (|| -> Result<PackedSpec, Error> {
-        // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+        // Subset dispatch over the ISA instruction/alternative catalog.
         #[allow(clippy::wildcard_enum_match_arm)]
         match kind {
             Kind::PackedNegF32x4Reg => {
@@ -220,30 +218,16 @@ fn try_float_minmax_op(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Option<Result<PackedSpec, Error>> {
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    // Subset dispatch over the ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
-    let (family, is_max, lanes, is_reg) = match kind {
-        Kind::PackedMinF32x4 => (Family::PackedMinF32x4, false, FloatLanes::F32x4, false),
-        Kind::PackedMaxF32x4 => (Family::PackedMaxF32x4, true, FloatLanes::F32x4, false),
-        Kind::PackedMinF64x2 => (Family::PackedMinF64x2, false, FloatLanes::F64x2, false),
-        Kind::PackedMaxF64x2 => (Family::PackedMaxF64x2, true, FloatLanes::F64x2, false),
-        Kind::PackedMinF32x4Reg => (Family::PackedMinF32x4Reg, false, FloatLanes::F32x4, true),
-        Kind::PackedMaxF32x4Reg => (Family::PackedMaxF32x4Reg, true, FloatLanes::F32x4, true),
-        Kind::PackedMinF64x2Reg => (Family::PackedMinF64x2Reg, false, FloatLanes::F64x2, true),
-        Kind::PackedMaxF64x2Reg => (Family::PackedMaxF64x2Reg, true, FloatLanes::F64x2, true),
+    let (family, is_max, lanes) = match kind {
+        Kind::PackedMinF32x4Reg => (Family::PackedMinF32x4Reg, false, FloatLanes::F32x4),
+        Kind::PackedMaxF32x4Reg => (Family::PackedMaxF32x4Reg, true, FloatLanes::F32x4),
+        Kind::PackedMinF64x2Reg => (Family::PackedMinF64x2Reg, false, FloatLanes::F64x2),
+        Kind::PackedMaxF64x2Reg => (Family::PackedMaxF64x2Reg, true, FloatLanes::F64x2),
         _ => return None,
     };
     Some((|| {
-        if !is_reg {
-            let [left, right, destination] =
-                loop_regs::<3>(physical, alternative, family, operands, 3)?;
-            let mut instructions = Vec::with_capacity(3 + MINMAX_LEN);
-            instructions.push(vmovdqu_load(0, left, 0));
-            instructions.push(vmovdqu_load(1, right, 0));
-            instructions.extend(float_minmax_num_insns(is_max, lanes, 0));
-            instructions.push(vmovdqu_store(destination, 0, 0));
-            return Ok(mem_spec(instructions, operands, XMM0_TO_3, BINARY_MEM));
-        }
         check_alt(physical, alternative, family)?;
         let [left, right, destination] = resolve_xmms::<3>(physical, operands)?;
         let mut instructions = Vec::with_capacity(pair_to_xmm01_len(left, right) + MINMAX_LEN);
@@ -259,7 +243,7 @@ fn try_u16x8_extra_op(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Option<Result<PackedSpec, Error>> {
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    // Subset dispatch over the ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
     let (family, body_len) = match kind {
         Kind::PackedCmpGeU16x8Reg => (Family::PackedCmpGeU16x8Reg, 3),

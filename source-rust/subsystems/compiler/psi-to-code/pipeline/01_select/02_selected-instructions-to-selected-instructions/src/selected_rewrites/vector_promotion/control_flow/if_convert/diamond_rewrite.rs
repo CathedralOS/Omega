@@ -381,10 +381,11 @@ pub(super) fn if_convert_diamonds_core(
         ) else {
             continue;
         };
-        // A global interval for an arm-local definition need only hold
-        // when its own arm executes. Only query live-ins, including across
-        // multi-block arms and earlier conversions in the same pass.
-        let header_range = |register| {
+        // An arm-local definition's facts need only hold on its own path.
+        // Filter both endpoints of an order just like individual intervals,
+        // including across multi-block arms and earlier conversions.
+        let header = function.blocks[header_idx].id;
+        let header_facts = |register| {
             let ranges = ranges?;
             if multi_def_vregs.contains(&register) || speculated_definitions.contains(&register) {
                 return None;
@@ -409,8 +410,9 @@ pub(super) fn if_convert_diamonds_core(
             {
                 return None;
             }
-            ranges.range_at_block(register, function.blocks[header_idx].id)
+            Some(ranges)
         };
+        let header_range = |register| header_facts(register)?.range_at_block(register, header);
         if join_idx != else_join_idx {
             // Return-diamond if-conversion: both arms terminate in distinct
             // single-predecessor `Return` blocks with compatible GPR return
@@ -634,7 +636,8 @@ pub(super) fn if_convert_diamonds_core(
                         ArmSpeculationContext {
                             literal: speculation_site.as_ref(),
                             ordered_difference_pair,
-                            header_range: &header_range,
+                            header,
+                            header_facts: &header_facts,
                             has_feature_probe,
                         },
                     )
@@ -1190,7 +1193,8 @@ pub(super) fn if_convert_diamonds_core(
                         ArmSpeculationContext {
                             literal: speculation_site.as_ref(),
                             ordered_difference_pair,
-                            header_range: &header_range,
+                            header,
+                            header_facts: &header_facts,
                             has_feature_probe,
                         },
                     )

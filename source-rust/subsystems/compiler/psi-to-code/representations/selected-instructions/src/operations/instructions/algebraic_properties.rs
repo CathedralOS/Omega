@@ -1024,134 +1024,16 @@ impl SelectedInstructionKind {
             | Self::PackedStore256 { .. }
             | Self::PackedStore256Frame { .. }
             | Self::PackedStore256Indexed { .. } => BLOCKED.x86(Avx),
-            Self::PackedUdotU8x16ToU32x4 => BLOCKED.x86(Avx).arm(Arm::DotProd),
-            Self::PackedAbsDiffI16x8
-            | Self::PackedAbsI16x8
-            | Self::PackedAbsI32x4
-            | Self::PackedAbsI8x16
-            | Self::PackedAddF32x4
-            | Self::PackedAddF64x2
-            | Self::PackedAddI16x8
-            | Self::PackedAddU32x4
-            | Self::PackedAddU64x2
-            | Self::PackedAddU8x16
-            | Self::PackedAlignRightBytesU8x16 { .. }
-            | Self::PackedAvgU16x8
-            | Self::PackedAvgU8x16
-            | Self::PackedBitAndI16x8
-            | Self::PackedBitAndNotI16x8
-            | Self::PackedBitAndNotU32x4
-            | Self::PackedBitAndU32x4
-            | Self::PackedBitAndU8x16
-            | Self::PackedBitOrU32x4
-            | Self::PackedBitOrU8x16
-            | Self::PackedBitSelectF32x4
-            | Self::PackedBitXorU32x4
-            | Self::PackedBitXorU64x2
-            | Self::PackedCmpEqF32x4
-            | Self::PackedCmpEqF64x2
-            | Self::PackedCmpEqI16x8
-            | Self::PackedCmpEqU32x4
-            | Self::PackedCmpEqU64x2
-            | Self::PackedCmpEqU8x16
-            | Self::PackedCmpGtI16x8
-            | Self::PackedCmpGtI32x4
-            | Self::PackedCmpGtI64x2
-            | Self::PackedCmpGtI8x16
-            | Self::PackedCmpLeF32x4
-            | Self::PackedCmpLeF64x2
-            | Self::PackedCmpLtF32x4
-            | Self::PackedCmpLtF64x2
-            | Self::PackedConcatU8x8
-            | Self::PackedConvertF32x4ToI32x4Saturating
-            | Self::PackedConvertI32x4ToF32x4
-            | Self::PackedDivF32x4
-            | Self::PackedDivF64x2
+            Self::PackedCmpEqU8x16
             | Self::PackedLoad32ZeroExtend { .. }
             | Self::PackedLoad32ZeroExtendIndexed
             | Self::PackedLoad64ZeroExtend { .. }
             | Self::PackedLoadI16x4ZeroExtend
-            | Self::PackedMaxF32x4
-            | Self::PackedMaxF64x2
-            | Self::PackedMaxI16x8
-            | Self::PackedMaxI32x4
-            | Self::PackedMaxI8x16
-            | Self::PackedMaxU16x8
-            | Self::PackedMaxU32x4
-            | Self::PackedMaxU8x16
-            | Self::PackedMinF32x4
-            | Self::PackedMinF64x2
-            | Self::PackedMinI16x8
-            | Self::PackedMinI32x4
-            | Self::PackedMinI8x16
-            | Self::PackedMinU16x8
-            | Self::PackedMinU32x4
-            | Self::PackedMinU8x16
-            | Self::PackedMovemaskU32x4
-            | Self::PackedMovemaskU64x2
             | Self::PackedMovemaskU8x16
-            | Self::PackedMulAddBytesU8I8SatToI16x8
-            | Self::PackedMulAddWordsToI32x4
-            | Self::PackedMulF32x4
-            | Self::PackedMulF64x2
-            | Self::PackedMulHighI16x8
-            | Self::PackedMulHighRoundScaleI16x8
-            | Self::PackedMulHighU16x8
-            | Self::PackedMulI16x8
-            | Self::PackedMulI32x4
-            | Self::PackedNarrowI16x8ToU8x4Saturating
-            | Self::PackedNarrowI16x8ToU8x8Saturating
-            | Self::PackedNarrowI32x4ToI16x4Saturating
-            | Self::PackedNarrowPairI16x8ToU8x16Saturating
-            | Self::PackedNegF32x4
-            | Self::PackedPackI32x4PairToI16x8Saturating
-            | Self::PackedRoundingShiftRightArithmeticI32x4 { .. }
-            | Self::PackedSaturatingAddI16x8
-            | Self::PackedSaturatingAddI8x16
-            | Self::PackedSaturatingAddU16x8
-            | Self::PackedSaturatingAddU8x16
-            | Self::PackedSaturatingSubI16x8
-            | Self::PackedSaturatingSubI8x16
-            | Self::PackedSaturatingSubU16x8
-            | Self::PackedSaturatingSubU8x16
-            | Self::PackedSdotAddI8x16ToI32x4
-            | Self::PackedShiftLeftBytesU8x16 { .. }
-            | Self::PackedShiftLeftI16x8 { .. }
-            | Self::PackedShiftLeftU32x4 { .. }
-            | Self::PackedShiftLeftU64x2 { .. }
-            | Self::PackedShiftRightArithmeticI16x8 { .. }
-            | Self::PackedShiftRightArithmeticI32x4 { .. }
-            | Self::PackedShiftRightBytesU8x16 { .. }
-            | Self::PackedShiftRightLogicalI16x8 { .. }
-            | Self::PackedShiftRightLogicalU32x4 { .. }
-            | Self::PackedShiftRightLogicalU64x2 { .. }
-            | Self::PackedShuffleGeneralI16x8 { .. }
-            | Self::PackedShuffleI16x8 { .. }
-            | Self::PackedShuffleU32x4 { .. }
-            | Self::PackedSqrtF32x4
-            | Self::PackedSqrtF64x2
             | Self::PackedStore32 { .. }
             | Self::PackedStore32Indexed
             | Self::PackedStore64 { .. }
-            | Self::PackedSubF32x4
-            | Self::PackedSubF64x2
-            | Self::PackedSubI16x8
-            | Self::PackedSubI32x4
-            | Self::PackedSubU64x2
-            | Self::PackedSubU8x16
-            | Self::PackedTableLookup2U8x16
-            | Self::PackedTblU8x16
-            | Self::PackedUdotAddU8x16ToU32x4
-            | Self::PackedUsdotAddU8I8x16ToI32x4
-            | Self::PackedWidenAddHighU8x16ToI16x8
-            | Self::PackedWidenAddLowU8x16ToI16x8
-            | Self::PackedWidenAddU8x8ToI16x8
-            | Self::PackedWidenDupU8x4ToI16x8
-            | Self::PackedWidenHighI16x8ToI32x4
-            | Self::PackedWidenI16x4ToI32x4
-            | Self::PackedWidenLowI16x8ToI32x4
-            | Self::PackedWidenU8x4ToI16x8
-            | Self::PackedWidenU8x8ToI16x8 => BLOCKED.x86(Avx).arm(Arm::Neon),
+            | Self::PackedUsdotAddU8I8x16ToI32x4 => BLOCKED.x86(Avx).arm(Arm::Neon),
             Self::PackedBroadcastLoad128To256 { .. } | Self::PackedBroadcastLoad64To256 { .. } => {
                 BLOCKED.x86(Avx2)
             }
@@ -1163,8 +1045,6 @@ impl SelectedInstructionKind {
             | Self::PackedAesDecryptRound
             | Self::PackedAesEncryptLastRound
             | Self::PackedAesEncryptRound => BLOCKED.x86(X86::AesNi),
-            Self::PackedFmaF32x4 | Self::PackedFmaF64x2 => BLOCKED.x86(X86::Fma3).arm(Arm::Neon),
-            Self::PackedClmulStepU64x2 => BLOCKED.x86(X86::Pclmulqdq).arm(Arm::Pmull),
             Self::PackedSha256Message1 | Self::PackedSha256Message2 | Self::PackedSha256Rounds2 => {
                 BLOCKED.x86(X86::ShaNi)
             }
@@ -1364,7 +1244,7 @@ mod tests {
             $( ($effect:ident, $schedule:ident) => [
                 $( $variant:ident $({ $($named:tt)* })? $(( $($tuple:tt)* ))? ),+ $(,)?
             ]; )+) => {{
-                let examples: [Kind; 665] = [
+                let examples: [Kind; 544] = [
                     $( $( $sample!($variant), )+ )+
                     $( $( Kind::$extra $fields, )+ )+
                 ];
@@ -1411,15 +1291,8 @@ mod tests {
             [AtomicAccess] { form: crate::AtomicForm::ALL[0] }
             [ScalarFloatCompareFlags] { format: IeeeFloatFormat::Binary32 }
             [FloatResultPolicy] { form: FloatResultPolicyForm::ALL[0] }
-            [PackedShuffleI16x8, PackedShuffleGeneralI16x8, PackedShuffleI16x8Reg,
-                PackedShuffleGeneralI16x8Reg] { lanes: [0, 1, 2, 3, 4, 5, 6, 7] }
-            [PackedShiftRightArithmeticI16x8, PackedShiftRightArithmeticI32x4,
-                PackedRoundingShiftRightArithmeticI32x4, PackedShiftLeftU32x4,
-                PackedShiftRightLogicalU32x4, PackedShiftLeftI16x8,
-                PackedShiftRightLogicalI16x8, PackedShiftLeftU64x2,
-                PackedShiftRightLogicalU64x2, PackedShiftLeftBytesU8x16,
-                PackedShiftRightBytesU8x16, PackedAlignRightBytesU8x16,
-                PackedShiftRightArithmeticI16x8Reg, PackedShiftRightArithmeticI32x4Reg,
+            [PackedShuffleI16x8Reg, PackedShuffleGeneralI16x8Reg] { lanes: [0, 1, 2, 3, 4, 5, 6, 7] }
+            [PackedShiftRightArithmeticI16x8Reg, PackedShiftRightArithmeticI32x4Reg,
                 PackedRoundingShiftRightArithmeticI32x4Reg, PackedVexShiftLeftU32x4Reg,
                 PackedVexShiftRightArithmeticI32x4Reg, PackedShiftLeftU32x4Reg,
                 PackedShiftRightLogicalU32x4Reg, PackedShiftLeftI16x8Reg,
@@ -1436,7 +1309,7 @@ mod tests {
                 PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg] { count: 1 }
             [PackedExtract256Of512Reg] { high: false, linear_pack: false }
             [Vpternlogd128, Vpternlogd256, Vpternlogd512] { imm8: 0 }
-            [PackedShuffleU32x4, PackedShuffleU32x4Reg] { control: 0 }
+            [PackedShuffleU32x4Reg] { control: 0 }
             [AddressOffset, AddMemI64] { byte_offset: 0 }
             [PackedLoad32ScaledIndexed, PackedLoad64ZeroExtendIndexed, PackedLoad128Indexed,
                 PackedStore128Indexed, PackedLoad256Indexed, PackedStore256Indexed,

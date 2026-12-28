@@ -1,5 +1,25 @@
 use {omega}/language/core/hardware/cache_memory.omg as hints;
 
+// Stream sixteen bytes to the destination.
+public machine store_stream_u8x16<'into, 'from>(
+    destination: @'into mutable [u8; 16],
+    value: @'from [u8; 16]
+)
+    reaches none
+{
+    |hints|::store_stream_u8x16(destination, value);
+}
+
+// Stream eight single-precision values to the destination.
+public machine store_stream_f32x8<'into, 'from>(
+    destination: @'into mutable [f32; 8],
+    value: @'from [f32; 8]
+)
+    reaches none
+{
+    |hints|::store_stream_f32x8(destination, value);
+}
+
 // Request a read prefetch with temporal locality.
 public machine prefetch_read_t0(
     source: @[u8]

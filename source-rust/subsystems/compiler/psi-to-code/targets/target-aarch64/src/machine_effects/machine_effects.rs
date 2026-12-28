@@ -230,9 +230,7 @@ fn declaration(
     let variant = u32::from(
         matches!(
             semantic,
-            MachineSemanticKind::PackedUdotAddU8x16ToU32x4
-                | MachineSemanticKind::PackedSdotAddI8x16ToI32x4
-                | MachineSemanticKind::PackedUdotAddU8x16ToU32x4Reg
+            MachineSemanticKind::PackedUdotAddU8x16ToU32x4Reg
                 | MachineSemanticKind::PackedSdotAddI8x16ToI32x4Reg
         ) && !has_dotprod,
     );
@@ -482,14 +480,6 @@ fn encoded_and_size(
         source_pointer_operand: 0,
         destination_pointer_operand: 1,
     };
-    let unary_16_8 = MachineEncodedMemoryEffect::PackedUnary16To8BytesV1 {
-        source_pointer_operand: 0,
-        destination_pointer_operand: 1,
-    };
-    let unary_4_16 = MachineEncodedMemoryEffect::PackedUnary4To16BytesV1 {
-        source_pointer_operand: 0,
-        destination_pointer_operand: 1,
-    };
     let unary_16_4 = MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 {
         source_pointer_operand: 0,
         destination_pointer_operand: 1,
@@ -650,54 +640,9 @@ fn encoded_and_size(
                 effects.control = MachineEncodedControlEffect::ReturnIndirectRegisterV1 { target: view("x30")? };
                 (effects, exact(4))
             };
-            [PackedIntegerBinary512, PackedIntegerUnary512, PackedInsertHigh256Of512Reg,
-                PackedVexShiftLeftUniformI16x8Reg, PackedExtract256Of512Reg,
-                PackedWidenU8x32ToI16x32Reg, PackedBroadcastGpr512, PackedAddF32x16,
-                PackedMulF32x16, PackedFmaF32x16, PackedUsdotAddU8I8x64ToI32x16] => (packed_bin(&["q0", "q1"])?, exact(4));
-            [PackedAddI16x8, PackedSubI16x8, PackedAddU8x16, PackedMinI16x8, PackedCmpGtI16x8,
-                PackedBitAndI16x8, PackedBitAndNotI16x8, PackedAddU32x4, PackedBitXorU64x2,
-                PackedAddF32x4, PackedSubF32x4, PackedMulF32x4, PackedAbsDiffI16x8, PackedMulI16x8,
-                PackedTblU8x16, PackedAlignRightBytesU8x16, PackedBitOrU8x16, PackedCmpEqU8x16,
-                PackedCmpGtI8x16, PackedBitAndU8x16, PackedBitAndU32x4, PackedBitAndNotU32x4,
-                PackedBitXorU32x4, PackedBitOrU32x4, PackedSubU8x16, PackedMinU8x16, PackedMaxU8x16,
-                PackedCmpEqU32x4, PackedCmpGtI32x4, PackedDivF32x4, PackedAddF64x2, PackedSubF64x2,
-                PackedMulF64x2, PackedDivF64x2, PackedMinF32x4, PackedMaxF32x4, PackedMinF64x2,
-                PackedMaxF64x2, PackedCmpEqF32x4, PackedCmpLtF32x4, PackedCmpLeF32x4,
-                PackedCmpEqF64x2, PackedCmpLtF64x2, PackedCmpLeF64x2, PackedMulHighRoundScaleI16x8,
-                PackedAddU64x2, PackedSubU64x2, PackedMaxI16x8, PackedCmpEqI16x8,
-                PackedSaturatingAddU8x16, PackedSaturatingSubU8x16, PackedSaturatingAddI8x16,
-                PackedSaturatingSubI8x16, PackedSaturatingAddI16x8, PackedSaturatingSubI16x8,
-                PackedSaturatingAddU16x8, PackedSaturatingSubU16x8, PackedMinI8x16, PackedMaxI8x16,
-                PackedMinU16x8, PackedMaxU16x8, PackedMinI32x4, PackedMaxI32x4, PackedMinU32x4,
-                PackedMaxU32x4, PackedAvgU8x16, PackedAvgU16x8, PackedCmpEqU64x2, PackedCmpGtI64x2,
-                PackedMulI32x4, PackedSubI32x4, PackedConcatU8x8, PackedWidenAddU8x8ToI16x8,
-                PackedWidenAddLowU8x16ToI16x8, PackedWidenAddHighU8x16ToI16x8] => (packed_bin(&["q0", "q1"])?, exact(16));
-            [PackedShuffleI16x8] => (packed_bin(&["q0", "q1"])?, range(16, Some(20)));
-            [PackedPackI32x4PairToI16x8Saturating, PackedNarrowPairI16x8ToU8x16Saturating] => (packed_bin(&["q0", "q1"])?, exact(20));
-            [PackedMulHighI16x8, PackedMulHighU16x8, PackedMulAddWordsToI32x4] => (packed_bin(&["q0", "q1", "q2", "q3"])?, exact(24));
-            [PackedMulAddBytesU8I8SatToI16x8] => (packed_bin(&["q0", "q1", "q2", "q3"])?, exact(48));
-            [PackedUdotU8x16ToU32x4] => (packed_bin(&["q0", "q1", "q2"])?, exact(20));
-            [PackedClmulStepU64x2] => (packed_bin(&["q0", "q1", "q2"])?, exact(24));
-            [PackedFmaF32x4, PackedFmaF64x2, PackedBitSelectF32x4, PackedTableLookup2U8x16] => (packed_tern(&["q0", "q1", "q2"])?, exact(20));
-            [PackedUdotAddU8x16ToU32x4, PackedSdotAddI8x16ToI32x4] => (
-                packed_tern(if has_dotprod { &["q0", "q1", "q2"] } else { &["q0", "q1", "q2", "q3", "q4"] })?,
-                exact(if has_dotprod { 20 } else { 40 }),
-            );
+            [PackedCmpEqU8x16] => (packed_bin(&["q0", "q1"])?, exact(16));
             [PackedUsdotAddU8I8x16ToI32x4] => (packed_tern(&["q0", "q1", "q2", "q3", "q4", "q5"])?, exact(56));
-            [PackedShuffleGeneralI16x8] => (
-                mem_clobber(vec![0, 1, 2], vec![3], MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
-                    left_pointer_operand: 0, right_pointer_operand: 1, destination_pointer_operand: 2,
-                }, &["q0", "q1", "q2"])?,
-                exact(44),
-            );
-            [PackedMovemaskU8x16, PackedMovemaskU32x4, PackedMovemaskU64x2] => {
-                let bytes = match semantic {
-                    S::PackedMovemaskU8x16 => 52,
-                    S::PackedMovemaskU32x4 => 44,
-                    _ => 36,
-                };
-                (mem_clobber(vec![0, 1], vec![2], unary_16_4, &["q0", "q1"])?, exact(bytes))
-            };
+            [PackedMovemaskU8x16] => (mem_clobber(vec![0, 1], vec![2], unary_16_4, &["q0", "q1"])?, exact(52));
             [PackedStore128Streaming] => (vec_store_clobber(vec![0, 1], 16, &["q30", "q31"])?, exact(8));
             [PackedDeinterleave3U8x16MemToRegs] => (vec_load_clobber(vec![0], vec![1, 2, 3], 48, &["q28", "q29", "q30"])?, range(4, Some(16)));
             [PackedDeinterleave4U8x16MemToRegs] => (vec_load_clobber(vec![0], vec![1, 2, 3, 4], 64, &["q28", "q29", "q30", "q31"])?, range(4, Some(20)));
@@ -761,27 +706,9 @@ fn encoded_and_size(
                 PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg,
                 PackedNarrowPairI16x8ToU8x16SaturatingReg] => (plain_clobber(vec![0, 1], vec![2], &["q30", "q31"])?, range(8, Some(12)));
             [PackedShiftLeftBytesU8x16Reg, PackedShiftRightBytesU8x16Reg] => (plain_clobber(vec![0], vec![1], &["q30", "q31"])?, exact(8));
-            [PackedShiftLeftBytesU8x16, PackedShiftRightBytesU8x16] => (packed_unary(unary_16_16, &["q0", "q1"])?, exact(16));
-            [PackedShuffleU32x4] => (packed_unary(unary_16_16, &["q0", "q1"])?, range(12, Some(24)));
             [PackedDeinterleave3U8x16, PackedInterleave3U8x16] => (packed_unary(unary_16_16, &["q0", "q1", "q2"])?, exact(8));
             [PackedDeinterleave4U8x16, PackedInterleave4U8x16, PackedInterleave4U8x8] => (packed_unary(unary_16_16, &["q0", "q1", "q2", "q3"])?, exact(8));
-            [PackedAbsI16x8, PackedAbsI8x16, PackedAbsI32x4, PackedSqrtF32x4, PackedNegF32x4,
-                PackedSqrtF64x2, PackedConvertI32x4ToF32x4, PackedConvertF32x4ToI32x4Saturating,
-                PackedShiftRightArithmeticI16x8, PackedShiftRightArithmeticI32x4,
-                PackedRoundingShiftRightArithmeticI32x4, PackedShiftLeftU32x4,
-                PackedShiftRightLogicalU32x4, PackedShiftLeftI16x8, PackedShiftRightLogicalI16x8,
-                PackedShiftLeftU64x2, PackedShiftRightLogicalU64x2, PackedWidenLowI16x8ToI32x4,
-                PackedWidenHighI16x8ToI32x4] => (packed_unary(unary_16_16, &["q0"])?, exact(12));
-            [PackedWidenU8x8ToI16x8, PackedWidenI16x4ToI32x4, PackedLoadI16x4ZeroExtend] => (
-                packed_unary(unary_8_16, &["q0"])?,
-                exact(if semantic == S::PackedLoadI16x4ZeroExtend { 8 } else { 12 }),
-            );
-            [PackedNarrowI16x8ToU8x8Saturating, PackedNarrowI32x4ToI16x4Saturating] => (packed_unary(unary_16_8, &["q0"])?, exact(12));
-            [PackedWidenU8x4ToI16x8, PackedWidenDupU8x4ToI16x8] => (
-                packed_unary(unary_4_16, &["q0"])?,
-                exact(if semantic == S::PackedWidenDupU8x4ToI16x8 { 16 } else { 12 }),
-            );
-            [PackedNarrowI16x8ToU8x4Saturating] => (packed_unary(unary_16_4, &["q0"])?, exact(12));
+            [PackedLoadI16x4ZeroExtend] => (packed_unary(unary_8_16, &["q0"])?, exact(8));
             [ExactDivideU64, MultiplyHighU64, MultiplyHighI64, WrappingDivideI64, ExactDivideI64,
                 ByteViewAddress, AddShiftedLeftI64, ShiftedAluI32, ShiftedAluI64, BitwiseAndI64,
                 BitwiseOrI64, BitwiseXorI64, WrappingAddI64, WrappingSubtractI64,

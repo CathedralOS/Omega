@@ -333,6 +333,20 @@ fn convert_arithmetic_return(
         assert!(scratch.invalidated(output));
         assert!(!scratch.invalidated(right));
         assert!(!scratch.widened(SelectedBlockId(0)));
+        if let Some(order) = ranges.order_at_block(input, right, function.entry_block) {
+            let mut updated = Some(std::sync::Arc::new(ranges.clone()));
+            super::super::invalidate_hoisted_ranges(&mut updated, &scratch);
+            let mut updated = std::sync::Arc::unwrap_or_clone(updated.unwrap());
+            selected_instructions::compaction::compact_with_ranges(
+                &mut function,
+                Some(&mut updated),
+            );
+            updated.verify_for_function(&function).unwrap();
+            assert_eq!(
+                updated.order_at_block(input, right, function.entry_block),
+                Some(order)
+            );
+        }
     }
     converted
 }
@@ -522,6 +536,89 @@ fn exact_shift_speculation_requires_a_header_count_and_untied_operands() {
             let arm = &mut function.blocks[1].instructions;
             arm.push(copy);
             arm.swap(0, 1);
+        }
+    ));
+}
+
+#[test]
+fn exact_subtraction_combines_header_order_with_carrier_bounds() {
+    use operation_evidence::value_ranges::ValueOrder;
+    use selected_instructions::SelectedValueOrder;
+
+    let target = target::NativeTarget::macos_arm64();
+    let subtract = SelectedInstructionKind::ExactSubtractI64 {
+        obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+        accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]),
+    };
+    let signed = test_i64_scalar();
+    let unsigned = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let left = VirtualRegisterId(0);
+    let right = VirtualRegisterId(1);
+    let facts = |block, order, right_range: Option<ValueRange>| {
+        let mut ranges = SelectedValueRanges {
+            register_ranges: right_range
+                .into_iter()
+                .map(|range| (right, range))
+                .collect(),
+            block_offsets: [0; 4].into(),
+            block_entries: Default::default(),
+        };
+        ranges.set_order(SelectedValueOrder::from_entries([(
+            SelectedBlockId(block),
+            right,
+            left,
+            order,
+        )]));
+        ranges
+    };
+    let at_most = ValueOrder::LESS_OR_EQUAL;
+    let at_least = at_most.reversed();
+    for (scalar_type, order, bound, expected) in [
+        (unsigned, at_most, None, true),
+        (unsigned, ValueOrder::LESS, None, true),
+        (unsigned, at_least, None, false),
+        (unsigned, ValueOrder::EQUAL.negated(), None, false),
+        (signed, ValueOrder::EQUAL, None, true),
+        (signed, at_most, None, false),
+        // right <= left rules out underflow. A negative right operand
+        // would still allow MAX - (-1). The reverse order is symmetric.
+        (signed, at_most, ValueRange::new(0, 2), true),
+        (signed, at_most, ValueRange::new(-1, 2), false),
+        (signed, at_least, ValueRange::new(-2, 0), true),
+        (signed, at_least, ValueRange::new(-2, 1), false),
+    ] {
+        assert_eq!(
+            convert_arithmetic_return(
+                target,
+                scalar_type,
+                subtract,
+                &facts(0, order, bound),
+                |_| {}
+            ),
+            expected,
+            "{scalar_type:?} right {order:?} left with right in {bound:?}"
+        );
+    }
+
+    // An order local to the arm cannot authorize speculation into the header.
+    assert!(!convert_arithmetic_return(
+        target,
+        unsigned,
+        subtract,
+        &facts(1, at_most, None),
+        |_| {}
+    ));
+    let header = facts(0, at_most, None);
+    assert!(!convert_arithmetic_return(
+        target,
+        unsigned,
+        subtract,
+        &header,
+        |function| {
+            function.blocks[1].instructions[0]
+                .provenance
+                .obligations
+                .push(semantic_vocabulary::ObligationId::new(2).unwrap());
         }
     ));
 }

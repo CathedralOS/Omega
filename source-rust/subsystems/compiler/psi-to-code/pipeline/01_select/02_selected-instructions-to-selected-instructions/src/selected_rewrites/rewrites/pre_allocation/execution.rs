@@ -317,10 +317,12 @@ impl CandidateFrontier {
             .blocks
             .get(site.block_index)
             .ok_or(OptimizedPreAllocationCustodyError::CandidateFrontierMismatch)?;
-        let removed = previous_body_count
-            .checked_sub(block.instructions.len())
-            .filter(|removed| *removed <= 1)
-            .ok_or(OptimizedPreAllocationCustodyError::CandidateFrontierMismatch)?;
+        let removed = previous_body_count.saturating_sub(block.instructions.len());
+        let inserted = block.instructions.len().saturating_sub(previous_body_count);
+        if removed > 1 || inserted > crate::selected_rewrites::rewrites::load_forwarding::MAX_PREFIX
+        {
+            return Err(OptimizedPreAllocationCustodyError::CandidateFrontierMismatch);
+        }
         let revision = &mut self.function_revisions[site.function_index];
         *revision = revision
             .checked_add(1)
@@ -329,17 +331,17 @@ impl CandidateFrontier {
             if candidate.site.function_index != site.function_index {
                 continue;
             }
-            if removed != 0 && candidate.site.block_index == site.block_index {
-                let CandidatePosition::Body(removed_position) = site.position else {
+            if (removed != 0 || inserted != 0) && candidate.site.block_index == site.block_index {
+                let CandidatePosition::Body(edited) = site.position else {
                     return Err(OptimizedPreAllocationCustodyError::CandidateFrontierMismatch);
                 };
                 if let CandidatePosition::Body(position) = &mut candidate.site.position {
-                    if *position == removed_position {
+                    if *position == edited {
                         candidate.disposition = CandidateDisposition::Retired;
                         continue;
                     }
-                    if *position > removed_position {
-                        *position -= removed;
+                    if *position > edited {
+                        *position = *position - removed + inserted;
                     }
                 }
             }
@@ -353,7 +355,16 @@ impl CandidateFrontier {
         }
         self.pending
             .retain(|candidate| !matches!(candidate.disposition, CandidateDisposition::Retired));
-        if removed == 0 {
+        // Classify every instruction in the replacement, including any
+        // newly introduced extension that can itself be simplified.
+        if removed != 0 {
+            return Ok(());
+        }
+        for offset in 0..=inserted {
+            let mut site = site;
+            if let CandidatePosition::Body(position) = &mut site.position {
+                *position += offset;
+            }
             let instruction = site.instruction(plan)?;
             for (family_index, row) in PRE_ALLOCATION_RULE_CATALOG.iter().enumerate() {
                 if !self.policy.contains(row.payload().policy())
@@ -449,6 +460,12 @@ pub(crate) fn is_load_candidate(kind: SelectedInstructionKind) -> bool {
             kind,
             SelectedInstructionKind::Load64 { .. }
                 | SelectedInstructionKind::Load64Indexed
+                | SelectedInstructionKind::Load8Frame { .. }
+                | SelectedInstructionKind::Load16Frame { .. }
+                | SelectedInstructionKind::Load32Frame { .. }
+                | SelectedInstructionKind::Load64Frame { .. }
+                | SelectedInstructionKind::PackedLoad128Frame { .. }
+                | SelectedInstructionKind::PackedLoad128 { .. }
                 | SelectedInstructionKind::PackedLoad256 { .. }
                 | SelectedInstructionKind::PackedLoad512 { .. }
         )
@@ -1265,3 +1282,11 @@ mod address_fold_tests;
 #[cfg(test)]
 #[path = "stored_load_tests.rs"]
 mod stored_load_tests;
+
+#[cfg(test)]
+#[path = "frame_forwarding_tests.rs"]
+mod frame_forwarding_tests;
+
+#[cfg(test)]
+#[path = "frame_address_tests.rs"]
+mod frame_address_tests;

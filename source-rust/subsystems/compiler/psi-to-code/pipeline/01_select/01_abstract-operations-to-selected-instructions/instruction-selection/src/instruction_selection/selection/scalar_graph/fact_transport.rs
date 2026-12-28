@@ -847,6 +847,25 @@ fn instruction_strictly_normalizes_narrow_scalar(
     {
         return false;
     }
+    // A folded AND on an ABI input discards unspecified upper bits just
+    // like an extension when the entire mask fits the nonnegative carrier.
+    // Do not clear taint after arbitrary arithmetic (e.g. a right shift
+    // could already have moved an unspecified bit into the low word).
+    if matches!(
+        source_register.origin,
+        VirtualRegisterOrigin::EntryParameter { .. }
+    ) && let ScalarType::Integer(integer) = source_register.scalar_type
+        && let Some(bits) = integer.bits()
+        && (1..64).contains(&bits)
+    {
+        let magnitude_bits = bits - u16::from(integer.sign() == IntegerSign::Signed);
+        if let SelectedInstructionKind::BitwiseAndI64Mask { width } = instruction.kind {
+            return width > 0 && u16::from(width) <= magnitude_bits;
+        }
+        if let SelectedInstructionKind::BitwiseAndI64Immediate { mask } = instruction.kind {
+            return 64 - mask.leading_zeros() <= u32::from(magnitude_bits);
+        }
+    }
     instruction_normalizes_narrow_scalar(instruction, source_register.scalar_type)
 }
 
@@ -1157,16 +1176,34 @@ fn build_selected_value_ranges(
             })
             .collect();
         registers_by_value.sort_unstable();
-        // Require one canonical register per operand. This rejects
-        // ambiguous aliases and keeps the number of pairs linear.
-        let unique_register = |value| {
+        // A parameter can have both its ABI register and a working copy.
+        // Both passed the canonical, single-definition and normalization
+        // checks. Keep the relation when either survives copy removal, but
+        // never expand arbitrary alias sets into a Cartesian product.
+        let order_registers = |value| {
             let start = registers_by_value.partition_point(|row| row.0 < value);
-            let &(candidate, register) = registers_by_value.get(start)?;
-            (candidate == value
-                && registers_by_value
-                    .get(start + 1)
-                    .is_none_or(|row| row.0 != value))
-            .then_some(register)
+            let tail = &registers_by_value[start..];
+            let candidates = &tail[..tail.partition_point(|row| row.0 == value)];
+            match candidates {
+                [_] => candidates,
+                [(_, first), (_, second)] => {
+                    let first = &selected.virtual_registers[first.0 as usize];
+                    let second = &selected.virtual_registers[second.0 as usize];
+                    if first.scalar_type == second.scalar_type
+                        && first.class == second.class
+                        && matches!(first.origin, VirtualRegisterOrigin::EntryParameter { .. })
+                        && matches!(
+                            second.origin,
+                            VirtualRegisterOrigin::InstructionResult { .. }
+                        )
+                    {
+                        candidates
+                    } else {
+                        &[]
+                    }
+                }
+                _ => &[],
+            }
         };
 
         let mut offsets_scratch: Vec<u32> = Vec::with_capacity(selected.blocks.len() + 1);
@@ -1199,10 +1236,11 @@ fn build_selected_value_ranges(
                     .iter()
                     .take_while(|row| row.0 == source_block_index)
                 {
-                    if let (Some(left), Some(right)) =
-                        (unique_register(left), unique_register(right))
-                    {
-                        orders.push((block.id, left, right, order));
+                    let right_registers = order_registers(right);
+                    for &(_, left_register) in order_registers(left) {
+                        for &(_, right_register) in right_registers {
+                            orders.push((block.id, left_register, right_register, order));
+                        }
                     }
                 }
                 for &(source_value, refined_range) in
@@ -1363,8 +1401,15 @@ mod tests {
         machine: MachineId,
         parameter_value: ValueId,
     ) -> LegalizedScalarFunction {
-        let parameter_shape =
-            calling_conventions::ValueShape::for_closed_integer(closed_u8_integer()).unwrap();
+        integer_parameter_source(machine, parameter_value, closed_u8_integer())
+    }
+
+    fn integer_parameter_source(
+        machine: MachineId,
+        parameter_value: ValueId,
+        integer: ClosedIntegerType,
+    ) -> LegalizedScalarFunction {
+        let parameter_shape = calling_conventions::ValueShape::for_closed_integer(integer).unwrap();
         let call_plan = calling_conventions::evaluate_call_plan(
             calling_conventions::CallingPolicy::SystemVAMD64,
             &calling_conventions::CallSignature {
@@ -1381,7 +1426,7 @@ mod tests {
             call_plan,
             parameters: vec![legalized_operations::LegalizedScalarParameter {
                 value: parameter_value,
-                scalar_type: closed_u8_type(),
+                scalar_type: ClosedScalarType::Integer(integer),
                 definition_site: ValueDefinitionSite::FunctionParameter(0),
                 placement: parameter_placement,
             }],
@@ -1524,6 +1569,195 @@ mod tests {
                 },
             }],
         )
+    }
+
+    #[test]
+    fn folded_bitwise_and_shift_inputs_keep_their_scoped_ranges_after_selection() {
+        use LegalizedScalarInstructionKind as Scalar;
+        use SelectedInstructionKind as Kind;
+        let machine = MachineId::new(1).unwrap();
+        let input = ValueId::new(1).unwrap();
+        let literal = ValueId::new(2).unwrap();
+        let result = ValueId::new(3).unwrap();
+        let check = |integer: ClosedIntegerType,
+                     bounds: Option<ValueRange>,
+                     constant: u64,
+                     operation,
+                     selected_kind,
+                     external,
+                     expected| {
+            let mut source = integer_parameter_source(machine, input, integer);
+            let scalar_type = ClosedScalarType::Integer(integer);
+            let constant = match integer.sign() {
+                IntegerSign::Signed => IntegerValue::Signed(constant.into()),
+                IntegerSign::Unsigned => IntegerValue::Unsigned(constant.into()),
+            };
+            let block = source.entry_block;
+            let define = |node: u32, value, kind| LegalizedScalarInstruction {
+                operation: OperationId::new(u64::from(node) + 1).unwrap(),
+                result: Some(LegalizedValueDefinition {
+                    value,
+                    scalar_type,
+                    definition_site: ValueDefinitionSite::Node { block, node },
+                }),
+                kind,
+                work: Default::default(),
+                effect: EffectLink {
+                    input: 0,
+                    output: 0,
+                },
+                ownership: Default::default(),
+            };
+            source.blocks[0].instructions = vec![
+                define(0, literal, Scalar::Constant(constant)),
+                define(1, result, operation),
+            ];
+            let proved = ProvedValueRanges::from_entries(vec![(
+                machine,
+                MachineValueRanges {
+                    parameters: bounds.map(|range| (input, range)).into_iter().collect(),
+                    return_range: None,
+                },
+            )]);
+            let scoped =
+                ScopedValueRanges::analyze(&source, proved.machine(machine), Some(&proved));
+            // The literal has been folded away, so there is no constant
+            // register to recover it from in the next stage.
+            let mut selected = build_narrow_entry_selected_function(
+                machine,
+                input,
+                selected_kind,
+                SelectedInstructionProvenance::default(),
+            );
+            for register in &mut selected.virtual_registers {
+                register.scalar_type = scalar_type.as_checking();
+            }
+            selected.virtual_registers[1].origin = VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(0),
+                source_value: result,
+            };
+            let mut definitions = ValueDefinitionTable::default();
+            definitions.push((
+                result,
+                VirtualRegisterId(1),
+                source.blocks[0].instructions[1]
+                    .result
+                    .unwrap()
+                    .definition_site,
+                scalar_type,
+            ));
+            let transport = project_function_selection_transport(
+                &selected,
+                &source,
+                &scoped,
+                &proved,
+                external,
+                &SelectionFactTracking::from_builder(&definitions, &selected),
+            );
+            let ranges = transport.selected_value_ranges.as_deref();
+            if let Some(ranges) = ranges {
+                verify_selected_function_value_ranges(&selected, ranges).unwrap();
+                if external {
+                    assert_eq!(ranges.register_range(VirtualRegisterId(0)), None);
+                }
+            }
+            assert_eq!(
+                ranges.and_then(
+                    |facts| facts.range_at_block(VirtualRegisterId(1), selected.entry_block)
+                ),
+                expected,
+                "{integer:?} {selected_kind:?}"
+            );
+        };
+        let unsigned32 = ClosedIntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let signed = ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap();
+        for (left, right) in [(input, literal), (literal, input)] {
+            let union = || Scalar::BitwiseOr { left, right };
+            for integer in [unsigned32, closed_u64_integer()] {
+                let maximum = (1_i128 << integer.bits()) - 1;
+                for mask in [0, 1, 128] {
+                    check(
+                        integer,
+                        None,
+                        mask,
+                        union(),
+                        Kind::BitwiseOrI64Immediate { mask },
+                        false,
+                        ValueRange::new(mask.into(), maximum),
+                    );
+                }
+                check(
+                    integer,
+                    None,
+                    63,
+                    Scalar::BitwiseAnd { left, right },
+                    Kind::BitwiseAndI64Mask { width: 6 },
+                    integer == unsigned32,
+                    ValueRange::new(0, 63),
+                );
+            }
+            check(
+                signed,
+                ValueRange::new(3, 8),
+                4,
+                union(),
+                Kind::BitwiseOrI64Immediate { mask: 4 },
+                false,
+                ValueRange::new(4, 15),
+            );
+            check(
+                signed,
+                ValueRange::new(-10, -1),
+                1,
+                union(),
+                Kind::BitwiseOrI64Immediate { mask: 1 },
+                false,
+                ValueRange::new(i64::MIN.into(), i64::MAX.into()),
+            );
+            check(
+                signed,
+                None,
+                63,
+                Scalar::BitwiseAnd { left, right },
+                Kind::BitwiseAndI64Mask { width: 6 },
+                false,
+                ValueRange::new(0, 63),
+            );
+            check(
+                unsigned32,
+                None,
+                42,
+                Scalar::BitwiseAnd { left, right },
+                Kind::BitwiseAndI64Immediate { mask: 42 },
+                true,
+                ValueRange::new(0, 42),
+            );
+        }
+        check(
+            closed_u64_integer(),
+            ValueRange::new(128, 511),
+            3,
+            Scalar::WrappingShiftRight {
+                value: input,
+                count: literal,
+            },
+            Kind::ShiftRightU64Immediate { shift: 3 },
+            false,
+            ValueRange::new(16, 63),
+        );
+        // OR cannot normalize an external narrow input, even with bit zero set.
+        check(
+            unsigned32,
+            None,
+            1,
+            Scalar::BitwiseOr {
+                left: input,
+                right: literal,
+            },
+            Kind::BitwiseOrI64Immediate { mask: 1 },
+            true,
+            None,
+        );
     }
 
     #[test]
@@ -2674,6 +2908,42 @@ mod tests {
             valid_ranges.order_at_block(limit, input, SelectedBlockId(2)),
             Some(ValueOrder::LESS_OR_EQUAL)
         );
+
+        // Selection may retain the ABI parameter and its working copy. A
+        // same-value copy must not make either direction of the order disappear.
+        let mut copied = valid_selected.clone();
+        let working = VirtualRegisterId(2);
+        let copy = SelectedInstruction {
+            kind: SelectedInstructionKind::CopyI64,
+            operands: [operand_use(0, input), operand_def(1, working)].into(),
+            ..unit_return_instruction(4)
+        };
+        let working_register = VirtualRegister {
+            id: working,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: copy.id,
+                source_value: parameter_value,
+            },
+            ..copied.virtual_registers[0].clone()
+        };
+        copied.virtual_registers.push(working_register);
+        copied.blocks[0].instructions.push(copy);
+        let copied_ranges = project_function_selection_transport(
+            &copied, &source, &scoped, &proved, false, &tracking,
+        )
+        .selected_value_ranges
+        .unwrap();
+        verify_selected_function_value_ranges(&copied, &copied_ranges).unwrap();
+        for register in [input, working] {
+            assert_eq!(
+                copied_ranges.order_at_block(register, limit, SelectedBlockId(1)),
+                Some(ValueOrder::LESS)
+            );
+            assert_eq!(
+                copied_ranges.order_at_block(register, limit, SelectedBlockId(0)),
+                None
+            );
+        }
 
         // Negative case 1: duplicated `SelectedBlockOrigin::Source(then_block)` MUST be excluded.
         let mut duplicated_selected = valid_selected.clone();
