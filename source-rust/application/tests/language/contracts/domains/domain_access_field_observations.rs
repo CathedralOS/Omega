@@ -420,7 +420,7 @@ public data BackingWindow [linear]
     requires |region|::no_wrap(self.base, self.length) {
     base: address;
     length: u64;
-    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
 public WordLayout satisfies |layout|::Layout<Word> {
@@ -460,7 +460,7 @@ public TestBacking satisfies |backing|::BackingAcquisition<BackingRole, |region|
     reaches none {
         let _host: @mutable BackingHost = host;
         let { base, length } = request;
-        let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
+        let raw: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
         transition base != 0 && length <= 1048576u64 && base <= 18446744073708503039 {
             true -> |backing|::BackingOutcome::Acquired {
                 mapping: |backing|::AcquiredRegion {
@@ -476,7 +476,7 @@ public TestBacking satisfies |backing|::BackingAcquisition<BackingRole, |region|
 }
 
 machine reject_window<base: address, length: u64>(
-    raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length>
+    raw: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length>
 ) -> |backing|::BackingOutcome<|region|::ActiveVirtual, BackingTicket, u64>
     reaches none {
     let {} = raw;
@@ -485,7 +485,7 @@ machine reject_window<base: address, length: u64>(
 
 machine discard_window(window: BackingWindow) reaches none {
     let { base, length, region as r } = move window;
-    let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
+    let raw: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
     let {} = raw;
 }
 
@@ -518,8 +518,8 @@ machine main() crashes? Trap crashes? Abort {
             },
             |backing|::BackingOutcome::AcquiredZeroed { mapping } -> {
                 let { base, length, region as zeroed, ticket as _ } = move mapping;
-                let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
-                    |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
+                let unknown: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+                    |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, base, length>(move zeroed);
                 let vacant: BackingWindow = BackingWindow { base: base, length: length, region: move unknown };
                 match vacant.base == addr && vacant.length == CAPACITY {
                     true -> partition(move vacant, addr),
@@ -536,8 +536,8 @@ machine main() crashes? Trap crashes? Abort {
         let left_length: u64 = WORD_SIZE;
         let right_length: u64 = 40u64;
         let right_base: address = base + left_length;
-        let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, left_length, right_base, right_length> =
-            |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, left_length, right_base, right_length>(move r);
+        let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, left_length, right_base, right_length> =
+            |region|::split_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length, left_length, right_base, right_length>(move r);
         let { left, right } = move parts;
         let first: BackingWindow = exercise(BackingWindow { base: base, length: left_length, region: move left });
         let second: BackingWindow = BackingWindow { base: right_base, length: right_length, region: move right };
@@ -559,14 +559,14 @@ requires vacant.length == WORD_SIZE, embed(WORD_SIZE) == embed(size_of::<Word>()
 ensures result.base == vacant.base, result.length == vacant.length
 crashes? Trap {
     let { base, length, region as r } = move vacant;
-    let seeded: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable> =
+    let seeded: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable> =
         |resident|::initialize::<|region|::UnknownFill, Word, base, length>(base, move r, Word { prefix: 101, value: 17, suffix: 103 });
     let extracted: |resident|::MovedOut<|region|::ActiveVirtual, Word, base, length> =
         |resident|::move_out::<Word, base, length>(base, move seeded);
     let { value as word_in_slot, vacated } = move extracted;
     mutable retained: Word = move word_in_slot;
     let before: u64 = update_placed(@mutable retained);
-    let restored: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable> =
+    let restored: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable> =
         |resident|::initialize::<|region|::UnknownFill, Word, base, length>(base, move vacated, move retained);
     let final_out: |resident|::MovedOut<|region|::ActiveVirtual, Word, base, length> =
         |resident|::move_out::<Word, base, length>(base, move restored);
@@ -692,7 +692,7 @@ fn resident_access_lifecycle_refuses_forged_vacancy_and_unproved_no_wrap() {
         (
             "forged Region::Backed cast",
             "        mutable host: BackingHost = BackingHost {};\n        match |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(\n            @mutable host,\n            BackingRequest { base: addr, length: CAPACITY }\n        ) {",
-            "        let cap: u64 = CAPACITY;\n        let forged_raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, addr, cap> = |region|::Region {};\n        let forged: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, addr, cap> in |region|::Region::Backed & |region|::Region::Vacant = forged_raw as + |region|::Region::Backed + |region|::Region::Vacant;\n        let _discard: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, addr, cap> = forged as - |region|::Region::Backed - |region|::Region::Vacant;\n        let {} = _discard;\n        mutable host: BackingHost = BackingHost {};\n        match |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(\n            @mutable host,\n            BackingRequest { base: addr, length: CAPACITY }\n        ) {",
+            "        let cap: u64 = CAPACITY;\n        let forged_raw: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, addr, cap> = |region|::Region {};\n        let forged: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, addr, cap> in |region|::Region::Backed & |region|::Region::Vacant = forged_raw as + |region|::Region::Backed + |region|::Region::Vacant;\n        let _discard: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, addr, cap> = forged as - |region|::Region::Backed - |region|::Region::Vacant;\n        let {} = _discard;\n        mutable host: BackingHost = BackingHost {};\n        match |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(\n            @mutable host,\n            BackingRequest { base: addr, length: CAPACITY }\n        ) {",
             "fresh content needs an authorized introduction: this cast adds",
         ),
         (

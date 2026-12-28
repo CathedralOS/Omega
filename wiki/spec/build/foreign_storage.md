@@ -149,6 +149,13 @@ view routes through Omega's existing storage-view path:
    alignment, and representation compatibility for that exact range, producing
    the checked `@Value` view while retaining the storage loan and issuer provenance.
 
+`BackedRange<Mode>` retains the exact mode of its active virtual region.
+The shared view accepts `Access::ReadOnly` and `Access::ReadWrite` and
+rejects `Access::Unmapped` before requesting a profile. The mutable view
+requires exclusive custody of `BackedRange<Access::ReadWrite>`. The
+selected profile and field policies may further restrict either loan.
+Neither operation issues vacancy or consumes the backing.
+
 When that `@Value` view supplies the table formal of a
 [function-table binding](foreign_bindings.md#function-table-bindings), native
 binding verification traces the view through `|access|::view_backing` back to the

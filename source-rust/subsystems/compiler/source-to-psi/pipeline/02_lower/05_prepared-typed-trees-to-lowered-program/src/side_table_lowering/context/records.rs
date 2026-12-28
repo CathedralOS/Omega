@@ -834,6 +834,19 @@ impl<'a> SideTableContext<'a> {
             .type_parameters(definition.type_parameters);
         for ((parameter, required), supplied) in declarations.iter().zip(parameters).zip(arguments)
         {
+            if let (CanonicalGenericArg::Raw(left), CanonicalGenericArg::Raw(right)) =
+                (required, supplied)
+                && left != right
+                && self.nullary_index_case(*left).is_some()
+                && self.nullary_index_case(*right).is_some()
+            {
+                let parameter = parameter.name.as_str(self.syntax);
+                let needs = self.nominal_index_label(required)?;
+                let given = self.nominal_index_label(supplied)?;
+                return Some(format!(
+                    "type mismatch: `{name}` requires `{parameter} = {needs}` but this value supplies `{given}`"
+                ));
+            }
             match (required, supplied) {
                 (
                     CanonicalGenericArg::ConstU64(required),

@@ -161,16 +161,21 @@ fn the_installed_provider_survives_a_product_dependency_wait() {
         let (prior, guard) = if read_first {
             (
                 "    let prior: address = |image|::ProgramImage::retained_suffix_start();\n",
-                "prior == observed && observed == expected_offset()",
+                "prior == observed && observed == expected",
             )
         } else {
-            ("", "observed == expected_offset()")
+            ("", "observed == expected")
         };
         let source = |backing| {
             let build = build_for(backing);
             assert!(build.contains(read) && build.contains("observed == 64"));
             let build = build
-                .replace(read, &format!("{prior}{wait}\n{read}"))
+                .replace(
+                    read,
+                    &format!(
+                        "{prior}{wait}\n{read}\n    let expected: address = expected_offset();"
+                    ),
+                )
                 .replace("observed == 64", guard);
             format!(
                 "use {{omega}}/build/dependency.omg;\n{build}\nmachine expected_offset() -> address {{ 64 }}\n"

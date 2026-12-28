@@ -4,7 +4,7 @@ data Storage [linear]
     requires |region|::no_wrap(self.base, self.length) {
     base: address;
     length: u64;
-    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed;
 }
 
 domain Storage::Occupied;

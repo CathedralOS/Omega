@@ -40,7 +40,8 @@ public machine return_to_firmware(
     session_token: |session|::EfiBootSession in |session|::EfiBootSession::Active,
     status: u64
 ) -> |session|::EfiReturn in |session|::EfiReturn::PreExitReturn
-    reaches none {
+    reaches none
+{
     |session|::return_to_firmware(session_token, status)
 }
 
@@ -75,14 +76,14 @@ public data UefiRootRequest {
     base: address;
     length: u64;
 }
-public data UefiRootRegion = |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, UefiRootTicket>;
+public data UefiRootRegion = |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, UefiRootTicket>;
 
 // Returning `UefiApplicationEntry` image grant: occupied (non-vacant)
 // `ReadOnly` region in `Region::Backed`.
 public data InstalledImageRegion [linear] {
     base: address;
     length: u64;
-    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, base, length> in |region|::Region::Backed;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::UnknownFill, base, length> in |region|::Region::Backed;
     ticket: UefiRootTicket;
 }
 
@@ -91,7 +92,7 @@ public data InstalledImageRegion [linear] {
 public data InitialVacantRegion [linear] {
     base: address;
     length: u64;
-    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
     ticket: UefiRootTicket;
 }
 
@@ -214,7 +215,8 @@ machine uefi_x86_64_plan(
         image: u64,
         initial_storage: u64
     ) -> |abi|::BoundaryPlanResult
-        requires image < 256 && initial_storage < 256 {
+        requires image < 256 && initial_storage < 256
+    {
         mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 2;
 
@@ -289,7 +291,8 @@ machine uefi_x86_64_plan(
         system_table: u64,
         status: u64
     ) -> |abi|::BoundaryPlanResult
-        requires image_handle < 256 && system_table < 256 && status < 256 {
+        requires image_handle < 256 && system_table < 256 && status < 256
+    {
         mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 2;
 

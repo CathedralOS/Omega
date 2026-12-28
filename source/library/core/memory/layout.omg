@@ -1,5 +1,6 @@
 use memory/access.omg;
 use memory/backing.omg;
+use memory/region.omg;
 use types/reflect.omg;
 use types/option.omg;
 
@@ -30,7 +31,8 @@ use types/option.omg;
 // including unused tail slots; zeroed memory alone does not form a valid
 // `SchemaField`.
 public data SchemaField
-    requires align >= 1, align <= 16 {
+    requires align >= 1, align <= 16
+{
     key: u64;
     size: u64;
     align: u64;
@@ -65,7 +67,8 @@ public data FieldKind {
 // declaration position remains its in-memory discriminant. Payload fields have
 // their own numbering scope and retired-identity list.
 public data SchemaCase
-    requires payload_field_count <= 32, retired_payload_identity_count <= 32 {
+    requires payload_field_count <= 32, retired_payload_identity_count <= 32
+{
     key: u64;
     identity: |option|::Optional<u64>;
     payload_fields: [SchemaField; 32];
@@ -75,7 +78,8 @@ public data SchemaCase
 }
 
 public data Schema
-    requires field_count <= 64, retired_field_identity_count <= 64, case_count <= 32, retired_case_identity_count <= 32 {
+    requires field_count <= 64, retired_field_identity_count <= 64, case_count <= 32, retired_case_identity_count <= 32
+{
     fields: [SchemaField; 64];
     // For each live declaration position, the corresponding index in fields.
     field_declaration_order: [u64; 64];
@@ -143,7 +147,8 @@ public machine layout_plan_place_private(
     plan: LayoutPlan,
     offset: u64
 ) -> LayoutPlan
-    reaches none {
+    reaches none
+{
     plan
 }
 
@@ -154,7 +159,8 @@ public machine layout_plan_place_private_field(
     plan: LayoutPlan,
     representation: FieldPlan
 ) -> LayoutPlan
-    reaches none {
+    reaches none
+{
     plan
 }
 
@@ -249,7 +255,8 @@ public data AccessFieldEntry<'text> {
 // Static set of required boundary-service keys. Suspension and blocking are
 // tracked separately and do not appear in this record.
 public data BoundaryReach
-    requires service_count <= 32 {
+    requires service_count <= 32
+{
     services: [u64; 32];
     service_count: u64;
 }
@@ -291,7 +298,8 @@ public data AutoCleanup<'text> {
 // capacities bound plan construction size; overflow is rejected rather than
 // truncated.
 public data AccessPlan<'text>
-    requires field_count <= 32, reader_count <= 32, writer_count <= 32, consumer_count <= 32 {
+    requires field_count <= 32, reader_count <= 32, writer_count <= 32, consumer_count <= 32
+{
     schema: |reflect|::TypeSchema<'text>;
     issuance: Issuance<'text>;
     fields: [AccessFieldEntry<'text>; 32];
@@ -310,7 +318,8 @@ public IssuedBy<const R: |reflect|::CallableInfo> satisfies AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> AccessPlan
-        reaches none {
+        reaches none
+    {
         |access|::new_plan(@schema, Issuance::Only { routes: [R] })
     }
 }
@@ -319,7 +328,8 @@ public IssuedByAny<const N: u64, const Routes: [|reflect|::CallableInfo; N]> sat
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> AccessPlan
-        reaches none {
+        reaches none
+    {
         |access|::new_plan(@schema, Issuance::Only { routes: Routes })
     }
 }
@@ -328,7 +338,8 @@ public ConsumedBy<const R: |reflect|::CallableInfo> satisfies AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> AccessPlan
-        reaches none {
+        reaches none
+    {
         mutable plan: AccessPlan = |access|::new_plan(@schema, Issuance::Unrestricted);
         |access|::allow_consumers(@mutable plan, [R]);
         plan
@@ -339,7 +350,8 @@ public ConsumedByAny<const N: u64, const Routes: [|reflect|::CallableInfo; N]> s
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> AccessPlan
-        reaches none {
+        reaches none
+    {
         mutable plan: AccessPlan = |access|::new_plan(@schema, Issuance::Unrestricted);
         |access|::allow_consumers(@mutable plan, Routes);
         plan
@@ -350,7 +362,8 @@ public DroppedBy<const Cleanup: |reflect|::CallableInfo> satisfies AccessPolicy 
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> AccessPlan
-        reaches none {
+        reaches none
+    {
         mutable plan: AccessPlan = |access|::new_plan(@schema, Issuance::Unrestricted);
         |access|::allow_consumers(@mutable plan, [Cleanup]);
         |access|::auto_cleanup(@mutable plan, Cleanup);
@@ -377,7 +390,8 @@ public data ExternalReadBehavior {
 }
 
 public data TransferRules
-    requires rule_count <= 16 {
+    requires rule_count <= 16
+{
     entries: [TransferRule; 16];
     rule_count: u64;
 }
@@ -393,7 +407,8 @@ public data AtomicTransferRule {
 }
 
 public data AtomicTransferRules
-    requires rule_count <= 16 {
+    requires rule_count <= 16
+{
     entries: [AtomicTransferRule; 16];
     rule_count: u64;
 }
@@ -423,7 +438,8 @@ public data ResourceRegion {
 }
 
 public data ResourceProfile
-    requires region_count <= 32 {
+    requires region_count <= 32
+{
     regions: [ResourceRegion; 32];
     region_count: u64;
 }
@@ -436,8 +452,8 @@ public data ResourceProfile
 // data. `Role` is a static type tag that selects between multiple backing
 // policies in the same build; naming it grants no access.
 public boundary trait ResourceProfileSupply<Role> {
-    machine profile(
-        storage: @|backing|::BackedRange
+    machine profile<const Mode: |region|::Access>(
+        storage: @|backing|::BackedRange<Mode>
     ) -> ResourceProfile
         reaches none;
 }

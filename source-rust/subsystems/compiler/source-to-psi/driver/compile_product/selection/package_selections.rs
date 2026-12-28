@@ -886,6 +886,47 @@ fn resolve_product_type_declaration(
     Ok((span, identity))
 }
 
+// Product selection rejoins the Build and provider source maps. Resolve a
+// case against the selected declaration in that map before retaining it.
+fn provider_case(
+    context: TypeSelectionContext<'_>,
+    source: SourceId,
+    path: &str,
+) -> Option<(
+    SourceSpan,
+    application_identity::const_value::CanonicalConstValue,
+)> {
+    use application_identity::const_value::{CanonicalConstValue, DecodedCanonicalConstValue};
+    let (carrier, member) = path.rsplit_once("::")?;
+    let (span, identity) = resolve_product_type_declaration(context, source, carrier, 0, 0).ok()?;
+    let Item::Data(data) = context
+        .syntax
+        .root_item(context.root_index.item_by_span(span)?)
+    else {
+        return None;
+    };
+    let mut cases = context
+        .syntax
+        .items
+        .data_members(data.members)
+        .iter()
+        .filter_map(|item| {
+            let syntax_trees::item::DataMember::Variant(case) = item else {
+                return None;
+            };
+            (case.name.as_str(context.syntax) == member && case.payload.is_empty()).then_some(case)
+        });
+    let (Some(case), None) = (cases.next(), cases.next()) else {
+        return None;
+    };
+    let decoded = DecodedCanonicalConstValue::Variant {
+        type_name: identity.into(),
+        case_name: case.name.as_str(context.syntax).into(),
+        fields: Vec::new(),
+    };
+    Some((span, CanonicalConstValue::from_decoded(&decoded, path)?))
+}
+
 fn capture_operand_type(
     context: TypeSelectionContext<'_>,
     author_source: SourceId,
@@ -1785,6 +1826,9 @@ fn format_syntax_type_ref_identity(
             if BuiltinTypeAtom::is_builtin_type_spelling(name) {
                 return Some(name.to_owned());
             }
+            if let Some((_, value)) = provider_case(context, author_source, name) {
+                return Some(format!("const({}:{})", value.type_name, value.encoding));
+            }
             if let Some(symbol) = resolved.type_symbol(dense, handle)
                 && let Some((span, decl_name)) = resolve_symbol_id(symbol)
             {
@@ -2166,6 +2210,48 @@ fn capture_applied_provider_operand(
                 };
                 let param_name = parameter.name.as_str(syntax);
                 if argument_operand.structural_type.is_valid() {
+                    if let Some(ProductOperandType::Named(name)) = captured_graph
+                        .types
+                        .try_get(argument_operand.structural_type)
+                    {
+                        let context = TypeSelectionContext {
+                            syntax,
+                            resolved,
+                            files,
+                            scope,
+                            root_index: root_index
+                                .get_or_insert_with(|| SelectionRootIndex::from_spans(syntax)),
+                        };
+                        let path = &captured_graph.names.get(*name).text;
+                        let (span, value) = provider_case(context, author_source, path)
+                            .ok_or_else(|| {
+                                invalid(format!(
+                                    "expected a closed constant for `{param_name}`, found `{path}`"
+                                ))
+                            })?;
+                        let expected = expected_type_name
+                            .ok_or_else(|| invalid("missing case parameter type"))?;
+                        let (expected_span, _) = resolve_product_type_declaration(
+                            context,
+                            parameter.name.source_span().source_id,
+                            expected,
+                            0,
+                            0,
+                        )?;
+                        if span != expected_span {
+                            return Err(invalid(format!(
+                                "case `{path}` does not belong to `{expected}`"
+                            )));
+                        }
+                        formatted_parts
+                            .push(format!("const({}:{})", value.type_name, value.encoding));
+                        captured_graph.operands.get_mut(arg_handle).declaration = Some(span);
+                        *captured_graph
+                            .types
+                            .get_mut(argument_operand.structural_type) =
+                            ProductOperandType::CanonicalConst(value);
+                        continue;
+                    }
                     let Some(ProductOperandType::CanonicalConst(value)) = captured_graph
                         .types
                         .try_get(argument_operand.structural_type)
@@ -2991,6 +3077,11 @@ mod tests {
         let provider_source = "public boundary trait Reading<const Tag: u64> {
     machine total() -> u64 reaches none;
 }
+public data Mode [copy] { case Read; case Write; }
+public data Foreign [copy] { case Read; }
+public boundary trait Mapping<const M: Mode> {
+    machine map() -> u64 reaches none;
+}
 public boundary trait Qualified<T> {
     machine value() -> u64 reaches none;
 }
@@ -3162,6 +3253,32 @@ machine build() {}
         let first_reading_handle = find_handle("FirstReading");
         let build_span = SourceSpan::new(build_id, Span::new(0, 1));
         let rejoin = |original: &SourceFile| Some(original.source_id);
+
+        let mapping = |name: &str| {
+            let graph = root_graph("Mapping", build_span, |graph| {
+                vec![named_type_operand(graph, name, build_span)]
+            });
+            capture_applied_provider_operand(
+                syntax,
+                dense,
+                resolved,
+                &files,
+                &files,
+                DependencyScope::Product,
+                find_handle("Mapping"),
+                "Mapping",
+                "Mapping",
+                build_id,
+                &graph,
+                &rejoin,
+            )
+            .map(|(_, id)| id)
+        };
+        let read = mapping("Mode::Read").expect("read mode");
+        let write = mapping("Mode::Write").expect("write mode");
+        assert_ne!(read, write);
+        assert!(mapping("Foreign::Read").is_err());
+        assert!(mapping("Mode::Unknown").is_err());
 
         // Positive 1: Reading<17u64>
         let reading_graph = root_graph("Reading", build_span, |graph| {

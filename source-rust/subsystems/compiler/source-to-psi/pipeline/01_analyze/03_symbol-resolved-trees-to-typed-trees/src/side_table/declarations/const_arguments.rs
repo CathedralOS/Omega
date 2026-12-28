@@ -416,6 +416,73 @@ impl<'input> SideTableTyper<'input> {
         parameter_name: Option<&str>,
         span: SourceSpan,
     ) -> bool {
+        // Even phantom indices must belong to the declared sum. Calls are
+        // checked against their result type below, after signature selection.
+        let reference = self.ast.type_references.type_reference(argument_ref);
+        if !is_value_parameter
+            && let Some(expected) = expected_type
+            && let Some(row) = self.typed.type_pool.row(expected)
+            && row.kind == TypeKind::Data
+            && let Some(owner) = SymbolId::new(row.data_first)
+            && let Some(data) = self.data_definition_by_symbol(owner)
+            && self
+                .ast
+                .items
+                .data_members(data.members)
+                .iter()
+                .any(|member| matches!(member, DataMember::Variant(_)))
+            && !matches!(reference, TypeReferenceNode::ConstExpression(expr)
+                if matches!(self.ast.expressions.expression(*expr), ExpressionNode::Call(_)))
+        {
+            let symbol = self
+                .resolved
+                .type_symbol(self.dense_index, argument_ref)
+                .or_else(|| {
+                    if let TypeReferenceNode::StaticSelection(selection) = reference {
+                        self.resolved
+                            .static_argument_symbol(self.dense_index, selection)
+                    } else if let TypeReferenceNode::ConstExpression(expr) = reference {
+                        self.resolved.expression_symbol(self.dense_index, *expr)
+                    } else {
+                        None
+                    }
+                });
+            let valid = symbol.is_some_and(|symbol| {
+                if let Some((actual, _)) = self.resolved.variant_owner(symbol) {
+                    return actual == owner;
+                }
+                if let Some(active) = self.const_parameter(symbol) {
+                    return !self.generic_params.is_value_param_symbol(symbol)
+                        && active.const_type == Some(expected);
+                }
+                let Some(Item::Const(definition)) = self.root_declaration(symbol) else {
+                    return false;
+                };
+                // A forward declaration may still be awaiting type registration.
+                self.symbol_type(symbol).map_or_else(
+                    || {
+                        self.resolved
+                            .expression_symbol(self.dense_index, definition.value())
+                            .and_then(|variant| self.resolved.variant_owner(variant))
+                            .is_some_and(|(actual, _)| actual == owner)
+                    },
+                    |value_type| value_type == expected,
+                )
+            });
+            if !valid {
+                self.record_diagnostic(
+                    TypeRefusalKind::TypeMismatch,
+                    span,
+                    Some(expected),
+                    None,
+                    format!(
+                        "static argument must belong to the declared case carrier `{}`",
+                        data.name.as_str(self.ast)
+                    ),
+                );
+                return false;
+            }
+        }
         // A named implementation supplies its own arguments explicitly, even
         // when its trait application or the enclosing alias erases them.
         let argument = self.ast.type_references.type_reference(argument_ref);

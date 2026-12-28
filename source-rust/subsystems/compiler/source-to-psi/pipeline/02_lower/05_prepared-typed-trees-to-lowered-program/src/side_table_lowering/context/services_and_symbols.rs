@@ -282,9 +282,16 @@ impl<'a> SideTableContext<'a> {
         if let Some(flag) = self.resolve_raw_const_arg_bool(raw_argument) {
             return (CanonicalGenericArg::ConstBool(flag), false);
         }
-        if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_argument)
-            && let Some(PreparedConstValue::NullaryCase { symbol_id }) =
-                self.prepared.const_value(const_id)
+        // A type argument may still refer to a named constant. Its case
+        // has the same identity as the corresponding literal specialization.
+        let prepared = prepared_source::side_table::decode_spec_const_value(raw_argument)
+            .and_then(|id| self.prepared.const_value(id))
+            .or_else(|| {
+                let row = self.typed.type_pool.row(TypeId::new(raw_argument)?)?;
+                (row.kind == TypeKind::Data)
+                    .then(|| self.prepared.symbol_const_value(row.data_first))?
+            });
+        if let Some(PreparedConstValue::NullaryCase { symbol_id }) = prepared
             && let Some(encoded) = prepared_source::side_table::encode_spec_symbol(symbol_id)
         {
             return (CanonicalGenericArg::Raw(encoded), false);

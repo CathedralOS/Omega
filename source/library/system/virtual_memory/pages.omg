@@ -63,7 +63,7 @@ public data ReserveResult {
 
 public data Writable [linear] {
     receipt: Receipt in Receipt::CheckedOut;
-    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>;
+    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>;
 }
 
 public data CommitResult {
@@ -314,8 +314,8 @@ public data PageBuffer<T> [linear]
     byte_length: u64;
     tail_base: address;
     tail_length: u64;
-    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
-    tail [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, tail_base, tail_length> in |region|::Region::Backed & |region|::Region::Vacant;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
+    tail [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, tail_base, tail_length> in |region|::Region::Backed & |region|::Region::Vacant;
     ticket: |virtual_memory|::OsPageTicket;
 }
 
@@ -326,7 +326,7 @@ public data ZeroedAllocation<T> {
 
 public data UnknownInitOutcome<T> {
     case Ready(storage: PageBuffer<T>);
-    case Rejected(storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>);
+    case Rejected(storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>);
 }
 
 machine lemma_no_wrap_lt(
@@ -531,7 +531,7 @@ machine allocate_mapping<T>(
 }
 
 machine reject_mapping<T>(
-    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, |virtual_memory|::OsPageTicket>
+    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, |virtual_memory|::OsPageTicket>
 ) -> ZeroedAllocation<T>
     reaches |virtual_memory|::OsPageMemory
 {
@@ -575,7 +575,7 @@ machine empty_mapping<T>(
 }
 
 machine reject_empty_mapping<T>(
-    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, |virtual_memory|::OsPageTicket>
+    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, |virtual_memory|::OsPageTicket>
 ) -> ZeroedAllocation<T>
     reaches |virtual_memory|::OsPageMemory
     ensures result in ZeroedAllocation::Failed
@@ -585,7 +585,7 @@ machine reject_empty_mapping<T>(
 }
 
 machine adopt_from_mapping<T>(
-    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, |virtual_memory|::OsPageTicket>,
+    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, |virtual_memory|::OsPageTicket>,
     needed: u64,
     stride: u64,
     total: u64
@@ -606,10 +606,10 @@ machine adopt_from_mapping<T>(
         },
         false -> base
     };
-    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, live_total, tail_base, tail_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length, live_total, tail_base, tail_length>(move r);
+    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, live_total, tail_base, tail_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, length, live_total, tail_base, tail_length>(move r);
     let { left, right } = move parts;
-    let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_stride, 0u64, element_count> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, T, base, element_stride, element_count, live_total>(move left);
-    let unknown_tail: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, tail_base, tail_length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, tail_base, tail_length>(move right);
+    let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_stride, 0u64, element_count> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base, element_stride, element_count, live_total>(move left);
+    let unknown_tail: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, tail_base, tail_length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, tail_base, tail_length>(move right);
     ZeroedAllocation::<T>::Ready {
         storage: PageBuffer::<T> {
             base: base,
@@ -637,10 +637,10 @@ public machine allocate_bytes(
         |virtual_memory|::VirtualMemoryResult::Failed { code as _ } -> ZeroedAllocation::<u8>::Failed {},
         |virtual_memory|::VirtualMemoryResult::Ok { mapping } -> {
             let { base, length, region as r, ticket } = move mapping;
-            let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length, base, 0u64> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length, length, base, 0u64>(move r);
+            let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, length, base, 0u64> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, length, length, base, 0u64>(move r);
             let { left, right } = move parts;
-            let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u8, base> in |resident|::Resident::Live<|resident|::Movable>, base, 1u64, 0u64, length> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, u8, base, 1u64, length, length>(move left);
-            let empty_tail: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 0u64> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, 0u64>(move right);
+            let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u8, base> in |resident|::Resident::Live<|resident|::Movable>, base, 1u64, 0u64, length> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, u8, base, 1u64, length, length>(move left);
+            let empty_tail: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 0u64> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, base, 0u64>(move right);
             ZeroedAllocation::<u8>::Ready {
                 storage: PageBuffer::<u8> {
                     base: base,
@@ -664,7 +664,7 @@ public machine allocate_bytes(
 // already-acquired `UnknownFill` mapping (e.g., from `commit` / `commit_range`).
 // Returns the mapping unchanged if `storage` is too small or misaligned.
 public machine zero_initialize_mapping<T>(
-    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>,
+    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>,
     needed: u64
 ) -> UnknownInitOutcome<T>
     reaches none
@@ -691,7 +691,7 @@ public machine zero_initialize_mapping<T>(
 }
 
 machine init_checked<T>(
-    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>,
+    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>,
     needed: u64,
     stride: u64,
     total: u64
@@ -711,9 +711,9 @@ machine init_checked<T>(
         },
         false -> base
     };
-    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, live_total, tail_base, tail_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, live_total, tail_base, tail_length>(move r);
+    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, live_total, tail_base, tail_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length, live_total, tail_base, tail_length>(move r);
     let { left, right } = move parts;
-    let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_stride, 0u64, element_count> in |each|::EachAt::Custody = |resident|::zero_initialize::<|region|::UnknownFill, T, base, element_stride, element_count, live_total>(
+    let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_stride, 0u64, element_count> in |each|::EachAt::Custody = |resident|::zero_initialize::<|region|::UnknownFill, T, base, element_stride, element_count, live_total>(
         base,
         live_total,
         move left
@@ -743,7 +743,7 @@ public machine as_slice<'view, T>(
     let base: address = buffer.base;
     let count: u64 = buffer.count;
     let stride: u64 = buffer.stride;
-    |resident|::borrow_slice::<|region|::ReadWrite, |resident|::Movable, T, base, stride, count>(base, count, @buffer.live)
+    |resident|::borrow_slice::<|region|::Access::ReadWrite, |resident|::Movable, T, base, stride, count>(base, count, @buffer.live)
 }
 
 public machine as_mut_slice<'view, T>(
@@ -762,7 +762,7 @@ public machine as_mut_slice<'view, T>(
 // `AcquiredRegion`, preserving exact base, byte length, and reclamation ticket.
 public machine into_backing_plain<T>(
     buffer: PageBuffer<T>
-) -> |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
+) -> |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
     reaches none
     ensures result.base == buffer.base, result.length == buffer.byte_length
 {
@@ -778,8 +778,8 @@ public machine into_backing_plain<T>(
         tail,
         ticket
     } = move buffer;
-    let head: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, live_bytes> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::ReadWrite, |resident|::Movable, T, base, stride, count, live_bytes>(move live);
-    let whole: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, byte_length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, live_bytes, tail_base, tail_length, base, byte_length>(
+    let head: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, live_bytes> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |resident|::Movable, T, base, stride, count, live_bytes>(move live);
+    let whole: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, byte_length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, live_bytes, tail_base, tail_length, base, byte_length>(
         move head,
         move tail
     );
@@ -798,7 +798,7 @@ public machine release_plain<T>(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let backing: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = into_backing_plain::<T>(move buffer);
+    let backing: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = into_backing_plain::<T>(move buffer);
     match backing.length == 0u64 {
         true -> {
             _ = |virtual_memory|::discard_mapping(move backing);

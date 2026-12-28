@@ -809,10 +809,13 @@ fn is_generic_type_or_value_domain(
         .type_parameters(definition.type_parameters);
     !parameters.is_empty()
         && parameters.iter().all(|param| {
+            // A const index remains part of the canonical domain identity.
+            // Only runtime value indices erase to ValueIndex below.
             matches!(
                 param.kind,
                 syntax_trees::item::TypeParameterKind::Type
                     | syntax_trees::item::TypeParameterKind::Value { .. }
+                    | syntax_trees::item::TypeParameterKind::Const { .. }
             )
         })
 }

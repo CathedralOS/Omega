@@ -3,6 +3,7 @@
 // state"). All inputs are passed as explicit parameters.
 
 use memory/backing.omg;
+use memory/region.omg;
 use memory/layout.omg;
 use types/reflect.omg;
 
@@ -13,7 +14,8 @@ public machine new_plan<'text>(
     issuance: |layout|::Issuance<'text>
 ) -> |layout|::AccessPlan<'text>
     reaches none
-    ensures result.field_count == 0, result.reader_count == 0, result.writer_count == 0, result.consumer_count == 0, result.reach.service_count == 0 {
+    ensures result.field_count == 0, result.reader_count == 0, result.writer_count == 0, result.consumer_count == 0, result.reach.service_count == 0
+{
     mutable plan: |layout|::AccessPlan<'text>;
     plan.schema = |reflect|::TypeSchema { storage: schema.storage };
     plan.issuance = issuance;
@@ -30,7 +32,8 @@ public machine allow_readers<'text>(
 )
     reaches none
     requires plan.reader_count < 32
-    ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1 {
+    ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
+{
     let index: u64 = plan.reader_count;
     plan.readers[index] = |layout|::AccessCallerRule { region: region, callers: callers };
     plan.reader_count = index + 1;
@@ -43,7 +46,8 @@ public machine allow_readers<'text>(
 )
     reaches none
     requires plan.reader_count < 32
-    ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1 {
+    ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
+{
     let index: u64 = plan.reader_count;
     plan.readers[index] = |layout|::AccessCallerRule {
         region: |layout|::AccessRegion::Subject { schema: schema },
@@ -59,7 +63,8 @@ public machine allow_readers<'text>(
 )
     reaches none
     requires plan.reader_count < 32
-    ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1 {
+    ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
+{
     let index: u64 = plan.reader_count;
     plan.readers[index] = |layout|::AccessCallerRule {
         region: |layout|::AccessRegion::Field { field: field },
@@ -75,7 +80,8 @@ public machine allow_readers<'text>(
 )
     reaches none
     requires plan.reader_count < 32
-    ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1 {
+    ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
+{
     let index: u64 = plan.reader_count;
     plan.readers[index] = |layout|::AccessCallerRule {
         region: |layout|::AccessRegion::Fields { fields: fields },
@@ -91,7 +97,8 @@ public machine allow_readers<'text>(
 )
     reaches none
     requires plan.reader_count < 32
-    ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1 {
+    ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
+{
     let index: u64 = plan.reader_count;
     plan.readers[index] = |layout|::AccessCallerRule {
         region: |layout|::AccessRegion::FieldList { fields: fields },
@@ -107,7 +114,8 @@ public machine allow_writers<'text>(
 )
     reaches none
     requires plan.writer_count < 32
-    ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1 {
+    ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
+{
     let index: u64 = plan.writer_count;
     plan.writers[index] = |layout|::AccessCallerRule { region: region, callers: callers };
     plan.writer_count = index + 1;
@@ -120,7 +128,8 @@ public machine allow_writers<'text>(
 )
     reaches none
     requires plan.writer_count < 32
-    ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1 {
+    ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
+{
     let index: u64 = plan.writer_count;
     plan.writers[index] = |layout|::AccessCallerRule {
         region: |layout|::AccessRegion::Subject { schema: schema },
@@ -136,7 +145,8 @@ public machine allow_writers<'text>(
 )
     reaches none
     requires plan.writer_count < 32
-    ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1 {
+    ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
+{
     let index: u64 = plan.writer_count;
     plan.writers[index] = |layout|::AccessCallerRule {
         region: |layout|::AccessRegion::Field { field: field },
@@ -152,7 +162,8 @@ public machine allow_writers<'text>(
 )
     reaches none
     requires plan.writer_count < 32
-    ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1 {
+    ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
+{
     let index: u64 = plan.writer_count;
     plan.writers[index] = |layout|::AccessCallerRule {
         region: |layout|::AccessRegion::Fields { fields: fields },
@@ -168,7 +179,8 @@ public machine allow_writers<'text>(
 )
     reaches none
     requires plan.writer_count < 32
-    ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1 {
+    ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
+{
     let index: u64 = plan.writer_count;
     plan.writers[index] = |layout|::AccessCallerRule {
         region: |layout|::AccessRegion::FieldList { fields: fields },
@@ -186,7 +198,8 @@ public machine allow_consumers<'text>(
 )
     reaches none
     requires plan.consumer_count < 32
-    ensures embed(plan.consumer_count) == embed(old(plan.consumer_count)) + 1 {
+    ensures embed(plan.consumer_count) == embed(old(plan.consumer_count)) + 1
+{
     let index: u64 = plan.consumer_count;
     plan.consumers[index] = |layout|::ConsumerRule { callers: callers };
     plan.consumer_count = index + 1;
@@ -198,7 +211,8 @@ public machine auto_cleanup<'text>(
     plan: @mutable |layout|::AccessPlan<'text>,
     cleanup: |reflect|::CallableInfo<'text>
 )
-    reaches none {
+    reaches none
+{
     plan.cleanup = |layout|::AutoCleanup::Machine { cleanup: cleanup };
 }
 
@@ -211,7 +225,8 @@ public machine observe<'text>(
 )
     reaches none
     requires plan.field_count < 32
-    ensures embed(plan.field_count) == embed(old(plan.field_count)) + 1 {
+    ensures embed(plan.field_count) == embed(old(plan.field_count)) + 1
+{
     let index: u64 = plan.field_count;
     plan.fields[index] = |layout|::AccessFieldEntry { field: field, access: access };
     plan.field_count = index + 1;
@@ -221,7 +236,8 @@ public machine with_reach(
     plan: |layout|::AccessPlan,
     reach: |layout|::BoundaryReach
 ) -> |layout|::AccessPlan
-    reaches none {
+    reaches none
+{
     mutable updated: |layout|::AccessPlan = plan;
     updated.reach = reach;
     updated
@@ -244,15 +260,30 @@ public boundary machine view_mut<Source, View>(
 // Queries `ResourceProfileSupply<Role>::profile` and opens a shared `View`
 // over external content in `storage` without claiming `Resident` or `Vacant`.
 // The returned borrow is tied to `storage`'s lifetime `'storage`.
-public machine view_backing<'storage, View, Role>(
-    storage: @'storage |backing|::BackedRange
+public machine view_backing<'storage, View, Role, const Mode: |region|::Access>(
+    storage: @'storage |backing|::BackedRange<Mode>
 ) -> |layout|::AccessOutcome<@'storage View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> {
-    let profile: |layout|::ResourceProfile = |layout|::ResourceProfileSupply::<Role>::profile(storage);
-    view_backing_from_profile::<View, Role>(storage, @profile)
+    transition Mode {
+        |region|::Access::Unmapped ->
+            |layout|::AccessOutcome::Rejected {
+                returned: |layout|::AccessBorrowReturn {},
+                reason: |layout|::AccessInitializationFailure::IncompatibleSupply
+            },
+        |region|::Access::ReadOnly -> open::<View,
+        Role, Mode>(storage), |region|::Access::ReadWrite -> open::<View,
+        Role, Mode>(storage)
+    }
 }
 
-boundary machine view_backing_from_profile<'storage, View, Role>(
-    storage: @'storage |backing|::BackedRange,
+machine open<'storage, View, Role, const Mode: |region|::Access>(
+    storage: @'storage |backing|::BackedRange<Mode>
+) -> |layout|::AccessOutcome<@'storage View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> {
+    let profile: |layout|::ResourceProfile = |layout|::ResourceProfileSupply::<Role>::profile::<Mode>(storage);
+    view_backing_from_profile::<View, Role, Mode>(storage, @profile)
+}
+
+boundary machine view_backing_from_profile<'storage, View, Role, const Mode: |region|::Access>(
+    storage: @'storage |backing|::BackedRange<Mode>,
     profile: @|layout|::ResourceProfile
 ) -> |layout|::AccessOutcome<@'storage View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure>
     reaches none;
@@ -261,14 +292,14 @@ boundary machine view_backing_from_profile<'storage, View, Role>(
 // returns an exclusive `@'storage mutable View` permitting profile-allowed
 // writes.
 public machine view_backing_mut<'storage, View, Role>(
-    storage: @'storage mutable |backing|::BackedRange
+    storage: @'storage mutable |backing|::BackedRange<|region|::Access::ReadWrite>
 ) -> |layout|::AccessOutcome<@'storage mutable View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> {
-    let profile: |layout|::ResourceProfile = |layout|::ResourceProfileSupply::<Role>::profile(storage);
+    let profile: |layout|::ResourceProfile = |layout|::ResourceProfileSupply::<Role>::profile::<|region|::Access::ReadWrite>(storage);
     view_backing_mut_from_profile::<View, Role>(storage, @profile)
 }
 
 boundary machine view_backing_mut_from_profile<'storage, View, Role>(
-    storage: @'storage mutable |backing|::BackedRange,
+    storage: @'storage mutable |backing|::BackedRange<|region|::Access::ReadWrite>,
     profile: @|layout|::ResourceProfile
 ) -> |layout|::AccessOutcome<@'storage mutable View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure>
     reaches none;

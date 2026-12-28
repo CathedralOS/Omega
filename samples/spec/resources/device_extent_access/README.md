@@ -2,7 +2,7 @@
 
 Checked local `DeviceLoanProvider` contract over provider-issued opaque data
 (`DeviceLoan`, `DeviceOrderingEvent`) and primitive core memory
-(`|backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>`
+(`|backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, DmaTicket>`
 from `{omega}/language/core/memory/{region,backing}.omg`), with concrete
 `OpaqueRepresentation` bindings selected in `build.omg`. The bound entry is
 inert (`Expected exit: 0`); the two DMA drivers are checked but unreachable.

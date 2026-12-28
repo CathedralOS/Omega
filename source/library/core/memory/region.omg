@@ -14,11 +14,11 @@ use types/reflect.omg;
 // domains `Region::Backed` and `Region::Vacant`, projected into
 // `IntervalSet<AddressSpace>` so distinct coordinate spaces can never mix.
 
-public data Unmapped {}
-
-public data ReadOnly {}
-
-public data ReadWrite {}
+public data Access [copy] {
+    case Unmapped;
+    case ReadOnly;
+    case ReadWrite;
+}
 
 public data UnknownFill {}
 
@@ -40,12 +40,15 @@ public boundary trait AddressSpaceActivation<Role, AddressSpace, Ticket> {
 
 public domain<AddressSpace> ActiveAddressSpace<AddressSpace>::Active access |layout|::IssuedBy<|reflect|::callable(AddressSpaceActivation::activate)>;
 
-public data Region<AddressSpace, Access, Fill, base: address, length: u64> [linear, erased] {}
+public data Region<AddressSpace, const Mode: Access, Fill, base: address, length: u64> [linear, erased] {}
 
 // Proof predicate ensuring `base + length` does not wrap past `address::Bound`.
 public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound;
 
-public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<AddressSpace, Access, Fill, base, length>::Backed requires no_wrap(base, length) access |layout|::IssuedByAny<13, [
+public domain<AddressSpace, const Mode: Access, Fill, base: address, length: u64> Region<AddressSpace, Mode, Fill, base, length>::Backed requires no_wrap(
+    base,
+    length
+) access |layout|::IssuedByAny<13, [
     |reflect|::callable(|backing|::BackingAcquisition::acquire),
     |reflect|::callable(|backing|::InitialBackingEntry::enter),
     |reflect|::callable(|backing|::VirtualMapping::activate),
@@ -61,16 +64,16 @@ public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<Add
     |reflect|::callable(|resident|::relocate_in)
 ]>;
 
-public machine Backed::measure<AddressSpace, Access, Fill, base: address, length: u64>(
-    region: @Region<AddressSpace, Access, Fill, base, length>
-) -> |measure|::IntervalSet<AddressSpace> satisfies |measure|::Measure<Region<AddressSpace, Access, Fill, base, length>, |measure|::IntervalSet<AddressSpace>>::project {
+public machine Backed::measure<AddressSpace, const Mode: Access, Fill, base: address, length: u64>(
+    region: @Region<AddressSpace, Mode, Fill, base, length>
+) -> |measure|::IntervalSet<AddressSpace> satisfies |measure|::Measure<Region<AddressSpace, Mode, Fill, base, length>, |measure|::IntervalSet<AddressSpace>>::project {
     |measure|::IntervalSet {
         start: embed(base) as |nat|::Nat,
         end: (embed(base) + embed(length)) as |nat|::Nat
     }
 }
 
-public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<AddressSpace, Access, Fill, base, length>::Vacant access |layout|::IssuedByAny<12, [
+public domain<AddressSpace, const Mode: Access, Fill, base: address, length: u64> Region<AddressSpace, Mode, Fill, base, length>::Vacant access |layout|::IssuedByAny<12, [
     |reflect|::callable(|backing|::BackingAcquisition::acquire),
     |reflect|::callable(|backing|::InitialBackingEntry::enter),
     |reflect|::callable(attenuate_read_only),
@@ -85,9 +88,9 @@ public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<Add
     |reflect|::callable(|resident|::relocate_in)
 ]>;
 
-public machine Vacant::measure<AddressSpace, Access, Fill, base: address, length: u64>(
-    region: @Region<AddressSpace, Access, Fill, base, length>
-) -> |measure|::IntervalSet<AddressSpace> satisfies |measure|::Measure<Region<AddressSpace, Access, Fill, base, length>, |measure|::IntervalSet<AddressSpace>>::project {
+public machine Vacant::measure<AddressSpace, const Mode: Access, Fill, base: address, length: u64>(
+    region: @Region<AddressSpace, Mode, Fill, base, length>
+) -> |measure|::IntervalSet<AddressSpace> satisfies |measure|::Measure<Region<AddressSpace, Mode, Fill, base, length>, |measure|::IntervalSet<AddressSpace>>::project {
     |measure|::IntervalSet {
         start: embed(base) as |nat|::Nat,
         end: (embed(base) + embed(length)) as |nat|::Nat
@@ -95,24 +98,25 @@ public machine Vacant::measure<AddressSpace, Access, Fill, base: address, length
 }
 
 // Erased linear pair returned by `split_vacant`, occupying zero runtime bytes.
-public data VacantRegionParts<AddressSpace, Access, Fill, left_base: address, left_length: u64, right_base: address, right_length: u64> [linear, erased] {
-    left [erased]: Region<AddressSpace, Access, Fill, left_base, left_length> in Backed & Vacant;
-    right [erased]: Region<AddressSpace, Access, Fill, right_base, right_length> in Backed & Vacant;
+public data VacantRegionParts<AddressSpace, const Mode: Access, Fill, left_base: address, left_length: u64, right_base: address, right_length: u64> [linear, erased] {
+    left [erased]: Region<AddressSpace, Mode, Fill, left_base, left_length> in Backed & Vacant;
+    right [erased]: Region<AddressSpace, Mode, Fill, right_base, right_length> in Backed & Vacant;
 }
 
 // Pure checked vacant split conserving `Backed` and `Vacant` intervals in
 // `IntervalSet<AddressSpace>`. When `right_length == 0`, the empty right half
 // retains `base` so splitting a region ending at `address::Bound` never
 // constructs an unrepresentable one-past `address`.
-public machine split_vacant<AddressSpace, Access, Fill, base: address, length: u64, left_length: u64, right_base: address, right_length: u64>(
-    region: Region<AddressSpace, Access, Fill, base, length> in Backed & Vacant
-) -> VacantRegionParts<AddressSpace, Access, Fill, base, left_length, right_base, right_length>
+public machine split_vacant<AddressSpace, const Mode: Access, Fill, base: address, length: u64, left_length: u64, right_base: address, right_length: u64>(
+    region: Region<AddressSpace, Mode, Fill, base, length> in Backed & Vacant
+) -> VacantRegionParts<AddressSpace, Mode, Fill, base, left_length, right_base, right_length>
     requires embed(left_length) + embed(right_length) == embed(length), (right_length == 0u64 && right_base == base)
         || (right_length > 0u64 && embed(right_base) == embed(base) + embed(left_length))
-    ensures no_wrap(base, left_length), no_wrap(right_base, right_length), |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Backed::measure(old(@region)), separate(Backed::measure(@result.left), Backed::measure(@result.right))), |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Vacant::measure(old(@region)), separate(Vacant::measure(@result.left), Vacant::measure(@result.right))) {
+    ensures no_wrap(base, left_length), no_wrap(right_base, right_length), |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Backed::measure(old(@region)), separate(Backed::measure(@result.left), Backed::measure(@result.right))), |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Vacant::measure(old(@region)), separate(Vacant::measure(@result.left), Vacant::measure(@result.right)))
+{
     let {} = region;
-    let left_raw: Region<AddressSpace, Access, Fill, base, left_length> = Region {};
-    let right_raw: Region<AddressSpace, Access, Fill, right_base, right_length> = Region {};
+    let left_raw: Region<AddressSpace, Mode, Fill, base, left_length> = Region {};
+    let right_raw: Region<AddressSpace, Mode, Fill, right_base, right_length> = Region {};
     VacantRegionParts {
         left: left_raw as + Backed + Vacant,
         right: right_raw as + Backed + Vacant
@@ -121,40 +125,43 @@ public machine split_vacant<AddressSpace, Access, Fill, base: address, length: u
 
 // Pure checked vacant merge conserving `Backed` and `Vacant` intervals in
 // `IntervalSet<AddressSpace>`. Empty inputs need no address adjacency; non-empty
-// inputs must be contiguous in the same `AddressSpace` with identical `Access`
+// inputs must be contiguous in the same `AddressSpace` with identical `Mode`
 // and `Fill`.
-public machine merge_vacant<AddressSpace, Access, Fill, left_base: address, left_length: u64, right_base: address, right_length: u64, merged_base: address, merged_length: u64>(
-    left: Region<AddressSpace, Access, Fill, left_base, left_length> in Backed & Vacant,
-    right: Region<AddressSpace, Access, Fill, right_base, right_length> in Backed & Vacant
-) -> Region<AddressSpace, Access, Fill, merged_base, merged_length> in Backed & Vacant
+public machine merge_vacant<AddressSpace, const Mode: Access, Fill, left_base: address, left_length: u64, right_base: address, right_length: u64, merged_base: address, merged_length: u64>(
+    left: Region<AddressSpace, Mode, Fill, left_base, left_length> in Backed & Vacant,
+    right: Region<AddressSpace, Mode, Fill, right_base, right_length> in Backed & Vacant
+) -> Region<AddressSpace, Mode, Fill, merged_base, merged_length> in Backed & Vacant
     requires embed(left_length) + embed(right_length) == embed(merged_length), (left_length == 0u64 && merged_base == right_base)
         || (right_length == 0u64 && merged_base == left_base)
         || (merged_base == left_base && embed(right_base) == embed(left_base) + embed(left_length))
-    ensures |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(separate(Backed::measure(old(@left)), Backed::measure(old(@right))), Backed::measure(@result)), |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(separate(Vacant::measure(old(@left)), Vacant::measure(old(@right))), Vacant::measure(@result)) {
+    ensures |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(separate(Backed::measure(old(@left)), Backed::measure(old(@right))), Backed::measure(@result)), |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(separate(Vacant::measure(old(@left)), Vacant::measure(old(@right))), Vacant::measure(@result))
+{
     let {} = left;
     let {} = right;
-    let joined: Region<AddressSpace, Access, Fill, merged_base, merged_length> = Region {};
+    let joined: Region<AddressSpace, Mode, Fill, merged_base, merged_length> = Region {};
     joined as + Backed + Vacant
 }
 
-// One-way access attenuation (`ReadWrite -> ReadOnly`), preserving exact
+// One-way access attenuation (`Access::ReadWrite -> Access::ReadOnly`), preserving exact
 // `AddressSpace`, `Fill`, and `IntervalSet<AddressSpace>` measure.
 public machine attenuate_read_only<AddressSpace, Fill, base: address, length: u64>(
-    region: Region<AddressSpace, ReadWrite, Fill, base, length> in Backed & Vacant
-) -> Region<AddressSpace, ReadOnly, Fill, base, length> in Backed & Vacant
-    ensures |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Backed::measure(old(@region)), Backed::measure(@result)), |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Vacant::measure(old(@region)), Vacant::measure(@result)) {
+    region: Region<AddressSpace, Access::ReadWrite, Fill, base, length> in Backed & Vacant
+) -> Region<AddressSpace, Access::ReadOnly, Fill, base, length> in Backed & Vacant
+    ensures |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Backed::measure(old(@region)), Backed::measure(@result)), |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Vacant::measure(old(@region)), Vacant::measure(@result))
+{
     let {} = region;
-    let readonly: Region<AddressSpace, ReadOnly, Fill, base, length> = Region {};
+    let readonly: Region<AddressSpace, Access::ReadOnly, Fill, base, length> = Region {};
     readonly as + Backed + Vacant
 }
 
 // One-way fill attenuation (`ZeroFilled -> UnknownFill`), preserving exact
-// `AddressSpace`, `Access`, and `IntervalSet<AddressSpace>` measure.
-public machine forget_zeroed<AddressSpace, Access, base: address, length: u64>(
-    region: Region<AddressSpace, Access, ZeroFilled, base, length> in Backed & Vacant
-) -> Region<AddressSpace, Access, UnknownFill, base, length> in Backed & Vacant
-    ensures |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Backed::measure(old(@region)), Backed::measure(@result)), |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Vacant::measure(old(@region)), Vacant::measure(@result)) {
+// `AddressSpace`, `Mode`, and `IntervalSet<AddressSpace>` measure.
+public machine forget_zeroed<AddressSpace, const Mode: Access, base: address, length: u64>(
+    region: Region<AddressSpace, Mode, ZeroFilled, base, length> in Backed & Vacant
+) -> Region<AddressSpace, Mode, UnknownFill, base, length> in Backed & Vacant
+    ensures |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Backed::measure(old(@region)), Backed::measure(@result)), |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Vacant::measure(old(@region)), Vacant::measure(@result))
+{
     let {} = region;
-    let unknown: Region<AddressSpace, Access, UnknownFill, base, length> = Region {};
+    let unknown: Region<AddressSpace, Mode, UnknownFill, base, length> = Region {};
     unknown as + Backed + Vacant
 }

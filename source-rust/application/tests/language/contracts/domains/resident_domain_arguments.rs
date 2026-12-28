@@ -24,8 +24,8 @@ WordAccess satisfies |layout|::AccessPolicy {
 "#;
 
 const RESIDENT_RETURN: &str = r#"machine carry(
-    input: @|resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, WordPlacement, 4096> in |resident|::Resident::Live<|resident|::Movable>
-) -> @|resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word in Word::Placed, 4096> in |resident|::Resident::Live<|resident|::Movable> { input }"#;
+    input: @|resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, WordPlacement, 4096> in |resident|::Resident::Live<|resident|::Movable>
+) -> @|resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Word in Word::Placed, 4096> in |resident|::Resident::Live<|resident|::Movable> { input }"#;
 
 fn inspect(declaration: &str) -> (std::process::Output, String) {
     let source = format!("{DOMAINS}\n{declaration}\nmachine main() {{}}");
@@ -36,11 +36,11 @@ fn inspect(declaration: &str) -> (std::process::Output, String) {
 fn an_owned_package_retains_the_resident_theory_of_its_own_hidden_type() {
     let direct = "data Receipt<some S> [linear] {
         addr: address;
-        storage [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, S, addr> in |resident|::Resident::Live<|resident|::Movable>;
+        storage [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, S, addr> in |resident|::Resident::Live<|resident|::Movable>;
     }";
     let nested = "data Owner<T> [linear] {
         addr: address;
-        storage [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, addr> in |resident|::Resident::Live<|resident|::Movable>;
+        storage [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, addr> in |resident|::Resident::Live<|resident|::Movable>;
     }
     data Receipt<some S> [linear] { returned: Owner<S>; }";
     for declaration in [direct, nested] {
@@ -52,7 +52,7 @@ fn an_owned_package_retains_the_resident_theory_of_its_own_hidden_type() {
     }
     let (output, report) = inspect(&format!(
         "{direct}\n
-        machine carry(value: Receipt) -> |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u8, 4096> in |resident|::Resident::Live<|resident|::Movable> {{
+        machine carry(value: Receipt) -> |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u8, 4096> in |resident|::Resident::Live<|resident|::Movable> {{
             let {{ addr as _, storage }} = move value;
             move storage
         }}"
@@ -103,13 +103,13 @@ fn a_generic_forward_keeps_the_resident_value_type_selected_by_its_caller() {
     let (output, report) = inspect(
         r#"
 machine forward<T, addr: address>(
-    input: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, addr> in |resident|::Resident::Live<|resident|::Movable>
-) -> |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, addr> in |resident|::Resident::Live<|resident|::Movable> {
+    input: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, addr> in |resident|::Resident::Live<|resident|::Movable>
+) -> |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, addr> in |resident|::Resident::Live<|resident|::Movable> {
     input
 }
 machine carry(
-    input: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, WordPlacement, 4096> in |resident|::Resident::Live<|resident|::Movable>
-) -> |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, WordPlacement, 4096> in |resident|::Resident::Live<|resident|::Movable> {
+    input: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, WordPlacement, 4096> in |resident|::Resident::Live<|resident|::Movable>
+) -> |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, WordPlacement, 4096> in |resident|::Resident::Live<|resident|::Movable> {
     forward::<WordPlacement, 4096>(input)
 }"#,
     );
@@ -123,17 +123,17 @@ data WordSpan [linear] {
     base: address;
     start: u64;
     end: u64;
-    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, start, end> in |each|::EachAt::Custody;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, start, end> in |each|::EachAt::Custody;
 }
 machine carry(input: WordSpan, cut: u64) -> WordSpan
 requires input.start <= cut, cut <= input.end
 {
     let { base, start, end, live } = move input;
-    let parts: |each|::EachAtParts<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, start, cut, end> =
-        |each|::split_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, start, end, cut>(move live);
+    let parts: |each|::EachAtParts<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, start, cut, end> =
+        |each|::split_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, start, end, cut>(move live);
     let { left, right } = move parts;
-    let joined: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, start, end> in |each|::EachAt::Custody =
-        |each|::merge_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, start, cut, cut, end, start, end>(move left, move right);
+    let joined: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, start, end> in |each|::EachAt::Custody =
+        |each|::merge_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, start, cut, cut, end, start, end>(move left, move right);
     WordSpan { base: base, start: start, end: end, live: move joined }
 }"#;
     let (output, report) = inspect(source);
@@ -152,13 +152,13 @@ data WordSpan [linear] {
     base: address;
     start: u64;
     end: u64;
-    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, start, end> in |each|::EachAt::Custody;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, start, end> in |each|::EachAt::Custody;
 }
 machine carry(input: WordSpan)
 requires input.start == input.end
 {
     let { base, start, end, live } = move input;
-    |each|::retire_empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, start, end>(move live);
+    |each|::retire_empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, start, end>(move live);
 }"#;
     let (output, report) = inspect(source);
     assert!(output.status.success(), "{report}");
@@ -178,14 +178,14 @@ fn merge_vacant_moves_the_left_owner_before_evaluating_the_right_operand() {
 data Window [linear] {
     base: address;
     length: u64;
-    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
 }
 machine carry(only: Window) -> Window
 requires only.length == 0u64
 {
     let { base, length, region as r } = move only;
-    let joined: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
-        |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, base, length, base, length>(move r, move r);
+    let joined: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+        |region|::merge_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length, base, length, base, length>(move r, move r);
     Window { base: base, length: length, region: move joined }
 }"#;
     let (output, report) = inspect(source);

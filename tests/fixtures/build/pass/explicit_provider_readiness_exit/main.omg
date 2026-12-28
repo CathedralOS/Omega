@@ -10,8 +10,8 @@ machine main() {
 
 // The alternate provider selects only this firmware entry. Linux then has no root.
 machine firmware(
-    image: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, FirmwareTicket>,
-    initial_storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, FirmwareTicket>
+    image: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, FirmwareTicket>,
+    initial_storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, FirmwareTicket>
 )
     crashes? Abort {
     crash Abort;

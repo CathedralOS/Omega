@@ -309,7 +309,7 @@ public data MappedReadFile [linear]
 {
     base: address;
     byte_length: u64;
-    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadOnly, u8, base> in |resident|::Resident::Live<|resident|::Movable>, base, 1u64, 0u64, byte_length> in |each|::EachAt::Custody;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadOnly, u8, base> in |resident|::Resident::Live<|resident|::Movable>, base, 1u64, 0u64, byte_length> in |each|::EachAt::Custody;
     ticket: |virtual_memory|::OsPageTicket;
 }
 
@@ -327,7 +327,7 @@ public data MappedWriteFile [linear]
 {
     base: address;
     byte_length: u64;
-    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u8, base> in |resident|::Resident::Live<|resident|::Movable>, base, 1u64, 0u64, byte_length> in |each|::EachAt::Custody;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u8, base> in |resident|::Resident::Live<|resident|::Movable>, base, 1u64, 0u64, byte_length> in |each|::EachAt::Custody;
     ticket: |virtual_memory|::OsPageTicket;
 }
 
@@ -379,8 +379,8 @@ machine install_read_slice(
                 },
                 |virtual_memory|::VirtualMemoryResult::Ok { mapping } -> {
                     let { base, length as granted_length, region as rw_region, ticket } = move mapping;
-                    let ro_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::ZeroFilled, base, granted_length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::attenuate_read_only::<|region|::ActiveVirtual, |region|::ZeroFilled, base, granted_length>(move rw_region);
-                    let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadOnly, u8, base> in |resident|::Resident::Live<|resident|::Movable>, base, 1u64, 0u64, granted_length> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::ReadOnly, u8, base, 1u64, granted_length, granted_length>(move ro_region);
+                    let ro_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::ZeroFilled, base, granted_length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::attenuate_read_only::<|region|::ActiveVirtual, |region|::ZeroFilled, base, granted_length>(move rw_region);
+                    let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadOnly, u8, base> in |resident|::Resident::Live<|resident|::Movable>, base, 1u64, 0u64, granted_length> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadOnly, u8, base, 1u64, granted_length, granted_length>(move ro_region);
                     MapReadResult::Ok {
                         mapped: MappedReadFile {
                             base: base,
@@ -403,7 +403,7 @@ public machine as_read_slice<'view>(
 {
     let base: address = mapped.base;
     let count: u64 = mapped.byte_length;
-    |resident|::borrow_slice::<|region|::ReadOnly, |resident|::Movable, u8, base, 1u64, count>(base, count, @mapped.live)
+    |resident|::borrow_slice::<|region|::Access::ReadOnly, |resident|::Movable, u8, base, 1u64, count>(base, count, @mapped.live)
 }
 
 public machine unmap_read_slice(
@@ -413,7 +413,7 @@ public machine unmap_read_slice(
     reaches |virtual_memory|::OsPageMemory
 {
     let { base, byte_length, live, ticket } = move mapped;
-    let vacated: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, base, byte_length> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::ReadOnly, |resident|::Movable, u8, base, 1u64, byte_length, byte_length>(move live);
+    let vacated: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::UnknownFill, base, byte_length> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::Access::ReadOnly, |resident|::Movable, u8, base, 1u64, byte_length, byte_length>(move live);
     let raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_readonly_mapping(|backing|::AcquiredRegion {
         base: base,
         length: byte_length,
@@ -467,7 +467,7 @@ machine install_write_slice(
                 },
                 |virtual_memory|::VirtualMemoryResult::Ok { mapping } -> {
                     let { base, length as granted_length, region as rw_region, ticket } = move mapping;
-                    let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u8, base> in |resident|::Resident::Live<|resident|::Movable>, base, 1u64, 0u64, granted_length> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, u8, base, 1u64, granted_length, granted_length>(move rw_region);
+                    let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u8, base> in |resident|::Resident::Live<|resident|::Movable>, base, 1u64, 0u64, granted_length> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, u8, base, 1u64, granted_length, granted_length>(move rw_region);
                     MapWriteResult::Ok {
                         mapped: MappedWriteFile {
                             base: base,
@@ -490,7 +490,7 @@ public machine as_write_slice<'view>(
 {
     let base: address = mapped.base;
     let count: u64 = mapped.byte_length;
-    |resident|::borrow_slice::<|region|::ReadWrite, |resident|::Movable, u8, base, 1u64, count>(base, count, @mapped.live)
+    |resident|::borrow_slice::<|region|::Access::ReadWrite, |resident|::Movable, u8, base, 1u64, count>(base, count, @mapped.live)
 }
 
 public machine as_write_mut_slice<'view>(
@@ -520,7 +520,7 @@ public machine unmap_write_slice(
     reaches |virtual_memory|::OsPageMemory
 {
     let { base, byte_length, live, ticket } = move mapped;
-    let vacated: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, byte_length> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::ReadWrite, |resident|::Movable, u8, base, 1u64, byte_length, byte_length>(move live);
+    let vacated: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, byte_length> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |resident|::Movable, u8, base, 1u64, byte_length, byte_length>(move live);
     let raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(|backing|::AcquiredRegion {
         base: base,
         length: byte_length,

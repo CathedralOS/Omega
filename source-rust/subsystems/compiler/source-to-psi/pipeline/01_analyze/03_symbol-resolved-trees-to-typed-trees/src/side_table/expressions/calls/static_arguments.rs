@@ -742,9 +742,15 @@ impl<'input> SideTableTyper<'input> {
                     .static_argument_symbol(self.dense_index, argument)
                 && let Some((variant_owner, _)) = self.resolved.variant_owner(symbol)
             {
-                // Keep static variant arguments in their positional slot so
-                // sibling type arguments do not shift into const-only bindings.
-                return Some(self.typed.type_pool.intern_data(variant_owner.raw()));
+                // A data application needs the case identity for its index, just
+                // like a named constant below. A direct machine argument is
+                // checked against its carrier before specialization.
+                let index = if self.type_argument_depth > 0 {
+                    symbol
+                } else {
+                    variant_owner
+                };
+                return Some(self.typed.type_pool.intern_data(index.raw()));
             }
             if argument.application.is_none()
                 && let Some(symbol) = self

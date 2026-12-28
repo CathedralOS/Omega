@@ -1163,8 +1163,8 @@ crashes? Abort
                 },
                 true -> {
                     let { base, length, region as r, ticket } = move page;
-                    let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
-                        |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move r);
+                    let unknown: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+                        |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, base, length>(move r);
                     let ext: |extent|::Extent = |extent|::Extent {
                         base: base,
                         length: length,
@@ -1577,8 +1577,8 @@ machine main()
         |vm|::VirtualMemoryResult::Failed { .. } -> {},
         |vm|::VirtualMemoryResult::Ok { mapping as page } -> {
             let { base, length, region as r, ticket } = move page;
-            let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
-                |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move r);
+            let unknown: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+                |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, base, length>(move r);
             let ext: |extent|::Extent = |extent|::Extent { base: base, length: length, region: move unknown };
             let parts: |extent|::VacantExtentParts = |extent|::split_extent(move ext, 8192u64);
             let |extent|::VacantExtentParts { taken, rest } = move parts;

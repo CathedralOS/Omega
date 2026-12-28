@@ -25,23 +25,23 @@ data Empty {}
 
 machine read_pair_and_byte<base: address, rest_addr: address>(
     pair_addr: address,
-    pair_res: @|resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base> in |resident|::Resident::Live<|resident|::Movable>,
+    pair_res: @|resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base> in |resident|::Resident::Live<|resident|::Movable>,
     rest_runtime: address,
-    byte_res: @|resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u8, rest_addr> in |resident|::Resident::Live<|resident|::Movable>
+    byte_res: @|resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u8, rest_addr> in |resident|::Resident::Live<|resident|::Movable>
 ) -> u64
     requires pair_addr == base, rest_runtime == rest_addr
     reaches none {
-    let pair_view: @Pair = |resident|::borrow_resident::<|region|::ReadWrite, |resident|::Movable, Pair, base>(pair_addr, pair_res);
-    let byte_view: @u8 = |resident|::borrow_resident::<|region|::ReadWrite, |resident|::Movable, u8, rest_addr>(rest_runtime, byte_res);
+    let pair_view: @Pair = |resident|::borrow_resident::<|region|::Access::ReadWrite, |resident|::Movable, Pair, base>(pair_addr, pair_res);
+    let byte_view: @u8 = |resident|::borrow_resident::<|region|::Access::ReadWrite, |resident|::Movable, u8, rest_addr>(rest_runtime, byte_res);
     pair_view.left +% pair_view.right +% ($byte_view as u64)
 }
 
 machine mutate_pair_and_byte<base: address, rest_addr: address>(
     pair_addr: address,
-    pair_res: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+    pair_res: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
         in |resident|::Resident::Live<|resident|::Movable>,
     rest_runtime: address,
-    byte_res: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u8, rest_addr>
+    byte_res: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u8, rest_addr>
         in |resident|::Resident::Live<|resident|::Movable>
 )
     requires pair_addr == base, rest_runtime == rest_addr
@@ -55,18 +55,18 @@ machine mutate_pair_and_byte<base: address, rest_addr: address>(
 
 machine read_u64_cell<base: address>(
     cell_addr: address,
-    cell_res: @|resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base>
+    cell_res: @|resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base>
         in |resident|::Resident::Live<|resident|::Movable>
 ) -> u64
     requires cell_addr == base
     reaches none {
-    let view: @u64 = |resident|::borrow_resident::<|region|::ReadWrite, |resident|::Movable, u64, base>(cell_addr, cell_res);
+    let view: @u64 = |resident|::borrow_resident::<|region|::Access::ReadWrite, |resident|::Movable, u64, base>(cell_addr, cell_res);
     $view
 }
 
 machine write_u64_cell<base: address>(
     cell_addr: address,
-    cell_res: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base>
+    cell_res: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base>
         in |resident|::Resident::Live<|resident|::Movable>,
     next: u64
 )
@@ -79,7 +79,7 @@ machine write_u64_cell<base: address>(
 RoundtripScope satisfies |resident|::StackRegionScope<64, Empty, u64> {
     machine run<base: address>(
         runtime_base: address,
-        reg: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 64u64>
+        reg: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 64u64>
             in |region|::Region::Backed & |region|::Region::Vacant,
         context: Empty
     ) -> |resident|::StackRegionReturn<base, 64u64, u64>
@@ -90,7 +90,7 @@ RoundtripScope satisfies |resident|::StackRegionScope<64, Empty, u64> {
         let rest_addr: address = runtime_base + 16u64;
         let parts_a: |region|::VacantRegionParts<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |region|::UnknownFill,
             base,
             16u64,
@@ -98,7 +98,7 @@ RoundtripScope satisfies |resident|::StackRegionScope<64, Empty, u64> {
             48u64
         > = |region|::split_vacant::<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |region|::UnknownFill,
             base,
             64u64,
@@ -111,7 +111,7 @@ RoundtripScope satisfies |resident|::StackRegionScope<64, Empty, u64> {
         let tail_addr: address = rest_addr + 1u64;
         let parts_b: |region|::VacantRegionParts<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |region|::UnknownFill,
             rest_addr,
             1u64,
@@ -119,7 +119,7 @@ RoundtripScope satisfies |resident|::StackRegionScope<64, Empty, u64> {
             47u64
         > = |region|::split_vacant::<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |region|::UnknownFill,
             rest_addr,
             48u64,
@@ -130,14 +130,14 @@ RoundtripScope satisfies |resident|::StackRegionScope<64, Empty, u64> {
         let { left as byte_reg, right as tail_reg } = parts_b;
 
         // Initialize struct cell and scalar byte cell simultaneously.
-        mutable pair_res: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Pair, base>
+        mutable pair_res: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Pair, base>
             in |resident|::Resident::Live<|resident|::Movable> =
             |resident|::initialize::<|region|::UnknownFill, Pair, base, 16u64>(
                 pair_addr,
                 move pair_reg,
                 Pair { left: 10u64, right: 20u64 }
             );
-        mutable byte_res: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u8, rest_addr>
+        mutable byte_res: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u8, rest_addr>
             in |resident|::Resident::Live<|resident|::Movable> =
             |resident|::initialize::<|region|::UnknownFill, u8, rest_addr, 1u64>(
                 rest_addr,
@@ -174,7 +174,7 @@ RoundtripScope satisfies |resident|::StackRegionScope<64, Empty, u64> {
         let mid_addr: address = runtime_base + 8u64;
         let parts_u64: |region|::VacantRegionParts<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |region|::UnknownFill,
             base,
             8u64,
@@ -182,7 +182,7 @@ RoundtripScope satisfies |resident|::StackRegionScope<64, Empty, u64> {
             8u64
         > = |region|::split_vacant::<
             |region|::ActiveVirtual,
-            |region|::ReadWrite,
+            |region|::Access::ReadWrite,
             |region|::UnknownFill,
             base,
             16u64,
@@ -192,7 +192,7 @@ RoundtripScope satisfies |resident|::StackRegionScope<64, Empty, u64> {
         >(move vacated_pair);
         let { left as u64_reg, right as u64_tail } = parts_u64;
 
-        mutable u64_res: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base>
+        mutable u64_res: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base>
             in |resident|::Resident::Live<|resident|::Movable> =
             |resident|::initialize::<|region|::UnknownFill, u64, base, 8u64>(
                 pair_addr,
@@ -205,11 +205,11 @@ RoundtripScope satisfies |resident|::StackRegionScope<64, Empty, u64> {
             |resident|::move_out::<u64, base, 8u64>(pair_addr, move u64_res);
         let { value as out_u64, vacated as vacated_u64 } = moved_u64;
 
-        let merged_prefix: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 16u64>
+        let merged_prefix: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 16u64>
             in |region|::Region::Backed & |region|::Region::Vacant =
             |region|::merge_vacant::<
                 |region|::ActiveVirtual,
-                |region|::ReadWrite,
+                |region|::Access::ReadWrite,
                 |region|::UnknownFill,
                 base,
                 8u64,
@@ -219,11 +219,11 @@ RoundtripScope satisfies |resident|::StackRegionScope<64, Empty, u64> {
                 16u64
             >(move vacated_u64, move u64_tail);
 
-        let merged_rest: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, rest_addr, 48u64>
+        let merged_rest: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, rest_addr, 48u64>
             in |region|::Region::Backed & |region|::Region::Vacant =
             |region|::merge_vacant::<
                 |region|::ActiveVirtual,
-                |region|::ReadWrite,
+                |region|::Access::ReadWrite,
                 |region|::UnknownFill,
                 rest_addr,
                 1u64,
@@ -233,11 +233,11 @@ RoundtripScope satisfies |resident|::StackRegionScope<64, Empty, u64> {
                 48u64
             >(move vacated_byte, move tail_reg);
 
-        let merged_all: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 64u64>
+        let merged_all: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 64u64>
             in |region|::Region::Backed & |region|::Region::Vacant =
             |region|::merge_vacant::<
                 |region|::ActiveVirtual,
-                |region|::ReadWrite,
+                |region|::Access::ReadWrite,
                 |region|::UnknownFill,
                 base,
                 16u64,
@@ -312,12 +312,12 @@ NodeDestroy satisfies |resident|::InPlaceDestructor<PinnedNode, Empty> {
 
 machine read_pinned_node<base: address>(
     runtime_base: address,
-    res: @|resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, PinnedNode, base>
+    res: @|resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, PinnedNode, base>
         in |resident|::Resident::Live<|resident|::Pinned>
 ) -> u64
     requires runtime_base == base
     reaches none {
-    let node_view: @PinnedNode = |resident|::borrow_resident::<|region|::ReadWrite, |resident|::Pinned, PinnedNode, base>(runtime_base, res);
+    let node_view: @PinnedNode = |resident|::borrow_resident::<|region|::Access::ReadWrite, |resident|::Pinned, PinnedNode, base>(runtime_base, res);
     transition node_view.self_addr == runtime_base {
         true -> node_view.value +% node_view.tag,
         false -> 0u64,
@@ -350,7 +350,7 @@ machine set_node_tag<'view>(
 
 machine mutate_pinned_node<base: address>(
     runtime_base: address,
-    res: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, PinnedNode, base>
+    res: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, PinnedNode, base>
         in |resident|::Resident::Live<|resident|::Pinned>
 ) -> u64
     requires runtime_base == base
@@ -370,7 +370,7 @@ machine mutate_pinned_node<base: address>(
 PinnedScope satisfies |resident|::StackRegionScope<24, u64, u64> {
     machine run<base: address>(
         runtime_base: address,
-        reg: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 24u64>
+        reg: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 24u64>
             in |region|::Region::Backed & |region|::Region::Vacant,
         seed: u64
     ) -> |resident|::StackRegionReturn<base, 24u64, u64>
@@ -386,7 +386,7 @@ PinnedScope satisfies |resident|::StackRegionScope<24, u64, u64> {
                 result
             },
             true -> {
-                mutable res: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, PinnedNode, base>
+                mutable res: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, PinnedNode, base>
                     in |resident|::Resident::Live<|resident|::Pinned> =
                     |resident|::initialize_in_place::<|region|::UnknownFill, PinnedNode, u64, NodeInit, base, 24u64>(
                         runtime_base,
@@ -397,7 +397,7 @@ PinnedScope satisfies |resident|::StackRegionScope<24, u64, u64> {
                 let before: u64 = read_pinned_node::<base>(runtime_base, @res);
                 let after: u64 = mutate_pinned_node::<base>(runtime_base, @mutable res);
 
-                let vacated: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 24u64>
+                let vacated: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 24u64>
                     in |region|::Region::Backed & |region|::Region::Vacant =
                     |resident|::destroy_in_place::<|resident|::Pinned, PinnedNode, Empty, NodeDestroy, base, 24u64>(
                         runtime_base,
@@ -457,7 +457,7 @@ BoxedDestroy satisfies |resident|::InPlaceDestructor<Boxed, Empty> {
 
 machine set_movable_boxed<base: address>(
     runtime_base: address,
-    res: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Boxed, base>
+    res: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Boxed, base>
         in |resident|::Resident::Live<|resident|::Movable>
 )
     requires runtime_base == base
@@ -479,7 +479,7 @@ machine add_pinned_boxed<'view>(
 
 machine bump_pinned_boxed<base: address>(
     runtime_base: address,
-    res: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Boxed, base>
+    res: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Boxed, base>
         in |resident|::Resident::Live<|resident|::Pinned>
 ) -> u64
     requires runtime_base == base
@@ -494,7 +494,7 @@ machine bump_pinned_boxed<base: address>(
 PinScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
     machine run<base: address>(
         runtime_base: address,
-        reg: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 8u64>
+        reg: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 8u64>
             in |region|::Region::Backed & |region|::Region::Vacant,
         context: Empty
     ) -> |resident|::StackRegionReturn<base, 8u64, u64>
@@ -511,7 +511,7 @@ PinScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
                 result
             },
             true -> {
-                mutable movable_res: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Boxed, base>
+                mutable movable_res: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Boxed, base>
                     in |resident|::Resident::Live<|resident|::Movable> =
                     |resident|::initialize::<|region|::UnknownFill, Boxed, base, 8u64>(
                         runtime_base,
@@ -519,11 +519,11 @@ PinScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
                         Boxed { count: 11u64 }
                     );
                 set_movable_boxed::<base>(runtime_base, @mutable movable_res);
-                mutable pinned_res: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Boxed, base>
+                mutable pinned_res: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, Boxed, base>
                     in |resident|::Resident::Live<|resident|::Pinned> =
-                    |resident|::pin_resident::<|region|::ActiveVirtual, |region|::ReadWrite, Boxed, base>(move movable_res);
+                    |resident|::pin_resident::<|region|::ActiveVirtual, |region|::Access::ReadWrite, Boxed, base>(move movable_res);
                 let final_count: u64 = bump_pinned_boxed::<base>(runtime_base, @mutable pinned_res);
-                let vacated: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, 8u64>
+                let vacated: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, 8u64>
                     in |region|::Region::Backed & |region|::Region::Vacant =
                     |resident|::destroy_in_place::<|resident|::Pinned, Boxed, Empty, BoxedDestroy, base, 8u64>(
                         runtime_base,
@@ -566,7 +566,7 @@ use {omega}/language/core/memory/resident.omg as resident;
 
 data PinnedCell [linear] {
     addr: address;
-    res [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, addr>
+    res [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, addr>
         in |resident|::Resident::Live<|resident|::Pinned>;
 }
 
@@ -592,14 +592,14 @@ use {omega}/language/core/memory/resident.omg as resident;
 
 data PinnedCell [linear] {
     addr: address;
-    res [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, addr>
+    res [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, addr>
         in |resident|::Resident::Live<|resident|::Pinned>;
 }
 
 data VacatedCell [linear] {
     addr: address;
     value: u64;
-    vacated [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, addr, 8u64>
+    vacated [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, addr, 8u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
@@ -723,17 +723,17 @@ use {omega}/language/core/memory/resident.omg as resident;
 
 data ReadOnlyCell [linear] {
     addr: address;
-    res [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadOnly, u64, addr>
+    res [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadOnly, u64, addr>
         in |resident|::Resident::Live<|resident|::Movable>;
 }
 
 machine read_ro_inner<addr: address>(
     runtime_addr: address,
-    res: @|resident|::Resident<|region|::ActiveVirtual, |region|::ReadOnly, u64, addr>
+    res: @|resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadOnly, u64, addr>
         in |resident|::Resident::Live<|resident|::Movable>
 ) -> u64
     requires runtime_addr == addr {
-    let v: @u64 = |resident|::borrow_resident::<|region|::ReadOnly, |resident|::Movable, u64, addr>(runtime_addr, res);
+    let v: @u64 = |resident|::borrow_resident::<|region|::Access::ReadOnly, |resident|::Movable, u64, addr>(runtime_addr, res);
     $v
 }
 
@@ -756,17 +756,17 @@ use {omega}/language/core/memory/resident.omg as resident;
 
 data UnmappedCell [linear] {
     addr: address;
-    res [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::Unmapped, u64, addr>
+    res [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::Unmapped, u64, addr>
         in |resident|::Resident::Live<|resident|::Movable>;
 }
 
 machine illegal_unmapped_inner<addr: address>(
     runtime_addr: address,
-    res: @|resident|::Resident<|region|::ActiveVirtual, |region|::Unmapped, u64, addr>
+    res: @|resident|::Resident<|region|::ActiveVirtual, |region|::Access::Unmapped, u64, addr>
         in |resident|::Resident::Live<|resident|::Movable>
 ) -> u64
     requires runtime_addr == addr {
-    let v: @u64 = |resident|::borrow_resident::<|region|::Unmapped, |resident|::Movable, u64, addr>(runtime_addr, res);
+    let v: @u64 = |resident|::borrow_resident::<|region|::Access::Unmapped, |resident|::Movable, u64, addr>(runtime_addr, res);
     $v
 }
 
@@ -791,13 +791,13 @@ use {omega}/language/core/memory/resident.omg as resident;
 
 data ReadOnlyCell [linear] {
     addr: address;
-    res [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadOnly, u64, addr>
+    res [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadOnly, u64, addr>
         in |resident|::Resident::Live<|resident|::Movable>;
 }
 
 machine illegal_ro_mut_inner<addr: address>(
     runtime_addr: address,
-    res: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::ReadOnly, u64, addr>
+    res: @mutable |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadOnly, u64, addr>
         in |resident|::Resident::Live<|resident|::Movable>
 ) -> u64
     requires runtime_addr == addr {
@@ -826,14 +826,14 @@ use {omega}/language/core/memory/resident.omg as resident;
 
 data ZeroSlot [linear] {
     addr: address;
-    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, addr, 8u64>
+    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, addr, 8u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
 machine illegal_zero_preservation(slot: ZeroSlot) -> ZeroSlot
     requires embed(slot.addr) % 8 == 0 {
     let { addr, reg } = slot;
-    let res: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, addr>
+    let res: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, addr>
         in |resident|::Resident::Live<|resident|::Movable> =
         |resident|::initialize::<|region|::ZeroFilled, u64, addr, 8u64>(addr, move reg, 99u64);
     let moved: |resident|::MovedOut<|region|::ActiveVirtual, u64, addr, 8u64> =
@@ -865,13 +865,13 @@ data ProcessA {}
 
 data ProcessASlot [linear] {
     addr: address;
-    reg [erased]: |region|::Region<ProcessA, |region|::ReadWrite, |region|::UnknownFill, addr, 8u64>
+    reg [erased]: |region|::Region<ProcessA, |region|::Access::ReadWrite, |region|::UnknownFill, addr, 8u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
 machine update_in_process_a<addr: address>(
     runtime_addr: address,
-    res: @mutable |resident|::Resident<ProcessA, |region|::ReadWrite, u64, addr>
+    res: @mutable |resident|::Resident<ProcessA, |region|::Access::ReadWrite, u64, addr>
         in |resident|::Resident::Live<|resident|::Movable>,
     active: @|region|::ActiveAddressSpace<ProcessA> in |region|::ActiveAddressSpace::Active
 )
@@ -890,7 +890,7 @@ machine use_in_process_a(
 ) -> ProcessASlot
     requires embed(slot.addr) % 8 == 0 {
     let { addr, reg } = slot;
-    mutable res: |resident|::Resident<ProcessA, |region|::ReadWrite, u64, addr>
+    mutable res: |resident|::Resident<ProcessA, |region|::Access::ReadWrite, u64, addr>
         in |resident|::Resident::Live<|resident|::Movable> =
         |resident|::initialize_in::<ProcessA, |region|::UnknownFill, u64, addr, 8u64>(
             addr,
@@ -926,17 +926,17 @@ data ProcessB {}
 
 data ProcessACell [linear] {
     addr: address;
-    res [erased]: |resident|::Resident<ProcessA, |region|::ReadWrite, u64, addr>
+    res [erased]: |resident|::Resident<ProcessA, |region|::Access::ReadWrite, u64, addr>
         in |resident|::Resident::Live<|resident|::Movable>;
 }
 
 machine wrong_witness_inner<addr: address>(
     runtime_addr: address,
-    res: @|resident|::Resident<ProcessA, |region|::ReadWrite, u64, addr> in |resident|::Resident::Live<|resident|::Movable>,
+    res: @|resident|::Resident<ProcessA, |region|::Access::ReadWrite, u64, addr> in |resident|::Resident::Live<|resident|::Movable>,
     wrong_active: @|region|::ActiveAddressSpace<ProcessB> in |region|::ActiveAddressSpace::Active
 ) -> u64
     requires runtime_addr == addr {
-    let v: @u64 = |resident|::borrow_resident_in::<ProcessA, |region|::ReadWrite, |resident|::Movable, u64, addr>(
+    let v: @u64 = |resident|::borrow_resident_in::<ProcessA, |region|::Access::ReadWrite, |resident|::Movable, u64, addr>(
         runtime_addr,
         res,
         wrong_active
@@ -970,7 +970,7 @@ data ProcessA {}
 
 data ProcessACell [linear] {
     addr: address;
-    res [erased]: |resident|::Resident<ProcessA, |region|::ReadWrite, u64, addr>
+    res [erased]: |resident|::Resident<ProcessA, |region|::Access::ReadWrite, u64, addr>
         in |resident|::Resident::Live<|resident|::Movable>;
 }
 
@@ -987,11 +987,11 @@ machine consume_active(
 
 machine illegal_switch_inner<addr: address>(
     runtime_addr: address,
-    res: @|resident|::Resident<ProcessA, |region|::ReadWrite, u64, addr> in |resident|::Resident::Live<|resident|::Movable>,
+    res: @|resident|::Resident<ProcessA, |region|::Access::ReadWrite, u64, addr> in |resident|::Resident::Live<|resident|::Movable>,
     active: |region|::ActiveAddressSpace<ProcessA> in |region|::ActiveAddressSpace::Active
 ) -> SwitchResult
     requires runtime_addr == addr {
-    let v: @u64 = |resident|::borrow_resident_in::<ProcessA, |region|::ReadWrite, |resident|::Movable, u64, addr>(
+    let v: @u64 = |resident|::borrow_resident_in::<ProcessA, |region|::Access::ReadWrite, |resident|::Movable, u64, addr>(
         runtime_addr,
         res,
         @active
@@ -1034,13 +1034,13 @@ data EscapeBox<'a> {
 
 data PinnedCell [linear] {
     addr: address;
-    res [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, addr>
+    res [erased]: |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, addr>
         in |resident|::Resident::Live<|resident|::Pinned>;
 }
 
 data VacatedSlot [linear] {
     addr: address;
-    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, addr, 8u64>
+    reg [erased]: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, addr, 8u64>
         in |region|::Region::Backed & |region|::Region::Vacant;
 }
 
@@ -1059,7 +1059,7 @@ machine illegal_smuggle(
 ) -> VacatedSlot
     requires |region|::no_wrap(cell.addr, 8u64) {
     let { addr, res } = cell;
-    let vacated: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, addr, 8u64>
+    let vacated: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, addr, 8u64>
         in |region|::Region::Backed & |region|::Region::Vacant =
         |resident|::destroy_in_place::<|resident|::Pinned, u64, EscapeBox<'_>, SmuggleDestroy<'_>, addr, 8u64>(
             addr,

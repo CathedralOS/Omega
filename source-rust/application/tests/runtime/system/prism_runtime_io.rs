@@ -513,7 +513,7 @@ crashes? Trap {
     }
 
     machine drop_unexpected_ok(
-        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, |vm|::OsPageTicket>
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, |vm|::OsPageTicket>
     )
     reaches |vm|::OsPageMemory, |process|::StandardOutput
     crashes? Trap {
@@ -565,7 +565,7 @@ crashes? Trap {
         let first_ok: bool8 = ro_after.length > 0u64 && ro_after[0u64] == 3u8;
         let pat_ok: bool8 = verify_pattern(ro_after, 0u64, orig_len);
 
-        let retired: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket> =
+        let retired: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket> =
             |pages|::into_backing_plain::<u8>(move byte_run);
         let retire_ok: bool8 = retired.length == orig_len;
         |vm|::VirtualMemoryHost::deallocate(move retired);
@@ -776,7 +776,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 public machine main() reaches |vm|::OsPageMemory crashes? Trap {
     match |pages|::allocate_bytes(4096u64) {
         |pages|::ZeroedAllocation::Ready { storage } -> {
-            let _leaked: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket> =
+            let _leaked: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket> =
                 |pages|::into_backing_plain::<u8>(move storage);
         },
         |pages|::ZeroedAllocation::Failed -> {}
@@ -1910,7 +1910,7 @@ crashes? Trap crashes? Abort {
         let big_len: u64 = big_run.byte_length;
         let fit_ok: bool8 = check_big(@big_run);
         let mut_ok: bool8 = mutate_and_verify(@mutable big_run);
-        let retired_big: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket> =
+        let retired_big: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket> =
             |pages|::into_backing_plain::<BigState>(move big_run);
         let big_retire_ok: bool8 = retired_big.length == big_len;
         |vm|::VirtualMemoryHost::deallocate(move retired_big);
@@ -1924,7 +1924,7 @@ crashes? Trap crashes? Abort {
     }
 
     machine with_small(
-        small_ext: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket>,
+        small_ext: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket>,
         prior_ok: bool8
     )
     reaches |vm|::OsPageMemory, |process|::StandardOutput

@@ -42,7 +42,7 @@ public LinuxX64VirtualMemory satisfies |virtual_memory|::VirtualMemoryHost {
     }
 
     machine deallocate(
-        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
     )
         reaches |virtual_memory|::OsPageMemory
     {

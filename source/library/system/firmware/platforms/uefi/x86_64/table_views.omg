@@ -19,6 +19,7 @@
 use {omega}/language/core/memory/access.omg;
 use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/types/reflect.omg;
 use firmware/platforms/uefi/x86_64/tables.omg;
 use firmware/platforms/uefi/x86_64/session.omg;
@@ -26,11 +27,11 @@ use firmware/platforms/uefi/x86_64/session.omg;
 // Sealed backing domains for `EfiSystemTable` embedded table pointers.
 // `Issuance::Only` prevents ordinary code from minting these domains from raw
 // address bits or unrelated backings.
-public domain |backing|::BackedRange::EfiBootServicesTableBacking access |layout|::IssuedBy<|reflect|::callable(EfiSystemTableBackings::boot_services_backing)>;
+public domain |backing|::BackedRange<|region|::Access::ReadWrite>::EfiBootServicesTableBacking access |layout|::IssuedBy<|reflect|::callable(EfiSystemTableBackings::boot_services_backing)>;
 
-public domain |backing|::BackedRange::EfiConsoleOutTableBacking access |layout|::IssuedBy<|reflect|::callable(EfiSystemTableBackings::console_out_backing)>;
+public domain |backing|::BackedRange<|region|::Access::ReadWrite>::EfiConsoleOutTableBacking access |layout|::IssuedBy<|reflect|::callable(EfiSystemTableBackings::console_out_backing)>;
 
-public domain |backing|::BackedRange::EfiRuntimeServicesTableBacking access |layout|::IssuedBy<|reflect|::callable(EfiSystemTableBackings::runtime_services_backing)>;
+public domain |backing|::BackedRange<|region|::Access::ReadWrite>::EfiRuntimeServicesTableBacking access |layout|::IssuedBy<|reflect|::callable(EfiSystemTableBackings::runtime_services_backing)>;
 
 // Explicitly admitted establishment routes that turn validated embedded pointer
 // fields of `EfiSystemTable in FirmwareArrival` into sealed `BackedRange`
@@ -39,7 +40,7 @@ public boundary trait EfiSystemTableBackings {
     machine boot_services_backing<'s, 'st>(
         session: @'s |session|::EfiBootSession in |session|::EfiBootSession::Active,
         system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-    ) -> |backing|::BackedRange
+    ) -> |backing|::BackedRange<|region|::Access::ReadWrite>
         requires system_table.boot_services != 0u64
         ensures result in EfiBootServicesTableBacking, embed(result.base) == embed(system_table.boot_services), result.length >= |tables|::EFI_BOOT_SERVICES_TABLE_BYTES
         reaches none
@@ -49,7 +50,7 @@ public boundary trait EfiSystemTableBackings {
     machine console_out_backing<'s, 'st>(
         session: @'s |session|::EfiBootSession in |session|::EfiBootSession::Active,
         system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-    ) -> |backing|::BackedRange
+    ) -> |backing|::BackedRange<|region|::Access::ReadWrite>
         requires system_table.console_out != 0u64
         ensures result in EfiConsoleOutTableBacking, embed(result.base) == embed(system_table.console_out), result.length >= |tables|::EFI_TEXT_OUTPUT_PROTOCOL_BYTES
         reaches none
@@ -59,7 +60,7 @@ public boundary trait EfiSystemTableBackings {
     machine runtime_services_backing<'s, 'st>(
         session: @'s |session|::EfiBootSession in |session|::EfiBootSession::Active,
         system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-    ) -> |backing|::BackedRange
+    ) -> |backing|::BackedRange<|region|::Access::ReadWrite>
         requires system_table.runtime_services != 0u64
         ensures result in EfiRuntimeServicesTableBacking, embed(result.base) == embed(system_table.runtime_services), result.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES
         reaches none
@@ -67,17 +68,17 @@ public boundary trait EfiSystemTableBackings {
         crashes? Abort;
 
     machine release_boot_services_backing(
-        storage: |backing|::BackedRange in EfiBootServicesTableBacking
+        storage: |backing|::BackedRange<|region|::Access::ReadWrite> in EfiBootServicesTableBacking
     )
         reaches none;
 
     machine release_console_out_backing(
-        storage: |backing|::BackedRange in EfiConsoleOutTableBacking
+        storage: |backing|::BackedRange<|region|::Access::ReadWrite> in EfiConsoleOutTableBacking
     )
         reaches none;
 
     machine release_runtime_services_backing(
-        storage: |backing|::BackedRange in EfiRuntimeServicesTableBacking
+        storage: |backing|::BackedRange<|region|::Access::ReadWrite> in EfiRuntimeServicesTableBacking
     )
         reaches none;
 }
@@ -85,7 +86,7 @@ public boundary trait EfiSystemTableBackings {
 public machine boot_services_backing<'s, 'st>(
     session: @'s |session|::EfiBootSession in |session|::EfiBootSession::Active,
     system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-) -> |backing|::BackedRange in EfiBootServicesTableBacking
+) -> |backing|::BackedRange<|region|::Access::ReadWrite> in EfiBootServicesTableBacking
     requires system_table.boot_services != 0u64
     ensures embed(result.base) == embed(system_table.boot_services), result.length >= |tables|::EFI_BOOT_SERVICES_TABLE_BYTES
     reaches none
@@ -99,7 +100,7 @@ public machine boot_services_backing<'s, 'st>(
 public machine console_out_backing<'s, 'st>(
     session: @'s |session|::EfiBootSession in |session|::EfiBootSession::Active,
     system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-) -> |backing|::BackedRange in EfiConsoleOutTableBacking
+) -> |backing|::BackedRange<|region|::Access::ReadWrite> in EfiConsoleOutTableBacking
     requires system_table.console_out != 0u64
     ensures embed(result.base) == embed(system_table.console_out), result.length >= |tables|::EFI_TEXT_OUTPUT_PROTOCOL_BYTES
     reaches none
@@ -113,7 +114,7 @@ public machine console_out_backing<'s, 'st>(
 public machine runtime_services_backing<'s, 'st>(
     session: @'s |session|::EfiBootSession in |session|::EfiBootSession::Active,
     system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-) -> |backing|::BackedRange in EfiRuntimeServicesTableBacking
+) -> |backing|::BackedRange<|region|::Access::ReadWrite> in EfiRuntimeServicesTableBacking
     requires system_table.runtime_services != 0u64
     ensures embed(result.base) == embed(system_table.runtime_services), result.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES
     reaches none
@@ -250,8 +251,8 @@ public domain |tables|::EfiRuntimeServicesFields::EfiRuntimeServicesTableProvena
 public data EfiFirmwareTableRole {}
 
 public EfiFirmwareTableProfileSupply satisfies |layout|::ResourceProfileSupply<EfiFirmwareTableRole> {
-    machine profile(
-        storage: @|backing|::BackedRange
+    machine profile<const Mode: |region|::Access>(
+        storage: @|backing|::BackedRange<Mode>
     ) -> |layout|::ResourceProfile
         reaches none
     {
@@ -276,9 +277,9 @@ public EfiFirmwareTableProfileSupply satisfies |layout|::ResourceProfileSupply<E
 // calls stay package-private behind `EfiBootSession in MemoryAllocation` in
 // `handoff_session.omg`, so post-`ExitBootServices` calls cannot compile.
 public machine view_boot_services_table<'storage>(
-    storage: @'storage |backing|::BackedRange in EfiBootServicesTableBacking
+    storage: @'storage |backing|::BackedRange<|region|::Access::ReadWrite> in EfiBootServicesTableBacking
 ) -> |layout|::AccessOutcome<@'storage |tables|::EfiBootServicesTable in EfiBootServicesFirmwareTable & EfiBootServicesTableProvenance, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> {
-    let outcome: |layout|::AccessOutcome<@'storage |tables|::EfiBootServicesTable in EfiBootServicesFirmwareTable, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> = |access|::view_backing::<|tables|::EfiBootServicesTable in EfiBootServicesFirmwareTable, EfiFirmwareTableRole>(storage as - EfiBootServicesTableBacking);
+    let outcome: |layout|::AccessOutcome<@'storage |tables|::EfiBootServicesTable in EfiBootServicesFirmwareTable, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> = |access|::view_backing::<|tables|::EfiBootServicesTable in EfiBootServicesFirmwareTable, EfiFirmwareTableRole, |region|::Access::ReadWrite>(storage as - EfiBootServicesTableBacking);
     transition outcome {
         |layout|::AccessOutcome::Ready { view } ->
             |layout|::AccessOutcome::Ready {
@@ -289,9 +290,9 @@ public machine view_boot_services_table<'storage>(
 }
 
 public machine view_console_out_table<'storage>(
-    storage: @'storage |backing|::BackedRange in EfiConsoleOutTableBacking
+    storage: @'storage |backing|::BackedRange<|region|::Access::ReadWrite> in EfiConsoleOutTableBacking
 ) -> |layout|::AccessOutcome<@'storage |tables|::EfiTextOutputProtocol in EfiTextOutputFirmwareTable & EfiTextOutputTableProvenance, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> {
-    let outcome: |layout|::AccessOutcome<@'storage |tables|::EfiTextOutputProtocol in EfiTextOutputFirmwareTable, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> = |access|::view_backing::<|tables|::EfiTextOutputProtocol in EfiTextOutputFirmwareTable, EfiFirmwareTableRole>(storage as - EfiConsoleOutTableBacking);
+    let outcome: |layout|::AccessOutcome<@'storage |tables|::EfiTextOutputProtocol in EfiTextOutputFirmwareTable, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> = |access|::view_backing::<|tables|::EfiTextOutputProtocol in EfiTextOutputFirmwareTable, EfiFirmwareTableRole, |region|::Access::ReadWrite>(storage as - EfiConsoleOutTableBacking);
     transition outcome {
         |layout|::AccessOutcome::Ready { view } -> |layout|::AccessOutcome::Ready {
                 view: view as = EfiTextOutputFirmwareTable + EfiTextOutputTableProvenance
@@ -301,9 +302,9 @@ public machine view_console_out_table<'storage>(
 }
 
 public machine view_runtime_services_table<'storage>(
-    storage: @'storage |backing|::BackedRange in EfiRuntimeServicesTableBacking
+    storage: @'storage |backing|::BackedRange<|region|::Access::ReadWrite> in EfiRuntimeServicesTableBacking
 ) -> |layout|::AccessOutcome<@'storage |tables|::EfiRuntimeServicesTable in EfiRuntimeServicesFirmwareTable & EfiRuntimeServicesTableProvenance, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> {
-    let outcome: |layout|::AccessOutcome<@'storage |tables|::EfiRuntimeServicesTable in EfiRuntimeServicesFirmwareTable, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> = |access|::view_backing::<|tables|::EfiRuntimeServicesTable in EfiRuntimeServicesFirmwareTable, EfiFirmwareTableRole>(storage as - EfiRuntimeServicesTableBacking);
+    let outcome: |layout|::AccessOutcome<@'storage |tables|::EfiRuntimeServicesTable in EfiRuntimeServicesFirmwareTable, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> = |access|::view_backing::<|tables|::EfiRuntimeServicesTable in EfiRuntimeServicesFirmwareTable, EfiFirmwareTableRole, |region|::Access::ReadWrite>(storage as - EfiRuntimeServicesTableBacking);
     transition outcome {
         |layout|::AccessOutcome::Ready { view } ->
             |layout|::AccessOutcome::Ready {

@@ -53,12 +53,12 @@ public data DeviceCompletionAttempt {
 }
 
 public data DeviceAcquisitionAttempt {
-    case Acquired(storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>);
+    case Acquired(storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, DmaTicket>);
     case Pending(completion: DeviceOrderingEvent in DeviceOrderingEvent::Completion);
 }
 
 public data DeviceReservation {
-    case Reserved(storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>);
+    case Reserved(storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, DmaTicket>);
     case Rejected;
 }
 
@@ -69,18 +69,18 @@ public boundary trait DeviceLoanProvider {
         reaches none;
 
     machine release(
-        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, DmaTicket>
     )
         reaches none;
 
     machine lend_for_read(
-        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, DmaTicket>
     ) -> DeviceLoan
         reaches none
         ensures result in DeviceLoan::DeviceReads;
 
     machine lend_for_write(
-        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, DmaTicket>
     ) -> DeviceLoan
         reaches none
         ensures result in DeviceLoan::DeviceWrites;
@@ -157,7 +157,7 @@ machine stage_dma_read(
 
     machine transfer(
         dma_harness: @DmaHarness,
-        range: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>
+        range: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, DmaTicket>
     )
         terminates? {
         let loan: DeviceLoan = DeviceLoanProvider::lend_for_read(move range);
@@ -200,7 +200,7 @@ machine stage_dma_read(
 
     machine release(
         dma_harness: @DmaHarness,
-        restored: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>
+        restored: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, DmaTicket>
     ) {
         DeviceLoanProvider::release(move restored);
     }
@@ -224,7 +224,7 @@ machine stage_dma_write(
 
     machine transfer(
         dma_harness: @DmaHarness,
-        range: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>
+        range: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, DmaTicket>
     )
         terminates? {
         let loan: DeviceLoan = DeviceLoanProvider::lend_for_write(move range);
@@ -267,7 +267,7 @@ machine stage_dma_write(
 
     machine release(
         dma_harness: @DmaHarness,
-        restored: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, DmaTicket>
+        restored: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, DmaTicket>
     ) {
         DeviceLoanProvider::release(move restored);
     }

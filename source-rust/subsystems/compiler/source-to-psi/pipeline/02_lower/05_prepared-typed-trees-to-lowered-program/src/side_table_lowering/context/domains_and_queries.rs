@@ -61,12 +61,44 @@ impl<'a> SideTableContext<'a> {
             .or_else(|| self.machine_for_item_handle(self.item_for_symbol(selected.raw())?))
     }
 
+    pub(in super::super) fn nullary_index_case(
+        &self,
+        raw: u32,
+    ) -> Option<(
+        &'a syntax_trees::item::DataDefinition,
+        &'a syntax_trees::item::DataVariant,
+    )> {
+        let symbol = SymbolId::new(prepared_source::side_table::decode_spec_symbol(raw)?)?;
+        let (owner, ordinal) = self.resolved.variant_owner(symbol)?;
+        let data = self
+            .syntax
+            .items
+            .item(self.item_for_symbol(owner.raw())?)
+            .as_data()?;
+        let syntax_trees::item::DataMember::Variant(case) = self
+            .syntax
+            .items
+            .data_members(data.members)
+            .get(ordinal as usize)?
+        else {
+            return None;
+        };
+        case.payload.is_empty().then_some((data, case))
+    }
+
     pub(in super::super) fn nominal_index_label(
         &self,
         index: &CanonicalGenericArg,
     ) -> Option<String> {
         let (symbol, nested) = match index {
             CanonicalGenericArg::Raw(raw) => {
+                if let Some((owner, case)) = self.nullary_index_case(*raw) {
+                    return Some(format!(
+                        "{}::{}",
+                        owner.name.as_str(self.syntax),
+                        case.name.as_str(self.syntax)
+                    ));
+                }
                 let value_type = TypeId::new(*raw)?;
                 let row = self.typed.type_pool.row(value_type)?;
                 match row.kind {
@@ -2284,6 +2316,14 @@ impl<'a> SideTableContext<'a> {
         row: typed_trees::side_table::TypeRow,
         spec_type_args_len: usize,
     ) -> Option<usize> {
+        // Boundary arguments concatenate the trait parameters and the
+        // method parameters. A method-local ordinal alone aliases the trait.
+        if let Some(signature) = self.boundary_method
+            && let Some(symbol) = SymbolId::new(row.data_first)
+            && let Some(index) = self.boundary_extent_index(signature, symbol, spec_type_args_len)
+        {
+            return Some(index);
+        }
         let find_trailing =
             |span: arena::HandleSpan<syntax_trees::item::TypeParameter>| -> Option<usize> {
                 self.spec_index_in_params(span, row.data_first, spec_type_args_len)

@@ -399,7 +399,7 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
             _ => profile_carrier,
         };
         let view_ref = spec_type_arg_refs.first().copied().unwrap_or_default();
-        if spec_type_arguments.len() == 2
+        if matches!(spec_type_arguments.len(), 2 | 3)
             && let Some(view_ty_id) = typed_trees::side_table::TypeId::new(spec_type_arguments[0])
             && let Some(crate::body::ValueType::Record(view_carrier, ..)) =
                 context.lower_type_for_reference(machine_id, view_ref, view_ty_id, &[])?

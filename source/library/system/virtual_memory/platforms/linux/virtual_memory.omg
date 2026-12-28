@@ -94,7 +94,7 @@ machine unmap_fail<const Io: VirtualMemoryIo>(
 }
 
 public machine deallocate<const Io: VirtualMemoryIo>(
-    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
+    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
 )
     reaches |virtual_memory|::OsPageMemory
 {

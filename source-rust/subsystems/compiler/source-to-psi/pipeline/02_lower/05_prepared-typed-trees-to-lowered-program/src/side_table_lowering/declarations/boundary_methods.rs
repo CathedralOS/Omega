@@ -1390,6 +1390,27 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     satisfied_erased_const[parameter_index] = true;
                     continue;
                 }
+                // A forwarded case is owned by the caller specialization. The
+                // unspecialized application can still point at its parameter.
+                if is_const_param
+                    && let Some(symbol) = context
+                        .resolved
+                        .static_argument_symbol(context.dense_index, static_argument)
+                    && let Some(index) = caller_parameters.iter().position(|parameter| {
+                        context
+                            .resolved
+                            .parameter_symbol(parameter.name.source_span())
+                            == Some(symbol)
+                    })
+                    && let Some(&raw) = caller_spec_args.get(index)
+                    && let (super::super::context::CanonicalGenericArg::Raw(case), _) =
+                        context.canonicalize_generic_arg(raw, &[], 0)
+                    && context.nullary_index_case(case).is_some()
+                {
+                    type_args[parameter_index] = case;
+                    satisfied_erased_const[parameter_index] = true;
+                    continue;
+                }
                 if !is_machine_param
                     && let Some(application) = context
                         .typed
