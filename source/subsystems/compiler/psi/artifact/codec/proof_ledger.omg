@@ -31,8 +31,12 @@ public const PROOF_LEDGER_REVISION: u32 = 4u32;
 public const PROOF_LEDGER_HEADER_BYTES: u64 = 146u64;
 public const STDLIB_ROW_BYTES: u64 = 128u64;
 public const MODULAR_BASE_KEY_BYTES: u64 = 64u64;
-public const MAX_LEDGER_MACHINES: u64 = 4096u64;
-public const MAX_LEDGER_EDGES: u64 = 16384u64;
+// Maximum standalone `plan_modular_proof_reuse` capacities (2.1x `source/application`
+// 61,680 machines and 17x `tools/xtask` 7,725 machines). Callers with OS-page-backed
+// buffers can use `plan_modular_proof_reuse_with_buffers` up to `u32::MAX` machines/edges.
+public const MAX_LEDGER_MACHINES: u64 = 131072u64;
+public const MAX_LEDGER_EDGES: u64 = 1048576u64;
+const MAX_ENCODE_LEDGER_MACHINES: u64 = 1048576u64;
 const MAX_U32_U64: u64 = 4294967295u64;
 const MAX_U64: u64 = 18446744073709551615u64;
 const TIER_INLINE_ROWS: u64 = 16384u64;
@@ -40,6 +44,34 @@ const TIER_TINY_ROWS: u64 = 4096u64;
 const TIER_SMALL16_ROWS: u64 = 16384u64;
 const TIER_SMALL64_ROWS: u64 = 65536u64;
 const TIER_MEDIUM_ROWS: u64 = 1048576u64;
+const TIER_LARGE16_ROWS: u64 = 16777216u64;
+
+const POOL_TIER2_CAP: u64 = 65536u64;
+const POOL_TIER2_BUCKETS: u64 = 131072u64;
+const POOL_TIER3_CAP: u64 = 262144u64;
+const POOL_TIER3_BUCKETS: u64 = 524288u64;
+const POOL_TIER4_CAP: u64 = |prop_pool|::MAX_PROP_POOL_CAP;
+const POOL_TIER4_BUCKETS: u64 = 2097152u64;
+
+const DELTA_TIER1_MACHINES: u64 = 512u64;
+const DELTA_TIER1_EDGES: u64 = 2048u64;
+const DELTA_TIER2_MACHINES: u64 = 4096u64;
+const DELTA_TIER2_EDGES: u64 = 16384u64;
+const DELTA_TIER3_MACHINES: u64 = 16384u64;
+const DELTA_TIER3_EDGES: u64 = 131072u64;
+const DELTA_TIER4_MACHINES: u64 = 65536u64;
+const DELTA_TIER4_EDGES: u64 = 524288u64;
+const DELTA_TIER5_MACHINES: u64 = MAX_LEDGER_MACHINES;
+const DELTA_TIER5_EDGES: u64 = MAX_LEDGER_EDGES;
+
+const MODULAR_ENCODE_OK: u8 = 0u8;
+const MODULAR_ENCODE_FAIL: u8 = 1u8;
+const MODULAR_ENCODE_POOL_FULL: u8 = 2u8;
+
+data ModularBodyEncodeOutcome [copy] {
+    status: u8;
+    written: u64;
+}
 
 public data Status [copy] {
     case Valid;
@@ -727,6 +759,18 @@ machine verify_modular_tier_medium(
     verify_modular_in_buffer(packed_slice, unpacked_len, count, @mutable rows[..], @mutable dictionary[..], @mutable model[..], @mutable read_scratch)
 }
 
+machine verify_modular_tier_large16(
+    packed_slice: @[u8],
+    unpacked_len: u64,
+    count: u64
+) -> Status {
+    mutable rows: [u8; TIER_LARGE16_ROWS];
+    mutable dictionary: [u32; 1048576];
+    mutable model: [u32; |packed|::MODEL_SLOTS];
+    mutable read_scratch: |prop_pool|::EvidenceReadScratch;
+    verify_modular_in_buffer(packed_slice, unpacked_len, count, @mutable rows[..], @mutable dictionary[..], @mutable model[..], @mutable read_scratch)
+}
+
 machine verify_modular_tier_large(
     packed_slice: @[u8],
     unpacked_len: u64,
@@ -785,6 +829,8 @@ machine verify_modular_columnar(
                                                 unpacked_size.value <= TIER_SMALL64_ROWS ->
                                                     verify_modular_tier_small64(packed_slice, unpacked_size.value, count),
                                                 unpacked_size.value <= TIER_MEDIUM_ROWS -> verify_modular_tier_medium(packed_slice, unpacked_size.value, count),
+                                                unpacked_size.value <= TIER_LARGE16_ROWS ->
+                                                    verify_modular_tier_large16(packed_slice, unpacked_size.value, count),
                                                 _ -> verify_modular_tier_large(packed_slice, unpacked_size.value, count)
                                             }
                                         }
@@ -826,58 +872,176 @@ machine verify_modular_unpacked_body_with_scratch(
                     match !body_res.ok || body_res.next > unpacked.length {
                         true -> Status::Invalid,
                         false -> {
-                            |terms|::arena_reset(@mutable read_scratch.arena);
-                            let pool_res: |prop_pool|::PropPoolDecodeResult = |prop_pool|::decode_proposition_pool(
-                                unpacked,
-                                body_res.next,
-                                @mutable read_scratch.arena,
-                                @mutable read_scratch.prop_scratch,
-                                @mutable read_scratch.pool
-                            );
-                            let pool_mark: |terms|::ArenaMark = |terms|::arena_mark(@read_scratch.arena);
-                            match !pool_res.ok || total_seals >(unpacked.length - pool_res.next) / 8u64 {
-                                true -> Status::Invalid,
-                                false -> {
-                                    let layout: ModularColumnLayout = scan_modular_columns(
+                            let pool_count_num: |varint|::Number = |bits|::read_bounded_count(unpacked, body_res.next, 1u64);
+                            match {
+                                !pool_count_num.ok -> Status::Invalid,
+                                pool_count_num.value <= |prop_pool|::PROP_POOL_CAP ->
+                                    verify_modular_unpacked_with_pool_slices(
                                         unpacked,
                                         counts_start,
-                                        pool_res.next,
-                                        pool_res.count,
+                                        body_res.next,
                                         machine_count,
                                         total_seals,
-                                        read_scratch
-                                    );
-                                    match !layout.ok {
-                                        true -> Status::Invalid,
-                                        false -> {
-                                            mutable next_id: u64 = 0u64;
-                                            mutable prev_assumptions_len: u64 = 0u64;
-                                            mutable prev_axioms_len: u64 = 0u64;
-                                            let all_valid: bool8 = validate_modular_seals_loop(
-                                                unpacked,
-                                                read_scratch,
-                                                pool_mark,
-                                                pool_res.count,
-                                                total_seals,
-                                                0u64,
-                                                layout.bit_lens_start,
-                                                layout.lit_lens_start,
-                                                layout.pool_refs_start,
-                                                layout.bits_start,
-                                                layout.lits_start,
-                                                @mutable next_id,
-                                                @mutable prev_assumptions_len,
-                                                @mutable prev_axioms_len
-                                            );
-                                            match all_valid {
-                                                true -> Status::Valid,
-                                                false -> Status::Invalid
-                                            }
-                                        }
-                                    }
-                                }
+                                        @mutable read_scratch.core,
+                                        @mutable read_scratch.pool.handles[..],
+                                        @mutable read_scratch.pool.spans[..]
+                                    ),
+                                pool_count_num.value <= POOL_TIER2_CAP ->
+                                    verify_modular_unpacked_pool_tier2(
+                                        unpacked,
+                                        counts_start,
+                                        body_res.next,
+                                        machine_count,
+                                        total_seals,
+                                        @mutable read_scratch.core
+                                    ),
+                                pool_count_num.value <= POOL_TIER3_CAP ->
+                                    verify_modular_unpacked_pool_tier3(
+                                        unpacked,
+                                        counts_start,
+                                        body_res.next,
+                                        machine_count,
+                                        total_seals,
+                                        @mutable read_scratch.core
+                                    ),
+                                pool_count_num.value <= POOL_TIER4_CAP ->
+                                    verify_modular_unpacked_pool_tier4(
+                                        unpacked,
+                                        counts_start,
+                                        body_res.next,
+                                        machine_count,
+                                        total_seals,
+                                        @mutable read_scratch.core
+                                    ),
+                                _ -> Status::ResourceLimit
                             }
                         }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_modular_unpacked_pool_tier2(
+    unpacked: @[u8],
+    counts_start: u64,
+    pool_offset: u64,
+    machine_count: u64,
+    total_seals: u64,
+    read_core: @mutable |prop_pool|::EvidenceReadCore
+) -> Status {
+    mutable empty_handles: [u32; 0] = [];
+    mutable spans: [|oracle|::ByteSpan; POOL_TIER2_CAP];
+    verify_modular_unpacked_with_pool_slices(
+        unpacked,
+        counts_start,
+        pool_offset,
+        machine_count,
+        total_seals,
+        read_core,
+        @mutable empty_handles[..],
+        @mutable spans[..]
+    )
+}
+
+machine verify_modular_unpacked_pool_tier3(
+    unpacked: @[u8],
+    counts_start: u64,
+    pool_offset: u64,
+    machine_count: u64,
+    total_seals: u64,
+    read_core: @mutable |prop_pool|::EvidenceReadCore
+) -> Status {
+    mutable empty_handles: [u32; 0] = [];
+    mutable spans: [|oracle|::ByteSpan; POOL_TIER3_CAP];
+    verify_modular_unpacked_with_pool_slices(
+        unpacked,
+        counts_start,
+        pool_offset,
+        machine_count,
+        total_seals,
+        read_core,
+        @mutable empty_handles[..],
+        @mutable spans[..]
+    )
+}
+
+machine verify_modular_unpacked_pool_tier4(
+    unpacked: @[u8],
+    counts_start: u64,
+    pool_offset: u64,
+    machine_count: u64,
+    total_seals: u64,
+    read_core: @mutable |prop_pool|::EvidenceReadCore
+) -> Status {
+    mutable empty_handles: [u32; 0] = [];
+    mutable spans: [|oracle|::ByteSpan; POOL_TIER4_CAP];
+    verify_modular_unpacked_with_pool_slices(
+        unpacked,
+        counts_start,
+        pool_offset,
+        machine_count,
+        total_seals,
+        read_core,
+        @mutable empty_handles[..],
+        @mutable spans[..]
+    )
+}
+
+machine verify_modular_unpacked_with_pool_slices(
+    unpacked: @[u8],
+    counts_start: u64,
+    pool_offset: u64,
+    machine_count: u64,
+    total_seals: u64,
+    read_core: @mutable |prop_pool|::EvidenceReadCore,
+    pool_handles: @mutable [u32],
+    pool_spans: @mutable [|oracle|::ByteSpan]
+) -> Status {
+    |terms|::arena_reset(@mutable read_core.arena);
+    let pool_res: |prop_pool|::PropPoolDecodeResult = |prop_pool|::decode_proposition_pool_slices(
+        unpacked,
+        pool_offset,
+        @mutable read_core.arena,
+        @mutable read_core.prop_scratch,
+        pool_handles,
+        pool_spans
+    );
+    let pool_mark: |terms|::ArenaMark = |terms|::arena_mark(@read_core.arena);
+    let outcome: Status = match !pool_res.ok || total_seals >(unpacked.length - pool_res.next) / 8u64 {
+        true -> Status::Invalid,
+        false -> {
+            let layout: ModularColumnLayout = scan_modular_columns(unpacked, counts_start, pool_res.next, pool_res.count, machine_count, total_seals, read_core);
+            match !layout.ok {
+                true -> Status::Invalid,
+                false -> {
+                    mutable next_id: u64 = 0u64;
+                    mutable prev_assumptions_len: u64 = 0u64;
+                    mutable prev_axioms_len: u64 = 0u64;
+                    let all_valid: bool8 = validate_modular_seals_loop(
+                        unpacked,
+                        read_core,
+                        @pool_handles[..],
+                        @pool_spans[..],
+                        pool_mark,
+                        pool_res.count,
+                        pool_res.handles_cached,
+                        total_seals,
+                        0u64,
+                        layout.bit_lens_start,
+                        layout.lit_lens_start,
+                        layout.pool_refs_start,
+                        layout.bits_start,
+                        layout.lits_start,
+                        @mutable next_id,
+                        @mutable prev_assumptions_len,
+                        @mutable prev_axioms_len
+                    );
+                    match all_valid {
+                        true -> Status::Valid,
+                        false -> Status::Invalid
                     }
                 }
             }
@@ -892,7 +1056,7 @@ machine verify_modular_unpacked_body_with_scratch(
         pool_len: u64,
         machine_count: u64,
         total_seals: u64,
-        read_scratch: @mutable |prop_pool|::EvidenceReadScratch
+        read_core: @mutable |prop_pool|::EvidenceReadCore
     ) -> ModularColumnLayout {
         let bad: ModularColumnLayout = ModularColumnLayout {
             ok: false,
@@ -933,12 +1097,12 @@ machine verify_modular_unpacked_body_with_scratch(
                     pool_len,
                     total_seals,
                     @mutable scan_next_id,
-                    @mutable read_scratch.prev_assumptions[..],
+                    @mutable read_core.prev_assumptions[..],
                     @mutable scan_prev_a_len,
-                    @mutable read_scratch.prev_axioms[..],
+                    @mutable read_core.prev_axioms[..],
                     @mutable scan_prev_x_len,
-                    @mutable read_scratch.cur_assumptions[..],
-                    @mutable read_scratch.cur_axioms[..]
+                    @mutable read_core.cur_assumptions[..],
+                    @mutable read_core.cur_axioms[..]
                 ),
             false -> s_ll
         };
@@ -968,9 +1132,12 @@ machine verify_modular_unpacked_body_with_scratch(
 
     machine validate_modular_seals_loop(
         unpacked: @[u8],
-        read_scratch: @mutable |prop_pool|::EvidenceReadScratch,
+        read_core: @mutable |prop_pool|::EvidenceReadCore,
+        pool_handles: @[u32],
+        pool_spans: @[|oracle|::ByteSpan],
         pool_mark: |terms|::ArenaMark,
         pool_len: u64,
+        handles_cached: bool8,
         total_seals: u64,
         index: u64,
         bl_off: u64,
@@ -982,7 +1149,7 @@ machine verify_modular_unpacked_body_with_scratch(
         prev_assumptions_len: @mutable u64,
         prev_axioms_len: @mutable u64
     ) -> bool8
-        requires index <= total_seals && pool_len <= |prop_pool|::PROP_POOL_CAP
+        requires index <= total_seals && pool_len <= pool_spans.length && pool_len <= |prop_pool|::MAX_PROP_POOL_CAP
         terminates by total_seals - index
     {
         let outcome: bool8 = match index == total_seals {
@@ -998,9 +1165,9 @@ machine verify_modular_unpacked_body_with_scratch(
                             goal_ref.next,
                             pool_len,
                             next_expected_new_id,
-                            @mutable read_scratch.prev_assumptions[..],
+                            @mutable read_core.prev_assumptions[..],
                             prev_assumptions_len,
-                            @mutable read_scratch.cur_assumptions[..]
+                            @mutable read_core.cur_assumptions[..]
                         ),
                     false -> |bits|::HypothesisRefsReadResult { ok: false, count: 0u64, next: pr_off }
                 };
@@ -1011,15 +1178,14 @@ machine verify_modular_unpacked_body_with_scratch(
                             assump_ref.next,
                             pool_len,
                             next_expected_new_id,
-                            @mutable read_scratch.prev_axioms[..],
+                            @mutable read_core.prev_axioms[..],
                             prev_axioms_len,
-                            @mutable read_scratch.cur_axioms[..]
+                            @mutable read_core.cur_axioms[..]
                         ),
                     false -> assump_ref
                 };
                 match !bl_num.ok || !ll_num.ok || !goal_ref.ok || !assump_ref.ok || !axiom_ref.ok || assump_ref.count > 256u64 || axiom_ref.count > 256u64
-                        || goal_ref.pool_index >= pool_len || goal_ref.pool_index >= |prop_pool|::PROP_POOL_CAP || bit_off > MAX_U64 - bl_num.value
-                        || lit_off > MAX_U64 - ll_num.value {
+                        || goal_ref.pool_index >= pool_len || bit_off > MAX_U64 - bl_num.value || lit_off > MAX_U64 - ll_num.value {
                     true -> false,
                     false -> {
                         let bit_end: u64 = bit_off + bl_num.value;
@@ -1027,28 +1193,31 @@ machine verify_modular_unpacked_body_with_scratch(
                         match bit_end > unpacked.length || lit_end > unpacked.length {
                             true -> false,
                             false -> {
-                                |terms|::arena_rewind(@mutable read_scratch.arena, pool_mark);
-                                let map_ok: bool8 = |prop_pool|::map_pool_handles(
-                                    @read_scratch.pool,
+                                |terms|::arena_rewind(@mutable read_core.arena, pool_mark);
+                                let resolved: |prop_pool|::ResolveSealHandlesResult = |prop_pool|::resolve_seal_handles(
+                                    unpacked,
+                                    @mutable read_core.arena,
+                                    @mutable read_core.prop_scratch,
+                                    pool_handles,
+                                    pool_spans,
                                     pool_len,
-                                    @read_scratch.cur_assumptions[..assump_ref.count],
-                                    @mutable read_scratch.assump_handles[..assump_ref.count]
-                                ) && |prop_pool|::map_pool_handles(
-                                    @read_scratch.pool,
-                                    pool_len,
-                                    @read_scratch.cur_axioms[..axiom_ref.count],
-                                    @mutable read_scratch.axiom_handles[..axiom_ref.count]
+                                    handles_cached,
+                                    goal_ref.pool_index,
+                                    @read_core.cur_assumptions[..assump_ref.count],
+                                    @read_core.cur_axioms[..axiom_ref.count],
+                                    @mutable read_core.assump_handles[..assump_ref.count],
+                                    @mutable read_core.axiom_handles[..axiom_ref.count]
                                 );
-                                let val_res: |oracle|::OracleValidateResult = match map_ok {
+                                let val_res: |oracle|::OracleValidateResult = match resolved.ok {
                                     true ->
                                         |oracle|::validate_oracle_proof_streams(
-                                            @mutable read_scratch.arena,
-                                            read_scratch.pool.handles[goal_ref.pool_index],
-                                            @read_scratch.assump_handles[..assump_ref.count],
-                                            @read_scratch.axiom_handles[..axiom_ref.count],
+                                            @mutable read_core.arena,
+                                            resolved.goal_handle,
+                                            @read_core.assump_handles[..assump_ref.count],
+                                            @read_core.axiom_handles[..axiom_ref.count],
                                             @unpacked[bit_off..bit_end],
                                             @unpacked[lit_off..lit_end],
-                                            @mutable read_scratch.prop_scratch
+                                            @mutable read_core.prop_scratch
                                         ),
                                     false -> |oracle|::OracleValidateResult { ok: false, node_count: 0u64 }
                                 };
@@ -1057,9 +1226,12 @@ machine verify_modular_unpacked_body_with_scratch(
                                     false ->
                                         validate_modular_seals_loop(
                                             unpacked,
-                                            read_scratch,
+                                            read_core,
+                                            pool_handles,
+                                            pool_spans,
                                             pool_mark,
                                             pool_len,
+                                            handles_cached,
                                             total_seals,
                                             index + 1u64,
                                             bl_num.next,
@@ -1482,6 +1654,33 @@ machine verify_stdlib_tier_medium(
     )
 }
 
+machine verify_stdlib_tier_large16(
+    rows_slice: @[u8],
+    seals_region: @[u8],
+    count: u64,
+    module: |loading|::TerminalPsiIdentity,
+    account: @mutable |closed|::LoadAccount
+) -> Status {
+    mutable scratch_rows: [u8; TIER_LARGE16_ROWS];
+    mutable dictionary: [u32; 1048576];
+    mutable model: [u32; |packed|::MODEL_SLOTS];
+    mutable dict_epoch: |packed|::DictEpoch;
+    mutable read_scratch: |prop_pool|::EvidenceReadScratch;
+    verify_stdlib_blobs_with_scratch(
+        rows_slice,
+        seals_region,
+        count,
+        0u64,
+        module,
+        account,
+        @mutable scratch_rows[..],
+        @mutable dictionary[..],
+        @mutable model[..],
+        @mutable dict_epoch,
+        @mutable read_scratch
+    )
+}
+
 machine verify_stdlib_tier_large(
     rows_slice: @[u8],
     seals_region: @[u8],
@@ -1572,6 +1771,8 @@ machine verify_stdlib_mapped(
                                                                     verify_stdlib_tier_small64(rows_slice, seals_region, count, module, account),
                                                                 sizes.max_needed_rows <= TIER_MEDIUM_ROWS ->
                                                                     verify_stdlib_tier_medium(rows_slice, seals_region, count, module, account),
+                                                                sizes.max_needed_rows <= TIER_LARGE16_ROWS ->
+                                                                    verify_stdlib_tier_large16(rows_slice, seals_region, count, module, account),
                                                                 _ -> verify_stdlib_tier_large(rows_slice, seals_region, count, module, account)
                                                             }
                                                         }
@@ -1959,11 +2160,8 @@ public machine encode_modular_columnar(
     let count: u64 = machines.length;
     let fail: LedgerEncodeResult = LedgerEncodeResult { ok: false, written: 0u64 };
     let zero32: [u8; 32] = |loading|::bytes32_zero();
-    let outcome: LedgerEncodeResult = match count > MAX_LEDGER_MACHINES || !validate_csr_graph(abi_rev_offsets, abi_rev_callers, count) || !validate_csr_graph(
-            body_rev_offsets,
-            body_rev_callers,
-            count
-        ) || !check_seals_machine_sorted(seals, count, 0u64, 0u64, 0u64) || !write_header_146(
+    let outcome: LedgerEncodeResult = match count > MAX_ENCODE_LEDGER_MACHINES || !validate_csr_graph(abi_rev_offsets, abi_rev_callers, count)
+            || !validate_csr_graph(body_rev_offsets, body_rev_callers, count) || !check_seals_machine_sorted(seals, count, 0u64, 0u64, 0u64) || !write_header_146(
             out_suffix,
             count,
             compiler_binary_identity,
@@ -2065,7 +2263,7 @@ public machine encode_modular_columnar(
         cursor: u64,
         row: u64
     ) -> |bits|::UlebWriteResult
-        requires count <= MAX_LEDGER_MACHINES && row <= count && offsets.length == count + 1u64 && cursor <= rows.length
+        requires count <= MAX_ENCODE_LEDGER_MACHINES && row <= count && offsets.length == count + 1u64 && cursor <= rows.length
         ensures !result.ok || result.next <= rows.length
         terminates by count - row
     {
@@ -2135,15 +2333,15 @@ public machine encode_modular_columnar(
         body_edges: u64,
         companion_len: u64,
         seal_count: u64,
-        enc_scratch: @|prop_pool|::EvidenceEncodeScratch
+        enc_core: @|prop_pool|::EvidenceEncodeCore
     ) -> u64 {
-        let outcome: u64 = match enc_scratch.cached_count < seal_count || count > MAX_LEDGER_MACHINES || abi_edges > 16777216u64 || body_edges > 16777216u64
-                || companion_len > |expanded|::CAPACITY || enc_scratch.total_pool_bytes > |expanded|::CAPACITY || enc_scratch.total_bit_bytes > |expanded|::CAPACITY
-                || enc_scratch.total_lit_bytes > |expanded|::CAPACITY || seal_count > |prop_pool|::FLAT_SEAL_CAP || enc_scratch.hyp_cursor > |prop_pool|::FLAT_HYP_IDX_CAP {
+        let outcome: u64 = match count > MAX_ENCODE_LEDGER_MACHINES || abi_edges > 16777216u64 || body_edges > 16777216u64 || companion_len > |expanded|::CAPACITY
+                || enc_core.total_pool_bytes > |expanded|::CAPACITY || enc_core.total_bit_bytes > |expanded|::CAPACITY || enc_core.total_lit_bytes > |expanded|::CAPACITY
+                || seal_count > MAX_ENCODE_LEDGER_MACHINES || enc_core.total_hyps > 16777216u64 {
             true -> |expanded|::CAPACITY,
             false -> {
                 let header_bound: u64 = companion_len +| 32u64 +| (count * 30u64) +| ((abi_edges + body_edges) * 10u64);
-                let seals_bound: u64 = enc_scratch.total_pool_bytes +| (seal_count * 80u64) +| (enc_scratch.hyp_cursor * 10u64) +| enc_scratch.total_bit_bytes +| enc_scratch.total_lit_bytes;
+                let seals_bound: u64 = enc_core.total_pool_bytes +| (seal_count * 80u64) +| (enc_core.total_hyps * 10u64) +| enc_core.total_bit_bytes +| enc_core.total_lit_bytes;
                 header_bound +| seals_bound
             }
         };
@@ -2163,18 +2361,273 @@ public machine encode_modular_columnar(
         out_suffix: @mutable [u8],
         packed_start: u64
     ) -> LedgerEncodeResult
-        requires count <= MAX_LEDGER_MACHINES
+        requires count <= MAX_ENCODE_LEDGER_MACHINES
             && packed_start <= out_suffix.length
             && abi_rev_offsets.length == count + 1u64
             && body_rev_offsets.length == count + 1u64
     {
-        let fail: LedgerEncodeResult = LedgerEncodeResult { ok: false, written: 0u64 };
         mutable enc_scratch: |prop_pool|::EvidenceEncodeScratch;
-        |prop_pool|::encode_scratch_reset(@mutable enc_scratch);
+        let tier1_res: ModularBodyEncodeOutcome = match seals.length <= 4096u64 {
+            true -> {
+                mutable pool_header: |prop_pool|::PropositionPoolHeader = |prop_pool|::PropositionPoolHeader {
+                    count: enc_scratch.pool.count,
+                    epoch: enc_scratch.pool.epoch
+                };
+                let res: ModularBodyEncodeOutcome = encode_modular_body_with_pool_slices(
+                    preceding_bytes,
+                    count,
+                    abi_rev_offsets,
+                    abi_rev_callers,
+                    body_rev_offsets,
+                    body_rev_callers,
+                    build_companion,
+                    seals,
+                    payload_bytes,
+                    @mutable enc_scratch.core,
+                    @mutable pool_header,
+                    @mutable enc_scratch.pool.starts[..],
+                    @mutable enc_scratch.pool.lens[..],
+                    @mutable enc_scratch.pool.buckets[..],
+                    out_suffix,
+                    packed_start
+                );
+                enc_scratch.pool.count = pool_header.count;
+                enc_scratch.pool.epoch = pool_header.epoch;
+                res
+            },
+            false -> ModularBodyEncodeOutcome { status: MODULAR_ENCODE_POOL_FULL, written: 0u64 }
+        };
+        let tier2_res: ModularBodyEncodeOutcome = match tier1_res.status == MODULAR_ENCODE_POOL_FULL {
+            true ->
+                encode_modular_body_pool_tier2(
+                    preceding_bytes,
+                    count,
+                    abi_rev_offsets,
+                    abi_rev_callers,
+                    body_rev_offsets,
+                    body_rev_callers,
+                    build_companion,
+                    seals,
+                    payload_bytes,
+                    @mutable enc_scratch.core,
+                    out_suffix,
+                    packed_start
+                ),
+            false -> tier1_res
+        };
+        let tier3_res: ModularBodyEncodeOutcome = match tier2_res.status == MODULAR_ENCODE_POOL_FULL {
+            true ->
+                encode_modular_body_pool_tier3(
+                    preceding_bytes,
+                    count,
+                    abi_rev_offsets,
+                    abi_rev_callers,
+                    body_rev_offsets,
+                    body_rev_callers,
+                    build_companion,
+                    seals,
+                    payload_bytes,
+                    @mutable enc_scratch.core,
+                    out_suffix,
+                    packed_start
+                ),
+            false -> tier2_res
+        };
+        let final_res: ModularBodyEncodeOutcome = match tier3_res.status == MODULAR_ENCODE_POOL_FULL {
+            true ->
+                encode_modular_body_pool_tier4(
+                    preceding_bytes,
+                    count,
+                    abi_rev_offsets,
+                    abi_rev_callers,
+                    body_rev_offsets,
+                    body_rev_callers,
+                    build_companion,
+                    seals,
+                    payload_bytes,
+                    @mutable enc_scratch.core,
+                    out_suffix,
+                    packed_start
+                ),
+            false -> tier3_res
+        };
+        transition final_res.status == MODULAR_ENCODE_OK {
+            true -> LedgerEncodeResult { ok: true, written: final_res.written },
+            false -> LedgerEncodeResult { ok: false, written: 0u64 }
+        }
+    }
 
-        let pass1_ok: bool8 = intern_all_seals(seals, payload_bytes, @mutable enc_scratch, 0u64);
-        let outcome: LedgerEncodeResult = match !pass1_ok {
-            true -> fail,
+    machine encode_modular_body_pool_tier2(
+        preceding_bytes: @[u8],
+        count: u64,
+        abi_rev_offsets: @[u32],
+        abi_rev_callers: @[u32],
+        body_rev_offsets: @[u32],
+        body_rev_callers: @[u32],
+        build_companion: @[u8],
+        seals: @[|evidence|::RawSealRecord],
+        payload_bytes: @[u8],
+        enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
+        out_suffix: @mutable [u8],
+        packed_start: u64
+    ) -> ModularBodyEncodeOutcome
+        requires count <= MAX_ENCODE_LEDGER_MACHINES
+            && packed_start <= out_suffix.length
+            && abi_rev_offsets.length == count + 1u64
+            && body_rev_offsets.length == count + 1u64
+    {
+        mutable pool_header: |prop_pool|::PropositionPoolHeader;
+        mutable pool_starts: [u32; POOL_TIER2_CAP];
+        mutable pool_lens: [u32; POOL_TIER2_CAP];
+        mutable pool_buckets: [u32; POOL_TIER2_BUCKETS];
+        encode_modular_body_with_pool_slices(
+            preceding_bytes,
+            count,
+            abi_rev_offsets,
+            abi_rev_callers,
+            body_rev_offsets,
+            body_rev_callers,
+            build_companion,
+            seals,
+            payload_bytes,
+            enc_core,
+            @mutable pool_header,
+            @mutable pool_starts[..],
+            @mutable pool_lens[..],
+            @mutable pool_buckets[..],
+            out_suffix,
+            packed_start
+        )
+    }
+
+    machine encode_modular_body_pool_tier3(
+        preceding_bytes: @[u8],
+        count: u64,
+        abi_rev_offsets: @[u32],
+        abi_rev_callers: @[u32],
+        body_rev_offsets: @[u32],
+        body_rev_callers: @[u32],
+        build_companion: @[u8],
+        seals: @[|evidence|::RawSealRecord],
+        payload_bytes: @[u8],
+        enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
+        out_suffix: @mutable [u8],
+        packed_start: u64
+    ) -> ModularBodyEncodeOutcome
+        requires count <= MAX_ENCODE_LEDGER_MACHINES
+            && packed_start <= out_suffix.length
+            && abi_rev_offsets.length == count + 1u64
+            && body_rev_offsets.length == count + 1u64
+    {
+        mutable pool_header: |prop_pool|::PropositionPoolHeader;
+        mutable pool_starts: [u32; POOL_TIER3_CAP];
+        mutable pool_lens: [u32; POOL_TIER3_CAP];
+        mutable pool_buckets: [u32; POOL_TIER3_BUCKETS];
+        encode_modular_body_with_pool_slices(
+            preceding_bytes,
+            count,
+            abi_rev_offsets,
+            abi_rev_callers,
+            body_rev_offsets,
+            body_rev_callers,
+            build_companion,
+            seals,
+            payload_bytes,
+            enc_core,
+            @mutable pool_header,
+            @mutable pool_starts[..],
+            @mutable pool_lens[..],
+            @mutable pool_buckets[..],
+            out_suffix,
+            packed_start
+        )
+    }
+
+    machine encode_modular_body_pool_tier4(
+        preceding_bytes: @[u8],
+        count: u64,
+        abi_rev_offsets: @[u32],
+        abi_rev_callers: @[u32],
+        body_rev_offsets: @[u32],
+        body_rev_callers: @[u32],
+        build_companion: @[u8],
+        seals: @[|evidence|::RawSealRecord],
+        payload_bytes: @[u8],
+        enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
+        out_suffix: @mutable [u8],
+        packed_start: u64
+    ) -> ModularBodyEncodeOutcome
+        requires count <= MAX_ENCODE_LEDGER_MACHINES
+            && packed_start <= out_suffix.length
+            && abi_rev_offsets.length == count + 1u64
+            && body_rev_offsets.length == count + 1u64
+    {
+        mutable pool_header: |prop_pool|::PropositionPoolHeader;
+        mutable pool_starts: [u32; POOL_TIER4_CAP];
+        mutable pool_lens: [u32; POOL_TIER4_CAP];
+        mutable pool_buckets: [u32; POOL_TIER4_BUCKETS];
+        encode_modular_body_with_pool_slices(
+            preceding_bytes,
+            count,
+            abi_rev_offsets,
+            abi_rev_callers,
+            body_rev_offsets,
+            body_rev_callers,
+            build_companion,
+            seals,
+            payload_bytes,
+            enc_core,
+            @mutable pool_header,
+            @mutable pool_starts[..],
+            @mutable pool_lens[..],
+            @mutable pool_buckets[..],
+            out_suffix,
+            packed_start
+        )
+    }
+
+    machine encode_modular_body_with_pool_slices(
+        preceding_bytes: @[u8],
+        count: u64,
+        abi_rev_offsets: @[u32],
+        abi_rev_callers: @[u32],
+        body_rev_offsets: @[u32],
+        body_rev_callers: @[u32],
+        build_companion: @[u8],
+        seals: @[|evidence|::RawSealRecord],
+        payload_bytes: @[u8],
+        enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
+        pool_header: @mutable |prop_pool|::PropositionPoolHeader,
+        pool_starts: @mutable [u32],
+        pool_lens: @mutable [u32],
+        pool_buckets: @mutable [u32],
+        out_suffix: @mutable [u8],
+        packed_start: u64
+    ) -> ModularBodyEncodeOutcome
+        requires count <= MAX_ENCODE_LEDGER_MACHINES
+            && packed_start <= out_suffix.length
+            && abi_rev_offsets.length == count + 1u64
+            && body_rev_offsets.length == count + 1u64
+    {
+        |prop_pool|::encode_core_reset(enc_core);
+        |prop_pool|::prop_pool_reset_slices(pool_header, pool_buckets);
+
+        let pass1_res: |prop_pool|::InternSummaryResult = intern_all_seals(
+            seals,
+            payload_bytes,
+            enc_core,
+            pool_header,
+            pool_starts,
+            pool_lens,
+            pool_buckets,
+            0u64
+        );
+        let outcome: ModularBodyEncodeOutcome = match !pass1_res.ok {
+            true ->
+                match pass1_res.pool_full {
+                    true -> ModularBodyEncodeOutcome { status: MODULAR_ENCODE_POOL_FULL, written: 0u64 },
+                    false -> ModularBodyEncodeOutcome { status: MODULAR_ENCODE_FAIL, written: 0u64 }
+                },
             false -> {
                 let est_rows: u64 = estimate_modular_rows_bound(
                     count,
@@ -2182,9 +2635,9 @@ public machine encode_modular_columnar(
                     body_rev_callers.length,
                     build_companion.length,
                     seals.length,
-                    @enc_scratch
+                    @$enc_core
                 );
-                match {
+                let emitted: LedgerEncodeResult = match {
                     est_rows <= TIER_TINY_ROWS ->
                         encode_modular_emit_tier_tiny(
                             preceding_bytes,
@@ -2196,7 +2649,11 @@ public machine encode_modular_columnar(
                             build_companion,
                             seals,
                             payload_bytes,
-                            @mutable enc_scratch,
+                            enc_core,
+                            pool_header,
+                            pool_starts,
+                            pool_lens,
+                            pool_buckets,
                             out_suffix,
                             packed_start
                         ),
@@ -2211,7 +2668,11 @@ public machine encode_modular_columnar(
                             build_companion,
                             seals,
                             payload_bytes,
-                            @mutable enc_scratch,
+                            enc_core,
+                            pool_header,
+                            pool_starts,
+                            pool_lens,
+                            pool_buckets,
                             out_suffix,
                             packed_start
                         ),
@@ -2226,7 +2687,11 @@ public machine encode_modular_columnar(
                             build_companion,
                             seals,
                             payload_bytes,
-                            @mutable enc_scratch,
+                            enc_core,
+                            pool_header,
+                            pool_starts,
+                            pool_lens,
+                            pool_buckets,
                             out_suffix,
                             packed_start
                         ),
@@ -2241,7 +2706,30 @@ public machine encode_modular_columnar(
                             build_companion,
                             seals,
                             payload_bytes,
-                            @mutable enc_scratch,
+                            enc_core,
+                            pool_header,
+                            pool_starts,
+                            pool_lens,
+                            pool_buckets,
+                            out_suffix,
+                            packed_start
+                        ),
+                    est_rows <= TIER_LARGE16_ROWS ->
+                        encode_modular_emit_tier_large16(
+                            preceding_bytes,
+                            count,
+                            abi_rev_offsets,
+                            abi_rev_callers,
+                            body_rev_offsets,
+                            body_rev_callers,
+                            build_companion,
+                            seals,
+                            payload_bytes,
+                            enc_core,
+                            pool_header,
+                            pool_starts,
+                            pool_lens,
+                            pool_buckets,
                             out_suffix,
                             packed_start
                         ),
@@ -2256,10 +2744,18 @@ public machine encode_modular_columnar(
                             build_companion,
                             seals,
                             payload_bytes,
-                            @mutable enc_scratch,
+                            enc_core,
+                            pool_header,
+                            pool_starts,
+                            pool_lens,
+                            pool_buckets,
                             out_suffix,
                             packed_start
                         )
+                };
+                match emitted.ok {
+                    true -> ModularBodyEncodeOutcome { status: MODULAR_ENCODE_OK, written: emitted.written },
+                    false -> ModularBodyEncodeOutcome { status: MODULAR_ENCODE_FAIL, written: 0u64 }
                 }
             }
         };
@@ -2275,11 +2771,15 @@ public machine encode_modular_columnar(
             build_companion: @[u8],
             seals: @[|evidence|::RawSealRecord],
             payload_bytes: @[u8],
-            enc_scratch: @mutable |prop_pool|::EvidenceEncodeScratch,
+            enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
+            pool_header: @mutable |prop_pool|::PropositionPoolHeader,
+            pool_starts: @mutable [u32],
+            pool_lens: @mutable [u32],
+            pool_buckets: @mutable [u32],
             out_suffix: @mutable [u8],
             packed_start: u64
         ) -> LedgerEncodeResult
-            requires count <= MAX_LEDGER_MACHINES
+            requires count <= MAX_ENCODE_LEDGER_MACHINES
                 && packed_start <= out_suffix.length
                 && abi_rev_offsets.length == count + 1u64
                 && body_rev_offsets.length == count + 1u64
@@ -2298,7 +2798,11 @@ public machine encode_modular_columnar(
                 build_companion,
                 seals,
                 payload_bytes,
-                enc_scratch,
+                enc_core,
+                pool_header,
+                pool_starts,
+                pool_lens,
+                pool_buckets,
                 @mutable rows[..],
                 @mutable dictionary[..],
                 @mutable model[..],
@@ -2318,11 +2822,15 @@ public machine encode_modular_columnar(
             build_companion: @[u8],
             seals: @[|evidence|::RawSealRecord],
             payload_bytes: @[u8],
-            enc_scratch: @mutable |prop_pool|::EvidenceEncodeScratch,
+            enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
+            pool_header: @mutable |prop_pool|::PropositionPoolHeader,
+            pool_starts: @mutable [u32],
+            pool_lens: @mutable [u32],
+            pool_buckets: @mutable [u32],
             out_suffix: @mutable [u8],
             packed_start: u64
         ) -> LedgerEncodeResult
-            requires count <= MAX_LEDGER_MACHINES
+            requires count <= MAX_ENCODE_LEDGER_MACHINES
                 && packed_start <= out_suffix.length
                 && abi_rev_offsets.length == count + 1u64
                 && body_rev_offsets.length == count + 1u64
@@ -2341,7 +2849,11 @@ public machine encode_modular_columnar(
                 build_companion,
                 seals,
                 payload_bytes,
-                enc_scratch,
+                enc_core,
+                pool_header,
+                pool_starts,
+                pool_lens,
+                pool_buckets,
                 @mutable rows[..],
                 @mutable dictionary[..],
                 @mutable model[..],
@@ -2361,11 +2873,15 @@ public machine encode_modular_columnar(
             build_companion: @[u8],
             seals: @[|evidence|::RawSealRecord],
             payload_bytes: @[u8],
-            enc_scratch: @mutable |prop_pool|::EvidenceEncodeScratch,
+            enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
+            pool_header: @mutable |prop_pool|::PropositionPoolHeader,
+            pool_starts: @mutable [u32],
+            pool_lens: @mutable [u32],
+            pool_buckets: @mutable [u32],
             out_suffix: @mutable [u8],
             packed_start: u64
         ) -> LedgerEncodeResult
-            requires count <= MAX_LEDGER_MACHINES
+            requires count <= MAX_ENCODE_LEDGER_MACHINES
                 && packed_start <= out_suffix.length
                 && abi_rev_offsets.length == count + 1u64
                 && body_rev_offsets.length == count + 1u64
@@ -2384,7 +2900,11 @@ public machine encode_modular_columnar(
                 build_companion,
                 seals,
                 payload_bytes,
-                enc_scratch,
+                enc_core,
+                pool_header,
+                pool_starts,
+                pool_lens,
+                pool_buckets,
                 @mutable rows[..],
                 @mutable dictionary[..],
                 @mutable model[..],
@@ -2404,11 +2924,15 @@ public machine encode_modular_columnar(
             build_companion: @[u8],
             seals: @[|evidence|::RawSealRecord],
             payload_bytes: @[u8],
-            enc_scratch: @mutable |prop_pool|::EvidenceEncodeScratch,
+            enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
+            pool_header: @mutable |prop_pool|::PropositionPoolHeader,
+            pool_starts: @mutable [u32],
+            pool_lens: @mutable [u32],
+            pool_buckets: @mutable [u32],
             out_suffix: @mutable [u8],
             packed_start: u64
         ) -> LedgerEncodeResult
-            requires count <= MAX_LEDGER_MACHINES
+            requires count <= MAX_ENCODE_LEDGER_MACHINES
                 && packed_start <= out_suffix.length
                 && abi_rev_offsets.length == count + 1u64
                 && body_rev_offsets.length == count + 1u64
@@ -2425,7 +2949,60 @@ public machine encode_modular_columnar(
                 build_companion,
                 seals,
                 payload_bytes,
-                enc_scratch,
+                enc_core,
+                pool_header,
+                pool_starts,
+                pool_lens,
+                pool_buckets,
+                @mutable rows[..],
+                @mutable page.dictionary[..],
+                @mutable page.model[..],
+                @mutable page.stream[..],
+                out_suffix,
+                packed_start
+            )
+        }
+
+        machine encode_modular_emit_tier_large16(
+            preceding_bytes: @[u8],
+            count: u64,
+            abi_rev_offsets: @[u32],
+            abi_rev_callers: @[u32],
+            body_rev_offsets: @[u32],
+            body_rev_callers: @[u32],
+            build_companion: @[u8],
+            seals: @[|evidence|::RawSealRecord],
+            payload_bytes: @[u8],
+            enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
+            pool_header: @mutable |prop_pool|::PropositionPoolHeader,
+            pool_starts: @mutable [u32],
+            pool_lens: @mutable [u32],
+            pool_buckets: @mutable [u32],
+            out_suffix: @mutable [u8],
+            packed_start: u64
+        ) -> LedgerEncodeResult
+            requires count <= MAX_ENCODE_LEDGER_MACHINES
+                && packed_start <= out_suffix.length
+                && abi_rev_offsets.length == count + 1u64
+                && body_rev_offsets.length == count + 1u64
+        {
+            mutable rows: [u8; TIER_LARGE16_ROWS];
+            mutable page: |prefix|::PageScratch;
+            encode_modular_emit_in_buffer(
+                preceding_bytes,
+                count,
+                abi_rev_offsets,
+                abi_rev_callers,
+                body_rev_offsets,
+                body_rev_callers,
+                build_companion,
+                seals,
+                payload_bytes,
+                enc_core,
+                pool_header,
+                pool_starts,
+                pool_lens,
+                pool_buckets,
                 @mutable rows[..],
                 @mutable page.dictionary[..],
                 @mutable page.model[..],
@@ -2445,11 +3022,15 @@ public machine encode_modular_columnar(
             build_companion: @[u8],
             seals: @[|evidence|::RawSealRecord],
             payload_bytes: @[u8],
-            enc_scratch: @mutable |prop_pool|::EvidenceEncodeScratch,
+            enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
+            pool_header: @mutable |prop_pool|::PropositionPoolHeader,
+            pool_starts: @mutable [u32],
+            pool_lens: @mutable [u32],
+            pool_buckets: @mutable [u32],
             out_suffix: @mutable [u8],
             packed_start: u64
         ) -> LedgerEncodeResult
-            requires count <= MAX_LEDGER_MACHINES
+            requires count <= MAX_ENCODE_LEDGER_MACHINES
                 && packed_start <= out_suffix.length
                 && abi_rev_offsets.length == count + 1u64
                 && body_rev_offsets.length == count + 1u64
@@ -2466,7 +3047,11 @@ public machine encode_modular_columnar(
                 build_companion,
                 seals,
                 payload_bytes,
-                enc_scratch,
+                enc_core,
+                pool_header,
+                pool_starts,
+                pool_lens,
+                pool_buckets,
                 @mutable rows[..],
                 @mutable page.dictionary[..],
                 @mutable page.model[..],
@@ -2486,7 +3071,11 @@ public machine encode_modular_columnar(
             build_companion: @[u8],
             seals: @[|evidence|::RawSealRecord],
             payload_bytes: @[u8],
-            enc_scratch: @mutable |prop_pool|::EvidenceEncodeScratch,
+            enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
+            pool_header: @mutable |prop_pool|::PropositionPoolHeader,
+            pool_starts: @mutable [u32],
+            pool_lens: @mutable [u32],
+            pool_buckets: @mutable [u32],
             rows: @mutable [u8],
             dictionary: @mutable [u32],
             model: @mutable [u32],
@@ -2494,7 +3083,7 @@ public machine encode_modular_columnar(
             out_suffix: @mutable [u8],
             packed_start: u64
         ) -> LedgerEncodeResult
-            requires count <= MAX_LEDGER_MACHINES
+            requires count <= MAX_ENCODE_LEDGER_MACHINES
                 && packed_start <= out_suffix.length
                 && abi_rev_offsets.length == count + 1u64
                 && body_rev_offsets.length == count + 1u64
@@ -2522,7 +3111,8 @@ public machine encode_modular_columnar(
                 false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
             };
             let r_pool: |bits|::UlebWriteResult = match r_body.ok && r_body.next <= rows.length {
-                true -> |prop_pool|::prop_pool_write_entries(@enc_scratch.pool, payload_bytes, rows, r_body.next),
+                true ->
+                    |prop_pool|::prop_pool_write_entries_slices(pool_header.count as u64, @pool_starts[..], @pool_lens[..], payload_bytes, rows, r_body.next),
                 false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
             };
             let r_ob: |bits|::UlebWriteResult = match r_pool.ok && r_pool.next <= rows.length {
@@ -2530,7 +3120,7 @@ public machine encode_modular_columnar(
                 false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
             };
             let r_id: |bits|::UlebWriteResult = match r_ob.ok && r_ob.next <= rows.length {
-                true -> write_zero_based_ids(seals, payload_bytes, enc_scratch, rows, r_ob.next, 0u64),
+                true -> write_zero_based_ids(seals, payload_bytes, enc_core, rows, r_ob.next, 0u64),
                 false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
             };
             let r_mk: |bits|::UlebWriteResult = match r_id.ok && r_id.next <= rows.length {
@@ -2538,11 +3128,11 @@ public machine encode_modular_columnar(
                 false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
             };
             let r_bl: |bits|::UlebWriteResult = match r_mk.ok && r_mk.next <= rows.length {
-                true -> write_bit_lens(seals, payload_bytes, enc_scratch, rows, r_mk.next, 0u64),
+                true -> write_bit_lens(seals, payload_bytes, enc_core, rows, r_mk.next, 0u64),
                 false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
             };
             let r_ll: |bits|::UlebWriteResult = match r_bl.ok && r_bl.next <= rows.length {
-                true -> write_lit_lens(seals, payload_bytes, enc_scratch, rows, r_bl.next, 0u64),
+                true -> write_lit_lens(seals, payload_bytes, enc_core, rows, r_bl.next, 0u64),
                 false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
             };
             mutable next_id: u64 = 0u64;
@@ -2553,7 +3143,11 @@ public machine encode_modular_columnar(
                     write_pool_refs(
                         seals,
                         payload_bytes,
-                        enc_scratch,
+                        enc_core,
+                        pool_header,
+                        pool_starts,
+                        pool_lens,
+                        pool_buckets,
                         rows,
                         r_ll.next,
                         @mutable next_id,
@@ -2563,12 +3157,12 @@ public machine encode_modular_columnar(
                     ),
                 false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
             };
-            let r_bits: |bits|::UlebWriteResult = match r_pr.ok && r_pr.next <= rows.length && next_id == (enc_scratch.pool.count as u64) {
-                true -> write_raw_slices(seals, payload_bytes, enc_scratch, rows, r_pr.next, 0u64, true),
+            let r_bits: |bits|::UlebWriteResult = match r_pr.ok && r_pr.next <= rows.length && next_id == (pool_header.count as u64) {
+                true -> write_raw_slices(seals, payload_bytes, enc_core, rows, r_pr.next, 0u64, true),
                 false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
             };
             let r_lits: |bits|::UlebWriteResult = match r_bits.ok && r_bits.next <= rows.length {
-                true -> write_raw_slices(seals, payload_bytes, enc_scratch, rows, r_bits.next, 0u64, false),
+                true -> write_raw_slices(seals, payload_bytes, enc_core, rows, r_bits.next, 0u64, false),
                 false -> |bits|::UlebWriteResult { ok: false, next: 0u64 }
             };
             let outcome: LedgerEncodeResult = match !r_lits.ok || r_lits.next == 0u64 || r_lits.next > rows.length || out_suffix.length - packed_start < 32u64 {
@@ -2597,7 +3191,7 @@ public machine encode_modular_columnar(
         machine parse_uncached(
             seal: |evidence|::RawSealRecord,
             payload_bytes: @[u8],
-            enc_scratch: @mutable |prop_pool|::EvidenceEncodeScratch
+            enc_core: @mutable |prop_pool|::EvidenceEncodeCore
         ) -> |oracle|::RawSealPartsResult {
             let fail_raw: |oracle|::RawSealPartsResult = |oracle|::RawSealPartsResult {
                 ok: false,
@@ -2615,11 +3209,11 @@ public machine encode_modular_columnar(
                 true -> fail_raw,
                 false ->
                     |prop_pool|::parse_raw_seal_parts_with_arena(
-                        @mutable enc_scratch.arena,
-                        @mutable enc_scratch.prop_scratch,
+                        @mutable enc_core.arena,
+                        @mutable enc_core.prop_scratch,
                         @payload_bytes[seal.payload_offset..seal.payload_offset + seal.payload_len],
-                        @mutable enc_scratch.assump_spans[..],
-                        @mutable enc_scratch.axiom_spans[..]
+                        @mutable enc_core.assump_spans[..],
+                        @mutable enc_core.axiom_spans[..]
                     )
             };
             outcome
@@ -2628,43 +3222,53 @@ public machine encode_modular_columnar(
         machine intern_all_seals(
             seals: @[|evidence|::RawSealRecord],
             payload_bytes: @[u8],
-            enc_scratch: @mutable |prop_pool|::EvidenceEncodeScratch,
+            enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
+            pool_header: @mutable |prop_pool|::PropositionPoolHeader,
+            pool_starts: @mutable [u32],
+            pool_lens: @mutable [u32],
+            pool_buckets: @mutable [u32],
             index: u64
-        ) -> bool8
+        ) -> |prop_pool|::InternSummaryResult
             requires index <= seals.length
             terminates by seals.length - index
         {
-            let outcome: bool8 = match index == seals.length {
-                true -> true,
+            let fail_intern: |prop_pool|::InternSummaryResult = |prop_pool|::InternSummaryResult { ok: false, pool_full: false };
+            let outcome: |prop_pool|::InternSummaryResult = match index == seals.length {
+                true -> |prop_pool|::InternSummaryResult { ok: true, pool_full: false },
                 false -> {
                     let seal: |evidence|::RawSealRecord = seals[index];
                     match seal.payload_offset > payload_bytes.length || seal.payload_len == 0u64 || seal.payload_len > payload_bytes.length - seal.payload_offset {
-                        true -> false,
+                        true -> fail_intern,
                         false -> {
                             let payload_slice: @[u8] = @payload_bytes[seal.payload_offset..seal.payload_offset + seal.payload_len];
                             let raw: |oracle|::RawSealPartsResult = |oracle|::validate_and_parse_raw_seal_payload_with_arena(
-                                @mutable enc_scratch.arena,
-                                @mutable enc_scratch.prop_scratch,
+                                @mutable enc_core.arena,
+                                @mutable enc_core.prop_scratch,
                                 payload_slice,
-                                @mutable enc_scratch.assump_spans[..],
-                                @mutable enc_scratch.axiom_spans[..],
-                                @mutable enc_scratch.assump_handles[..],
-                                @mutable enc_scratch.axiom_handles[..]
+                                @mutable enc_core.assump_spans[..],
+                                @mutable enc_core.axiom_spans[..],
+                                @mutable enc_core.assump_handles[..],
+                                @mutable enc_core.axiom_handles[..]
                             );
                             match !raw.ok || raw.identity == 0u64 || raw.proof_system_marker != |oracle|::PROOF_SYSTEM_MARKER_CANONICAL || raw.assumption_count > 256u64
                                     || raw.axiom_count > 256u64 {
-                                true -> false,
+                                true -> fail_intern,
                                 false -> {
-                                    let intern_ok: bool8 = |prop_pool|::intern_and_record_seal_summary(
-                                        enc_scratch,
+                                    let intern_res: |prop_pool|::InternSummaryResult = |prop_pool|::intern_and_record_seal_summary_slices(
+                                        enc_core,
+                                        pool_header,
+                                        pool_starts,
+                                        pool_lens,
+                                        pool_buckets,
                                         payload_bytes,
                                         index,
                                         seal.payload_offset,
                                         raw
                                     );
-                                    match !intern_ok {
-                                        true -> false,
-                                        false -> intern_all_seals(seals, payload_bytes, enc_scratch, index + 1u64)
+                                    match !intern_res.ok {
+                                        true -> intern_res,
+                                        false ->
+                                            intern_all_seals(seals, payload_bytes, enc_core, pool_header, pool_starts, pool_lens, pool_buckets, index + 1u64)
                                     }
                                 }
                             }
@@ -2744,7 +3348,7 @@ public machine encode_modular_columnar(
         machine write_zero_based_ids(
             seals: @[|evidence|::RawSealRecord],
             payload_bytes: @[u8],
-            enc_scratch: @mutable |prop_pool|::EvidenceEncodeScratch,
+            enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
             rows: @mutable [u8],
             cursor: u64,
             index: u64
@@ -2756,11 +3360,11 @@ public machine encode_modular_columnar(
             let outcome: |bits|::UlebWriteResult = match index == seals.length {
                 true -> |bits|::UlebWriteResult { ok: true, next: cursor },
                 false -> {
-                    let cached: bool8 = index < enc_scratch.cached_count && index < |prop_pool|::FLAT_SEAL_CAP;
+                    let cached: bool8 = index < enc_core.cached_count && index < |prop_pool|::FLAT_SEAL_CAP;
                     let identity_val: u64 = match cached {
-                        true -> enc_scratch.summaries[index].identity,
+                        true -> enc_core.summaries[index].identity,
                         false -> {
-                            let raw: |oracle|::RawSealPartsResult = parse_uncached(seals[index], payload_bytes, enc_scratch);
+                            let raw: |oracle|::RawSealPartsResult = parse_uncached(seals[index], payload_bytes, enc_core);
                             match raw.ok {
                                 true -> raw.identity,
                                 false -> 0u64
@@ -2773,7 +3377,7 @@ public machine encode_modular_columnar(
                             let written: |bits|::UlebWriteResult = |bits|::write_uleb128(rows, cursor, identity_val - 1u64);
                             match !written.ok || written.next > rows.length {
                                 true -> |bits|::UlebWriteResult { ok: false, next: cursor },
-                                false -> write_zero_based_ids(seals, payload_bytes, enc_scratch, rows, written.next, index + 1u64)
+                                false -> write_zero_based_ids(seals, payload_bytes, enc_core, rows, written.next, index + 1u64)
                             }
                         }
                     }
@@ -2808,7 +3412,7 @@ public machine encode_modular_columnar(
         machine write_bit_lens(
             seals: @[|evidence|::RawSealRecord],
             payload_bytes: @[u8],
-            enc_scratch: @mutable |prop_pool|::EvidenceEncodeScratch,
+            enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
             rows: @mutable [u8],
             cursor: u64,
             index: u64
@@ -2820,24 +3424,24 @@ public machine encode_modular_columnar(
             let outcome: |bits|::UlebWriteResult = match index == seals.length {
                 true -> |bits|::UlebWriteResult { ok: true, next: cursor },
                 false -> {
-                    let cached: bool8 = index < enc_scratch.cached_count && index < |prop_pool|::FLAT_SEAL_CAP;
+                    let cached: bool8 = index < enc_core.cached_count && index < |prop_pool|::FLAT_SEAL_CAP;
                     match cached {
                         true -> {
-                            let written: |bits|::UlebWriteResult = |bits|::write_uleb128(rows, cursor, enc_scratch.summaries[index].bit_len as u64);
+                            let written: |bits|::UlebWriteResult = |bits|::write_uleb128(rows, cursor, enc_core.summaries[index].bit_len as u64);
                             match !written.ok || written.next > rows.length {
                                 true -> |bits|::UlebWriteResult { ok: false, next: cursor },
-                                false -> write_bit_lens(seals, payload_bytes, enc_scratch, rows, written.next, index + 1u64)
+                                false -> write_bit_lens(seals, payload_bytes, enc_core, rows, written.next, index + 1u64)
                             }
                         },
                         false -> {
-                            let raw: |oracle|::RawSealPartsResult = parse_uncached(seals[index], payload_bytes, enc_scratch);
+                            let raw: |oracle|::RawSealPartsResult = parse_uncached(seals[index], payload_bytes, enc_core);
                             match !raw.ok {
                                 true -> |bits|::UlebWriteResult { ok: false, next: cursor },
                                 false -> {
                                     let written: |bits|::UlebWriteResult = |bits|::write_uleb128(rows, cursor, raw.bit_len);
                                     match !written.ok || written.next > rows.length {
                                         true -> |bits|::UlebWriteResult { ok: false, next: cursor },
-                                        false -> write_bit_lens(seals, payload_bytes, enc_scratch, rows, written.next, index + 1u64)
+                                        false -> write_bit_lens(seals, payload_bytes, enc_core, rows, written.next, index + 1u64)
                                     }
                                 }
                             }
@@ -2851,7 +3455,7 @@ public machine encode_modular_columnar(
         machine write_lit_lens(
             seals: @[|evidence|::RawSealRecord],
             payload_bytes: @[u8],
-            enc_scratch: @mutable |prop_pool|::EvidenceEncodeScratch,
+            enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
             rows: @mutable [u8],
             cursor: u64,
             index: u64
@@ -2863,24 +3467,24 @@ public machine encode_modular_columnar(
             let outcome: |bits|::UlebWriteResult = match index == seals.length {
                 true -> |bits|::UlebWriteResult { ok: true, next: cursor },
                 false -> {
-                    let cached: bool8 = index < enc_scratch.cached_count && index < |prop_pool|::FLAT_SEAL_CAP;
+                    let cached: bool8 = index < enc_core.cached_count && index < |prop_pool|::FLAT_SEAL_CAP;
                     match cached {
                         true -> {
-                            let written: |bits|::UlebWriteResult = |bits|::write_uleb128(rows, cursor, enc_scratch.summaries[index].literal_len as u64);
+                            let written: |bits|::UlebWriteResult = |bits|::write_uleb128(rows, cursor, enc_core.summaries[index].literal_len as u64);
                             match !written.ok || written.next > rows.length {
                                 true -> |bits|::UlebWriteResult { ok: false, next: cursor },
-                                false -> write_lit_lens(seals, payload_bytes, enc_scratch, rows, written.next, index + 1u64)
+                                false -> write_lit_lens(seals, payload_bytes, enc_core, rows, written.next, index + 1u64)
                             }
                         },
                         false -> {
-                            let raw: |oracle|::RawSealPartsResult = parse_uncached(seals[index], payload_bytes, enc_scratch);
+                            let raw: |oracle|::RawSealPartsResult = parse_uncached(seals[index], payload_bytes, enc_core);
                             match !raw.ok {
                                 true -> |bits|::UlebWriteResult { ok: false, next: cursor },
                                 false -> {
                                     let written: |bits|::UlebWriteResult = |bits|::write_uleb128(rows, cursor, raw.literal_len);
                                     match !written.ok || written.next > rows.length {
                                         true -> |bits|::UlebWriteResult { ok: false, next: cursor },
-                                        false -> write_lit_lens(seals, payload_bytes, enc_scratch, rows, written.next, index + 1u64)
+                                        false -> write_lit_lens(seals, payload_bytes, enc_core, rows, written.next, index + 1u64)
                                     }
                                 }
                             }
@@ -2894,7 +3498,11 @@ public machine encode_modular_columnar(
         machine write_pool_refs(
             seals: @[|evidence|::RawSealRecord],
             payload_bytes: @[u8],
-            enc_scratch: @mutable |prop_pool|::EvidenceEncodeScratch,
+            enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
+            pool_header: @mutable |prop_pool|::PropositionPoolHeader,
+            pool_starts: @mutable [u32],
+            pool_lens: @mutable [u32],
+            pool_buckets: @mutable [u32],
             rows: @mutable [u8],
             cursor: u64,
             next_id: @mutable u64,
@@ -2909,10 +3517,10 @@ public machine encode_modular_columnar(
             let outcome: |bits|::UlebWriteResult = match index == seals.length {
                 true -> |bits|::UlebWriteResult { ok: true, next: cursor },
                 false -> {
-                    let cached: bool8 = index < enc_scratch.cached_count && index < |prop_pool|::FLAT_SEAL_CAP;
+                    let cached: bool8 = index < enc_core.cached_count && index < |prop_pool|::FLAT_SEAL_CAP;
                     let step: |bits|::UlebWriteResult = match cached {
                         true -> {
-                            let summary: |prop_pool|::ParsedSealSummary = enc_scratch.summaries[index];
+                            let summary: |prop_pool|::ParsedSealSummary = enc_core.summaries[index];
                             let a_start: u64 = summary.assump_start as u64;
                             let a_len: u64 = summary.assump_len as u64;
                             let x_start: u64 = summary.axiom_start as u64;
@@ -2923,37 +3531,40 @@ public machine encode_modular_columnar(
                                 false ->
                                     |prop_pool|::write_seal_pool_refs_from_indices(
                                         summary.goal_pool_idx,
-                                        @enc_scratch.hyp_indices[a_start..a_start + a_len],
-                                        @enc_scratch.hyp_indices[x_start..x_start + x_len],
+                                        @enc_core.hyp_indices[a_start..a_start + a_len],
+                                        @enc_core.hyp_indices[x_start..x_start + x_len],
                                         rows,
                                         cursor,
                                         next_id,
-                                        @mutable enc_scratch.prev_assumptions[..],
+                                        @mutable enc_core.prev_assumptions[..],
                                         prev_assumptions_len,
-                                        @mutable enc_scratch.prev_axioms[..],
+                                        @mutable enc_core.prev_axioms[..],
                                         prev_axioms_len
                                     )
                             }
                         },
                         false -> {
                             let seal: |evidence|::RawSealRecord = seals[index];
-                            let raw: |oracle|::RawSealPartsResult = parse_uncached(seal, payload_bytes, enc_scratch);
+                            let raw: |oracle|::RawSealPartsResult = parse_uncached(seal, payload_bytes, enc_core);
                             match !raw.ok || raw.assumption_count > 256u64 || raw.axiom_count > 256u64 {
                                 true -> |bits|::UlebWriteResult { ok: false, next: cursor },
                                 false ->
-                                    |prop_pool|::write_seal_pool_refs(
-                                        @mutable enc_scratch.pool,
+                                    |prop_pool|::write_seal_pool_refs_slices(
+                                        pool_header,
+                                        pool_starts,
+                                        pool_lens,
+                                        pool_buckets,
                                         payload_bytes,
                                         seal.payload_offset,
                                         raw.goal_end,
-                                        @enc_scratch.assump_spans[..raw.assumption_count],
-                                        @enc_scratch.axiom_spans[..raw.axiom_count],
+                                        @enc_core.assump_spans[..raw.assumption_count],
+                                        @enc_core.axiom_spans[..raw.axiom_count],
                                         rows,
                                         cursor,
                                         next_id,
-                                        @mutable enc_scratch.prev_assumptions[..],
+                                        @mutable enc_core.prev_assumptions[..],
                                         prev_assumptions_len,
-                                        @mutable enc_scratch.prev_axioms[..],
+                                        @mutable enc_core.prev_axioms[..],
                                         prev_axioms_len
                                     )
                             }
@@ -2962,7 +3573,21 @@ public machine encode_modular_columnar(
                     match !step.ok || step.next > rows.length {
                         true -> |bits|::UlebWriteResult { ok: false, next: cursor },
                         false ->
-                            write_pool_refs(seals, payload_bytes, enc_scratch, rows, step.next, next_id, prev_assumptions_len, prev_axioms_len, index + 1u64)
+                            write_pool_refs(
+                                seals,
+                                payload_bytes,
+                                enc_core,
+                                pool_header,
+                                pool_starts,
+                                pool_lens,
+                                pool_buckets,
+                                rows,
+                                step.next,
+                                next_id,
+                                prev_assumptions_len,
+                                prev_axioms_len,
+                                index + 1u64
+                            )
                     }
                 }
             };
@@ -2972,7 +3597,7 @@ public machine encode_modular_columnar(
         machine write_raw_slices(
             seals: @[|evidence|::RawSealRecord],
             payload_bytes: @[u8],
-            enc_scratch: @mutable |prop_pool|::EvidenceEncodeScratch,
+            enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
             rows: @mutable [u8],
             cursor: u64,
             index: u64,
@@ -2986,15 +3611,15 @@ public machine encode_modular_columnar(
                 true -> |bits|::UlebWriteResult { ok: true, next: cursor },
                 false -> {
                     let seal: |evidence|::RawSealRecord = seals[index];
-                    let cached: bool8 = index < enc_scratch.cached_count && index < |prop_pool|::FLAT_SEAL_CAP;
+                    let cached: bool8 = index < enc_core.cached_count && index < |prop_pool|::FLAT_SEAL_CAP;
                     let rel_start: u64 = match cached {
                         true ->
                             match is_bits {
-                                true -> enc_scratch.summaries[index].bit_start as u64,
-                                false -> enc_scratch.summaries[index].literal_start as u64
+                                true -> enc_core.summaries[index].bit_start as u64,
+                                false -> enc_core.summaries[index].literal_start as u64
                             },
                         false -> {
-                            let raw: |oracle|::RawSealPartsResult = parse_uncached(seal, payload_bytes, enc_scratch);
+                            let raw: |oracle|::RawSealPartsResult = parse_uncached(seal, payload_bytes, enc_core);
                             match raw.ok {
                                 true ->
                                     match is_bits {
@@ -3008,11 +3633,11 @@ public machine encode_modular_columnar(
                     let rel_len: u64 = match cached {
                         true ->
                             match is_bits {
-                                true -> enc_scratch.summaries[index].bit_len as u64,
-                                false -> enc_scratch.summaries[index].literal_len as u64
+                                true -> enc_core.summaries[index].bit_len as u64,
+                                false -> enc_core.summaries[index].literal_len as u64
                             },
                         false -> {
-                            let raw: |oracle|::RawSealPartsResult = parse_uncached(seal, payload_bytes, enc_scratch);
+                            let raw: |oracle|::RawSealPartsResult = parse_uncached(seal, payload_bytes, enc_core);
                             match raw.ok {
                                 true ->
                                     match is_bits {
@@ -3030,7 +3655,7 @@ public machine encode_modular_columnar(
                             let src_start: u64 = seal.payload_offset + rel_start;
                             match !|slice|::copy_bytes_range(payload_bytes, rows, src_start, cursor, rel_len) {
                                 true -> |bits|::UlebWriteResult { ok: false, next: cursor },
-                                false -> write_raw_slices(seals, payload_bytes, enc_scratch, rows, cursor + rel_len, index + 1u64, is_bits)
+                                false -> write_raw_slices(seals, payload_bytes, enc_core, rows, cursor + rel_len, index + 1u64, is_bits)
                             }
                         }
                     }
@@ -3114,7 +3739,7 @@ public machine encode_stdlib_mapped(
 ) -> LedgerEncodeResult {
     let count: u64 = machines.length;
     let fail: LedgerEncodeResult = LedgerEncodeResult { ok: false, written: 0u64 };
-    let outcome: LedgerEncodeResult = match digest32_is_zero(source_digest) || count > MAX_LEDGER_MACHINES || build_companion.length > MAX_U32_U64
+    let outcome: LedgerEncodeResult = match digest32_is_zero(source_digest) || count > MAX_ENCODE_LEDGER_MACHINES || build_companion.length > MAX_U32_U64
             || !validate_csr_graph(abi_rev_offsets, abi_rev_callers, count) || !validate_csr_graph(body_rev_offsets, body_rev_callers, count)
             || !check_seals_machine_sorted(seals, count, 0u64, 0u64, 0u64) || preceding_bytes.length > MAX_U64 - PROOF_LEDGER_HEADER_BYTES || !write_header_146(
             out_suffix,
@@ -3165,6 +3790,8 @@ public machine encode_stdlib_mapped(
                                     encode_stdlib_tier_small64(module, machines, seals, payload_bytes, out_suffix, rows_start, w_comp.next_pos),
                                 est_rows <= TIER_MEDIUM_ROWS ->
                                     encode_stdlib_tier_medium(module, machines, seals, payload_bytes, out_suffix, rows_start, w_comp.next_pos),
+                                est_rows <= TIER_LARGE16_ROWS ->
+                                    encode_stdlib_tier_large16(module, machines, seals, payload_bytes, out_suffix, rows_start, w_comp.next_pos),
                                 _ -> encode_stdlib_tier_large(module, machines, seals, payload_bytes, out_suffix, rows_start, w_comp.next_pos)
                             };
                             match !blobs_end.ok {
@@ -3240,7 +3867,7 @@ public machine encode_stdlib_mapped(
         rows_start: u64,
         seals_base: u64
     ) -> |codec_bytes|::WriteResult
-        requires machines.length <= MAX_LEDGER_MACHINES
+        requires machines.length <= MAX_ENCODE_LEDGER_MACHINES
             && rows_start <= out_suffix.length
             && machines.length * STDLIB_ROW_BYTES <= out_suffix.length - rows_start
             && seals_base <= out_suffix.length
@@ -3281,7 +3908,7 @@ public machine encode_stdlib_mapped(
         rows_start: u64,
         seals_base: u64
     ) -> |codec_bytes|::WriteResult
-        requires machines.length <= MAX_LEDGER_MACHINES
+        requires machines.length <= MAX_ENCODE_LEDGER_MACHINES
             && rows_start <= out_suffix.length
             && machines.length * STDLIB_ROW_BYTES <= out_suffix.length - rows_start
             && seals_base <= out_suffix.length
@@ -3322,7 +3949,7 @@ public machine encode_stdlib_mapped(
         rows_start: u64,
         seals_base: u64
     ) -> |codec_bytes|::WriteResult
-        requires machines.length <= MAX_LEDGER_MACHINES
+        requires machines.length <= MAX_ENCODE_LEDGER_MACHINES
             && rows_start <= out_suffix.length
             && machines.length * STDLIB_ROW_BYTES <= out_suffix.length - rows_start
             && seals_base <= out_suffix.length
@@ -3363,12 +3990,51 @@ public machine encode_stdlib_mapped(
         rows_start: u64,
         seals_base: u64
     ) -> |codec_bytes|::WriteResult
-        requires machines.length <= MAX_LEDGER_MACHINES
+        requires machines.length <= MAX_ENCODE_LEDGER_MACHINES
             && rows_start <= out_suffix.length
             && machines.length * STDLIB_ROW_BYTES <= out_suffix.length - rows_start
             && seals_base <= out_suffix.length
     {
         mutable scratch_rows: [u8; TIER_MEDIUM_ROWS];
+        mutable page: |prefix|::PageScratch;
+        mutable dict_epoch: |packed|::DictEpoch;
+        mutable enc_scratch: |prop_pool|::EvidenceEncodeScratch;
+        write_stdlib_rows_and_blobs(
+            module,
+            machines,
+            seals,
+            payload_bytes,
+            out_suffix,
+            rows_start,
+            seals_base,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            @mutable scratch_rows[..],
+            @mutable page.dictionary[..],
+            @mutable page.model[..],
+            @mutable page.stream[..],
+            @mutable dict_epoch,
+            @mutable enc_scratch
+        )
+    }
+
+    machine encode_stdlib_tier_large16(
+        module: |loading|::TerminalPsiIdentity,
+        machines: @[MachineKey],
+        seals: @[|evidence|::RawSealRecord],
+        payload_bytes: @[u8],
+        out_suffix: @mutable [u8],
+        rows_start: u64,
+        seals_base: u64
+    ) -> |codec_bytes|::WriteResult
+        requires machines.length <= MAX_ENCODE_LEDGER_MACHINES
+            && rows_start <= out_suffix.length
+            && machines.length * STDLIB_ROW_BYTES <= out_suffix.length - rows_start
+            && seals_base <= out_suffix.length
+    {
+        mutable scratch_rows: [u8; TIER_LARGE16_ROWS];
         mutable page: |prefix|::PageScratch;
         mutable dict_epoch: |packed|::DictEpoch;
         mutable enc_scratch: |prop_pool|::EvidenceEncodeScratch;
@@ -3402,7 +4068,7 @@ public machine encode_stdlib_mapped(
         rows_start: u64,
         seals_base: u64
     ) -> |codec_bytes|::WriteResult
-        requires machines.length <= MAX_LEDGER_MACHINES
+        requires machines.length <= MAX_ENCODE_LEDGER_MACHINES
             && rows_start <= out_suffix.length
             && machines.length * STDLIB_ROW_BYTES <= out_suffix.length - rows_start
             && seals_base <= out_suffix.length
@@ -3453,7 +4119,7 @@ public machine encode_stdlib_mapped(
     ) -> |codec_bytes|::WriteResult
         requires slot <= machines.length
             && seal_pos <= seals.length
-            && machines.length <= MAX_LEDGER_MACHINES
+            && machines.length <= MAX_ENCODE_LEDGER_MACHINES
             && rows_start <= out_suffix.length
             && machines.length * STDLIB_ROW_BYTES <= out_suffix.length - rows_start
             && seals_base <= out_suffix.length
@@ -3562,12 +4228,85 @@ public machine encode_stdlib_mapped(
 // Tier 6A `.psi`-Native Modular Proof Reuse (ZERO CACHES!)
 // =========================================================================
 
+// Zero-allocation edge counter over a delta-coded reverse-caller graph so
+// standalone `plan_modular_proof_reuse` can pick the tightest delta tier.
+machine count_delta_graph_edges(
+    bytes: @[u8],
+    offset: u64,
+    machine_count: u64,
+    row_index: u64,
+    total_edges: u64
+) -> ScanU64Result
+    requires row_index <= machine_count && total_edges <= MAX_U32_U64
+    terminates by machine_count - row_index
+{
+    let outcome: ScanU64Result = match row_index == machine_count {
+        true -> ScanU64Result { ok: true, next: offset, total: total_edges },
+        false -> {
+            let len_num: |varint|::Number = |bits|::read_bounded_count(bytes, offset, 1u64);
+            match !len_num.ok || len_num.value > machine_count || len_num.value > MAX_U32_U64 || total_edges > MAX_U32_U64 - len_num.value {
+                true -> ScanU64Result { ok: false, next: offset, total: 0u64 },
+                false -> {
+                    let row_res: ScanU64Result = skip_counted_callers(bytes, len_num.next, machine_count, len_num.value, false, 0u64);
+                    match !row_res.ok {
+                        true -> row_res,
+                        false -> count_delta_graph_edges(bytes, row_res.next, machine_count, row_index + 1u64, total_edges + len_num.value)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine skip_counted_callers(
+        bytes: @[u8],
+        offset: u64,
+        machine_count: u64,
+        remaining: u64,
+        has_prev: bool8,
+        prev_caller: u64
+    ) -> ScanU64Result
+        terminates by remaining
+    {
+        let outcome: ScanU64Result = match remaining == 0u64 {
+            true -> ScanU64Result { ok: true, next: offset, total: 0u64 },
+            false -> {
+                let delta_num: |varint|::Number = |bits|::read_uleb128(bytes, offset);
+                match !delta_num.ok || delta_num.value > MAX_U32_U64 {
+                    true -> ScanU64Result { ok: false, next: offset, total: 0u64 },
+                    false -> {
+                        let caller_ok: bool8 = match !has_prev {
+                            true -> delta_num.value < machine_count,
+                            false ->
+                                prev_caller < MAX_U64 && delta_num.value <= MAX_U64 - (prev_caller + 1u64) && (prev_caller + 1u64 + delta_num.value) < machine_count
+                        };
+                        match !caller_ok {
+                            true -> ScanU64Result { ok: false, next: offset, total: 0u64 },
+                            false -> {
+                                let caller: u64 = match !has_prev {
+                                    true -> delta_num.value,
+                                    false -> prev_caller + 1u64 + delta_num.value
+                                };
+                                skip_counted_callers(bytes, delta_num.next, machine_count, remaining - 1u64, true, caller)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // Reads a verified prior `.psi` artifact's Section 6 `PSIALN\0\0` rev 4 modular
 // ledger directly (no external cache files) in a SINGLE decompression pass:
 // validates whole-file BLAKE3, compiler identity, semantic identity, and all
 // oracle proof streams, then decodes the `abi_rev` reverse-caller graph from
 // the already-decompressed body and computes per-machine reuse verdicts via
 // `{psi_artifact_wire}/delta_admission.omg::delta_admit_compute`.
+// Size-tiered across 5 delta buffer tiers (512..131,072 machines, 2K..1M edges)
+// so small modules allocate only 53 KiB while `tools/xtask` and
+// `source/application` work out of the box.
 public machine plan_modular_proof_reuse(
     prior_artifact: @[u8],
     prior_prefix: u64,
@@ -3586,8 +4325,121 @@ public machine plan_modular_proof_reuse(
         recheck_abi_count: 0u64
     };
     let count: u64 = next_machines.length;
+    let outcome: ModularReusePlanResult = match count == 0u64 || count > MAX_LEDGER_MACHINES || count > verdicts_out.length {
+        true -> fail,
+        false -> {
+            mutable empty_offsets: [u32; 0] = [];
+            mutable empty_callers: [u32; 0] = [];
+            mutable empty_abi_prev: [u64; 0] = [];
+            mutable empty_abi_next: [u64; 0] = [];
+            mutable empty_cnt_prev: [[u8; 32]; 0] = [];
+            mutable empty_cnt_next: [[u8; 32]; 0] = [];
+            mutable empty_dirty: [u32; 0] = [];
+            plan_modular_proof_reuse_common(
+                prior_artifact,
+                prior_prefix,
+                prior_semantic,
+                expected_compiler,
+                next_declarations_digest,
+                next_machines,
+                verdicts_out,
+                false,
+                @mutable empty_offsets[..],
+                @mutable empty_callers[..],
+                @mutable empty_abi_prev[..],
+                @mutable empty_abi_next[..],
+                @mutable empty_cnt_prev[..],
+                @mutable empty_cnt_next[..],
+                @mutable empty_dirty[..],
+                account
+            )
+        }
+    };
+    outcome
+}
+
+// Slice-backed variant of `plan_modular_proof_reuse` for OS-page-backed callers
+// (`source/application`, Stage 2/3 drivers) supporting up to `u32::MAX` machines
+// and reverse-caller edges without stack-allocating delta scratch tables.
+public machine plan_modular_proof_reuse_with_buffers(
+    prior_artifact: @[u8],
+    prior_prefix: u64,
+    prior_semantic: @[u8],
+    expected_compiler: [u8; 32],
+    next_declarations_digest: [u8; 32],
+    next_machines: @[MachineKey],
+    verdicts_out: @mutable [u8],
+    rev_offsets: @mutable [u32],
+    rev_callers: @mutable [u32],
+    prev_abi_tok: @mutable [u64],
+    next_abi_tok: @mutable [u64],
+    prev_content: @mutable [[u8; 32]],
+    next_content: @mutable [[u8; 32]],
+    dirty_marks: @mutable [u32],
+    account: @mutable |closed|::LoadAccount
+) -> ModularReusePlanResult {
+    let fail: ModularReusePlanResult = ModularReusePlanResult {
+        valid: false,
+        machine_count: 0u64,
+        reused_count: 0u64,
+        recheck_body_count: 0u64,
+        recheck_abi_count: 0u64
+    };
+    let count: u64 = next_machines.length;
+    let outcome: ModularReusePlanResult = match count == 0u64 || count > MAX_U32_U64 || count > verdicts_out.length || rev_offsets.length <= count
+            || prev_abi_tok.length < count || next_abi_tok.length < count || prev_content.length < count || next_content.length < count || dirty_marks.length < count {
+        true -> fail,
+        false ->
+            plan_modular_proof_reuse_common(
+                prior_artifact,
+                prior_prefix,
+                prior_semantic,
+                expected_compiler,
+                next_declarations_digest,
+                next_machines,
+                verdicts_out,
+                true,
+                rev_offsets,
+                rev_callers,
+                prev_abi_tok,
+                next_abi_tok,
+                prev_content,
+                next_content,
+                dirty_marks,
+                account
+            )
+    };
+    outcome
+}
+
+machine plan_modular_proof_reuse_common(
+    prior_artifact: @[u8],
+    prior_prefix: u64,
+    prior_semantic: @[u8],
+    expected_compiler: [u8; 32],
+    next_declarations_digest: [u8; 32],
+    next_machines: @[MachineKey],
+    verdicts_out: @mutable [u8],
+    use_caller_delta_bufs: bool8,
+    caller_rev_offsets: @mutable [u32],
+    caller_rev_callers: @mutable [u32],
+    caller_prev_abi_tok: @mutable [u64],
+    caller_next_abi_tok: @mutable [u64],
+    caller_prev_content: @mutable [[u8; 32]],
+    caller_next_content: @mutable [[u8; 32]],
+    caller_dirty_marks: @mutable [u32],
+    account: @mutable |closed|::LoadAccount
+) -> ModularReusePlanResult {
+    let fail: ModularReusePlanResult = ModularReusePlanResult {
+        valid: false,
+        machine_count: 0u64,
+        reused_count: 0u64,
+        recheck_body_count: 0u64,
+        recheck_abi_count: 0u64
+    };
+    let count: u64 = next_machines.length;
     let min_bytes: u64 = PROOF_LEDGER_HEADER_BYTES + 32u64;
-    let outcome: ModularReusePlanResult = match count == 0u64 || count > MAX_LEDGER_MACHINES || count > verdicts_out.length || prior_artifact.length < min_bytes
+    let outcome: ModularReusePlanResult = match count == 0u64 || count > MAX_U32_U64 || count > verdicts_out.length || prior_artifact.length < min_bytes
             || prior_prefix > prior_artifact.length - min_bytes || !|slice|::bytes_equal(@prior_artifact[prior_prefix..prior_prefix + 8u64], "PSIALN\0\0")
             || |bytes|::load_u32_le(prior_artifact, prior_prefix + 8u64) != PROOF_LEDGER_REVISION || |closed|::load_account_charge(
             account,
@@ -3653,7 +4505,15 @@ public machine plan_modular_proof_reuse(
                                                                         count,
                                                                         decl_equal,
                                                                         next_machines,
-                                                                        verdicts_out
+                                                                        verdicts_out,
+                                                                        use_caller_delta_bufs,
+                                                                        caller_rev_offsets,
+                                                                        caller_rev_callers,
+                                                                        caller_prev_abi_tok,
+                                                                        caller_next_abi_tok,
+                                                                        caller_prev_content,
+                                                                        caller_next_content,
+                                                                        caller_dirty_marks
                                                                     ),
                                                                 unpacked_size.value <= TIER_TINY_ROWS ->
                                                                     plan_modular_tier_tiny(
@@ -3664,7 +4524,15 @@ public machine plan_modular_proof_reuse(
                                                                         count,
                                                                         decl_equal,
                                                                         next_machines,
-                                                                        verdicts_out
+                                                                        verdicts_out,
+                                                                        use_caller_delta_bufs,
+                                                                        caller_rev_offsets,
+                                                                        caller_rev_callers,
+                                                                        caller_prev_abi_tok,
+                                                                        caller_next_abi_tok,
+                                                                        caller_prev_content,
+                                                                        caller_next_content,
+                                                                        caller_dirty_marks
                                                                     ),
                                                                 unpacked_size.value <= TIER_SMALL16_ROWS ->
                                                                     plan_modular_tier_small16(
@@ -3675,7 +4543,15 @@ public machine plan_modular_proof_reuse(
                                                                         count,
                                                                         decl_equal,
                                                                         next_machines,
-                                                                        verdicts_out
+                                                                        verdicts_out,
+                                                                        use_caller_delta_bufs,
+                                                                        caller_rev_offsets,
+                                                                        caller_rev_callers,
+                                                                        caller_prev_abi_tok,
+                                                                        caller_next_abi_tok,
+                                                                        caller_prev_content,
+                                                                        caller_next_content,
+                                                                        caller_dirty_marks
                                                                     ),
                                                                 unpacked_size.value <= TIER_SMALL64_ROWS ->
                                                                     plan_modular_tier_small64(
@@ -3686,7 +4562,15 @@ public machine plan_modular_proof_reuse(
                                                                         count,
                                                                         decl_equal,
                                                                         next_machines,
-                                                                        verdicts_out
+                                                                        verdicts_out,
+                                                                        use_caller_delta_bufs,
+                                                                        caller_rev_offsets,
+                                                                        caller_rev_callers,
+                                                                        caller_prev_abi_tok,
+                                                                        caller_next_abi_tok,
+                                                                        caller_prev_content,
+                                                                        caller_next_content,
+                                                                        caller_dirty_marks
                                                                     ),
                                                                 unpacked_size.value <= TIER_MEDIUM_ROWS ->
                                                                     plan_modular_tier_medium(
@@ -3697,7 +4581,34 @@ public machine plan_modular_proof_reuse(
                                                                         count,
                                                                         decl_equal,
                                                                         next_machines,
-                                                                        verdicts_out
+                                                                        verdicts_out,
+                                                                        use_caller_delta_bufs,
+                                                                        caller_rev_offsets,
+                                                                        caller_rev_callers,
+                                                                        caller_prev_abi_tok,
+                                                                        caller_next_abi_tok,
+                                                                        caller_prev_content,
+                                                                        caller_next_content,
+                                                                        caller_dirty_marks
+                                                                    ),
+                                                                unpacked_size.value <= TIER_LARGE16_ROWS ->
+                                                                    plan_modular_tier_large16(
+                                                                        @after_flag[..keys_len],
+                                                                        stride,
+                                                                        packed_body,
+                                                                        unpacked_size.value,
+                                                                        count,
+                                                                        decl_equal,
+                                                                        next_machines,
+                                                                        verdicts_out,
+                                                                        use_caller_delta_bufs,
+                                                                        caller_rev_offsets,
+                                                                        caller_rev_callers,
+                                                                        caller_prev_abi_tok,
+                                                                        caller_next_abi_tok,
+                                                                        caller_prev_content,
+                                                                        caller_next_content,
+                                                                        caller_dirty_marks
                                                                     ),
                                                                 _ ->
                                                                     plan_modular_tier_large(
@@ -3708,7 +4619,15 @@ public machine plan_modular_proof_reuse(
                                                                         count,
                                                                         decl_equal,
                                                                         next_machines,
-                                                                        verdicts_out
+                                                                        verdicts_out,
+                                                                        use_caller_delta_bufs,
+                                                                        caller_rev_offsets,
+                                                                        caller_rev_callers,
+                                                                        caller_prev_abi_tok,
+                                                                        caller_next_abi_tok,
+                                                                        caller_prev_content,
+                                                                        caller_next_content,
+                                                                        caller_dirty_marks
                                                                     )
                                                             }
                                                         }
@@ -3735,10 +4654,18 @@ public machine plan_modular_proof_reuse(
         count: u64,
         declarations_equal: bool8,
         next_machines: @[MachineKey],
-        verdicts_out: @mutable [u8]
+        verdicts_out: @mutable [u8],
+        use_caller_delta_bufs: bool8,
+        caller_rev_offsets: @mutable [u32],
+        caller_rev_callers: @mutable [u32],
+        caller_prev_abi_tok: @mutable [u64],
+        caller_next_abi_tok: @mutable [u64],
+        caller_prev_content: @mutable [[u8; 32]],
+        caller_next_content: @mutable [[u8; 32]],
+        caller_dirty_marks: @mutable [u32]
     ) -> ModularReusePlanResult
         requires count > 0u64
-            && count <= MAX_LEDGER_MACHINES
+            && count <= MAX_U32_U64
             && count == next_machines.length
             && count <= verdicts_out.length
             && (stride == 64u64 || stride == 96u64)
@@ -3760,7 +4687,15 @@ public machine plan_modular_proof_reuse(
             @mutable rows[..],
             @mutable empty_dictionary[..],
             @mutable empty_model[..],
-            @mutable read_scratch
+            @mutable read_scratch,
+            use_caller_delta_bufs,
+            caller_rev_offsets,
+            caller_rev_callers,
+            caller_prev_abi_tok,
+            caller_next_abi_tok,
+            caller_prev_content,
+            caller_next_content,
+            caller_dirty_marks
         )
     }
 
@@ -3772,10 +4707,18 @@ public machine plan_modular_proof_reuse(
         count: u64,
         declarations_equal: bool8,
         next_machines: @[MachineKey],
-        verdicts_out: @mutable [u8]
+        verdicts_out: @mutable [u8],
+        use_caller_delta_bufs: bool8,
+        caller_rev_offsets: @mutable [u32],
+        caller_rev_callers: @mutable [u32],
+        caller_prev_abi_tok: @mutable [u64],
+        caller_next_abi_tok: @mutable [u64],
+        caller_prev_content: @mutable [[u8; 32]],
+        caller_next_content: @mutable [[u8; 32]],
+        caller_dirty_marks: @mutable [u32]
     ) -> ModularReusePlanResult
         requires count > 0u64
-            && count <= MAX_LEDGER_MACHINES
+            && count <= MAX_U32_U64
             && count == next_machines.length
             && count <= verdicts_out.length
             && (stride == 64u64 || stride == 96u64)
@@ -3797,7 +4740,15 @@ public machine plan_modular_proof_reuse(
             @mutable rows[..],
             @mutable dictionary[..],
             @mutable model[..],
-            @mutable read_scratch
+            @mutable read_scratch,
+            use_caller_delta_bufs,
+            caller_rev_offsets,
+            caller_rev_callers,
+            caller_prev_abi_tok,
+            caller_next_abi_tok,
+            caller_prev_content,
+            caller_next_content,
+            caller_dirty_marks
         )
     }
 
@@ -3809,10 +4760,18 @@ public machine plan_modular_proof_reuse(
         count: u64,
         declarations_equal: bool8,
         next_machines: @[MachineKey],
-        verdicts_out: @mutable [u8]
+        verdicts_out: @mutable [u8],
+        use_caller_delta_bufs: bool8,
+        caller_rev_offsets: @mutable [u32],
+        caller_rev_callers: @mutable [u32],
+        caller_prev_abi_tok: @mutable [u64],
+        caller_next_abi_tok: @mutable [u64],
+        caller_prev_content: @mutable [[u8; 32]],
+        caller_next_content: @mutable [[u8; 32]],
+        caller_dirty_marks: @mutable [u32]
     ) -> ModularReusePlanResult
         requires count > 0u64
-            && count <= MAX_LEDGER_MACHINES
+            && count <= MAX_U32_U64
             && count == next_machines.length
             && count <= verdicts_out.length
             && (stride == 64u64 || stride == 96u64)
@@ -3834,7 +4793,15 @@ public machine plan_modular_proof_reuse(
             @mutable rows[..],
             @mutable dictionary[..],
             @mutable model[..],
-            @mutable read_scratch
+            @mutable read_scratch,
+            use_caller_delta_bufs,
+            caller_rev_offsets,
+            caller_rev_callers,
+            caller_prev_abi_tok,
+            caller_next_abi_tok,
+            caller_prev_content,
+            caller_next_content,
+            caller_dirty_marks
         )
     }
 
@@ -3846,10 +4813,18 @@ public machine plan_modular_proof_reuse(
         count: u64,
         declarations_equal: bool8,
         next_machines: @[MachineKey],
-        verdicts_out: @mutable [u8]
+        verdicts_out: @mutable [u8],
+        use_caller_delta_bufs: bool8,
+        caller_rev_offsets: @mutable [u32],
+        caller_rev_callers: @mutable [u32],
+        caller_prev_abi_tok: @mutable [u64],
+        caller_next_abi_tok: @mutable [u64],
+        caller_prev_content: @mutable [[u8; 32]],
+        caller_next_content: @mutable [[u8; 32]],
+        caller_dirty_marks: @mutable [u32]
     ) -> ModularReusePlanResult
         requires count > 0u64
-            && count <= MAX_LEDGER_MACHINES
+            && count <= MAX_U32_U64
             && count == next_machines.length
             && count <= verdicts_out.length
             && (stride == 64u64 || stride == 96u64)
@@ -3871,7 +4846,15 @@ public machine plan_modular_proof_reuse(
             @mutable rows[..],
             @mutable dictionary[..],
             @mutable model[..],
-            @mutable read_scratch
+            @mutable read_scratch,
+            use_caller_delta_bufs,
+            caller_rev_offsets,
+            caller_rev_callers,
+            caller_prev_abi_tok,
+            caller_next_abi_tok,
+            caller_prev_content,
+            caller_next_content,
+            caller_dirty_marks
         )
     }
 
@@ -3883,10 +4866,18 @@ public machine plan_modular_proof_reuse(
         count: u64,
         declarations_equal: bool8,
         next_machines: @[MachineKey],
-        verdicts_out: @mutable [u8]
+        verdicts_out: @mutable [u8],
+        use_caller_delta_bufs: bool8,
+        caller_rev_offsets: @mutable [u32],
+        caller_rev_callers: @mutable [u32],
+        caller_prev_abi_tok: @mutable [u64],
+        caller_next_abi_tok: @mutable [u64],
+        caller_prev_content: @mutable [[u8; 32]],
+        caller_next_content: @mutable [[u8; 32]],
+        caller_dirty_marks: @mutable [u32]
     ) -> ModularReusePlanResult
         requires count > 0u64
-            && count <= MAX_LEDGER_MACHINES
+            && count <= MAX_U32_U64
             && count == next_machines.length
             && count <= verdicts_out.length
             && (stride == 64u64 || stride == 96u64)
@@ -3908,7 +4899,68 @@ public machine plan_modular_proof_reuse(
             @mutable rows[..],
             @mutable dictionary[..],
             @mutable model[..],
-            @mutable read_scratch
+            @mutable read_scratch,
+            use_caller_delta_bufs,
+            caller_rev_offsets,
+            caller_rev_callers,
+            caller_prev_abi_tok,
+            caller_next_abi_tok,
+            caller_prev_content,
+            caller_next_content,
+            caller_dirty_marks
+        )
+    }
+
+    machine plan_modular_tier_large16(
+        prev_key_bytes: @[u8],
+        stride: u64,
+        packed_body: @[u8],
+        unpacked_len: u64,
+        count: u64,
+        declarations_equal: bool8,
+        next_machines: @[MachineKey],
+        verdicts_out: @mutable [u8],
+        use_caller_delta_bufs: bool8,
+        caller_rev_offsets: @mutable [u32],
+        caller_rev_callers: @mutable [u32],
+        caller_prev_abi_tok: @mutable [u64],
+        caller_next_abi_tok: @mutable [u64],
+        caller_prev_content: @mutable [[u8; 32]],
+        caller_next_content: @mutable [[u8; 32]],
+        caller_dirty_marks: @mutable [u32]
+    ) -> ModularReusePlanResult
+        requires count > 0u64
+            && count <= MAX_U32_U64
+            && count == next_machines.length
+            && count <= verdicts_out.length
+            && (stride == 64u64 || stride == 96u64)
+            && prev_key_bytes.length == count * stride
+    {
+        mutable rows: [u8; TIER_LARGE16_ROWS];
+        mutable dictionary: [u32; 1048576];
+        mutable model: [u32; |packed|::MODEL_SLOTS];
+        mutable read_scratch: |prop_pool|::EvidenceReadScratch;
+        plan_modular_in_buffer(
+            prev_key_bytes,
+            stride,
+            packed_body,
+            unpacked_len,
+            count,
+            declarations_equal,
+            next_machines,
+            verdicts_out,
+            @mutable rows[..],
+            @mutable dictionary[..],
+            @mutable model[..],
+            @mutable read_scratch,
+            use_caller_delta_bufs,
+            caller_rev_offsets,
+            caller_rev_callers,
+            caller_prev_abi_tok,
+            caller_next_abi_tok,
+            caller_prev_content,
+            caller_next_content,
+            caller_dirty_marks
         )
     }
 
@@ -3920,10 +4972,18 @@ public machine plan_modular_proof_reuse(
         count: u64,
         declarations_equal: bool8,
         next_machines: @[MachineKey],
-        verdicts_out: @mutable [u8]
+        verdicts_out: @mutable [u8],
+        use_caller_delta_bufs: bool8,
+        caller_rev_offsets: @mutable [u32],
+        caller_rev_callers: @mutable [u32],
+        caller_prev_abi_tok: @mutable [u64],
+        caller_next_abi_tok: @mutable [u64],
+        caller_prev_content: @mutable [[u8; 32]],
+        caller_next_content: @mutable [[u8; 32]],
+        caller_dirty_marks: @mutable [u32]
     ) -> ModularReusePlanResult
         requires count > 0u64
-            && count <= MAX_LEDGER_MACHINES
+            && count <= MAX_U32_U64
             && count == next_machines.length
             && count <= verdicts_out.length
             && (stride == 64u64 || stride == 96u64)
@@ -3945,7 +5005,15 @@ public machine plan_modular_proof_reuse(
             @mutable rows[..],
             @mutable dictionary[..],
             @mutable model[..],
-            @mutable read_scratch
+            @mutable read_scratch,
+            use_caller_delta_bufs,
+            caller_rev_offsets,
+            caller_rev_callers,
+            caller_prev_abi_tok,
+            caller_next_abi_tok,
+            caller_prev_content,
+            caller_next_content,
+            caller_dirty_marks
         )
     }
 
@@ -3961,10 +5029,18 @@ public machine plan_modular_proof_reuse(
         rows: @mutable [u8],
         dictionary: @mutable [u32],
         model: @mutable [u32],
-        read_scratch: @mutable |prop_pool|::EvidenceReadScratch
+        read_scratch: @mutable |prop_pool|::EvidenceReadScratch,
+        use_caller_delta_bufs: bool8,
+        caller_rev_offsets: @mutable [u32],
+        caller_rev_callers: @mutable [u32],
+        caller_prev_abi_tok: @mutable [u64],
+        caller_next_abi_tok: @mutable [u64],
+        caller_prev_content: @mutable [[u8; 32]],
+        caller_next_content: @mutable [[u8; 32]],
+        caller_dirty_marks: @mutable [u32]
     ) -> ModularReusePlanResult
         requires count > 0u64
-            && count <= MAX_LEDGER_MACHINES
+            && count <= MAX_U32_U64
             && count == next_machines.length
             && count <= verdicts_out.length
             && (stride == 64u64 || stride == 96u64)
@@ -3997,7 +5073,26 @@ public machine plan_modular_proof_reuse(
                         let verified: Status = verify_modular_unpacked_body_with_scratch(unpacked, count, read_scratch);
                         match verified {
                             Status::Valid ->
-                                run_delta_from_unpacked_body(prev_key_bytes, stride, unpacked, count, declarations_equal, next_machines, verdicts_out),
+                                match use_caller_delta_bufs {
+                                    true ->
+                                        run_delta_with_buffers(
+                                            prev_key_bytes,
+                                            stride,
+                                            unpacked,
+                                            count,
+                                            declarations_equal,
+                                            next_machines,
+                                            verdicts_out,
+                                            caller_rev_offsets,
+                                            caller_rev_callers,
+                                            caller_prev_abi_tok,
+                                            caller_next_abi_tok,
+                                            caller_prev_content,
+                                            caller_next_content,
+                                            caller_dirty_marks
+                                        ),
+                                    false -> run_delta_tiered(prev_key_bytes, stride, unpacked, count, declarations_equal, next_machines, verdicts_out)
+                                },
                             Status::Invalid -> fail,
                             Status::ResourceLimit -> fail
                         }
@@ -4008,7 +5103,7 @@ public machine plan_modular_proof_reuse(
         outcome
     }
 
-    machine run_delta_from_unpacked_body(
+    machine run_delta_tiered(
         prev_key_bytes: @[u8],
         stride: u64,
         unpacked: @[u8],
@@ -4018,7 +5113,7 @@ public machine plan_modular_proof_reuse(
         verdicts_out: @mutable [u8]
     ) -> ModularReusePlanResult
         requires count > 0u64
-            && count <= MAX_LEDGER_MACHINES
+            && count <= MAX_U32_U64
             && count == next_machines.length
             && count <= verdicts_out.length
             && (stride == 64u64 || stride == 96u64)
@@ -4040,34 +5135,288 @@ public machine plan_modular_proof_reuse(
                     true -> fail,
                     false -> {
                         let counts_res: ScanU64Result = scan_machine_seal_counts(unpacked, counts_start, count, 0u64);
-                        mutable rev_offsets: [u32; MAX_LEDGER_MACHINES + 1u64];
-                        mutable rev_callers: [u32; MAX_LEDGER_EDGES];
-                        let abi_graph: ScanU64Result = match counts_res.ok {
-                            true -> decode_delta_graph_to_csr(unpacked, counts_res.next, count, @mutable rev_offsets, @mutable rev_callers, 0u64, 0u64),
+                        let edges_res: ScanU64Result = match counts_res.ok {
+                            true -> count_delta_graph_edges(unpacked, counts_res.next, count, 0u64, 0u64),
                             false -> counts_res
                         };
-                        match !abi_graph.ok || abi_graph.total > MAX_LEDGER_EDGES {
+                        match {
+                            !edges_res.ok -> fail,
+                            count <= DELTA_TIER1_MACHINES && edges_res.total <= DELTA_TIER1_EDGES ->
+                                run_delta_tier1(prev_key_bytes, stride, unpacked, count, declarations_equal, next_machines, verdicts_out),
+                            count <= DELTA_TIER2_MACHINES && edges_res.total <= DELTA_TIER2_EDGES ->
+                                run_delta_tier2(prev_key_bytes, stride, unpacked, count, declarations_equal, next_machines, verdicts_out),
+                            count <= DELTA_TIER3_MACHINES && edges_res.total <= DELTA_TIER3_EDGES ->
+                                run_delta_tier3(prev_key_bytes, stride, unpacked, count, declarations_equal, next_machines, verdicts_out),
+                            count <= DELTA_TIER4_MACHINES && edges_res.total <= DELTA_TIER4_EDGES ->
+                                run_delta_tier4(prev_key_bytes, stride, unpacked, count, declarations_equal, next_machines, verdicts_out),
+                            count <= DELTA_TIER5_MACHINES && edges_res.total <= DELTA_TIER5_EDGES ->
+                                run_delta_tier5(prev_key_bytes, stride, unpacked, count, declarations_equal, next_machines, verdicts_out),
+                            _ -> fail
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_delta_tier1(
+        prev_key_bytes: @[u8],
+        stride: u64,
+        unpacked: @[u8],
+        count: u64,
+        declarations_equal: bool8,
+        next_machines: @[MachineKey],
+        verdicts_out: @mutable [u8]
+    ) -> ModularReusePlanResult
+        requires count > 0u64
+            && count <= DELTA_TIER1_MACHINES
+            && count == next_machines.length
+            && count <= verdicts_out.length
+            && (stride == 64u64 || stride == 96u64)
+            && prev_key_bytes.length == count * stride
+    {
+        mutable rev_offsets: [u32; DELTA_TIER1_MACHINES + 1u64];
+        mutable rev_callers: [u32; DELTA_TIER1_EDGES];
+        mutable prev_abi_tok: [u64; DELTA_TIER1_MACHINES];
+        mutable next_abi_tok: [u64; DELTA_TIER1_MACHINES];
+        mutable prev_content: [[u8; 32]; DELTA_TIER1_MACHINES];
+        mutable next_content: [[u8; 32]; DELTA_TIER1_MACHINES];
+        mutable dirty_marks: [u32; DELTA_TIER1_MACHINES];
+        run_delta_with_buffers(
+            prev_key_bytes,
+            stride,
+            unpacked,
+            count,
+            declarations_equal,
+            next_machines,
+            verdicts_out,
+            @mutable rev_offsets[..],
+            @mutable rev_callers[..],
+            @mutable prev_abi_tok[..],
+            @mutable next_abi_tok[..],
+            @mutable prev_content[..],
+            @mutable next_content[..],
+            @mutable dirty_marks[..]
+        )
+    }
+
+    machine run_delta_tier2(
+        prev_key_bytes: @[u8],
+        stride: u64,
+        unpacked: @[u8],
+        count: u64,
+        declarations_equal: bool8,
+        next_machines: @[MachineKey],
+        verdicts_out: @mutable [u8]
+    ) -> ModularReusePlanResult
+        requires count > 0u64
+            && count <= DELTA_TIER2_MACHINES
+            && count == next_machines.length
+            && count <= verdicts_out.length
+            && (stride == 64u64 || stride == 96u64)
+            && prev_key_bytes.length == count * stride
+    {
+        mutable rev_offsets: [u32; DELTA_TIER2_MACHINES + 1u64];
+        mutable rev_callers: [u32; DELTA_TIER2_EDGES];
+        mutable prev_abi_tok: [u64; DELTA_TIER2_MACHINES];
+        mutable next_abi_tok: [u64; DELTA_TIER2_MACHINES];
+        mutable prev_content: [[u8; 32]; DELTA_TIER2_MACHINES];
+        mutable next_content: [[u8; 32]; DELTA_TIER2_MACHINES];
+        mutable dirty_marks: [u32; DELTA_TIER2_MACHINES];
+        run_delta_with_buffers(
+            prev_key_bytes,
+            stride,
+            unpacked,
+            count,
+            declarations_equal,
+            next_machines,
+            verdicts_out,
+            @mutable rev_offsets[..],
+            @mutable rev_callers[..],
+            @mutable prev_abi_tok[..],
+            @mutable next_abi_tok[..],
+            @mutable prev_content[..],
+            @mutable next_content[..],
+            @mutable dirty_marks[..]
+        )
+    }
+
+    machine run_delta_tier3(
+        prev_key_bytes: @[u8],
+        stride: u64,
+        unpacked: @[u8],
+        count: u64,
+        declarations_equal: bool8,
+        next_machines: @[MachineKey],
+        verdicts_out: @mutable [u8]
+    ) -> ModularReusePlanResult
+        requires count > 0u64
+            && count <= DELTA_TIER3_MACHINES
+            && count == next_machines.length
+            && count <= verdicts_out.length
+            && (stride == 64u64 || stride == 96u64)
+            && prev_key_bytes.length == count * stride
+    {
+        mutable rev_offsets: [u32; DELTA_TIER3_MACHINES + 1u64];
+        mutable rev_callers: [u32; DELTA_TIER3_EDGES];
+        mutable prev_abi_tok: [u64; DELTA_TIER3_MACHINES];
+        mutable next_abi_tok: [u64; DELTA_TIER3_MACHINES];
+        mutable prev_content: [[u8; 32]; DELTA_TIER3_MACHINES];
+        mutable next_content: [[u8; 32]; DELTA_TIER3_MACHINES];
+        mutable dirty_marks: [u32; DELTA_TIER3_MACHINES];
+        run_delta_with_buffers(
+            prev_key_bytes,
+            stride,
+            unpacked,
+            count,
+            declarations_equal,
+            next_machines,
+            verdicts_out,
+            @mutable rev_offsets[..],
+            @mutable rev_callers[..],
+            @mutable prev_abi_tok[..],
+            @mutable next_abi_tok[..],
+            @mutable prev_content[..],
+            @mutable next_content[..],
+            @mutable dirty_marks[..]
+        )
+    }
+
+    machine run_delta_tier4(
+        prev_key_bytes: @[u8],
+        stride: u64,
+        unpacked: @[u8],
+        count: u64,
+        declarations_equal: bool8,
+        next_machines: @[MachineKey],
+        verdicts_out: @mutable [u8]
+    ) -> ModularReusePlanResult
+        requires count > 0u64
+            && count <= DELTA_TIER4_MACHINES
+            && count == next_machines.length
+            && count <= verdicts_out.length
+            && (stride == 64u64 || stride == 96u64)
+            && prev_key_bytes.length == count * stride
+    {
+        mutable rev_offsets: [u32; DELTA_TIER4_MACHINES + 1u64];
+        mutable rev_callers: [u32; DELTA_TIER4_EDGES];
+        mutable prev_abi_tok: [u64; DELTA_TIER4_MACHINES];
+        mutable next_abi_tok: [u64; DELTA_TIER4_MACHINES];
+        mutable prev_content: [[u8; 32]; DELTA_TIER4_MACHINES];
+        mutable next_content: [[u8; 32]; DELTA_TIER4_MACHINES];
+        mutable dirty_marks: [u32; DELTA_TIER4_MACHINES];
+        run_delta_with_buffers(
+            prev_key_bytes,
+            stride,
+            unpacked,
+            count,
+            declarations_equal,
+            next_machines,
+            verdicts_out,
+            @mutable rev_offsets[..],
+            @mutable rev_callers[..],
+            @mutable prev_abi_tok[..],
+            @mutable next_abi_tok[..],
+            @mutable prev_content[..],
+            @mutable next_content[..],
+            @mutable dirty_marks[..]
+        )
+    }
+
+    machine run_delta_tier5(
+        prev_key_bytes: @[u8],
+        stride: u64,
+        unpacked: @[u8],
+        count: u64,
+        declarations_equal: bool8,
+        next_machines: @[MachineKey],
+        verdicts_out: @mutable [u8]
+    ) -> ModularReusePlanResult
+        requires count > 0u64
+            && count <= DELTA_TIER5_MACHINES
+            && count == next_machines.length
+            && count <= verdicts_out.length
+            && (stride == 64u64 || stride == 96u64)
+            && prev_key_bytes.length == count * stride
+    {
+        mutable rev_offsets: [u32; DELTA_TIER5_MACHINES + 1u64];
+        mutable rev_callers: [u32; DELTA_TIER5_EDGES];
+        mutable prev_abi_tok: [u64; DELTA_TIER5_MACHINES];
+        mutable next_abi_tok: [u64; DELTA_TIER5_MACHINES];
+        mutable prev_content: [[u8; 32]; DELTA_TIER5_MACHINES];
+        mutable next_content: [[u8; 32]; DELTA_TIER5_MACHINES];
+        mutable dirty_marks: [u32; DELTA_TIER5_MACHINES];
+        run_delta_with_buffers(
+            prev_key_bytes,
+            stride,
+            unpacked,
+            count,
+            declarations_equal,
+            next_machines,
+            verdicts_out,
+            @mutable rev_offsets[..],
+            @mutable rev_callers[..],
+            @mutable prev_abi_tok[..],
+            @mutable next_abi_tok[..],
+            @mutable prev_content[..],
+            @mutable next_content[..],
+            @mutable dirty_marks[..]
+        )
+    }
+
+    machine run_delta_with_buffers(
+        prev_key_bytes: @[u8],
+        stride: u64,
+        unpacked: @[u8],
+        count: u64,
+        declarations_equal: bool8,
+        next_machines: @[MachineKey],
+        verdicts_out: @mutable [u8],
+        rev_offsets: @mutable [u32],
+        rev_callers: @mutable [u32],
+        prev_abi_tok: @mutable [u64],
+        next_abi_tok: @mutable [u64],
+        prev_content: @mutable [[u8; 32]],
+        next_content: @mutable [[u8; 32]],
+        dirty_marks: @mutable [u32]
+    ) -> ModularReusePlanResult
+        requires count > 0u64
+            && count <= MAX_U32_U64
+            && count == next_machines.length
+            && count <= verdicts_out.length
+            && (stride == 64u64 || stride == 96u64)
+            && prev_key_bytes.length == count * stride
+    {
+        let fail: ModularReusePlanResult = ModularReusePlanResult {
+            valid: false,
+            machine_count: 0u64,
+            reused_count: 0u64,
+            recheck_body_count: 0u64,
+            recheck_abi_count: 0u64
+        };
+        let bufs_ok: bool8 = rev_offsets.length > count && prev_abi_tok.length >= count && next_abi_tok.length >= count && prev_content.length >= count
+            && next_content.length >= count && dirty_marks.length >= count;
+        let comp_len: |varint|::Number = |bits|::read_bounded_count(unpacked, 0u64, 1u64);
+        let outcome: ModularReusePlanResult = match !bufs_ok || !comp_len.ok || comp_len.next > MAX_U64 - comp_len.value {
+            true -> fail,
+            false -> {
+                let counts_start: u64 = comp_len.next + comp_len.value;
+                match counts_start > unpacked.length {
+                    true -> fail,
+                    false -> {
+                        let counts_res: ScanU64Result = scan_machine_seal_counts(unpacked, counts_start, count, 0u64);
+                        let abi_graph: ScanU64Result = match counts_res.ok {
+                            true -> decode_delta_graph_to_csr(unpacked, counts_res.next, count, rev_offsets, rev_callers, 0u64, 0u64),
+                            false -> counts_res
+                        };
+                        match !abi_graph.ok || abi_graph.total > rev_callers.length || abi_graph.total > MAX_U32_U64 {
                             true -> fail,
                             false -> {
                                 rev_offsets[count] = abi_graph.total as u32;
-                                mutable prev_abi_tok: [u64; MAX_LEDGER_MACHINES];
-                                mutable next_abi_tok: [u64; MAX_LEDGER_MACHINES];
-                                mutable prev_content: [[u8; 32]; MAX_LEDGER_MACHINES];
-                                mutable next_content: [[u8; 32]; MAX_LEDGER_MACHINES];
-                                populate_key_arrays(
-                                    prev_key_bytes,
-                                    stride,
-                                    next_machines,
-                                    count,
-                                    @mutable prev_abi_tok,
-                                    @mutable next_abi_tok,
-                                    @mutable prev_content,
-                                    @mutable next_content,
-                                    0u64
-                                );
+                                populate_key_arrays(prev_key_bytes, stride, next_machines, count, prev_abi_tok, next_abi_tok, prev_content, next_content, 0u64);
                                 let csr_hdr: |csr_table|::CsrHeader = |csr_table|::CsrHeader { row_count: count as u32, item_count: abi_graph.total as u32 };
                                 mutable dirty_hdr: |epoch_marks|::EpochMarksHeader = |epoch_marks|::epoch_marks_new_zeroed(count);
-                                mutable dirty_marks: [u32; MAX_LEDGER_MACHINES];
                                 let res: |delta|::DeltaAdmitResult = |delta|::delta_admit_compute(
                                     count as u32,
                                     declarations_equal,
@@ -4106,15 +5455,19 @@ public machine plan_modular_proof_reuse(
             stride: u64,
             next_machines: @[MachineKey],
             count: u64,
-            prev_abi_tok: @mutable [u64; MAX_LEDGER_MACHINES],
-            next_abi_tok: @mutable [u64; MAX_LEDGER_MACHINES],
-            prev_content: @mutable [[u8; 32]; MAX_LEDGER_MACHINES],
-            next_content: @mutable [[u8; 32]; MAX_LEDGER_MACHINES],
+            prev_abi_tok: @mutable [u64],
+            next_abi_tok: @mutable [u64],
+            prev_content: @mutable [[u8; 32]],
+            next_content: @mutable [[u8; 32]],
             index: u64
         )
             requires index <= count
-                && count <= MAX_LEDGER_MACHINES
+                && count <= MAX_U32_U64
                 && count == next_machines.length
+                && count <= prev_abi_tok.length
+                && count <= next_abi_tok.length
+                && count <= prev_content.length
+                && count <= next_content.length
                 && (stride == 64u64 || stride == 96u64)
                 && prev_key_bytes.length == count * stride
             terminates by count - index
@@ -4154,12 +5507,12 @@ public machine plan_modular_proof_reuse(
             unpacked: @[u8],
             offset: u64,
             count: u64,
-            out_offsets: @mutable [u32; MAX_LEDGER_MACHINES + 1u64],
-            out_callers: @mutable [u32; MAX_LEDGER_EDGES],
+            out_offsets: @mutable [u32],
+            out_callers: @mutable [u32],
             row: u64,
             edge_pos: u64
         ) -> ScanU64Result
-            requires row <= count && count <= MAX_LEDGER_MACHINES && edge_pos <= MAX_LEDGER_EDGES
+            requires row <= count && count <= MAX_U32_U64 && count < out_offsets.length && edge_pos <= out_callers.length && edge_pos <= MAX_U32_U64
             terminates by count - row
         {
             let outcome: ScanU64Result = match row == count {
@@ -4167,11 +5520,11 @@ public machine plan_modular_proof_reuse(
                 false -> {
                     out_offsets[row] = edge_pos as u32;
                     let len_num: |varint|::Number = |bits|::read_bounded_count(unpacked, offset, 1u64);
-                    match !len_num.ok || len_num.value > count || len_num.value > MAX_LEDGER_EDGES - edge_pos {
+                    match !len_num.ok || len_num.value > count || len_num.value > out_callers.length - edge_pos || len_num.value > MAX_U32_U64 - edge_pos {
                         true -> ScanU64Result { ok: false, next: offset, total: 0u64 },
                         false -> {
                             let row_res: ScanU64Result = decode_row_edges(unpacked, len_num.next, count, out_callers, edge_pos, len_num.value, false, 0u64);
-                            match !row_res.ok || row_res.total > MAX_LEDGER_EDGES {
+                            match !row_res.ok || row_res.total > out_callers.length || row_res.total > MAX_U32_U64 {
                                 true -> ScanU64Result { ok: false, next: offset, total: 0u64 },
                                 false -> decode_delta_graph_to_csr(unpacked, row_res.next, count, out_offsets, out_callers, row + 1u64, row_res.total)
                             }
@@ -4185,13 +5538,13 @@ public machine plan_modular_proof_reuse(
                 unpacked: @[u8],
                 offset: u64,
                 count: u64,
-                out_callers: @mutable [u32; MAX_LEDGER_EDGES],
+                out_callers: @mutable [u32],
                 edge_pos: u64,
                 remaining: u64,
                 has_prev: bool8,
                 prev: u64
             ) -> ScanU64Result
-                requires count <= MAX_LEDGER_MACHINES && edge_pos <= MAX_LEDGER_EDGES && remaining <= MAX_LEDGER_EDGES - edge_pos
+                requires count <= MAX_U32_U64 && edge_pos <= out_callers.length && edge_pos <= MAX_U32_U64
                 terminates by remaining
             {
                 let outcome: ScanU64Result = match remaining == 0u64 {
@@ -4205,7 +5558,7 @@ public machine plan_modular_proof_reuse(
                                     true -> delta_num.value < count,
                                     false -> prev < MAX_U64 && delta_num.value <= MAX_U64 - (prev + 1u64) && (prev + 1u64 + delta_num.value) < count
                                 };
-                                match !ok_caller || edge_pos >= MAX_LEDGER_EDGES {
+                                match !ok_caller || edge_pos >= out_callers.length || edge_pos >= MAX_U32_U64 {
                                     true -> ScanU64Result { ok: false, next: offset, total: 0u64 },
                                     false -> {
                                         let caller: u64 = match !has_prev {

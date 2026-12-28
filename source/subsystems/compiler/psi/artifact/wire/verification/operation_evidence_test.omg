@@ -1,3 +1,6 @@
+use {psi_declaration_encoding}/terms/proposition_reader.omg as prop_reader;
+use verification/oracle_bitstream/bitstream.omg as bits;
+use verification/oracle_bitstream/prop_pool.omg;
 use verification/proof_system.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -1693,4 +1696,301 @@ public machine test_rust_psioevd_v3_parity_and_tamper_refusal()
         };
         outcome
     }
+}
+
+machine write_unique_compact_props(
+    arena: @mutable |terms|::CompactTermArena,
+    two_math_operands: bool8,
+    count: u64,
+    index: u64,
+    out_bytes: @mutable [u8],
+    cursor: u64,
+    out_starts: @mutable [u32],
+    out_lens: @mutable [u32]
+) -> u64
+    crashes? Trap
+    requires index <= count && count <= 100000u64 && count <= out_starts.length && count <= out_lens.length && cursor <= out_bytes.length
+    ensures result <= out_bytes.length
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
+        true -> cursor,
+        false -> {
+            |terms|::arena_reset(arena);
+            let left_h: u32 = match two_math_operands {
+                true -> |terms|::make_math_literal(arena, false, index * 2u64 + 1u64, 0u64),
+                false -> |terms|::make_math_literal(arena, false, index + 1u64, 0u64)
+            };
+            let right_h: u32 = match two_math_operands {
+                true -> |terms|::make_math_literal(arena, false, index * 2u64 + 2u64, 0u64),
+                false -> |terms|::make_math_literal(arena, false, 0u64, 0u64)
+            };
+            require_true(left_h != |terms|::INVALID_HANDLE && right_h != |terms|::INVALID_HANDLE);
+            let eq_h: u32 = |terms|::make_prop_binary(arena, |terms|::PROP_MATH_EQUAL, left_h, right_h);
+            require_true(eq_h != |terms|::INVALID_HANDLE);
+            let wr: |bits|::UlebWriteResult = |terms|::write_compact_proposition(@$arena, eq_h, out_bytes, cursor);
+            require_true(wr.ok && wr.next > cursor && wr.next <= out_bytes.length && cursor <= 4294967295u64 && (wr.next - cursor) <= 4294967295u64);
+            out_starts[index] = cursor as u32;
+            out_lens[index] = (wr.next - cursor) as u32;
+            write_unique_compact_props(arena, two_math_operands, count, index + 1u64, out_bytes, wr.next, out_starts, out_lens)
+        }
+    };
+    outcome
+}
+
+machine intern_prop_range_into_slices(
+    header: @mutable |prop_pool|::PropositionPoolHeader,
+    starts: @mutable [u32],
+    lens: @mutable [u32],
+    buckets: @mutable [u32],
+    backing: @[u8],
+    src_starts: @[u32],
+    src_lens: @[u32],
+    count: u64,
+    index: u64
+) -> |prop_pool|::PropPoolSliceInternResult
+    requires index <= count && count <= src_starts.length && count <= src_lens.length
+    terminates by count - index
+{
+    let outcome: |prop_pool|::PropPoolSliceInternResult = match index == count {
+        true -> |prop_pool|::PropPoolSliceInternResult { ok: true, full: false, index: 0u32 },
+        false -> {
+            let res: |prop_pool|::PropPoolSliceInternResult = |prop_pool|::prop_pool_intern_slices(
+                header,
+                starts,
+                lens,
+                buckets,
+                backing,
+                src_starts[index] as u64,
+                src_lens[index] as u64
+            );
+            match !res.ok {
+                true -> res,
+                false -> intern_prop_range_into_slices(header, starts, lens, buckets, backing, src_starts, src_lens, count, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Verifies that Tier 1 `decode_proposition_pool` (`<= 8,192` props) seamlessly
+// switches from cached handles to constant-RAM streaming (`handles_cached == false`)
+// once `CompactTermArena` headroom drops below 50% (2,100 distinct two-operand
+// equalities = 4,200 math nodes), and `resolve_seal_handles` resolves on demand.
+public machine test_decode_proposition_pool_auto_switches_to_streaming_on_arena_headroom()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    let prop_count: u64 = 2100u64;
+    mutable arena: |terms|::CompactTermArena;
+    mutable prop_scratch: |prop_reader|::PropositionScratch;
+    mutable raw_props: [u8; 32768];
+    mutable src_starts: [u32; 2100];
+    mutable src_lens: [u32; 2100];
+    let raw_len: u64 = write_unique_compact_props(
+        @mutable arena,
+        true,
+        prop_count,
+        0u64,
+        @mutable raw_props[..],
+        0u64,
+        @mutable src_starts[..],
+        @mutable src_lens[..]
+    );
+    require_true(raw_len > 0u64 && raw_len <= 32768u64);
+
+    mutable pool: |prop_pool|::PropositionBytePool;
+    mutable hdr: |prop_pool|::PropositionPoolHeader = |prop_pool|::PropositionPoolHeader { count: 0u32, epoch: 0u32 };
+    |prop_pool|::prop_pool_reset_slices(@mutable hdr, @mutable pool.buckets[..]);
+    let intern_res: |prop_pool|::PropPoolSliceInternResult = intern_prop_range_into_slices(
+        @mutable hdr,
+        @mutable pool.starts[..],
+        @mutable pool.lens[..],
+        @mutable pool.buckets[..],
+        @raw_props[..raw_len],
+        @src_starts[..],
+        @src_lens[..],
+        prop_count,
+        0u64
+    );
+    require_true(intern_res.ok && (hdr.count as u64) == prop_count);
+
+    mutable encoded_pool: [u8; 36864];
+    let written: |bits|::UlebWriteResult = |prop_pool|::prop_pool_write_entries_slices(
+        hdr.count as u64,
+        @pool.starts[..],
+        @pool.lens[..],
+        @raw_props[..raw_len],
+        @mutable encoded_pool[..],
+        0u64
+    );
+    require_true(written.ok && written.next > 0u64 && written.next <= 36864u64);
+
+    mutable decoded: |prop_pool|::DecodedPropPool;
+    let dec_res: |prop_pool|::PropPoolDecodeResult = |prop_pool|::decode_proposition_pool(
+        @encoded_pool[..written.next],
+        0u64,
+        @mutable arena,
+        @mutable prop_scratch,
+        @mutable decoded
+    );
+    require_true(dec_res.ok && dec_res.count == prop_count && dec_res.next == written.next && !dec_res.handles_cached);
+
+    let assump_idx: [u32; 2] = [0u32, 2099u32];
+    let empty_idx: [u32; 0] = [];
+    mutable assump_h: [u32; 2];
+    mutable empty_h: [u32; 0] = [];
+    |terms|::arena_reset(@mutable arena);
+    let resolved: |prop_pool|::ResolveSealHandlesResult = |prop_pool|::resolve_seal_handles(
+        @encoded_pool[..written.next],
+        @mutable arena,
+        @mutable prop_scratch,
+        @decoded.handles[..],
+        @decoded.spans[..],
+        dec_res.count,
+        dec_res.handles_cached,
+        1050u64,
+        @assump_idx[..],
+        @empty_idx[..],
+        @mutable assump_h[..],
+        @mutable empty_h[..]
+    );
+    require_true(resolved.ok && resolved.goal_handle != |terms|::INVALID_HANDLE && assump_h[0u64] != |terms|::INVALID_HANDLE && assump_h[1u64] != |terms|::INVALID_HANDLE);
+}
+
+// Verifies that slice-backed `PropositionBytePool` interning and constant-RAM
+// `decode_proposition_pool_slices` scale past both the legacy 8,192
+// `PROP_POOL_CAP` and the 8,192 `CompactTermArena::COMPACT_PROP_CAP` ceiling
+// (8,250 unique propositions), distinguish `full == true` on Tier 1 overflow,
+// deduplicate repeated entries, resolve handles on demand, and refuse corruption.
+public machine test_prop_pool_slices_exceeds_8192_and_streams_compact_arena()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    let prop_count: u64 = 8250u64;
+    mutable arena: |terms|::CompactTermArena;
+    mutable prop_scratch: |prop_reader|::PropositionScratch;
+    mutable raw_props: [u8; 98304];
+    mutable src_starts: [u32; 8250];
+    mutable src_lens: [u32; 8250];
+    let raw_len: u64 = write_unique_compact_props(
+        @mutable arena,
+        false,
+        prop_count,
+        0u64,
+        @mutable raw_props[..],
+        0u64,
+        @mutable src_starts[..],
+        @mutable src_lens[..]
+    );
+    require_true(raw_len > 0u64 && raw_len <= 98304u64);
+
+    // 1. Tier 1 (8,192 capacity) reports `ok == false && full == true` when
+    //    entry #8,192 arrives, enabling clean tier escalation.
+    mutable small_pool: |prop_pool|::PropositionBytePool;
+    mutable small_hdr: |prop_pool|::PropositionPoolHeader = |prop_pool|::PropositionPoolHeader { count: 0u32, epoch: 0u32 };
+    |prop_pool|::prop_pool_reset_slices(@mutable small_hdr, @mutable small_pool.buckets[..]);
+    let overflow_res: |prop_pool|::PropPoolSliceInternResult = intern_prop_range_into_slices(
+        @mutable small_hdr,
+        @mutable small_pool.starts[..],
+        @mutable small_pool.lens[..],
+        @mutable small_pool.buckets[..],
+        @raw_props[..raw_len],
+        @src_starts[..],
+        @src_lens[..],
+        prop_count,
+        0u64
+    );
+    require_true(!overflow_res.ok && overflow_res.full && (small_hdr.count as u64) == |prop_pool|::PROP_POOL_CAP);
+
+    // 2. Escalated slice pool (16,384 capacity / 32,768 buckets) interns all
+    //    8,250 unique propositions and deduplicates repeats to exact indices.
+    mutable big_hdr: |prop_pool|::PropositionPoolHeader = |prop_pool|::PropositionPoolHeader { count: 0u32, epoch: 0u32 };
+    mutable big_starts: [u32; 16384];
+    mutable big_lens: [u32; 16384];
+    mutable big_buckets: [u32; 32768];
+    |prop_pool|::prop_pool_reset_slices(@mutable big_hdr, @mutable big_buckets[..]);
+    let big_res: |prop_pool|::PropPoolSliceInternResult = intern_prop_range_into_slices(
+        @mutable big_hdr,
+        @mutable big_starts[..],
+        @mutable big_lens[..],
+        @mutable big_buckets[..],
+        @raw_props[..raw_len],
+        @src_starts[..],
+        @src_lens[..],
+        prop_count,
+        0u64
+    );
+    require_true(big_res.ok && !big_res.full && (big_hdr.count as u64) == prop_count);
+    let dup_res: |prop_pool|::PropPoolSliceInternResult = |prop_pool|::prop_pool_intern_slices(
+        @mutable big_hdr,
+        @mutable big_starts[..],
+        @mutable big_lens[..],
+        @mutable big_buckets[..],
+        @raw_props[..raw_len],
+        src_starts[8249u64] as u64,
+        src_lens[8249u64] as u64
+    );
+    require_true(dup_res.ok && dup_res.index == 8249u32 && (big_hdr.count as u64) == prop_count);
+
+    // 3. Serialize & stream-decode all 8,250 entries in constant RAM (empty
+    //    handles slice -> `handles_cached == false`, zero CompactTermArena overflow).
+    mutable encoded_pool: [u8; 102400];
+    let written: |bits|::UlebWriteResult = |prop_pool|::prop_pool_write_entries_slices(
+        big_hdr.count as u64,
+        @big_starts[..],
+        @big_lens[..],
+        @raw_props[..raw_len],
+        @mutable encoded_pool[..],
+        0u64
+    );
+    require_true(written.ok && written.next > 0u64 && written.next <= 102400u64);
+
+    mutable empty_handles: [u32; 0] = [];
+    mutable big_spans: [|oracle|::ByteSpan; 16384];
+    let dec_res: |prop_pool|::PropPoolDecodeResult = |prop_pool|::decode_proposition_pool_slices(
+        @encoded_pool[..written.next],
+        0u64,
+        @mutable arena,
+        @mutable prop_scratch,
+        @mutable empty_handles[..],
+        @mutable big_spans[..]
+    );
+    require_true(dec_res.ok && dec_res.count == prop_count && dec_res.next == written.next && !dec_res.handles_cached);
+
+    // 4. Resolve handles for entry #0 and entry #8,249 (> 8,192) on demand.
+    let assump_idx: [u32; 2] = [0u32, 8249u32];
+    let empty_idx: [u32; 0] = [];
+    mutable assump_h: [u32; 2];
+    mutable empty_h: [u32; 0] = [];
+    |terms|::arena_reset(@mutable arena);
+    let resolved: |prop_pool|::ResolveSealHandlesResult = |prop_pool|::resolve_seal_handles(
+        @encoded_pool[..written.next],
+        @mutable arena,
+        @mutable prop_scratch,
+        @empty_handles[..],
+        @big_spans[..],
+        dec_res.count,
+        dec_res.handles_cached,
+        8249u64,
+        @assump_idx[..],
+        @empty_idx[..],
+        @mutable assump_h[..],
+        @mutable empty_h[..]
+    );
+    require_true(resolved.ok && resolved.goal_handle != |terms|::INVALID_HANDLE && assump_h[0u64] != |terms|::INVALID_HANDLE && assump_h[1u64] != |terms|::INVALID_HANDLE);
+
+    // 5. Negative twin: corrupting the final proposition's tag byte fails closed.
+    let last_start: u64 = big_spans[8249u64].start as u64;
+    require_true(last_start < written.next);
+    encoded_pool[last_start] = 255u8;
+    let bad_res: |prop_pool|::PropPoolDecodeResult = |prop_pool|::decode_proposition_pool_slices(
+        @encoded_pool[..written.next],
+        0u64,
+        @mutable arena,
+        @mutable prop_scratch,
+        @mutable empty_handles[..],
+        @mutable big_spans[..]
+    );
+    require_true(!bad_res.ok);
 }
