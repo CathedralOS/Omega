@@ -202,14 +202,11 @@ pub(crate) fn content_root<'a>(
     tables: &MachineTables,
     place: ExactPlaceId,
 ) -> Option<&'a terminal_psi::StructuralPlaceDeclaration> {
-    lineage(lowered.id, &tables.places, place)
-        .ok()
-        .and_then(|source| {
-            lowered
-                .structural_places
-                .get(index(source.root.get()))
-                .filter(|root| root.id == source.root)
-        })
+    let owner = lineage::root_of_place(lowered.id, &tables.places, place).ok()?;
+    lowered
+        .structural_places
+        .get(index(owner.get()))
+        .filter(|root| root.id == owner)
 }
 
 /// Whether a `@mutable` input still holds what it held at entry where an

@@ -587,10 +587,22 @@ impl ReachingKeyTable {
         query: QueryKind,
         window: Option<&DescriptorCallOrigin>,
     ) -> Result<usize, u64> {
-        let key_hash = reaching_key_hash(point, place, query, window);
-        if self.slots.is_empty() {
-            return Err(key_hash);
+        let matches = |key: &ReachingKey| {
+            key.point == point
+                && key.query == query
+                && key.place == *place
+                && key.window.as_deref() == window
+        };
+        // Keep the first equation unindexed until the walk follows a copy or
+        // a block argument. A direct store needs neither buckets nor a dirty list.
+        if self.entries.len() <= 1 {
+            return self
+                .entries
+                .first()
+                .and_then(|(_, key, address)| matches(key).then_some(*address))
+                .ok_or_else(|| reaching_key_hash(point, place, query, window));
         }
+        let key_hash = reaching_key_hash(point, place, query, window);
         let mask = self.slots.len() - 1;
         let mut slot_index = (key_hash as usize) & mask;
         loop {
@@ -599,12 +611,7 @@ impl ReachingKeyTable {
                 return Err(key_hash);
             }
             let (existing_hash, existing_key, address) = &self.entries[slot_value as usize];
-            if *existing_hash == key_hash
-                && existing_key.point == point
-                && existing_key.query == query
-                && existing_key.place == *place
-                && existing_key.window.as_deref() == window
-            {
+            if *existing_hash == key_hash && matches(existing_key) {
                 return Ok(*address);
             }
             slot_index = (slot_index + 1) & mask;
@@ -614,11 +621,27 @@ impl ReachingKeyTable {
     pub(super) fn insert_with_hash(&mut self, key_hash: u64, key: ReachingKey, address: usize) {
         let entry_index = self.entries.len();
         self.entries.push((key_hash, key, address));
-        if self.slots.is_empty() {
-            self.rehash(8);
-        } else if self.entries.len() * 2 > self.slots.len() {
-            self.rehash(self.slots.len() * 2);
+        if entry_index == 0 {
+            return;
         }
+        if self.entries.len() * 2 > self.slots.len() {
+            let capacity = (self.slots.len() * 2).max(8);
+            self.slots.clear();
+            self.slots.resize(capacity, EMPTY_REACHING_SLOT);
+            self.dirty_slots.clear();
+            for position in 0..self.entries.len() {
+                self.index_entry(position);
+            }
+        } else {
+            if entry_index == 1 {
+                self.index_entry(0);
+            }
+            self.index_entry(entry_index);
+        }
+    }
+
+    fn index_entry(&mut self, entry_index: usize) {
+        let key_hash = self.entries[entry_index].0;
         let mask = self.slots.len() - 1;
         let mut slot_index = (key_hash as usize) & mask;
         while self.slots[slot_index] != EMPTY_REACHING_SLOT {
@@ -626,25 +649,6 @@ impl ReachingKeyTable {
         }
         self.slots[slot_index] = encode_reaching_slot(entry_index);
         self.dirty_slots.push(slot_index);
-    }
-
-    fn rehash(&mut self, new_slot_count: usize) {
-        let mut next_slots = vec![EMPTY_REACHING_SLOT; new_slot_count];
-        let mask = new_slot_count - 1;
-        self.dirty_slots.clear();
-        for slot_value in self.slots.drain(..) {
-            if slot_value == EMPTY_REACHING_SLOT {
-                continue;
-            }
-            let key_hash = self.entries[slot_value as usize].0;
-            let mut slot_index = (key_hash as usize) & mask;
-            while next_slots[slot_index] != EMPTY_REACHING_SLOT {
-                slot_index = (slot_index + 1) & mask;
-            }
-            next_slots[slot_index] = slot_value;
-            self.dirty_slots.push(slot_index);
-        }
-        self.slots = next_slots;
     }
 }
 
@@ -1441,6 +1445,38 @@ mod block_observations_csr_tests {
         assert_eq!(
             table.lookup((block_1, 0), &p1, QueryKind::Contents, None),
             Ok(0)
+        );
+
+        // A recycled walk must forget the old generation, including the
+        // first entry when the retained index has room for the next pair.
+        table.clear_dirty();
+        for (address, place) in [&p2, &p1].into_iter().enumerate() {
+            let hash = table
+                .lookup((block_1, 0), place, QueryKind::Contents, None)
+                .unwrap_err();
+            table.insert_with_hash(
+                hash,
+                ReachingKey {
+                    point: (block_1, 0),
+                    place: place.clone(),
+                    query: QueryKind::Contents,
+                    window: None,
+                },
+                address,
+            );
+            assert_eq!(
+                table.lookup((block_1, 0), place, QueryKind::Contents, None),
+                Ok(address)
+            );
+        }
+        assert_eq!(
+            table.lookup((block_1, 0), &p2, QueryKind::Contents, None),
+            Ok(0)
+        );
+        assert!(
+            table
+                .lookup((block_2, 1), &p2, QueryKind::Case(None), None)
+                .is_err()
         );
     }
 

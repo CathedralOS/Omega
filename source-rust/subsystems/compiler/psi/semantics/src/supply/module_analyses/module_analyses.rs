@@ -65,7 +65,7 @@ type BoundaryCall = (semantic_vocabulary::BoundaryMachineId, MachineId);
 
 const SLOT_KINDS: usize = 4;
 
-fn machine_has_borrowed_storage(
+pub(crate) fn machine_has_borrowed_storage(
     type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
 ) -> bool {
@@ -225,6 +225,7 @@ pub struct MachineSlots {
     by_id: Arc<[(MachineId, usize)]>,
     /// One-based slots, with zero for gaps. An empty slice selects binary search.
     dense_handles: Arc<[u32]>,
+    pub(crate) first_non_dense: Option<MachineId>,
 }
 
 impl MachineSlots {
@@ -235,6 +236,11 @@ impl MachineSlots {
             .enumerate()
             .map(|(slot, machine)| (machine.id, slot))
             .collect();
+        // Reference disposition requires exact dense order. Preserve the
+        // first offending identity before sorting for general slot lookups.
+        let first_non_dense = by_id
+            .iter()
+            .find_map(|&(id, slot)| (id.get() != slot as u64 + 1).then_some(id));
         if by_id.len() > 1 && !by_id.is_sorted_by_key(|(id, _)| *id) {
             by_id.sort_unstable();
         }
@@ -259,6 +265,7 @@ impl MachineSlots {
         Ok(Self {
             by_id: Arc::from(by_id),
             dense_handles,
+            first_non_dense,
         })
     }
 

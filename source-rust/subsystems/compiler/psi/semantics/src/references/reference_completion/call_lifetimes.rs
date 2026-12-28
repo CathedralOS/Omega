@@ -345,20 +345,19 @@ pub fn reference_call_lifetimes_indexed(
 }
 
 pub(crate) fn reference_call_lifetimes_indexed_with_flags(
-    module: &terminal_psi::TerminalModule,
+    analyses: &crate::ModuleAnalyses<'_>,
     caller: &terminal_psi::TerminalMachine,
     operation: &terminal_psi::Operation,
     analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
     index: CallLifetimeIndex<'_>,
-    callee_may_store: &mut [u8],
 ) -> Result<Vec<RetainedCallLoan>, crate::descriptor_results::DescriptorGraphError> {
     reference_call_lifetimes_with_index(
-        module,
+        analyses.module(),
         caller,
         operation,
         analysis,
         Some(index),
-        Some(callee_may_store),
+        Some(analyses),
     )
 }
 
@@ -667,7 +666,7 @@ fn reference_call_lifetimes_with_index(
     operation: &terminal_psi::Operation,
     analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
     index: Option<CallLifetimeIndex<'_>>,
-    callee_may_store: Option<&mut [u8]>,
+    analyses: Option<&crate::ModuleAnalyses<'_>>,
 ) -> Result<Vec<RetainedCallLoan>, crate::descriptor_results::DescriptorGraphError> {
     let refuse = |detail| {
         crate::descriptor_results::DescriptorGraphError::at_operation(
@@ -691,25 +690,9 @@ fn reference_call_lifetimes_with_index(
     });
     let stored_effect_callee = invocation.and_then(|call| match call.callee {
         terminal_psi::TargetMachineCallable::Machine(callee) => {
-            if let Some(flags) = callee_may_store {
-                let raw_id = callee.get() as usize;
-                if let Some(state) = flags.get(raw_id).copied() {
-                    if state == 1 {
-                        return None;
-                    }
-                    let body = module.machine(callee)?;
-                    if body.blocks.is_empty() {
-                        flags[raw_id] = 1;
-                        return None;
-                    }
-                    if state == 2 {
-                        return Some(body);
-                    }
-                    let may_store =
-                        callee_may_store_references_indexed(analysis.type_index(), body);
-                    flags[raw_id] = if may_store { 2 } else { 1 };
-                    return may_store.then_some(body);
-                }
+            if let Some(analyses) = analyses {
+                let slot = analyses.machine_slots().slot(callee)?;
+                return analyses.callee_may_store()[slot].then(|| &module.machines[slot]);
             }
             module.machine(callee).filter(|body| {
                 !body.blocks.is_empty()

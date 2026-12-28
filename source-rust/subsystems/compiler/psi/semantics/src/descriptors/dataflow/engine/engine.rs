@@ -35,6 +35,7 @@ mod prepared_worker;
 mod state;
 mod states;
 pub(crate) use states::PermissionStates;
+pub use states::ReferenceHistory;
 mod storage_resolution;
 mod substitution;
 mod summaries;
@@ -328,6 +329,7 @@ pub(crate) struct DescriptorDataflow<'a> {
     /// (`0 = unknown, 1 = typed_ok, 2 = not_typed`).
     pub(crate) precomputed_typed_storage: Option<&'a [std::sync::atomic::AtomicU8]>,
     pub(crate) snapshots: MachineTable<PreparedStateCache>, // Caches `Preparing` / `Ready` / `Failed` per machine to break recursive cycles cleanly.
+    reference_history: Option<&'a ReferenceHistory<'a>>,
     permission_states: Option<&'a PermissionStates<'a>>,
     /// Local validated graph postorder table when neither `shared` nor
     /// `precomputed_graphs` is attached, indexed by `MachineId::get()`.
@@ -525,6 +527,7 @@ impl<'a> DescriptorDataflow<'a> {
             precomputed_empty_interface: None,
             precomputed_typed_storage: None,
             snapshots: MachineTable::new(),
+            reference_history: None,
             permission_states: None,
             validated_graphs: std::sync::Mutex::new(Vec::new()),
             shared: None,
@@ -557,6 +560,7 @@ impl<'a> DescriptorDataflow<'a> {
             precomputed_empty_interface: None,
             precomputed_typed_storage: None,
             snapshots: MachineTable::new(),
+            reference_history: None,
             permission_states: None,
             validated_graphs: std::sync::Mutex::new(Vec::new()),
             shared: None,

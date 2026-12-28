@@ -50,6 +50,7 @@ pub struct MachineAffine<'s> {
     /// The bundle that builds this machine's closure, or `None` when the walk
     /// builds its own (`terminal_borrowed_storage_graph_from`).
     pub(super) analyses: Option<&'s crate::module_analyses::ModuleAnalyses<'s>>,
+    reference_history: Option<&'s crate::reference_ends::ReferenceHistory<'s>>,
     pub(super) graph: std::cell::OnceCell<
         Result<
             crate::module_analyses::DescriptorRows<'s>,
@@ -71,6 +72,14 @@ pub struct MachineAffine<'s> {
 }
 
 impl<'s> MachineAffine<'s> {
+    pub fn with_reference_history(
+        mut self,
+        history: Option<&'s crate::reference_ends::ReferenceHistory<'s>>,
+    ) -> Self {
+        self.reference_history = history;
+        self
+    }
+
     pub fn with_nominal_calls(
         mut self,
         rows: &'s [terminal_psi::generic_calls::NominalCallType],
@@ -90,6 +99,7 @@ impl<'s> MachineAffine<'s> {
             machine: module_machine(module, identity)?,
             analyses: None,
             nominal_calls: &[],
+            reference_history: None,
             graph: std::cell::OnceCell::new(),
             type_index: MachineTypeIndex::Owned(std::cell::OnceCell::new()),
             shared: None,
@@ -108,6 +118,7 @@ impl<'s> MachineAffine<'s> {
             machine: module_machine(module, identity)?,
             analyses: Some(analyses),
             nominal_calls: analyses.nominal_calls,
+            reference_history: None,
             graph: std::cell::OnceCell::new(),
             type_index: MachineTypeIndex::Borrowed(analyses.types()),
             shared: Some((
@@ -200,10 +211,12 @@ impl<'s> MachineAffine<'s> {
         graph: crate::module_analyses::DescriptorRowView<'r>,
     ) -> crate::descriptor_results::DescriptorAnalysis<'r> {
         match (self.analyses, self.graph.get()) {
-            (Some(analyses), Some(Ok(rows))) => analyses.analysis(
-                crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-                rows,
-            ),
+            (Some(analyses), Some(Ok(rows))) => analyses
+                .analysis(
+                    crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                    rows,
+                )
+                .with_reference_history(self.reference_history),
             _ => crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
                 &self.module.types.structural_types,
                 graph,

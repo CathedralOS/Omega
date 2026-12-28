@@ -80,20 +80,7 @@ pub(crate) fn root_of_place(
     places: &terminal_check_tables::PlaceRows,
     place: ExactPlaceId,
 ) -> Checked<PlaceId> {
-    let mut at = place;
-    for _ in 0..places.len() {
-        let row = places.checked(at, machine, Construct::Place(at))?;
-        match row.origin {
-            PlaceOrigin::Root(root) => return Ok(root),
-            PlaceOrigin::Projection { parent, .. } => at = parent,
-        }
-    }
-    Err(refusal(
-        RefusalReason::ForeignIdentity,
-        machine,
-        Construct::Place(place),
-        "a structural place lineage does not reach an owning root",
-    ))
+    visit_path(machine, places, place, |_| {})
 }
 
 pub(crate) fn lineage(
@@ -101,17 +88,35 @@ pub(crate) fn lineage(
     places: &terminal_check_tables::PlaceRows,
     place: ExactPlaceId,
 ) -> Checked<Lineage> {
-    let mut segments = Vec::new();
+    lineage_with_segments(machine, places, place, Vec::new())
+}
+
+/// A batch of snapshots can reuse the same path storage between leaves.
+pub(super) fn lineage_with_segments(
+    machine: MachineId,
+    places: &terminal_check_tables::PlaceRows,
+    place: ExactPlaceId,
+    mut segments: Vec<Segment>,
+) -> Checked<Lineage> {
+    segments.clear();
+    let root = visit_path(machine, places, place, |segment| segments.push(segment))?;
+    segments.reverse();
+    Ok(Lineage { root, segments })
+}
+
+fn visit_path(
+    machine: MachineId,
+    places: &terminal_check_tables::PlaceRows,
+    place: ExactPlaceId,
+    mut visit: impl FnMut(Segment),
+) -> Checked<PlaceId> {
     let mut at = place;
     for _ in 0..places.len() {
         let row = places.checked(at, machine, Construct::Place(at))?;
         match row.origin {
-            PlaceOrigin::Root(root) => {
-                segments.reverse();
-                return Ok(Lineage { root, segments });
-            }
+            PlaceOrigin::Root(root) => return Ok(root),
             PlaceOrigin::Projection { parent, segment } => {
-                segments.push(segment);
+                visit(segment);
                 at = parent;
             }
         }

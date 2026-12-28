@@ -1041,6 +1041,9 @@ impl<'a> Storage<'a> {
             // Pooled buffers avoid repeated spill/Vec allocations on deep chains.
             let block_count = self.graph.block_count();
             let use_block = block;
+            // The queried leaf and its scalar selector definitions are fixed across
+            // predecessors. Each block still checks its own reads and writes.
+            let mut observation_key = None;
             let mut next = Some((block, address, up_to));
             while let Some((block, mut destination, up_to)) =
                 next.take().or_else(|| budget.pop_pending(pending_mark))
@@ -1120,7 +1123,8 @@ impl<'a> Storage<'a> {
                 if budget.initialization == Initialization::NotAsked
                     && budget.observations == Observations::All
                     && let Asked::Contents(leaf) = asked
-                    && let Some(observations) = self.observations_of(block, tables, leaf)
+                    && let Some(observations) =
+                        self.observations_of(block, tables, leaf, &mut observation_key)
                 {
                     let end =
                         observations.partition_point(|observation| observation.position <= up_to);

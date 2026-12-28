@@ -558,6 +558,27 @@ impl Graph {
         Ok(dominance.dominates(used_dominance))
     }
 
+    /// Test many points against the same set of block entries. Dominance
+    /// subtrees are contiguous and either disjoint or nested. Retain the
+    /// outermost intervals so only the last preceding root can cover a point.
+    pub(crate) fn entry_dominance<'graph>(
+        &'graph self,
+        entries: &[BlockId],
+    ) -> Checked<impl Fn(ProgramPoint) -> Checked<bool> + use<'graph>> {
+        let mut roots = Vec::with_capacity(entries.len());
+        for &block in entries {
+            roots.push(self.dominance_of(block)?);
+        }
+        roots.sort_unstable_by_key(|root| root.traversal_start());
+        roots.dedup_by(|later, earlier| earlier.dominates(later));
+        Ok(move |point| {
+            let (_, _, used) = self.locate_with_dominance(point)?;
+            let end =
+                roots.partition_point(|root| root.traversal_start() <= used.traversal_start());
+            Ok(end != 0 && roots[end - 1].dominates(used))
+        })
+    }
+
     pub(crate) fn immediate_dominator(&self, block: BlockId) -> Checked<Option<BlockId>> {
         Ok(self
             .dominance_of(block)?

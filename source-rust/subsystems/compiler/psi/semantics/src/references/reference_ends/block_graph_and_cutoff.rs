@@ -48,106 +48,126 @@ pub(super) fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
     items.dedup();
 }
 
-pub(super) fn candidates_with(
-    rows: &DescriptorRowSource<'_, '_>,
-    only_machines: Option<&[MachineId]>,
-) -> Result<IdTable<MachineId, Candidates>, Error> {
-    let module = rows.module();
-    let selected_filter: Option<Vec<MachineId>> = only_machines.map(|machines| {
-        let mut sorted = machines.to_vec();
-        sort_dedup_if_needed(&mut sorted);
-        sorted
-    });
-    let type_index = rows.type_index();
-    let has_borrowed_storage = |machine: &terminal_psi::TerminalMachine| {
-        machine
-            .structural_parameters
-            .iter()
-            .map(|parameter| parameter.structural_type)
-            .chain(machine.blocks.iter().flat_map(|block| {
-                block
-                    .structural_parameters
-                    .iter()
-                    .map(|parameter| parameter.structural_type)
-            }))
-            .chain(machine.operations().filter_map(|operation| {
-                operation
-                    .result
-                    .as_structural()
-                    .map(|result| result.structural_type)
-            }))
-            .any(|ty| type_index.has_borrowed_storage(ty))
-    };
-    let active: Vec<usize> = module
+/// One validated union of the requested machines' descriptor closures.
+/// Workers consume each root's candidates immediately with its affine check.
+pub struct CandidateWave<'a> {
+    analyses: &'a crate::ModuleAnalyses<'a>,
+    graph: DescriptorRows<'a>,
+    requested: Option<Box<[MachineId]>>,
+    active: Box<[usize]>,
+    has_caller: Box<[bool]>,
+}
+
+type Worker<'a> = (DescriptorAnalysis<'a>, MachineCandidatesScratch);
+
+fn active_slots(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+    selected_filter: Option<&[MachineId]>,
+) -> Vec<usize> {
+    let has_borrowed_storage =
+        |machine| crate::module_analyses::machine_has_borrowed_storage(type_index, machine);
+    module
         .machines
         .iter()
         .enumerate()
         .filter_map(|(slot, machine)| {
-            if let Some(allowed) = &selected_filter
+            if let Some(allowed) = selected_filter
                 && !contains_machine_id(allowed, machine.id)
             {
                 return None;
             }
             (!machine.blocks.is_empty() && has_borrowed_storage(machine)).then_some(slot)
         })
-        .collect();
-    if active.is_empty() {
-        let mut result = IdTable::default();
-        for machine in &module.machines {
-            let owner = result.push(Candidates::new());
-            if owner != machine.id {
-                return Err(Error {
-                    machine: machine.id,
-                    operation: None,
-                    edge: None,
-                    block: None,
-                    kind: ErrorKind::InvalidIdentity,
-                    detail: "reference disposition machines are not dense".into(),
-                });
+        .collect()
+}
+
+impl<'a> CandidateWave<'a> {
+    pub fn new(
+        analyses: &'a crate::ModuleAnalyses<'a>,
+        mut requested: Vec<MachineId>,
+    ) -> Result<Self, Error> {
+        let module = analyses.module();
+        let slots = analyses.machine_slots();
+        if let Some(machine) = slots.first_non_dense {
+            return Err(Error::local(
+                machine,
+                None,
+                "reference disposition machines are not dense",
+            ));
+        }
+        sort_dedup_if_needed(&mut requested);
+        // Dense machine order makes the selected slots sorted and unique.
+        let active = requested
+            .iter()
+            .filter_map(|&id| slots.slot(id))
+            .filter(|&slot| {
+                let machine = &module.machines[slot];
+                !machine.blocks.is_empty()
+                    && crate::module_analyses::machine_has_borrowed_storage(
+                        analyses.types(),
+                        machine,
+                    )
+            })
+            .collect();
+        Self::prepare(analyses, Some(requested.into_boxed_slice()), active)
+    }
+
+    fn prepare(
+        analyses: &'a crate::ModuleAnalyses<'a>,
+        requested: Option<Box<[MachineId]>>,
+        active: Vec<usize>,
+    ) -> Result<Self, Error> {
+        let module = analyses.module();
+        let mut graph = if active.is_empty() {
+            DescriptorRows::Owned(Vec::new())
+        } else {
+            analyses
+                .descriptor_closure(
+                    DescriptorSlotKind::BorrowedStorage,
+                    active.iter().map(|&slot| module.machines[slot].id),
+                )
+                .map_err(|error| Error::from_graph(module, error))?
+        };
+        // The analysis reads rows in identity order. Shared rows come in module
+        // order, which is identity order in the dense modules this check
+        // accepts; rows adapted for this closure alone are sorted here.
+        if let DescriptorRows::Owned(owned) = &mut graph
+            && !owned.is_sorted_by_key(|machine| machine.id)
+        {
+            owned.sort_unstable_by_key(|machine| machine.id);
+        }
+        let machine_count = module.machines.len();
+        let mut has_caller = vec![false; machine_count];
+        graph.visit_callees(|id| {
+            if let Some(slot) = analyses.machine_slots().slot(id) {
+                has_caller[slot] = true;
             }
-        }
-        return Ok(result);
+        });
+        Ok(Self {
+            analyses,
+            graph,
+            requested,
+            active: active.into_boxed_slice(),
+            has_caller: has_caller.into_boxed_slice(),
+        })
     }
-    let mut graph = rows
-        .closure(
-            DescriptorSlotKind::BorrowedStorage,
-            active.iter().map(|&slot| module.machines[slot].id),
-        )
-        .map_err(|error| Error::from_graph(module, error))?;
-    // The analysis reads rows in identity order. Shared rows come in module
-    // order, which is identity order in the dense modules this check
-    // accepts; rows adapted for this closure alone are sorted here.
-    if let DescriptorRows::Owned(owned) = &mut graph
-        && !owned.is_sorted_by_key(|machine| machine.id)
-    {
-        owned.sort_unstable_by_key(|machine| machine.id);
-    }
-    // The closure above built or read the bundle, so it exists here.
-    let analyses = rows
-        .analyses()
-        .map_err(|error| Error::from_graph(module, error))?;
-    let type_index = analyses.types();
-    let machine_count = module.machines.len();
-    let mut has_caller = vec![false; machine_count];
-    graph.visit_callees(|id| {
-        if let Some(slot) = analyses.machine_slots().slot(id) {
-            has_caller[slot] = true;
-        }
-    });
-    let new_state = || {
+
+    fn worker(&self) -> Worker<'_> {
         (
-            analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
-            vec![0u8; machine_count + 1],
+            self.analyses
+                .analysis(DescriptorSlotKind::BorrowedStorage, &self.graph),
             MachineCandidatesScratch::default(),
         )
-    };
-    let compute_machine = |(analysis, callee_may_store, scratch): &mut (
-        DescriptorAnalysis<'_>,
-        Vec<u8>,
-        MachineCandidatesScratch,
-    ),
-                           slot: usize|
-     -> Result<Candidates, Error> {
+    }
+
+    fn compute(
+        &self,
+        (analysis, scratch): &mut Worker<'_>,
+        slot: usize,
+    ) -> Result<Candidates, Error> {
+        let module = self.analyses.module();
+        let graph = &self.graph;
         let machine = &module.machines[slot];
         let prepared = graph.machine(machine.id).ok_or_else(|| Error {
             machine: machine.id,
@@ -160,30 +180,70 @@ pub(super) fn candidates_with(
         let flow = analysis
             .flow_arc(machine.id)
             .map_err(|error| Error::from_graph(module, error))?;
-        if has_caller[slot] {
+        if self.has_caller[slot] {
             analysis.publish_summary(machine.id);
         }
-        let candidates = machine_candidates(
-            module,
-            type_index,
-            machine,
-            prepared,
-            &flow,
-            analysis,
-            callee_may_store,
-            scratch,
-        );
-        drop(flow);
-        analysis.release_storage_snapshots();
-        candidates
+        machine_candidates(self.analyses, machine, prepared, &flow, analysis, scratch)
+    }
+
+    /// None distinguishes an unrequested machine from an empty, checked set.
+    pub fn for_machine(
+        &self,
+        machine: MachineId,
+    ) -> Result<Option<(Candidates, Option<ReferenceHistory<'_>>)>, Error> {
+        if self
+            .requested
+            .as_deref()
+            .is_some_and(|selected| !contains_machine_id(selected, machine))
+        {
+            return Ok(None);
+        }
+        let slot =
+            self.analyses.machine_slots().slot(machine).ok_or_else(|| {
+                Error::local(machine, None, "reference disposition lost its machine")
+            })?;
+        if self.active.binary_search(&slot).is_err() {
+            return Ok(Some((Candidates::new(), None)));
+        }
+        let mut worker = self.worker();
+        let candidates = self.compute(&mut worker, slot)?;
+        let history = worker.0.reference_history(machine);
+        Ok(Some((candidates, history)))
+    }
+}
+
+pub(super) fn candidates_with(
+    rows: &DescriptorRowSource<'_, '_>,
+    only_machines: Option<&[MachineId]>,
+) -> Result<IdTable<MachineId, Candidates>, Error> {
+    let module = rows.module();
+    let selected = only_machines.map(|machines| {
+        let mut sorted = machines.to_vec();
+        sort_dedup_if_needed(&mut sorted);
+        sorted
+    });
+    let active = active_slots(module, rows.type_index(), selected.as_deref());
+    let results = if active.is_empty() {
+        Vec::new()
+    } else {
+        let analyses = rows
+            .analyses()
+            .map_err(|error| Error::from_graph(module, error))?;
+        let mut wave = CandidateWave::prepare(analyses, None, active)?;
+        let active = std::mem::take(&mut wave.active).into_vec();
+        // Each worker reuses its own flow scratch. Indexed collection keeps
+        // identity checks and the first refusal in module order.
+        crate::ordered_work::map_in_order(
+            active,
+            || wave.worker(),
+            |worker, slot| {
+                let candidates = wave.compute(worker, slot);
+                worker.0.release_storage_snapshots();
+                (slot, candidates)
+            },
+        )
     };
-    // Each worker reuses its own flow scratch. Indexed collection keeps
-    // identity checks and the first refusal in module order.
-    let mut completed = crate::ordered_work::map_in_order(active, new_state, |scratch, slot| {
-        (slot, compute_machine(scratch, slot))
-    })
-    .into_iter()
-    .peekable();
+    let mut completed = results.into_iter().peekable();
     let mut result = IdTable::default();
     for (slot, machine) in module.machines.iter().enumerate() {
         let candidates = match completed.next_if(|(index, _)| *index == slot) {
