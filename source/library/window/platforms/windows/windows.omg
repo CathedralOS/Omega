@@ -172,7 +172,7 @@ public Win32WindowControls satisfies |api|::WindowControls {
             window: @mutable |api|::Window,
             action: |api|::WindowAction
         ) -> bool8 {
-            // WM_NCLBUTTONDOWN takes HTCAPTION or one of the eight sizing hits.
+            // HTCAPTION and the eight sizing hits.
             transition action {
                 |api|::WindowAction::Minimize -> minimize(window.handle),
                 |api|::WindowAction::ToggleMaximize -> toggle_maximize(window.handle),
@@ -242,8 +242,16 @@ public Win32WindowControls satisfies |api|::WindowControls {
             let time_and_left: u64 = window.win32_message.words[4];
             let top: u64 = window.win32_message.words[5] & 0xFFFF_FFFF;
             let position: u64 = ((time_and_left >> 32) & 0xFFFF) | ((top & 0xFFFF) << 16);
-            let request: |win|::WindowsMessage = |win|::WindowsMessage {
-                words: [window.handle, 0x00A1, hit, position, time_and_left, top]
+            // A client-drawn title has no native caption for WM_NCLBUTTONDOWN
+            // to hit. Start the mouse-driven move loop with WM_SYSCOMMAND
+            // (SC_MOVE | HTCAPTION). Keep native border hit tests for sizing.
+            let request: |win|::WindowsMessage = match hit == 2 {
+                true -> |win|::WindowsMessage {
+                        words: [window.handle, 0x0112, 0xF012, position, time_and_left, top]
+                    },
+                false -> |win|::WindowsMessage {
+                        words: [window.handle, 0x00A1, hit, position, time_and_left, top]
+                    }
             };
             // User32 runs its own move/size loop and may consume button-up.
             window.input.drag_capture = false;
