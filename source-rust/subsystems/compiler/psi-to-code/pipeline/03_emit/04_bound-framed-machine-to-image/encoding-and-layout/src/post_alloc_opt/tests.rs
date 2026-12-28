@@ -742,20 +742,140 @@ fn indexed_stack_stores_invalidate_private_spills() {
     assert_eq!(fragment.blocks[0].instructions[2].bytes, reload);
 }
 
+fn test_frame(
+    machine: MachineId,
+    slots: Vec<machine_code::LocalStorageFrameSlot>,
+) -> machine_code::FunctionTargetFrameLayout {
+    use machine_code::{
+        FrameUnwindPlan, FunctionTargetFrameLayout, OutgoingAbiFrameArea,
+        ReturnAddressFrameCustody, StackProbePlan,
+    };
+    use register_model::RegisterViewId;
+    let frame_size = 0x100;
+    FunctionTargetFrameLayout {
+        machine,
+        contains_call: false,
+        stack_pointer: RegisterViewId(0),
+        pre_call_stack_alignment: 16,
+        frame_size_bytes: frame_size,
+        red_zone_resident_bytes: 0,
+        abi_stack_alignment_bytes: 16,
+        outgoing_abi_area: OutgoingAbiFrameArea {
+            byte_size: 0,
+            shadow_bytes: 0,
+        },
+        local_storage_slots: slots,
+        stable_address_loans: Vec::new(),
+        callee_save_slots: Vec::new(),
+        return_address: ReturnAddressFrameCustody::CallerActivationStack {
+            post_prologue_offset_bytes: frame_size,
+            size_bytes: 8,
+        },
+        stack_probe: StackProbePlan {
+            interval_bytes: 4096,
+            touches: 0,
+        },
+        unwind: FrameUnwindPlan {
+            restores: Vec::new(),
+            released_bytes: frame_size,
+            return_address: ReturnAddressFrameCustody::CallerActivationStack {
+                post_prologue_offset_bytes: frame_size,
+                size_bytes: 8,
+            },
+        },
+        use_vex_xmm_saves: false,
+    }
+}
+
+fn private_slot_frame(
+    machine: MachineId,
+    offset: u64,
+    size: u32,
+) -> machine_code::FunctionTargetFrameLayout {
+    test_frame(
+        machine,
+        vec![machine_code::LocalStorageFrameSlot {
+            id: selected_instructions::LocalStorageSlotId::Spill {
+                register: selected_instructions::VirtualRegisterId(0),
+            },
+            frame_offset_bytes: offset,
+            size_bytes: size,
+            alignment_bytes: 8,
+        }],
+    )
+}
+
+pub(super) fn private_slot_facts(offset: u64, size: u32) -> super::FrameSlotEscapeFacts {
+    let frame = private_slot_frame(MachineId::new(1).unwrap(), offset, size);
+    super::FrameSlotEscapeFacts::from_slots(&frame, [true].into_iter())
+}
+
+#[test]
+fn private_reload_requires_matching_frame_and_no_untracked_address() {
+    let load: &[u8] = &[0x48, 0x8b, 0x5c, 0x24, 0x10];
+    let indirect: &[u8] = &[0x48, 0x89, 0x07];
+    let original = make_x86_single_block_fragment(&[&[], load, indirect, load]);
+    let layout = private_slot_frame(original.machine, 16, 8);
+    let other = private_slot_frame(MachineId::new(2).unwrap(), 16, 8);
+    let forward = |family, frame| {
+        let mut fragment = original.clone();
+        fragment.blocks[0].instructions[0].alternative.family = family;
+        super::spill_reload::eliminate_redundant_spill_reloads(
+            &mut fragment,
+            Architecture::X86_64,
+            frame,
+        );
+        fragment.blocks[0].instructions[3].bytes.is_empty()
+    };
+    assert!(forward(MachineAlternativeFamily::CopyI64, Some(&layout)));
+    assert!(!forward(MachineAlternativeFamily::CopyI64, None));
+    assert!(!forward(MachineAlternativeFamily::CopyI64, Some(&other)));
+    for family in [
+        MachineAlternativeFamily::FrameAddress,
+        MachineAlternativeFamily::HostedWriteByteI32,
+        MachineAlternativeFamily::SaveFloatingControl,
+        MachineAlternativeFamily::RestoreFloatingControl,
+    ] {
+        assert!(!forward(family, Some(&layout)));
+    }
+}
+
 #[test]
 fn overwritten_spills_require_exact_coverage_and_no_observer() {
     let store = &[0x48, 0x89, 0x44, 0x24, 0x20];
     let overwrite = &[0x48, 0x89, 0x54, 0x24, 0x20];
     let mut fragment = make_x86_single_block_fragment(&[store, &[], overwrite]);
-    opt_x86(&mut fragment);
+    let frame = private_slot_frame(fragment.machine, 32, 8);
+    optimize_function_fragment(
+        &mut fragment,
+        &mut [],
+        Architecture::X86_64,
+        None,
+        Some(&frame),
+    )
+    .unwrap();
     assert_eq!(fragment.bytes, overwrite.as_slice());
     let partial = &[0x89, 0x54, 0x24, 0x20];
     let mut fragment = make_x86_single_block_fragment(&[store, partial]);
-    opt_x86(&mut fragment);
+    optimize_function_fragment(
+        &mut fragment,
+        &mut [],
+        Architecture::X86_64,
+        None,
+        Some(&frame),
+    )
+    .unwrap();
     assert_eq!(fragment.bytes.len(), store.len() + partial.len());
     let mut fragment = make_x86_single_block_fragment(&[store, &[], overwrite]);
     fragment.blocks[0].instructions[1].alternative.family = MachineAlternativeFamily::MemoryFence;
-    opt_x86(&mut fragment);
+    optimize_function_fragment(
+        &mut fragment,
+        &mut [],
+        Architecture::X86_64,
+        None,
+        Some(&frame),
+    )
+    .unwrap();
     assert_eq!(fragment.bytes, [store.as_slice(), overwrite].concat());
     let address = &[0x48, 0x8d, 0x4c, 0x24, 0x20];
     let mut escaped = make_x86_single_block_fragment(&[address, store, overwrite]);
@@ -770,7 +890,14 @@ fn overwritten_spills_require_exact_coverage_and_no_observer() {
     let first = str_x(0, 31, 32).to_le_bytes();
     let last = str_x(2, 31, 32).to_le_bytes();
     let mut fragment = make_x86_single_block_fragment(&[&first, &[], &last]);
-    optimize_function_fragment(&mut fragment, &mut [], Architecture::Aarch64, None, None).unwrap();
+    optimize_function_fragment(
+        &mut fragment,
+        &mut [],
+        Architecture::Aarch64,
+        None,
+        Some(&frame),
+    )
+    .unwrap();
     assert_eq!(fragment.bytes, last);
 }
 
@@ -862,7 +989,16 @@ fn x86_64_spill_reload_call_clobbers_caller_saved_and_preserves_callee_saved() {
     // Without stack escape: callee-saved `%rbx` reload after call is deleted,
     // while caller-saved `%rcx` reload after call is kept.
     let mut no_escape = build(false);
-    opt_x86(&mut no_escape);
+    let mut frame = private_slot_frame(no_escape.machine, 16, 16);
+    frame.contains_call = true;
+    optimize_function_fragment(
+        &mut no_escape,
+        &mut [],
+        Architecture::X86_64,
+        None,
+        Some(&frame),
+    )
+    .unwrap();
     assert!(no_escape.blocks[0].instructions[3].bytes.is_empty());
     assert_eq!(no_escape.blocks[0].instructions[4].bytes, ld_rcx);
 
@@ -1478,11 +1614,7 @@ fn x86_peephole_rule_c_folds_mov_mem_into_alu_and_cmp() {
 #[test]
 fn x86_64_spill_reload_disjoint_spill_slot_survives_non_sp_stores_and_vex_ops_while_escaped_local_invalidates()
  {
-    use machine_code::{
-        FrameUnwindPlan, FunctionTargetFrameLayout, LocalStorageFrameSlot, OutgoingAbiFrameArea,
-        ReturnAddressFrameCustody, StackProbePlan,
-    };
-    use register_model::RegisterViewId;
+    use machine_code::LocalStorageFrameSlot;
     use selected_instructions::LocalStorageSlotId;
     use semantic_vocabulary::{OperationId, PlaceId};
 
@@ -1494,19 +1626,9 @@ fn x86_64_spill_reload_disjoint_spill_slot_survives_non_sp_stores_and_vex_ops_wh
         operation: OperationId::new(2).unwrap(),
         place: PlaceId::new(2).unwrap(),
     };
-    let layout = FunctionTargetFrameLayout {
-        machine: MachineId::new(1).unwrap(),
-        contains_call: false,
-        stack_pointer: RegisterViewId(0),
-        pre_call_stack_alignment: 16,
-        frame_size_bytes: 0x40,
-        red_zone_resident_bytes: 0,
-        abi_stack_alignment_bytes: 16,
-        outgoing_abi_area: OutgoingAbiFrameArea {
-            byte_size: 0,
-            shadow_bytes: 0,
-        },
-        local_storage_slots: vec![
+    let mut layout = test_frame(
+        MachineId::new(1).unwrap(),
+        vec![
             LocalStorageFrameSlot {
                 id: spill_slot_id,
                 frame_offset_bytes: 0x10,
@@ -1520,26 +1642,8 @@ fn x86_64_spill_reload_disjoint_spill_slot_survives_non_sp_stores_and_vex_ops_wh
                 alignment_bytes: 8,
             },
         ],
-        stable_address_loans: vec![escaped_slot_id],
-        callee_save_slots: Vec::new(),
-        return_address: ReturnAddressFrameCustody::CallerActivationStack {
-            post_prologue_offset_bytes: 0x40,
-            size_bytes: 8,
-        },
-        stack_probe: StackProbePlan {
-            interval_bytes: 4096,
-            touches: 0,
-        },
-        unwind: FrameUnwindPlan {
-            restores: Vec::new(),
-            released_bytes: 0x40,
-            return_address: ReturnAddressFrameCustody::CallerActivationStack {
-                post_prologue_offset_bytes: 0x40,
-                size_bytes: 8,
-            },
-        },
-        use_vex_xmm_saves: false,
-    };
+    );
+    layout.stable_address_loans.push(escaped_slot_id);
 
     let lea_escaped: &[u8] = &[0x48, 0x8d, 0x74, 0x24, 0x20]; // lea 0x20(%rsp), %rsi
     let load_spill_rbx: &[u8] = &[0x48, 0x8b, 0x5c, 0x24, 0x10]; // mov 0x10(%rsp), %rbx
@@ -3022,7 +3126,7 @@ fn aarch64_spill_reload_detects_multi_word_and_extended_reg_sp_escape() {
     assert!(eliminate_redundant_spill_reloads(
         &mut pos,
         Architecture::Aarch64,
-        None
+        Some(&private_slot_frame(MachineId::new(1).unwrap(), 16, 8))
     ));
     assert_eq!(
         pos.blocks[0].instructions[3].bytes,
@@ -3509,11 +3613,7 @@ fn spill_reload_does_not_forward_across_mmio_or_port_io_barriers() {
 
 #[test]
 fn spill_reload_invalidates_address_taken_spill_slot_absent_from_stable_address_loans() {
-    use machine_code::{
-        FrameUnwindPlan, FunctionTargetFrameLayout, LocalStorageFrameSlot, OutgoingAbiFrameArea,
-        ReturnAddressFrameCustody, StackProbePlan,
-    };
-    use register_model::RegisterViewId;
+    use machine_code::LocalStorageFrameSlot;
     use selected_instructions::{LocalStorageSlotId, MachineAlternativeFamily, VirtualRegisterId};
 
     let address_taken_spill = LocalStorageSlotId::Spill {
@@ -3523,19 +3623,9 @@ fn spill_reload_invalidates_address_taken_spill_slot_absent_from_stable_address_
         register: VirtualRegisterId(1),
     };
     // Spill slots are always excluded from `stable_address_loans` by frame-admission.
-    let frame_layout = FunctionTargetFrameLayout {
-        machine: MachineId::new(1).unwrap(),
-        contains_call: false,
-        stack_pointer: RegisterViewId(0),
-        pre_call_stack_alignment: 16,
-        frame_size_bytes: 0x40,
-        abi_stack_alignment_bytes: 16,
-        red_zone_resident_bytes: 0,
-        outgoing_abi_area: OutgoingAbiFrameArea {
-            byte_size: 0,
-            shadow_bytes: 0,
-        },
-        local_storage_slots: vec![
+    let frame_layout = test_frame(
+        MachineId::new(1).unwrap(),
+        vec![
             LocalStorageFrameSlot {
                 id: address_taken_spill,
                 frame_offset_bytes: 0x10,
@@ -3549,26 +3639,7 @@ fn spill_reload_invalidates_address_taken_spill_slot_absent_from_stable_address_
                 alignment_bytes: 8,
             },
         ],
-        stable_address_loans: Vec::new(),
-        callee_save_slots: Vec::new(),
-        return_address: ReturnAddressFrameCustody::CallerActivationStack {
-            post_prologue_offset_bytes: 0x40,
-            size_bytes: 8,
-        },
-        stack_probe: StackProbePlan {
-            interval_bytes: 4096,
-            touches: 0,
-        },
-        unwind: FrameUnwindPlan {
-            restores: Vec::new(),
-            released_bytes: 0x40,
-            return_address: ReturnAddressFrameCustody::CallerActivationStack {
-                post_prologue_offset_bytes: 0x40,
-                size_bytes: 8,
-            },
-        },
-        use_vex_xmm_saves: false,
-    };
+    );
 
     let lea_spill: &[u8] = &[0x48, 0x8d, 0x74, 0x24, 0x10]; // lea 0x10(%rsp), %rsi
     let load_taken: &[u8] = &[0x48, 0x8b, 0x5c, 0x24, 0x10]; // mov 0x10(%rsp), %rbx
@@ -3585,11 +3656,33 @@ fn spill_reload_invalidates_address_taken_spill_slot_absent_from_stable_address_
     ]);
     fragment.blocks[0].instructions[0].alternative.family = MachineAlternativeFamily::FrameAddress;
 
+    let mut unknown = fragment.clone();
+    assert!(!super::spill_reload::eliminate_redundant_spill_reloads(
+        &mut unknown,
+        Architecture::X86_64,
+        Some(&frame_layout),
+    ));
+    assert_eq!(
+        unknown.blocks[0].instructions[4].bytes.as_slice(),
+        load_taken
+    );
+    assert_eq!(
+        unknown.blocks[0].instructions[5].bytes.as_slice(),
+        load_private
+    );
+
+    // Once the owner distinguishes the two logical slots, the address
+    // affects only its home. Neither instruction bytes nor stable loans
+    // identify which spill was used for this address.
+    let facts = super::FrameSlotEscapeFacts::from_slots(&frame_layout, [false, true].into_iter());
+    let successors = super::spill_reload::build_successors(&fragment).unwrap();
     assert!(
-        super::spill_reload::eliminate_redundant_spill_reloads(
+        super::spill_reload::ForwardReloadScratch::default().forward_reloads(
             &mut fragment,
             Architecture::X86_64,
-            Some(&frame_layout),
+            &successors,
+            &facts,
+            &mut super::ForeignSiteSet::default(),
         ),
         "private non-address-taken spill slot reload should still be elided"
     );
@@ -3904,8 +3997,7 @@ fn x86_64_loop_reload_promotion_preserves_header_live_in_and_foreign_call_inputs
     // to the loop header (bit 7). Promotion must refuse to clobber `%rdi`.
     let mut frag_blocked = build_loop_fragment(true);
     let successors = super::spill_reload::build_successors(&frag_blocked).unwrap();
-    let escape =
-        super::spill_reload::StackEscapeInfo::build(&frag_blocked, Architecture::X86_64, None);
+    let escape = private_slot_facts(0x58, 8);
     let live_in = vec![0u32, 1u32 << 7, (1u32 << 0) | (1u32 << 2)];
     assert!(
         !super::spill_reload::promote_loop_invariant_reloads(
@@ -3926,8 +4018,7 @@ fn x86_64_loop_reload_promotion_preserves_header_live_in_and_foreign_call_inputs
     // `%r10` (never `%rdi`), keeping `mov $0, %edi` intact in block 0.
     let mut frag_ok = build_loop_fragment(false);
     let succs_ok = super::spill_reload::build_successors(&frag_ok).unwrap();
-    let escape_ok =
-        super::spill_reload::StackEscapeInfo::build(&frag_ok, Architecture::X86_64, None);
+    let escape_ok = private_slot_facts(0x58, 8);
     assert!(
         super::spill_reload::promote_loop_invariant_reloads(
             &mut frag_ok,

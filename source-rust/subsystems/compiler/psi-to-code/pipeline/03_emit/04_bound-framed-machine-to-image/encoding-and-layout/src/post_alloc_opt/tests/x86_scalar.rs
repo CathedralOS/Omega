@@ -405,11 +405,7 @@ fn masked_field_requires_bmi2_dead_flags_and_no_retained_wraparound() {
             0xffff,
             None,
             true,
-            &crate::post_alloc_opt::spill_reload::StackEscapeInfo::build(
-                &crate::post_alloc_opt::tests::make_x86_single_block_fragment(&[]),
-                Architecture::X86_64,
-                None,
-            ),
+            &crate::post_alloc_opt::FrameSlotEscapeFacts::default(),
             X86FeatureSet::from_feature(feature),
             &mut ForeignSiteSet::default(),
             false,
@@ -1178,11 +1174,7 @@ fn single_block_x86_liveness_drops_dead_mov_before_zero_bytes_and_call() {
         let return_live = x86_64_return_live_out(entry, contracts);
         let mut scratch = LivenessScratch::default();
         let mut row_transfers = Vec::new();
-        let escape = crate::post_alloc_opt::spill_reload::StackEscapeInfo::build(
-            &frag,
-            Architecture::X86_64,
-            None,
-        );
+        let escape = crate::post_alloc_opt::FrameSlotEscapeFacts::default();
         compute_x86_64_live_in_out_into(
             &frag,
             contracts,
@@ -1332,11 +1324,7 @@ fn multi_block_x86_return_liveness_folds_movslq_pair_unless_rdx_returned() {
         let mut frag = build_fragment();
         let mut scratch = LivenessScratch::default();
         let mut row_transfers = Vec::new();
-        let escape = crate::post_alloc_opt::spill_reload::StackEscapeInfo::build(
-            &frag,
-            Architecture::X86_64,
-            None,
-        );
+        let escape = crate::post_alloc_opt::FrameSlotEscapeFacts::default();
         compute_x86_64_live_in_out_into(
             &frag,
             Some(&contracts),

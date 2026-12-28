@@ -83,7 +83,7 @@ use selected_instructions::{
     PreparedMachineEffectCatalog, SelectedBlockId, SelectedCallSummary, SelectedFunction,
     SelectedFunctionContracts, SelectedFunctions, SelectedImageAddressReference,
     SelectedInstructionId, SelectedInstructionKind, SelectedInstructionPlan,
-    SelectedInstructionPlanHandle, SelectedProgram, SelectedProgramContracts,
+    SelectedInstructionPlanHandle, SelectedProgram, SelectedProgramContracts, SelectedValueRanges,
     StagedOptimizedCustodyCore,
 };
 use semantic_vocabulary::{BoundaryMachineId, MachineId, WorkScheduleIdentity};
@@ -216,7 +216,28 @@ pub struct StreamedFixedActivationFacts {
 /// Per-function replay audit payload retained ONLY when `retain_stage_inputs == true`.
 struct RetainedFunctionAllocationAudit {
     function: Arc<SelectedFunction>,
+    value_ranges: Option<Arc<SelectedValueRanges>>,
     homes: FunctionRegisterHomes,
+}
+
+/// Audit publication emits the retained program a second time. Keep the same
+/// per-function facts that the streaming emitter saw, including its preference
+/// for a live table over any base contract for the same machine.
+fn retained_contracts(
+    base: &Arc<SelectedProgramContracts>,
+    mut ranges: Vec<(MachineId, Arc<SelectedValueRanges>)>,
+) -> Arc<SelectedProgramContracts> {
+    if ranges.is_empty() {
+        return Arc::clone(base);
+    }
+    if !base.all_selected_value_ranges().is_empty() {
+        ranges.extend_from_slice(base.all_selected_value_ranges());
+        // Stable order preserves the streamed row, even when it is empty and
+        // deliberately supersedes a base range that no longer applies.
+        ranges.sort_by_key(|entry| entry.0);
+        ranges.dedup_by_key(|entry| entry.0);
+    }
+    Arc::new(base.as_ref().clone().with_selected_value_ranges(ranges))
 }
 
 /// Compact per-function Stage 06 outputs retained in `MachineId` order until
@@ -284,7 +305,7 @@ impl StreamedFunctionAllocationFacts {
 /// `function`, `machine_rows`, and `protocol` immediately afterward.
 pub struct AllocatedFunctionHandoff {
     pub function: Arc<SelectedFunction>,
-    pub value_ranges: Option<Arc<selected_instructions::SelectedValueRanges>>,
+    pub value_ranges: Option<Arc<SelectedValueRanges>>,
     pub machine_rows: MachineRows,
     pub protocol: PlannedFrameFunction,
     pub ipra_clobbers: Option<(MachineId, Vec<RegisterUnitId>)>,
@@ -567,7 +588,7 @@ impl PreparedAllocationSession {
         &self,
         function_index: usize,
         selected_fn: Arc<SelectedFunction>,
-        value_ranges: Option<Arc<selected_instructions::SelectedValueRanges>>,
+        value_ranges: Option<Arc<SelectedValueRanges>>,
         use_vex_xmm_saves: bool,
         ipra: &StreamedIpraClobberTable,
         ipra_eligible: bool,
@@ -736,6 +757,7 @@ impl PreparedAllocationSession {
         let audit = self.retain_stage_inputs.then(|| {
             Box::new(RetainedFunctionAllocationAudit {
                 function: Arc::clone(&final_fn),
+                value_ranges: value_ranges.clone(),
                 homes: homes.clone(),
             })
         });
@@ -1003,7 +1025,7 @@ impl PreparedAllocationSession {
     /// Stitch compact per-function Stage 06 facts into `FinalizedStreamedAllocation`,
     /// enforcing every budget, root check, storage check, and frame layout check.
     pub fn finalize(
-        self,
+        mut self,
         collected: Vec<StreamedFunctionAllocationFacts>,
         semantic: &EmissionProgramFacts,
         body_facts_for_audit: Option<Arc<physical_program::NativeBodyFacts>>,
@@ -1063,6 +1085,7 @@ impl PreparedAllocationSession {
         let mut audit_functions =
             Vec::with_capacity(if self.retain_stage_inputs { count } else { 0 });
         let mut audit_homes = Vec::with_capacity(if self.retain_stage_inputs { count } else { 0 });
+        let mut audit_ranges = Vec::new();
 
         for item in collected {
             layouts.push(item.layout);
@@ -1193,6 +1216,9 @@ impl PreparedAllocationSession {
             }
 
             if let Some(audit) = item.audit {
+                if let Some(ranges) = audit.value_ranges {
+                    audit_ranges.push((item.machine, ranges));
+                }
                 audit_functions.push(audit.function);
                 audit_homes.push(audit.homes);
             }
@@ -1243,6 +1269,7 @@ impl PreparedAllocationSession {
         let (header_program, demands, storage, frame, audit_allocation, audit_machine) = if self
             .retain_stage_inputs
         {
+            self.contracts = retained_contracts(&self.contracts, audit_ranges);
             self.finalize_with_audit(
                 audit_functions,
                 audit_homes,
@@ -2893,4 +2920,44 @@ fn selected_function_has_call(function: &SelectedFunction) -> bool {
     function
         .instructions_and_terminators()
         .any(|instruction| instruction.kind.call_target().is_some())
+}
+
+#[test]
+fn audit_reuses_streamed_ranges_and_keeps_untouched_machine_facts() {
+    use operation_evidence::value_ranges::ValueRange;
+    use selected_instructions::VirtualRegisterId;
+
+    let updated = MachineId::new(1).unwrap();
+    let retained = MachineId::new(2).unwrap();
+    let register = VirtualRegisterId(0);
+    let table = |minimum| {
+        Arc::new(SelectedValueRanges {
+            register_ranges: [(register, ValueRange::new(minimum, 42).unwrap())].into(),
+            block_offsets: [].into(),
+            block_entries: [].into(),
+        })
+    };
+    let old = table(0);
+    let live = table(1);
+    let base = Arc::new(
+        SelectedProgramContracts::default().with_selected_value_ranges(vec![
+            (updated, Arc::clone(&old)),
+            (retained, Arc::clone(&old)),
+        ]),
+    );
+    let replay = retained_contracts(&base, vec![(updated, Arc::clone(&live))]);
+    assert!(Arc::ptr_eq(
+        &replay.shared_selected_value_ranges(updated).unwrap(),
+        &live
+    ));
+    assert!(Arc::ptr_eq(
+        &replay.shared_selected_value_ranges(retained).unwrap(),
+        &old
+    ));
+    assert!(Arc::ptr_eq(&retained_contracts(&base, Vec::new()), &base));
+    let mut empty = table(0);
+    Arc::make_mut(&mut empty).register_ranges = [].into();
+    let removed = retained_contracts(&base, vec![(updated, empty)]);
+    assert!(removed.selected_value_ranges(updated).is_none());
+    assert_eq!(removed.selected_value_ranges(retained), Some(old.as_ref()));
 }

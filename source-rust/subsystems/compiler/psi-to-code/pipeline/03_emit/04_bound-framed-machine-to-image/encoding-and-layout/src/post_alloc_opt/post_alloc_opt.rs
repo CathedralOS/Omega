@@ -28,6 +28,7 @@ mod x86;
 use crate::frame_application::FunctionFragmentFrameApplicationError;
 use aarch64::decode::{DecodedInsn, REG_FLAGS};
 use aarch64::ldpstp::optimize_aarch64_region;
+use bound_framed_machine::FrameSlotEscapeFacts;
 use machine_code::{
     FunctionAppliedFrameEpilogue, FunctionFragment, FunctionFragmentBranchEvidence,
     FunctionFragmentControlProvenance, FunctionFragmentInstructionSpan, FunctionTargetFrameLayout,
@@ -277,7 +278,9 @@ fn optimize_fragment_into(
         } else {
             (u32::MAX, u32::MAX)
         };
-    let escape = spill_reload::StackEscapeInfo::build(fragment, architecture, frame_layout);
+    // Physical homes and their address-taken status do not change when
+    // forwarding replaces a load or a peephole removes a frame address.
+    let escape = successors.frame_slot_facts(fragment.machine, frame_layout);
     let mut changed = scratch.forward_reload.forward_reloads(
         fragment,
         architecture,
@@ -322,7 +325,6 @@ fn optimize_fragment_into(
         }
         DEFAULT_X86_RETURN_LIVE
     };
-    let mut rebuilt_escape = None;
     if architecture == Architecture::X86_64
         && !preserve_unwritten_volatiles
         && (2..=512).contains(&fragment.blocks.len())
@@ -333,23 +335,13 @@ fn optimize_fragment_into(
             &mut scratch.forward_reload,
         )
     {
-        let escape_ref = if changed {
-            rebuilt_escape.insert(spill_reload::StackEscapeInfo::build(
-                fragment,
-                Architecture::X86_64,
-                frame_layout,
-            ))
-        } else {
-            &escape
-        };
         let live_in: Vec<u32> = scratch
             .liveness
             .blocks
             .iter()
             .map(|block| block.live_in)
             .collect();
-        if spill_reload::promote_loop_invariant_reloads(fragment, &successors, &live_in, escape_ref)
-        {
+        if spill_reload::promote_loop_invariant_reloads(fragment, &successors, &live_in, &escape) {
             changed = true;
             let contracts = placement.as_ref().and_then(|context| context.contracts);
             compute_x86_64_live_in_out_into(
@@ -1738,7 +1730,7 @@ fn optimize_block(
     x86_return_live_out: u32,
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
     ipra_enabled: bool,
-    escape: &spill_reload::StackEscapeInfo,
+    escape: &FrameSlotEscapeFacts,
     deployment: target::X86FeatureSet,
     foreign_sites: &mut ForeignSiteSet,
     foreign_sites_populated: bool,
@@ -1873,7 +1865,7 @@ fn optimize_region(
     flags_dead_at_end: bool,
     final_branch: Option<&[u8]>,
     live_gpr_at_end: u32,
-    escape: &spill_reload::StackEscapeInfo,
+    escape: &FrameSlotEscapeFacts,
     aarch64_row_counts: &mut Vec<u32>,
     aarch64_words: &mut Vec<Option<u32>>,
     x86_live_after: &mut Vec<u32>,
@@ -2209,8 +2201,8 @@ mod worklist_liveness_tests {
     #[test]
     fn aarch64_liveness_fuses_mul_sub_across_ret_and_branch_and_respects_cbz() {
         use super::{
-            AARCH64_ALL_GPRS, ForeignSiteSet, LivenessScratch, compute_aarch64_live_in_out_into,
-            optimize_block, scheduler::SchedulerScratch, spill_reload::StackEscapeInfo,
+            AARCH64_ALL_GPRS, ForeignSiteSet, FrameSlotEscapeFacts, LivenessScratch,
+            compute_aarch64_live_in_out_into, optimize_block, scheduler::SchedulerScratch,
         };
         use crate::post_alloc_opt::tests::make_row;
         use machine_code::{
@@ -2267,7 +2259,7 @@ mod worklist_liveness_tests {
         };
         let mut scratch = LivenessScratch::default();
         let mut all_row_transfers: Vec<(u32, u32)> = Vec::new();
-        let escape = StackEscapeInfo::build(&frag, Architecture::Aarch64, None);
+        let escape = FrameSlotEscapeFacts::default();
         compute_aarch64_live_in_out_into(
             &frag,
             1u32 << 0,
