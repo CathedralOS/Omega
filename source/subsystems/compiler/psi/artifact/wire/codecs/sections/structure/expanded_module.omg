@@ -18,63 +18,64 @@ public data Storage {
     bytes: [u8; CAPACITY];
 }
 
+// Expands Format 330 semantic columns directly into caller-owned `output`
+// using caller-supplied `arena` scratch (zero 128 MiB stack allocation).
+// Runs zero-copy table-span inspection upfront so oversized inputs fail closed
+// before touching arena pages.
 public machine open(
     input: @[u8],
     output: @mutable Storage,
+    arena: @mutable [u8],
     names: @mutable [|prefix|::IdentitySlot],
     work: @mutable |loading|::LoadAccount
 ) -> |prefix|::PrefixResult {
-    mutable page: |prefix|::PageScratch;
-    mutable arena: [u8; CAPACITY];
-    mutable tables: |columns|::Columns;
     output.layout = Layout { .. };
-    let result: |prefix|::PrefixResult = |prefix|::open_header(input, @mutable arena[..], @mutable tables, names, work, @mutable page);
-    let outcome: |prefix|::PrefixResult = match result in |prefix|::PrefixResult::Decoded {
-        false -> result,
+    let oversized: bool8 = match |columns|::header(input) {
+        false -> false,
         true -> {
-            let machines: u64 = tables.machines;
-            let blocks: u64 = tables.blocks;
-            let operations: u64 = tables.operations;
-            let end: u64 = tables.end;
-            match {
-                tables.proofs >= machines || machines >= blocks || blocks > operations || operations > end || end > arena.length ->
-                    |prefix|::PrefixResult::Truncated,
-                !|bytes|::write_bytes(@mutable output.bytes[..], 0, @arena[..machines]).ok -> |prefix|::PrefixResult::ResourceLimit,
-                _ -> {
-                    let length: u64 = |rows|::join(
-                        @arena[machines..blocks],
-                        @arena[blocks..operations],
-                        @arena[operations..end],
-                        @mutable output.bytes[machines..]
-                    );
-                    match length == 0 || length > CAPACITY - machines {
-                        true -> |prefix|::PrefixResult::Truncated,
-                        false -> {
-                            output.layout = Layout {
-                                proofs: tables.proofs,
-                                machines: machines,
-                                length: machines + length
-                            };
-                            result
+            let scanned: |columns|::EncodedTables = |columns|::inspect(input);
+            scanned.ok && (scanned.total_uncompressed > arena.length || scanned.total_uncompressed > output.bytes.length)
+        }
+    };
+    let outcome: |prefix|::PrefixResult = match oversized {
+        true -> |prefix|::PrefixResult::ResourceLimit,
+        false -> {
+            mutable page: |prefix|::PageScratch;
+            mutable tables: |columns|::Columns;
+            let result: |prefix|::PrefixResult = |prefix|::open_header(input, arena, @mutable tables, names, work, @mutable page);
+            match result in |prefix|::PrefixResult::Decoded {
+                false -> result,
+                true -> {
+                    let machines: u64 = tables.machines;
+                    let blocks: u64 = tables.blocks;
+                    let operations: u64 = tables.operations;
+                    let end: u64 = tables.end;
+                    match {
+                        tables.proofs >= machines || machines >= blocks || blocks > operations || operations > end || end > arena.length || end > CAPACITY ->
+                            |prefix|::PrefixResult::Truncated,
+                        !|bytes|::write_bytes(@mutable output.bytes[..], 0, @arena[..machines]).ok -> |prefix|::PrefixResult::ResourceLimit,
+                        _ -> {
+                            let length: u64 = |rows|::join(
+                                @arena[machines..blocks],
+                                @arena[blocks..operations],
+                                @arena[operations..end],
+                                @mutable output.bytes[machines..]
+                            );
+                            match length == 0 || length > CAPACITY - machines {
+                                true -> |prefix|::PrefixResult::Truncated,
+                                false -> {
+                                    output.layout = Layout {
+                                        proofs: tables.proofs,
+                                        machines: machines,
+                                        length: machines + length
+                                    };
+                                    result
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
-    };
-    outcome
-}
-
-public machine retain(
-    output: @mutable Storage,
-    input: @Storage
-) -> bool8 {
-    let length: u64 = input.layout.length;
-    let outcome: bool8 = match length == 0 || length > CAPACITY || !|bytes|::write_bytes(@mutable output.bytes[..], 0, @input.bytes[..length]).ok {
-        true -> false,
-        false -> {
-            output.layout = input.layout;
-            true
         }
     };
     outcome

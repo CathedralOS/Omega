@@ -1,0 +1,284 @@
+// Unit tests for Tier 5 Section 6 `PSIALN\0\0` rev 4 stdlib `.psi` encoding,
+// zero-copy verification, lazy per-machine seal lookup, canonical Build
+// companion round-trip, live domain-separated BLAKE3 source digests, and
+// fail-closed tampering / zero-digest / compiler-mismatch / path checks.
+use {wire}/codec_bytes.omg as wire_bytes;
+use project_build/inputs/stdlib_section6.omg as section6;
+use project_build/inputs/stdlib_bundle.omg as bundle;
+
+public trait Tier5StdlibTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_digest(
+    seed: u8
+) -> [u8; 32] {
+    mutable digest_out: [u8; 32];
+    _ = fill_digest(@mutable digest_out, seed, 0u64);
+    digest_out
+
+    machine fill_digest(
+        target: @mutable [u8; 32],
+        seed: u8,
+        index: u64
+    ) -> bool8
+        requires index <= 32u64
+        terminates by 32u64 - index
+    {
+        let done: bool8 = match index < 32u64 {
+            true -> {
+                target [index] = seed +% (index as u8);
+                fill_digest(target, seed, index + 1u64)
+            },
+            false -> true
+        };
+        done
+    }
+}
+
+// Builds a minimal valid PSIART v4 prefix (header + semantic + opt + pub)
+// whose exact byte length `find_psiart_prefix_len` must recover without
+// decompressing any Format 330 table.
+machine write_minimal_psiart_prefix(
+    output: @mutable [u8]
+) -> u64 {
+    // magic(8) + marker=4(2) + semantic_len=6(8) + opt_len=4(8) + has_debug=0(1) + pub_len=2(8) = 35
+    // payload = 6 + 4 + 2 = 12 => total = 47 bytes.
+    let magic: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 82u8, 84u8, 0u8, 0u8];
+    let magic_write: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(output, 0u64, @magic[..]);
+    let marker_write: |wire_bytes|::WriteResult = |wire_bytes|::write_u16(output, 8u64, 4u16);
+    let semantic_len_write: |wire_bytes|::WriteResult = |wire_bytes|::write_u64(output, 10u64, 6u64);
+    let optimization_len_write: |wire_bytes|::WriteResult = |wire_bytes|::write_u64(output, 18u64, 4u64);
+    let debug_tag_write: |wire_bytes|::WriteResult = |wire_bytes|::write_byte(output, 26u64, 0u8);
+    let publication_len_write: |wire_bytes|::WriteResult = |wire_bytes|::write_u64(output, 27u64, 2u64);
+    let semantic_body_write: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(output, 35u64, "SEMANT");
+    let optimization_body_write: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(output, 41u64, "OPTT");
+    let publication_body_write: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(output, 45u64, "PB");
+    transition magic_write.ok && marker_write.ok && semantic_len_write.ok && optimization_len_write.ok && debug_tag_write.ok && publication_len_write.ok
+            && semantic_body_write.ok && optimization_body_write.ok && publication_body_write.ok {
+        true -> 47u64,
+        false -> 0u64
+    }
+}
+
+public machine test_section6_product_roundtrip_lazy_lookup_and_tamper()
+    satisfies Tier5StdlibTests::run
+    crashes? Trap
+{
+    mutable prefix_buf: [u8; 64];
+    let prefix_len: u64 = write_minimal_psiart_prefix(@mutable prefix_buf[..]);
+    check(prefix_len == 47u64);
+
+    let compiler_id: [u8; 32] = make_digest(17u8);
+    let wrong_compiler: [u8; 32] = make_digest(99u8);
+    let decl_digest: [u8; 32] = make_digest(33u8);
+    let source_digest: [u8; 32] = make_digest(55u8);
+    let wrong_source: [u8; 32] = make_digest(56u8);
+    mutable zero_digest: [u8; 32];
+
+    let seal_blob_one: @[u8] = "PSIOEVD0-SEAL-ONE-BYTES";
+    let seal_blob_two: @[u8] = "PSIOEVD0-SEAL-TWO";
+    mutable seal_blobs: [u8; 64];
+    let first_seal_write: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(@mutable seal_blobs[..], 0u64, seal_blob_one);
+    let second_seal_write: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(@mutable seal_blobs[..], first_seal_write.next_pos, seal_blob_two);
+    check(first_seal_write.ok && second_seal_write.ok && second_seal_write.next_pos == seal_blob_one.length +| seal_blob_two.length);
+
+    let id_one: [u8; 32] = make_digest(111u8);
+    let id_two: [u8; 32] = make_digest(222u8);
+    let id_missing: [u8; 32] = make_digest(123u8);
+    let rows: [|section6|::StdlibMachineRow; 2] = [
+        |section6|::StdlibMachineRow {
+            abi_hash: make_digest(1u8),
+            content_sha256: make_digest(2u8),
+            identity_hash: id_one,
+            seal_count: 1u32,
+            seal_blob_offset: 0u64,
+            seal_blob_len: seal_blob_one.length as u32
+        },
+        |section6|::StdlibMachineRow {
+            abi_hash: make_digest(3u8),
+            content_sha256: make_digest(4u8),
+            identity_hash: id_two,
+            seal_count: 2u32,
+            seal_blob_offset: seal_blob_one.length,
+            seal_blob_len: seal_blob_two.length as u32
+        }
+    ];
+
+    mutable encoded: [u8; 2048];
+    // Zero source digest must be refused on encode.
+    check(|section6|::encode_section6_stdlib(
+        @prefix_buf[..prefix_len],
+        @compiler_id,
+        @decl_digest,
+        @zero_digest,
+        @rows[..],
+        "",
+        @seal_blobs[..second_seal_write.next_pos],
+        @mutable encoded[..]
+    ) == 0u64);
+
+    let total_len: u64 = |section6|::encode_section6_stdlib(
+        @prefix_buf[..prefix_len],
+        @compiler_id,
+        @decl_digest,
+        @source_digest,
+        @rows[..],
+        "",
+        @seal_blobs[..second_seal_write.next_pos],
+        @mutable encoded[..]
+    );
+    check(total_len > prefix_len && total_len <= encoded.length);
+    check(|section6|::find_psiart_prefix_len(@encoded[..total_len]) == prefix_len);
+
+    // Valid zero-copy verification succeeds for Product (require_companion = false).
+    let header: |section6|::VerifiedSection6Header = |section6|::verify_section6_mapped(@encoded[..total_len], prefix_len, @compiler_id, @source_digest, false);
+    check(header.ok && header.machine_count == 2u32 && header.companion_len == 0u64);
+    check(header.rows_start % 64u64 == 0u64);
+
+    // Requiring Build companion on a Product ledger fails closed.
+    check(!|section6|::verify_section6_mapped(@encoded[..total_len], prefix_len, @compiler_id, @source_digest, true).ok);
+    // Mismatched compiler identity, mismatched source digest, or zero source digest fail closed.
+    check(!|section6|::verify_section6_mapped(@encoded[..total_len], prefix_len, @wrong_compiler, @source_digest, false).ok);
+    check(!|section6|::verify_section6_mapped(@encoded[..total_len], prefix_len, @compiler_id, @wrong_source, false).ok);
+    check(!|section6|::verify_section6_mapped(@encoded[..total_len], prefix_len, @compiler_id, @zero_digest, false).ok);
+
+    // Lazy per-machine lookup returns exact byte spans directly inside `encoded`.
+    let span_one: |section6|::MappedSealSlice = |section6|::lookup_machine_seal_span(@encoded[..total_len], @header, @id_one);
+    check(span_one.found && span_one.machine_slot == 0u32 && span_one.seal_count == 1u32 && span_one.byte_len == seal_blob_one.length);
+    let first_span_offset: u64 = span_one.file_offset;
+    let first_span_length: u64 = span_one.byte_len;
+    check(first_span_length > 0u64 && first_span_offset <= encoded.length && first_span_length <= encoded.length - first_span_offset);
+    let first_span_view: @[u8] = @encoded[first_span_offset..first_span_offset + first_span_length];
+    check(first_span_view[0u64] == 80u8 && first_span_view[first_span_length - 1u64] == 83u8);
+
+    let span_two: |section6|::MappedSealSlice = |section6|::lookup_machine_seal_span(@encoded[..total_len], @header, @id_two);
+    check(span_two.found && span_two.machine_slot == 1u32 && span_two.seal_count == 2u32 && span_two.byte_len == seal_blob_two.length);
+    check(span_two.file_offset == span_one.file_offset + span_one.byte_len);
+
+    check(!|section6|::lookup_machine_seal_span(@encoded[..total_len], @header, @id_missing).found);
+    check(!|section6|::lookup_machine_seal_span(@encoded[..total_len], @header, @zero_digest).found);
+
+    // Flipping any single bit anywhere in the artifact fails whole-file BLAKE3 closed.
+    encoded[prefix_len + 10u64] = encoded[prefix_len + 10u64] ^ 1u8;
+    check(!|section6|::verify_section6_mapped(@encoded[..total_len], prefix_len, @compiler_id, @source_digest, false).ok);
+    encoded[prefix_len + 10u64] = encoded[prefix_len + 10u64] ^ 1u8;
+    encoded[0u64] = encoded[0u64] ^ 1u8;
+    check(!|section6|::verify_section6_mapped(@encoded[..total_len], prefix_len, @compiler_id, @source_digest, false).ok);
+}
+
+public machine test_section6_build_companion_and_source_digests()
+    satisfies Tier5StdlibTests::run
+    crashes? Trap
+{
+    mutable prefix_buf: [u8; 64];
+    let prefix_len: u64 = write_minimal_psiart_prefix(@mutable prefix_buf[..]);
+    check(prefix_len == 47u64);
+
+    let pkg_digest: [u8; 32] = make_digest(10u8);
+    let pkg_edited: [u8; 32] = make_digest(11u8);
+    let core_digest: [u8; 32] = make_digest(20u8);
+    let core_edited: [u8; 32] = make_digest(21u8);
+    let build_lib_digest: [u8; 32] = make_digest(30u8);
+
+    // Live source digests commit to package name, package tree, core tree,
+    // build library presence/tree, prelude bytes, and target name.
+    let build_base: [u8; 32] = |bundle|::bundled_build_source_digest("system", @pkg_digest, @core_digest, true, @build_lib_digest, "prelude-v1");
+    let build_same: [u8; 32] = |bundle|::bundled_build_source_digest("system", @pkg_digest, @core_digest, true, @build_lib_digest, "prelude-v1");
+    check(|section6|::digests_equal(@build_base, @build_same));
+    check(!|section6|::is_zero_digest(@build_base));
+    check(!|section6|::digests_equal(
+        @build_base,
+        @|bundle|::bundled_build_source_digest("system", @pkg_edited, @core_digest, true, @build_lib_digest, "prelude-v1")
+    ));
+    check(!|section6|::digests_equal(
+        @build_base,
+        @|bundle|::bundled_build_source_digest("system", @pkg_digest, @core_edited, true, @build_lib_digest, "prelude-v1")
+    ));
+    check(!|section6|::digests_equal(
+        @build_base,
+        @|bundle|::bundled_build_source_digest("system", @pkg_digest, @core_digest, false, @build_lib_digest, "prelude-v1")
+    ));
+    check(!|section6|::digests_equal(
+        @build_base,
+        @|bundle|::bundled_build_source_digest("window", @pkg_digest, @core_digest, true, @build_lib_digest, "prelude-v1")
+    ));
+    check(!|section6|::digests_equal(
+        @build_base,
+        @|bundle|::bundled_build_source_digest("system", @pkg_digest, @core_digest, true, @build_lib_digest, "prelude-v2")
+    ));
+
+    let prod_linux: [u8; 32] = |bundle|::bundled_product_source_digest("system", "linux_x86_64", @pkg_digest, @core_digest);
+    let prod_win: [u8; 32] = |bundle|::bundled_product_source_digest("system", "windows_x86_64", @pkg_digest, @core_digest);
+    check(!|section6|::digests_equal(@prod_linux, @prod_win));
+    check(!|section6|::digests_equal(@prod_linux, @build_base));
+
+    // Canonical Build companion round-trip inside Section 6.
+    mutable entered_buf: [u8; 128];
+    _ = |wire_bytes|::write_bytes(@mutable entered_buf[..], 0u64, "build");
+    let companion_in: |section6|::StdlibBuildCompanion = |section6|::StdlibBuildCompanion {
+        ok: true,
+        entry_machine_id: 7u32,
+        fingerprint: make_digest(77u8),
+        entered_machine_len: 5u64,
+        entered_machine: entered_buf,
+        entered_kind: 1u8,
+        expected_file_count: 3u32,
+        expected_total_bytes: 1234u64,
+        has_package_imports: false
+    };
+    mutable companion_raw: [u8; 192];
+    let companion_len: u64 = |section6|::encode_build_companion(@companion_in, @mutable companion_raw[..]);
+    check(companion_len == |section6|::STDLIB_BUILD_COMPANION_BYTES);
+
+    let compiler_id: [u8; 32] = make_digest(44u8);
+    let decl_digest: [u8; 32] = make_digest(45u8);
+    mutable empty_rows: [|section6|::StdlibMachineRow; 1];
+    mutable encoded: [u8; 1024];
+    let total_len: u64 = |section6|::encode_section6_stdlib(
+        @prefix_buf[..prefix_len],
+        @compiler_id,
+        @decl_digest,
+        @build_base,
+        @empty_rows[..0],
+        @companion_raw[..companion_len],
+        "",
+        @mutable encoded[..]
+    );
+    check(total_len > prefix_len && total_len <= encoded.length);
+
+    let header: |section6|::VerifiedSection6Header = |section6|::verify_section6_mapped(@encoded[..total_len], prefix_len, @compiler_id, @build_base, true);
+    check(header.ok && header.companion_len == |section6|::STDLIB_BUILD_COMPANION_BYTES);
+    // Product verification rejects artifacts with a Build companion.
+    check(!|section6|::verify_section6_mapped(@encoded[..total_len], prefix_len, @compiler_id, @build_base, false).ok);
+
+    check(header.companion_start <= total_len && header.companion_len <= total_len - header.companion_start);
+    let decoded: |section6|::StdlibBuildCompanion = |section6|::decode_build_companion(@encoded[header.companion_start..header.companion_start + header.companion_len]);
+    check(decoded.ok && decoded.entry_machine_id == 7u32 && decoded.entered_machine_len == 5u64);
+    check(decoded.expected_file_count == 3u32 && decoded.expected_total_bytes == 1234u64 && !decoded.has_package_imports);
+    check(|section6|::digests_equal(@decoded.fingerprint, @companion_in.fingerprint));
+
+    // Absolute-path validation for OMEGA_STDLIB_PSI_DIR fails closed on "off" and relative paths.
+    check(|bundle|::is_absolute_path("/opt/omega/stdlib", false));
+    check(!|bundle|::is_absolute_path("off", false));
+    check(!|bundle|::is_absolute_path("relative/stdlib", false));
+    check(!|bundle|::is_absolute_path("", false));
+    check(|bundle|::is_absolute_path("C:\\omega\\stdlib", true));
+    check(!|bundle|::is_absolute_path("off", true));
+    check(!|bundle|::is_absolute_path("stdlib", true));
+}

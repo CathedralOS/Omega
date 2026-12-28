@@ -109,6 +109,7 @@ use {backend_target}/target_profile.omg as targets;
 use {backend_target}/image/image_request.omg;
 use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use project_build/inputs/build_directory.omg as output;
+use project_build/inputs/stdlib_bundle.omg;
 use {omega_source}/source.omg as source_tools;
 use {cli_options}/compile.omg;
 use {system}/time/time_host.omg;
@@ -134,6 +135,9 @@ public data StageTimings [copy] {
 public data Project {
     bound: |bound|::Workspace;
     loaded: bool8;
+    stdlib_disabled: bool8;
+    compiler_identity_ready: bool8;
+    compiler_identity: [u8; 32];
     product: |subject|::Subject;
     children: |bundled|::Workspace;
     child: ChildWorkspace;
@@ -2104,6 +2108,101 @@ machine check_lowered_product_with_prior(
 data ScratchCheck [copy] {
     case Verified(admitted: bool8);
     case AllocationFailed;
+}
+
+// Resolves and caches the running compiler binary BLAKE3 identity once per
+// Project invocation so Path A (Build `.psi`) and Path B (Product `.psi`)
+// verification never re-hash the compiler executable across targets or packages.
+public machine ensure_project_compiler_identity(
+    project: @mutable Project
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: bool8 = match project.compiler_identity_ready {
+        true -> true,
+        false ->
+            match blocks? |stdlib_bundle|::compute_compiler_identity() {
+                |stdlib_bundle|::RawCompilerIdentity::Known { digest } -> {
+                    project.compiler_identity = digest;
+                    project.compiler_identity_ready = true;
+                    true
+                },
+                |stdlib_bundle|::RawCompilerIdentity::Unavailable -> false
+            }
+    };
+    outcome
+}
+
+// Path A: Opens and cryptographically verifies a shipped Format 330 bundled
+// Build `.psi` artifact via zero-copy OS `mmap` when enabled (not `--verify`
+// and not `--floor-only`), failing closed cleanly to `Miss` on any mismatch.
+public machine open_project_stdlib_build(
+    project: @mutable Project,
+    package_name: @[u8],
+    package_tree_digest: @[u8; 32],
+    core_tree_digest: @[u8; 32],
+    has_build_library: bool8,
+    build_library_digest: @[u8; 32],
+    prelude_bytes: @[u8]
+) -> |stdlib_bundle|::MappedStdlibBuildResult
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let ready: bool8 = !project.stdlib_disabled && (blocks? ensure_project_compiler_identity(project));
+    let outcome: |stdlib_bundle|::MappedStdlibBuildResult = match ready {
+        false -> |stdlib_bundle|::MappedStdlibBuildResult::Miss,
+        true -> {
+            let expected_source_digest: [u8; 32] = |stdlib_bundle|::bundled_build_source_digest(
+                package_name,
+                package_tree_digest,
+                core_tree_digest,
+                has_build_library,
+                build_library_digest,
+                prelude_bytes
+            );
+            blocks? |stdlib_bundle|::open_verified_stdlib_build(false, @project.compiler_identity, package_name, @expected_source_digest)
+        }
+    };
+    move outcome
+}
+
+// Path B: Opens and cryptographically verifies a shipped target-partitioned
+// bundled Product `.psi` proof ledger via zero-copy OS `mmap` without unpacking
+// semantic tables or eagerly decoding unused machine proof seals.
+public machine open_project_stdlib_product(
+    project: @mutable Project,
+    target_name: @[u8],
+    package_name: @[u8],
+    package_tree_digest: @[u8; 32],
+    core_tree_digest: @[u8; 32]
+) -> |stdlib_bundle|::MappedStdlibProductResult
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let ready: bool8 = !project.stdlib_disabled && (blocks? ensure_project_compiler_identity(project));
+    let outcome: |stdlib_bundle|::MappedStdlibProductResult = match ready {
+        false -> |stdlib_bundle|::MappedStdlibProductResult::Miss,
+        true -> {
+            let expected_source_digest: [u8; 32] = |stdlib_bundle|::bundled_product_source_digest(
+                package_name,
+                target_name,
+                package_tree_digest,
+                core_tree_digest
+            );
+            blocks? |stdlib_bundle|::open_verified_stdlib_product(false, @project.compiler_identity, target_name, package_name, @expected_source_digest)
+        }
+    };
+    move outcome
 }
 
 machine check_product_verdict_in_scratch_with_prior(
@@ -9530,8 +9629,7 @@ machine emit_source(
                         retained_bytes,
                         directory,
                         false,
-                        false,
-                        ""
+                        false
                     ),
                 _ ->
                     match |page_slabs|::allocate_installed_policy() {
@@ -9619,7 +9717,7 @@ machine emit_source_with_policy(
                 artifact_buffer,
                 @mutable unused[..0]
             );
-            blocks? publish_product(product, project, emission, @artifact_buffer[..], retained_bytes, directory, false, false, "")
+            blocks? publish_product(product, project, emission, @artifact_buffer[..], retained_bytes, directory, false, false)
         },
         false ->
             blocks? emit_native_source(
@@ -9721,10 +9819,10 @@ machine emit_native_source(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: bool8 = match |input|::allocate(size) {
-        |input|::Allocation::Failed -> failure("omega: could not allocate native output storage"),
-        |input|::Allocation::Ready { buffer as owned } -> {
-            mutable buffer: |input|::Buffer = move owned;
+    let outcome: bool8 = match blocks? |output|::prepare_mapped_executable(directory, size) {
+        |output|::MappedExecutableResult::Failed -> failure("omega: could not allocate native output storage"),
+        |output|::MappedExecutableResult::Ready { output as owned } -> {
+            mutable mapped_output: |output|::MappedExecutable = move owned;
             let product: |executable|::Outcome = |executable|::finish_staged_application(
                 staged,
                 slot,
@@ -9733,12 +9831,12 @@ machine emit_native_source(
                 installed_policy,
                 emission,
                 artifact_buffer,
-                |input|::as_mut_slice(@mutable buffer)
+                |output|::mapped_executable_mut_slice(@mutable mapped_output)
             );
             let next_size: u64 = next_image_size(product, size);
             match next_size != 0 {
                 true -> {
-                    |input|::release(move buffer);
+                    blocks? |output|::discard_mapped_executable(directory, move mapped_output);
                     let retry: |frontend|::ApplicationPublication = stage_application(project, workspace, bound_checked, emission, slot, bound_pool);
                     blocks? emit_native_source(
                         retry,
@@ -9755,21 +9853,21 @@ machine emit_native_source(
                         next_size
                     )
                 },
-                false -> {
-                    let ok: bool8 = blocks? publish_product(
-                        product,
-                        project,
-                        emission,
-                        @artifact_buffer[..],
-                        retained_bytes,
-                        directory,
-                        false,
-                        false,
-                        |input|::as_slice(@buffer)
-                    );
-                    |input|::release(move buffer);
-                    ok
-                }
+                false ->
+                    match product {
+                        |executable|::Outcome::Ready { length, wit_length, entry_machine_id as _ } ->
+                            match length > 0 && length <= mapped_output.capacity {
+                                true -> blocks? |output|::install_mapped_executable(directory, move mapped_output, length, wit_length, false),
+                                false -> {
+                                    blocks? |output|::discard_mapped_executable(directory, move mapped_output);
+                                    failure("omega: invalid target output length")
+                                }
+                            },
+                        _ -> {
+                            blocks? |output|::discard_mapped_executable(directory, move mapped_output);
+                            blocks? publish_product(product, project, emission, @artifact_buffer[..], retained_bytes, directory, false, false)
+                        }
+                    }
             }
         }
     };
@@ -9809,40 +9907,40 @@ machine emit_native_saved(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: bool8 = match |input|::allocate(size) {
-        |input|::Allocation::Failed -> failure("omega: could not allocate native output storage"),
-        |input|::Allocation::Ready { buffer as owned } -> {
-            mutable buffer: |input|::Buffer = move owned;
+    let outcome: bool8 = match blocks? |output|::prepare_mapped_executable(directory, size) {
+        |output|::MappedExecutableResult::Failed -> failure("omega: could not allocate native output storage"),
+        |output|::MappedExecutableResult::Ready { output as owned } -> {
+            mutable mapped_output: |output|::MappedExecutable = move owned;
             let product: |executable|::Outcome = emit_saved_attempt(
                 project,
                 emission,
                 directory,
                 artifact,
                 identity_slots,
-                |input|::as_mut_slice(@mutable buffer)
+                |output|::mapped_executable_mut_slice(@mutable mapped_output)
             );
             let next_size: u64 = next_image_size(product, size);
             match next_size != 0 {
                 true -> {
-                    |input|::release(move buffer);
+                    blocks? |output|::discard_mapped_executable(directory, move mapped_output);
                     blocks? emit_native_saved(project, emission, directory, artifact, identity_slots, batch, next_size)
                 },
-                false -> {
-                    mutable unused_retained: [u8; 1];
-                    let ok: bool8 = blocks? publish_product(
-                        product,
-                        project,
-                        emission,
-                        "",
-                        @mutable unused_retained[..0],
-                        directory,
-                        true,
-                        batch,
-                        |input|::as_slice(@buffer)
-                    );
-                    |input|::release(move buffer);
-                    ok
-                }
+                false ->
+                    match product {
+                        |executable|::Outcome::Ready { length, wit_length, entry_machine_id as _ } ->
+                            match length > 0 && length <= mapped_output.capacity {
+                                true -> blocks? |output|::install_mapped_executable(directory, move mapped_output, length, wit_length, true),
+                                false -> {
+                                    blocks? |output|::discard_mapped_executable(directory, move mapped_output);
+                                    failure("omega: invalid target output length")
+                                }
+                            },
+                        _ -> {
+                            blocks? |output|::discard_mapped_executable(directory, move mapped_output);
+                            mutable unused_retained: [u8; 1];
+                            blocks? publish_product(product, project, emission, "", @mutable unused_retained[..0], directory, true, batch)
+                        }
+                    }
             }
         }
     };
@@ -9885,8 +9983,7 @@ machine publish_product(
     retained_bytes: @mutable [u8],
     directory: @|output|::Directory,
     from_saved: bool8,
-    batch: bool8,
-    image: @[u8]
+    batch: bool8
 ) -> bool8
     reaches |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
@@ -9930,11 +10027,7 @@ machine publish_product(
                 false -> failure("omega: invalid portable artifact length")
             }
         },
-        |executable|::Outcome::Ready { length, wit_length, entry_machine_id as _ } ->
-            match length > 0 && length <= image.length {
-                true -> blocks? |output|::publish(directory, @image[..length], wit_length, from_saved),
-                false -> failure("omega: invalid target output length")
-            }
+        |executable|::Outcome::Ready { length as _, wit_length as _, entry_machine_id as _ } -> failure("omega: invalid target output length")
     };
     outcome
 }

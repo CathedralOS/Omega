@@ -486,24 +486,18 @@ machine same_bytes(
     outcome
 }
 
-// Probe the first table only. The full read still validates every identity.
+// Probe the first 4 bytes of table 0 without allocating or decompressing the
+// full identity table. The full read still validates every identity.
 public machine prefix_slots(
     encoded: @[u8]
 ) -> u64 {
     let outcome: u64 = match !|columns|::header(encoded) || encoded.length <= 12 {
         true -> 0,
         false -> {
-            mutable names: [u8; 134217728];
-            mutable page: PageScratch;
-            let result: |packed|::Read = |packed|::read(
-                @encoded[12..],
-                @mutable names[..],
-                @mutable page.dictionary[..],
-                @mutable page.model[..],
-                @mutable page.stream[..]
-            );
-            let count: u64 = |byte_obs|::load_u32_le(@names[..], 0) as u64;
-            match !result.ok || result.length < 4 || count >(result.length - 4) / 4 {
+            mutable model: [u32; |packed|::MODEL_SLOTS];
+            let header: |packed|::PrefixU32 = |packed|::read_u32_prefix(@encoded[12..], @mutable model[..]);
+            let count: u64 = header.value as u64;
+            match !header.ok || header.uncompressed_len < 4 || count >(header.uncompressed_len - 4) / 4 {
                 true -> 0,
                 false -> count *% 2
             }

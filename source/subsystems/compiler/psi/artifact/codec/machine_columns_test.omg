@@ -72,10 +72,11 @@ public machine test_machine_columns(
     let packed: @[u8] = @buffers.input.name_pool[..written];
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 1, used: 0 };
     mutable storage: |expanded|::Storage;
-    check(|expanded|::open(packed, @mutable storage, @mutable buffers.scratch.identity_slots[..], @mutable work) in |prefix|::PrefixResult::ResourceLimit);
+    mutable arena: [u8; 16384];
+    check(|expanded|::open(packed, @mutable storage, @mutable arena[..], @mutable buffers.scratch.identity_slots[..], @mutable work) in |prefix|::PrefixResult::ResourceLimit);
     work.limit = 1048576;
     check(
-        match |expanded|::open(packed, @mutable storage, @mutable buffers.scratch.identity_slots[..], @mutable work) {
+        match |expanded|::open(packed, @mutable storage, @mutable arena[..], @mutable buffers.scratch.identity_slots[..], @mutable work) {
             |prefix|::PrefixResult::Decoded { identity_count,.. } -> identity_count == 2 && storage.layout.length == storage.layout.machines +| length,
             _ -> false
         }

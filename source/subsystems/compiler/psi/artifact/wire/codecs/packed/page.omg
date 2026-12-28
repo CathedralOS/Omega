@@ -522,3 +522,83 @@ machine expand_readonly(
     };
     outcome
 }
+
+// Decodes only the first `output.length` bytes of a compressed Format 330 page
+// into `output` using a read-only interval decoder, stopping as soon as
+// `output.length` bytes are produced (no full-page allocation or dictionary).
+public machine decode_prefix_bytes(
+    input: @[u8],
+    model: @mutable [u32],
+    output: @mutable [u8],
+    expected_page_len: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        output.length == 0 -> true,
+        output.length > expected_page_len || expected_page_len > PAGE -> false,
+        !|coder|::reset(model) -> false,
+        _ -> {
+            mutable state: |coder|::Interval = |coder|::decoder(input);
+            expand_prefix_readonly(@mutable state, model, input, output, |dict|::initial(), 0, output.length, expected_page_len)
+        }
+    };
+    outcome
+}
+
+machine expand_prefix_readonly(
+    state: @mutable |coder|::Interval,
+    model: @mutable [u32],
+    stream: @[u8],
+    output: @mutable [u8],
+    recent: |dict|::Recent,
+    last: u64,
+    remaining_needed: u64,
+    page_len: u64
+) -> bool8
+    requires remaining_needed <= output.length && output.length <= page_len
+    terminates by remaining_needed
+{
+    let outcome: bool8 = match {
+        state.failed -> false,
+        remaining_needed == 0 -> true,
+        _ -> {
+            let position: u64 = output.length - remaining_needed;
+            let remaining_page: u64 = page_len - position;
+            let context: u64 = |coder|::token_context($state, last, position);
+            let token: u8 = |coder|::symbol_read(state, model, stream, context);
+            let tag: u64 = (token & 15u8) as u64;
+            let count: u64 = match token >= 240u8 {
+                true -> 15u64 +% |coder|::number_read(state, model, stream, |coder|::LITERALS),
+                false -> (token >> 4u8) as u64
+            };
+            match {
+                state.failed || count > remaining_page -> false,
+                count >= remaining_needed -> read_literals_readonly(state, model, stream, output, position, remaining_needed),
+                !read_literals_readonly(state, model, stream, output, position, count) -> false,
+                _ -> {
+                    let length: u64 = match tag == 15 {
+                        true -> 19u64 +% |coder|::number_read(state, model, stream, |coder|::COPIES),
+                        false -> 4u64 +% tag
+                    };
+                    let offset: u64 = |coder|::number_read(state, model, stream, |coder|::DISTANCE +% 3u64 *% minimum(tag, 7));
+                    let distance: u64 = |dict|::decode(recent, offset);
+                    let available: u64 = remaining_page - count;
+                    let still_needed: u64 = remaining_needed - count;
+                    let next_pos: u64 = output.length - still_needed;
+                    let copy_now: u64 = match length < still_needed {
+                        true -> length,
+                        false -> still_needed
+                    };
+                    match {
+                        state.failed || length < 4 || length > 256 || length > available -> false,
+                        copy_now == 0 || copy_now > still_needed -> false,
+                        offset >= 4 && |dict|::contains (recent, distance) -> false,
+                        !copy_run(output, next_pos, distance, copy_now) -> false,
+                        copy_now == still_needed -> true,
+                        _ -> expand_prefix_readonly(state, model, stream, output, |dict|::promote(recent, offset), tag, still_needed - copy_now, page_len)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

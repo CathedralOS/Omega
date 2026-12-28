@@ -7,7 +7,6 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use saved_program/host_packages.omg;
 use saved_program/identities.omg as index_pages;
 use saved_program/input.omg as snapshot;
-use read_file.omg as pages;
 use arguments/build_inputs.omg as capture;
 use project_build/inputs/build_inputs.omg as inventory;
 use project_build/inputs/page_slabs.omg;
@@ -1518,33 +1517,18 @@ machine prepare_batch(
                     |snapshot|::report(reason);
                     |request_outcome|::outcome_reject()
                 },
-                |snapshot|::Snapshot::Ready { buffer, length } -> {
-                    let storage: @[u8] = |pages|::as_slice(@buffer);
-                    let outcome: |request_outcome|::CompilerRequestOutcome = match length <= storage.length {
-                        true ->
-                            match |index_pages|::allocate(|index_pages|::required(@storage[..length])) {
-                                |index_pages|::Allocation::Failed -> {
-                                    |stderr|::ErrorConsole::write_line("cannot allocate saved Psi identity index");
-                                    |request_outcome|::outcome_internal_failure()
-                                },
-                                |index_pages|::Allocation::Ready { index } -> {
-                                    blocks? prepare_indexed(
-                                        @storage[..length],
-                                        move index,
-                                        entry,
-                                        directory,
-                                        targets,
-                                        request,
-                                        inputs,
-                                        batch,
-                                        validator_header,
-                                        validator_rows
-                                    )
-                                }
-                            },
-                        false -> |request_outcome|::outcome_internal_failure()
+                |snapshot|::Snapshot::Ready { bytes } -> {
+                    let storage: @[u8] = |snapshot|::as_slice(@bytes);
+                    let outcome: |request_outcome|::CompilerRequestOutcome = match |index_pages|::allocate(|index_pages|::required(storage)) {
+                        |index_pages|::Allocation::Failed -> {
+                            |stderr|::ErrorConsole::write_line("cannot allocate saved Psi identity index");
+                            |request_outcome|::outcome_internal_failure()
+                        },
+                        |index_pages|::Allocation::Ready { index } -> {
+                            blocks? prepare_indexed(storage, move index, entry, directory, targets, request, inputs, batch, validator_header, validator_rows)
+                        }
                     };
-                    |pages|::release(move buffer);
+                    blocks? |snapshot|::release(move bytes);
                     outcome
                 }
             }
@@ -1672,6 +1656,7 @@ machine prepare_source_entry(
                             false -> |inventory|::Mode::Build
                         }
                     );
+                    batch.project.stdlib_disabled = request.verify || request.floor_only;
                     let outcome: |request_outcome|::CompilerRequestOutcome = match admitted {
                         |inventory|::Admission::Selected { entry as selected } ->
                             blocks? allocate_emission_for_selected(

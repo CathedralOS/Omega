@@ -1,4 +1,5 @@
 use project_build/inputs/build_sources_test.omg as retained;
+use project_build/inputs/tier5_stdlib_test.omg as tier5_stdlib;
 use commands/compile/validators_test.omg as validator_tests;
 use alpha_main.omg;
 use main.omg as app;
@@ -233,5 +234,6 @@ machine build(
     Build::bind(builder, alpha_bootstrap::ProgramEntry, |alpha_main|::entry_start);
     _ = builder.tests.group::<|retained|::CapturedSourceTests::run>();
     _ = builder.tests.group::<|retained|::SourceBatchTests::run>();
+    _ = builder.tests.group::<|tier5_stdlib|::Tier5StdlibTests::run>();
     _ = builder.tests.group::<|validator_tests|::CompileValidatorsTests::run, |validator_tests|::run_compile_validators_test>();
 }

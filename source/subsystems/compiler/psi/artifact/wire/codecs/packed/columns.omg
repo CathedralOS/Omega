@@ -147,3 +147,97 @@ public machine read(
     };
     outcome
 }
+
+// Zero-copy Format 330 table directory over borrowed input bytes (mirrors
+// `EncodedPsiTables` in `terminal-wire`). Validates the 12-byte `PSITERM\0`
+// Format 330 header, all six table spans, and exact EOF without decompressing.
+public data EncodedTables [copy] {
+    ok: bool8;
+    identities: |packed|::TableSpan;
+    declarations: |packed|::TableSpan;
+    proofs: |packed|::TableSpan;
+    machines: |packed|::TableSpan;
+    blocks: |packed|::TableSpan;
+    operations: |packed|::TableSpan;
+    total_uncompressed: u64;
+}
+
+machine inspect_next_table(
+    bytes: @[u8],
+    position: u64
+) -> |packed|::TableSpan {
+    let outcome: |packed|::TableSpan = match position == 0 || position >= bytes.length {
+        true -> |packed|::TableSpan { .. },
+        false -> {
+            let span: |packed|::TableSpan = |packed|::inspect(@bytes[position..]);
+            match !span.ok || span.next > bytes.length - position || span.payload_start > span.payload_end || span.payload_end > span.next {
+                true -> |packed|::TableSpan { .. },
+                false ->
+                    |packed|::TableSpan {
+                        ok: true,
+                        inline: span.inline,
+                        uncompressed_len: span.uncompressed_len,
+                        payload_start: position + span.payload_start,
+                        payload_end: position + span.payload_end,
+                        page_count: span.page_count,
+                        next: position + span.next
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine inspect(
+    bytes: @[u8]
+) -> EncodedTables {
+    let outcome: EncodedTables = match header(bytes) {
+        false -> EncodedTables { .. },
+        true -> {
+            let identities: |packed|::TableSpan = inspect_next_table(bytes, HEADER);
+            let declarations: |packed|::TableSpan = match identities.ok {
+                true -> inspect_next_table(bytes, identities.next),
+                false -> |packed|::TableSpan { .. }
+            };
+            let proofs: |packed|::TableSpan = match declarations.ok {
+                true -> inspect_next_table(bytes, declarations.next),
+                false -> |packed|::TableSpan { .. }
+            };
+            let machines: |packed|::TableSpan = match proofs.ok {
+                true -> inspect_next_table(bytes, proofs.next),
+                false -> |packed|::TableSpan { .. }
+            };
+            let blocks: |packed|::TableSpan = match machines.ok {
+                true -> inspect_next_table(bytes, machines.next),
+                false -> |packed|::TableSpan { .. }
+            };
+            let operations: |packed|::TableSpan = match blocks.ok {
+                true -> inspect_next_table(bytes, blocks.next),
+                false -> |packed|::TableSpan { .. }
+            };
+            let sum0: u64 = identities.uncompressed_len;
+            let sum1: u64 = sum0 +| declarations.uncompressed_len;
+            let sum2: u64 = sum1 +| proofs.uncompressed_len;
+            let sum3: u64 = sum2 +| machines.uncompressed_len;
+            let sum4: u64 = sum3 +| blocks.uncompressed_len;
+            let total: u64 = sum4 +| operations.uncompressed_len;
+            let no_overflow: bool8 = declarations.uncompressed_len <= 18446744073709551615u64 - sum0 && proofs.uncompressed_len <= 18446744073709551615u64 - sum1
+                && machines.uncompressed_len <= 18446744073709551615u64 - sum2 && blocks.uncompressed_len <= 18446744073709551615u64 - sum3 && operations.uncompressed_len <= 18446744073709551615u64 - sum4;
+            match operations.ok && operations.next == bytes.length && no_overflow {
+                false -> EncodedTables { .. },
+                true ->
+                    EncodedTables {
+                        ok: true,
+                        identities: identities,
+                        declarations: declarations,
+                        proofs: proofs,
+                        machines: machines,
+                        blocks: blocks,
+                        operations: operations,
+                        total_uncompressed: total
+                    }
+            }
+        }
+    };
+    outcome
+}

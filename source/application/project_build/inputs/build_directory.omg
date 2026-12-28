@@ -14,6 +14,8 @@ use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/filesystem/mapping.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {system}/console/stderr.omg;
 use {system}/console/console.omg;
 
@@ -185,29 +187,34 @@ machine release_one(
 
 // Stage the image beside its destination while this invocation owns the directory.
 // The final name becomes visible only after the complete file has closed.
-public machine publish(
-    row: @Directory,
-    image: @[u8],
-    wit_length: u64,
-    from_saved: bool8
-) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
-    blocks?
-    terminates?
+// Writable OS file mapping over `.omega-program.pending` so native image
+// emission writes directly into page-cache backed file storage with zero
+// anonymous RAM copy and zero `write_all` pass.
+public data MappedExecutable [linear] {
+    file: |filesystem|::File;
+    mapped: |mapping|::MappedWriteFile;
+    capacity: u64;
+}
+
+public data MappedExecutableResult {
+    case Ready(output: MappedExecutable);
+    case Failed;
+}
+
+public machine mapped_executable_mut_slice<'view>(
+    output: @'view mutable MappedExecutable
+) -> @'view mutable [u8]
+    reaches none
 {
-    let installed: bool8 = match row.destination {
-        Destination::Native { file as _, directory_end, marker_end as _ } ->
-            match directory_end > 0 && directory_end <= row.storage.length && image.length > 0 {
-                true -> blocks? install(@row.storage[..directory_end], row.target, image, wit_length, from_saved),
-                false -> false
-            },
-        _ -> false
-    };
-    match !installed {
-        true -> |stderr|::ErrorConsole::write_line("omega: could not publish build output"),
-        false -> {}
-    };
-    installed
+    |mapping|::as_write_mut_slice(@mutable output.mapped)
+}
+
+public machine mapped_executable_slice<'view>(
+    output: @'view MappedExecutable
+) -> @'view [u8]
+    reaches none
+{
+    |mapping|::as_write_slice(@output.mapped)
 }
 
 // The console and the compile report describe this same installed file.
@@ -229,115 +236,484 @@ public machine native_path(
 const PUBLISH_PATH_SMALL: u64 = 512u64;
 const PUBLISH_PATH_MEDIUM: u64 = 4096u64;
 
-machine publish_native_in(
+machine open_and_map_pending(
+    pending: @[u8],
+    size: u64
+) -> MappedExecutableResult
+    requires |bytes|::no_nul(pending)
+    requires size > 0 && size <= 9223372036854775807u64
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    _ = blocks? |filesystem|::Filesystem::remove(pending as + |paths|::Path);
+    let options: |filesystem|::OpenOptions = |filesystem|::OpenOptions {
+        read: true,
+        write: true,
+        append: false,
+        truncate: false,
+        create: false,
+        create_new: true
+    };
+    let outcome: MappedExecutableResult = match blocks? |filesystem|::Filesystem::open_with(pending as + |paths|::Path, options) {
+        |filesystem|::OpenResult::Error { kind as _ } -> MappedExecutableResult::Failed,
+        |filesystem|::OpenResult::Ok { file } -> {
+            match blocks? |filesystem|::Filesystem::set_len(file, size as i64) {
+                |filesystem|::UnitResult::Error { kind as _ } -> {
+                    _ = blocks? |filesystem|::Filesystem::close(file);
+                    _ = blocks? |filesystem|::Filesystem::remove(pending as + |paths|::Path);
+                    MappedExecutableResult::Failed
+                },
+                |filesystem|::UnitResult::Ok -> {
+                    match blocks? |mapping|::map_write_slice(file) {
+                        |mapping|::MapWriteResult::Error -> {
+                            _ = blocks? |filesystem|::Filesystem::close(file);
+                            _ = blocks? |filesystem|::Filesystem::remove(pending as + |paths|::Path);
+                            MappedExecutableResult::Failed
+                        },
+                        |mapping|::MapWriteResult::Ok { mapped } ->
+                            MappedExecutableResult::Ready {
+                                output: MappedExecutable { file: file, mapped: move mapped, capacity: size }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    move outcome
+}
+
+machine prepare_mapped_in(
+    directory: @[u8],
+    size: u64,
+    temporary: @mutable [u8]
+) -> MappedExecutableResult
+    requires size > 0 && size <= 9223372036854775807u64
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
+    let staging: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-program.pending", windows, temporary);
+    let outcome: MappedExecutableResult = match staging.ok && staging.len > 0 && staging.len <= temporary.length {
+        false -> MappedExecutableResult::Failed,
+        true -> {
+            let pending: @[u8] = @temporary[..staging.len];
+            match |bytes|::no_nul(pending) {
+                false -> MappedExecutableResult::Failed,
+                true -> blocks? open_and_map_pending(pending, size)
+            }
+        }
+    };
+    move outcome
+}
+
+machine prepare_mapped_small(
+    directory: @[u8],
+    size: u64
+) -> MappedExecutableResult
+    requires size > 0 && size <= 9223372036854775807u64
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable temporary: [u8; PUBLISH_PATH_SMALL];
+    blocks? prepare_mapped_in(directory, size, @mutable temporary[..])
+}
+
+machine prepare_mapped_medium(
+    directory: @[u8],
+    size: u64
+) -> MappedExecutableResult
+    requires size > 0 && size <= 9223372036854775807u64
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable temporary: [u8; PUBLISH_PATH_MEDIUM];
+    blocks? prepare_mapped_in(directory, size, @mutable temporary[..])
+}
+
+machine prepare_mapped_large(
+    directory: @[u8],
+    size: u64
+) -> MappedExecutableResult
+    requires size > 0 && size <= 9223372036854775807u64
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable temporary: [u8; 16896];
+    blocks? prepare_mapped_in(directory, size, @mutable temporary[..])
+}
+
+public machine prepare_mapped_executable(
+    row: @Directory,
+    size: u64
+) -> MappedExecutableResult
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: MappedExecutableResult = match row.destination {
+        Destination::Native { file as _, directory_end, marker_end as _ } ->
+            match directory_end > 0 && directory_end <= row.storage.length && size > 0 && size <= 9223372036854775807u64 {
+                false -> MappedExecutableResult::Failed,
+                true -> {
+                    let directory: @[u8] = @row.storage[..directory_end];
+                    let bound: u64 = directory.length +| 64u64;
+                    match {
+                        bound <= PUBLISH_PATH_SMALL -> blocks? prepare_mapped_small(directory, size),
+                        bound <= PUBLISH_PATH_MEDIUM -> blocks? prepare_mapped_medium(directory, size),
+                        _ -> blocks? prepare_mapped_large(directory, size)
+                    }
+                }
+            },
+        _ -> MappedExecutableResult::Failed
+    };
+    move outcome
+}
+
+machine remove_pending_in(
+    directory: @[u8],
+    temporary: @mutable [u8]
+)
+    reaches |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+{
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
+    let staging: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-program.pending", windows, temporary);
+    match staging.ok && staging.len > 0 && staging.len <= temporary.length {
+        true -> {
+            let pending: @[u8] = @temporary[..staging.len];
+            match |bytes|::no_nul(pending) {
+                true -> {
+                    _ = blocks? |filesystem|::Filesystem::remove(pending as + |paths|::Path);
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
+machine remove_pending_small(
+    directory: @[u8]
+)
+    reaches |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+{
+    mutable temporary: [u8; PUBLISH_PATH_SMALL];
+    blocks? remove_pending_in(directory, @mutable temporary[..]);
+}
+
+machine remove_pending_medium(
+    directory: @[u8]
+)
+    reaches |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+{
+    mutable temporary: [u8; PUBLISH_PATH_MEDIUM];
+    blocks? remove_pending_in(directory, @mutable temporary[..]);
+}
+
+machine remove_pending_large(
+    directory: @[u8]
+)
+    reaches |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+{
+    mutable temporary: [u8; 16896];
+    blocks? remove_pending_in(directory, @mutable temporary[..]);
+}
+
+// Unmap, close, and unlink `.omega-program.pending` on retry or refusal.
+// Always unmaps before close/remove so Windows section views release cleanly.
+public machine discard_mapped_executable(
+    row: @Directory,
+    output: MappedExecutable
+)
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    crashes? Trap
+    crashes? Abort
+{
+    let { file as handle, mapped, capacity as _ } = move output;
+    _ = blocks? |mapping|::unmap_write_slice(move mapped);
+    _ = blocks? |filesystem|::Filesystem::close(handle);
+    match row.destination {
+        Destination::Native { file as _, directory_end, marker_end as _ } -> {
+            match directory_end > 0 && directory_end <= row.storage.length {
+                true -> {
+                    let directory: @[u8] = @row.storage[..directory_end];
+                    let bound: u64 = directory.length +| 64u64;
+                    match {
+                        bound <= PUBLISH_PATH_SMALL -> blocks? remove_pending_small(directory),
+                        bound <= PUBLISH_PATH_MEDIUM -> blocks? remove_pending_medium(directory),
+                        _ -> blocks? remove_pending_large(directory)
+                    };
+                },
+                false -> {}
+            };
+        },
+        Destination::Refused { .. } -> {},
+        Destination::Psi { .. } -> {},
+        Destination::Check { .. } -> {}
+    };
+}
+
+machine finalize_mapped_file(
+    pending: @[u8],
+    path: @[u8],
+    output: MappedExecutable,
+    length: u64,
+    wit_length: u64,
+    executable: bool8,
+    macos_host: bool8
+) -> bool8
+    requires |bytes|::no_nul(pending)
+    requires |bytes|::no_nul(path)
+    requires length > 0 && length <= 9223372036854775807u64 && wit_length <= length
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let { file as handle, mapped, capacity as _ } = move output;
+    let slice: @[u8] = |mapping|::as_write_slice(@mapped);
+    let wit_ready: bool8 = match length <= slice.length {
+        false -> false,
+        true ->
+            match wit_length != 0 {
+                true -> blocks? publish_wit(path, @slice[length - wit_length..length]),
+                false -> true
+            }
+    };
+    let flushed: bool8 = match wit_ready && macos_host {
+        true -> blocks? |mapping|::flush_write_slice(@mapped),
+        false -> wit_ready
+    };
+    // Unmap before truncating/closing/renaming (mandatory on Windows and macOS).
+    _ = blocks? |mapping|::unmap_write_slice(move mapped);
+    let truncated: bool8 = match flushed {
+        false -> false,
+        true ->
+            match blocks? |filesystem|::Filesystem::set_len(handle, length as i64) {
+                |filesystem|::UnitResult::Ok -> true,
+                _ -> false
+            }
+    };
+    let synced: bool8 = match truncated && macos_host {
+        true ->
+            match blocks? |filesystem|::Filesystem::sync(handle) {
+                |filesystem|::UnitResult::Ok -> true,
+                _ -> false
+            },
+        false -> truncated
+    };
+    let chmod_ok: bool8 = match synced && executable {
+        true ->
+            match blocks? |filesystem|::Filesystem::set_file_permissions(handle, |filesystem|::Permissions::Posix { mode: 493u32 }) {
+                |filesystem|::UnitResult::Ok -> true,
+                _ -> false
+            },
+        false -> synced
+    };
+    let closed: bool8 = match blocks? |filesystem|::Filesystem::close(handle) {
+        |filesystem|::UnitResult::Ok -> true,
+        _ -> false
+    };
+    blocks? finish(pending, path, chmod_ok && closed)
+}
+
+machine install_mapped_in(
     directory: @[u8],
     target: u8,
-    image: @[u8],
+    output: MappedExecutable,
+    length: u64,
     wit_length: u64,
     from_saved: bool8,
     temporary: @mutable [u8],
     destination: @mutable [u8]
 ) -> bool8
-    reaches |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    requires length > 0 && length <= 9223372036854775807u64 && wit_length <= length
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     let host: u8 = |hosted|::HostTarget::profile();
     let windows: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
+    let macos_host: bool8 = host == |profile|::PROFILE_MACOS_X64 || host == |profile|::PROFILE_MACOS_ARM64;
     let alpha: bool8 = target == |profile|::PROFILE_ALPHA_BOOTSTRAP;
     let module: bool8 = |profile|::profile_is_wasm(target);
     let staging: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-program.pending", windows, temporary);
     let final_name: |names|::WriteNameResult = native_path(directory, target, windows, destination);
-    let outcome: bool8 = match staging.ok && staging.len <= temporary.length && final_name.ok && final_name.len <= destination.length {
-        false -> false,
+    let outcome: bool8 = match staging.ok && staging.len > 0 && staging.len <= temporary.length && final_name.ok && final_name.len > 0 && final_name.len <= destination.length {
+        false -> {
+            let { file as handle, mapped, capacity as _ } = move output;
+            _ = blocks? |mapping|::unmap_write_slice(move mapped);
+            _ = blocks? |filesystem|::Filesystem::close(handle);
+            false
+        },
         true -> {
+            let pending: @[u8] = @temporary[..staging.len];
             let path: @[u8] = @destination[..final_name.len];
-            let installed: bool8 = blocks? validate_paths(@temporary[..staging.len], path, !windows && !alpha && !module, image, wit_length);
-            match installed {
-                true -> {
-                    match {
-                        alpha -> |console|::Console::write("published Alpha tape to "),
-                        wit_length != 0 -> |console|::Console::write("published WebAssembly component and companion WIT at "),
-                        module -> |console|::Console::write("published WebAssembly module to "),
-                        from_saved -> |console|::Console::write("executable "),
-                        _ -> |console|::Console::write("published native output to ")
-                    };
-                    |console|::Console::write_line(path);
+            match |bytes|::no_nul(pending) && |bytes|::no_nul(path) {
+                false -> {
+                    let { file as handle, mapped, capacity as _ } = move output;
+                    _ = blocks? |mapping|::unmap_write_slice(move mapped);
+                    _ = blocks? |filesystem|::Filesystem::close(handle);
+                    false
                 },
-                false -> {}
-            };
-            installed
+                true -> {
+                    let installed: bool8 = blocks? finalize_mapped_file(
+                        pending,
+                        path,
+                        move output,
+                        length,
+                        wit_length,
+                        !windows && !alpha && !module,
+                        macos_host
+                    );
+                    match installed {
+                        true -> {
+                            match {
+                                alpha -> |console|::Console::write("published Alpha tape to "),
+                                wit_length != 0 -> |console|::Console::write("published WebAssembly component and companion WIT at "),
+                                module -> |console|::Console::write("published WebAssembly module to "),
+                                from_saved -> |console|::Console::write("executable "),
+                                _ -> |console|::Console::write("published native output to ")
+                            };
+                            |console|::Console::write_line(path);
+                        },
+                        false -> {}
+                    };
+                    installed
+                }
+            }
         }
     };
     outcome
 }
 
-machine publish_native_small(
+machine install_mapped_small(
     directory: @[u8],
     target: u8,
-    image: @[u8],
+    output: MappedExecutable,
+    length: u64,
     wit_length: u64,
     from_saved: bool8
 ) -> bool8
-    reaches |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    requires length > 0 && length <= 9223372036854775807u64 && wit_length <= length
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     mutable temporary: [u8; PUBLISH_PATH_SMALL];
     mutable destination: [u8; PUBLISH_PATH_SMALL];
-    blocks? publish_native_in(directory, target, image, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
+    blocks? install_mapped_in(directory, target, move output, length, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
 }
 
-machine publish_native_medium(
+machine install_mapped_medium(
     directory: @[u8],
     target: u8,
-    image: @[u8],
+    output: MappedExecutable,
+    length: u64,
     wit_length: u64,
     from_saved: bool8
 ) -> bool8
-    reaches |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    requires length > 0 && length <= 9223372036854775807u64 && wit_length <= length
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     mutable temporary: [u8; PUBLISH_PATH_MEDIUM];
     mutable destination: [u8; PUBLISH_PATH_MEDIUM];
-    blocks? publish_native_in(directory, target, image, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
+    blocks? install_mapped_in(directory, target, move output, length, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
 }
 
-machine publish_native_large(
+machine install_mapped_large(
     directory: @[u8],
     target: u8,
-    image: @[u8],
+    output: MappedExecutable,
+    length: u64,
     wit_length: u64,
     from_saved: bool8
 ) -> bool8
-    reaches |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    requires length > 0 && length <= 9223372036854775807u64 && wit_length <= length
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     mutable temporary: [u8; 16896];
     mutable destination: [u8; 16896];
-    blocks? publish_native_in(directory, target, image, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
+    blocks? install_mapped_in(directory, target, move output, length, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
 }
 
-machine install(
-    directory: @[u8],
-    target: u8,
-    image: @[u8],
+public machine install_mapped_executable(
+    row: @Directory,
+    output: MappedExecutable,
+    length: u64,
     wit_length: u64,
     from_saved: bool8
 ) -> bool8
-    reaches |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    reaches |virtual_memory|::OsPageMemory + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
-    // Dispatch on directory length to avoid zeroing 33 KiB on typical paths.
-    let bound: u64 = directory.length +| 64u64;
-    transition {
-        bound <= PUBLISH_PATH_SMALL -> blocks? publish_native_small(directory, target, image, wit_length, from_saved),
-        bound <= PUBLISH_PATH_MEDIUM -> blocks? publish_native_medium(directory, target, image, wit_length, from_saved),
-        _ -> blocks? publish_native_large(directory, target, image, wit_length, from_saved)
-    }
+    let installed: bool8 = match row.destination {
+        Destination::Native { file as _, directory_end, marker_end as _ } ->
+            match directory_end > 0 && directory_end <= row.storage.length && length > 0 && length <= output.capacity && length <= 9223372036854775807u64
+                    && wit_length <= length {
+                false -> {
+                    blocks? discard_mapped_executable(row, move output);
+                    false
+                },
+                true -> {
+                    let directory: @[u8] = @row.storage[..directory_end];
+                    let bound: u64 = directory.length +| 64u64;
+                    match {
+                        bound <= PUBLISH_PATH_SMALL -> blocks? install_mapped_small(directory, row.target, move output, length, wit_length, from_saved),
+                        bound <= PUBLISH_PATH_MEDIUM -> blocks? install_mapped_medium(directory, row.target, move output, length, wit_length, from_saved),
+                        _ -> blocks? install_mapped_large(directory, row.target, move output, length, wit_length, from_saved)
+                    }
+                }
+            },
+        _ -> {
+            blocks? discard_mapped_executable(row, move output);
+            false
+        }
+    };
+    match !installed {
+        true -> |stderr|::ErrorConsole::write_line("omega: could not publish build output"),
+        false -> {}
+    };
+    installed
 }
 
 // Create the pending file exclusively and rename it only after a full
