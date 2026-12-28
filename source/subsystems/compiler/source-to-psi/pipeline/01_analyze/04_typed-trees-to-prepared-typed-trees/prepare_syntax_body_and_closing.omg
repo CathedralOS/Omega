@@ -705,9 +705,9 @@ machine caller_type(
     requires cursor < |prepared_syntax_side_table|::MAX_SPECS
 {
     let first: u32 = typed.pool.args_count;
-    let before: u32 = typed.pool.count;
     let count: u32 = |prepared_syntax_side_table|::spec_arg_count_get(specs, cursor);
     let arguments_succeeded: bool8 = arguments(
+        resolved,
         specs,
         |prepared_syntax_side_table|::spec_arg_start_get(specs, cursor) as u64,
         count as u64,
@@ -721,11 +721,12 @@ machine caller_type(
         true -> generic_owner,
         false -> spec_template
     };
+    let before_instance: u32 = typed.pool.count;
     let result: u32 = match arguments_succeeded {
         true -> |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE, template_owner, first, count),
         false -> |typed_syntax_side_table|::TYPE_NONE
     };
-    match before == typed.pool.count {
+    match before_instance == typed.pool.count {
         true -> {
             typed.pool.args_count = first;
         },
@@ -734,6 +735,7 @@ machine caller_type(
     result
 
     machine arguments(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         specs: @|prepared_syntax_side_table|::SpecializationTable,
         index: u64,
         remaining: u64,
@@ -745,16 +747,28 @@ machine caller_type(
     {
         let outcome: bool8 = match {
             remaining == 0 -> true,
-            index >= specs.type_args.length || index >= (specs.type_args_count as u64) -> false,
+            index >= |prepared_syntax_side_table|::MAX_SPEC_ARGS || index >= specs.type_args.length || index >= (specs.type_args_count as u64) -> false,
             _ -> {
+                let arg_symbol: u32 = |prepared_syntax_side_table|::spec_type_args_get(specs, index);
+                let arg_slot: u64 = arg_symbol as u64;
+                let is_variant_arg: bool8 = !|prepared_syntax_side_table|::spec_has_const_value_get(specs, index) && |prepared_syntax_side_table|::spec_structured_types_get(
+                    specs,
+                    index
+                ) == 0u32 && arg_slot > 0u64 && arg_slot <= |resolved_syntax_side_table|::MAX_SYMBOLS && arg_slot <= (resolved.symbol_count as u64)
+                    && |resolved_syntax_side_table|::symbol_kind_get(resolved, arg_slot - 1u64) == |resolved_syntax_side_table|::KIND_VARIANT;
                 let type_id: u32 = match {
                     |prepared_syntax_side_table|::spec_has_const_value_get(specs, index) ->
                         |typed_syntax_side_table|::intern_u64_argument(@mutable typed.pool, |prepared_syntax_side_table|::spec_const_values_get(specs, index)),
-                    callback != 0 && |prepared_syntax_side_table|::spec_type_args_get(specs, index) == callback -> signature,
+                    callback != 0 && arg_symbol == callback -> signature,
+                    is_variant_arg ->
+                        match |resolved_syntax_side_table|::find_child_by_decl_and_kind(resolved, arg_symbol, 0u32, |resolved_syntax_side_table|::KIND_FIELD) == 0u32 {
+                            true -> |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, arg_symbol, 0u32, 0u32),
+                            false -> |typed_syntax_side_table|::TYPE_NONE
+                        },
                     _ -> |prepared_syntax_side_table|::argument_type(specs, index, |typed_syntax_side_table|::sym_types_slice(typed))
                 };
                 match type_id != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::append_type_arg(@mutable typed.pool, type_id) {
-                    true -> arguments(specs, index + 1, remaining - 1, callback, signature, typed),
+                    true -> arguments(resolved, specs, index + 1, remaining - 1, callback, signature, typed),
                     false -> false
                 }
             }
@@ -1753,7 +1767,7 @@ data OwnerDepScan [copy] {
     any_composite: bool8;
 }
 
-machine close_specialized_types(
+public machine close_specialized_types(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     specs: @|prepared_syntax_side_table|::SpecializationTable

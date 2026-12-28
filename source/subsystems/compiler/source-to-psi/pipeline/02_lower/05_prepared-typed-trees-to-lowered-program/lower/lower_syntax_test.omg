@@ -22565,6 +22565,356 @@ public machine test_const_parameter_array_instance_types()
     };
 }
 
+public machine test_const_unit_enum_variant_instance_types()
+    satisfies StaticConstLiteralLowerTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move resolved_init;
+            init_test_resolved(@mutable resolved);
+
+            let access_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Access");
+            let rw_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "ReadWrite");
+            let pay_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "WithPayload");
+            let other_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "OtherEnum");
+            let foreign_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Foreign");
+            let val_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "value");
+            let box_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Box");
+            let fn_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "make_box");
+            let mode_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Mode");
+            let type_fn_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "type_box");
+            let t_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "T");
+
+            let access_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DATA,
+                |resolved_syntax_side_table|::ROOT_SYMBOL,
+                access_name,
+                true,
+                0u32,
+                0u64,
+                0u64
+            );
+            let rw_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_VARIANT,
+                access_sym,
+                rw_name,
+                true,
+                0u32,
+                0u64,
+                0u64
+            );
+            let pay_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_VARIANT,
+                access_sym,
+                pay_name,
+                true,
+                1u32,
+                0u64,
+                0u64
+            );
+            let pay_field_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_FIELD,
+                pay_sym,
+                val_name,
+                true,
+                0u32,
+                0u64,
+                0u64
+            );
+            let other_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DATA,
+                |resolved_syntax_side_table|::ROOT_SYMBOL,
+                other_name,
+                true,
+                1u32,
+                0u64,
+                0u64
+            );
+            let foreign_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_VARIANT,
+                other_sym,
+                foreign_name,
+                true,
+                0u32,
+                0u64,
+                0u64
+            );
+            let box_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DATA,
+                |resolved_syntax_side_table|::ROOT_SYMBOL,
+                box_name,
+                true,
+                2u32,
+                0u64,
+                0u64
+            );
+            let box_field_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_FIELD,
+                box_sym,
+                val_name,
+                true,
+                0u32,
+                0u64,
+                0u64
+            );
+            let fn_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_MACHINE,
+                |resolved_syntax_side_table|::ROOT_SYMBOL,
+                fn_name,
+                true,
+                3u32,
+                0u64,
+                0u64
+            );
+            let mode_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+                fn_sym,
+                mode_name,
+                true,
+                0u32,
+                0u64,
+                0u64
+            );
+            let type_fn_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_MACHINE,
+                |resolved_syntax_side_table|::ROOT_SYMBOL,
+                type_fn_name,
+                true,
+                4u32,
+                0u64,
+                0u64
+            );
+            let t_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+                type_fn_sym,
+                t_name,
+                true,
+                0u32,
+                0u64,
+                0u64
+            );
+            require_ok(access_sym != 0u32 && rw_sym != 0u32 && pay_sym != 0u32 && pay_field_sym != 0u32 && other_sym != 0u32 && foreign_sym != 0u32
+                && box_sym != 0u32 && box_field_sym != 0u32 && fn_sym != 0u32 && mode_sym != 0u32 && type_fn_sym != 0u32 && t_sym != 0u32);
+            |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (fn_sym -| 1u32) as u64, make_span(0u64, 1u64));
+            |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (type_fn_sym -| 1u32) as u64, make_span(0u64, 1u64));
+            |resolved_syntax_side_table|::parameter_role_set(@mutable resolved, (mode_sym -| 1u32) as u64, |resolved_syntax_side_table|::PARAMETER_VALUE);
+            |resolved_syntax_side_table|::parameter_role_set(@mutable resolved, (t_sym -| 1u32) as u64, |resolved_syntax_side_table|::PARAMETER_TYPE);
+
+            mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = test_typed();
+            init_test_typed(@mutable typed);
+            let access_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, access_sym, 0u32, 0u32);
+            let other_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, other_sym, 0u32, 0u32);
+            let rw_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, rw_sym, 0u32, 0u32);
+            let pay_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, pay_sym, 0u32, 0u32);
+            let foreign_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, foreign_sym, 0u32, 0u32);
+            let mode_ty: u32 = |typed_syntax_side_table|::intern_type(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM,
+                mode_sym,
+                0u32,
+                0u32
+            );
+            let t_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM, t_sym, 0u32, 0u32);
+
+            let open_start: u32 = typed.pool.args_count;
+            require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, mode_ty));
+            let open_box: u32 = |typed_syntax_side_table|::intern_type(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+                box_sym,
+                open_start,
+                1u32
+            );
+            let open_ref: u32 = |typed_syntax_side_table|::intern_type(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TY_KIND_REFERENCE,
+                open_box,
+                |typed_syntax_side_table|::REF_ACCESS_SHARED,
+                0u32
+            );
+
+            let closed_start: u32 = typed.pool.args_count;
+            require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, rw_ty));
+            let closed_box: u32 = |typed_syntax_side_table|::intern_type(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+                box_sym,
+                closed_start,
+                1u32
+            );
+            let closed_ref: u32 = |typed_syntax_side_table|::intern_type(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TY_KIND_REFERENCE,
+                closed_box,
+                |typed_syntax_side_table|::REF_ACCESS_SHARED,
+                0u32
+            );
+
+            // Intern decoy rows Box<Access>, Box<WithPayload>, and Box<Foreign> to verify fail-closed refusal.
+            let access_start: u32 = typed.pool.args_count;
+            require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, access_ty));
+            let box_access: u32 = |typed_syntax_side_table|::intern_type(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+                box_sym,
+                access_start,
+                1u32
+            );
+            let pay_start: u32 = typed.pool.args_count;
+            require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, pay_ty));
+            let box_pay: u32 = |typed_syntax_side_table|::intern_type(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+                box_sym,
+                pay_start,
+                1u32
+            );
+            let foreign_start: u32 = typed.pool.args_count;
+            require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, foreign_ty));
+            let box_foreign: u32 = |typed_syntax_side_table|::intern_type(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+                box_sym,
+                foreign_start,
+                1u32
+            );
+            let open_t_start: u32 = typed.pool.args_count;
+            require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, t_ty));
+            let open_t_box: u32 = |typed_syntax_side_table|::intern_type(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+                box_sym,
+                open_t_start,
+                1u32
+            );
+
+            require_ok(access_ty != 0u32 && other_ty != 0u32 && rw_ty != 0u32 && pay_ty != 0u32 && foreign_ty != 0u32 && mode_ty != 0u32 && t_ty != 0u32
+                && open_box != 0u32 && open_ref != 0u32 && closed_box != 0u32 && closed_ref != 0u32 && box_access != 0u32 && box_pay != 0u32 && box_foreign != 0u32
+                && open_t_box != 0u32 && closed_box != box_access);
+
+            |typed_syntax_side_table|::sym_types_set(@mutable typed, (access_sym -| 1u32) as u64, access_ty);
+            |typed_syntax_side_table|::sym_types_set(@mutable typed, (other_sym -| 1u32) as u64, other_ty);
+            |typed_syntax_side_table|::sym_types_set(@mutable typed, (rw_sym -| 1u32) as u64, access_ty);
+            |typed_syntax_side_table|::sym_types_set(@mutable typed, (pay_sym -| 1u32) as u64, access_ty);
+            |typed_syntax_side_table|::sym_types_set(@mutable typed, (foreign_sym -| 1u32) as u64, other_ty);
+            |typed_syntax_side_table|::sym_types_set(@mutable typed, (mode_sym -| 1u32) as u64, access_ty);
+            |typed_syntax_side_table|::sym_types_set(@mutable typed, (t_sym -| 1u32) as u64, access_ty);
+
+            match |prepared_syntax_side_table|::prepared_syntax_side_table_create() {
+                |prepared_syntax_side_table|::PreparedCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |prepared_syntax_side_table|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
+                    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = move prepared_init;
+                    init_test_prepared(@mutable prepared);
+                    let no_structs: [u32; 1] = [0u32];
+                    let rw_syms: [u32; 1] = [rw_sym];
+                    let pay_syms: [u32; 1] = [pay_sym];
+                    let foreign_syms: [u32; 1] = [foreign_sym];
+                    let spec_ok: u32 = |prepared_syntax_side_table|::register_application(
+                        @mutable prepared,
+                        fn_sym,
+                        0u32,
+                        false,
+                        1u64,
+                        @rw_syms[..],
+                        @no_structs[..]
+                    );
+                    let spec_payload: u32 = |prepared_syntax_side_table|::register_application(
+                        @mutable prepared,
+                        fn_sym,
+                        0u32,
+                        false,
+                        1u64,
+                        @pay_syms[..],
+                        @no_structs[..]
+                    );
+                    let spec_foreign: u32 = |prepared_syntax_side_table|::register_application(
+                        @mutable prepared,
+                        fn_sym,
+                        0u32,
+                        false,
+                        1u64,
+                        @foreign_syms[..],
+                        @no_structs[..]
+                    );
+                    let spec_type_param: u32 = |prepared_syntax_side_table|::register_application(
+                        @mutable prepared,
+                        type_fn_sym,
+                        0u32,
+                        false,
+                        1u64,
+                        @rw_syms[..],
+                        @no_structs[..]
+                    );
+                    require_ok(spec_ok != |prepared_syntax_side_table|::SPEC_NONE && spec_payload != |prepared_syntax_side_table|::SPEC_NONE && spec_foreign != |prepared_syntax_side_table|::SPEC_NONE
+                        && spec_type_param != |prepared_syntax_side_table|::SPEC_NONE);
+
+                    // Positive twin: Mode -> ReadWrite, Box<Mode> -> Box<ReadWrite>, @Box<Mode> -> @Box<ReadWrite>.
+                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_ok, spec_ok, mode_ty) == rw_ty);
+                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_ok, spec_ok, open_box) == closed_box);
+                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_ok, spec_ok, open_ref) == closed_ref);
+                    mutable bindings_ok: |instance_types|::Substitution = test_make_substitution();
+                    |instance_types|::bind(@resolved, @typed, @prepared, spec_ok, @mutable bindings_ok);
+                    require_ok(|instance_types|::lookup(@bindings_ok, mode_ty) == rw_ty);
+                    require_ok(|instance_types|::lookup(@bindings_ok, open_box) == closed_box);
+                    require_ok(|instance_types|::lookup(@bindings_ok, open_ref) == closed_ref);
+                    |instance_types|::substitution_release(move bindings_ok);
+
+                    // Fail-closed negative twin 1: payload-carrying variant WithPayload returns TYPE_NONE.
+                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_payload, spec_payload, mode_ty) == |typed_syntax_side_table|::TYPE_NONE);
+                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_payload, spec_payload, open_box) == |typed_syntax_side_table|::TYPE_NONE);
+                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_payload, spec_payload, open_ref) == |typed_syntax_side_table|::TYPE_NONE);
+                    mutable bindings_payload: |instance_types|::Substitution = test_make_substitution();
+                    |instance_types|::bind(@resolved, @typed, @prepared, spec_payload, @mutable bindings_payload);
+                    require_ok(|instance_types|::lookup(@bindings_payload, mode_ty) == |typed_syntax_side_table|::TYPE_NONE);
+                    require_ok(|instance_types|::lookup(@bindings_payload, open_box) == |typed_syntax_side_table|::TYPE_NONE);
+                    |instance_types|::substitution_release(move bindings_payload);
+
+                    // Fail-closed negative twin 2: unit variant from foreign sum OtherEnum::Foreign returns TYPE_NONE.
+                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_foreign, spec_foreign, mode_ty) == |typed_syntax_side_table|::TYPE_NONE);
+                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_foreign, spec_foreign, open_box) == |typed_syntax_side_table|::TYPE_NONE);
+                    mutable bindings_foreign: |instance_types|::Substitution = test_make_substitution();
+                    |instance_types|::bind(@resolved, @typed, @prepared, spec_foreign, @mutable bindings_foreign);
+                    require_ok(|instance_types|::lookup(@bindings_foreign, mode_ty) == |typed_syntax_side_table|::TYPE_NONE);
+                    require_ok(|instance_types|::lookup(@bindings_foreign, open_box) == |typed_syntax_side_table|::TYPE_NONE);
+                    |instance_types|::substitution_release(move bindings_foreign);
+
+                    // Fail-closed negative twin 3: unit variant bound to a PARAMETER_TYPE binder returns TYPE_NONE.
+                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_type_param, spec_type_param, t_ty) == |typed_syntax_side_table|::TYPE_NONE);
+                    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec_type_param, spec_type_param, open_t_box) == |typed_syntax_side_table|::TYPE_NONE);
+                    mutable bindings_type_param: |instance_types|::Substitution = test_make_substitution();
+                    |instance_types|::bind(@resolved, @typed, @prepared, spec_type_param, @mutable bindings_type_param);
+                    require_ok(|instance_types|::lookup(@bindings_type_param, t_ty) == |typed_syntax_side_table|::TYPE_NONE);
+                    require_ok(|instance_types|::lookup(@bindings_type_param, open_t_box) == |typed_syntax_side_table|::TYPE_NONE);
+                    |instance_types|::substitution_release(move bindings_type_param);
+
+                    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+                }
+            };
+            |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+}
+
 public machine test_const_generic_param_bounds_in_ensures_and_requires()
     satisfies StaticConstLiteralLowerTests::run
     reaches |virtual_memory|::OsPageMemory
