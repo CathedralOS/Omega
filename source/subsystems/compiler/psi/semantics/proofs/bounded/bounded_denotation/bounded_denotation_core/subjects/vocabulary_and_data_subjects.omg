@@ -24,9 +24,6 @@ public const DATA_SUBJECT_ERR_NOT_FOUND: u8 = 8u8;
 public const DATA_SUBJECT_ERR_CARRIER_MISMATCH: u8 = 9u8;
 public const DATA_SUBJECT_ERR_NON_EMPTY_PATH: u8 = 10u8;
 
-public const DATA_DECL_CAP: u64 = 16u64;
-public const DATA_SUBJ_CAP: u64 = 32u64;
-
 public const CORE_LAW_SCHEMA_COUNT: u32 = 33u32;
 
 public data BinaryOp [copy] {
@@ -151,10 +148,10 @@ public data BoundDataSubject [copy] {
     input_entry: u32;
 }
 
-public data DataSubjectTables {
-    declarations: [DeclaredDataRecord; 16];
+public data DataSubjectTables<'buf> {
+    declarations: @'buf mutable [DeclaredDataRecord];
     decl_len: u64;
-    subjects: [BoundDataSubject; 32];
+    subjects: @'buf mutable [BoundDataSubject];
     subject_len: u64;
 }
 
@@ -751,18 +748,25 @@ public machine payload_carrier_supported(
     }
 }
 
-public machine data_subject_tables_new(
-) -> DataSubjectTables {
-    zero_value::<DataSubjectTables>()
+public machine data_subject_tables_new<'buf>(
+    declarations: @'buf mutable [DeclaredDataRecord],
+    subjects: @'buf mutable [BoundDataSubject]
+) -> DataSubjectTables<'buf> {
+    DataSubjectTables {
+        declarations: declarations,
+        decl_len: 0u64,
+        subjects: subjects,
+        subject_len: 0u64
+    }
 }
 
 public machine data_tables_find_declaration(
     tables: @DataSubjectTables,
     structural_type: u32
 ) -> LookupIndexResult {
-    let limit: u64 = match tables.decl_len <= DATA_DECL_CAP {
+    let limit: u64 = match tables.decl_len <= tables.declarations.length {
         true -> tables.decl_len,
-        false -> DATA_DECL_CAP
+        false -> tables.declarations.length
     };
     scan(@tables.declarations[..], limit, structural_type, 0u64)
 
@@ -791,9 +795,9 @@ public machine data_tables_find_subject(
     tables: @DataSubjectTables,
     place_id: u32
 ) -> LookupIndexResult {
-    let limit: u64 = match tables.subject_len <= DATA_SUBJ_CAP {
+    let limit: u64 = match tables.subject_len <= tables.subjects.length {
         true -> tables.subject_len,
-        false -> DATA_SUBJ_CAP
+        false -> tables.subjects.length
     };
     scan(@tables.subjects[..], limit, place_id, 0u64)
 
@@ -853,7 +857,7 @@ public machine data_tables_register_subject(
                         next_decl_entry: next_decl_entry
                     },
                 false ->
-                    match tables.subject_len >= DATA_SUBJ_CAP {
+                    match tables.subject_len >= tables.subjects.length {
                         true ->
                             RegisterDataSubjectResult {
                                 status: DATA_SUBJECT_ERR_TABLE_FULL,
@@ -864,7 +868,7 @@ public machine data_tables_register_subject(
                             },
                         false -> {
                             let existing_declaration: LookupIndexResult = data_tables_find_declaration(tables, structural_type);
-                            match existing_declaration.found && existing_declaration.index < DATA_DECL_CAP {
+                            match existing_declaration.found && existing_declaration.index < tables.declarations.length {
                                 true -> {
                                     let record: DeclaredDataRecord = tables.declarations[existing_declaration.index];
                                     match record.shape_hash == shape_hash && record.case_count == case_count {
@@ -908,7 +912,7 @@ public machine data_tables_register_subject(
                                     }
                                 },
                                 false ->
-                                    match tables.decl_len >= DATA_DECL_CAP {
+                                    match tables.decl_len >= tables.declarations.length {
                                         true ->
                                             RegisterDataSubjectResult {
                                                 status: DATA_SUBJECT_ERR_TABLE_FULL,
@@ -1185,14 +1189,14 @@ public machine data_identity_match(
         false -> {
             let ls: LookupIndexResult = data_tables_find_subject(tables, left_place);
             let rs: LookupIndexResult = data_tables_find_subject(tables, right_place);
-            match ls.found && rs.found && ls.index < DATA_SUBJ_CAP && rs.index < DATA_SUBJ_CAP {
+            match ls.found && rs.found && ls.index < tables.subjects.length && rs.index < tables.subjects.length {
                 true -> {
                     let l_rec: BoundDataSubject = tables.subjects[ls.index];
                     let r_rec: BoundDataSubject = tables.subjects[rs.index];
                     match l_rec.structural_type == r_rec.structural_type && left_type == l_rec.structural_type && right_type == l_rec.structural_type {
                         true -> {
                             let declaration_lookup: LookupIndexResult = data_tables_find_declaration(tables, l_rec.structural_type);
-                            match declaration_lookup.found && declaration_lookup.index < DATA_DECL_CAP {
+                            match declaration_lookup.found && declaration_lookup.index < tables.declarations.length {
                                 true ->
                                     DataIdentityResult {
                                         status: DATA_SUBJECT_OK,

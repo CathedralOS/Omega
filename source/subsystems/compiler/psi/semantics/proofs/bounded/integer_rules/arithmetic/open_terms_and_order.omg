@@ -3,9 +3,6 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
 // {integer_rules/open_terms/open_terms.rs, proof/integer_order/subtract_antitone.rs}`
 // 1:1 on flat fixed-capacity stack tables with zero heap allocation.
-
-public const MAXIMUM_MONOMIALS: u64 = 4096u64;
-
 // Bounded safe coefficient envelope so exact i64 arithmetic cannot overflow.
 public const COEFF_LIMIT: i64 = 1000000000i64;
 

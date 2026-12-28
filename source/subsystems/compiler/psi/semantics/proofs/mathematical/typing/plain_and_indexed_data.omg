@@ -1391,10 +1391,10 @@ public machine indexed_count_uniform_parameters(
 }
 
 const FIELD_PROBE_LINEAR_THRESHOLD: u64 = 12u64;
-const FIELD_PROBE_SMALL_CAP: u64 = 256u64;
-const FIELD_PROBE_SMALL_MASK: u64 = 511u64;
-const FIELD_PROBE_WIDE_CAP: u64 = 2048u64;
-const FIELD_PROBE_WIDE_MASK: u64 = 4095u64;
+// Single <= 4 KiB (2 KiB = 512 * u32) stack fast path; larger counts fall back
+// cleanly to exact scanning or use caller-provided `@mutable [u32]` slots.
+const FIELD_PROBE_STACK_FAST_LIMIT: u64 = 256u64;
+const FIELD_PROBE_STACK_MASK: u64 = 511u64;
 
 machine hash_field_name_slot(
     name: u32,
@@ -1411,9 +1411,25 @@ machine hash_field_name_slot(
     (mixed ^ (mixed >> 16u64)) & mask
 }
 
+machine zero_u32_slots(
+    slots: @mutable [u32],
+    index: u64
+)
+    requires index <= slots.length
+    terminates by slots.length - index
+{
+    match index < slots.length {
+        true -> {
+            slots[index] = 0u32;
+            zero_u32_slots(slots, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
 machine field_probe_contains(
     fields: @[IndexedFieldSpec],
-    slots: @[u16],
+    slots: @[u32],
     mask: u64,
     target_name: u32
 ) -> bool8
@@ -1424,7 +1440,7 @@ machine field_probe_contains(
 
     machine step(
         fields: @[IndexedFieldSpec],
-        slots: @[u16],
+        slots: @[u32],
         mask: u64,
         target_name: u32,
         slot_index: u64,
@@ -1435,11 +1451,11 @@ machine field_probe_contains(
     {
         let outcome: bool8 = match probe_count < slots.length {
             true -> {
-                let encoded: u16 = slots[slot_index];
-                match encoded > 0u16 {
+                let encoded: u32 = slots[slot_index];
+                match encoded > 0u32 {
                     false -> false,
                     true -> {
-                        let stored_index: u64 = (encoded - 1u16) as u64;
+                        let stored_index: u64 = (encoded - 1u32) as u64;
                         match stored_index < fields.length && fields[stored_index].name == target_name {
                             true -> true,
                             false -> step(fields, slots, mask, target_name, (slot_index + 1u64) & mask, probe_count + 1u64)
@@ -1458,15 +1474,10 @@ machine field_probe_insert_unique(
     start: u64,
     end_offset: u64,
     index: u64,
-    slots: @mutable [u16],
+    slots: @mutable [u32],
     mask: u64
 ) -> bool8
-    requires start <= index
-        && index < end_offset
-        && end_offset <= fields.length
-        && end_offset - start <= FIELD_PROBE_WIDE_CAP
-        && slots.length > 0u64
-        && mask == slots.length - 1u64
+    requires start <= index && index < end_offset && end_offset <= fields.length && slots.length > 0u64 && mask == slots.length - 1u64
 {
     let entry_name: u32 = fields[index].name;
     let start_slot: u64 = hash_field_name_slot(entry_name, mask);
@@ -1478,7 +1489,7 @@ machine field_probe_insert_unique(
         end_offset: u64,
         index: u64,
         entry_name: u32,
-        slots: @mutable [u16],
+        slots: @mutable [u32],
         mask: u64,
         slot_index: u64,
         probe_count: u64
@@ -1486,7 +1497,6 @@ machine field_probe_insert_unique(
         requires start <= index
             && index < end_offset
             && end_offset <= fields.length
-            && end_offset - start <= FIELD_PROBE_WIDE_CAP
             && slots.length > 0u64
             && mask == slots.length - 1u64
             && slot_index < slots.length
@@ -1495,20 +1505,20 @@ machine field_probe_insert_unique(
     {
         let outcome: bool8 = match probe_count < slots.length {
             true -> {
-                let encoded: u16 = slots[slot_index];
-                match encoded > 0u16 {
+                let encoded: u32 = slots[slot_index];
+                match encoded > 0u32 {
                     false -> {
                         let rel_offset: u64 = index - start;
-                        match rel_offset <= FIELD_PROBE_WIDE_CAP {
+                        match rel_offset < (|levels|::U32_MAX as u64) {
                             true -> {
-                                slots[slot_index] = (rel_offset as u16) + 1u16;
+                                slots[slot_index] = (rel_offset as u32) + 1u32;
                                 false
                             },
                             false -> true
                         }
                     },
                     true -> {
-                        let stored_rel: u64 = (encoded - 1u16) as u64;
+                        let stored_rel: u64 = (encoded - 1u32) as u64;
                         let max_rel: u64 = index - start;
                         match stored_rel < max_rel {
                             true -> {
@@ -1539,15 +1549,10 @@ machine field_probe_build_unique(
     start: u64,
     end_offset: u64,
     index: u64,
-    slots: @mutable [u16],
+    slots: @mutable [u32],
     mask: u64
 ) -> bool8
-    requires start <= index
-        && index <= end_offset
-        && end_offset <= fields.length
-        && end_offset - start <= FIELD_PROBE_WIDE_CAP
-        && slots.length > 0u64
-        && mask == slots.length - 1u64
+    requires start <= index && index <= end_offset && end_offset <= fields.length && slots.length > 0u64 && mask == slots.length - 1u64
     terminates by end_offset - index
 {
     let outcome: bool8 = match index < end_offset {
@@ -1561,17 +1566,6 @@ machine field_probe_build_unique(
     outcome
 }
 
-machine slice_has_duplicate_field_name_wide(
-    fields: @[IndexedFieldSpec],
-    start: u64,
-    end_offset: u64
-) -> bool8
-    requires start <= end_offset && end_offset <= fields.length && end_offset - start <= FIELD_PROBE_WIDE_CAP
-{
-    mutable slots: [u16; 4096];
-    field_probe_build_unique(fields, start, end_offset, start, @mutable slots[..], FIELD_PROBE_WIDE_MASK)
-}
-
 machine slice_has_duplicate_field_name(
     fields: @[IndexedFieldSpec],
     start: u64,
@@ -1580,16 +1574,12 @@ machine slice_has_duplicate_field_name(
     requires start <= end_offset && end_offset <= fields.length
 {
     let count: u64 = end_offset - start;
-    let outcome: bool8 = match count > FIELD_PROBE_LINEAR_THRESHOLD && count <= FIELD_PROBE_SMALL_CAP {
+    let outcome: bool8 = match count > FIELD_PROBE_LINEAR_THRESHOLD && count <= FIELD_PROBE_STACK_FAST_LIMIT {
         true -> {
-            mutable slots: [u16; 512];
-            field_probe_build_unique(fields, start, end_offset, start, @mutable slots[..], FIELD_PROBE_SMALL_MASK)
+            mutable slots: [u32; 512];
+            field_probe_build_unique(fields, start, end_offset, start, @mutable slots[..], FIELD_PROBE_STACK_MASK)
         },
-        false ->
-            match count > FIELD_PROBE_SMALL_CAP && count <= FIELD_PROBE_WIDE_CAP {
-                true -> slice_has_duplicate_field_name_wide(fields, start, end_offset),
-                false -> outer(fields, start, end_offset)
-            }
+        false -> outer(fields, start, end_offset)
     };
     outcome
 
@@ -1655,7 +1645,7 @@ machine payload_collides_with_fields(
 
 machine payload_collides_with_fields_indexed(
     fields: @[IndexedFieldSpec],
-    field_slots: @[u16],
+    field_slots: @[u32],
     mask: u64,
     payloads: @[IndexedFieldSpec],
     offset: u64,
@@ -1677,14 +1667,14 @@ machine payload_collides_with_fields_indexed(
 
 machine validate_fields_indices_cases_with_slots(
     fields: @[IndexedFieldSpec],
-    field_slots: @mutable [u16],
+    field_slots: @mutable [u32],
     mask: u64,
     indices: @[u32],
     cases: @[IndexedCaseSpec],
     payloads: @[IndexedFieldSpec],
     child_indices_len: u64
 ) -> u8
-    requires fields.length <= FIELD_PROBE_WIDE_CAP && field_slots.length > 0u64 && mask == field_slots.length - 1u64
+    requires field_slots.length > 0u64 && mask == field_slots.length - 1u64
 {
     let outcome: u8 = match field_probe_build_unique(fields, 0u64, fields.length, 0u64, field_slots, mask) {
         true -> INDEXED_ERR_DUPLICATE_FIELD,
@@ -1694,7 +1684,7 @@ machine validate_fields_indices_cases_with_slots(
 
     machine check_indices_indexed(
         fields: @[IndexedFieldSpec],
-        field_slots: @[u16],
+        field_slots: @[u32],
         mask: u64,
         indices: @[u32],
         index: u64,
@@ -1718,7 +1708,7 @@ machine validate_fields_indices_cases_with_slots(
 
     machine check_cases_indexed(
         fields: @[IndexedFieldSpec],
-        field_slots: @[u16],
+        field_slots: @[u32],
         mask: u64,
         cases: @[IndexedCaseSpec],
         payloads: @[IndexedFieldSpec],
@@ -1759,17 +1749,44 @@ machine validate_fields_indices_cases_with_slots(
     }
 }
 
-machine validate_fields_indices_cases_wide(
+// Validates an `IndexedData` specification using a caller-owned power-of-two
+// `field_slots` scratch slice (zeroed on entry) when it can hold `fields` at
+// <= 50% load factor, falling back to exact validation otherwise.
+public machine validate_indexed_data_spec_with_scratch(
+    parameters: @[IndexedFieldSpec],
     fields: @[IndexedFieldSpec],
     indices: @[u32],
     cases: @[IndexedCaseSpec],
     payloads: @[IndexedFieldSpec],
-    child_indices_len: u64
-) -> u8
-    requires fields.length <= FIELD_PROBE_WIDE_CAP
-{
-    mutable field_slots: [u16; 4096];
-    validate_fields_indices_cases_with_slots(fields, @mutable field_slots[..], FIELD_PROBE_WIDE_MASK, indices, cases, payloads, child_indices_len)
+    child_indices_len: u64,
+    field_slots: @mutable [u32]
+) -> u8 {
+    let slots_power_of_two: bool8 = field_slots.length > 0u64 && (field_slots.length & (field_slots.length - 1u64)) == 0u64;
+    let can_use_slots: bool8 = slots_power_of_two && fields.length <= field_slots.length / 2u64 && fields.length < (|levels|::U32_MAX as u64);
+    let outcome: u8 = match cases.length == 0u64 {
+        true -> INDEXED_ERR_EMPTY_CASES,
+        false ->
+            match slice_has_duplicate_field_name(parameters, 0u64, parameters.length) {
+                true -> INDEXED_ERR_DUPLICATE_PARAM,
+                false ->
+                    match can_use_slots {
+                        true -> {
+                            zero_u32_slots(field_slots, 0u64);
+                            validate_fields_indices_cases_with_slots(
+                                fields,
+                                field_slots,
+                                field_slots.length - 1u64,
+                                indices,
+                                cases,
+                                payloads,
+                                child_indices_len
+                            )
+                        },
+                        false -> validate_indexed_data_spec(parameters, fields, indices, cases, payloads, child_indices_len)
+                    }
+            }
+    };
+    outcome
 }
 
 // Validates an `IndexedData` specification before declaration lowering.
@@ -1787,13 +1804,13 @@ public machine validate_indexed_data_spec(
             match slice_has_duplicate_field_name(parameters, 0u64, parameters.length) {
                 true -> INDEXED_ERR_DUPLICATE_PARAM,
                 false ->
-                    match fields.length > FIELD_PROBE_LINEAR_THRESHOLD && fields.length <= FIELD_PROBE_SMALL_CAP {
+                    match fields.length > FIELD_PROBE_LINEAR_THRESHOLD && fields.length <= FIELD_PROBE_STACK_FAST_LIMIT {
                         true -> {
-                            mutable field_slots: [u16; 512];
+                            mutable field_slots: [u32; 512];
                             validate_fields_indices_cases_with_slots(
                                 fields,
                                 @mutable field_slots[..],
-                                FIELD_PROBE_SMALL_MASK,
+                                FIELD_PROBE_STACK_MASK,
                                 indices,
                                 cases,
                                 payloads,
@@ -1801,13 +1818,9 @@ public machine validate_indexed_data_spec(
                             )
                         },
                         false ->
-                            match fields.length > FIELD_PROBE_SMALL_CAP && fields.length <= FIELD_PROBE_WIDE_CAP {
-                                true -> validate_fields_indices_cases_wide(fields, indices, cases, payloads, child_indices_len),
-                                false ->
-                                    match slice_has_duplicate_field_name(fields, 0u64, fields.length) {
-                                        true -> INDEXED_ERR_DUPLICATE_FIELD,
-                                        false -> check_indices(fields, indices, 0u64, cases, payloads, child_indices_len)
-                                    }
+                            match slice_has_duplicate_field_name(fields, 0u64, fields.length) {
+                                true -> INDEXED_ERR_DUPLICATE_FIELD,
+                                false -> check_indices(fields, indices, 0u64, cases, payloads, child_indices_len)
                             }
                     }
             }

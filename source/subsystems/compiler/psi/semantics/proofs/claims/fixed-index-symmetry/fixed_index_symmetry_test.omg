@@ -206,3 +206,18 @@ public machine test_segment_scan_classification()
     require_true(complex_scan.scan_kind == |fixed_index_symmetry|::SCAN_KIND_COMPLEX);
     require_true(complex_scan.singleton_split_mask == (|fixed_index_symmetry|::bit_u64(2u64) | |fixed_index_symmetry|::bit_u64(6u64)));
 }
+
+public machine test_oversized_caller_slices_supported()
+    satisfies FixedIndexSymmetryTests::run
+    crashes? Trap
+{
+    mutable classes: [u64; 80];
+    classes[0u64] = ~0u64;
+    mutable class_of: [u32; 80];
+    let after_range: u64 = |fixed_index_symmetry|::refine_mask(@mutable classes[..], 1u64, |fixed_index_symmetry|::range_mask(0u64, 8u64));
+    require_true(after_range == 2u64);
+    let after_split: u64 = |fixed_index_symmetry|::split_singletons(@mutable classes[..], after_range, |fixed_index_symmetry|::bit_u64(3u64));
+    require_true(after_split == 3u64);
+    |fixed_index_symmetry|::build_class_of(@classes[..], after_split, @mutable class_of[..]);
+    require_true(class_of[0u64] == class_of[1u64] && class_of[0u64] != class_of[3u64] && class_of[3u64] != class_of[8u64]);
+}

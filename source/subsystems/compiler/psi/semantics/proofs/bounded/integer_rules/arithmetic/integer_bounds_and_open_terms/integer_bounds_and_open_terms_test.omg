@@ -146,79 +146,368 @@ public machine test_polynomial_normal_form_product_merge_and_offset()
     satisfies IntegerBoundsAndOpenTermsTests::run
     crashes? Trap
 {
+    mutable x_factors: [|polynomial_normal_form|::Factor; 2];
+    mutable x_terms: [|polynomial_normal_form|::PolyTermSpan; 2];
+    mutable y_factors: [|polynomial_normal_form|::Factor; 2];
+    mutable y_terms: [|polynomial_normal_form|::PolyTermSpan; 2];
+    let x_res: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_atom_csr(1u32, 0i64, @mutable x_factors[..], @mutable x_terms[..]);
+    let y_res: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_atom_csr(2u32, 0i64, @mutable y_factors[..], @mutable y_terms[..]);
+    require_true(x_res.status == |polynomial_normal_form|::POLY_OK && y_res.status == |polynomial_normal_form|::POLY_OK);
+
     // Difference of squares: (x + y) * (x - y) == x^2 - y^2 (cross terms cancel!).
-    let polynomial_atom_result: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_atom(1u32, 0i64);
-    let polynomial_atom_result_2: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_atom(2u32, 0i64);
-    let x_plus_y: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(polynomial_atom_result, polynomial_atom_result_2, false, 0i64);
-    let x_minus_y: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(polynomial_atom_result, polynomial_atom_result_2, true, 0i64);
+    mutable xpy_f: [|polynomial_normal_form|::Factor; 8];
+    mutable xpy_t: [|polynomial_normal_form|::PolyTermSpan; 8];
+    mutable xmy_f: [|polynomial_normal_form|::Factor; 8];
+    mutable xmy_t: [|polynomial_normal_form|::PolyTermSpan; 8];
+    let x_plus_y: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_merge_csr(
+        @x_factors[..x_res.factor_len],
+        @x_terms[..x_res.term_len],
+        @y_factors[..y_res.factor_len],
+        @y_terms[..y_res.term_len],
+        false,
+        0i64,
+        @mutable xpy_f[..],
+        @mutable xpy_t[..]
+    );
+    let x_minus_y: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_merge_csr(
+        @x_factors[..x_res.factor_len],
+        @x_terms[..x_res.term_len],
+        @y_factors[..y_res.factor_len],
+        @y_terms[..y_res.term_len],
+        true,
+        0i64,
+        @mutable xmy_f[..],
+        @mutable xmy_t[..]
+    );
     require_true(x_plus_y.status == |polynomial_normal_form|::POLY_OK && x_minus_y.status == |polynomial_normal_form|::POLY_OK);
 
-    let prod: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_product(x_plus_y.form, x_minus_y.form, 0i64);
-    require_true(prod.status == |polynomial_normal_form|::POLY_OK && prod.form.len == 2u64);
-
-    let polynomial_result: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_product(polynomial_atom_result, polynomial_atom_result, 0i64);
-    let polynomial_result_2: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_product(
-        polynomial_atom_result_2,
-        polynomial_atom_result_2,
-        0i64
+    mutable prod_f: [|polynomial_normal_form|::Factor; 16];
+    mutable prod_t: [|polynomial_normal_form|::PolyTermSpan; 16];
+    mutable scr_f: [|polynomial_normal_form|::Factor; 16];
+    mutable scr_t: [|polynomial_normal_form|::PolyTermSpan; 16];
+    mutable mono_scr: [|polynomial_normal_form|::Factor; 8];
+    let prod: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_product_csr(
+        @xpy_f[..x_plus_y.factor_len],
+        @xpy_t[..x_plus_y.term_len],
+        @xmy_f[..x_minus_y.factor_len],
+        @xmy_t[..x_minus_y.term_len],
+        0i64,
+        @mutable prod_f[..],
+        @mutable prod_t[..],
+        @mutable scr_f[..],
+        @mutable scr_t[..],
+        @mutable mono_scr[..]
     );
-    let x2_minus_y2: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(polynomial_result.form, polynomial_result_2.form, true, 0i64);
-    let cd_zero: |polynomial_normal_form|::ConstDiffResult = |polynomial_normal_form|::poly_constant_difference(prod.form, x2_minus_y2.form);
+    require_true(prod.status == |polynomial_normal_form|::POLY_OK && prod.term_len == 2u64);
+
+    mutable x2_f: [|polynomial_normal_form|::Factor; 8];
+    mutable x2_t: [|polynomial_normal_form|::PolyTermSpan; 8];
+    mutable y2_f: [|polynomial_normal_form|::Factor; 8];
+    mutable y2_t: [|polynomial_normal_form|::PolyTermSpan; 8];
+    let x2_res: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_product_csr(
+        @x_factors[..x_res.factor_len],
+        @x_terms[..x_res.term_len],
+        @x_factors[..x_res.factor_len],
+        @x_terms[..x_res.term_len],
+        0i64,
+        @mutable x2_f[..],
+        @mutable x2_t[..],
+        @mutable scr_f[..],
+        @mutable scr_t[..],
+        @mutable mono_scr[..]
+    );
+    let y2_res: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_product_csr(
+        @y_factors[..y_res.factor_len],
+        @y_terms[..y_res.term_len],
+        @y_factors[..y_res.factor_len],
+        @y_terms[..y_res.term_len],
+        0i64,
+        @mutable y2_f[..],
+        @mutable y2_t[..],
+        @mutable scr_f[..],
+        @mutable scr_t[..],
+        @mutable mono_scr[..]
+    );
+    mutable x2my2_f: [|polynomial_normal_form|::Factor; 16];
+    mutable x2my2_t: [|polynomial_normal_form|::PolyTermSpan; 16];
+    let x2_minus_y2: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_merge_csr(
+        @x2_f[..x2_res.factor_len],
+        @x2_t[..x2_res.term_len],
+        @y2_f[..y2_res.factor_len],
+        @y2_t[..y2_res.term_len],
+        true,
+        0i64,
+        @mutable x2my2_f[..],
+        @mutable x2my2_t[..]
+    );
+    let cd_zero: |polynomial_normal_form|::ConstDiffResult = |polynomial_normal_form|::poly_constant_difference_csr(
+        @prod_f[..prod.factor_len],
+        @prod_t[..prod.term_len],
+        @x2my2_f[..x2_minus_y2.factor_len],
+        @x2my2_t[..x2_minus_y2.term_len],
+        @mutable scr_f[..],
+        @mutable scr_t[..]
+    );
     require_true(cd_zero.is_constant && cd_zero.diff == 0i64);
 
     // Subject offset positive twin: ((x + 3) + y) - y == x + 3 -> (var=1, offset=+3)
-    let poly_normal_form: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_constant(3i64, 0i64);
-    let x_p3: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(polynomial_atom_result, poly_normal_form, false, 0i64);
-    let x_p3_py: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(x_p3.form, polynomial_atom_result_2, false, 0i64);
-    let cancelled: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(x_p3_py.form, polynomial_atom_result_2, true, 0i64);
-    let off_ok: |polynomial_normal_form|::SubjectOffsetResult = |polynomial_normal_form|::poly_subject_offset(cancelled.form);
+    let empty_factors: [|polynomial_normal_form|::Factor; 0] = [];
+    mutable c3_t: [|polynomial_normal_form|::PolyTermSpan; 1];
+    let c3_res: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_constant_csr(3i64, 0i64, @mutable c3_t[..]);
+    mutable xp3_f: [|polynomial_normal_form|::Factor; 8];
+    mutable xp3_t: [|polynomial_normal_form|::PolyTermSpan; 8];
+    let x_p3: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_merge_csr(
+        @x_factors[..x_res.factor_len],
+        @x_terms[..x_res.term_len],
+        @empty_factors[..],
+        @c3_t[..c3_res.term_len],
+        false,
+        0i64,
+        @mutable xp3_f[..],
+        @mutable xp3_t[..]
+    );
+    mutable xp3py_f: [|polynomial_normal_form|::Factor; 8];
+    mutable xp3py_t: [|polynomial_normal_form|::PolyTermSpan; 8];
+    let x_p3_py: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_merge_csr(
+        @xp3_f[..x_p3.factor_len],
+        @xp3_t[..x_p3.term_len],
+        @y_factors[..y_res.factor_len],
+        @y_terms[..y_res.term_len],
+        false,
+        0i64,
+        @mutable xp3py_f[..],
+        @mutable xp3py_t[..]
+    );
+    mutable canc_f: [|polynomial_normal_form|::Factor; 8];
+    mutable canc_t: [|polynomial_normal_form|::PolyTermSpan; 8];
+    let cancelled: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_merge_csr(
+        @xp3py_f[..x_p3_py.factor_len],
+        @xp3py_t[..x_p3_py.term_len],
+        @y_factors[..y_res.factor_len],
+        @y_terms[..y_res.term_len],
+        true,
+        0i64,
+        @mutable canc_f[..],
+        @mutable canc_t[..]
+    );
+    let off_ok: |polynomial_normal_form|::SubjectOffsetResult = |polynomial_normal_form|::poly_subject_offset_csr(
+        @canc_f[..cancelled.factor_len],
+        @canc_t[..cancelled.term_len]
+    );
     require_true(off_ok.found && off_ok.var_id == 1u32 && off_ok.offset == 3i64);
 
     // Constant difference positive twin: (x + 3) - x == +3
-    let cd_3: |polynomial_normal_form|::ConstDiffResult = |polynomial_normal_form|::poly_constant_difference(cancelled.form, polynomial_atom_result);
+    let cd_3: |polynomial_normal_form|::ConstDiffResult = |polynomial_normal_form|::poly_constant_difference_csr(
+        @canc_f[..cancelled.factor_len],
+        @canc_t[..cancelled.term_len],
+        @x_factors[..x_res.factor_len],
+        @x_terms[..x_res.term_len],
+        @mutable scr_f[..],
+        @mutable scr_t[..]
+    );
     require_true(cd_3.is_constant && cd_3.diff == 3i64);
 
     // Negative twins for subject_offset and constant_difference:
-    // 1. x^2 + 3 is quadratic -> subject_offset returns false.
-    let x2_p3: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(polynomial_result.form, poly_normal_form, false, 0i64);
-    require_true(!|polynomial_normal_form|::poly_subject_offset(x2_p3.form).found);
-    // 2. 2*x has coefficient 2 != 1 -> subject_offset returns false.
-    let two_x: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(polynomial_atom_result, polynomial_atom_result, false, 0i64);
-    require_true(!|polynomial_normal_form|::poly_subject_offset(two_x.form).found);
-    // 3. x + y vs x differs by non-constant y -> constant_difference returns is_constant=false.
-    require_true(!|polynomial_normal_form|::poly_constant_difference(x_plus_y.form, polynomial_atom_result).is_constant);
+    mutable x2p3_f: [|polynomial_normal_form|::Factor; 8];
+    mutable x2p3_t: [|polynomial_normal_form|::PolyTermSpan; 8];
+    let x2_p3: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_merge_csr(
+        @x2_f[..x2_res.factor_len],
+        @x2_t[..x2_res.term_len],
+        @empty_factors[..],
+        @c3_t[..c3_res.term_len],
+        false,
+        0i64,
+        @mutable x2p3_f[..],
+        @mutable x2p3_t[..]
+    );
+    require_true(!|polynomial_normal_form|::poly_subject_offset_csr(@x2p3_f[..x2_p3.factor_len], @x2p3_t[..x2_p3.term_len]).found);
+    mutable twox_f: [|polynomial_normal_form|::Factor; 8];
+    mutable twox_t: [|polynomial_normal_form|::PolyTermSpan; 8];
+    let two_x: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_merge_csr(
+        @x_factors[..x_res.factor_len],
+        @x_terms[..x_res.term_len],
+        @x_factors[..x_res.factor_len],
+        @x_terms[..x_res.term_len],
+        false,
+        0i64,
+        @mutable twox_f[..],
+        @mutable twox_t[..]
+    );
+    require_true(!|polynomial_normal_form|::poly_subject_offset_csr(@twox_f[..two_x.factor_len], @twox_t[..two_x.term_len]).found);
+    require_true(!|polynomial_normal_form|::poly_constant_difference_csr(
+        @xpy_f[..x_plus_y.factor_len],
+        @xpy_t[..x_plus_y.term_len],
+        @x_factors[..x_res.factor_len],
+        @x_terms[..x_res.term_len],
+        @mutable scr_f[..],
+        @mutable scr_t[..]
+    ).is_constant);
 
     // Modular product mod 256: (x + 16) * (x + 16) == x^2 + 32x (256 vanishes mod 256!).
-    let polynomial_normal_form_2: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_constant(16i64, 256i64);
-    let x_p16: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_merge(polynomial_atom_result, polynomial_normal_form_2, false, 256i64);
-    let sq_mod: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_product(x_p16.form, x_p16.form, 256i64);
-    require_true(sq_mod.status == |polynomial_normal_form|::POLY_OK && sq_mod.form.len == 2u64);
-    require_true(sq_mod.form.terms[0u64].coeff == 32i64 && sq_mod.form.terms[1u64].coeff == 1i64);
+    mutable c16_t: [|polynomial_normal_form|::PolyTermSpan; 1];
+    let c16_res: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_constant_csr(16i64, 256i64, @mutable c16_t[..]);
+    mutable xp16_f: [|polynomial_normal_form|::Factor; 8];
+    mutable xp16_t: [|polynomial_normal_form|::PolyTermSpan; 8];
+    let x_p16: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_merge_csr(
+        @x_factors[..x_res.factor_len],
+        @x_terms[..x_res.term_len],
+        @empty_factors[..],
+        @c16_t[..c16_res.term_len],
+        false,
+        256i64,
+        @mutable xp16_f[..],
+        @mutable xp16_t[..]
+    );
+    let sq_mod: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_product_csr(
+        @xp16_f[..x_p16.factor_len],
+        @xp16_t[..x_p16.term_len],
+        @xp16_f[..x_p16.factor_len],
+        @xp16_t[..x_p16.term_len],
+        256i64,
+        @mutable prod_f[..],
+        @mutable prod_t[..],
+        @mutable scr_f[..],
+        @mutable scr_t[..],
+        @mutable mono_scr[..]
+    );
+    require_true(sq_mod.status == |polynomial_normal_form|::POLY_OK && sq_mod.term_len == 2u64);
+    require_true(prod_t[0u64].coeff == 32i64 && prod_t[1u64].coeff == 1i64);
 }
 
 public machine exact_polynomial_coefficients()
     satisfies IntegerBoundsAndOpenTermsTests::run
     crashes? Trap
 {
-    let zero: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_empty();
-    let one: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_constant(1i64, 0i64);
-    let two: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_constant(2i64, 0i64);
-    let extent: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_constant(65536i64, 0i64);
-    let scaled: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_product(two, extent, 0i64);
-    require_true(scaled.status == |polynomial_normal_form|::POLY_OK && scaled.form.len == 1 && scaled.form.terms[0].coeff == 131072i64);
-    let upper: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_constant(9223372036854775807i64, 0i64);
-    let lower: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_constant(-9223372036854775808i64, 0i64);
-    let negative: |polynomial_normal_form|::PolyNormalForm = |polynomial_normal_form|::poly_constant(-1i64, 0i64);
-    require_true(|polynomial_normal_form|::poly_merge(upper, one, false, 0i64).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
-    require_true(|polynomial_normal_form|::poly_merge(lower, one, true, 0i64).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
-    require_true(|polynomial_normal_form|::poly_merge(zero, lower, true, 0i64).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
-    require_true(|polynomial_normal_form|::poly_merge(lower, lower, true, 0i64).status == |polynomial_normal_form|::POLY_OK);
-    require_true(!|polynomial_normal_form|::poly_constant_difference(upper, lower).is_constant);
-    require_true(|polynomial_normal_form|::poly_product(two, upper, 0i64).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
-    require_true(|polynomial_normal_form|::poly_product(lower, negative, 0i64).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
-    require_true(|polynomial_normal_form|::poly_product(negative, lower, 0i64).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
-    let identity: |polynomial_normal_form|::PolyResult = |polynomial_normal_form|::poly_product(upper, one, 0i64);
-    require_true(identity.status == |polynomial_normal_form|::POLY_OK && identity.form.len == 1 && identity.form.terms[0].coeff == 9223372036854775807i64);
+    let empty_f: [|polynomial_normal_form|::Factor; 0] = [];
+    let zero_t: [|polynomial_normal_form|::PolyTermSpan; 0] = [];
+    mutable one_t: [|polynomial_normal_form|::PolyTermSpan; 1];
+    mutable two_t: [|polynomial_normal_form|::PolyTermSpan; 1];
+    mutable extent_t: [|polynomial_normal_form|::PolyTermSpan; 1];
+    mutable upper_t: [|polynomial_normal_form|::PolyTermSpan; 1];
+    mutable lower_t: [|polynomial_normal_form|::PolyTermSpan; 1];
+    mutable neg_t: [|polynomial_normal_form|::PolyTermSpan; 1];
+    _ = |polynomial_normal_form|::poly_constant_csr(1i64, 0i64, @mutable one_t[..]);
+    _ = |polynomial_normal_form|::poly_constant_csr(2i64, 0i64, @mutable two_t[..]);
+    _ = |polynomial_normal_form|::poly_constant_csr(65536i64, 0i64, @mutable extent_t[..]);
+    _ = |polynomial_normal_form|::poly_constant_csr(9223372036854775807i64, 0i64, @mutable upper_t[..]);
+    _ = |polynomial_normal_form|::poly_constant_csr(-9223372036854775808i64, 0i64, @mutable lower_t[..]);
+    _ = |polynomial_normal_form|::poly_constant_csr(-1i64, 0i64, @mutable neg_t[..]);
+    mutable out_f: [|polynomial_normal_form|::Factor; 4];
+    mutable out_t: [|polynomial_normal_form|::PolyTermSpan; 4];
+    mutable scr_f: [|polynomial_normal_form|::Factor; 4];
+    mutable scr_t: [|polynomial_normal_form|::PolyTermSpan; 4];
+    mutable mono_scr: [|polynomial_normal_form|::Factor; 4];
+
+    let scaled: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_product_csr(
+        @empty_f[..],
+        @two_t[..],
+        @empty_f[..],
+        @extent_t[..],
+        0i64,
+        @mutable out_f[..],
+        @mutable out_t[..],
+        @mutable scr_f[..],
+        @mutable scr_t[..],
+        @mutable mono_scr[..]
+    );
+    require_true(scaled.status == |polynomial_normal_form|::POLY_OK && scaled.term_len == 1u64 && out_t[0u64].coeff == 131072i64);
+    require_true(|polynomial_normal_form|::poly_merge_csr(
+        @empty_f[..],
+        @upper_t[..],
+        @empty_f[..],
+        @one_t[..],
+        false,
+        0i64,
+        @mutable out_f[..],
+        @mutable out_t[..]
+    ).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
+    require_true(|polynomial_normal_form|::poly_merge_csr(
+        @empty_f[..],
+        @lower_t[..],
+        @empty_f[..],
+        @one_t[..],
+        true,
+        0i64,
+        @mutable out_f[..],
+        @mutable out_t[..]
+    ).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
+    require_true(|polynomial_normal_form|::poly_merge_csr(
+        @empty_f[..],
+        @zero_t[..],
+        @empty_f[..],
+        @lower_t[..],
+        true,
+        0i64,
+        @mutable out_f[..],
+        @mutable out_t[..]
+    ).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
+    require_true(|polynomial_normal_form|::poly_merge_csr(
+        @empty_f[..],
+        @lower_t[..],
+        @empty_f[..],
+        @lower_t[..],
+        true,
+        0i64,
+        @mutable out_f[..],
+        @mutable out_t[..]
+    ).status == |polynomial_normal_form|::POLY_OK);
+    require_true(!|polynomial_normal_form|::poly_constant_difference_csr(
+        @empty_f[..],
+        @upper_t[..],
+        @empty_f[..],
+        @lower_t[..],
+        @mutable scr_f[..],
+        @mutable scr_t[..]
+    ).is_constant);
+    require_true(|polynomial_normal_form|::poly_product_csr(
+        @empty_f[..],
+        @two_t[..],
+        @empty_f[..],
+        @upper_t[..],
+        0i64,
+        @mutable out_f[..],
+        @mutable out_t[..],
+        @mutable scr_f[..],
+        @mutable scr_t[..],
+        @mutable mono_scr[..]
+    ).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
+    require_true(|polynomial_normal_form|::poly_product_csr(
+        @empty_f[..],
+        @lower_t[..],
+        @empty_f[..],
+        @neg_t[..],
+        0i64,
+        @mutable out_f[..],
+        @mutable out_t[..],
+        @mutable scr_f[..],
+        @mutable scr_t[..],
+        @mutable mono_scr[..]
+    ).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
+    require_true(|polynomial_normal_form|::poly_product_csr(
+        @empty_f[..],
+        @neg_t[..],
+        @empty_f[..],
+        @lower_t[..],
+        0i64,
+        @mutable out_f[..],
+        @mutable out_t[..],
+        @mutable scr_f[..],
+        @mutable scr_t[..],
+        @mutable mono_scr[..]
+    ).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
+    let identity: |polynomial_normal_form|::PolySliceResult = |polynomial_normal_form|::poly_product_csr(
+        @empty_f[..],
+        @upper_t[..],
+        @empty_f[..],
+        @one_t[..],
+        0i64,
+        @mutable out_f[..],
+        @mutable out_t[..],
+        @mutable scr_f[..],
+        @mutable scr_t[..],
+        @mutable mono_scr[..]
+    );
+    require_true(identity.status == |polynomial_normal_form|::POLY_OK && identity.term_len == 1u64 && out_t[0u64].coeff == 9223372036854775807i64);
 }
 
 public machine test_wired_all_integer_bounds_and_open_terms_entrypoints()
@@ -235,8 +524,9 @@ public machine test_wired_all_integer_bounds_and_open_terms_entrypoints()
 
     require_true(|entry|::integer_bounds_normalize_coeff_mod(-1i64, 7i64) == 6i64);
 
-    let poly: |polynomial_normal_form|::PolyNormalForm = |entry|::integer_bounds_poly_constant(5i64, 0i64);
-    require_true(poly.len == 1u64 && poly.terms[0u64].coeff == 5i64);
+    mutable poly_terms: [|polynomial_normal_form|::PolyTermSpan; 1];
+    let poly: |polynomial_normal_form|::PolySliceResult = |entry|::integer_bounds_poly_constant_csr(5i64, 0i64, @mutable poly_terms[..]);
+    require_true(poly.status == |polynomial_normal_form|::POLY_OK && poly.term_len == 1u64 && poly_terms[0u64].coeff == 5i64);
 }
 
 machine fill_poly_terms_24(
@@ -416,4 +706,134 @@ public machine test_full_i64_truth_bounds_and_csr_polynomials_unbounded()
     require_true(|entry|::integer_bounds_poly_merge_csr(@lf[..], @lt[..], @rf[..], @rt[..], false, 0i64, @mutable out_f[..], @mutable out_t[0u64..16u64]).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
     lt[0u64].monomial.start = 30u64;
     require_true(|entry|::integer_bounds_poly_merge_csr(@lf[..], @lt[..], @rf[..], @rt[..], false, 0i64, @mutable out_f[..], @mutable out_t[..]).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
+}
+
+public machine test_unbounded_poly_product_csr_past_legacy_caps()
+    satisfies IntegerBoundsAndOpenTermsTests::run
+    crashes? Trap
+{
+    // Positive twin: 5-term * 5-term = 25 distinct terms (> legacy 16-term cap) with 6-factor monomials (> legacy 4-factor cap).
+    let left_factors: [|polynomial_normal_form|::Factor; 15] = [
+        |polynomial_normal_form|::Factor { var_id: 1u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 2u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 3u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 4u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 5u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 6u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 7u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 8u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 9u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 10u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 11u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 12u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 13u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 14u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 15u32, exp: 1u32 }
+    ];
+    let left_terms: [|polynomial_normal_form|::PolyTermSpan; 5] = [
+        |polynomial_normal_form|::PolyTermSpan {
+            monomial: |polynomial_normal_form|::MonomialSpan { start: 0u64, len: 3u64 },
+            coeff: 1i64
+        },
+        |polynomial_normal_form|::PolyTermSpan {
+            monomial: |polynomial_normal_form|::MonomialSpan { start: 3u64, len: 3u64 },
+            coeff: 1i64
+        },
+        |polynomial_normal_form|::PolyTermSpan {
+            monomial: |polynomial_normal_form|::MonomialSpan { start: 6u64, len: 3u64 },
+            coeff: 1i64
+        },
+        |polynomial_normal_form|::PolyTermSpan {
+            monomial: |polynomial_normal_form|::MonomialSpan { start: 9u64, len: 3u64 },
+            coeff: 1i64
+        },
+        |polynomial_normal_form|::PolyTermSpan {
+            monomial: |polynomial_normal_form|::MonomialSpan { start: 12u64, len: 3u64 },
+            coeff: 1i64
+        }
+    ];
+    let right_factors: [|polynomial_normal_form|::Factor; 15] = [
+        |polynomial_normal_form|::Factor { var_id: 101u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 102u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 103u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 104u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 105u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 106u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 107u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 108u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 109u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 110u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 111u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 112u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 113u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 114u32, exp: 1u32 },
+        |polynomial_normal_form|::Factor { var_id: 115u32, exp: 1u32 }
+    ];
+    let right_terms: [|polynomial_normal_form|::PolyTermSpan; 5] = [
+        |polynomial_normal_form|::PolyTermSpan {
+            monomial: |polynomial_normal_form|::MonomialSpan { start: 0u64, len: 3u64 },
+            coeff: 2i64
+        },
+        |polynomial_normal_form|::PolyTermSpan {
+            monomial: |polynomial_normal_form|::MonomialSpan { start: 3u64, len: 3u64 },
+            coeff: 2i64
+        },
+        |polynomial_normal_form|::PolyTermSpan {
+            monomial: |polynomial_normal_form|::MonomialSpan { start: 6u64, len: 3u64 },
+            coeff: 2i64
+        },
+        |polynomial_normal_form|::PolyTermSpan {
+            monomial: |polynomial_normal_form|::MonomialSpan { start: 9u64, len: 3u64 },
+            coeff: 2i64
+        },
+        |polynomial_normal_form|::PolyTermSpan {
+            monomial: |polynomial_normal_form|::MonomialSpan { start: 12u64, len: 3u64 },
+            coeff: 2i64
+        }
+    ];
+    mutable out_f: [|polynomial_normal_form|::Factor; 200];
+    mutable out_t: [|polynomial_normal_form|::PolyTermSpan; 32];
+    mutable scr_f: [|polynomial_normal_form|::Factor; 200];
+    mutable scr_t: [|polynomial_normal_form|::PolyTermSpan; 32];
+    mutable mono_scr: [|polynomial_normal_form|::Factor; 8];
+    let prod: |polynomial_normal_form|::PolySliceResult = |entry|::integer_bounds_poly_product_csr(
+        @left_factors[..],
+        @left_terms[..],
+        @right_factors[..],
+        @right_terms[..],
+        0i64,
+        @mutable out_f[..],
+        @mutable out_t[..],
+        @mutable scr_f[..],
+        @mutable scr_t[..],
+        @mutable mono_scr[..]
+    );
+    require_true(prod.status == |polynomial_normal_form|::POLY_OK && prod.term_len == 25u64 && prod.factor_len == 150u64);
+    require_true(out_t[24u64].monomial.len == 6u64 && out_t[24u64].coeff == 2i64);
+
+    // Negative twins: undersized term buffer (16) and undersized monomial buffer (4) fail closed.
+    require_true(|entry|::integer_bounds_poly_product_csr(
+        @left_factors[..],
+        @left_terms[..],
+        @right_factors[..],
+        @right_terms[..],
+        0i64,
+        @mutable out_f[..],
+        @mutable out_t[0u64..16u64],
+        @mutable scr_f[..],
+        @mutable scr_t[..],
+        @mutable mono_scr[..]
+    ).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
+    require_true(|entry|::integer_bounds_poly_product_csr(
+        @left_factors[..],
+        @left_terms[..],
+        @right_factors[..],
+        @right_terms[..],
+        0i64,
+        @mutable out_f[..],
+        @mutable out_t[..],
+        @mutable scr_f[..],
+        @mutable scr_t[..],
+        @mutable mono_scr[0u64..4u64]
+    ).status == |polynomial_normal_form|::POLY_ERR_LIMIT);
 }

@@ -14,7 +14,6 @@ Includes winning zero-allocation designs:
 - Upfront arity and conjunct-conclusion validation in `ConjunctionIntroduction`.
 */
 
-public const MAX_ELABORATION_STEPS: u64 = 4096u64;
 public const INVALID_NODE: u32 = 4294967295u32;
 public const INVALID_TERM: u32 = 4294967295u32;
 

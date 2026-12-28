@@ -4,7 +4,6 @@
 // - `domain_supplies` (same-kind transitive required-domain closure)
 
 public const MAX_PATH: u64 = 4u64;
-public const MAX_FACTS: u64 = 16u64;
 
 public const SEG_FIELD: u8 = 0u8;
 public const SEG_INDEX: u8 = 1u8;

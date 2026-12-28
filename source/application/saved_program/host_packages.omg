@@ -43,7 +43,6 @@ data LockReadOutcome [copy] {
 const HOST_LOCK_INITIAL_BYTES: u64 = 8192u64;
 const HOST_LOCK_READ_CHUNK: u64 = 65536u64;
 const HOST_LOCK_INITIAL_OCC_CAPACITY: u64 = 1024u64;
-const HOST_LOCK_MAX_OCC_CAPACITY: u64 = 65536u64;
 
 machine refuse(
     message: @[u8]
@@ -192,7 +191,7 @@ machine recover_target_with_buffers(
     );
     let current_capacity: u64 = occs_slice.length;
     let can_grow: bool8 = selection.status == |lockfile|::HOST_LOCK_PROJ_ERR_WIRE && selection.detail_code == |lockwire|::LOCK_WIRE_ERR_COUNT_LIMIT
-        && current_capacity > 0u64 && current_capacity < HOST_LOCK_MAX_OCC_CAPACITY;
+        && current_capacity > 0u64 && current_capacity <= 9223372036854775807u64;
     let selected_outcome: HostPackageCheck = match can_grow {
         false -> {
             let outcome: HostPackageCheck = project_target(content, target_profile, selection, targets_slice, occs_slice);
@@ -200,10 +199,7 @@ machine recover_target_with_buffers(
             move outcome
         },
         true -> {
-            let next_capacity: u64 = match current_capacity <= HOST_LOCK_MAX_OCC_CAPACITY / 2u64 {
-                true -> current_capacity * 2u64,
-                false -> HOST_LOCK_MAX_OCC_CAPACITY
-            };
+            let next_capacity: u64 = current_capacity * 2u64;
             match |dynamic_buffer|::resize_zeroed::<|lockwire|::LockOccurrenceWireRecord>(move occs_buffer, next_capacity) {
                 |dynamic_buffer|::GrowOutcome::Failed { buffer as failed_buf } -> {
                     |dynamic_buffer|::release::<|lockwire|::LockOccurrenceWireRecord>(move failed_buf);

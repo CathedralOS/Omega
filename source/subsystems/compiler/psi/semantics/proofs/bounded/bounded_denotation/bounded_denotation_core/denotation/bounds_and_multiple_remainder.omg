@@ -7,8 +7,6 @@
 
 use subjects/vocabulary_and_data_subjects.omg;
 
-public const KNOWN_DIVISIBLE_CAP: u64 = 32u64;
-
 public const QUOT_ROUTE_INVALID: u8 = 0u8;
 public const QUOT_ROUTE_POS_UPPER_NEG_Q: u8 = 1u8;
 public const QUOT_ROUTE_POS_UPPER_STRICT: u8 = 2u8;
@@ -76,8 +74,8 @@ public data KnownDivisibleEntry [copy] {
     ev_handle: u32;
 }
 
-public data KnownDivisible {
-    entries: [KnownDivisibleEntry; 32];
+public data KnownDivisible<'buf> {
+    entries: @'buf mutable [KnownDivisibleEntry];
     len: u64;
 }
 
@@ -637,9 +635,10 @@ public machine chain_step_propagate_bound(
 // `KnownDivisible` Flat Table & Polynomial Divisibility (`multiple_remainder.rs`)
 // =========================================================================
 
-public machine known_divisible_new(
-) -> KnownDivisible {
-    zero_value::<KnownDivisible>()
+public machine known_divisible_new<'buf>(
+    entries: @'buf mutable [KnownDivisibleEntry]
+) -> KnownDivisible<'buf> {
+    KnownDivisible { entries: entries, len: 0u64 }
 }
 
 public machine known_divisible_get(
@@ -647,9 +646,9 @@ public machine known_divisible_get(
     type_id: u32,
     value_id: u32
 ) -> KnownDivisibleLookup {
-    let limit: u64 = match table.len <= KNOWN_DIVISIBLE_CAP {
+    let limit: u64 = match table.len <= table.entries.length {
         true -> table.len,
-        false -> KNOWN_DIVISIBLE_CAP
+        false -> table.entries.length
     };
     scan(@table.entries[..], limit, type_id, value_id, 0u64)
 
@@ -694,7 +693,7 @@ public machine known_divisible_insert_if_absent(
     let outcome: bool8 = match existing.found {
         true -> true,
         false ->
-            match table.len < KNOWN_DIVISIBLE_CAP {
+            match table.len < table.entries.length {
                 true -> {
                     let slot: u64 = table.len;
                     table.entries[slot] = KnownDivisibleEntry {
@@ -721,7 +720,7 @@ public machine known_divisible_insert_or_replace(
     ev_handle: u32
 ) -> bool8 {
     let existing: KnownDivisibleLookup = known_divisible_get(table, type_id, value_id);
-    let outcome: bool8 = match existing.found && existing.slot < KNOWN_DIVISIBLE_CAP {
+    let outcome: bool8 = match existing.found && existing.slot < table.entries.length {
         true -> {
             table.entries[existing.slot] = KnownDivisibleEntry {
                 type_id: type_id,
@@ -732,7 +731,7 @@ public machine known_divisible_insert_or_replace(
             true
         },
         false ->
-            match table.len < KNOWN_DIVISIBLE_CAP {
+            match table.len < table.entries.length {
                 true -> {
                     let slot: u64 = table.len;
                     table.entries[slot] = KnownDivisibleEntry {

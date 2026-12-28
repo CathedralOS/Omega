@@ -87,12 +87,22 @@ use {omega_source}/source.omg as source_tools;
 
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
 const OP_ESTABLISH_ACTIVATION_CLAIM: u8 = 127;
-const MAX_TYPES: u64 = 256u64;
-// One field budget covers the input spans, measured placements, and the
-// worst case where every measured field appears in the padding report.
-const MAX_FIELDS: u64 = 4096;
-const MAX_BLOCKS: u64 = |control_cycles|::MAX_BLOCKS;
-const MAX_EDGES: u64 = |control_cycles|::MAX_EDGES;
+// Initial DynamicBuffer capacities for source analysis; buffers grow dynamically
+// on demand up to the u64 non-overflow arithmetic envelope with zero fixed caps.
+const ANALYZE_INITIAL_TYPES: u64 = 256u64;
+const ANALYZE_INITIAL_FIELDS: u64 = 4096u64;
+const ANALYZE_INITIAL_BLOCKS: u64 = 1024u64;
+const ANALYZE_INITIAL_EDGES: u64 = 4096u64;
+const ANALYZE_CAPACITY_ENVELOPE: u64 = 268435455u64;
+const ANALYZE_RETRY_GROW_FIELDS: i32 = -10i32;
+const ANALYZE_RETRY_GROW_GRAPH: i32 = -11i32;
+
+data AnalyzeCapacities [copy] {
+    types: u64;
+    fields: u64;
+    blocks: u64;
+    edges: u64;
+}
 
 const ANALYZE_ARTIFACT_INITIAL_BYTES: u64 = 8388608u64;
 const ANALYZE_WIRE_INITIAL_BYTES: u64 = 1048576u64;
@@ -274,7 +284,7 @@ machine allocate_analyze_buffers_tail(
 ) -> AnalyzeDynamicBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AnalyzeDynamicBuffersOutcome = match allocate_zeroed_buffer::<|model|::Field>(MAX_FIELDS) {
+    let outcome: AnalyzeDynamicBuffersOutcome = match allocate_zeroed_buffer::<|model|::Field>(ANALYZE_INITIAL_FIELDS) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move identities);
             |dynamic_buffer|::release::<u8>(move text_pool);
@@ -282,7 +292,7 @@ machine allocate_analyze_buffers_tail(
             AnalyzeDynamicBuffersOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as padding_fields } -> {
-            match allocate_zeroed_buffer::<u32>(MAX_FIELDS) {
+            match allocate_zeroed_buffer::<u32>(ANALYZE_INITIAL_FIELDS) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|model|::Field>(move padding_fields);
                     |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move identities);
@@ -389,10 +399,13 @@ machine release_padding_buffers(
 }
 
 machine allocate_padding_buffers(
+    caps: AnalyzeCapacities
 ) -> PaddingBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: PaddingBuffersOutcome = match allocate_zeroed_buffer::<u64>(MAX_FIELDS + MAX_TYPES + MAX_TYPES) {
+    let outcome: PaddingBuffersOutcome = match allocate_zeroed_buffer::<u64>(caps.fields + caps.types + caps.types) {
         |dynamic_buffer|::CreateOutcome::Failed -> PaddingBuffersOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as pending } -> {
             match allocate_zeroed_buffer::<bool8>(16384u64) {
@@ -401,7 +414,7 @@ machine allocate_padding_buffers(
                     PaddingBuffersOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as constrained } -> {
-                    match allocate_zeroed_buffer::<u32>(MAX_FIELDS) {
+                    match allocate_zeroed_buffer::<u32>(caps.fields) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<bool8>(move constrained);
                             |dynamic_buffer|::release::<u64>(move pending);
@@ -498,19 +511,22 @@ machine release_pool_0(
 }
 
 machine alloc_pool_0(
+    caps: AnalyzeCapacities
 ) -> AnalyzePool0Outcome
     reaches |virtual_memory|::OsPageMemory
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: AnalyzePool0Outcome = match allocate_zeroed_buffer::<|geometry|::Shape>(MAX_TYPES) {
+    let outcome: AnalyzePool0Outcome = match allocate_zeroed_buffer::<|geometry|::Shape>(caps.types) {
         |dynamic_buffer|::CreateOutcome::Failed -> AnalyzePool0Outcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as f0 } -> {
-            match allocate_zeroed_buffer::<|layout|::RecordDeclSpec>(MAX_TYPES) {
+            match allocate_zeroed_buffer::<|layout|::RecordDeclSpec>(caps.types) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|geometry|::Shape>(move f0);
                     AnalyzePool0Outcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as f1 } -> {
-                    match allocate_zeroed_buffer::<|layout|::FieldSpec>(MAX_FIELDS) {
+                    match allocate_zeroed_buffer::<|layout|::FieldSpec>(caps.fields) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|layout|::RecordDeclSpec>(move f1);
                             |dynamic_buffer|::release::<|geometry|::Shape>(move f0);
@@ -554,19 +570,22 @@ machine release_pool_1(
 }
 
 machine alloc_pool_1(
+    caps: AnalyzeCapacities
 ) -> AnalyzePool1Outcome
     reaches |virtual_memory|::OsPageMemory
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: AnalyzePool1Outcome = match allocate_zeroed_buffer::<u32>(MAX_FIELDS) {
+    let outcome: AnalyzePool1Outcome = match allocate_zeroed_buffer::<u32>(caps.fields) {
         |dynamic_buffer|::CreateOutcome::Failed -> AnalyzePool1Outcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as f0 } -> {
-            match allocate_zeroed_buffer::<u64>(MAX_FIELDS) {
+            match allocate_zeroed_buffer::<u64>(caps.fields) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u32>(move f0);
                     AnalyzePool1Outcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as f1 } -> {
-                    match allocate_zeroed_buffer::<|constraints|::ConstraintNode>(MAX_TYPES) {
+                    match allocate_zeroed_buffer::<|constraints|::ConstraintNode>(caps.types) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<u64>(move f1);
                             |dynamic_buffer|::release::<u32>(move f0);
@@ -610,19 +629,22 @@ machine release_pool_2(
 }
 
 machine alloc_pool_2(
+    caps: AnalyzeCapacities
 ) -> AnalyzePool2Outcome
     reaches |virtual_memory|::OsPageMemory
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: AnalyzePool2Outcome = match allocate_zeroed_buffer::<|constraints|::ConstraintFieldRef>(MAX_FIELDS) {
+    let outcome: AnalyzePool2Outcome = match allocate_zeroed_buffer::<|constraints|::ConstraintFieldRef>(caps.fields) {
         |dynamic_buffer|::CreateOutcome::Failed -> AnalyzePool2Outcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as f0 } -> {
-            match allocate_zeroed_buffer::<|layout|::MeasuredRecord>(MAX_TYPES) {
+            match allocate_zeroed_buffer::<|layout|::MeasuredRecord>(caps.types) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|constraints|::ConstraintFieldRef>(move f0);
                     AnalyzePool2Outcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as f1 } -> {
-                    match allocate_zeroed_buffer::<|ordering|::Placement>(MAX_FIELDS) {
+                    match allocate_zeroed_buffer::<|ordering|::Placement>(caps.fields) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|layout|::MeasuredRecord>(move f1);
                             |dynamic_buffer|::release::<|constraints|::ConstraintFieldRef>(move f0);
@@ -668,13 +690,16 @@ machine release_pool_3(
 }
 
 machine alloc_pool_3(
+    caps: AnalyzeCapacities
 ) -> AnalyzePool3Outcome
     reaches |virtual_memory|::OsPageMemory
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: AnalyzePool3Outcome = match allocate_zeroed_buffer::<bool8>(MAX_TYPES) {
+    let outcome: AnalyzePool3Outcome = match allocate_zeroed_buffer::<bool8>(caps.types) {
         |dynamic_buffer|::CreateOutcome::Failed -> AnalyzePool3Outcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as f0 } -> {
-            match allocate_zeroed_buffer::<u64>(MAX_TYPES) {
+            match allocate_zeroed_buffer::<u64>(caps.types) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<bool8>(move f0);
                     AnalyzePool3Outcome::Failed
@@ -735,19 +760,22 @@ machine release_pool_4(
 }
 
 machine alloc_pool_4(
+    caps: AnalyzeCapacities
 ) -> AnalyzePool4Outcome
     reaches |virtual_memory|::OsPageMemory
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: AnalyzePool4Outcome = match allocate_zeroed_buffer::<u64>(MAX_BLOCKS) {
+    let outcome: AnalyzePool4Outcome = match allocate_zeroed_buffer::<u64>(caps.blocks) {
         |dynamic_buffer|::CreateOutcome::Failed -> AnalyzePool4Outcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as f0 } -> {
-            match allocate_zeroed_buffer::<u64>(MAX_BLOCKS) {
+            match allocate_zeroed_buffer::<u64>(caps.blocks) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u64>(move f0);
                     AnalyzePool4Outcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as f1 } -> {
-                    match allocate_zeroed_buffer::<u64>(MAX_BLOCKS) {
+                    match allocate_zeroed_buffer::<u64>(caps.blocks) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<u64>(move f1);
                             |dynamic_buffer|::release::<u64>(move f0);
@@ -791,19 +819,22 @@ machine release_pool_5(
 }
 
 machine alloc_pool_5(
+    caps: AnalyzeCapacities
 ) -> AnalyzePool5Outcome
     reaches |virtual_memory|::OsPageMemory
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: AnalyzePool5Outcome = match allocate_zeroed_buffer::<u64>(MAX_BLOCKS) {
+    let outcome: AnalyzePool5Outcome = match allocate_zeroed_buffer::<u64>(caps.blocks) {
         |dynamic_buffer|::CreateOutcome::Failed -> AnalyzePool5Outcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as f0 } -> {
-            match allocate_zeroed_buffer::<u64>(MAX_BLOCKS) {
+            match allocate_zeroed_buffer::<u64>(caps.blocks) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u64>(move f0);
                     AnalyzePool5Outcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as f1 } -> {
-                    match allocate_zeroed_buffer::<u64>(MAX_BLOCKS + 1u64) {
+                    match allocate_zeroed_buffer::<u64>(caps.blocks + 1u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<u64>(move f1);
                             |dynamic_buffer|::release::<u64>(move f0);
@@ -903,13 +934,16 @@ machine release_pool_7(
 }
 
 machine alloc_pool_7(
+    caps: AnalyzeCapacities
 ) -> AnalyzePool7Outcome
     reaches |virtual_memory|::OsPageMemory
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: AnalyzePool7Outcome = match allocate_zeroed_buffer::<u64>(MAX_BLOCKS + 1u64) {
+    let outcome: AnalyzePool7Outcome = match allocate_zeroed_buffer::<u64>(caps.blocks + 1u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> AnalyzePool7Outcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as f0 } -> {
-            match allocate_zeroed_buffer::<u64>(MAX_EDGES) {
+            match allocate_zeroed_buffer::<u64>(caps.edges) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u64>(move f0);
                     AnalyzePool7Outcome::Failed
@@ -1175,19 +1209,22 @@ machine release_group_0(
 }
 
 machine alloc_group_0(
+    caps: AnalyzeCapacities
 ) -> AnalyzeGroupLayoutOutcome
     reaches |virtual_memory|::OsPageMemory
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: AnalyzeGroupLayoutOutcome = match alloc_pool_0() {
+    let outcome: AnalyzeGroupLayoutOutcome = match alloc_pool_0(caps) {
         AnalyzePool0Outcome::Failed -> AnalyzeGroupLayoutOutcome::Failed,
         AnalyzePool0Outcome::Ok { pool as first_param } -> {
-            match alloc_pool_1() {
+            match alloc_pool_1(caps) {
                 AnalyzePool1Outcome::Failed -> {
                     release_pool_0(move first_param);
                     AnalyzeGroupLayoutOutcome::Failed
                 },
                 AnalyzePool1Outcome::Ok { pool as second_param } -> {
-                    match alloc_pool_2() {
+                    match alloc_pool_2(caps) {
                         AnalyzePool2Outcome::Failed -> {
                             release_pool_1(move second_param);
                             release_pool_0(move first_param);
@@ -1227,19 +1264,22 @@ machine release_group_1(
 }
 
 machine alloc_group_1(
+    caps: AnalyzeCapacities
 ) -> AnalyzeGroupGraphOutcome
     reaches |virtual_memory|::OsPageMemory
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: AnalyzeGroupGraphOutcome = match alloc_pool_3() {
+    let outcome: AnalyzeGroupGraphOutcome = match alloc_pool_3(caps) {
         AnalyzePool3Outcome::Failed -> AnalyzeGroupGraphOutcome::Failed,
         AnalyzePool3Outcome::Ok { pool as first_param } -> {
-            match alloc_pool_4() {
+            match alloc_pool_4(caps) {
                 AnalyzePool4Outcome::Failed -> {
                     release_pool_3(move first_param);
                     AnalyzeGroupGraphOutcome::Failed
                 },
                 AnalyzePool4Outcome::Ok { pool as second_param } -> {
-                    match alloc_pool_5() {
+                    match alloc_pool_5(caps) {
                         AnalyzePool5Outcome::Failed -> {
                             release_pool_4(move second_param);
                             release_pool_3(move first_param);
@@ -1279,13 +1319,16 @@ machine release_group_2(
 }
 
 machine alloc_group_2(
+    caps: AnalyzeCapacities
 ) -> AnalyzeGroupRuleAOutcome
     reaches |virtual_memory|::OsPageMemory
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: AnalyzeGroupRuleAOutcome = match alloc_pool_6() {
         AnalyzePool6Outcome::Failed -> AnalyzeGroupRuleAOutcome::Failed,
         AnalyzePool6Outcome::Ok { pool as first_param } -> {
-            match alloc_pool_7() {
+            match alloc_pool_7(caps) {
                 AnalyzePool7Outcome::Failed -> {
                     release_pool_6(move first_param);
                     AnalyzeGroupRuleAOutcome::Failed
@@ -1424,6 +1467,7 @@ machine alloc_cycle_u64(
 }
 
 machine alloc_cycle_group_tail(
+    caps: AnalyzeCapacities,
     ranges: |dynamic_buffer|::DynamicBuffer<|control_cycles|::IndexRange>,
     index: |dynamic_buffer|::DynamicBuffer<|control_cycles|::IndexEntry>,
     marks: |dynamic_buffer|::DynamicBuffer<u8>,
@@ -1431,8 +1475,10 @@ machine alloc_cycle_group_tail(
     cursors: |dynamic_buffer|::DynamicBuffer<u64>
 ) -> AnalyzeCycleGroupOutcome
     reaches |virtual_memory|::OsPageMemory
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: AnalyzeCycleGroupOutcome = match alloc_cycle_u64(MAX_EDGES) {
+    let outcome: AnalyzeCycleGroupOutcome = match alloc_cycle_u64(caps.edges) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u64>(move cursors);
             |dynamic_buffer|::release::<u64>(move leaders);
@@ -1442,7 +1488,7 @@ machine alloc_cycle_group_tail(
             AnalyzeCycleGroupOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as incoming } ->
-            match alloc_cycle_u64(MAX_BLOCKS + 1u64) {
+            match alloc_cycle_u64(caps.blocks + 1u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u64>(move incoming);
                     |dynamic_buffer|::release::<u64>(move cursors);
@@ -1453,7 +1499,7 @@ machine alloc_cycle_group_tail(
                     AnalyzeCycleGroupOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as offsets } ->
-                    match alloc_cycle_u64(MAX_BLOCKS) {
+                    match alloc_cycle_u64(caps.blocks) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<u64>(move offsets);
                             |dynamic_buffer|::release::<u64>(move incoming);
@@ -1465,7 +1511,7 @@ machine alloc_cycle_group_tail(
                             AnalyzeCycleGroupOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as members } ->
-                            match alloc_cycle_u64(MAX_BLOCKS) {
+                            match alloc_cycle_u64(caps.blocks) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<u64>(move members);
                                     |dynamic_buffer|::release::<u64>(move offsets);
@@ -1499,8 +1545,11 @@ machine alloc_cycle_group_tail(
 }
 
 machine alloc_cycle_group(
+    caps: AnalyzeCapacities
 ) -> AnalyzeCycleGroupOutcome
     reaches |virtual_memory|::OsPageMemory
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: AnalyzeCycleGroupOutcome = match |dynamic_buffer|::allocate::<|control_cycles|::IndexRange>(1u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> AnalyzeCycleGroupOutcome::Failed,
@@ -1511,27 +1560,27 @@ machine alloc_cycle_group(
                     AnalyzeCycleGroupOutcome::Failed
                 },
                 |dynamic_buffer|::GrowOutcome::Ok { buffer as ranges } ->
-                    match |dynamic_buffer|::allocate::<|control_cycles|::IndexEntry>(MAX_BLOCKS) {
+                    match |dynamic_buffer|::allocate::<|control_cycles|::IndexEntry>(caps.blocks) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|control_cycles|::IndexRange>(move ranges);
                             AnalyzeCycleGroupOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_index } ->
-                            match |dynamic_buffer|::resize_zeroed::<|control_cycles|::IndexEntry>(move raw_index, MAX_BLOCKS) {
+                            match |dynamic_buffer|::resize_zeroed::<|control_cycles|::IndexEntry>(move raw_index, caps.blocks) {
                                 |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged_idx } -> {
                                     |dynamic_buffer|::release::<|control_cycles|::IndexEntry>(move unchanged_idx);
                                     |dynamic_buffer|::release::<|control_cycles|::IndexRange>(move ranges);
                                     AnalyzeCycleGroupOutcome::Failed
                                 },
                                 |dynamic_buffer|::GrowOutcome::Ok { buffer as index } ->
-                                    match |dynamic_buffer|::allocate::<u8>(MAX_BLOCKS) {
+                                    match |dynamic_buffer|::allocate::<u8>(caps.blocks) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
                                             |dynamic_buffer|::release::<|control_cycles|::IndexEntry>(move index);
                                             |dynamic_buffer|::release::<|control_cycles|::IndexRange>(move ranges);
                                             AnalyzeCycleGroupOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_marks } ->
-                                            match |dynamic_buffer|::resize_zeroed::<u8>(move raw_marks, MAX_BLOCKS) {
+                                            match |dynamic_buffer|::resize_zeroed::<u8>(move raw_marks, caps.blocks) {
                                                 |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged_m } -> {
                                                     |dynamic_buffer|::release::<u8>(move unchanged_m);
                                                     |dynamic_buffer|::release::<|control_cycles|::IndexEntry>(move index);
@@ -1539,7 +1588,7 @@ machine alloc_cycle_group(
                                                     AnalyzeCycleGroupOutcome::Failed
                                                 },
                                                 |dynamic_buffer|::GrowOutcome::Ok { buffer as marks } ->
-                                                    alloc_cycle_group_leaders(move ranges, move index, move marks)
+                                                    alloc_cycle_group_leaders(caps, move ranges, move index, move marks)
                                             }
                                     }
                             }
@@ -1550,13 +1599,16 @@ machine alloc_cycle_group(
 }
 
 machine alloc_cycle_group_leaders(
+    caps: AnalyzeCapacities,
     ranges: |dynamic_buffer|::DynamicBuffer<|control_cycles|::IndexRange>,
     index: |dynamic_buffer|::DynamicBuffer<|control_cycles|::IndexEntry>,
     marks: |dynamic_buffer|::DynamicBuffer<u8>
 ) -> AnalyzeCycleGroupOutcome
     reaches |virtual_memory|::OsPageMemory
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: AnalyzeCycleGroupOutcome = match alloc_cycle_u64(MAX_BLOCKS) {
+    let outcome: AnalyzeCycleGroupOutcome = match alloc_cycle_u64(caps.blocks) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u8>(move marks);
             |dynamic_buffer|::release::<|control_cycles|::IndexEntry>(move index);
@@ -1564,7 +1616,7 @@ machine alloc_cycle_group_leaders(
             AnalyzeCycleGroupOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as leaders } ->
-            match alloc_cycle_u64(MAX_BLOCKS) {
+            match alloc_cycle_u64(caps.blocks) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u64>(move leaders);
                     |dynamic_buffer|::release::<u8>(move marks);
@@ -1573,7 +1625,7 @@ machine alloc_cycle_group_leaders(
                     AnalyzeCycleGroupOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as cursors } ->
-                    alloc_cycle_group_tail(move ranges, move index, move marks, move leaders, move cursors)
+                    alloc_cycle_group_tail(caps, move ranges, move index, move marks, move leaders, move cursors)
             }
     };
     outcome
@@ -1605,12 +1657,15 @@ machine release_analyze_extra(
 }
 
 machine alloc_analyze_extra_tail(
+    caps: AnalyzeCapacities,
     layout: AnalyzeGroupLayout,
     graph: AnalyzeGroupGraph
 ) -> AnalyzeExtraBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: AnalyzeExtraBuffersOutcome = match alloc_group_2() {
+    let outcome: AnalyzeExtraBuffersOutcome = match alloc_group_2(caps) {
         AnalyzeGroupRuleAOutcome::Failed -> {
             release_group_1(move graph);
             release_group_0(move layout);
@@ -1625,7 +1680,7 @@ machine alloc_analyze_extra_tail(
                     AnalyzeExtraBuffersOutcome::Failed
                 },
                 AnalyzeGroupRuleBOutcome::Ok { group as rule_b } ->
-                    match alloc_cycle_group() {
+                    match alloc_cycle_group(caps) {
                         AnalyzeCycleGroupOutcome::Failed -> {
                             release_group_3(move rule_b);
                             release_group_2(move rule_a);
@@ -1651,18 +1706,21 @@ machine alloc_analyze_extra_tail(
 }
 
 machine alloc_analyze_extra(
+    caps: AnalyzeCapacities
 ) -> AnalyzeExtraBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: AnalyzeExtraBuffersOutcome = match alloc_group_0() {
+    let outcome: AnalyzeExtraBuffersOutcome = match alloc_group_0(caps) {
         AnalyzeGroupLayoutOutcome::Failed -> AnalyzeExtraBuffersOutcome::Failed,
         AnalyzeGroupLayoutOutcome::Ok { group as layout } -> {
-            match alloc_group_1() {
+            match alloc_group_1(caps) {
                 AnalyzeGroupGraphOutcome::Failed -> {
                     release_group_0(move layout);
                     AnalyzeExtraBuffersOutcome::Failed
                 },
-                AnalyzeGroupGraphOutcome::Ok { group as graph } -> alloc_analyze_extra_tail(move layout, move graph)
+                AnalyzeGroupGraphOutcome::Ok { group as graph } -> alloc_analyze_extra_tail(caps, move layout, move graph)
             }
         }
     };
@@ -1717,6 +1775,7 @@ data AnalyzeViews<'buf> {
 }
 
 machine run_with_views_g3(
+    caps: AnalyzeCapacities,
     trace: @mutable |timings|::Trace,
     request: |invocation|::AnalyzeRequest,
     target_profile: u8,
@@ -1728,18 +1787,25 @@ machine run_with_views_g3(
     views: @mutable AnalyzeViews,
     buffers: @mutable AnalyzeDynamicBuffers
 ) -> i32
-    requires views.type_shapes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES, views.field_specs.length >= MAX_FIELDS
-    requires views.field_identities.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES
-    requires views.constraint_field_refs.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES, views.placements_scratch.length >= MAX_FIELDS
-    requires views.visited_scratch.length >= MAX_TYPES, views.external_roots.length >= MAX_TYPES, views.entry_bodies.length >= 512u64, views.machine_names.length >= 512u64
-    requires views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS
-    requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_term_offsets.length >= MAX_BLOCKS, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64)
+    requires views.type_shapes.length >= caps.types, views.declarations.length >= caps.types, views.field_specs.length >= caps.fields
+    requires views.field_identities.length >= caps.fields, views.field_struct_types.length >= caps.fields, views.constraint_nodes.length >= caps.types
+    requires views.constraint_field_refs.length >= caps.fields, views.records_scratch.length >= caps.types, views.placements_scratch.length >= caps.fields
+    requires views.visited_scratch.length >= caps.types, views.external_roots.length >= caps.types, views.entry_bodies.length >= 512u64, views.machine_names.length >= 512u64
+    requires views.blk_ids.length >= caps.
+    blocks, views.blk_offsets.length >= caps.
+    blocks, views.blk_ops_starts.length >= caps.
+    blocks
+    requires views.blk_op_counts.length >= caps.
+    blocks, views.blk_term_offsets.length >= caps.
+    blocks, views.blk_param_offsets.length >= (caps.blocks + 1u64)
     requires views.blk_param_ids.length >= 2048u64, views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64
-    requires views.edge_offsets.length >= (MAX_BLOCKS + 1u64), views.edge_targets.length >= MAX_EDGES, views.acc_seen.length >= 2048u64
+    requires views.edge_offsets.length >= (caps.blocks + 1u64), views.edge_targets.length >= caps.edges, views.acc_seen.length >= 2048u64
     requires views.claims.length >= 512u64, views.site_literals.length >= 513u64, views.findings.length >= 512u64
     reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: i32 = match views.acc_blocks.length >= 256u64 && views.acc_ops.length >= 1024u64 && views.acc_segs.length >= 2048u64 {
         false -> 1i32,
@@ -1747,13 +1813,14 @@ machine run_with_views_g3(
             match views.acc_scalar_ops.length >= 1024u64 && views.acc_param_fwds.length >= 2048u64 && views.acc_direct.length >= 512u64 {
                 false -> 1i32,
                 true -> {
-                    match views.acc_units.length >= 512u64 && views.acc_transfers.length >= 2048u64 && views.acc_pending.length >= 2048u64 && views.regions.offsets.length >= (MAX_BLOCKS + 1u64)
-                            && views.regions.members.length >= MAX_BLOCKS && views.regions.slots.length >= MAX_BLOCKS && views.structural_types.length >= |catalog|::MAX_STRUCTURAL_TYPES
+                    match views.acc_units.length >= 512u64 && views.acc_transfers.length >= 2048u64 && views.acc_pending.length >= 2048u64 && views.regions.offsets.length >= (caps.blocks + 1u64)
+                            && views.regions.members.length >= caps.blocks && views.regions.slots.length >= caps.blocks && views.structural_types.length >= |catalog|::MAX_STRUCTURAL_TYPES
                             && views.boundary_machines.length >= |catalog|::MAX_MACHINES && views.calling_abi_signatures.length >= |catalog|::MAX_MACHINES
                             && views.machines.length >= |catalog|::MAX_MACHINES && views.native_layouts.length >= |catalog|::MAX_STRUCTURAL_TYPES {
                         false -> 1i32,
                         true ->
                             blocks? run_analysis_on_module(
+                                caps,
                                 trace,
                                 request,
                                 target_profile,
@@ -1774,6 +1841,7 @@ machine run_with_views_g3(
 }
 
 machine run_with_views_g2(
+    caps: AnalyzeCapacities,
     trace: @mutable |timings|::Trace,
     request: |invocation|::AnalyzeRequest,
     target_profile: u8,
@@ -1785,26 +1853,34 @@ machine run_with_views_g2(
     views: @mutable AnalyzeViews,
     buffers: @mutable AnalyzeDynamicBuffers
 ) -> i32
-    requires views.type_shapes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES, views.field_specs.length >= MAX_FIELDS
-    requires views.field_identities.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES
-    requires views.constraint_field_refs.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES, views.placements_scratch.length >= MAX_FIELDS
-    requires views.visited_scratch.length >= MAX_TYPES, views.external_roots.length >= MAX_TYPES, views.entry_bodies.length >= 512u64, views.machine_names.length >= 512u64
-    requires views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS
-    requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_term_offsets.length >= MAX_BLOCKS, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64)
+    requires views.type_shapes.length >= caps.types, views.declarations.length >= caps.types, views.field_specs.length >= caps.fields
+    requires views.field_identities.length >= caps.fields, views.field_struct_types.length >= caps.fields, views.constraint_nodes.length >= caps.types
+    requires views.constraint_field_refs.length >= caps.fields, views.records_scratch.length >= caps.types, views.placements_scratch.length >= caps.fields
+    requires views.visited_scratch.length >= caps.types, views.external_roots.length >= caps.types, views.entry_bodies.length >= 512u64, views.machine_names.length >= 512u64
+    requires views.blk_ids.length >= caps.
+    blocks, views.blk_offsets.length >= caps.
+    blocks, views.blk_ops_starts.length >= caps.
+    blocks
+    requires views.blk_op_counts.length >= caps.
+    blocks, views.blk_term_offsets.length >= caps.
+    blocks, views.blk_param_offsets.length >= (caps.blocks + 1u64)
     reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: i32 = match views.blk_param_ids.length >= 2048u64 && views.place_ids.length >= 1024u64 && views.place_types.length >= 1024u64 {
         false -> 1i32,
         true -> {
-            match views.edge_offsets.length >= (MAX_BLOCKS + 1u64) && views.edge_targets.length >= MAX_EDGES && views.acc_seen.length >= 2048u64 {
+            match views.edge_offsets.length >= (caps.blocks + 1u64) && views.edge_targets.length >= caps.edges && views.acc_seen.length >= 2048u64 {
                 false -> 1i32,
                 true -> {
                     match views.claims.length >= 512u64 && views.site_literals.length >= 513u64 && views.findings.length >= 512u64 {
                         false -> 1i32,
                         true ->
                             blocks? run_with_views_g3(
+                                caps,
                                 trace,
                                 request,
                                 target_profile,
@@ -1825,6 +1901,7 @@ machine run_with_views_g2(
 }
 
 machine run_with_views_g1(
+    caps: AnalyzeCapacities,
     trace: @mutable |timings|::Trace,
     request: |invocation|::AnalyzeRequest,
     target_profile: u8,
@@ -1836,24 +1913,27 @@ machine run_with_views_g1(
     views: @mutable AnalyzeViews,
     buffers: @mutable AnalyzeDynamicBuffers
 ) -> i32
-    requires views.type_shapes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES, views.field_specs.length >= MAX_FIELDS
-    requires views.field_identities.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES
-    requires views.constraint_field_refs.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES, views.placements_scratch.length >= MAX_FIELDS
+    requires views.type_shapes.length >= caps.types, views.declarations.length >= caps.types, views.field_specs.length >= caps.fields
+    requires views.field_identities.length >= caps.fields, views.field_struct_types.length >= caps.fields, views.constraint_nodes.length >= caps.types
+    requires views.constraint_field_refs.length >= caps.fields, views.records_scratch.length >= caps.types, views.placements_scratch.length >= caps.fields
     reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: i32 = match views.visited_scratch.length >= MAX_TYPES && views.external_roots.length >= MAX_TYPES && views.entry_bodies.length >= 512u64
+    let outcome: i32 = match views.visited_scratch.length >= caps.types && views.external_roots.length >= caps.types && views.entry_bodies.length >= 512u64
             && views.machine_names.length >= 512u64 {
         false -> 1i32,
         true -> {
-            match views.blk_ids.length >= MAX_BLOCKS && views.blk_offsets.length >= MAX_BLOCKS && views.blk_ops_starts.length >= MAX_BLOCKS {
+            match views.blk_ids.length >= caps.blocks && views.blk_offsets.length >= caps.blocks && views.blk_ops_starts.length >= caps.blocks {
                 false -> 1i32,
                 true -> {
-                    match views.blk_op_counts.length >= MAX_BLOCKS && views.blk_term_offsets.length >= MAX_BLOCKS && views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64) {
+                    match views.blk_op_counts.length >= caps.blocks && views.blk_term_offsets.length >= caps.blocks && views.blk_param_offsets.length >= (caps.blocks + 1u64) {
                         false -> 1i32,
                         true ->
                             blocks? run_with_views_g2(
+                                caps,
                                 trace,
                                 request,
                                 target_profile,
@@ -1874,6 +1954,7 @@ machine run_with_views_g1(
 }
 
 machine run_with_views_g0(
+    caps: AnalyzeCapacities,
     trace: @mutable |timings|::Trace,
     request: |invocation|::AnalyzeRequest,
     target_profile: u8,
@@ -1888,17 +1969,20 @@ machine run_with_views_g0(
     reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: i32 = match views.type_shapes.length >= MAX_TYPES && views.declarations.length >= MAX_TYPES && views.field_specs.length >= MAX_FIELDS {
+    let outcome: i32 = match views.type_shapes.length >= caps.types && views.declarations.length >= caps.types && views.field_specs.length >= caps.fields {
         false -> 1i32,
         true -> {
-            match views.field_identities.length >= MAX_FIELDS && views.field_struct_types.length >= MAX_FIELDS && views.constraint_nodes.length >= MAX_TYPES {
+            match views.field_identities.length >= caps.fields && views.field_struct_types.length >= caps.fields && views.constraint_nodes.length >= caps.types {
                 false -> 1i32,
                 true -> {
-                    match views.constraint_field_refs.length >= MAX_FIELDS && views.records_scratch.length >= MAX_TYPES && views.placements_scratch.length >= MAX_FIELDS {
+                    match views.constraint_field_refs.length >= caps.fields && views.records_scratch.length >= caps.types && views.placements_scratch.length >= caps.fields {
                         false -> 1i32,
                         true ->
                             blocks? run_with_views_g1(
+                                caps,
                                 trace,
                                 request,
                                 target_profile,
@@ -1919,6 +2003,7 @@ machine run_with_views_g0(
 }
 
 machine run_analysis_with_borrowed_views(
+    caps: AnalyzeCapacities,
     trace: @mutable |timings|::Trace,
     request: |invocation|::AnalyzeRequest,
     target_profile: u8,
@@ -1934,6 +2019,8 @@ machine run_analysis_with_borrowed_views(
     reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let layout_pools: @mutable AnalyzeGroupLayout = @mutable extra.layout;
     let graph_pools: @mutable AnalyzeGroupGraph = @mutable extra.graph;
@@ -2036,7 +2123,7 @@ machine run_analysis_with_borrowed_views(
         machines: |dynamic_buffer|::as_slice::<|catalog|::MachineEntryRow>(@catalog_buffers.machines),
         native_layouts: |dynamic_buffer|::as_slice::<|layouts|::NativeLayoutRecordRow>(@catalog_buffers.native_layouts)
     };
-    blocks? run_with_views_g0(trace, request, target_profile, has_source_lines, source_lines, summary, artifact_bytes, scratch, @mutable views, buffers)
+    blocks? run_with_views_g0(caps, trace, request, target_profile, has_source_lines, source_lines, summary, artifact_bytes, scratch, @mutable views, buffers)
 }
 
 public data AnalyzeScratch {
@@ -2201,6 +2288,7 @@ machine shape_kind_from_tag(
 }
 
 machine extract_case_field_refs_loop(
+    caps: AnalyzeCapacities,
     semantic: @[u8],
     offset: u64,
     remaining_cases: u64,
@@ -2208,8 +2296,10 @@ machine extract_case_field_refs_loop(
     views: @mutable AnalyzeViews,
     extraction: @mutable ExtractState
 )
-    requires views.constraint_field_refs.length >= MAX_FIELDS
+    requires views.constraint_field_refs.length >= caps.fields
     terminates by remaining_cases
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     match extraction.failed || remaining_cases == 0 {
         true -> {},
@@ -2221,8 +2311,8 @@ machine extract_case_field_refs_loop(
                     extraction.failed = true;
                 },
                 false -> {
-                    let after: u64 = extract_constraint_fields(semantic, reader.offset, field_count.value, scratch, views, extraction);
-                    extract_case_field_refs_loop(semantic, after, remaining_cases - 1u64, scratch, views, extraction)
+                    let after: u64 = extract_constraint_fields(caps, semantic, reader.offset, field_count.value, scratch, views, extraction);
+                    extract_case_field_refs_loop(caps, semantic, after, remaining_cases - 1u64, scratch, views, extraction)
                 }
             }
         }
@@ -2230,6 +2320,7 @@ machine extract_case_field_refs_loop(
 }
 
 machine extract_constraint_fields(
+    caps: AnalyzeCapacities,
     semantic: @[u8],
     offset: u64,
     remaining: u64,
@@ -2237,8 +2328,10 @@ machine extract_constraint_fields(
     views: @mutable AnalyzeViews,
     extraction: @mutable ExtractState
 ) -> u64
-    requires views.constraint_field_refs.length >= MAX_FIELDS
+    requires views.constraint_field_refs.length >= caps.fields
     terminates by remaining
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: u64 = match extraction.failed || remaining == 0 {
         true -> offset,
@@ -2251,8 +2344,8 @@ machine extract_constraint_fields(
                     offset
                 },
                 false -> {
-                    _ = add_field_constraint(@field, scratch, views, extraction);
-                    extract_constraint_fields(semantic, field.end, remaining - 1u64, scratch, views, extraction)
+                    _ = add_field_constraint(caps, @field, scratch, views, extraction);
+                    extract_constraint_fields(caps, semantic, field.end, remaining - 1u64, scratch, views, extraction)
                 }
             }
         }
@@ -2262,12 +2355,15 @@ machine extract_constraint_fields(
 
 // Only structural fields add an edge to the layout constraint graph.
 machine add_field_constraint(
+    caps: AnalyzeCapacities,
     field: @|sfield|::FieldDeclaration,
     scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews,
     extraction: @mutable ExtractState
 ) -> u64
-    requires views.constraint_field_refs.length >= MAX_FIELDS
+    requires views.constraint_field_refs.length >= caps.fields
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let target: u64 = match field.field_type {
         |sfield|::FieldType::Structural { type_id } -> type_id,
@@ -2275,7 +2371,7 @@ machine add_field_constraint(
     };
     match {
         !extraction.padding || target == 0 -> {},
-        extraction.constraint_count >= MAX_FIELDS -> {
+        extraction.constraint_count >= caps.fields -> {
             extraction.failed = true;
         },
         _ -> {
@@ -2290,6 +2386,7 @@ machine add_field_constraint(
 }
 
 machine extract_declaration_fields(
+    caps: AnalyzeCapacities,
     row: |structural|::StructuralRow,
     semantic: @[u8],
     id_count: u64,
@@ -2300,10 +2397,12 @@ machine extract_declaration_fields(
     text_pool: @mutable [u8],
     extraction: @mutable ExtractState
 )
-    requires views.constraint_field_refs.length >= MAX_FIELDS, views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS
-    requires views.field_struct_types.length >= MAX_FIELDS, views.type_shapes.length >= MAX_TYPES
-    requires type_count <= MAX_TYPES, id_count <= 16384u64, id_count <= identities.length
+    requires views.constraint_field_refs.length >= caps.fields, views.field_identities.length >= caps.fields, views.field_specs.length >= caps.fields
+    requires views.field_struct_types.length >= caps.fields, views.type_shapes.length >= caps.types
+    requires type_count <= caps.types, id_count <= 16384u64, id_count <= identities.length
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let lists: |structural|::DeclarationFields = |structural|::declaration_fields(semantic, row);
     // Only record fields need names and geometry for access and padding
@@ -2311,6 +2410,7 @@ machine extract_declaration_fields(
     match {
         |structural_type_wire|::is_record_storage_tag(row.header.shape.shape_tag) ->
             extract_record_fields_scratch(
+                caps,
                 semantic,
                 id_count,
                 type_count,
@@ -2325,13 +2425,14 @@ machine extract_declaration_fields(
             ),
         !extraction.padding -> {},
         _ -> {
-            _ = extract_constraint_fields(semantic, lists.fields_start, lists.field_count, scratch, views, extraction);
-            extract_case_field_refs_loop(semantic, lists.cases_start, lists.case_count, scratch, views, extraction)
+            _ = extract_constraint_fields(caps, semantic, lists.fields_start, lists.field_count, scratch, views, extraction);
+            extract_case_field_refs_loop(caps, semantic, lists.cases_start, lists.case_count, scratch, views, extraction)
         }
     };
 }
 
 machine build_decl_specs_loop(
+    caps: AnalyzeCapacities,
     index: u64,
     type_count: u64,
     semantic: @[u8],
@@ -2342,11 +2443,13 @@ machine build_decl_specs_loop(
     text_pool: @mutable [u8],
     extraction: @mutable ExtractState
 )
-    requires views.constraint_field_refs.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES
-    requires views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS
-    requires views.type_shapes.length >= MAX_TYPES
-    requires type_count <= MAX_TYPES, id_count <= 16384u64, index <= type_count, id_count <= identities.length
+    requires views.constraint_field_refs.length >= caps.fields, views.constraint_nodes.length >= caps.types, views.declarations.length >= caps.types
+    requires views.field_identities.length >= caps.fields, views.field_specs.length >= caps.fields, views.field_struct_types.length >= caps.fields
+    requires views.type_shapes.length >= caps.types
+    requires type_count <= caps.types, id_count <= 16384u64, index <= type_count, id_count <= identities.length
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     match extraction.failed || index >= type_count || index >= views.structural_types.length {
         true -> {},
@@ -2384,7 +2487,7 @@ machine build_decl_specs_loop(
             };
             let fields_start: u64 = extraction.field_count;
             let constraints_start: u64 = extraction.constraint_count;
-            extract_declaration_fields(row, semantic, id_count, type_count, scratch, views, identities, text_pool, extraction);
+            extract_declaration_fields(caps, row, semantic, id_count, type_count, scratch, views, identities, text_pool, extraction);
             let has_declaration_id: bool8 = row.header.declaration_identity != 0u32;
             let toolchain_contract: bool8 = identity_is_toolchain_contract(semantic, @identities[..id_count], row.header.declaration_identity);
             views.declarations[index] = |layout|::RecordDeclSpec {
@@ -2412,12 +2515,13 @@ machine build_decl_specs_loop(
                 fields_start: constraints_start,
                 fields_count: extraction.constraint_count -| constraints_start
             };
-            build_decl_specs_loop(index + 1u64, type_count, semantic, id_count, scratch, views, identities, text_pool, extraction)
+            build_decl_specs_loop(caps, index + 1u64, type_count, semantic, id_count, scratch, views, identities, text_pool, extraction)
         }
     };
 }
 
 machine extract_record_fields_scratch(
+    caps: AnalyzeCapacities,
     semantic: @[u8],
     id_count: u64,
     type_count: u64,
@@ -2430,10 +2534,12 @@ machine extract_record_fields_scratch(
     text_pool: @mutable [u8],
     extraction: @mutable ExtractState
 )
-    requires views.constraint_field_refs.length >= MAX_FIELDS, views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS
-    requires views.field_struct_types.length >= MAX_FIELDS, views.type_shapes.length >= MAX_TYPES
-    requires type_count <= MAX_TYPES, id_count <= 16384u64, ordinal <= total_fields, id_count <= identities.length
+    requires views.constraint_field_refs.length >= caps.fields, views.field_identities.length >= caps.fields, views.field_specs.length >= caps.fields
+    requires views.field_struct_types.length >= caps.fields, views.type_shapes.length >= caps.types
+    requires type_count <= caps.types, id_count <= 16384u64, ordinal <= total_fields, id_count <= identities.length
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     match extraction.failed || ordinal >= total_fields {
         true -> {},
@@ -2446,8 +2552,8 @@ machine extract_record_fields_scratch(
                 },
                 false -> {
                     let is_erased: bool8 = |layout_reader|::erased_field(@field);
-                    let structural_type: u64 = add_field_constraint(@field, scratch, views, extraction);
-                    match extraction.field_count < MAX_FIELDS && ordinal <= 4294967295u64 {
+                    let structural_type: u64 = add_field_constraint(caps, @field, scratch, views, extraction);
+                    match extraction.field_count < caps.fields && ordinal <= 4294967295u64 {
                         true -> {
                             let field_shape: |geometry|::Shape = match is_erased {
                                 true -> |geometry|::Shape { ok: true, size: 0u32, alignment: 1u32 },
@@ -2499,6 +2605,7 @@ machine extract_record_fields_scratch(
                         }
                     };
                     extract_record_fields_scratch(
+                        caps,
                         semantic,
                         id_count,
                         type_count,
@@ -2723,26 +2830,35 @@ machine fail_machine_graph(
 // Both activation claims and cycle analysis consume the same wire block
 // layout. Keep the missing entry outside the active slots until it is found.
 machine read_machine_graph(
+    caps: AnalyzeCapacities,
     body: |mbody|::MachineBodyRow,
     semantic: @[u8],
     scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews
 ) -> MachineGraphResult
-    requires views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS, views.blk_op_counts.length >= MAX_BLOCKS
-    requires views.blk_ops_starts.length >= MAX_BLOCKS, views.blk_term_offsets.length >= MAX_BLOCKS, views.edge_offsets.length >= (MAX_BLOCKS + 1u64)
-    requires views.edge_targets.length >= MAX_EDGES
+    requires views.blk_ids.length >= caps.
+    blocks, views.blk_offsets.length >= caps.
+    blocks, views.blk_op_counts.length >= caps.
+    blocks
+    requires views.blk_ops_starts.length >= caps.
+    blocks, views.blk_term_offsets.length >= caps.
+    blocks, views.edge_offsets.length >= (caps.blocks + 1u64)
+    requires views.edge_targets.length >= caps.edges
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: body.blocks_start };
     let blocks: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 30);
     transition {
         blocks.status != |codec|::CODEC_OK -> fail_machine_graph(blocks.status),
-        blocks.value > MAX_BLOCKS -> fail_machine_graph(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
-        _ -> scan_machine_blocks_loop(@mutable reader, semantic, body.entry_block, 0, blocks.value, 0, blocks.value, false, 0, 0, scratch, views)
+        blocks.value > caps.blocks -> fail_machine_graph(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
+        _ -> scan_machine_blocks_loop(caps, @mutable reader, semantic, body.entry_block, 0, blocks.value, 0, blocks.value, false, 0, 0, scratch, views)
     }
 }
 
 machine scan_machine_blocks_loop(
+    caps: AnalyzeCapacities,
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     entry_block: u64,
@@ -2756,11 +2872,19 @@ machine scan_machine_blocks_loop(
     scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews
 ) -> MachineGraphResult
-    requires views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS, views.blk_op_counts.length >= MAX_BLOCKS
-    requires views.blk_ops_starts.length >= MAX_BLOCKS, views.blk_term_offsets.length >= MAX_BLOCKS, views.edge_offsets.length >= (MAX_BLOCKS + 1u64)
-    requires views.edge_targets.length >= MAX_EDGES
-    requires bcount <= MAX_BLOCKS, index <= bcount, ecount <= MAX_EDGES
+    requires views.blk_ids.length >= caps.
+    blocks, views.blk_offsets.length >= caps.
+    blocks, views.blk_op_counts.length >= caps.
+    blocks
+    requires views.blk_ops_starts.length >= caps.
+    blocks, views.blk_term_offsets.length >= caps.
+    blocks, views.edge_offsets.length >= (caps.blocks + 1u64)
+    requires views.edge_targets.length >= caps.edges
+    requires bcount <= caps.
+    blocks, index <= bcount, ecount <= caps.edges
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: MachineGraphResult = match index == bcount {
         true -> {
@@ -2836,7 +2960,7 @@ machine scan_machine_blocks_loop(
                                         false -> terminator.status
                                     };
                                     let is_entry_jump: bool8 = index == 0u64 && is_entry && operation_count.value == 0u64 && terminator_tag.value == 14u8
-                                        && terminator.next_edge > ecount && ecount < MAX_EDGES;
+                                        && terminator.next_edge > ecount && ecount < caps.edges;
                                     let next_ej_only: bool8 = match is_entry_jump {
                                         true -> true,
                                         false -> ej_only
@@ -2845,9 +2969,10 @@ machine scan_machine_blocks_loop(
                                         true -> views.edge_targets[ecount],
                                         false -> ej_target
                                     };
-                                    match exit_status == |codec|::CODEC_OK && terminator.next_edge <= MAX_EDGES {
+                                    match exit_status == |codec|::CODEC_OK && terminator.next_edge <= caps.edges {
                                         true ->
                                             scan_machine_blocks_loop(
+                                                caps,
                                                 reader,
                                                 semantic,
                                                 entry_block,
@@ -2914,6 +3039,7 @@ machine peek_establish_claim(
 // The decoder is finished with the shared bytes. Retain row offsets only
 // until this machine's requests have been resolved, before report rendering.
 machine index_machine_literals(
+    caps: AnalyzeCapacities,
     semantic: @[u8],
     block_count: u64,
     operation_count: u64,
@@ -2921,8 +3047,13 @@ machine index_machine_literals(
     views: @AnalyzeViews,
     shared_bytes: @mutable [u8]
 ) -> |scalar_literals|::Index
-    requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS
-    requires block_count <= MAX_BLOCKS
+    requires views.blk_op_counts.length >= caps.
+    blocks, views.blk_ops_starts.length >= caps.
+    blocks
+    requires block_count <= caps.
+    blocks
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     |scalar_literals|::build(semantic, @views.blk_ops_starts[..block_count], @views.blk_op_counts[..block_count], operation_count, shared_bytes)
 }
@@ -2984,6 +3115,7 @@ machine scan_block_claims_loop(
 }
 
 machine collect_machine_claims_blocks_loop(
+    caps: AnalyzeCapacities,
     block_index: u64,
     block_count: u64,
     semantic: @[u8],
@@ -2995,10 +3127,15 @@ machine collect_machine_claims_blocks_loop(
     views: @mutable AnalyzeViews,
     shared_bytes: @[u8]
 ) -> u64
-    requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS, views.claims.length >= 512u64
-    requires block_count <= MAX_BLOCKS, block_index <= block_count, claim_count <= 512
+    requires views.blk_op_counts.length >= caps.
+    blocks, views.blk_ops_starts.length >= caps.
+    blocks, views.claims.length >= 512u64
+    requires block_count <= caps.
+    blocks, block_index <= block_count, claim_count <= 512
     ensures result <= 512
     terminates by block_count - block_index
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: u64 = match block_index == block_count || claim_count == 512 {
         true -> claim_count,
@@ -3016,7 +3153,19 @@ machine collect_machine_claims_blocks_loop(
                 views,
                 shared_bytes
             );
-            collect_machine_claims_blocks_loop(block_index + 1, block_count, semantic, entry, callee_name, index, next_count, scratch, views, shared_bytes)
+            collect_machine_claims_blocks_loop(
+                caps,
+                block_index + 1,
+                block_count,
+                semantic,
+                entry,
+                callee_name,
+                index,
+                next_count,
+                scratch,
+                views,
+                shared_bytes
+            )
         }
     };
     outcome
@@ -3028,6 +3177,7 @@ data ClaimIndex [copy] {
 }
 
 machine index_activation_claims(
+    caps: AnalyzeCapacities,
     trace: @mutable |timings|::Trace,
     enabled: bool8,
     machine_count: u64,
@@ -3036,19 +3186,26 @@ machine index_activation_claims(
     views: @mutable AnalyzeViews,
     shared_bytes: @mutable [u8]
 ) -> ClaimIndex
-    requires views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS, views.blk_op_counts.length >= MAX_BLOCKS
-    requires views.blk_ops_starts.length >= MAX_BLOCKS, views.blk_term_offsets.length >= MAX_BLOCKS, views.claims.length >= 512u64
-    requires views.edge_offsets.length >= (MAX_BLOCKS + 1u64), views.edge_targets.length >= MAX_EDGES, views.machine_names.length >= 512u64
+    requires views.blk_ids.length >= caps.
+    blocks, views.blk_offsets.length >= caps.
+    blocks, views.blk_op_counts.length >= caps.
+    blocks
+    requires views.blk_ops_starts.length >= caps.
+    blocks, views.blk_term_offsets.length >= caps.
+    blocks, views.claims.length >= 512u64
+    requires views.edge_offsets.length >= (caps.blocks + 1u64), views.edge_targets.length >= caps.edges, views.machine_names.length >= 512u64
     requires machine_count <= 512
     ensures result.count <= 512
     reaches |time_host|::TimeHost
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: ClaimIndex = match enabled {
         false -> ClaimIndex { .. },
         true -> {
             let start: |timings|::Sample = |timings|::sample(trace.enabled);
-            let collected: ClaimIndex = collect_all_activation_claims_loop(0, machine_count, semantic, 0, scratch, views, shared_bytes);
+            let collected: ClaimIndex = collect_all_activation_claims_loop(caps, 0, machine_count, semantic, 0, scratch, views, shared_bytes);
             |alloc_rule|::sort_activation_claims(@mutable views.claims[..], 0, collected.count);
             // As in AllocationIndex::scratch_bytes, count the capacity of the claim index.
             |timings|::record(@mutable trace.parts.allocations, start, views.claims.length *% size_of::<|alloc_rule|::ActivationClaim>());
@@ -3059,6 +3216,7 @@ machine index_activation_claims(
 }
 
 machine collect_all_activation_claims_loop(
+    caps: AnalyzeCapacities,
     machine_index: u64,
     machine_count: u64,
     semantic: @[u8],
@@ -3067,23 +3225,31 @@ machine collect_all_activation_claims_loop(
     views: @mutable AnalyzeViews,
     shared_bytes: @mutable [u8]
 ) -> ClaimIndex
-    requires views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS, views.blk_op_counts.length >= MAX_BLOCKS
-    requires views.blk_ops_starts.length >= MAX_BLOCKS, views.blk_term_offsets.length >= MAX_BLOCKS, views.claims.length >= 512u64
-    requires views.edge_offsets.length >= (MAX_BLOCKS + 1u64), views.edge_targets.length >= MAX_EDGES, views.machine_names.length >= 512u64
+    requires views.blk_ids.length >= caps.
+    blocks, views.blk_offsets.length >= caps.
+    blocks, views.blk_op_counts.length >= caps.
+    blocks
+    requires views.blk_ops_starts.length >= caps.
+    blocks, views.blk_term_offsets.length >= caps.
+    blocks, views.claims.length >= 512u64
+    requires views.edge_offsets.length >= (caps.blocks + 1u64), views.edge_targets.length >= caps.edges, views.machine_names.length >= 512u64
     requires machine_count <= 512, machine_index <= machine_count, claim_count <= 512
     ensures result.count <= 512
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: ClaimIndex = match machine_index == machine_count || claim_count == 512 || machine_index >= views.machines.length {
         true -> ClaimIndex { count: claim_count, .. },
         false -> {
             let entry: |catalog|::MachineEntryRow = views.machines[machine_index];
             let machine_name: |model|::TextSlice = views.machine_names[machine_index];
-            let graph: MachineGraphResult = read_machine_graph(entry.body, semantic, scratch, views);
-            match graph.status == |codec|::CODEC_OK && graph.block_count <= MAX_BLOCKS {
-                false -> collect_all_activation_claims_loop(machine_index + 1, machine_count, semantic, claim_count, scratch, views, shared_bytes),
+            let graph: MachineGraphResult = read_machine_graph(caps, entry.body, semantic, scratch, views);
+            match graph.status == |codec|::CODEC_OK && graph.block_count <= caps.blocks {
+                false -> collect_all_activation_claims_loop(caps, machine_index + 1, machine_count, semantic, claim_count, scratch, views, shared_bytes),
                 true -> {
                     let index: |scalar_literals|::Index = index_machine_literals(
+                        caps,
                         semantic,
                         graph.block_count,
                         entry.body.operation_count,
@@ -3095,6 +3261,7 @@ machine collect_all_activation_claims_loop(
                         true -> ClaimIndex { failed_machine: entry.body.machine_id, .. },
                         false -> {
                             let next_count: u64 = collect_machine_claims_blocks_loop(
+                                caps,
                                 0,
                                 graph.block_count,
                                 semantic,
@@ -3106,7 +3273,7 @@ machine collect_all_activation_claims_loop(
                                 views,
                                 @shared_bytes[..]
                             );
-                            collect_all_activation_claims_loop(machine_index + 1, machine_count, semantic, next_count, scratch, views, shared_bytes)
+                            collect_all_activation_claims_loop(caps, machine_index + 1, machine_count, semantic, next_count, scratch, views, shared_bytes)
                         }
                     }
                 }
@@ -3489,6 +3656,7 @@ machine collect_block_allocations(
 }
 
 machine collect_cycle_allocations(
+    caps: AnalyzeCapacities,
     member: u64,
     end: u64,
     block_count: u64,
@@ -3501,13 +3669,21 @@ machine collect_cycle_allocations(
     shared_bytes: @[u8],
     text_pool: @mutable [u8]
 ) -> |alloc_rule|::AllocationCollectOutcome
-    requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS, views.claims.length >= 512u64
+    requires views.blk_op_counts.length >= caps.
+    blocks, views.blk_ops_starts.length >= caps.
+    blocks, views.claims.length >= 512u64
     requires views.findings.length >= 512u64, views.site_literals.length >= 513u64
-    requires views.regions.slots.length >= MAX_BLOCKS, views.regions.members.length >= MAX_BLOCKS
-    requires end <= MAX_BLOCKS, member <= end, block_count <= MAX_BLOCKS
+    requires views.regions.slots.length >= caps.
+    blocks, views.regions.members.length >= caps.
+    blocks
+    requires end <= caps.
+    blocks, member <= end, block_count <= caps.
+    blocks
     requires scan.machine_count <= 512, scan.boundary_count <= 512, scan.identity_count <= 16384, scan.identity_count <= identities.length
     requires scan.claim_count <= 512, !scan.cycle.checked_rankings
     terminates by end - member
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: |alloc_rule|::AllocationCollectOutcome = match member == end || (output.finding_count as u64) >= views.findings.length {
         true -> output,
@@ -3533,7 +3709,7 @@ machine collect_cycle_allocations(
                 },
                 false -> output
             };
-            collect_cycle_allocations(member + 1, end, block_count, semantic, scan, next, scratch, views, identities, shared_bytes, text_pool)
+            collect_cycle_allocations(caps, member + 1, end, block_count, semantic, scan, next, scratch, views, identities, shared_bytes, text_pool)
         }
     };
     outcome
@@ -3769,6 +3945,7 @@ data PlaceParamState [copy] {
 }
 
 machine collect_blocks_places_and_params_loop(
+    caps: AnalyzeCapacities,
     bidx: u64,
     bcount: u64,
     semantic: @[u8],
@@ -3776,12 +3953,18 @@ machine collect_blocks_places_and_params_loop(
     scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews
 ) -> PlaceParamState
-    requires views.blk_offsets.length >= MAX_BLOCKS, views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS
-    requires views.blk_param_ids.length >= 2048u64, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64), views.place_ids.length >= 1024u64
+    requires views.blk_offsets.length >= caps.
+    blocks, views.blk_op_counts.length >= caps.
+    blocks, views.blk_ops_starts.length >= caps.
+    blocks
+    requires views.blk_param_ids.length >= 2048u64, views.blk_param_offsets.length >= (caps.blocks + 1u64), views.place_ids.length >= 1024u64
     requires views.place_types.length >= 1024u64
-    requires bcount <= MAX_BLOCKS, bidx <= bcount, place_param_state.pcount <= 1024u64, place_param_state.bparam_used <= 2048u64
+    requires bcount <= caps.
+    blocks, bidx <= bcount, place_param_state.pcount <= 1024u64, place_param_state.bparam_used <= 2048u64
     ensures result.pcount <= 1024u64, result.bparam_used <= 2048u64
     terminates by bcount - bidx
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: PlaceParamState = match bidx >= bcount {
         true -> {
@@ -3845,6 +4028,7 @@ machine collect_blocks_places_and_params_loop(
                 places_after_parameters
             );
             collect_blocks_places_and_params_loop(
+                caps,
                 bidx + 1u64,
                 bcount,
                 semantic,
@@ -3861,17 +4045,24 @@ machine collect_blocks_places_and_params_loop(
 }
 
 machine collect_machine_places_and_block_params(
+    caps: AnalyzeCapacities,
     midx: u64,
     bcount: u64,
     semantic: @[u8],
     scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews
 ) -> u64
-    requires views.blk_offsets.length >= MAX_BLOCKS, views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS
-    requires views.blk_param_ids.length >= 2048u64, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64), views.place_ids.length >= 1024u64
+    requires views.blk_offsets.length >= caps.
+    blocks, views.blk_op_counts.length >= caps.
+    blocks, views.blk_ops_starts.length >= caps.
+    blocks
+    requires views.blk_param_ids.length >= 2048u64, views.blk_param_offsets.length >= (caps.blocks + 1u64), views.place_ids.length >= 1024u64
     requires views.place_types.length >= 1024u64
-    requires midx < 512u64, bcount <= MAX_BLOCKS
+    requires midx < 512u64, bcount <= caps.
+    blocks
     ensures result <= 1024u64
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let count: |catalog|::MachineEntryRow = match midx < views.machines.length {
         true -> views.machines[midx],
@@ -3908,6 +4099,7 @@ machine collect_machine_places_and_block_params(
         false -> places_after_result
     };
     let fin: PlaceParamState = collect_blocks_places_and_params_loop(
+        caps,
         0u64,
         bcount,
         semantic,
@@ -4036,6 +4228,7 @@ machine find_live_field_id_by_id_loop(
 }
 
 machine walk_prefix_type_from_wire_loop(
+    caps: AnalyzeCapacities,
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     remaining: u64,
@@ -4044,10 +4237,12 @@ machine walk_prefix_type_from_wire_loop(
     scratch: @AnalyzeScratch,
     views: @AnalyzeViews
 ) -> u64
-    requires views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS
-    requires views.field_struct_types.length >= MAX_FIELDS
-    requires type_count <= MAX_TYPES
+    requires views.declarations.length >= caps.types, views.field_identities.length >= caps.fields, views.field_specs.length >= caps.fields
+    requires views.field_struct_types.length >= caps.fields
+    requires type_count <= caps.types
     terminates by remaining
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: u64 = match remaining == 0u64 || current_type == 0u64 {
         true -> current_type,
@@ -4069,8 +4264,8 @@ machine walk_prefix_type_from_wire_loop(
                                     let next_type: u64 = match {
                                         tag.value == |places|::SEG_FIELD -> {
                                             let record: |layout|::RecordDeclSpec = views.declarations[position];
-                                            match |structural_type_wire|::is_record_storage_tag(shape_tag) && record.fields_start <= MAX_FIELDS
-                                                    && record.fields_count <= MAX_FIELDS - record.fields_start {
+                                            match |structural_type_wire|::is_record_storage_tag(shape_tag) && record.fields_start <= caps.fields
+                                                    && record.fields_count <= caps.fields - record.fields_start {
                                                 true ->
                                                     find_field_struct_type_by_identity_loop(
                                                         @views.field_identities[..],
@@ -4095,7 +4290,7 @@ machine walk_prefix_type_from_wire_loop(
                                             },
                                         _ -> 0u64
                                     };
-                                    walk_prefix_type_from_wire_loop(reader, semantic, remaining - 1u64, next_type, type_count, scratch, views)
+                                    walk_prefix_type_from_wire_loop(caps, reader, semantic, remaining - 1u64, next_type, type_count, scratch, views)
                                 }
                             }
                         }
@@ -4108,6 +4303,7 @@ machine walk_prefix_type_from_wire_loop(
 }
 
 machine resolve_collection_element_from_wire(
+    caps: AnalyzeCapacities,
     semantic: @[u8],
     root_place: u64,
     pcount: u64,
@@ -4117,9 +4313,11 @@ machine resolve_collection_element_from_wire(
     scratch: @AnalyzeScratch,
     views: @AnalyzeViews
 ) -> u64
-    requires views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS
-    requires views.field_struct_types.length >= MAX_FIELDS, views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64
-    requires pcount <= 1024u64, type_count <= MAX_TYPES
+    requires views.declarations.length >= caps.types, views.field_identities.length >= caps.fields, views.field_specs.length >= caps.fields
+    requires views.field_struct_types.length >= caps.fields, views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64
+    requires pcount <= 1024u64, type_count <= caps.types
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let root_type: u64 = lookup_place_type_loop(@views.place_ids[..], @views.place_types[..], 0u64, pcount, root_place);
     let outcome: u64 = match root_type == 0u64 {
@@ -4131,7 +4329,7 @@ machine resolve_collection_element_from_wire(
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: path_offset };
                     let scnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 1u64);
                     match scnt.status == |codec|::CODEC_OK && prefix_length <= scnt.value {
-                        true -> walk_prefix_type_from_wire_loop(@mutable reader, semantic, prefix_length, root_type, type_count, scratch, views),
+                        true -> walk_prefix_type_from_wire_loop(caps, @mutable reader, semantic, prefix_length, root_type, type_count, scratch, views),
                         false -> 0u64
                     }
                 }
@@ -4425,6 +4623,7 @@ data CollectionField [copy] {
 }
 
 machine collection_field(
+    caps: AnalyzeCapacities,
     type_count: u64,
     element_type: u64,
     path: PathSegRead,
@@ -4433,9 +4632,11 @@ machine collection_field(
     scratch: @AnalyzeScratch,
     views: @AnalyzeViews
 ) -> CollectionField
-    requires views.acc_segs.length >= 2048u64, views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS
-    requires views.field_specs.length >= MAX_FIELDS
-    requires type_count <= MAX_TYPES
+    requires views.acc_segs.length >= 2048u64, views.declarations.length >= caps.types, views.field_identities.length >= caps.fields
+    requires views.field_specs.length >= caps.fields
+    requires type_count <= caps.types
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: CollectionField = match type_count > views.structural_types.length {
         true -> CollectionField { .. },
@@ -4448,7 +4649,7 @@ machine collection_field(
                     let start: u64 = record.fields_start;
                     let end: u64 = start +| record.fields_count;
                     let segment: u64 = path.start +| field_offset;
-                    let field_id: u64 = match start <= end && end <= MAX_FIELDS {
+                    let field_id: u64 = match start <= end && end <= caps.fields {
                         false -> 0,
                         true ->
                             match {
@@ -4473,6 +4674,7 @@ machine collection_field(
 }
 
 machine decode_sparse_access_op(
+    caps: AnalyzeCapacities,
     operation: |rows|::Operation,
     block_id: u64,
     semantic: @[u8],
@@ -4482,11 +4684,13 @@ machine decode_sparse_access_op(
     scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews
 ) -> SparseOpDecodeOutcome
-    requires views.acc_segs.length >= 2048u64, views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS
-    requires views.field_specs.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS, views.place_ids.length >= 1024u64
+    requires views.acc_segs.length >= 2048u64, views.declarations.length >= caps.types, views.field_identities.length >= caps.fields
+    requires views.field_specs.length >= caps.fields, views.field_struct_types.length >= caps.fields, views.place_ids.length >= 1024u64
     requires views.place_types.length >= 1024u64
-    requires pcount <= 1024u64, tcount <= MAX_TYPES, segment_used <= 2048u64
+    requires pcount <= 1024u64, tcount <= caps.types, segment_used <= 2048u64
     ensures result.next_seg <= 2048u64
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let tag: u8 = operation.tag;
     let outcome: SparseOpDecodeOutcome = match {
@@ -4599,10 +4803,11 @@ machine decode_sparse_access_op(
                     }
             };
             let element_type: u64 = match access_path.ok {
-                true -> resolve_collection_element_from_wire(semantic, source_place, pcount, source_path_offset, source_path_length, tcount, scratch, views),
+                true ->
+                    resolve_collection_element_from_wire(caps, semantic, source_place, pcount, source_path_offset, source_path_length, tcount, scratch, views),
                 false -> 0u64
             };
-            let field: CollectionField = collection_field(tcount, element_type, access_path, 0, 0, scratch, views);
+            let field: CollectionField = collection_field(caps, tcount, element_type, access_path, 0, 0, scratch, views);
             SparseOpDecodeOutcome {
                 op: |access_rule|::CycleAccessOp {
                     operation_id: operation.identity,
@@ -4662,6 +4867,7 @@ machine decode_sparse_access_op(
             let element_type: u64 = match index_value_id.status == |codec|::CODEC_OK {
                 true ->
                     resolve_collection_element_from_wire(
+                        caps,
                         semantic,
                         destination_place.value,
                         pcount,
@@ -4673,7 +4879,7 @@ machine decode_sparse_access_op(
                     ),
                 false -> 0u64
             };
-            let field: CollectionField = collection_field(tcount, element_type, access_path, 0, 0, scratch, views);
+            let field: CollectionField = collection_field(caps, tcount, element_type, access_path, 0, 0, scratch, views);
             SparseOpDecodeOutcome {
                 op: |access_rule|::CycleAccessOp {
                     operation_id: operation.identity,
@@ -4740,14 +4946,14 @@ machine decode_sparse_access_op(
                 false -> access_path.count
             };
             let element_type: u64 = match access_path.ok && index_offset < access_path.count {
-                true -> resolve_collection_element_from_wire(semantic, root_place.value, pcount, path_offset, index_offset, tcount, scratch, views),
+                true -> resolve_collection_element_from_wire(caps, semantic, root_place.value, pcount, path_offset, index_offset, tcount, scratch, views),
                 false -> 0u64
             };
             let explicit_field: u64 = match is_field_store && field_operand.status == |codec|::CODEC_OK {
                 true -> field_operand.value,
                 false -> 0
             };
-            let field: CollectionField = collection_field(tcount, element_type, access_path, index_offset +| 1, explicit_field, scratch, views);
+            let field: CollectionField = collection_field(caps, tcount, element_type, access_path, index_offset +| 1, explicit_field, scratch, views);
             SparseOpDecodeOutcome {
                 op: |access_rule|::CycleAccessOp {
                     operation_id: operation.identity,
@@ -4865,6 +5071,7 @@ data SparseOpDecodeOutcome [copy] {
 }
 
 machine extract_sparse_block_ops_loop(
+    caps: AnalyzeCapacities,
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     remaining: u64,
@@ -4876,14 +5083,16 @@ machine extract_sparse_block_ops_loop(
     views: @mutable AnalyzeViews
 ) -> SparseExtractState
     requires views.acc_ops.length >= 1024u64, views.acc_scalar_ops.length >= 1024u64, views.acc_segs.length >= 2048u64
-    requires views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS
-    requires views.field_struct_types.length >= MAX_FIELDS, views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64
-    requires pcount <= 1024u64, tcount <= MAX_TYPES
+    requires views.declarations.length >= caps.types, views.field_identities.length >= caps.fields, views.field_specs.length >= caps.fields
+    requires views.field_struct_types.length >= caps.fields, views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64
+    requires pcount <= 1024u64, tcount <= caps.types
     requires sparse_extract_state.blk_count <= 256u64, sparse_extract_state.op_count <= 1024u64, sparse_extract_state.seg_count <= 2048u64
     requires sparse_extract_state.scalar_op_count <= 1024u64, sparse_extract_state.param_fwd_count <= 2048u64
     ensures result.blk_count <= 256u64, result.op_count <= 1024u64, result.seg_count <= 2048u64
     ensures result.scalar_op_count <= 1024u64, result.param_fwd_count <= 2048u64
     terminates by remaining
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: SparseExtractState = match remaining == 0u64 || !sparse_extract_state.ok {
         true -> sparse_extract_state,
@@ -4901,6 +5110,7 @@ machine extract_sparse_block_ops_loop(
                     },
                 false -> {
                     let dec: SparseOpDecodeOutcome = decode_sparse_access_op(
+                        caps,
                         operation,
                         block_id,
                         semantic,
@@ -4961,7 +5171,7 @@ machine extract_sparse_block_ops_loop(
                         scalar_op_count: next_sc,
                         param_fwd_count: sparse_extract_state.param_fwd_count
                     };
-                    extract_sparse_block_ops_loop(reader, semantic, remaining - 1u64, block_id, pcount, tcount, next_st, scratch, views)
+                    extract_sparse_block_ops_loop(caps, reader, semantic, remaining - 1u64, block_id, pcount, tcount, next_st, scratch, views)
                 }
             }
         }
@@ -5073,6 +5283,7 @@ machine record_edge_param_fwds_loop(
 }
 
 machine decode_sparse_successor_edge(
+    caps: AnalyzeCapacities,
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     bcount: u64,
@@ -5080,9 +5291,12 @@ machine decode_sparse_successor_edge(
     scratch: @AnalyzeScratch,
     views: @mutable AnalyzeViews
 ) -> EdgeSparseOutcome
-    requires views.acc_param_fwds.length >= 2048u64, views.blk_param_ids.length >= 2048u64, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64)
-    requires bcount <= MAX_BLOCKS, pf_used <= 2048u64
+    requires views.acc_param_fwds.length >= 2048u64, views.blk_param_ids.length >= 2048u64, views.blk_param_offsets.length >= (caps.blocks + 1u64)
+    requires bcount <= caps.
+    blocks, pf_used <= 2048u64
     ensures result.next_pf <= 2048u64
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let eid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let tid: |wire|::ReadU64Result = match eid.status == |codec|::CODEC_OK {
@@ -5149,6 +5363,7 @@ machine decode_sparse_successor_edge(
 }
 
 machine extract_cycle_sparse_loop(
+    caps: AnalyzeCapacities,
     member: u64,
     end: u64,
     bcount: u64,
@@ -5160,18 +5375,27 @@ machine extract_cycle_sparse_loop(
     views: @mutable AnalyzeViews
 ) -> SparseExtractState
     requires views.acc_blocks.length >= 256u64, views.acc_ops.length >= 1024u64, views.acc_param_fwds.length >= 2048u64
-    requires views.acc_scalar_ops.length >= 1024u64, views.acc_segs.length >= 2048u64, views.blk_op_counts.length >= MAX_BLOCKS
-    requires views.blk_ops_starts.length >= MAX_BLOCKS, views.blk_param_ids.length >= 2048u64, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64)
-    requires views.blk_term_offsets.length >= MAX_BLOCKS, views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS
-    requires views.field_specs.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS, views.place_ids.length >= 1024u64
+    requires views.acc_scalar_ops.length >= 1024u64, views.acc_segs.length >= 2048u64, views.blk_op_counts.length >= caps.
+    blocks
+    requires views.blk_ops_starts.length >= caps.
+    blocks, views.blk_param_ids.length >= 2048u64, views.blk_param_offsets.length >= (caps.blocks + 1u64)
+    requires views.blk_term_offsets.length >= caps.
+    blocks, views.declarations.length >= caps.types, views.field_identities.length >= caps.fields
+    requires views.field_specs.length >= caps.fields, views.field_struct_types.length >= caps.fields, views.place_ids.length >= 1024u64
     requires views.place_types.length >= 1024u64
-    requires views.regions.slots.length >= MAX_BLOCKS, views.regions.members.length >= MAX_BLOCKS
-    requires end <= MAX_BLOCKS, member <= end, bcount <= MAX_BLOCKS, pcount <= 1024u64, tcount <= MAX_TYPES
+    requires views.regions.slots.length >= caps.
+    blocks, views.regions.members.length >= caps.
+    blocks
+    requires end <= caps.
+    blocks, member <= end, bcount <= caps.
+    blocks, pcount <= 1024u64, tcount <= caps.types
     requires sparse_extract_state.blk_count <= 256u64, sparse_extract_state.op_count <= 1024u64, sparse_extract_state.seg_count <= 2048u64
     requires sparse_extract_state.scalar_op_count <= 1024u64, sparse_extract_state.param_fwd_count <= 2048u64
     ensures result.blk_count <= 256u64, result.op_count <= 1024u64, result.seg_count <= 2048u64
     ensures result.scalar_op_count <= 1024u64, result.param_fwd_count <= 2048u64
     terminates by end - member
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: SparseExtractState = match member >= end || !sparse_extract_state.ok {
         true -> sparse_extract_state,
@@ -5192,6 +5416,7 @@ machine extract_cycle_sparse_loop(
                     let operations_start: u64 = sparse_extract_state.op_count;
                     mutable rop: |wire|::WireReader = |wire|::WireReader { offset: views.blk_ops_starts[slot] };
                     let after_operations: SparseExtractState = extract_sparse_block_ops_loop(
+                        caps,
                         @mutable rop,
                         semantic,
                         views.blk_op_counts[slot],
@@ -5215,7 +5440,7 @@ machine extract_cycle_sparse_loop(
                             };
                             let edge_output: EdgeSparseOutcome = match {
                                 term_kind == |access_rule|::ACCESS_TERM_JUMP ->
-                                    decode_sparse_successor_edge(@mutable rt, semantic, bcount, after_operations.param_fwd_count, scratch, views),
+                                    decode_sparse_successor_edge(caps, @mutable rt, semantic, bcount, after_operations.param_fwd_count, scratch, views),
                                 term_kind == |access_rule|::ACCESS_TERM_CONDITIONAL -> {
                                     let condition_id: |wire|::ReadU64Result = |wire|::read_id(@mutable rt, semantic);
                                     match condition_id.status != |codec|::CODEC_OK {
@@ -5226,6 +5451,7 @@ machine extract_cycle_sparse_loop(
                                             },
                                         false -> {
                                             let true_successor: EdgeSparseOutcome = decode_sparse_successor_edge(
+                                                caps,
                                                 @mutable rt,
                                                 semantic,
                                                 bcount,
@@ -5237,6 +5463,7 @@ machine extract_cycle_sparse_loop(
                                                 true -> true_successor,
                                                 false -> {
                                                     let false_successor: EdgeSparseOutcome = decode_sparse_successor_edge(
+                                                        caps,
                                                         @mutable rt,
                                                         semantic,
                                                         bcount,
@@ -5279,7 +5506,7 @@ machine extract_cycle_sparse_loop(
                             };
                             match next_st.blk_count <= 256u64 && next_st.op_count <= 1024u64 && next_st.seg_count <= 2048u64 && next_st.scalar_op_count <= 1024u64
                                     && next_st.param_fwd_count <= 2048u64 {
-                                true -> extract_cycle_sparse_loop(member + 1u64, end, bcount, pcount, tcount, semantic, next_st, scratch, views),
+                                true -> extract_cycle_sparse_loop(caps, member + 1u64, end, bcount, pcount, tcount, semantic, next_st, scratch, views),
                                 false -> after_operations
                             }
                         }
@@ -5325,6 +5552,7 @@ machine report_cycle_failure(
 }
 
 machine analyze_cycle_regions(
+    caps: AnalyzeCapacities,
     trace: @mutable |timings|::Trace,
     group: u64,
     count: u64,
@@ -5350,19 +5578,28 @@ machine analyze_cycle_regions(
     requires views.acc_blocks.length >= 256u64, views.acc_direct.length >= 512u64, views.acc_ops.length >= 1024u64
     requires views.acc_param_fwds.length >= 2048u64, views.acc_pending.length >= 2048u64, views.acc_scalar_ops.length >= 1024u64
     requires views.acc_seen.length >= 2048u64, views.acc_segs.length >= 2048u64, views.acc_transfers.length >= 2048u64
-    requires views.acc_units.length >= 512u64, views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS
-    requires views.blk_param_ids.length >= 2048u64, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64), views.blk_term_offsets.length >= MAX_BLOCKS
-    requires views.claims.length >= 512u64, views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS
-    requires views.field_specs.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS, views.findings.length >= 512u64
+    requires views.acc_units.length >= 512u64, views.blk_op_counts.length >= caps.
+    blocks, views.blk_ops_starts.length >= caps.
+    blocks
+    requires views.blk_param_ids.length >= 2048u64, views.blk_param_offsets.length >= (caps.blocks + 1u64), views.blk_term_offsets.length >= caps.
+    blocks
+    requires views.claims.length >= 512u64, views.declarations.length >= caps.types, views.field_identities.length >= caps.fields
+    requires views.field_specs.length >= caps.fields, views.field_struct_types.length >= caps.fields, views.findings.length >= 512u64
     requires views.machine_names.length >= 512u64, views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64
-    requires views.placements_scratch.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES, views.site_literals.length >= 513u64
-    requires views.regions.offsets.length >= (MAX_BLOCKS + 1u64), views.regions.members.length >= MAX_BLOCKS, views.regions.slots.length >= MAX_BLOCKS
-    requires bcount <= MAX_BLOCKS, group <= count, count <= MAX_BLOCKS
+    requires views.placements_scratch.length >= caps.fields, views.records_scratch.length >= caps.types, views.site_literals.length >= 513u64
+    requires views.regions.offsets.length >= (caps.blocks + 1u64), views.regions.members.length >= caps.
+    blocks, views.regions.slots.length >= caps.
+    blocks
+    requires bcount <= caps.
+    blocks, group <= count, count <= caps.
+    blocks
     requires mcount <= 512u64, midx < mcount, boundary_count <= 512u64, id_count <= 16384u64, id_count <= identities.length
     requires claim_count <= 512u64, place_count <= 1024u64
-    requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
+    requires lctx.type_count <= caps.types, lctx.record_count <= caps.types
     reaches |time_host|::TimeHost
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: CyclePassState = match {
         group == count || midx >= views.machines.length -> state,
@@ -5393,6 +5630,7 @@ machine analyze_cycle_regions(
                             },
                         true -> {
                             let accesses: SparseExtractState = extract_cycle_sparse_loop(
+                                caps,
                                 start,
                                 end,
                                 bcount,
@@ -5481,6 +5719,7 @@ machine analyze_cycle_regions(
                                 claim_count: claim_count
                             };
                             let allocation: |alloc_rule|::AllocationCollectOutcome = collect_cycle_allocations(
+                                caps,
                                 start,
                                 end,
                                 bcount,
@@ -5507,6 +5746,7 @@ machine analyze_cycle_regions(
                         }
                     };
                     analyze_cycle_regions(
+                        caps,
                         trace,
                         group + 1,
                         count,
@@ -5537,6 +5777,7 @@ machine analyze_cycle_regions(
 }
 
 machine analyze_single_machine_cycles(
+    caps: AnalyzeCapacities,
     trace: @mutable |timings|::Trace,
     midx: u64,
     mcount: u64,
@@ -5557,28 +5798,37 @@ machine analyze_single_machine_cycles(
     requires views.acc_blocks.length >= 256u64, views.acc_direct.length >= 512u64, views.acc_ops.length >= 1024u64
     requires views.acc_param_fwds.length >= 2048u64, views.acc_pending.length >= 2048u64, views.acc_scalar_ops.length >= 1024u64
     requires views.acc_seen.length >= 2048u64, views.acc_segs.length >= 2048u64, views.acc_transfers.length >= 2048u64
-    requires views.acc_units.length >= 512u64, views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS
-    requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS, views.blk_param_ids.length >= 2048u64
-    requires views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64), views.blk_term_offsets.length >= MAX_BLOCKS, views.claims.length >= 512u64
-    requires views.declarations.length >= MAX_TYPES, views.edge_offsets.length >= (MAX_BLOCKS + 1u64), views.edge_targets.length >= MAX_EDGES
-    requires views.entry_bodies.length >= 512u64, views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS
-    requires views.field_struct_types.length >= MAX_FIELDS, views.findings.length >= 512u64, views.machine_names.length >= 512u64
-    requires views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64, views.placements_scratch.length >= MAX_FIELDS
-    requires views.records_scratch.length >= MAX_TYPES, views.site_literals.length >= 513u64
-    requires views.regions.offsets.length >= (MAX_BLOCKS + 1u64), views.regions.members.length >= MAX_BLOCKS, views.regions.slots.length >= MAX_BLOCKS
+    requires views.acc_units.length >= 512u64, views.blk_ids.length >= caps.
+    blocks, views.blk_offsets.length >= caps.
+    blocks
+    requires views.blk_op_counts.length >= caps.
+    blocks, views.blk_ops_starts.length >= caps.
+    blocks, views.blk_param_ids.length >= 2048u64
+    requires views.blk_param_offsets.length >= (caps.blocks + 1u64), views.blk_term_offsets.length >= caps.
+    blocks, views.claims.length >= 512u64
+    requires views.declarations.length >= caps.types, views.edge_offsets.length >= (caps.blocks + 1u64), views.edge_targets.length >= caps.edges
+    requires views.entry_bodies.length >= 512u64, views.field_identities.length >= caps.fields, views.field_specs.length >= caps.fields
+    requires views.field_struct_types.length >= caps.fields, views.findings.length >= 512u64, views.machine_names.length >= 512u64
+    requires views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64, views.placements_scratch.length >= caps.fields
+    requires views.records_scratch.length >= caps.types, views.site_literals.length >= 513u64
+    requires views.regions.offsets.length >= (caps.blocks + 1u64), views.regions.members.length >= caps.
+    blocks, views.regions.slots.length >= caps.
+    blocks
     requires mcount <= 512u64, midx < mcount, boundary_count <= 512u64, id_count <= 16384u64, id_count <= identities.length, claim_count <= 512u64
-    requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
+    requires lctx.type_count <= caps.types, lctx.record_count <= caps.types
     reaches |time_host|::TimeHost
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let entry: |catalog|::MachineEntryRow = match midx < views.machines.length {
         true -> views.machines[midx],
         false -> |catalog|::MachineEntryRow { .. }
     };
-    let graph: MachineGraphResult = read_machine_graph(entry.body, semantic, scratch, views);
+    let graph: MachineGraphResult = read_machine_graph(caps, entry.body, semantic, scratch, views);
     let block_count: u64 = graph.block_count;
     let outcome: CyclePassState = match {
-        graph.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG || graph.edge_count > MAX_EDGES || block_count > MAX_BLOCKS ->
+        graph.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG || graph.edge_count > caps.edges || block_count > caps.blocks ->
             cycle_failure(entry.body.machine_id, |control_cycles|::Outcome::Capacity),
         graph.status != |codec|::CODEC_OK -> cycle_failure(entry.body.machine_id, |control_cycles|::Outcome::InvalidGraph),
         _ -> {
@@ -5597,16 +5847,17 @@ machine analyze_single_machine_cycles(
             );
             match result {
                 |control_cycles|::Outcome::Ready { count } if count == 0 -> ps,
-                |control_cycles|::Outcome::Ready { count } if count <= MAX_BLOCKS -> {
+                |control_cycles|::Outcome::Ready { count } if count <= caps.blocks -> {
                     let literal_index: |scalar_literals|::Index = match config.allocations {
-                        true -> index_machine_literals(semantic, block_count, entry.body.operation_count, scratch, views, shared_bytes),
+                        true -> index_machine_literals(caps, semantic, block_count, entry.body.operation_count, scratch, views, shared_bytes),
                         false -> |scalar_literals|::Index { .. }
                     };
                     let place_count: u64 = match config.sparse {
-                        true -> collect_machine_places_and_block_params(midx, block_count, semantic, scratch, views),
+                        true -> collect_machine_places_and_block_params(caps, midx, block_count, semantic, scratch, views),
                         false -> 0u64
                     };
                     analyze_cycle_regions(
+                        caps,
                         trace,
                         0,
                         count,
@@ -5638,6 +5889,7 @@ machine analyze_single_machine_cycles(
 }
 
 machine analyze_all_machine_cycles_loop(
+    caps: AnalyzeCapacities,
     trace: @mutable |timings|::Trace,
     index: u64,
     mcount: u64,
@@ -5658,19 +5910,28 @@ machine analyze_all_machine_cycles_loop(
     requires views.acc_blocks.length >= 256u64, views.acc_direct.length >= 512u64, views.acc_ops.length >= 1024u64
     requires views.acc_param_fwds.length >= 2048u64, views.acc_pending.length >= 2048u64, views.acc_scalar_ops.length >= 1024u64
     requires views.acc_seen.length >= 2048u64, views.acc_segs.length >= 2048u64, views.acc_transfers.length >= 2048u64
-    requires views.acc_units.length >= 512u64, views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS
-    requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS, views.blk_param_ids.length >= 2048u64
-    requires views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64), views.blk_term_offsets.length >= MAX_BLOCKS, views.claims.length >= 512u64
-    requires views.declarations.length >= MAX_TYPES, views.edge_offsets.length >= (MAX_BLOCKS + 1u64), views.edge_targets.length >= MAX_EDGES
-    requires views.entry_bodies.length >= 512u64, views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS
-    requires views.field_struct_types.length >= MAX_FIELDS, views.findings.length >= 512u64, views.machine_names.length >= 512u64
-    requires views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64, views.placements_scratch.length >= MAX_FIELDS
-    requires views.records_scratch.length >= MAX_TYPES, views.site_literals.length >= 513u64
-    requires views.regions.offsets.length >= (MAX_BLOCKS + 1u64), views.regions.members.length >= MAX_BLOCKS, views.regions.slots.length >= MAX_BLOCKS
+    requires views.acc_units.length >= 512u64, views.blk_ids.length >= caps.
+    blocks, views.blk_offsets.length >= caps.
+    blocks
+    requires views.blk_op_counts.length >= caps.
+    blocks, views.blk_ops_starts.length >= caps.
+    blocks, views.blk_param_ids.length >= 2048u64
+    requires views.blk_param_offsets.length >= (caps.blocks + 1u64), views.blk_term_offsets.length >= caps.
+    blocks, views.claims.length >= 512u64
+    requires views.declarations.length >= caps.types, views.edge_offsets.length >= (caps.blocks + 1u64), views.edge_targets.length >= caps.edges
+    requires views.entry_bodies.length >= 512u64, views.field_identities.length >= caps.fields, views.field_specs.length >= caps.fields
+    requires views.field_struct_types.length >= caps.fields, views.findings.length >= 512u64, views.machine_names.length >= 512u64
+    requires views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64, views.placements_scratch.length >= caps.fields
+    requires views.records_scratch.length >= caps.types, views.site_literals.length >= 513u64
+    requires views.regions.offsets.length >= (caps.blocks + 1u64), views.regions.members.length >= caps.
+    blocks, views.regions.slots.length >= caps.
+    blocks
     requires mcount <= 512u64, index <= mcount, boundary_count <= 512u64, id_count <= 16384u64, id_count <= identities.length, claim_count <= 512u64
-    requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
+    requires lctx.type_count <= caps.types, lctx.record_count <= caps.types
     reaches |time_host|::TimeHost
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: CyclePassState = match index >= mcount || ps.failed_machine != 0 {
         true -> ps,
@@ -5678,6 +5939,7 @@ machine analyze_all_machine_cycles_loop(
             let graph_start: |timings|::Sample = |timings|::sample(trace.enabled);
             let before_rules: u64 = |timings|::rule_time(trace);
             let next_ps: CyclePassState = analyze_single_machine_cycles(
+                caps,
                 trace,
                 index,
                 mcount,
@@ -5697,6 +5959,7 @@ machine analyze_all_machine_cycles_loop(
             );
             |timings|::record_machine(trace, graph_start, before_rules);
             analyze_all_machine_cycles_loop(
+                caps,
                 trace,
                 index + 1u64,
                 mcount,
@@ -5808,6 +6071,107 @@ machine execute_artifact(
 
 // Both inputs reach this point as Psi bytes. Only a source publication
 // supplies a line count and only a saved artifact may specify an input cap.
+machine run_analysis_with_extra_caps(
+    caps: AnalyzeCapacities,
+    trace: @mutable |timings|::Trace,
+    request: |invocation|::AnalyzeRequest,
+    target_profile: u8,
+    has_source_lines: bool8,
+    source_lines: u64,
+    summary: |module_inspection|::ModuleSummary,
+    artifact_bytes: @[u8],
+    scratch: @mutable AnalyzeScratch,
+    catalog_buffers: @AnalyzeCatalogBuffers,
+    buffers: @mutable AnalyzeDynamicBuffers
+) -> i32
+    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    let caps_ok: bool8 = caps.types <= ANALYZE_CAPACITY_ENVELOPE && caps.fields <= ANALYZE_CAPACITY_ENVELOPE && caps.blocks <= ANALYZE_CAPACITY_ENVELOPE
+        && caps.edges <= ANALYZE_CAPACITY_ENVELOPE && |dynamic_buffer|::ensure_len_zeroed_in_place::<|model|::Field>(
+        @mutable buffers.padding_fields,
+        caps.fields
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable buffers.padding_orders, caps.fields);
+    let outcome: i32 = match caps_ok {
+        false -> {
+            |stderr|::ErrorConsole::write_line("cannot analyze program: virtual memory allocation failed");
+            1i32
+        },
+        true ->
+            match alloc_analyze_extra(caps) {
+                AnalyzeExtraBuffersOutcome::Failed -> {
+                    |stderr|::ErrorConsole::write_line("cannot analyze program: virtual memory allocation failed");
+                    1i32
+                },
+                AnalyzeExtraBuffersOutcome::Ok { buffers as owned_extra } -> {
+                    mutable extra: AnalyzeExtraBuffers = move owned_extra;
+                    let code: i32 = blocks? run_analysis_with_borrowed_views(
+                        caps,
+                        trace,
+                        request,
+                        target_profile,
+                        has_source_lines,
+                        source_lines,
+                        summary,
+                        artifact_bytes,
+                        scratch,
+                        @mutable extra,
+                        catalog_buffers,
+                        buffers
+                    );
+                    release_analyze_extra(move extra);
+                    match {
+                        code == ANALYZE_RETRY_GROW_FIELDS && caps.fields <= ANALYZE_CAPACITY_ENVELOPE / 2u64 ->
+                            blocks? run_analysis_with_extra_caps(
+                                AnalyzeCapacities {
+                                    types: caps.types,
+                                    fields: caps.fields * 2u64,
+                                    blocks: caps.blocks,
+                                    edges: caps.edges
+                                },
+                                trace,
+                                request,
+                                target_profile,
+                                has_source_lines,
+                                source_lines,
+                                summary,
+                                artifact_bytes,
+                                scratch,
+                                catalog_buffers,
+                                buffers
+                            ),
+                        code == ANALYZE_RETRY_GROW_GRAPH && caps.blocks <= ANALYZE_CAPACITY_ENVELOPE / 2u64 && caps.edges <= ANALYZE_CAPACITY_ENVELOPE / 2u64 ->
+                            blocks? run_analysis_with_extra_caps(
+                                AnalyzeCapacities {
+                                    types: caps.types,
+                                    fields: caps.fields,
+                                    blocks: caps.blocks * 2u64,
+                                    edges: caps.edges * 2u64
+                                },
+                                trace,
+                                request,
+                                target_profile,
+                                has_source_lines,
+                                source_lines,
+                                summary,
+                                artifact_bytes,
+                                scratch,
+                                catalog_buffers,
+                                buffers
+                            ),
+                        code == ANALYZE_RETRY_GROW_FIELDS || code == ANALYZE_RETRY_GROW_GRAPH -> {
+                            |stderr|::ErrorConsole::write_line("cannot analyze program: artifact exceeds virtual memory capacity");
+                            1i32
+                        },
+                        _ -> code
+                    }
+                }
+            }
+    };
+    outcome
+}
+
 machine run_analysis_with_extra(
     trace: @mutable |timings|::Trace,
     request: |invocation|::AnalyzeRequest,
@@ -5824,31 +6188,29 @@ machine run_analysis_with_extra(
     blocks?
     terminates?
 {
-    let outcome: i32 = match alloc_analyze_extra() {
-        AnalyzeExtraBuffersOutcome::Failed -> {
-            |stderr|::ErrorConsole::write_line("cannot analyze program: virtual memory allocation failed");
-            1i32
-        },
-        AnalyzeExtraBuffersOutcome::Ok { buffers as owned_extra } -> {
-            mutable extra: AnalyzeExtraBuffers = move owned_extra;
-            let code: i32 = blocks? run_analysis_with_borrowed_views(
-                trace,
-                request,
-                target_profile,
-                has_source_lines,
-                source_lines,
-                summary,
-                artifact_bytes,
-                scratch,
-                @mutable extra,
-                catalog_buffers,
-                buffers
-            );
-            release_analyze_extra(move extra);
-            code
-        }
+    let initial_types: u64 = match summary.counts.structural_type_count > ANALYZE_INITIAL_TYPES {
+        true -> summary.counts.structural_type_count,
+        false -> ANALYZE_INITIAL_TYPES
     };
-    outcome
+    let initial_caps: AnalyzeCapacities = AnalyzeCapacities {
+        types: initial_types,
+        fields: ANALYZE_INITIAL_FIELDS,
+        blocks: ANALYZE_INITIAL_BLOCKS,
+        edges: ANALYZE_INITIAL_EDGES
+    };
+    blocks? run_analysis_with_extra_caps(
+        initial_caps,
+        trace,
+        request,
+        target_profile,
+        has_source_lines,
+        source_lines,
+        summary,
+        artifact_bytes,
+        scratch,
+        catalog_buffers,
+        buffers
+    )
 }
 
 machine inspect_and_analyze_with_buffers(
@@ -6018,6 +6380,7 @@ data LayoutPass [copy] {
 }
 
 machine analyze_layout(
+    caps: AnalyzeCapacities,
     trace: @mutable |timings|::Trace,
     config: |model|::Config,
     target_family: u8,
@@ -6033,13 +6396,15 @@ machine analyze_layout(
     padding_fields: @mutable [|model|::Field],
     padding_orders: @mutable [u32]
 ) -> LayoutPass
-    requires views.constraint_field_refs.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES
-    requires views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS
-    requires views.findings.length >= 512u64, views.placements_scratch.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES
-    requires views.type_shapes.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES, views.external_roots.length >= MAX_TYPES
-    requires type_count <= MAX_TYPES, identity_count <= 16384, identity_count <= identities.length
+    requires views.constraint_field_refs.length >= caps.fields, views.constraint_nodes.length >= caps.types, views.declarations.length >= caps.types
+    requires views.field_identities.length >= caps.fields, views.field_specs.length >= caps.fields, views.field_struct_types.length >= caps.fields
+    requires views.findings.length >= 512u64, views.placements_scratch.length >= caps.fields, views.records_scratch.length >= caps.types
+    requires views.type_shapes.length >= caps.types, views.visited_scratch.length >= caps.types, views.external_roots.length >= caps.types
+    requires type_count <= caps.types, identity_count <= 16384, identity_count <= identities.length
     reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: LayoutPass = match {
         !config.padding && !config.sparse -> LayoutPass { status: |layout|::LAYOUT_OK, text_used: text_used, .. },
@@ -6048,11 +6413,12 @@ machine analyze_layout(
         _ -> {
             mutable extraction: ExtractState = ExtractState { padding: config.padding, text_used: text_used, .. };
             |layout_reader|::resolve_type_shapes(semantic, @views.structural_types[..type_count], @mutable views.type_shapes[..type_count]);
-            build_decl_specs_loop(0, type_count, semantic, identity_count, scratch, views, identities, text_pool, @mutable extraction);
-            match extraction.failed || extraction.field_count > MAX_FIELDS || extraction.constraint_count > MAX_FIELDS {
+            build_decl_specs_loop(caps, 0, type_count, semantic, identity_count, scratch, views, identities, text_pool, @mutable extraction);
+            match extraction.failed || extraction.field_count > caps.fields || extraction.constraint_count > caps.fields {
                 true -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
                 false -> {
                     measure_layout(
+                        caps,
                         trace,
                         config,
                         target_family,
@@ -6074,6 +6440,7 @@ machine analyze_layout(
 }
 
 machine measure_layout(
+    caps: AnalyzeCapacities,
     trace: @mutable |timings|::Trace,
     config: |model|::Config,
     target_family: u8,
@@ -6087,13 +6454,15 @@ machine measure_layout(
     padding_fields: @mutable [|model|::Field],
     padding_orders: @mutable [u32]
 ) -> LayoutPass
-    requires views.constraint_field_refs.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES
-    requires views.field_specs.length >= MAX_FIELDS, views.findings.length >= 512u64, views.placements_scratch.length >= MAX_FIELDS
-    requires views.records_scratch.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES, views.external_roots.length >= MAX_TYPES
-    requires type_count <= MAX_TYPES, identity_count <= 16384
-    requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS
+    requires views.constraint_field_refs.length >= caps.fields, views.constraint_nodes.length >= caps.types, views.declarations.length >= caps.types
+    requires views.field_specs.length >= caps.fields, views.findings.length >= 512u64, views.placements_scratch.length >= caps.fields
+    requires views.records_scratch.length >= caps.types, views.visited_scratch.length >= caps.types, views.external_roots.length >= caps.types
+    requires type_count <= caps.types, identity_count <= 16384
+    requires extraction.field_count <= caps.fields, extraction.constraint_count <= caps.fields
     reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let layout_start: |timings|::Sample = |timings|::sample(trace.enabled);
     let built: |layout|::BuildLayoutsOutcome = |layout|::build_layouts(
@@ -6112,7 +6481,7 @@ machine measure_layout(
     };
     transition {
         built.status != |layout|::LAYOUT_OK -> LayoutPass { status: built.status, .. },
-        built.record_count > MAX_TYPES || built.placement_count > MAX_FIELDS -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
+        built.record_count > caps.types || built.placement_count > caps.fields -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
         !config.padding -> LayoutPass {
                 status: |layout|::LAYOUT_OK,
                 records: records,
@@ -6121,6 +6490,7 @@ machine measure_layout(
             },
         _ ->
             analyze_padding(
+                caps,
                 trace,
                 config,
                 semantic,
@@ -6138,6 +6508,7 @@ machine measure_layout(
 }
 
 machine analyze_padding_with_buffers(
+    caps: AnalyzeCapacities,
     trace: @mutable |timings|::Trace,
     config: |model|::Config,
     semantic: @[u8],
@@ -6155,13 +6526,15 @@ machine analyze_padding_with_buffers(
     ordering_work_buffer: @mutable [u32],
     subset_work_buffer: @mutable [|ordering|::SubsetBest]
 ) -> LayoutPass
-    requires views.constraint_field_refs.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES
-    requires views.field_specs.length >= MAX_FIELDS, views.findings.length >= 512u64, views.placements_scratch.length >= MAX_FIELDS
-    requires views.records_scratch.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES, views.external_roots.length >= MAX_TYPES
-    requires records.type_count <= MAX_TYPES, records.record_count <= MAX_TYPES, identity_count <= 16384
-    requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS, placement_count <= MAX_FIELDS
+    requires views.constraint_field_refs.length >= caps.fields, views.constraint_nodes.length >= caps.types, views.declarations.length >= caps.types
+    requires views.field_specs.length >= caps.fields, views.findings.length >= 512u64, views.placements_scratch.length >= caps.fields
+    requires views.records_scratch.length >= caps.types, views.visited_scratch.length >= caps.types, views.external_roots.length >= caps.types
+    requires records.type_count <= caps.types, records.record_count <= caps.types, identity_count <= 16384
+    requires extraction.field_count <= caps.fields, extraction.constraint_count <= caps.fields, placement_count <= caps.fields
     reaches |time_host|::TimeHost
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     let outcome: LayoutPass = match identity_count > constrained_buffer.length || records.type_count > views.structural_types.length {
         true -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
@@ -6227,6 +6600,7 @@ machine analyze_padding_with_buffers(
 }
 
 machine analyze_padding(
+    caps: AnalyzeCapacities,
     trace: @mutable |timings|::Trace,
     config: |model|::Config,
     semantic: @[u8],
@@ -6240,19 +6614,22 @@ machine analyze_padding(
     padding_fields: @mutable [|model|::Field],
     padding_orders: @mutable [u32]
 ) -> LayoutPass
-    requires views.constraint_field_refs.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES
-    requires views.field_specs.length >= MAX_FIELDS, views.findings.length >= 512u64, views.placements_scratch.length >= MAX_FIELDS
-    requires views.records_scratch.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES, views.external_roots.length >= MAX_TYPES
-    requires records.type_count <= MAX_TYPES, records.record_count <= MAX_TYPES, identity_count <= 16384
-    requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS, placement_count <= MAX_FIELDS
+    requires views.constraint_field_refs.length >= caps.fields, views.constraint_nodes.length >= caps.types, views.declarations.length >= caps.types
+    requires views.field_specs.length >= caps.fields, views.findings.length >= 512u64, views.placements_scratch.length >= caps.fields
+    requires views.records_scratch.length >= caps.types, views.visited_scratch.length >= caps.types, views.external_roots.length >= caps.types
+    requires records.type_count <= caps.types, records.record_count <= caps.types, identity_count <= 16384
+    requires extraction.field_count <= caps.fields, extraction.constraint_count <= caps.fields, placement_count <= caps.fields
     reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
-    let outcome: LayoutPass = match allocate_padding_buffers() {
+    let outcome: LayoutPass = match allocate_padding_buffers(caps) {
         PaddingBuffersOutcome::Failed -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
         PaddingBuffersOutcome::Ok { buffers as owned } -> {
             mutable buffers: PaddingBuffers = move owned;
             let result: LayoutPass = analyze_padding_with_buffers(
+                caps,
                 trace,
                 config,
                 semantic,
@@ -6278,6 +6655,7 @@ machine analyze_padding(
 }
 
 machine run_analysis_on_module(
+    caps: AnalyzeCapacities,
     trace: @mutable |timings|::Trace,
     request: |invocation|::AnalyzeRequest,
     target_profile: u8,
@@ -6292,19 +6670,28 @@ machine run_analysis_on_module(
     requires views.acc_blocks.length >= 256u64, views.acc_direct.length >= 512u64, views.acc_ops.length >= 1024u64
     requires views.acc_param_fwds.length >= 2048u64, views.acc_pending.length >= 2048u64, views.acc_scalar_ops.length >= 1024u64
     requires views.acc_seen.length >= 2048u64, views.acc_segs.length >= 2048u64, views.acc_transfers.length >= 2048u64
-    requires views.acc_units.length >= 512u64, views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS
-    requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS, views.blk_param_ids.length >= 2048u64
-    requires views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64), views.blk_term_offsets.length >= MAX_BLOCKS, views.claims.length >= 512u64
-    requires views.constraint_field_refs.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES
-    requires views.edge_offsets.length >= (MAX_BLOCKS + 1u64), views.edge_targets.length >= MAX_EDGES, views.entry_bodies.length >= 512u64
-    requires views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS
+    requires views.acc_units.length >= 512u64, views.blk_ids.length >= caps.
+    blocks, views.blk_offsets.length >= caps.
+    blocks
+    requires views.blk_op_counts.length >= caps.
+    blocks, views.blk_ops_starts.length >= caps.
+    blocks, views.blk_param_ids.length >= 2048u64
+    requires views.blk_param_offsets.length >= (caps.blocks + 1u64), views.blk_term_offsets.length >= caps.
+    blocks, views.claims.length >= 512u64
+    requires views.constraint_field_refs.length >= caps.fields, views.constraint_nodes.length >= caps.types, views.declarations.length >= caps.types
+    requires views.edge_offsets.length >= (caps.blocks + 1u64), views.edge_targets.length >= caps.edges, views.entry_bodies.length >= 512u64
+    requires views.field_identities.length >= caps.fields, views.field_specs.length >= caps.fields, views.field_struct_types.length >= caps.fields
     requires views.findings.length >= 512u64, views.machine_names.length >= 512u64, views.place_ids.length >= 1024u64
-    requires views.place_types.length >= 1024u64, views.placements_scratch.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES
-    requires views.site_literals.length >= 513u64, views.type_shapes.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES
-    requires views.regions.offsets.length >= (MAX_BLOCKS + 1u64), views.regions.members.length >= MAX_BLOCKS, views.regions.slots.length >= MAX_BLOCKS
+    requires views.place_types.length >= 1024u64, views.placements_scratch.length >= caps.fields, views.records_scratch.length >= caps.types
+    requires views.site_literals.length >= 513u64, views.type_shapes.length >= caps.types, views.visited_scratch.length >= caps.types
+    requires views.regions.offsets.length >= (caps.blocks + 1u64), views.regions.members.length >= caps.
+    blocks, views.regions.slots.length >= caps.
+    blocks
     reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
+    requires caps.types <= ANALYZE_CAPACITY_ENVELOPE, caps.fields <= ANALYZE_CAPACITY_ENVELOPE, caps.
+    blocks <= ANALYZE_CAPACITY_ENVELOPE, caps.edges <= ANALYZE_CAPACITY_ENVELOPE
 {
     |timings|::begin(trace, |timings|::Stage::InspectPsi);
     let sem_start: u64 = summary.sections.semantic_start;
@@ -6313,8 +6700,8 @@ machine run_analysis_on_module(
     let machine_count: u64 = summary.counts.machine_count;
     let id_count: u64 = summary.identity_count;
     let identities_slice: @[|prefix|::IdentitySlot] = |dynamic_buffer|::as_slice::<|prefix|::IdentitySlot>(@buffers.identities);
-    let outcome: i32 = match sem_start > artifact_bytes.length || semantic_length > artifact_bytes.length - sem_start || type_count > MAX_TYPES
-            || machine_count > 512u64 || id_count > 16384u64 || id_count > identities_slice.length || views.external_roots.length < MAX_TYPES {
+    let outcome: i32 = match sem_start > artifact_bytes.length || semantic_length > artifact_bytes.length - sem_start || type_count > caps.types
+            || machine_count > 512u64 || id_count > 16384u64 || id_count > identities_slice.length || views.external_roots.length < caps.types {
         true -> {
             |stderr|::ErrorConsole::write_line("cannot analyze program: artifact exceeds hosted analysis capacity");
             1i32
@@ -6338,6 +6725,7 @@ machine run_analysis_on_module(
                 target_name
             );
             let layouts: LayoutPass = analyze_layout(
+                caps,
                 trace,
                 config,
                 target_family,
@@ -6363,7 +6751,8 @@ machine run_analysis_on_module(
                     |stderr|::ErrorConsole::write_line("cannot analyze program: native geometry requires dense structural type identities");
                     1i32
                 },
-                layouts.status != |layout|::LAYOUT_OK || layouts.records.record_count > MAX_TYPES || layouts.records.type_count > MAX_TYPES -> {
+                layouts.status == |layout|::LAYOUT_ERR_CAPACITY -> ANALYZE_RETRY_GROW_FIELDS,
+                layouts.status != |layout|::LAYOUT_OK || layouts.records.record_count > caps.types || layouts.records.type_count > caps.types -> {
                     |stderr|::ErrorConsole::write_line("cannot analyze program: record layout exceeds hosted analysis capacity");
                     1i32
                 },
@@ -6385,6 +6774,7 @@ machine run_analysis_on_module(
                         false -> 512u64
                     };
                     let claims: ClaimIndex = index_activation_claims(
+                        caps,
                         trace,
                         config.allocations,
                         machine_count,
@@ -6401,6 +6791,7 @@ machine run_analysis_on_module(
                             },
                         config.sparse || config.allocations ->
                             analyze_all_machine_cycles_loop(
+                                caps,
                                 trace,
                                 0u64,
                                 machine_count,
@@ -6469,6 +6860,8 @@ machine run_analysis_on_module(
                     let duplicates: u64 = unsorted_count - unique_count;
                     // 5. Check --finding bounds
                     match {
+                        cycle_results.failed_machine != 0 && !cycle_results.literal_failure && cycle_results.failure in |control_cycles|::Outcome::Capacity ->
+                            ANALYZE_RETRY_GROW_GRAPH,
                         cycle_results.failed_machine != 0 -> report_cycle_failure(cycle_results),
                         request.view_kind == |invocation|::ANALYZE_VIEW_FINDING && request.finding_number > unique_count -> {
                             |stderr|::ErrorConsole::write("cannot analyze program: no finding #");

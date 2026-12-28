@@ -4,9 +4,6 @@
 use {control_graph}/control_graph.omg as graph;
 use {control_graph}/cyclic_components.omg as components;
 
-public const MAX_BLOCKS: u64 = 1024;
-public const MAX_EDGES: u64 = 4096;
-
 public data IndexRange = |graph|::MachineBlockIndexRange;
 public data IndexEntry = |graph|::MachineBlockIndexEntry;
 

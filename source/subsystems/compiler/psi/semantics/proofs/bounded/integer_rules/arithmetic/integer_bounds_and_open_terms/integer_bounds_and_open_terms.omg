@@ -22,11 +22,47 @@ public machine integer_bounds_normalize_coeff_mod(
     |modular_normal_form|::normalize_coeff_mod(value, modulus)
 }
 
-public machine integer_bounds_poly_constant(
+public machine integer_bounds_poly_constant_csr(
     value: i64,
-    modulus: i64
-) -> |polynomial_normal_form|::PolyNormalForm {
-    |polynomial_normal_form|::poly_constant(value, modulus)
+    modulus: i64,
+    out_terms: @mutable [|polynomial_normal_form|::PolyTermSpan]
+) -> |polynomial_normal_form|::PolySliceResult {
+    |polynomial_normal_form|::poly_constant_csr(value, modulus, out_terms)
+}
+
+public machine integer_bounds_poly_atom_csr(
+    var_id: u32,
+    modulus: i64,
+    out_factors: @mutable [|polynomial_normal_form|::Factor],
+    out_terms: @mutable [|polynomial_normal_form|::PolyTermSpan]
+) -> |polynomial_normal_form|::PolySliceResult {
+    |polynomial_normal_form|::poly_atom_csr(var_id, modulus, out_factors, out_terms)
+}
+
+public machine integer_bounds_poly_product_csr(
+    left_factors: @[|polynomial_normal_form|::Factor],
+    left_terms: @[|polynomial_normal_form|::PolyTermSpan],
+    right_factors: @[|polynomial_normal_form|::Factor],
+    right_terms: @[|polynomial_normal_form|::PolyTermSpan],
+    modulus: i64,
+    out_factors: @mutable [|polynomial_normal_form|::Factor],
+    out_terms: @mutable [|polynomial_normal_form|::PolyTermSpan],
+    scratch_factors: @mutable [|polynomial_normal_form|::Factor],
+    scratch_terms: @mutable [|polynomial_normal_form|::PolyTermSpan],
+    mono_scratch: @mutable [|polynomial_normal_form|::Factor]
+) -> |polynomial_normal_form|::PolySliceResult {
+    |polynomial_normal_form|::poly_product_csr(
+        left_factors,
+        left_terms,
+        right_factors,
+        right_terms,
+        modulus,
+        out_factors,
+        out_terms,
+        scratch_factors,
+        scratch_terms,
+        mono_scratch
+    )
 }
 
 public machine integer_bounds_monomial_cmp_slices(
