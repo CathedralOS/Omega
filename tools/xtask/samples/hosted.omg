@@ -1,21 +1,21 @@
-use cache.omg;
-use foundation/byte_text.omg;
-use foundation/host_io.omg;
-use foundation/json_codec.omg;
-use foundation/page_arena.omg;
-use foundation/process_runner.omg;
-use foundation/repository.omg;
+use foundation/host_io.omg as legacy_host_io;
 use native_report.omg;
+use samples_runtime.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
-use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
-use {system}/console_process/console_process.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
+use {xtask_shared}/json_codec.omg;
+use {xtask_shared}/sha256.omg;
+use {xtask_shared}/text_list.omg;
 
 // Builds the Omega-written product compiler (`source/application/build.omg`)
 // with `OMEGA_LIBRARY_ROOT` and inherited build tools, resolves published native
@@ -23,35 +23,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 
 public data HostedBuildOutcome {
     case Failed;
-    case Ready(executable: |page_arena|::PageArena, sha256_hex: |page_arena|::PageArena);
-}
-
-data DirtyStepOutcome {
-    case Failed;
-    case Continue(payload_arena: |page_arena|::PageArena, frame_records: |page_arena|::PageArena, manifest: |page_arena|::PageArena);
-}
-
-public machine verify_sha256_hex_match(
-    payload: @[u8],
-    expected_sha256_hex: @[u8]
-) -> bool8
-    terminates?
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let outcome: bool8 = match expected_sha256_hex.length == 0u64 {
-        true -> false,
-        false ->
-            match |cache|::sha256_bytes_streaming_hex(payload) {
-                |page_arena|::ArenaOpenOutcome::Failed -> false,
-                |page_arena|::ArenaOpenOutcome::Ready { arena as actual_hex } -> {
-                    let matched: bool8 = |page_arena|::arena_bytes_equal(@actual_hex, expected_sha256_hex);
-                    |page_arena|::arena_close(move actual_hex);
-                    matched
-                }
-            }
-    };
-    outcome
+    case Ready(executable: |byte_buffer|::ByteBuffer, sha256_hex: |byte_buffer|::ByteBuffer);
 }
 
 public data HostedObservationKind [copy] {
@@ -63,58 +35,91 @@ public data HostedObservationKind [copy] {
 public data HostedVerdict [linear] {
     kind: HostedObservationKind;
     succeeded: bool8;
-    status_label: |page_arena|::PageArena;
-    detail: |page_arena|::PageArena;
-    termination_text: |page_arena|::PageArena;
-    stdout_arena: |page_arena|::PageArena;
-    stderr_arena: |page_arena|::PageArena;
+    status_label: |byte_buffer|::ByteBuffer;
+    detail: |byte_buffer|::ByteBuffer;
+    termination_text: |byte_buffer|::ByteBuffer;
+    stdout_bytes: |byte_buffer|::ByteBuffer;
+    stderr_bytes: |byte_buffer|::ByteBuffer;
     exit_code: i32;
+}
+
+public data HostedCompareOutcome {
+    case Matched;
+    case Mismatch(detail: |byte_buffer|::ByteBuffer);
+}
+
+data DirtyFrame [copy] {
+    repo_start: u64;
+    repo_end: u64;
+    porcelain_start: u64;
+    porcelain_end: u64;
+    porcelain_cursor: u64;
+    manifest_start: u64;
+}
+
+public machine verify_sha256_hex_match(
+    payload: @[u8],
+    expected_sha256_hex: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let outcome: bool8 = match expected_sha256_hex.length == 0u64 {
+        true -> false,
+        false -> {
+            let actual_hex: |byte_buffer|::ByteBuffer = |sha256|::sha256_hex(payload);
+            let matched: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@actual_hex), expected_sha256_hex);
+            |byte_buffer|::buffer_release(move actual_hex);
+            matched
+        }
+    };
+    outcome
 }
 
 public machine hosted_verdict_close(
     verdict: HostedVerdict
 )
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    |page_arena|::arena_close(move verdict.status_label);
-    |page_arena|::arena_close(move verdict.detail);
-    |page_arena|::arena_close(move verdict.termination_text);
-    |page_arena|::arena_close(move verdict.stdout_arena);
-    |page_arena|::arena_close(move verdict.stderr_arena);
+{
+    let HostedVerdict {
+        kind as _,
+        succeeded as _,
+        status_label,
+        detail,
+        termination_text,
+        stdout_bytes,
+        stderr_bytes,
+        exit_code as _
+    } = move verdict;
+    |byte_buffer|::buffer_release(move status_label);
+    |byte_buffer|::buffer_release(move detail);
+    |byte_buffer|::buffer_release(move termination_text);
+    |byte_buffer|::buffer_release(move stdout_bytes);
+    |byte_buffer|::buffer_release(move stderr_bytes);
 }
 
 public machine hosted_build_outcome_close(
     outcome: HostedBuildOutcome
 )
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    match outcome {
+{
+    match move outcome {
         HostedBuildOutcome::Failed -> {},
         HostedBuildOutcome::Ready { executable, sha256_hex } -> {
-            |page_arena|::arena_close(move executable);
-            |page_arena|::arena_close(move sha256_hex);
+            |byte_buffer|::buffer_release(move executable);
+            |byte_buffer|::buffer_release(move sha256_hex);
         }
     };
-}
-
-public data HostedCompareOutcome {
-    case Matched;
-    case Mismatch(detail: |page_arena|::PageArena);
-    case AllocationFailed;
 }
 
 public machine hosted_compare_outcome_close(
     outcome: HostedCompareOutcome
 )
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    transition outcome {
+{
+    transition move outcome {
         HostedCompareOutcome::Matched -> {},
-        HostedCompareOutcome::AllocationFailed -> {},
-        HostedCompareOutcome::Mismatch { detail } -> |page_arena|::arena_close(move detail)
+        HostedCompareOutcome::Mismatch { detail } -> |byte_buffer|::buffer_release(move detail)
     }
 }
 
@@ -123,126 +128,82 @@ public machine compare_hosted_verdicts_detailed(
     hosted_verdict: @HostedVerdict
 ) -> HostedCompareOutcome
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let outcome: HostedCompareOutcome = match !rust_verdict.succeeded || !hosted_verdict.succeeded {
-        true ->
-            match !rust_verdict.succeeded && !hosted_verdict.succeeded {
-                true -> make_mismatch("both Rust and hosted failed"),
-                false ->
-                    match !rust_verdict.succeeded {
-                        true -> make_mismatch("Rust failed while hosted succeeded"),
-                        false -> make_mismatch("hosted failed while Rust succeeded")
-                    }
-            },
-        false ->
-            match same_status_label(rust_verdict, hosted_verdict) {
-                false -> make_mismatch("status label differs between Rust and hosted"),
-                true -> match_observation_kind(rust_verdict, hosted_verdict)
-            }
+    crashes? Abort
+{
+    let outcome: HostedCompareOutcome = match {
+        !rust_verdict.succeeded && !hosted_verdict.succeeded -> mismatch("both Rust and hosted failed"),
+        !rust_verdict.succeeded -> mismatch("Rust failed while hosted succeeded"),
+        !hosted_verdict.succeeded -> mismatch("hosted failed while Rust succeeded"),
+        !buffers_equal(@rust_verdict.status_label, @hosted_verdict.status_label) -> mismatch("status label differs between Rust and hosted"),
+        _ -> compare_by_kind(rust_verdict, hosted_verdict)
     };
-    outcome
+    move outcome
 
-    machine make_mismatch(
+    machine matched(
+    ) -> HostedCompareOutcome
+        reaches none
+    {
+        HostedCompareOutcome::Matched
+    }
+
+    machine mismatch(
         message: @[u8]
     ) -> HostedCompareOutcome
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let needed: u64 = match message.length < 64u64 {
-            true -> 64u64,
-            false -> message.length
-        };
-        let outcome: HostedCompareOutcome = match |page_arena|::open_arena(needed) {
-            |page_arena|::ArenaOpenOutcome::Failed -> HostedCompareOutcome::AllocationFailed,
-            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
-                match |page_arena|::arena_push_slice(move arena, message) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        HostedCompareOutcome::AllocationFailed
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> HostedCompareOutcome::Mismatch { detail: move ready }
-                }
-        };
-        outcome
+        crashes? Abort
+    {
+        HostedCompareOutcome::Mismatch { detail: |byte_buffer|::buffer_from_bytes(message) }
     }
 
-    machine same_status_label(
-        left: @HostedVerdict,
-        right: @HostedVerdict
+    machine buffers_equal(
+        left: @|byte_buffer|::ByteBuffer,
+        right: @|byte_buffer|::ByteBuffer
     ) -> bool8
-        reaches none {
-        let left_full: @[u8] = |pages|::as_slice::<u8>(@left.status_label.run);
-        let left_used: u64 = |page_arena|::minimum_u64(left.status_label.used_bytes, left_full.length);
-        let right_full: @[u8] = |pages|::as_slice::<u8>(@right.status_label.run);
-        let right_used: u64 = |page_arena|::minimum_u64(right.status_label.used_bytes, right_full.length);
-        |byte_text|::bytes_equal(@left_full[0..left_used], @right_full[0..right_used])
+        reaches none
+    {
+        |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(left), |byte_buffer|::buffer_as_bytes(right))
     }
 
-    machine arena_slices_equal(
-        left: @|page_arena|::PageArena,
-        right: @|page_arena|::PageArena
-    ) -> bool8
-        reaches none {
-        let left_full: @[u8] = |pages|::as_slice::<u8>(@left.run);
-        let left_used: u64 = |page_arena|::minimum_u64(left.used_bytes, left_full.length);
-        let right_full: @[u8] = |pages|::as_slice::<u8>(@right.run);
-        let right_used: u64 = |page_arena|::minimum_u64(right.used_bytes, right_full.length);
-        |byte_text|::bytes_equal(@left_full[0..left_used], @right_full[0..right_used])
-    }
-
-    machine match_observation_kind(
+    machine compare_by_kind(
         left: @HostedVerdict,
         right: @HostedVerdict
     ) -> HostedCompareOutcome
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: HostedCompareOutcome = match left.kind {
             HostedObservationKind::StatusOnly ->
                 match right.kind {
-                    HostedObservationKind::StatusOnly -> HostedCompareOutcome::Matched,
-                    HostedObservationKind::Check -> make_mismatch("Rust and hosted recorded different observations (StatusOnly vs Check)"),
-                    HostedObservationKind::Psi -> make_mismatch("Rust and hosted recorded different observations (StatusOnly vs Psi)")
+                    HostedObservationKind::StatusOnly -> matched(),
+                    HostedObservationKind::Check -> mismatch("Rust and hosted recorded different observations (StatusOnly vs Check)"),
+                    HostedObservationKind::Psi -> mismatch("Rust and hosted recorded different observations (StatusOnly vs Psi)")
                 },
             HostedObservationKind::Check ->
                 match right.kind {
                     HostedObservationKind::Check ->
-                        match left.exit_code != right.exit_code {
-                            true -> make_mismatch("check exit differs between Rust and hosted"),
-                            false ->
-                                match !arena_slices_equal(@left.stdout_arena, @right.stdout_arena) {
-                                    true -> make_mismatch("check stdout differs between Rust and hosted"),
-                                    false ->
-                                        match !arena_slices_equal(@left.stderr_arena, @right.stderr_arena) {
-                                            true -> make_mismatch("check stderr differs between Rust and hosted"),
-                                            false -> HostedCompareOutcome::Matched
-                                        }
-                                }
+                        match {
+                            left.exit_code != right.exit_code -> mismatch("check exit differs between Rust and hosted"),
+                            !buffers_equal(@left.stdout_bytes, @right.stdout_bytes) -> mismatch("check stdout differs between Rust and hosted"),
+                            !buffers_equal(@left.stderr_bytes, @right.stderr_bytes) -> mismatch("check stderr differs between Rust and hosted"),
+                            _ -> matched()
                         },
-                    HostedObservationKind::StatusOnly -> make_mismatch("Rust and hosted recorded different observations (Check vs StatusOnly)"),
-                    HostedObservationKind::Psi -> make_mismatch("Rust and hosted recorded different observations (Check vs Psi)")
+                    HostedObservationKind::StatusOnly -> mismatch("Rust and hosted recorded different observations (Check vs StatusOnly)"),
+                    HostedObservationKind::Psi -> mismatch("Rust and hosted recorded different observations (Check vs Psi)")
                 },
             HostedObservationKind::Psi ->
                 match right.kind {
                     HostedObservationKind::Psi ->
-                        match !arena_slices_equal(@left.termination_text, @right.termination_text) {
-                            true -> make_mismatch("Rust vs hosted Psi termination differs"),
-                            false ->
-                                match !arena_slices_equal(@left.stdout_arena, @right.stdout_arena) {
-                                    true -> make_mismatch("Rust vs hosted Psi stdout differs"),
-                                    false ->
-                                        match !arena_slices_equal(@left.stderr_arena, @right.stderr_arena) {
-                                            true -> make_mismatch("Rust vs hosted Psi stderr differs"),
-                                            false -> HostedCompareOutcome::Matched
-                                        }
-                                }
+                        match {
+                            !buffers_equal(@left.termination_text, @right.termination_text) -> mismatch("Rust vs hosted Psi termination differs"),
+                            !buffers_equal(@left.stdout_bytes, @right.stdout_bytes) -> mismatch("Rust vs hosted Psi stdout differs"),
+                            !buffers_equal(@left.stderr_bytes, @right.stderr_bytes) -> mismatch("Rust vs hosted Psi stderr differs"),
+                            _ -> matched()
                         },
-                    HostedObservationKind::StatusOnly -> make_mismatch("Rust and hosted recorded different observations (Psi vs StatusOnly)"),
-                    HostedObservationKind::Check -> make_mismatch("Rust and hosted recorded different observations (Psi vs Check)")
+                    HostedObservationKind::StatusOnly -> mismatch("Rust and hosted recorded different observations (Psi vs StatusOnly)"),
+                    HostedObservationKind::Check -> mismatch("Rust and hosted recorded different observations (Psi vs Check)")
                 }
         };
-        outcome
+        move outcome
     }
 }
 
@@ -251,13 +212,12 @@ public machine compare_hosted_verdicts(
     hosted_verdict: @HostedVerdict
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: bool8 = match compare_hosted_verdicts_detailed(rust_verdict, hosted_verdict) {
         HostedCompareOutcome::Matched -> true,
-        HostedCompareOutcome::AllocationFailed -> false,
         HostedCompareOutcome::Mismatch { detail } -> {
-            |page_arena|::arena_close(move detail);
+            |byte_buffer|::buffer_release(move detail);
             false
         }
     };
@@ -278,410 +238,109 @@ public machine build_hosted_compiler(
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
-    let directory_reserve: u64 = |page_arena|::checked_add_u64(evidence_directory.length, 32u64);
-    let outcome: HostedBuildOutcome = match |page_arena|::open_arena(directory_reserve) {
-        |page_arena|::ArenaOpenOutcome::Failed -> HostedBuildOutcome::Failed,
-        |page_arena|::ArenaOpenOutcome::Ready { arena as base_directory } ->
-            match |host_io|::path_join_into(move base_directory, evidence_directory, "hosted-compiler") {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                    |page_arena|::arena_close(move kept);
-                    HostedBuildOutcome::Failed
-                },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as hosted_directory } -> {
-                    let hosted_directory_full: @[u8] = |pages|::as_slice::<u8>(@hosted_directory.run);
-                    let hosted_directory_used: u64 = |page_arena|::minimum_u64(hosted_directory.used_bytes, hosted_directory_full.length);
-                    let hosted_directory_slice: @[u8] = @hosted_directory_full[0..hosted_directory_used];
-                    match blocks? |host_io|::ensure_dir_all(hosted_directory_slice) {
-                        false -> {
-                            |page_arena|::arena_close(move hosted_directory);
-                            HostedBuildOutcome::Failed
-                        },
-                        true ->
-                            blocks? run_build_step(
-                                rust_cli_path,
-                                repo_root,
-                                library_root,
-                                target_name,
-                                worker_threads,
-                                producer_sha256_hex,
-                                source_revision,
-                                move hosted_directory
-                            )
-                    }
-                }
-            }
+    crashes? Abort
+{
+    let hosted_directory: |byte_buffer|::ByteBuffer = |host_io|::path_join(evidence_directory, "hosted-compiler");
+    let directory_ready: bool8 = blocks? |host_io|::ensure_directory(|byte_buffer|::buffer_as_bytes(@hosted_directory));
+    let outcome: HostedBuildOutcome = match !directory_ready {
+        true -> hosted_build_failed(),
+        false ->
+            blocks? run_hosted_build(
+                rust_cli_path,
+                repo_root,
+                library_root,
+                |byte_buffer|::buffer_as_bytes(@hosted_directory),
+                target_name,
+                worker_threads,
+                producer_sha256_hex,
+                source_revision
+            )
     };
-    outcome
+    |byte_buffer|::buffer_release(move hosted_directory);
+    move outcome
 
-    machine push_list_step(
-        state: |page_arena|::TextListOutcome,
-        item: @[u8]
-    ) -> |page_arena|::TextListOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition state {
-            |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
-            |page_arena|::TextListOutcome::Ready { list as target_list } -> |page_arena|::text_list_push(move target_list, item)
-        }
-    }
-
-    machine join_child_arena(
-        parent_directory: @[u8],
-        child: @[u8]
-    ) -> |page_arena|::ArenaOpenOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let reserve_bytes: u64 = |page_arena|::checked_add_u64(parent_directory.length, |page_arena|::checked_add_u64(child.length, 2u64));
-        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve_bytes) {
-            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
-                match |host_io|::path_join_into(move arena, parent_directory, child) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        |page_arena|::ArenaOpenOutcome::Failed
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-                }
-        };
-        outcome
-    }
-
-    machine copy_slice_arena(
-        source_bytes: @[u8]
-    ) -> |page_arena|::ArenaOpenOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let reserve_bytes: u64 = match source_bytes.length == 0u64 {
-            true -> 4096u64,
-            false -> source_bytes.length
-        };
-        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve_bytes) {
-            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-            |page_arena|::ArenaOpenOutcome::Ready { arena } ->
-                match |page_arena|::arena_push_slice(move arena, source_bytes) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                        |page_arena|::arena_close(move kept);
-                        |page_arena|::ArenaOpenOutcome::Failed
-                    },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-                }
-        };
-        outcome
+    machine hosted_build_failed(
+    ) -> HostedBuildOutcome
+        reaches none
+    {
+        HostedBuildOutcome::Failed
     }
 
     machine is_rooted_or_windows_drive_path(
         candidate_path: @[u8]
     ) -> bool8
-        reaches none {
-        let starts_slash: bool8 = candidate_path.length > 0u64 && (candidate_path[0] == 47u8 || candidate_path[0] == 92u8);
-        let starts_drive: bool8 = candidate_path.length >= 3u64 && candidate_path[1] == 58u8 && (candidate_path[2] == 47u8 || candidate_path[2] == 92u8);
-        starts_slash || starts_drive
+        reaches none
+    {
+        (candidate_path.length > 0u64 && (candidate_path[0] == 47u8 || candidate_path[0] == 92u8)) || (candidate_path.length >= 3u64 && candidate_path[1] == 58u8
+            && (candidate_path[2] == 47u8 || candidate_path[2] == 92u8))
     }
 
-    machine run_build_step(
+    machine run_hosted_build(
         rust_cli_path: @[u8],
         repo_root: @[u8],
         library_root: @[u8],
+        hosted_directory: @[u8],
         target_name: @[u8],
         worker_threads: u64,
         producer_sha256_hex: @[u8],
-        source_revision: @[u8],
-        owned_hosted_directory: |page_arena|::PageArena
+        source_revision: @[u8]
     ) -> HostedBuildOutcome
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
-        let hosted_full: @[u8] = |pages|::as_slice::<u8>(@owned_hosted_directory.run);
-        let hosted_used: u64 = |page_arena|::minimum_u64(owned_hosted_directory.used_bytes, hosted_full.length);
-        let hosted_directory: @[u8] = @hosted_full[0..hosted_used];
-        let build_output_outcome: |page_arena|::ArenaOpenOutcome = join_child_arena(hosted_directory, "build");
-        let report_path_outcome: |page_arena|::ArenaOpenOutcome = join_child_arena(hosted_directory, "build.txt");
-        let compiler_json_outcome: |page_arena|::ArenaOpenOutcome = join_child_arena(hosted_directory, "compiler.json");
-        let entry_path_outcome: |page_arena|::ArenaOpenOutcome = join_child_arena(repo_root, "source/application/build.omg");
-        |page_arena|::arena_close(move owned_hosted_directory);
-        let outcome: HostedBuildOutcome = match build_output_outcome {
-            |page_arena|::ArenaOpenOutcome::Failed -> {
-                close_if_ready(move report_path_outcome);
-                close_if_ready(move compiler_json_outcome);
-                close_if_ready(move entry_path_outcome);
-                HostedBuildOutcome::Failed
-            },
-            |page_arena|::ArenaOpenOutcome::Ready { arena as build_output } ->
-                match report_path_outcome {
-                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::arena_close(move build_output);
-                        close_if_ready(move compiler_json_outcome);
-                        close_if_ready(move entry_path_outcome);
-                        HostedBuildOutcome::Failed
-                    },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as report_path } ->
-                        match compiler_json_outcome {
-                            |page_arena|::ArenaOpenOutcome::Failed -> {
-                                |page_arena|::arena_close(move build_output);
-                                |page_arena|::arena_close(move report_path);
-                                close_if_ready(move entry_path_outcome);
-                                HostedBuildOutcome::Failed
-                            },
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as compiler_json_path } ->
-                                match entry_path_outcome {
-                                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                                        |page_arena|::arena_close(move build_output);
-                                        |page_arena|::arena_close(move report_path);
-                                        |page_arena|::arena_close(move compiler_json_path);
-                                        HostedBuildOutcome::Failed
-                                    },
-                                    |page_arena|::ArenaOpenOutcome::Ready { arena as entry_path } ->
-                                        blocks? invoke_hosted_build(
-                                            rust_cli_path,
-                                            repo_root,
-                                            library_root,
-                                            target_name,
-                                            worker_threads,
-                                            producer_sha256_hex,
-                                            source_revision,
-                                            move build_output,
-                                            move report_path,
-                                            move compiler_json_path,
-                                            move entry_path
-                                        )
-                                }
-                        }
-                }
-        };
-        outcome
-    }
-
-    machine close_if_ready(
-        outcome: |page_arena|::ArenaOpenOutcome
-    )
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition outcome {
-            |page_arena|::ArenaOpenOutcome::Failed -> {},
-            |page_arena|::ArenaOpenOutcome::Ready { arena } -> |page_arena|::arena_close(move arena)
-        }
-    }
-
-    machine push_library_environment(
-        environment_list: |page_arena|::TextList,
-        library_root: @[u8],
-        worker_threads: u64
-    ) -> |page_arena|::TextListOutcome
-        reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-        crashes? Trap
-        crashes? Abort {
-        let with_inherited: |page_arena|::TextListOutcome = |host_io|::push_standard_inherited_env(
-            move environment_list,
-            "OMEGA_LIBRARY_ROOT",
-            "RAYON_NUM_THREADS",
-            ""
+        crashes? Abort
+    {
+        let build_output: |byte_buffer|::ByteBuffer = |host_io|::path_join(hosted_directory, "build");
+        let report_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(hosted_directory, "build.txt");
+        let compiler_json_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(hosted_directory, "compiler.json");
+        let entry_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(repo_root, "source/application/build.omg");
+        mutable arguments: |text_list|::TextList = |text_list|::text_list_create();
+        |text_list|::text_list_append(@mutable arguments, "build");
+        |text_list|::text_list_append(@mutable arguments, "--target");
+        |text_list|::text_list_append(@mutable arguments, target_name);
+        |text_list|::text_list_append(@mutable arguments, "--build-dir");
+        |text_list|::text_list_append(@mutable arguments, |byte_buffer|::buffer_as_bytes(@build_output));
+        |text_list|::text_list_append(@mutable arguments, "--report-file");
+        |text_list|::text_list_append(@mutable arguments, |byte_buffer|::buffer_as_bytes(@report_path));
+        |text_list|::text_list_append(@mutable arguments, |byte_buffer|::buffer_as_bytes(@entry_path));
+        |byte_buffer|::buffer_release(move entry_path);
+        mutable environment: |text_list|::TextList = |text_list|::text_list_create();
+        |samples_runtime|::append_standard_inherited_env(@mutable environment, "OMEGA_LIBRARY_ROOT", "RAYON_NUM_THREADS", "");
+        |samples_runtime|::append_env_pair(@mutable environment, "OMEGA_LIBRARY_ROOT", library_root);
+        let safe_threads: u64 = |byte_buffer|::max_u64(worker_threads, 1u64);
+        let rayon_entry: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_u64(|byte_buffer|::buffer_from_bytes("RAYON_NUM_THREADS="), safe_threads);
+        |text_list|::text_list_append(@mutable environment, |byte_buffer|::buffer_as_bytes(@rayon_entry));
+        |byte_buffer|::buffer_release(move rayon_entry);
+        let captured: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
+            rust_cli_path,
+            @arguments,
+            repo_root,
+            @environment,
+            "",
+            7200000u64,
+            0u32
         );
-        let outcome: |page_arena|::TextListOutcome = match with_inherited {
-            |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
-            |page_arena|::TextListOutcome::Ready { list as ready_environment } -> {
-                let needed_bytes: u64 = |page_arena|::checked_add_u64(library_root.length, 32u64);
-                match |page_arena|::open_arena(needed_bytes) {
-                    |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::TextListOutcome::Failed { list: move ready_environment },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as environment_arena } ->
-                        match |page_arena|::arena_push_slice(move environment_arena, "OMEGA_LIBRARY_ROOT=") {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                |page_arena|::arena_close(move kept);
-                                |page_arena|::TextListOutcome::Failed { list: move ready_environment }
-                            },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as target_arena } ->
-                                match |page_arena|::arena_push_slice(move target_arena, library_root) {
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                        |page_arena|::arena_close(move kept);
-                                        |page_arena|::TextListOutcome::Failed { list: move ready_environment }
-                                    },
-                                    |page_arena|::ArenaGrowOutcome::Ready { arena as pair_arena } -> {
-                                        let pair_full: @[u8] = |pages|::as_slice::<u8>(@pair_arena.run);
-                                        let pair_used: u64 = |page_arena|::minimum_u64(pair_arena.used_bytes, pair_full.length);
-                                        let pushed: |page_arena|::TextListOutcome = |page_arena|::text_list_push(
-                                            move ready_environment,
-                                            @pair_full[0..pair_used]
-                                        );
-                                        |page_arena|::arena_close(move pair_arena);
-                                        match pushed {
-                                            |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
-                                            |page_arena|::TextListOutcome::Ready { list as after_library_environment } ->
-                                                push_rayon_threads_environment(move after_library_environment, worker_threads)
-                                        }
-                                    }
-                                }
-                        }
-                }
-            }
+        |text_list|::text_list_release(move arguments);
+        |text_list|::text_list_release(move environment);
+        let build_succeeded: bool8 = |samples_runtime|::process_outcome_succeeded(@captured);
+        |samples_runtime|::process_outcome_release(move captured);
+        let outcome: HostedBuildOutcome = match build_succeeded && blocks? verify_producer_digest(rust_cli_path, producer_sha256_hex) {
+            false -> hosted_build_failed(),
+            true ->
+                blocks? resolve_and_receipt(
+                    repo_root,
+                    target_name,
+                    source_revision,
+                    |byte_buffer|::buffer_as_bytes(@build_output),
+                    |byte_buffer|::buffer_as_bytes(@report_path),
+                    |byte_buffer|::buffer_as_bytes(@compiler_json_path)
+                )
         };
-        outcome
-
-        machine push_rayon_threads_environment(
-            environment_list: |page_arena|::TextList,
-            worker_threads: u64
-        ) -> |page_arena|::TextListOutcome
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            let safe_threads: u64 = match worker_threads == 0u64 {
-                true -> 1u64,
-                false -> worker_threads
-            };
-            let outcome: |page_arena|::TextListOutcome = match |page_arena|::open_arena(64u64) {
-                |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::TextListOutcome::Failed { list: move environment_list },
-                |page_arena|::ArenaOpenOutcome::Ready { arena as rayon_arena } ->
-                    match |page_arena|::arena_push_slice(move rayon_arena, "RAYON_NUM_THREADS=") {
-                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                            |page_arena|::arena_close(move kept);
-                            |page_arena|::TextListOutcome::Failed { list: move environment_list }
-                        },
-                        |page_arena|::ArenaGrowOutcome::Ready { arena as with_key } ->
-                            match |page_arena|::arena_push_u64_decimal(move with_key, safe_threads) {
-                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                    |page_arena|::arena_close(move kept);
-                                    |page_arena|::TextListOutcome::Failed { list: move environment_list }
-                                },
-                                |page_arena|::ArenaGrowOutcome::Ready { arena as pair_arena } -> {
-                                    let pair_full: @[u8] = |pages|::as_slice::<u8>(@pair_arena.run);
-                                    let pair_used: u64 = |page_arena|::minimum_u64(pair_arena.used_bytes, pair_full.length);
-                                    let pushed: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move environment_list, @pair_full[0..pair_used]);
-                                    |page_arena|::arena_close(move pair_arena);
-                                    pushed
-                                }
-                            }
-                    }
-            };
-            outcome
-        }
-    }
-
-    machine invoke_hosted_build(
-        rust_cli_path: @[u8],
-        repo_root: @[u8],
-        library_root: @[u8],
-        target_name: @[u8],
-        worker_threads: u64,
-        producer_sha256_hex: @[u8],
-        source_revision: @[u8],
-        build_output: |page_arena|::PageArena,
-        report_path: |page_arena|::PageArena,
-        compiler_json_path: |page_arena|::PageArena,
-        entry_path: |page_arena|::PageArena
-    ) -> HostedBuildOutcome
-        blocks?
-        terminates?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort {
-        let build_output_full: @[u8] = |pages|::as_slice::<u8>(@build_output.run);
-        let build_output_used: u64 = |page_arena|::minimum_u64(build_output.used_bytes, build_output_full.length);
-        let report_path_full: @[u8] = |pages|::as_slice::<u8>(@report_path.run);
-        let report_path_used: u64 = |page_arena|::minimum_u64(report_path.used_bytes, report_path_full.length);
-        let entry_path_full: @[u8] = |pages|::as_slice::<u8>(@entry_path.run);
-        let entry_path_used: u64 = |page_arena|::minimum_u64(entry_path.used_bytes, entry_path_full.length);
-        let arguments_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
-        let environment_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
-        let outcome: HostedBuildOutcome = match arguments_open {
-            |page_arena|::TextListOpenOutcome::Failed -> {
-                close_list_outcome(move environment_open);
-                |page_arena|::arena_close(move build_output);
-                |page_arena|::arena_close(move report_path);
-                |page_arena|::arena_close(move compiler_json_path);
-                |page_arena|::arena_close(move entry_path);
-                HostedBuildOutcome::Failed
-            },
-            |page_arena|::TextListOpenOutcome::Ready { list as arguments } ->
-                match environment_open {
-                    |page_arena|::TextListOpenOutcome::Failed -> {
-                        |page_arena|::text_list_close(move arguments);
-                        |page_arena|::arena_close(move build_output);
-                        |page_arena|::arena_close(move report_path);
-                        |page_arena|::arena_close(move compiler_json_path);
-                        |page_arena|::arena_close(move entry_path);
-                        HostedBuildOutcome::Failed
-                    },
-                    |page_arena|::TextListOpenOutcome::Ready { list as environment_list } -> {
-                        let argument_build: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move arguments, "build");
-                        let argument_target_flag: |page_arena|::TextListOutcome = push_list_step(move argument_build, "--target");
-                        let argument_target_value: |page_arena|::TextListOutcome = push_list_step(move argument_target_flag, target_name);
-                        let argument_directory_flag: |page_arena|::TextListOutcome = push_list_step(move argument_target_value, "--build-dir");
-                        let argument_directory_value: |page_arena|::TextListOutcome = push_list_step(
-                            move argument_directory_flag,
-                            @build_output_full[0..build_output_used]
-                        );
-                        let argument_report_flag: |page_arena|::TextListOutcome = push_list_step(move argument_directory_value, "--report-file");
-                        let argument_report_value: |page_arena|::TextListOutcome = push_list_step(
-                            move argument_report_flag,
-                            @report_path_full[0..report_path_used]
-                        );
-                        let argument_entry: |page_arena|::TextListOutcome = push_list_step(move argument_report_value, @entry_path_full[0..entry_path_used]);
-                        let built_environment: |page_arena|::TextListOutcome = push_library_environment(move environment_list, library_root, worker_threads);
-                        match argument_entry {
-                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                                |page_arena|::text_list_close(move kept);
-                                close_text_list_outcome(move built_environment);
-                                |page_arena|::arena_close(move build_output);
-                                |page_arena|::arena_close(move report_path);
-                                |page_arena|::arena_close(move compiler_json_path);
-                                |page_arena|::arena_close(move entry_path);
-                                HostedBuildOutcome::Failed
-                            },
-                            |page_arena|::TextListOutcome::Ready { list as ready_arguments } ->
-                                match built_environment {
-                                    |page_arena|::TextListOutcome::Failed { list as kept_environment } -> {
-                                        |page_arena|::text_list_close(move kept_environment);
-                                        |page_arena|::text_list_close(move ready_arguments);
-                                        |page_arena|::arena_close(move build_output);
-                                        |page_arena|::arena_close(move report_path);
-                                        |page_arena|::arena_close(move compiler_json_path);
-                                        |page_arena|::arena_close(move entry_path);
-                                        HostedBuildOutcome::Failed
-                                    },
-                                    |page_arena|::TextListOutcome::Ready { list as ready_environment } -> {
-                                        let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
-                                            rust_cli_path,
-                                            @ready_arguments,
-                                            repo_root,
-                                            @ready_environment,
-                                            "",
-                                            7200000u64,
-                                            0u32
-                                        );
-                                        |page_arena|::text_list_close(move ready_arguments);
-                                        |page_arena|::text_list_close(move ready_environment);
-                                        |page_arena|::arena_close(move entry_path);
-                                        let build_succeeded: bool8 = |process_runner|::command_capture_succeeded(@capture);
-                                        |process_runner|::command_capture_close(move capture);
-                                        match build_succeeded && blocks? verify_producer_digest(rust_cli_path, producer_sha256_hex) {
-                                            false -> {
-                                                |page_arena|::arena_close(move build_output);
-                                                |page_arena|::arena_close(move report_path);
-                                                |page_arena|::arena_close(move compiler_json_path);
-                                                HostedBuildOutcome::Failed
-                                            },
-                                            true ->
-                                                blocks? read_hosted_publication(
-                                                    repo_root,
-                                                    target_name,
-                                                    source_revision,
-                                                    move build_output,
-                                                    move report_path,
-                                                    move compiler_json_path
-                                                )
-                                        }
-                                    }
-                                }
-                        }
-                    }
-                }
-        };
-        outcome
+        |byte_buffer|::buffer_release(move build_output);
+        |byte_buffer|::buffer_release(move report_path);
+        |byte_buffer|::buffer_release(move compiler_json_path);
+        move outcome
     }
 
     machine verify_producer_digest(
@@ -691,21 +350,17 @@ public machine build_hosted_compiler(
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match expected_sha256_hex.length == 0u64 {
             true -> false,
             false ->
-                match blocks? |host_io|::read_file_exact(rust_cli_path) {
-                    |host_io|::FileReadOutcome::Failed { kind as read_error } -> {
-                        let _unused_read_error: |filesystem|::ErrorKind = read_error;
-                        false
-                    },
-                    |host_io|::FileReadOutcome::Ready { arena as cli_bytes } -> {
-                        let cli_full: @[u8] = |pages|::as_slice::<u8>(@cli_bytes.run);
-                        let cli_used: u64 = |page_arena|::minimum_u64(cli_bytes.used_bytes, cli_full.length);
-                        let matched: bool8 = verify_sha256_hex_match(@cli_full[0..cli_used], expected_sha256_hex);
-                        |page_arena|::arena_close(move cli_bytes);
+                match blocks? |host_io|::read_whole_file(rust_cli_path) {
+                    |host_io|::FileReadOutcome::Missing -> false,
+                    |host_io|::FileReadOutcome::Failed { kind as _ } -> false,
+                    |host_io|::FileReadOutcome::Ok { contents } -> {
+                        let matched: bool8 = verify_sha256_hex_match(|byte_buffer|::buffer_as_bytes(@contents), expected_sha256_hex);
+                        |byte_buffer|::buffer_release(move contents);
                         matched
                     }
                 }
@@ -713,220 +368,127 @@ public machine build_hosted_compiler(
         outcome
     }
 
-    machine close_text_list_outcome(
-        outcome: |page_arena|::TextListOutcome
-    )
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition outcome {
-            |page_arena|::TextListOutcome::Failed { list } -> |page_arena|::text_list_close(move list),
-            |page_arena|::TextListOutcome::Ready { list } -> |page_arena|::text_list_close(move list)
-        }
-    }
-
-    machine close_list_outcome(
-        outcome: |page_arena|::TextListOpenOutcome
-    )
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition outcome {
-            |page_arena|::TextListOpenOutcome::Failed -> {},
-            |page_arena|::TextListOpenOutcome::Ready { list } -> |page_arena|::text_list_close(move list)
-        }
-    }
-
-    machine read_hosted_publication(
+    machine resolve_and_receipt(
         repo_root: @[u8],
         target_name: @[u8],
         source_revision: @[u8],
-        build_output: |page_arena|::PageArena,
-        report_path: |page_arena|::PageArena,
-        compiler_json_path: |page_arena|::PageArena
+        build_output: @[u8],
+        report_path: @[u8],
+        compiler_json_path: @[u8]
     ) -> HostedBuildOutcome
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
-        let report_path_full: @[u8] = |pages|::as_slice::<u8>(@report_path.run);
-        let report_path_used: u64 = |page_arena|::minimum_u64(report_path.used_bytes, report_path_full.length);
-        let read_outcome: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(@report_path_full[0..report_path_used]);
-        |page_arena|::arena_close(move report_path);
-        let outcome: HostedBuildOutcome = match read_outcome {
-            |host_io|::FileReadOutcome::Failed { kind as read_error } -> {
-                let _unused_read_error: |filesystem|::ErrorKind = read_error;
-                |page_arena|::arena_close(move build_output);
-                |page_arena|::arena_close(move compiler_json_path);
-                HostedBuildOutcome::Failed
-            },
-            |host_io|::FileReadOutcome::Ready { arena as report_bytes } -> {
-                let report_full: @[u8] = |pages|::as_slice::<u8>(@report_bytes.run);
-                let report_used: u64 = |page_arena|::minimum_u64(report_bytes.used_bytes, report_full.length);
-                let publication_outcome: |native_report|::NativePublicationOutcome = |native_report|::parse_native_publication(@report_full[0..report_used]);
-                |page_arena|::arena_close(move report_bytes);
-                match publication_outcome {
-                    |native_report|::NativePublicationOutcome::Invalid -> {
-                        |page_arena|::arena_close(move build_output);
-                        |page_arena|::arena_close(move compiler_json_path);
-                        HostedBuildOutcome::Failed
-                    },
-                    |native_report|::NativePublicationOutcome::OutOfMemory -> {
-                        |page_arena|::arena_close(move build_output);
-                        |page_arena|::arena_close(move compiler_json_path);
-                        HostedBuildOutcome::Failed
-                    },
-                    |native_report|::NativePublicationOutcome::Ready { publication } ->
-                        blocks? verify_hosted_executable(repo_root, target_name, source_revision, move build_output, move compiler_json_path, move publication)
-                }
-            }
-        };
-        outcome
-    }
-
-    machine verify_hosted_executable(
-        repo_root: @[u8],
-        target_name: @[u8],
-        source_revision: @[u8],
-        build_output: |page_arena|::PageArena,
-        compiler_json_path: |page_arena|::PageArena,
-        publication: |native_report|::NativePublication
-    ) -> HostedBuildOutcome
-        blocks?
-        terminates?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort {
-        let build_output_full: @[u8] = |pages|::as_slice::<u8>(@build_output.run);
-        let build_output_used: u64 = |page_arena|::minimum_u64(build_output.used_bytes, build_output_full.length);
-        let executable_full: @[u8] = |pages|::as_slice::<u8>(@publication.executable.run);
-        let executable_used: u64 = |page_arena|::minimum_u64(publication.executable.used_bytes, executable_full.length);
-        let executable_slice: @[u8] = @executable_full[0..executable_used];
-        let candidate_outcome: |page_arena|::ArenaOpenOutcome = match is_rooted_or_windows_drive_path(executable_slice) {
-            true -> copy_slice_arena(executable_slice),
-            false -> join_child_arena(repo_root, executable_slice)
-        };
-        |native_report|::native_publication_close(move publication);
-        let canonical_build_outcome: |page_arena|::ArenaOpenOutcome = blocks? |host_io|::canonicalize_exact(@build_output_full[0..build_output_used]);
-        |page_arena|::arena_close(move build_output);
-        let outcome: HostedBuildOutcome = match candidate_outcome {
-            |page_arena|::ArenaOpenOutcome::Failed -> {
-                close_if_ready(move canonical_build_outcome);
-                |page_arena|::arena_close(move compiler_json_path);
-                HostedBuildOutcome::Failed
-            },
-            |page_arena|::ArenaOpenOutcome::Ready { arena as candidate_arena } ->
-                match canonical_build_outcome {
-                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::arena_close(move candidate_arena);
-                        |page_arena|::arena_close(move compiler_json_path);
-                        HostedBuildOutcome::Failed
-                    },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as canonical_build } ->
-                        blocks? finalize_verified_executable(
+        crashes? Abort
+    {
+        let outcome: HostedBuildOutcome = match blocks? |host_io|::read_whole_file(report_path) {
+            |host_io|::FileReadOutcome::Missing -> HostedBuildOutcome::Failed,
+            |host_io|::FileReadOutcome::Failed { kind as _ } -> HostedBuildOutcome::Failed,
+            |host_io|::FileReadOutcome::Ok { contents as report_bytes } -> {
+                let parsed: |native_report|::NativePublicationOutcome = |native_report|::parse_native_publication(|byte_buffer|::buffer_as_bytes(@report_bytes));
+                |byte_buffer|::buffer_release(move report_bytes);
+                match move parsed {
+                    |native_report|::NativePublicationOutcome::Invalid -> HostedBuildOutcome::Failed,
+                    |native_report|::NativePublicationOutcome::Ready { publication } -> {
+                        let executable_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@publication.executable);
+                        let candidate_path: |byte_buffer|::ByteBuffer = match is_rooted_or_windows_drive_path(executable_slice) {
+                            true -> |byte_buffer|::buffer_from_bytes(executable_slice),
+                            false -> |host_io|::path_join(repo_root, executable_slice)
+                        };
+                        |native_report|::native_publication_close(move publication);
+                        let canonical_build: |samples_runtime|::BufferLookup = blocks? |samples_runtime|::canonicalize_path_buffer(build_output);
+                        let canonical_executable: |samples_runtime|::BufferLookup = blocks? |samples_runtime|::canonicalize_path_buffer(|byte_buffer|::buffer_as_bytes(@candidate_path));
+                        |byte_buffer|::buffer_release(move candidate_path);
+                        blocks? finalize_executable(
                             repo_root,
                             target_name,
                             source_revision,
-                            move compiler_json_path,
-                            move candidate_arena,
-                            move canonical_build
+                            compiler_json_path,
+                            move canonical_build,
+                            move canonical_executable
                         )
+                    }
                 }
+            }
         };
-        outcome
+        move outcome
     }
 
-    machine finalize_verified_executable(
+    machine finalize_executable(
         repo_root: @[u8],
         target_name: @[u8],
         source_revision: @[u8],
-        compiler_json_path: |page_arena|::PageArena,
-        candidate_arena: |page_arena|::PageArena,
-        canonical_build: |page_arena|::PageArena
+        compiler_json_path: @[u8],
+        canonical_build: |samples_runtime|::BufferLookup,
+        canonical_executable: |samples_runtime|::BufferLookup
     ) -> HostedBuildOutcome
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
-        let candidate_full: @[u8] = |pages|::as_slice::<u8>(@candidate_arena.run);
-        let candidate_used: u64 = |page_arena|::minimum_u64(candidate_arena.used_bytes, candidate_full.length);
-        let canonical_executable_outcome: |page_arena|::ArenaOpenOutcome = blocks? |host_io|::canonicalize_exact(@candidate_full[0..candidate_used]);
-        |page_arena|::arena_close(move candidate_arena);
-        let outcome: HostedBuildOutcome = match canonical_executable_outcome {
-            |page_arena|::ArenaOpenOutcome::Failed -> {
-                |page_arena|::arena_close(move canonical_build);
-                |page_arena|::arena_close(move compiler_json_path);
+        crashes? Abort
+    {
+        let outcome: HostedBuildOutcome = match move canonical_build {
+            |samples_runtime|::BufferLookup::Missing -> {
+                |samples_runtime|::buffer_lookup_release(move canonical_executable);
                 HostedBuildOutcome::Failed
             },
-            |page_arena|::ArenaOpenOutcome::Ready { arena as executable_arena } -> {
-                let executable_full: @[u8] = |pages|::as_slice::<u8>(@executable_arena.run);
-                let executable_used: u64 = |page_arena|::minimum_u64(executable_arena.used_bytes, executable_full.length);
-                let executable_slice: @[u8] = @executable_full[0..executable_used];
-                let build_full: @[u8] = |pages|::as_slice::<u8>(@canonical_build.run);
-                let build_used: u64 = |page_arena|::minimum_u64(canonical_build.used_bytes, build_full.length);
-                let inside_build: bool8 = |host_io|::path_is_inside_directory(executable_slice, @build_full[0..build_used]);
-                let is_file: bool8 = blocks? |host_io|::path_is_file(executable_slice);
-                |page_arena|::arena_close(move canonical_build);
-                match inside_build && is_file {
-                    false -> {
-                        |page_arena|::arena_close(move executable_arena);
-                        |page_arena|::arena_close(move compiler_json_path);
+            |samples_runtime|::BufferLookup::Found { value as build_path } ->
+                match move canonical_executable {
+                    |samples_runtime|::BufferLookup::Missing -> {
+                        |byte_buffer|::buffer_release(move build_path);
                         HostedBuildOutcome::Failed
                     },
-                    true ->
-                        match blocks? |host_io|::read_file_exact(executable_slice) {
-                            |host_io|::FileReadOutcome::Failed { kind as read_error } -> {
-                                let _unused_read_error: |filesystem|::ErrorKind = read_error;
-                                |page_arena|::arena_close(move executable_arena);
-                                |page_arena|::arena_close(move compiler_json_path);
+                    |samples_runtime|::BufferLookup::Found { value as executable_path } -> {
+                        let executable_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@executable_path);
+                        let valid_location: bool8 = |legacy_host_io|::path_is_inside_directory(executable_slice, |byte_buffer|::buffer_as_bytes(@build_path))
+                            && blocks? |host_io|::path_is_file(executable_slice);
+                        |byte_buffer|::buffer_release(move build_path);
+                        match !valid_location {
+                            true -> {
+                                |byte_buffer|::buffer_release(move executable_path);
                                 HostedBuildOutcome::Failed
                             },
-                            |host_io|::FileReadOutcome::Ready { arena as executable_bytes } -> {
-                                let executable_bytes_full: @[u8] = |pages|::as_slice::<u8>(@executable_bytes.run);
-                                let executable_bytes_used: u64 = |page_arena|::minimum_u64(executable_bytes.used_bytes, executable_bytes_full.length);
-                                let digest_outcome: |page_arena|::ArenaOpenOutcome = |cache|::sha256_bytes_streaming_hex(@executable_bytes_full[0..executable_bytes_used]);
-                                |page_arena|::arena_close(move executable_bytes);
-                                match digest_outcome {
-                                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                                        |page_arena|::arena_close(move executable_arena);
-                                        |page_arena|::arena_close(move compiler_json_path);
+                            false ->
+                                match blocks? |host_io|::read_whole_file(executable_slice) {
+                                    |host_io|::FileReadOutcome::Missing -> {
+                                        |byte_buffer|::buffer_release(move executable_path);
                                         HostedBuildOutcome::Failed
                                     },
-                                    |page_arena|::ArenaOpenOutcome::Ready { arena as digest_arena } -> {
-                                        let digest_full: @[u8] = |pages|::as_slice::<u8>(@digest_arena.run);
-                                        let digest_used: u64 = |page_arena|::minimum_u64(digest_arena.used_bytes, digest_full.length);
-                                        let json_full: @[u8] = |pages|::as_slice::<u8>(@compiler_json_path.run);
-                                        let json_used: u64 = |page_arena|::minimum_u64(compiler_json_path.used_bytes, json_full.length);
-                                        let receipt_written: bool8 = blocks? write_compiler_receipt(
+                                    |host_io|::FileReadOutcome::Failed { kind as _ } -> {
+                                        |byte_buffer|::buffer_release(move executable_path);
+                                        HostedBuildOutcome::Failed
+                                    },
+                                    |host_io|::FileReadOutcome::Ok { contents as executable_bytes } -> {
+                                        let digest_hex: |byte_buffer|::ByteBuffer = |sha256|::sha256_hex(|byte_buffer|::buffer_as_bytes(@executable_bytes));
+                                        |byte_buffer|::buffer_release(move executable_bytes);
+                                        let receipt_ok: bool8 = blocks? write_compiler_receipt(
                                             repo_root,
-                                            @json_full[0..json_used],
+                                            compiler_json_path,
                                             executable_slice,
-                                            @digest_full[0..digest_used],
+                                            |byte_buffer|::buffer_as_bytes(@digest_hex),
                                             target_name,
                                             source_revision
                                         );
-                                        |page_arena|::arena_close(move compiler_json_path);
-                                        match receipt_written {
+                                        match receipt_ok {
                                             false -> {
-                                                |page_arena|::arena_close(move executable_arena);
-                                                |page_arena|::arena_close(move digest_arena);
+                                                |byte_buffer|::buffer_release(move executable_path);
+                                                |byte_buffer|::buffer_release(move digest_hex);
                                                 HostedBuildOutcome::Failed
                                             },
                                             true -> HostedBuildOutcome::Ready {
-                                                    executable: move executable_arena,
-                                                    sha256_hex: move digest_arena
+                                                    executable: move executable_path,
+                                                    sha256_hex: move digest_hex
                                                 }
                                         }
                                     }
                                 }
-                            }
                         }
+                    }
                 }
-            }
         };
-        outcome
+        move outcome
     }
 
     machine write_compiler_receipt(
@@ -941,1110 +503,552 @@ public machine build_hosted_compiler(
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
-        let tree_capture: |process_runner|::CommandCapture = blocks? run_git_command(repo_root, "rev-parse", "HEAD^{tree}", "");
-        let outcome: bool8 = match capture_trimmed_arena(move tree_capture) {
-            |page_arena|::ArenaOpenOutcome::Failed -> false,
-            |page_arena|::ArenaOpenOutcome::Ready { arena as tree_arena } -> {
-                let changes_capture: |process_runner|::CommandCapture = blocks? run_git_command(repo_root, "status", "--porcelain", "--untracked-files=normal");
-                match capture_trimmed_arena(move changes_capture) {
-                    |page_arena|::ArenaOpenOutcome::Failed -> {
-                        |page_arena|::arena_close(move tree_arena);
-                        false
-                    },
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as tracked_arena } -> {
-                        let tree_full: @[u8] = |pages|::as_slice::<u8>(@tree_arena.run);
-                        let tree_used: u64 = |page_arena|::minimum_u64(tree_arena.used_bytes, tree_full.length);
-                        let tracked_full: @[u8] = |pages|::as_slice::<u8>(@tracked_arena.run);
-                        let tracked_used: u64 = |page_arena|::minimum_u64(tracked_arena.used_bytes, tracked_full.length);
-                        let is_dirty: bool8 = tracked_used > 0u64;
-                        let dirty_outcome: |page_arena|::ArenaOpenOutcome = match is_dirty {
-                            false -> |page_arena|::open_arena(64u64),
+        crashes? Abort
+    {
+        let tree_lookup: |samples_runtime|::BufferLookup = |samples_runtime|::process_stdout_trimmed(blocks? run_git_args(
+            repo_root,
+            "rev-parse",
+            "HEAD^{tree}",
+            ""
+        ));
+        let outcome: bool8 = match move tree_lookup {
+            |samples_runtime|::BufferLookup::Missing -> false,
+            |samples_runtime|::BufferLookup::Found { value as tree_buffer } -> {
+                let tracked_lookup: |samples_runtime|::BufferLookup = |samples_runtime|::process_stdout_trimmed(blocks? run_git_args(
+                    repo_root,
+                    "status",
+                    "--porcelain",
+                    "--untracked-files=normal"
+                ));
+                let wrote: bool8 = match move tracked_lookup {
+                    |samples_runtime|::BufferLookup::Missing -> false,
+                    |samples_runtime|::BufferLookup::Found { value as tracked_buffer } -> {
+                        let is_dirty: bool8 = !|byte_buffer|::buffer_is_empty(@tracked_buffer);
+                        let dirty_lookup: |samples_runtime|::BufferLookup = match is_dirty {
+                            false -> |samples_runtime|::buffer_lookup_found(|byte_buffer|::buffer_create(64u64)),
                             true -> blocks? compute_dirty_digest_hex(repo_root)
                         };
-                        let wrote: bool8 = match dirty_outcome {
-                            |page_arena|::ArenaOpenOutcome::Failed -> false,
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as dirty_arena } -> {
-                                let dirty_full: @[u8] = |pages|::as_slice::<u8>(@dirty_arena.run);
-                                let dirty_used: u64 = |page_arena|::minimum_u64(dirty_arena.used_bytes, dirty_full.length);
-                                let formatted: |page_arena|::ArenaOpenOutcome = format_compiler_receipt_json(
+                        let write_ok: bool8 = match move dirty_lookup {
+                            |samples_runtime|::BufferLookup::Missing -> false,
+                            |samples_runtime|::BufferLookup::Found { value as dirty_buffer } -> {
+                                let formatted: |byte_buffer|::ByteBuffer = format_compiler_receipt_json(
                                     executable_path,
                                     sha256_hex,
                                     host_name,
                                     source_revision,
-                                    @tree_full[0..tree_used],
-                                    @tracked_full[0..tracked_used],
+                                    |byte_buffer|::buffer_as_bytes(@tree_buffer),
+                                    |byte_buffer|::buffer_as_bytes(@tracked_buffer),
                                     is_dirty,
-                                    @dirty_full[0..dirty_used]
+                                    |byte_buffer|::buffer_as_bytes(@dirty_buffer)
                                 );
-                                |page_arena|::arena_close(move dirty_arena);
-                                match formatted {
-                                    |page_arena|::ArenaOpenOutcome::Failed -> false,
-                                    |page_arena|::ArenaOpenOutcome::Ready { arena as ready_receipt } -> {
-                                        let receipt_full: @[u8] = |pages|::as_slice::<u8>(@ready_receipt.run);
-                                        let receipt_used: u64 = |page_arena|::minimum_u64(ready_receipt.used_bytes, receipt_full.length);
-                                        let write_ok: bool8 = blocks? |host_io|::write_file_exact(receipt_path, @receipt_full[0..receipt_used]);
-                                        |page_arena|::arena_close(move ready_receipt);
-                                        write_ok
-                                    }
-                                }
+                                |byte_buffer|::buffer_release(move dirty_buffer);
+                                let written: bool8 = match blocks? |host_io|::write_whole_file(receipt_path, |byte_buffer|::buffer_as_bytes(@formatted)) {
+                                    |host_io|::FileWriteOutcome::Ok -> true,
+                                    |host_io|::FileWriteOutcome::Failed { kind as _ } -> false
+                                };
+                                |byte_buffer|::buffer_release(move formatted);
+                                written
                             }
                         };
-                        |page_arena|::arena_close(move tree_arena);
-                        |page_arena|::arena_close(move tracked_arena);
-                        wrote
+                        |byte_buffer|::buffer_release(move tracked_buffer);
+                        write_ok
                     }
-                }
+                };
+                |byte_buffer|::buffer_release(move tree_buffer);
+                wrote
             }
         };
         outcome
     }
+}
 
-    machine run_git_command(
-        repo_root: @[u8],
-        first_argument: @[u8],
-        second_argument: @[u8],
-        third_argument: @[u8]
-    ) -> |process_runner|::CommandCapture
-        blocks?
-        terminates?
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort {
-        let outcome: |process_runner|::CommandCapture = match |page_arena|::text_list_open() {
-            |page_arena|::TextListOpenOutcome::Failed -> |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other },
-            |page_arena|::TextListOpenOutcome::Ready { list as arguments } ->
-                match |page_arena|::text_list_open() {
-                    |page_arena|::TextListOpenOutcome::Failed -> {
-                        |page_arena|::text_list_close(move arguments);
-                        |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other }
-                    },
-                    |page_arena|::TextListOpenOutcome::Ready { list as empty_environment } -> {
-                        let with_one: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move arguments, first_argument);
-                        let with_two: |page_arena|::TextListOutcome = match second_argument.length > 0u64 {
-                            true -> push_list_step(move with_one, second_argument),
-                            false -> move with_one
-                        };
-                        let with_three: |page_arena|::TextListOutcome = match third_argument.length > 0u64 {
-                            true -> push_list_step(move with_two, third_argument),
-                            false -> move with_two
-                        };
-                        let populated_environment: |page_arena|::TextListOutcome = |host_io|::push_standard_inherited_env(move empty_environment, "", "", "");
-                        match with_three {
-                            |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                                |page_arena|::text_list_close(move kept);
-                                close_text_list_outcome(move populated_environment);
-                                |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other }
-                            },
-                            |page_arena|::TextListOutcome::Ready { list as ready_arguments } ->
-                                match populated_environment {
-                                    |page_arena|::TextListOutcome::Failed { list as kept_environment } -> {
-                                        |page_arena|::text_list_close(move kept_environment);
-                                        |page_arena|::text_list_close(move ready_arguments);
-                                        |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other }
-                                    },
-                                    |page_arena|::TextListOutcome::Ready { list as ready_environment } ->
-                                        match blocks? |repository|::discover_tool_path("git") {
-                                            |page_arena|::ArenaOpenOutcome::Failed -> {
-                                                |page_arena|::text_list_close(move ready_arguments);
-                                                |page_arena|::text_list_close(move ready_environment);
-                                                |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::NotFound }
-                                            },
-                                            |page_arena|::ArenaOpenOutcome::Ready { arena as git_arena } -> {
-                                                let git_full: @[u8] = |pages|::as_slice::<u8>(@git_arena.run);
-                                                let git_used: u64 = |page_arena|::minimum_u64(git_arena.used_bytes, git_full.length);
-                                                let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
-                                                    @git_full[0..git_used],
-                                                    @ready_arguments,
-                                                    repo_root,
-                                                    @ready_environment,
-                                                    "",
-                                                    120000u64,
-                                                    0u32
-                                                );
-                                                |page_arena|::arena_close(move git_arena);
-                                                |page_arena|::text_list_close(move ready_arguments);
-                                                |page_arena|::text_list_close(move ready_environment);
-                                                move capture
-                                            }
-                                        }
-                                }
-                        }
-                    }
-                }
-        };
-        outcome
-    }
+public machine run_git_args(
+    repo_root: @[u8],
+    first_arg: @[u8],
+    second_arg: @[u8],
+    third_arg: @[u8]
+) -> |samples_runtime|::ProcessOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    mutable arguments: |text_list|::TextList = |text_list|::text_list_create();
+    |text_list|::text_list_append(@mutable arguments, first_arg);
+    |samples_runtime|::text_list_append_if(@mutable arguments, second_arg.length > 0u64, second_arg);
+    |samples_runtime|::text_list_append_if(@mutable arguments, third_arg.length > 0u64, third_arg);
+    let captured: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_git_captured_inherited(repo_root, @arguments);
+    |text_list|::text_list_release(move arguments);
+    move captured
+}
 
-    machine capture_trimmed_arena(
-        capture: |process_runner|::CommandCapture
-    ) -> |page_arena|::ArenaOpenOutcome
+machine run_git_porcelain_v2(
+    target_repo: @[u8]
+) -> |samples_runtime|::ProcessOutcome
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    mutable arguments: |text_list|::TextList = |text_list|::text_list_create();
+    |text_list|::text_list_append(@mutable arguments, "status");
+    |text_list|::text_list_append(@mutable arguments, "--porcelain=v2");
+    |text_list|::text_list_append(@mutable arguments, "-z");
+    |text_list|::text_list_append(@mutable arguments, "--no-renames");
+    |text_list|::text_list_append(@mutable arguments, "--untracked-files=all");
+    let captured: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_git_captured_inherited(target_repo, @arguments);
+    |text_list|::text_list_release(move arguments);
+    move captured
+}
+
+data DirtyFrameStep {
+    case Missing;
+    case Found(value: |byte_buffer|::ByteBuffer);
+    case Continue;
+}
+
+data ReadLinkStep [copy] {
+    case Done(ok: bool8);
+    case Retry(next_capacity: u64);
+}
+
+public machine compute_dirty_digest_hex(
+    repo_root: @[u8]
+) -> |samples_runtime|::BufferLookup
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+{
+    let status_capture: |samples_runtime|::ProcessOutcome = blocks? run_git_porcelain_v2(repo_root);
+    let outcome: |samples_runtime|::BufferLookup = match !|samples_runtime|::process_outcome_succeeded(@status_capture) {
+        true -> {
+            |samples_runtime|::process_outcome_release(move status_capture);
+            |samples_runtime|::BufferLookup::Missing
+        },
+        false -> {
+            mutable payload: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(4096u64);
+            mutable frames: |dynamic_buffer|::DynamicBuffer<DirtyFrame> = |samples_runtime|::vec_create::<DirtyFrame>(8u64);
+            mutable manifest: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(4096u64);
+            push_frame(@mutable payload, @mutable frames, repo_root, |samples_runtime|::process_outcome_stdout(@status_capture), 0u64);
+            |samples_runtime|::process_outcome_release(move status_capture);
+            let digest_lookup: |samples_runtime|::BufferLookup = blocks? step_dirty_frames(@mutable payload, @mutable frames, @mutable manifest);
+            |byte_buffer|::buffer_release(move payload);
+            |samples_runtime|::vec_release::<DirtyFrame>(move frames);
+            |byte_buffer|::buffer_release(move manifest);
+            move digest_lookup
+        }
+    };
+    move outcome
+
+    machine push_frame(
+        payload: @mutable |byte_buffer|::ByteBuffer,
+        frames: @mutable |dynamic_buffer|::DynamicBuffer<DirtyFrame>,
+        repo_slice: @[u8],
+        porcelain_slice: @[u8],
+        manifest_start: u64
+    )
         reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        let outcome: |page_arena|::ArenaOpenOutcome = match |process_runner|::command_capture_succeeded(@capture) {
-            false -> {
-                |process_runner|::command_capture_close(move capture);
-                |page_arena|::ArenaOpenOutcome::Failed
-            },
-            true ->
-                match capture {
-                    |process_runner|::CommandCapture::Failed { kind as _unused_process_error } -> |page_arena|::ArenaOpenOutcome::Failed,
-                    |process_runner|::CommandCapture::Completed { result } -> {
-                        let stdout_full: @[u8] = |pages|::as_slice::<u8>(@result.stdout_arena.run);
-                        let stdout_used: u64 = |page_arena|::minimum_u64(result.stdout_arena.used_bytes, stdout_full.length);
-                        let stdout_slice: @[u8] = @stdout_full[0..stdout_used];
-                        let span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(stdout_slice);
-                        let safe_end: u64 = |page_arena|::minimum_u64(span.end, stdout_slice.length);
-                        let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
-                        let copied: |page_arena|::ArenaOpenOutcome = copy_slice_arena(@stdout_slice[safe_start..safe_end]);
-                        |page_arena|::arena_close(move result.stdout_arena);
-                        |page_arena|::arena_close(move result.stderr_arena);
-                        copied
-                    }
-                }
-        };
-        outcome
+        crashes? Abort
+    {
+        let repo_start: u64 = |byte_buffer|::buffer_length(payload);
+        |byte_buffer|::buffer_append_bytes(payload, repo_slice);
+        let repo_end: u64 = |byte_buffer|::buffer_length(payload);
+        let porcelain_start: u64 = repo_end;
+        |byte_buffer|::buffer_append_bytes(payload, porcelain_slice);
+        let porcelain_end: u64 = |byte_buffer|::buffer_length(payload);
+        |samples_runtime|::vec_push::<DirtyFrame>(
+            frames,
+            DirtyFrame {
+                repo_start: repo_start,
+                repo_end: repo_end,
+                porcelain_start: porcelain_start,
+                porcelain_end: porcelain_end,
+                porcelain_cursor: 0u64,
+                manifest_start: manifest_start
+            }
+        );
     }
 
-    machine compute_dirty_digest_hex(
-        repo_root: @[u8]
-    ) -> |page_arena|::ArenaOpenOutcome
+    machine step_dirty_frames(
+        payload: @mutable |byte_buffer|::ByteBuffer,
+        frames: @mutable |dynamic_buffer|::DynamicBuffer<DirtyFrame>,
+        manifest: @mutable |byte_buffer|::ByteBuffer
+    ) -> |samples_runtime|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
-        let status_capture: |process_runner|::CommandCapture = blocks? run_git_porcelain_v2(repo_root);
-        let selected_outcome: |page_arena|::ArenaOpenOutcome = match |process_runner|::command_capture_succeeded(@status_capture) {
+        crashes? Abort
+    {
+        let frame_count: u64 = |samples_runtime|::vec_len::<DirtyFrame>(frames);
+        let step: DirtyFrameStep = match frame_count == 0u64 {
+            true -> dirty_frame_missing(),
             false -> {
-                |process_runner|::command_capture_close(move status_capture);
-                |page_arena|::ArenaOpenOutcome::Failed
-            },
-            true ->
-                match status_capture {
-                    |process_runner|::CommandCapture::Failed { kind as _unused_process_error } -> |page_arena|::ArenaOpenOutcome::Failed,
-                    |process_runner|::CommandCapture::Completed { result } -> {
-                        let stdout_full: @[u8] = |pages|::as_slice::<u8>(@result.stdout_arena.run);
-                        let stdout_used: u64 = |page_arena|::minimum_u64(result.stdout_arena.used_bytes, stdout_full.length);
-                        let outcome: |page_arena|::ArenaOpenOutcome = blocks? run_dirty_frame_stack(repo_root, @stdout_full[0..stdout_used]);
-                        |page_arena|::arena_close(move result.stdout_arena);
-                        |page_arena|::arena_close(move result.stderr_arena);
-                        outcome
+                let top_index: u64 = frame_count - 1u64;
+                let frame: DirtyFrame = load_dirty_frame(frames, top_index);
+                let porcelain_length: u64 = match frame.porcelain_end >= frame.porcelain_start {
+                    true -> frame.porcelain_end - frame.porcelain_start,
+                    false -> 0u64
+                };
+                match frame.porcelain_cursor >= porcelain_length {
+                    true -> {
+                        let manifest_bytes: @[u8] = |byte_buffer|::buffer_as_bytes(manifest);
+                        let slice_start: u64 = |byte_buffer|::min_u64(frame.manifest_start, manifest_bytes.length);
+                        let frame_hex: |byte_buffer|::ByteBuffer = |sha256|::sha256_hex(@manifest_bytes[slice_start..manifest_bytes.length]);
+                        match frame_count <= 1u64 {
+                            true -> dirty_frame_found(move frame_hex),
+                            false -> {
+                                |byte_buffer|::buffer_truncate(payload, frame.repo_start);
+                                |samples_runtime|::vec_truncate::<DirtyFrame>(frames, top_index);
+                                |byte_buffer|::buffer_truncate(manifest, slice_start);
+                                |byte_buffer|::buffer_append_bytes(manifest, |byte_buffer|::buffer_as_bytes(@frame_hex));
+                                |byte_buffer|::buffer_release(move frame_hex);
+                                dirty_frame_continue()
+                            }
+                        }
+                    },
+                    false -> {
+                        let payload_bytes: @[u8] = |byte_buffer|::buffer_as_bytes(payload);
+                        let safe_repo_end: u64 = |byte_buffer|::min_u64(frame.repo_end, payload_bytes.length);
+                        let safe_repo_start: u64 = |byte_buffer|::min_u64(frame.repo_start, safe_repo_end);
+                        let safe_porcelain_end: u64 = |byte_buffer|::min_u64(frame.porcelain_end, payload_bytes.length);
+                        let safe_porcelain_start: u64 = |byte_buffer|::min_u64(frame.porcelain_start, safe_porcelain_end);
+                        let porcelain_all: @[u8] = @payload_bytes[safe_porcelain_start..safe_porcelain_end];
+                        let safe_cursor: u64 = |byte_buffer|::min_u64(frame.porcelain_cursor, porcelain_all.length);
+                        let nul_index: u64 = |byte_buffer|::find_byte_from(porcelain_all, 0u8, safe_cursor);
+                        let next_cursor: u64 = match nul_index < porcelain_all.length {
+                            true -> nul_index + 1u64,
+                            false -> nul_index
+                        };
+                        let target_repo: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(@payload_bytes[safe_repo_start..safe_repo_end]);
+                        let entry_copy: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(@porcelain_all[safe_cursor..nul_index]);
+                        let frames_mut: @mutable [DirtyFrame] = |samples_runtime|::vec_as_mut_slice::<DirtyFrame>(frames);
+                        match top_index < frames_mut.length {
+                            true -> {
+                                frames_mut[top_index] = DirtyFrame {
+                                    repo_start: frame.repo_start,
+                                    repo_end: frame.repo_end,
+                                    porcelain_start: frame.porcelain_start,
+                                    porcelain_end: frame.porcelain_end,
+                                    porcelain_cursor: next_cursor,
+                                    manifest_start: frame.manifest_start
+                                };
+                            },
+                            false -> {}
+                        };
+                        let stepped_ok: bool8 = blocks? process_single_entry(
+                            payload,
+                            frames,
+                            manifest,
+                            |byte_buffer|::buffer_as_bytes(@target_repo),
+                            |byte_buffer|::buffer_as_bytes(@entry_copy)
+                        );
+                        |byte_buffer|::buffer_release(move target_repo);
+                        |byte_buffer|::buffer_release(move entry_copy);
+                        match stepped_ok {
+                            false -> dirty_frame_missing(),
+                            true -> dirty_frame_continue()
+                        }
+                    }
+                }
+            }
+        };
+        transition move step {
+            DirtyFrameStep::Missing -> |samples_runtime|::buffer_lookup_missing(),
+            DirtyFrameStep::Found { value } -> |samples_runtime|::buffer_lookup_found(move value),
+            DirtyFrameStep::Continue -> blocks? step_dirty_frames(payload, frames, manifest)
+        }
+
+        machine dirty_frame_missing(
+        ) -> DirtyFrameStep
+            reaches none
+        {
+            DirtyFrameStep::Missing
+        }
+
+        machine dirty_frame_found(
+            value: |byte_buffer|::ByteBuffer
+        ) -> DirtyFrameStep
+            reaches none
+        {
+            DirtyFrameStep::Found { value: move value }
+        }
+
+        machine dirty_frame_continue(
+        ) -> DirtyFrameStep
+            reaches none
+        {
+            DirtyFrameStep::Continue
+        }
+
+        machine load_dirty_frame(
+            frames: @|dynamic_buffer|::DynamicBuffer<DirtyFrame>,
+            index: u64
+        ) -> DirtyFrame
+            reaches none
+        {
+            let slice: @[DirtyFrame] = |samples_runtime|::vec_as_slice::<DirtyFrame>(frames);
+            let frame: DirtyFrame = match index < slice.length {
+                true -> slice[index],
+                false ->
+                    DirtyFrame {
+                        repo_start: 0u64,
+                        repo_end: 0u64,
+                        porcelain_start: 0u64,
+                        porcelain_end: 0u64,
+                        porcelain_cursor: 0u64,
+                        manifest_start: 0u64
+                    }
+            };
+            frame
+        }
+    }
+
+    machine process_single_entry(
+        payload: @mutable |byte_buffer|::ByteBuffer,
+        frames: @mutable |dynamic_buffer|::DynamicBuffer<DirtyFrame>,
+        manifest: @mutable |byte_buffer|::ByteBuffer,
+        target_repo: @[u8],
+        entry: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+    {
+        let outcome: bool8 = match entry.length == 0u64 {
+            true -> true,
+            false -> {
+                let status_code: u8 = entry[0];
+                let valid_code: bool8 = status_code == 49u8 || status_code == 117u8 || status_code == 63u8;
+                match !valid_code {
+                    true -> false,
+                    false -> {
+                        let field_target: u64 = match status_code == 49u8 {
+                            true -> 9u64,
+                            false ->
+                                match status_code == 117u8 {
+                                    true -> 11u64,
+                                    false -> 2u64
+                                }
+                        };
+                        let name_start: u64 = nth_space_tail_start(entry, 0u64, 1u64, field_target);
+                        let name_slice: @[u8] = @entry[name_start..entry.length];
+                        |byte_buffer|::buffer_append_bytes(manifest, entry);
+                        |byte_buffer|::buffer_append_byte(manifest, 0u8);
+                        let full_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(target_repo, name_slice);
+                        let path_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@full_path);
+                        let entry_ok: bool8 = match blocks? |legacy_host_io|::symlink_stat(path_slice) {
+                            |legacy_host_io|::FileStatInfo::Missing -> {
+                                |byte_buffer|::buffer_append_bytes(manifest, "deleted");
+                                true
+                            },
+                            |legacy_host_io|::FileStatInfo::Error { kind as _ } -> false,
+                            |legacy_host_io|::FileStatInfo::Ok { kind, byte_count as _ } ->
+                                match kind {
+                                    |filesystem|::FileKind::File -> blocks? append_regular_file_digest(path_slice, manifest),
+                                    |filesystem|::FileKind::Symlink -> blocks? append_symlink_digest(path_slice, manifest),
+                                    |filesystem|::FileKind::Directory -> blocks? push_nested_repo_frame(payload, frames, path_slice, manifest),
+                                    |filesystem|::FileKind::Other -> false,
+                                    |filesystem|::FileKind::CharacterDevice -> false,
+                                    |filesystem|::FileKind::BlockDevice -> false,
+                                    |filesystem|::FileKind::Fifo -> false,
+                                    |filesystem|::FileKind::Socket -> false
+                                }
+                        };
+                        |byte_buffer|::buffer_release(move full_path);
+                        entry_ok
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine nth_space_tail_start(
+        entry: @[u8],
+        position: u64,
+        field_index: u64,
+        target_field: u64
+    ) -> u64
+        requires position <= entry.length && field_index <= target_field
+        ensures result <= entry.length
+        terminates by entry.length - position
+        reaches none
+    {
+        let outcome: u64 = match field_index >= target_field {
+            true -> position,
+            false ->
+                match position >= entry.length {
+                    true -> entry.length,
+                    false -> {
+                        let space_offset: u64 = |byte_buffer|::find_byte_from(entry, 32u8, position);
+                        match space_offset >= entry.length {
+                            true -> entry.length,
+                            false -> nth_space_tail_start(entry, space_offset + 1u64, field_index + 1u64, target_field)
+                        }
                     }
                 }
         };
-        selected_outcome
+        outcome
+    }
 
-        machine run_dirty_frame_stack(
-            repo_root: @[u8],
-            porcelain_bytes: @[u8]
-        ) -> |page_arena|::ArenaOpenOutcome
-            blocks?
-            terminates?
-            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
-            crashes? Trap
-            crashes? Abort {
-            let payload_open: |page_arena|::ArenaOpenOutcome = |page_arena|::open_arena(4096u64);
-            let records_open: |page_arena|::ArenaOpenOutcome = |page_arena|::open_arena(4096u64);
-            let manifest_open: |page_arena|::ArenaOpenOutcome = |page_arena|::open_arena(4096u64);
-            let outcome: |page_arena|::ArenaOpenOutcome = match payload_open {
-                |page_arena|::ArenaOpenOutcome::Failed -> {
-                    close_if_ready(move records_open);
-                    close_if_ready(move manifest_open);
-                    |page_arena|::ArenaOpenOutcome::Failed
-                },
-                |page_arena|::ArenaOpenOutcome::Ready { arena as initial_payload } ->
-                    match records_open {
-                        |page_arena|::ArenaOpenOutcome::Failed -> {
-                            |page_arena|::arena_close(move initial_payload);
-                            close_if_ready(move manifest_open);
-                            |page_arena|::ArenaOpenOutcome::Failed
-                        },
-                        |page_arena|::ArenaOpenOutcome::Ready { arena as initial_records } ->
-                            match manifest_open {
-                                |page_arena|::ArenaOpenOutcome::Failed -> {
-                                    |page_arena|::arena_close(move initial_payload);
-                                    |page_arena|::arena_close(move initial_records);
-                                    |page_arena|::ArenaOpenOutcome::Failed
-                                },
-                                |page_arena|::ArenaOpenOutcome::Ready { arena as initial_manifest } ->
-                                    match push_dirty_frame(move initial_payload, move initial_records, move initial_manifest, repo_root, porcelain_bytes, 0u64) {
-                                        DirtyStepOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-                                        DirtyStepOutcome::Continue { payload_arena, frame_records, manifest } ->
-                                            blocks? step_dirty_frames(move payload_arena, move frame_records, move manifest)
-                                    }
-                            }
-                    }
-            };
-            outcome
-        }
-
-        machine run_git_porcelain_v2(
-            target_repo: @[u8]
-        ) -> |process_runner|::CommandCapture
-            blocks?
-            terminates?
-            reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
-            crashes? Trap
-            crashes? Abort {
-            let outcome: |process_runner|::CommandCapture = match |page_arena|::text_list_open() {
-                |page_arena|::TextListOpenOutcome::Failed -> |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other },
-                |page_arena|::TextListOpenOutcome::Ready { list as arguments } ->
-                    match |page_arena|::text_list_open() {
-                        |page_arena|::TextListOpenOutcome::Failed -> {
-                            |page_arena|::text_list_close(move arguments);
-                            |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other }
-                        },
-                        |page_arena|::TextListOpenOutcome::Ready { list as empty_environment } -> {
-                            let step_status: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move arguments, "status");
-                            let step_porcelain: |page_arena|::TextListOutcome = push_list_step(move step_status, "--porcelain=v2");
-                            let step_nul: |page_arena|::TextListOutcome = push_list_step(move step_porcelain, "-z");
-                            let step_renames: |page_arena|::TextListOutcome = push_list_step(move step_nul, "--no-renames");
-                            let step_untracked: |page_arena|::TextListOutcome = push_list_step(move step_renames, "--untracked-files=all");
-                            let populated_environment: |page_arena|::TextListOutcome = |host_io|::push_standard_inherited_env(
-                                move empty_environment,
-                                "",
-                                "",
-                                ""
-                            );
-                            match step_untracked {
-                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                                    |page_arena|::text_list_close(move kept);
-                                    close_text_list_outcome(move populated_environment);
-                                    |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other }
-                                },
-                                |page_arena|::TextListOutcome::Ready { list as ready_arguments } ->
-                                    match populated_environment {
-                                        |page_arena|::TextListOutcome::Failed { list as kept_environment } -> {
-                                            |page_arena|::text_list_close(move kept_environment);
-                                            |page_arena|::text_list_close(move ready_arguments);
-                                            |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other }
-                                        },
-                                        |page_arena|::TextListOutcome::Ready { list as ready_environment } ->
-                                            match blocks? |repository|::discover_tool_path("git") {
-                                                |page_arena|::ArenaOpenOutcome::Failed -> {
-                                                    |page_arena|::text_list_close(move ready_arguments);
-                                                    |page_arena|::text_list_close(move ready_environment);
-                                                    |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::NotFound }
-                                                },
-                                                |page_arena|::ArenaOpenOutcome::Ready { arena as git_arena } -> {
-                                                    let git_full: @[u8] = |pages|::as_slice::<u8>(@git_arena.run);
-                                                    let git_used: u64 = |page_arena|::minimum_u64(git_arena.used_bytes, git_full.length);
-                                                    let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
-                                                        @git_full[0..git_used],
-                                                        @ready_arguments,
-                                                        target_repo,
-                                                        @ready_environment,
-                                                        "",
-                                                        120000u64,
-                                                        0u32
-                                                    );
-                                                    |page_arena|::arena_close(move git_arena);
-                                                    |page_arena|::text_list_close(move ready_arguments);
-                                                    |page_arena|::text_list_close(move ready_environment);
-                                                    move capture
-                                                }
-                                            }
-                                    }
-                            }
-                        }
-                    }
-            };
-            outcome
-        }
-
-        machine step_dirty_frames(
-            payload_arena: |page_arena|::PageArena,
-            frame_records: |page_arena|::PageArena,
-            manifest: |page_arena|::PageArena
-        ) -> |page_arena|::ArenaOpenOutcome
-            blocks?
-            terminates?
-            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
-            crashes? Trap
-            crashes? Abort {
-            let record_count: u64 = frame_records.used_bytes / 48u64;
-            let outcome: |page_arena|::ArenaOpenOutcome = match record_count == 0u64 {
-                true -> {
-                    |page_arena|::arena_close(move payload_arena);
-                    |page_arena|::arena_close(move frame_records);
-                    |page_arena|::arena_close(move manifest);
-                    |page_arena|::ArenaOpenOutcome::Failed
-                },
-                false -> {
-                    let frame_base: u64 = (record_count - 1u64) * 48u64;
-                    let records_slice: @[u8] = |pages|::as_slice::<u8>(@frame_records.run);
-                    let repo_start: u64 = read_u64_le_bounded(records_slice, frame_base);
-                    let repo_end: u64 = read_u64_le_bounded(records_slice, frame_base + 8u64);
-                    let porcelain_start: u64 = read_u64_le_bounded(records_slice, frame_base + 16u64);
-                    let porcelain_end: u64 = read_u64_le_bounded(records_slice, frame_base + 24u64);
-                    let porcelain_cursor: u64 = read_u64_le_bounded(records_slice, frame_base + 32u64);
-                    let manifest_start: u64 = read_u64_le_bounded(records_slice, frame_base + 40u64);
-                    let porcelain_length: u64 = match porcelain_end >= porcelain_start {
-                        true -> porcelain_end - porcelain_start,
-                        false -> 0u64
-                    };
-                    match porcelain_cursor >= porcelain_length {
-                        true ->
-                            blocks? finish_dirty_frame(
-                                move payload_arena,
-                                move frame_records,
-                                move manifest,
-                                record_count,
-                                frame_base,
-                                repo_start,
-                                manifest_start
-                            ),
-                        false ->
-                            blocks? advance_dirty_frame(
-                                move payload_arena,
-                                move frame_records,
-                                move manifest,
-                                frame_base,
-                                repo_start,
-                                repo_end,
-                                porcelain_start,
-                                porcelain_end,
-                                porcelain_cursor
-                            )
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine finish_dirty_frame(
-            payload_arena: |page_arena|::PageArena,
-            frame_records: |page_arena|::PageArena,
-            manifest: |page_arena|::PageArena,
-            record_count: u64,
-            frame_base: u64,
-            repo_start: u64,
-            manifest_start: u64
-        ) -> |page_arena|::ArenaOpenOutcome
-            blocks?
-            terminates?
-            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
-            crashes? Trap
-            crashes? Abort {
-            let manifest_full: @[u8] = |pages|::as_slice::<u8>(@manifest.run);
-            let manifest_used: u64 = |page_arena|::minimum_u64(manifest.used_bytes, manifest_full.length);
-            let slice_start: u64 = |page_arena|::minimum_u64(manifest_start, manifest_used);
-            let hex_outcome: |page_arena|::ArenaOpenOutcome = |cache|::sha256_bytes_streaming_hex(@manifest_full[slice_start..manifest_used]);
-            let outcome: |page_arena|::ArenaOpenOutcome = match hex_outcome {
-                |page_arena|::ArenaOpenOutcome::Failed -> {
-                    |page_arena|::arena_close(move payload_arena);
-                    |page_arena|::arena_close(move frame_records);
-                    |page_arena|::arena_close(move manifest);
-                    |page_arena|::ArenaOpenOutcome::Failed
-                },
-                |page_arena|::ArenaOpenOutcome::Ready { arena as hex_arena } ->
-                    match record_count <= 1u64 {
-                        true -> {
-                            |page_arena|::arena_close(move payload_arena);
-                            |page_arena|::arena_close(move frame_records);
-                            |page_arena|::arena_close(move manifest);
-                            |page_arena|::ArenaOpenOutcome::Ready { arena: move hex_arena }
-                        },
-                        false -> {
-                            mutable next_payload: |page_arena|::PageArena = move payload_arena;
-                            mutable next_records: |page_arena|::PageArena = move frame_records;
-                            mutable next_manifest: |page_arena|::PageArena = move manifest;
-                            let popped_payload: bool8 = |page_arena|::arena_set_used_bytes(@mutable next_payload, repo_start);
-                            let popped_records: bool8 = |page_arena|::arena_set_used_bytes(@mutable next_records, frame_base);
-                            let popped_manifest: bool8 = |page_arena|::arena_set_used_bytes(@mutable next_manifest, slice_start);
-                            let hex_full: @[u8] = |pages|::as_slice::<u8>(@hex_arena.run);
-                            let hex_used: u64 = |page_arena|::minimum_u64(hex_arena.used_bytes, hex_full.length);
-                            match popped_payload && popped_records && popped_manifest {
-                                false -> {
-                                    |page_arena|::arena_close(move hex_arena);
-                                    |page_arena|::arena_close(move next_payload);
-                                    |page_arena|::arena_close(move next_records);
-                                    |page_arena|::arena_close(move next_manifest);
-                                    |page_arena|::ArenaOpenOutcome::Failed
-                                },
-                                true -> {
-                                    let pushed_outcome: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(
-                                        move next_manifest,
-                                        @hex_full[0..hex_used]
-                                    );
-                                    |page_arena|::arena_close(move hex_arena);
-                                    match pushed_outcome {
-                                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept_manifest } -> {
-                                            |page_arena|::arena_close(move next_payload);
-                                            |page_arena|::arena_close(move next_records);
-                                            |page_arena|::arena_close(move kept_manifest);
-                                            |page_arena|::ArenaOpenOutcome::Failed
-                                        },
-                                        |page_arena|::ArenaGrowOutcome::Ready { arena as updated_manifest } ->
-                                            blocks? step_dirty_frames(move next_payload, move next_records, move updated_manifest)
-                                    }
-                                }
-                            }
-                        }
-                    }
-            };
-            outcome
-        }
-
-        machine advance_dirty_frame(
-            payload_arena: |page_arena|::PageArena,
-            frame_records: |page_arena|::PageArena,
-            manifest: |page_arena|::PageArena,
-            frame_base: u64,
-            repo_start: u64,
-            repo_end: u64,
-            porcelain_start: u64,
-            porcelain_end: u64,
-            porcelain_cursor: u64
-        ) -> |page_arena|::ArenaOpenOutcome
-            blocks?
-            terminates?
-            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
-            crashes? Trap
-            crashes? Abort {
-            let sliced_step: DirtyStepOutcome = blocks? extract_and_process_entry(
-                move payload_arena,
-                move frame_records,
-                move manifest,
-                frame_base,
-                repo_start,
-                repo_end,
-                porcelain_start,
-                porcelain_end,
-                porcelain_cursor
-            );
-            transition sliced_step {
-                DirtyStepOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-                DirtyStepOutcome::Continue { payload_arena as next_payload, frame_records as next_records, manifest as next_manifest } ->
-                    blocks? step_dirty_frames(move next_payload, move next_records, move next_manifest)
+    machine append_regular_file_digest(
+        path_slice: @[u8],
+        manifest: @mutable |byte_buffer|::ByteBuffer
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let outcome: bool8 = match blocks? |host_io|::read_whole_file(path_slice) {
+            |host_io|::FileReadOutcome::Missing -> false,
+            |host_io|::FileReadOutcome::Failed { kind as _ } -> false,
+            |host_io|::FileReadOutcome::Ok { contents } -> {
+                let digest: [u8; 32] = |sha256|::sha256_digest(|byte_buffer|::buffer_as_bytes(@contents));
+                |byte_buffer|::buffer_release(move contents);
+                |byte_buffer|::buffer_append_bytes(manifest, "file");
+                |byte_buffer|::buffer_append_bytes(manifest, @digest[..]);
+                true
             }
-        }
+        };
+        outcome
+    }
 
-        machine extract_and_process_entry(
-            payload_arena: |page_arena|::PageArena,
-            frame_records: |page_arena|::PageArena,
-            manifest: |page_arena|::PageArena,
-            frame_base: u64,
-            repo_start: u64,
-            repo_end: u64,
-            porcelain_start: u64,
-            porcelain_end: u64,
-            porcelain_cursor: u64
-        ) -> DirtyStepOutcome
-            blocks?
-            terminates?
-            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
-            crashes? Trap
-            crashes? Abort {
-            let payload_full: @[u8] = |pages|::as_slice::<u8>(@payload_arena.run);
-            let safe_repo_end: u64 = |page_arena|::minimum_u64(repo_end, payload_full.length);
-            let safe_repo_start: u64 = |page_arena|::minimum_u64(repo_start, safe_repo_end);
-            let safe_porcelain_end: u64 = |page_arena|::minimum_u64(porcelain_end, payload_full.length);
-            let safe_porcelain_start: u64 = |page_arena|::minimum_u64(porcelain_start, safe_porcelain_end);
-            let porcelain_all: @[u8] = @payload_full[safe_porcelain_start..safe_porcelain_end];
-            let safe_cursor: u64 = |page_arena|::minimum_u64(porcelain_cursor, porcelain_all.length);
-            let nul_index: u64 = |byte_text|::find_byte(porcelain_all, 0u8, safe_cursor);
-            let next_cursor: u64 = match nul_index < porcelain_all.length {
-                true -> nul_index + 1u64,
-                false -> nul_index
-            };
-            let target_repo_copy: |page_arena|::ArenaOpenOutcome = copy_slice_arena(@payload_full[safe_repo_start..safe_repo_end]);
-            let entry_copy: |page_arena|::ArenaOpenOutcome = copy_slice_arena(@porcelain_all[safe_cursor..nul_index]);
-            mutable next_records: |page_arena|::PageArena = move frame_records;
-            write_u64_le_frame(@mutable next_records, |page_arena|::checked_add_u64(frame_base, 32u64), next_cursor);
-            let outcome: DirtyStepOutcome = match target_repo_copy {
-                |page_arena|::ArenaOpenOutcome::Failed -> {
-                    close_if_ready(move entry_copy);
-                    |page_arena|::arena_close(move payload_arena);
-                    |page_arena|::arena_close(move next_records);
-                    |page_arena|::arena_close(move manifest);
-                    DirtyStepOutcome::Failed
-                },
-                |page_arena|::ArenaOpenOutcome::Ready { arena as repo_copy_arena } ->
-                    match entry_copy {
-                        |page_arena|::ArenaOpenOutcome::Failed -> {
-                            |page_arena|::arena_close(move repo_copy_arena);
-                            |page_arena|::arena_close(move payload_arena);
-                            |page_arena|::arena_close(move next_records);
-                            |page_arena|::arena_close(move manifest);
-                            DirtyStepOutcome::Failed
-                        },
-                        |page_arena|::ArenaOpenOutcome::Ready { arena as entry_copy_arena } -> {
-                            let step_outcome: DirtyStepOutcome = blocks? process_single_entry_arenas(
-                                move payload_arena,
-                                move next_records,
-                                move manifest,
-                                @repo_copy_arena,
-                                @entry_copy_arena
-                            );
-                            |page_arena|::arena_close(move repo_copy_arena);
-                            |page_arena|::arena_close(move entry_copy_arena);
-                            step_outcome
-                        }
-                    }
-            };
-            outcome
-        }
-
-        machine process_single_entry_arenas(
-            payload_arena: |page_arena|::PageArena,
-            frame_records: |page_arena|::PageArena,
-            manifest: |page_arena|::PageArena,
-            repo_copy_arena: @|page_arena|::PageArena,
-            entry_copy_arena: @|page_arena|::PageArena
-        ) -> DirtyStepOutcome
-            blocks?
-            terminates?
-            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
-            crashes? Trap
-            crashes? Abort {
-            let repo_full: @[u8] = |pages|::as_slice::<u8>(@repo_copy_arena.run);
-            let repo_used: u64 = |page_arena|::minimum_u64(repo_copy_arena.used_bytes, repo_full.length);
-            let target_repo: @[u8] = @repo_full[0..repo_used];
-            let entry_full: @[u8] = |pages|::as_slice::<u8>(@entry_copy_arena.run);
-            let entry_used: u64 = |page_arena|::minimum_u64(entry_copy_arena.used_bytes, entry_full.length);
-            let entry: @[u8] = @entry_full[0..entry_used];
-            let outcome: DirtyStepOutcome = match entry.length == 0u64 {
-                true -> DirtyStepOutcome::Continue {
-                        payload_arena: move payload_arena,
-                        frame_records: move frame_records,
-                        manifest: move manifest
-                    },
-                false -> {
-                    let status_code: u8 = entry[0];
-                    let field_target: u64 = match status_code == 49u8 {
-                        true -> 9u64,
-                        false ->
-                            match status_code == 117u8 {
-                                true -> 11u64,
-                                false -> 2u64
-                            }
-                    };
-                    let valid_code: bool8 = status_code == 49u8 || status_code == 117u8 || status_code == 63u8;
-                    match !valid_code {
-                        true -> {
-                            |page_arena|::arena_close(move payload_arena);
-                            |page_arena|::arena_close(move frame_records);
-                            |page_arena|::arena_close(move manifest);
-                            DirtyStepOutcome::Failed
-                        },
-                        false -> {
-                            let name_start: u64 = nth_space_tail_start(entry, 0u64, 1u64, field_target);
-                            let name_slice: @[u8] = @entry[name_start..entry.length];
-                            let with_entry: |page_arena|::ArenaGrowOutcome = push_arena_byte(|page_arena|::arena_push_slice(move manifest, entry), 0u8);
-                            match with_entry {
-                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                    |page_arena|::arena_close(move payload_arena);
-                                    |page_arena|::arena_close(move frame_records);
-                                    |page_arena|::arena_close(move kept);
-                                    DirtyStepOutcome::Failed
-                                },
-                                |page_arena|::ArenaGrowOutcome::Ready { arena as after_entry } ->
-                                    blocks? append_entry_and_push_child(move payload_arena, move frame_records, target_repo, name_slice, move after_entry)
-                            }
-                        }
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine append_entry_and_push_child(
-            payload_arena: |page_arena|::PageArena,
-            frame_records: |page_arena|::PageArena,
-            target_repo: @[u8],
-            name_slice: @[u8],
-            manifest: |page_arena|::PageArena
-        ) -> DirtyStepOutcome
-            blocks?
-            terminates?
-            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
-            crashes? Trap
-            crashes? Abort {
-            let outcome: DirtyStepOutcome = match join_child_arena(target_repo, name_slice) {
-                |page_arena|::ArenaOpenOutcome::Failed -> {
-                    |page_arena|::arena_close(move payload_arena);
-                    |page_arena|::arena_close(move frame_records);
-                    |page_arena|::arena_close(move manifest);
-                    DirtyStepOutcome::Failed
-                },
-                |page_arena|::ArenaOpenOutcome::Ready { arena as full_path } -> {
-                    let path_full: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
-                    let path_used: u64 = |page_arena|::minimum_u64(full_path.used_bytes, path_full.length);
-                    let path_slice: @[u8] = @path_full[0..path_used];
-                    let stat_info: |host_io|::FileStatInfo = blocks? |host_io|::symlink_stat(path_slice);
-                    let step_outcome: DirtyStepOutcome = blocks? dispatch_entry_stat(
-                        move payload_arena,
-                        move frame_records,
-                        stat_info,
-                        path_slice,
-                        move manifest
-                    );
-                    |page_arena|::arena_close(move full_path);
-                    step_outcome
-                }
-            };
-            outcome
-        }
-
-        machine dispatch_entry_stat(
-            payload_arena: |page_arena|::PageArena,
-            frame_records: |page_arena|::PageArena,
-            stat_info: |host_io|::FileStatInfo,
-            path_slice: @[u8],
-            manifest: |page_arena|::PageArena
-        ) -> DirtyStepOutcome
-            blocks?
-            terminates?
-            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
-            crashes? Trap
-            crashes? Abort {
-            let outcome: DirtyStepOutcome = match stat_info {
-                |host_io|::FileStatInfo::Missing ->
-                    wrap_manifest_grow(move payload_arena, move frame_records, |page_arena|::arena_push_slice(move manifest, "deleted")),
-                |host_io|::FileStatInfo::Error { kind as _unused_stat_error } -> {
-                    |page_arena|::arena_close(move payload_arena);
-                    |page_arena|::arena_close(move frame_records);
-                    |page_arena|::arena_close(move manifest);
-                    DirtyStepOutcome::Failed
-                },
-                |host_io|::FileStatInfo::Ok { kind, byte_count as _file_bytes } ->
-                    match kind {
-                        |filesystem|::FileKind::File ->
-                            wrap_manifest_grow(move payload_arena, move frame_records, blocks? append_regular_file_digest(path_slice, move manifest)),
-                        |filesystem|::FileKind::Symlink ->
-                            wrap_manifest_grow(move payload_arena, move frame_records, blocks? append_symlink_digest(path_slice, move manifest)),
-                        |filesystem|::FileKind::Directory -> blocks? push_nested_repo_frame(move payload_arena, move frame_records, path_slice, move manifest),
-                        |filesystem|::FileKind::Other -> {
-                            |page_arena|::arena_close(move payload_arena);
-                            |page_arena|::arena_close(move frame_records);
-                            |page_arena|::arena_close(move manifest);
-                            DirtyStepOutcome::Failed
-                        },
-                        |filesystem|::FileKind::CharacterDevice -> {
-                            |page_arena|::arena_close(move payload_arena);
-                            |page_arena|::arena_close(move frame_records);
-                            |page_arena|::arena_close(move manifest);
-                            DirtyStepOutcome::Failed
-                        },
-                        |filesystem|::FileKind::BlockDevice -> {
-                            |page_arena|::arena_close(move payload_arena);
-                            |page_arena|::arena_close(move frame_records);
-                            |page_arena|::arena_close(move manifest);
-                            DirtyStepOutcome::Failed
-                        },
-                        |filesystem|::FileKind::Fifo -> {
-                            |page_arena|::arena_close(move payload_arena);
-                            |page_arena|::arena_close(move frame_records);
-                            |page_arena|::arena_close(move manifest);
-                            DirtyStepOutcome::Failed
-                        },
-                        |filesystem|::FileKind::Socket -> {
-                            |page_arena|::arena_close(move payload_arena);
-                            |page_arena|::arena_close(move frame_records);
-                            |page_arena|::arena_close(move manifest);
-                            DirtyStepOutcome::Failed
-                        }
-                    }
-            };
-            outcome
-        }
-
-        machine wrap_manifest_grow(
-            payload_arena: |page_arena|::PageArena,
-            frame_records: |page_arena|::PageArena,
-            grow_outcome: |page_arena|::ArenaGrowOutcome
-        ) -> DirtyStepOutcome
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            let outcome: DirtyStepOutcome = match grow_outcome {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                    |page_arena|::arena_close(move payload_arena);
-                    |page_arena|::arena_close(move frame_records);
-                    |page_arena|::arena_close(move kept);
-                    DirtyStepOutcome::Failed
-                },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as updated_manifest } ->
-                    DirtyStepOutcome::Continue {
-                        payload_arena: move payload_arena,
-                        frame_records: move frame_records,
-                        manifest: move updated_manifest
-                    }
-            };
-            outcome
-        }
-
-        machine push_dirty_frame(
-            payload_arena: |page_arena|::PageArena,
-            frame_records: |page_arena|::PageArena,
-            manifest: |page_arena|::PageArena,
-            repo_slice: @[u8],
-            porcelain_slice: @[u8],
-            manifest_start: u64
-        ) -> DirtyStepOutcome
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            let repo_start: u64 = payload_arena.used_bytes;
-            let outcome: DirtyStepOutcome = match |page_arena|::arena_push_slice(move payload_arena, repo_slice) {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept_payload } -> {
-                    |page_arena|::arena_close(move kept_payload);
-                    |page_arena|::arena_close(move frame_records);
-                    |page_arena|::arena_close(move manifest);
-                    DirtyStepOutcome::Failed
-                },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as after_repo } -> {
-                    let repo_end: u64 = after_repo.used_bytes;
-                    let porcelain_start: u64 = after_repo.used_bytes;
-                    match |page_arena|::arena_push_slice(move after_repo, porcelain_slice) {
-                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept_payload } -> {
-                            |page_arena|::arena_close(move kept_payload);
-                            |page_arena|::arena_close(move frame_records);
-                            |page_arena|::arena_close(move manifest);
-                            DirtyStepOutcome::Failed
-                        },
-                        |page_arena|::ArenaGrowOutcome::Ready { arena as next_payload } -> {
-                            let porcelain_end: u64 = next_payload.used_bytes;
-                            let with_repo_start: |page_arena|::ArenaGrowOutcome = push_u64_le_grow(
-                                |page_arena|::ArenaGrowOutcome::Ready { arena: move frame_records },
-                                repo_start
-                            );
-                            let with_repo_end: |page_arena|::ArenaGrowOutcome = push_u64_le_grow(move with_repo_start, repo_end);
-                            let with_porcelain_start: |page_arena|::ArenaGrowOutcome = push_u64_le_grow(move with_repo_end, porcelain_start);
-                            let with_porcelain_end: |page_arena|::ArenaGrowOutcome = push_u64_le_grow(move with_porcelain_start, porcelain_end);
-                            let with_cursor: |page_arena|::ArenaGrowOutcome = push_u64_le_grow(move with_porcelain_end, 0u64);
-                            let with_manifest_start: |page_arena|::ArenaGrowOutcome = push_u64_le_grow(move with_cursor, manifest_start);
-                            match with_manifest_start {
-                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept_records } -> {
-                                    |page_arena|::arena_close(move next_payload);
-                                    |page_arena|::arena_close(move kept_records);
-                                    |page_arena|::arena_close(move manifest);
-                                    DirtyStepOutcome::Failed
-                                },
-                                |page_arena|::ArenaGrowOutcome::Ready { arena as next_records } ->
-                                    DirtyStepOutcome::Continue {
-                                        payload_arena: move next_payload,
-                                        frame_records: move next_records,
-                                        manifest: move manifest
-                                    }
-                            }
-                        }
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine push_u64_le_grow(
-            outcome: |page_arena|::ArenaGrowOutcome,
-            value: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            mutable encoded: [u8; 8];
-            encoded[0] = (value & 255u64) as u8;
-            encoded[1] = ((value >> 8u64) & 255u64) as u8;
-            encoded[2] = ((value >> 16u64) & 255u64) as u8;
-            encoded[3] = ((value >> 24u64) & 255u64) as u8;
-            encoded[4] = ((value >> 32u64) & 255u64) as u8;
-            encoded[5] = ((value >> 40u64) & 255u64) as u8;
-            encoded[6] = ((value >> 48u64) & 255u64) as u8;
-            encoded[7] = ((value >> 56u64) & 255u64) as u8;
-            transition outcome {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as target_arena } -> |page_arena|::arena_push_slice(move target_arena, @encoded[..])
-            }
-        }
-
-        machine read_u64_le_bounded(
-            bytes: @[u8],
-            offset: u64
-        ) -> u64
-            reaches none {
-            transition bytes.length >= 8u64 && offset <= bytes.length - 8u64 && offset <= 18446744073709551607u64 {
-                false -> 0u64,
-                true ->
-                    (bytes[offset] as u64) | ((bytes[offset + 1u64] as u64) << 8u64) | ((bytes[offset + 2u64] as u64) << 16u64) | ((bytes[offset + 3u64] as u64) << 24u64) | ((bytes[offset + 4u64] as u64) << 32u64) | ((bytes[offset + 5u64] as u64) << 40u64) | ((bytes[offset + 6u64] as u64) << 48u64) | ((bytes[offset + 7u64] as u64) << 56u64)
-            }
-        }
-
-        machine write_u64_le_frame(
-            records_arena: @mutable |page_arena|::PageArena,
-            offset: u64,
-            value: u64
-        )
-            reaches none {
-            let writable: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable records_arena.run);
-            match writable.length >= 8u64 && offset <= writable.length - 8u64 && offset <= 18446744073709551607u64 {
-                false -> {},
-                true -> {
-                    writable[offset] = (value & 255u64) as u8;
-                    writable[offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
-                    writable[offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
-                    writable[offset + 3u64] = ((value >> 24u64) & 255u64) as u8;
-                    writable[offset + 4u64] = ((value >> 32u64) & 255u64) as u8;
-                    writable[offset + 5u64] = ((value >> 40u64) & 255u64) as u8;
-                    writable[offset + 6u64] = ((value >> 48u64) & 255u64) as u8;
-                    writable[offset + 7u64] = ((value >> 56u64) & 255u64) as u8;
-                }
-            };
-        }
-
-        machine nth_space_tail_start(
-            entry: @[u8],
-            position: u64,
-            field_index: u64,
-            target_field: u64
-        ) -> u64
-            requires position <= entry.length, field_index <= target_field
-            ensures result <= entry.length
-            terminates by entry.length - position
-            reaches none {
-            let outcome: u64 = match field_index >= target_field {
-                true -> position,
-                false ->
-                    match position >= entry.length {
-                        true -> entry.length,
-                        false -> {
-                            let space_offset: u64 = |byte_text|::find_byte(entry, 32u8, position);
-                            match space_offset >= entry.length {
-                                true -> entry.length,
-                                false -> nth_space_tail_start(entry, space_offset + 1u64, field_index + 1u64, target_field)
-                            }
-                        }
-                    }
-            };
-            outcome
-        }
-
-        machine append_regular_file_digest(
-            path_slice: @[u8],
-            manifest: |page_arena|::PageArena
-        ) -> |page_arena|::ArenaGrowOutcome
-            blocks?
-            terminates?
-            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            let outcome: |page_arena|::ArenaGrowOutcome = match blocks? |host_io|::read_file_exact(path_slice) {
-                |host_io|::FileReadOutcome::Failed { kind as _unused_read_error } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move manifest },
-                |host_io|::FileReadOutcome::Ready { arena as file_arena } -> {
-                    let file_full: @[u8] = |pages|::as_slice::<u8>(@file_arena.run);
-                    let file_used: u64 = |page_arena|::minimum_u64(file_arena.used_bytes, file_full.length);
-                    mutable digest_bytes: [u8; 32];
-                    let hashed: bool8 = |cache|::sha256_bytes_streaming_32(@file_full[0..file_used], @mutable digest_bytes);
-                    |page_arena|::arena_close(move file_arena);
-                    match hashed {
-                        false -> |page_arena|::ArenaGrowOutcome::Failed { arena: move manifest },
-                        true -> push_arena_slice(|page_arena|::arena_push_slice(move manifest, "file"), @digest_bytes[..])
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine append_symlink_digest(
-            path_slice: @[u8],
-            manifest: |page_arena|::PageArena
-        ) -> |page_arena|::ArenaGrowOutcome
-            blocks?
-            terminates?
-            reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            let outcome: |page_arena|::ArenaGrowOutcome = match |byte_observation|::no_nul(path_slice) {
-                false -> |page_arena|::ArenaGrowOutcome::Failed { arena: move manifest },
-                true ->
-                    match |page_arena|::open_arena(4096u64) {
-                        |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaGrowOutcome::Failed { arena: move manifest },
-                        |page_arena|::ArenaOpenOutcome::Ready { arena as link_arena } ->
-                            blocks? read_link_loop(path_slice, 4096u64, move link_arena, move manifest)
-                    }
-            };
-            outcome
-        }
+    machine append_symlink_digest(
+        path_slice: @[u8],
+        manifest: @mutable |byte_buffer|::ByteBuffer
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let outcome: bool8 = match |byte_observation|::no_nul(path_slice) {
+            false -> false,
+            true -> blocks? read_link_loop(path_slice, 4096u64, manifest)
+        };
+        outcome
 
         machine read_link_loop(
             path_slice: @[u8],
             capacity: u64,
-            link_arena: |page_arena|::PageArena,
-            manifest: |page_arena|::PageArena
-        ) -> |page_arena|::ArenaGrowOutcome
-            requires |byte_observation|::no_nul(path_slice), capacity >= 1u64
+            manifest: @mutable |byte_buffer|::ByteBuffer
+        ) -> bool8
+            requires |byte_observation|::no_nul(path_slice)
             blocks?
             terminates?
             reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            mutable target_arena: |page_arena|::PageArena = move link_arena;
-            let writable_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable target_arena.run);
-            let bound: u64 = |page_arena|::minimum_u64(capacity, writable_slice.length);
-            let io_result: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_link(
-                path_slice as + |filesystem_host|::Path,
-                @mutable writable_slice[0..bound],
-                bound
-            );
-            let outcome: |page_arena|::ArenaGrowOutcome = match io_result {
-                |filesystem|::IoResult::Error { kind as _error_kind } -> {
-                    |page_arena|::arena_close(move target_arena);
-                    |page_arena|::ArenaGrowOutcome::Failed { arena: move manifest }
-                },
-                |filesystem|::IoResult::Ok { count } ->
-                    match count >= bound {
-                        true -> {
-                            let next_capacity: u64 = |page_arena|::checked_add_u64(bound, 4096u64);
-                            match next_capacity <= bound {
-                                true -> {
-                                    |page_arena|::arena_close(move target_arena);
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena: move manifest }
-                                },
-                                false ->
-                                    match |page_arena|::arena_reserve_exact(move target_arena, next_capacity) {
-                                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                            |page_arena|::arena_close(move kept);
-                                            |page_arena|::ArenaGrowOutcome::Failed { arena: move manifest }
-                                        },
-                                        |page_arena|::ArenaGrowOutcome::Ready { arena as grown } ->
-                                            blocks? read_link_loop(path_slice, next_capacity, move grown, move manifest)
-                                    }
-                            }
+            crashes? Abort
+        {
+            let effective_capacity: u64 = |byte_buffer|::max_u64(capacity, 1u64);
+            let allocation: |pages|::ZeroedAllocation<u8> = |pages|::allocate_bytes(effective_capacity);
+            let step: ReadLinkStep = match move allocation {
+                |pages|::ZeroedAllocation::<u8>::Failed -> ReadLinkStep::Done { ok: false },
+                |pages|::ZeroedAllocation::<u8>::Ready { storage } -> {
+                    mutable page_buffer: |pages|::PageBuffer<u8> = move storage;
+                    let writable: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable page_buffer);
+                    let bound: u64 = |byte_buffer|::min_u64(effective_capacity, writable.length);
+                    let io_result: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_link(
+                        path_slice as + |filesystem_host|::Path,
+                        @mutable writable[0..bound],
+                        bound
+                    );
+                    match io_result {
+                        |filesystem|::IoResult::Error { kind as _ } -> {
+                            |pages|::release_plain::<u8>(move page_buffer);
+                            ReadLinkStep::Done { ok: false }
                         },
-                        false ->
-                            match |page_arena|::arena_set_used_bytes(@mutable target_arena, count) {
+                        |filesystem|::IoResult::Ok { count } ->
+                            match count >= bound {
+                                true -> {
+                                    |pages|::release_plain::<u8>(move page_buffer);
+                                    let next_capacity: u64 = bound +| 4096u64;
+                                    match next_capacity <= bound {
+                                        true -> ReadLinkStep::Done { ok: false },
+                                        false -> ReadLinkStep::Retry { next_capacity: next_capacity }
+                                    }
+                                },
                                 false -> {
-                                    |page_arena|::arena_close(move target_arena);
-                                    |page_arena|::ArenaGrowOutcome::Failed { arena: move manifest }
-                                },
-                                true -> {
-                                    let target_full: @[u8] = |pages|::as_slice::<u8>(@target_arena.run);
-                                    let target_used: u64 = |page_arena|::minimum_u64(target_arena.used_bytes, target_full.length);
-                                    mutable link_digest_bytes: [u8; 32];
-                                    let hashed: bool8 = |cache|::sha256_bytes_streaming_32(@target_full[0..target_used], @mutable link_digest_bytes);
-                                    |page_arena|::arena_close(move target_arena);
-                                    match hashed {
-                                        false -> |page_arena|::ArenaGrowOutcome::Failed { arena: move manifest },
-                                        true -> push_arena_slice(|page_arena|::arena_push_slice(move manifest, "link"), @link_digest_bytes[..])
-                                    }
+                                    let link_view: @[u8] = |pages|::as_slice::<u8>(@page_buffer);
+                                    let digest: [u8; 32] = |sha256|::sha256_digest(@link_view[0..|byte_buffer|::min_u64(count, link_view.length)]);
+                                    |pages|::release_plain::<u8>(move page_buffer);
+                                    |byte_buffer|::buffer_append_bytes(manifest, "link");
+                                    |byte_buffer|::buffer_append_bytes(manifest, @digest[..]);
+                                    ReadLinkStep::Done { ok: true }
                                 }
                             }
-                    }
-            };
-            outcome
-        }
-
-        machine push_nested_repo_frame(
-            payload_arena: |page_arena|::PageArena,
-            frame_records: |page_arena|::PageArena,
-            path_slice: @[u8],
-            manifest: |page_arena|::PageArena
-        ) -> DirtyStepOutcome
-            blocks?
-            terminates?
-            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
-            crashes? Trap
-            crashes? Abort {
-            let prefix_capture: |process_runner|::CommandCapture = blocks? run_git_command(path_slice, "rev-parse", "--show-prefix", "");
-            let outcome: DirtyStepOutcome = match capture_trimmed_arena(move prefix_capture) {
-                |page_arena|::ArenaOpenOutcome::Failed -> {
-                    |page_arena|::arena_close(move payload_arena);
-                    |page_arena|::arena_close(move frame_records);
-                    |page_arena|::arena_close(move manifest);
-                    DirtyStepOutcome::Failed
-                },
-                |page_arena|::ArenaOpenOutcome::Ready { arena as prefix_arena } -> {
-                    let prefix_used: u64 = prefix_arena.used_bytes;
-                    |page_arena|::arena_close(move prefix_arena);
-                    match prefix_used == 0u64 {
-                        false -> {
-                            |page_arena|::arena_close(move payload_arena);
-                            |page_arena|::arena_close(move frame_records);
-                            |page_arena|::arena_close(move manifest);
-                            DirtyStepOutcome::Failed
-                        },
-                        true -> {
-                            let head_capture: |process_runner|::CommandCapture = blocks? run_git_command(path_slice, "rev-parse", "--revs-only", "HEAD");
-                            match capture_trimmed_arena(move head_capture) {
-                                |page_arena|::ArenaOpenOutcome::Failed -> {
-                                    |page_arena|::arena_close(move payload_arena);
-                                    |page_arena|::arena_close(move frame_records);
-                                    |page_arena|::arena_close(move manifest);
-                                    DirtyStepOutcome::Failed
-                                },
-                                |page_arena|::ArenaOpenOutcome::Ready { arena as revision_arena } -> {
-                                    let revision_full: @[u8] = |pages|::as_slice::<u8>(@revision_arena.run);
-                                    let revision_used: u64 = |page_arena|::minimum_u64(revision_arena.used_bytes, revision_full.length);
-                                    mutable revision_digest: [u8; 32];
-                                    let hashed: bool8 = |cache|::sha256_bytes_streaming_32(@revision_full[0..revision_used], @mutable revision_digest);
-                                    |page_arena|::arena_close(move revision_arena);
-                                    match hashed {
-                                        false -> {
-                                            |page_arena|::arena_close(move payload_arena);
-                                            |page_arena|::arena_close(move frame_records);
-                                            |page_arena|::arena_close(move manifest);
-                                            DirtyStepOutcome::Failed
-                                        },
-                                        true ->
-                                            match push_arena_slice(|page_arena|::arena_push_slice(move manifest, "repository"), @revision_digest[..]) {
-                                                |page_arena|::ArenaGrowOutcome::Failed { arena as kept_manifest } -> {
-                                                    |page_arena|::arena_close(move payload_arena);
-                                                    |page_arena|::arena_close(move frame_records);
-                                                    |page_arena|::arena_close(move kept_manifest);
-                                                    DirtyStepOutcome::Failed
-                                                },
-                                                |page_arena|::ArenaGrowOutcome::Ready { arena as next_manifest } -> {
-                                                    let child_status: |process_runner|::CommandCapture = blocks? run_git_porcelain_v2(path_slice);
-                                                    match |process_runner|::command_capture_succeeded(@child_status) {
-                                                        false -> {
-                                                            |process_runner|::command_capture_close(move child_status);
-                                                            |page_arena|::arena_close(move payload_arena);
-                                                            |page_arena|::arena_close(move frame_records);
-                                                            |page_arena|::arena_close(move next_manifest);
-                                                            DirtyStepOutcome::Failed
-                                                        },
-                                                        true ->
-                                                            match child_status {
-                                                                |process_runner|::CommandCapture::Failed { kind as _unused_child_error } -> {
-                                                                    |page_arena|::arena_close(move payload_arena);
-                                                                    |page_arena|::arena_close(move frame_records);
-                                                                    |page_arena|::arena_close(move next_manifest);
-                                                                    DirtyStepOutcome::Failed
-                                                                },
-                                                                |process_runner|::CommandCapture::Completed { result as child_result } -> {
-                                                                    let child_full: @[u8] = |pages|::as_slice::<u8>(@child_result.stdout_arena.run);
-                                                                    let child_used: u64 = |page_arena|::minimum_u64(
-                                                                        child_result.stdout_arena.used_bytes,
-                                                                        child_full.length
-                                                                    );
-                                                                    let child_manifest_start: u64 = next_manifest.used_bytes;
-                                                                    let pushed_frame: DirtyStepOutcome = push_dirty_frame(
-                                                                        move payload_arena,
-                                                                        move frame_records,
-                                                                        move next_manifest,
-                                                                        path_slice,
-                                                                        @child_full[0..child_used],
-                                                                        child_manifest_start
-                                                                    );
-                                                                    |page_arena|::arena_close(move child_result.stdout_arena);
-                                                                    |page_arena|::arena_close(move child_result.stderr_arena);
-                                                                    pushed_frame
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             };
-            outcome
+            transition step {
+                ReadLinkStep::Done { ok } -> ok,
+                ReadLinkStep::Retry { next_capacity } -> blocks? read_link_loop(path_slice, next_capacity, manifest)
+            }
         }
+    }
+
+    machine push_nested_repo_frame(
+        payload: @mutable |byte_buffer|::ByteBuffer,
+        frames: @mutable |dynamic_buffer|::DynamicBuffer<DirtyFrame>,
+        path_slice: @[u8],
+        manifest: @mutable |byte_buffer|::ByteBuffer
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+    {
+        let prefix_lookup: |samples_runtime|::BufferLookup = |samples_runtime|::process_stdout_trimmed(blocks? run_git_args(
+            path_slice,
+            "rev-parse",
+            "--show-prefix",
+            ""
+        ));
+        let outcome: bool8 = match move prefix_lookup {
+            |samples_runtime|::BufferLookup::Missing -> false,
+            |samples_runtime|::BufferLookup::Found { value as prefix_buffer } -> {
+                let is_root: bool8 = |byte_buffer|::buffer_is_empty(@prefix_buffer);
+                |byte_buffer|::buffer_release(move prefix_buffer);
+                match !is_root {
+                    true -> false,
+                    false ->
+                        match |samples_runtime|::process_stdout_trimmed(blocks? run_git_args(path_slice, "rev-parse", "--revs-only", "HEAD")) {
+                            |samples_runtime|::BufferLookup::Missing -> false,
+                            |samples_runtime|::BufferLookup::Found { value as revision_buffer } -> {
+                                let revision_digest: [u8; 32] = |sha256|::sha256_digest(|byte_buffer|::buffer_as_bytes(@revision_buffer));
+                                |byte_buffer|::buffer_release(move revision_buffer);
+                                |byte_buffer|::buffer_append_bytes(manifest, "repository");
+                                |byte_buffer|::buffer_append_bytes(manifest, @revision_digest[..]);
+                                let child_status: |samples_runtime|::ProcessOutcome = blocks? run_git_porcelain_v2(path_slice);
+                                let ok: bool8 = match |samples_runtime|::process_outcome_succeeded(@child_status) {
+                                    false -> false,
+                                    true -> {
+                                        push_frame(
+                                            payload,
+                                            frames,
+                                            path_slice,
+                                            |samples_runtime|::process_outcome_stdout(@child_status),
+                                            |byte_buffer|::buffer_length(manifest)
+                                        );
+                                        true
+                                    }
+                                };
+                                |samples_runtime|::process_outcome_release(move child_status);
+                                ok
+                            }
+                        }
+                }
+            }
+        };
+        outcome
     }
 }
 
@@ -2057,89 +1061,25 @@ public machine format_compiler_receipt_json(
     tracked_changes: @[u8],
     is_dirty: bool8,
     dirty_inputs_sha256: @[u8]
-) -> |page_arena|::ArenaOpenOutcome
+) -> |byte_buffer|::ByteBuffer
     reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let needed: u64 = |page_arena|::checked_add_u64(
-        executable_path.length,
-        |page_arena|::checked_add_u64(
-            sha256_hex.length,
-            |page_arena|::checked_add_u64(
-                host_name.length,
-                |page_arena|::checked_add_u64(source_revision.length, |page_arena|::checked_add_u64(tracked_changes.length, 512u64))
-            )
-        )
-    );
-    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(needed) {
-        |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
-        |page_arena|::ArenaOpenOutcome::Ready { arena as body } -> {
-            let with_path: |page_arena|::ArenaGrowOutcome = push_json_escaped(|page_arena|::arena_push_slice(move body, "{\"path\":"), executable_path);
-            let with_digest: |page_arena|::ArenaGrowOutcome = push_json_escaped(push_arena_slice(move with_path, ",\"sha256\":"), sha256_hex);
-            let with_host: |page_arena|::ArenaGrowOutcome = push_json_escaped(push_arena_slice(move with_digest, ",\"host\":"), host_name);
-            let with_revision: |page_arena|::ArenaGrowOutcome = push_json_escaped(
-                push_arena_slice(move with_host, ",\"source\":{\"revision\":"),
-                source_revision
-            );
-            let with_tree: |page_arena|::ArenaGrowOutcome = push_json_escaped(push_arena_slice(move with_revision, ",\"tree\":"), source_tree);
-            let with_changes: |page_arena|::ArenaGrowOutcome = push_json_escaped(push_arena_slice(move with_tree, ",\"tracked_changes\":"), tracked_changes);
-            let dirty_literal: @[u8] = match is_dirty {
-                true -> ",\"dirty\":true",
-                false -> ",\"dirty\":false"
-            };
-            let with_dirty: |page_arena|::ArenaGrowOutcome = push_arena_slice(move with_changes, dirty_literal);
-            let with_dirty_digest: |page_arena|::ArenaGrowOutcome = match is_dirty {
-                true -> push_json_escaped(push_arena_slice(move with_dirty, ",\"dirty_inputs_sha256\":"), dirty_inputs_sha256),
-                false -> push_arena_slice(move with_dirty, ",\"dirty_inputs_sha256\":null")
-            };
-            let complete: |page_arena|::ArenaGrowOutcome = push_arena_slice(move with_dirty_digest, "}}\n");
-            match complete {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                    |page_arena|::arena_close(move kept);
-                    |page_arena|::ArenaOpenOutcome::Failed
-                },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-            }
-        }
+    crashes? Abort
+{
+    mutable body: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(512u64);
+    |byte_buffer|::buffer_append_byte(@mutable body, 123u8);
+    body = |json_codec|::json_push_string_field(move body, "path", executable_path, false);
+    body = |json_codec|::json_push_string_field(move body, "sha256", sha256_hex, true);
+    body = |json_codec|::json_push_string_field(move body, "host", host_name, true);
+    body = |json_codec|::json_push_key(move body, "source", true);
+    |byte_buffer|::buffer_append_byte(@mutable body, 123u8);
+    body = |json_codec|::json_push_string_field(move body, "revision", source_revision, false);
+    body = |json_codec|::json_push_string_field(move body, "tree", source_tree, true);
+    body = |json_codec|::json_push_string_field(move body, "tracked_changes", tracked_changes, true);
+    body = |json_codec|::json_push_bool_field(move body, "dirty", is_dirty, true);
+    body = match is_dirty {
+        true -> |json_codec|::json_push_string_field(move body, "dirty_inputs_sha256", dirty_inputs_sha256, true),
+        false -> |json_codec|::json_push_null_field(move body, "dirty_inputs_sha256", true)
     };
-    outcome
-
-    machine push_json_escaped(
-        state: |page_arena|::ArenaGrowOutcome,
-        plain_text: @[u8]
-    ) -> |page_arena|::ArenaGrowOutcome
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition state {
-            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-            |page_arena|::ArenaGrowOutcome::Ready { arena as target_arena } -> |json_codec|::json_push_escaped_string(move target_arena, plain_text)
-        }
-    }
-}
-
-machine push_arena_slice(
-    state: |page_arena|::ArenaGrowOutcome,
-    slice: @[u8]
-) -> |page_arena|::ArenaGrowOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    transition state {
-        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-        |page_arena|::ArenaGrowOutcome::Ready { arena as target_arena } -> |page_arena|::arena_push_slice(move target_arena, slice)
-    }
-}
-
-machine push_arena_byte(
-    state: |page_arena|::ArenaGrowOutcome,
-    byte_value: u8
-) -> |page_arena|::ArenaGrowOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    transition state {
-        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-        |page_arena|::ArenaGrowOutcome::Ready { arena as target_arena } -> |page_arena|::arena_push_byte(move target_arena, byte_value)
-    }
+    |byte_buffer|::buffer_append_bytes(@mutable body, "}}\n");
+    move body
 }
