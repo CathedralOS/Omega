@@ -404,6 +404,10 @@ impl<'a> ProductStage<'a> {
         self
     }
 
+    pub fn release_frontend_caches(&self) {
+        self.product.release_frontend_caches();
+    }
+
     pub fn publish(
         self,
         advisories: &mut Vec<Diagnostic>,

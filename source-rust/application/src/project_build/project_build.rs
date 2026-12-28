@@ -792,8 +792,15 @@ fn compile_subject(
         CompileTimings::default()
     };
     let tests_requested = request.test_selection.is_some() || request.compare_tests;
-    let owned_syntax = if !tests_requested && let Some(Ok(products)) = plans.as_mut() {
-        products.take_unique_source_syntax()
+    let drop_suppliers =
+        matches!(request.mode, ProjectBuildMode::EmitPsi { .. }) && !tests_requested;
+    let owned_syntax = if let Some(Ok(products)) = plans.as_mut() {
+        products.release_unique_build_state(drop_suppliers);
+        if !tests_requested {
+            products.take_unique_source_syntax()
+        } else {
+            Vec::new()
+        }
     } else {
         Vec::new()
     };
@@ -1057,6 +1064,7 @@ fn compile_target(
                 )
             };
             let compiled = observer.record_timeline("compile_psi", || {
+                stage.release_frontend_caches();
                 compiler::compile_with_timings(
                     CompileRequest::Psi(stage.source_consuming()),
                     compiler::CompileOptions {

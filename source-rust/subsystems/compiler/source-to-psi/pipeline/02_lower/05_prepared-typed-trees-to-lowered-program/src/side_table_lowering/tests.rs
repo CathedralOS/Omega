@@ -6619,7 +6619,7 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
             opaque_representations: &selections,
             ..Default::default()
         };
-        super::lower_from_side_tables_internal(
+        super::lower_side_table_compilation(
             SideTableLoweringInput {
                 syntax: &syntax,
                 dense_index: &dense_index,
@@ -6628,18 +6628,15 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
                 prepared: &prepared,
                 entry_specialization: None,
             },
-            super::orchestration::SideTableLoweringContext {
-                sources: None,
+            super::SideTableLoweringRequest {
                 target,
+                entry_scope: super::SideTableEntryScope::PrimaryFile,
                 publication: terminal_codec::TerminalPublication::Portable,
-                scope: super::EntryScope::PrimaryFile,
-                prelude_reuse: super::BuildPreludeLoweringReuse::default(),
+                ..Default::default()
             },
-            super::orchestration::SideTableRootSelections::default(),
-            None,
         )
         .expect("boundary opaque lowering must succeed")
-        .0
+        .elaboration
     };
 
     // Positive: selected carrier populates `opaque_representations`, orders `carrier < opaque`,
@@ -8160,4 +8157,73 @@ fn direct_arrival_preserves_the_typed_scalar_order_and_result() {
             terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar)
         );
     }
+}
+
+#[test]
+fn split_05a_and_05b_produces_identical_module_after_dropping_frontend_tables() {
+    let build_inputs = || {
+        let mut syntax = SyntaxTrees::new(SourceId(0));
+        let return_type = make_named_type(&mut syntax, "u64");
+        let literal_42 = integer(&mut syntax, 42);
+        let body = expression_body(&mut syntax, literal_42);
+        let machine = push_machine(
+            &mut syntax,
+            non_crashing_machine(make_identifier("main", 1)),
+            HandleSpan::empty(),
+            return_type,
+            body,
+        );
+        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 4);
+        let main_symbol = SymbolId::new(1).unwrap();
+        resolved.bind_item_symbol(&dense_index, machine, main_symbol);
+        bind_type(&mut typed, &dense_index, return_type, TypeId::U64);
+        bind_expression_type(&mut typed, &dense_index, literal_42, TypeId::U64);
+        let spec_id =
+            register_monomorphic_specialization(&mut prepared, &dense_index, main_symbol).unwrap();
+        (syntax, dense_index, resolved, typed, prepared, spec_id)
+    };
+
+    let (syntax_a, dense_a, resolved_a, typed_a, prepared_a, spec_a) = build_inputs();
+    let combined = lower_side_table_compilation(
+        SideTableLoweringInput {
+            syntax: &syntax_a,
+            dense_index: &dense_a,
+            resolved: &resolved_a,
+            typed: &typed_a,
+            prepared: &prepared_a,
+            entry_specialization: Some(spec_a),
+        },
+        SideTableLoweringRequest {
+            entry_scope: super::SideTableEntryScope::PrimaryFile,
+            ..Default::default()
+        },
+    )
+    .expect("combined lowering succeeds");
+    drop((prepared_a, typed_a, resolved_a, dense_a, syntax_a));
+
+    let (syntax_b, dense_b, resolved_b, typed_b, prepared_b, spec_b) = build_inputs();
+    let bodies = super::lower_side_table_bodies(
+        SideTableLoweringInput {
+            syntax: &syntax_b,
+            dense_index: &dense_b,
+            resolved: &resolved_b,
+            typed: &typed_b,
+            prepared: &prepared_b,
+            entry_specialization: Some(spec_b),
+        },
+        SideTableLoweringRequest {
+            entry_scope: super::SideTableEntryScope::PrimaryFile,
+            ..Default::default()
+        },
+    )
+    .expect("stage 05a succeeds");
+    // Drop every frontend table before Stage 05b executes.
+    drop((prepared_b, typed_b, resolved_b, dense_b, syntax_b));
+    let split = super::finish_lowered_side_table_compilation(
+        bodies,
+        super::SideTableFinishRequest::default(),
+    )
+    .expect("stage 05b succeeds after dropping frontend tables");
+
+    assert_eq!(combined.elaboration.module, split.elaboration.module);
 }

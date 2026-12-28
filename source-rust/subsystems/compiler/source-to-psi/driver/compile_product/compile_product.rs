@@ -251,7 +251,9 @@ impl SettledTargetReach {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DependencyAdmission {
     /// Decide beside publication; the caller asks for these verdicts next.
-    BesidePublication,
+    /// `retain_reaches` keeps verified closures/analyses for `Native 00 demand`
+    /// while `--emit-psi` and `--check` release them immediately.
+    BesidePublication { retain_reaches: bool },
     /// Decide only when the caller asks.
     OnRequest,
 }
@@ -346,7 +348,23 @@ pub fn compile_product_via_side_tables(
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
-    compile_product_via_side_tables_with_proof_session(source, None, declaration_usage, timings)
+    // Keep source/name metadata on direct `compile_product_via_side_tables`
+    // callers such as `rewrite_analysis::analyze_source_rewrites`.
+    compile_product_for_extent_target(
+        source,
+        None,
+        ProductEntry::BuildBindings,
+        declaration_usage,
+        timings,
+        None,
+        &[],
+        None,
+        &[],
+        DependencyAdmission::BesidePublication {
+            retain_reaches: true,
+        },
+        false,
+    )
 }
 
 /// Compile a settled [`crate::StageSource`] through the side-table Product
@@ -369,7 +387,9 @@ pub fn compile_product_via_side_tables_with_proof_session(
         timings,
         None,
         &[],
-        DependencyAdmission::BesidePublication,
+        DependencyAdmission::BesidePublication {
+            retain_reaches: true,
+        },
     )
 }
 
@@ -401,7 +421,10 @@ pub(crate) fn compile_product_via_side_tables_with_proof_session_mut(
         &[],
         None,
         &[],
-        DependencyAdmission::BesidePublication,
+        DependencyAdmission::BesidePublication {
+            retain_reaches: true,
+        },
+        true,
     );
     if let (Some(parsed), Some(syntax)) = (Arc::get_mut(&mut source.parsed), syntax) {
         parsed.syntax = syntax;
@@ -426,6 +449,7 @@ pub fn compile_product_via_side_tables_with_imported_interfaces(
         None,
         imported_interfaces,
         DependencyAdmission::OnRequest,
+        true,
     )
 }
 
@@ -437,6 +461,7 @@ pub(crate) fn compile_product_via_side_tables_with_entry_mut(
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     let mut syntax =
         Arc::get_mut(&mut source.parsed).map(|parsed| std::mem::take(&mut parsed.syntax));
+    let compact_remainder = !matches!(entry, ProductEntry::Inspection(_));
     let result = compile_product_for_extent_target(
         source,
         syntax.as_mut(),
@@ -447,7 +472,10 @@ pub(crate) fn compile_product_via_side_tables_with_entry_mut(
         &[],
         None,
         &[],
-        DependencyAdmission::BesidePublication,
+        DependencyAdmission::BesidePublication {
+            retain_reaches: false,
+        },
+        compact_remainder,
     );
     if let (Some(parsed), Some(syntax)) = (Arc::get_mut(&mut source.parsed), syntax) {
         parsed.syntax = syntax;
@@ -469,7 +497,9 @@ pub fn compile_test_cohort(
         timings,
         None,
         bindings,
-        DependencyAdmission::BesidePublication,
+        DependencyAdmission::BesidePublication {
+            retain_reaches: true,
+        },
     )
 }
 
@@ -542,6 +572,7 @@ fn compile_product(
     test_bindings: &[crate::registered_tests::TestBinding],
     admission: DependencyAdmission,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
+    let compact_remainder = !matches!(entry, ProductEntry::Inspection(_));
     compile_product_for_extent_target(
         source,
         None,
@@ -553,6 +584,7 @@ fn compile_product(
         None,
         &[],
         admission,
+        compact_remainder,
     )
 }
 

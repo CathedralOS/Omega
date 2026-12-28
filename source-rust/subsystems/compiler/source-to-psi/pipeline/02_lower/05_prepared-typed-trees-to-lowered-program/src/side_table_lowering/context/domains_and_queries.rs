@@ -1712,6 +1712,14 @@ impl<'a> SideTableContext<'a> {
         {
             return Some(symbol_id);
         }
+        if matches!(
+            self.syntax.expressions.expression(expression),
+            syntax_trees::expression::ExpressionNode::Call(_)
+        ) && let Some(call_target) = self.typed.call_target_for_expression(expression_slot)
+            && let Some(symbol_id) = SymbolId::new(call_target)
+        {
+            return Some(symbol_id);
+        }
         self.resolved
             .expression_symbol(self.dense_index, expression)
     }

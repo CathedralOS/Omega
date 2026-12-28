@@ -217,18 +217,13 @@ pub(in crate::side_table_lowering) struct SideTableRootSelections<'a> {
     pub closed_native_specializations: &'a [ClosedNativeSpecialization],
 }
 
-pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
+pub(in crate::side_table_lowering) fn lower_side_table_bodies_internal(
     input: SideTableLoweringInput<'_>,
     lowering_context: SideTableLoweringContext<'_>,
     selections: SideTableRootSelections<'_>,
-    mathematics: Option<&mut MathematicalSignature>,
-) -> Checked<(
-    Elaboration,
-    Vec<SideTableCallSite>,
-    SideTableScratchStats,
-    SideTableLoweredRoots,
-    Vec<LoweredRequirement>,
-)> {
+    collect_mathematics: bool,
+) -> Checked<LoweredSideTableBodies> {
+    let mut mathematics = MathematicalSignature::default();
     let SideTableLoweringContext {
         sources,
         target,
@@ -523,10 +518,13 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
     };
 
     if !context.indexed.records.is_empty() || !context.structural_laws.is_empty() {
-        let output = mathematics.ok_or_else(|| {
-            Unserved::Type("indexed evidence requires a compilation-wide mathematical signature")
-                .at_machine(entry)
-        })?;
+        if !collect_mathematics {
+            return Err(Unserved::Type(
+                "indexed evidence requires a compilation-wide mathematical signature",
+            )
+            .at_machine(entry));
+        }
+        let output = &mut mathematics;
         if !context.indexed.records.is_empty() {
             for (theorem_id, _, theorem_names, _) in &mut context.indexed.theorems {
                 if let Some(machine_names) = names.get(*theorem_id) {
@@ -948,38 +946,33 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
     )?;
     drop(signatures);
     drop(domains);
-    let (elaboration, collected_calls, roots, lowered_requirements) =
-        provider_roots::finalize_provider_roots(
-            provider_roots::ProviderRootsConfig {
-                input,
-                sources,
-                target,
-                extra_root_symbols,
-                calling_policy_specs,
-                prepared_provider_selections,
-                publication,
-                entry,
-                prelude_reuse,
-                matched_prelude_declarations,
-                frozen_tail_hit,
-            },
-            context,
-            elaboration,
-            callback_plans,
-            wasm_members,
-            collected_calls,
-            (
-                pending_tail_plan,
-                captured_tail_names,
-                captured_tail_calls,
-                captured_tail_identities,
-            ),
-        )?;
-    Ok((
+    provider_roots::prepare_provider_roots(
+        provider_roots::ProviderRootsConfig {
+            input,
+            sources,
+            target,
+            extra_root_symbols,
+            calling_policy_specs,
+            prepared_provider_selections,
+            publication,
+            entry,
+            has_prelude_snapshot: matched_prelude_declarations.is_some(),
+            frozen_tail_hit,
+        },
+        context,
         elaboration,
+        mathematics,
+        callback_plans,
+        wasm_members,
         collected_calls,
         scratch_stats,
-        roots,
-        lowered_requirements,
-    ))
+        (
+            pending_tail_plan,
+            captured_tail_names,
+            captured_tail_calls,
+            captured_tail_identities,
+        ),
+    )
 }
+
+pub(in crate::side_table_lowering) use provider_roots::finish_provider_roots;

@@ -1078,6 +1078,19 @@ impl ProjectProducts {
         taken
     }
 
+    /// Release Build-only handles (and dependency `suppliers` when
+    /// `drop_suppliers` is true for `--emit-psi`) on every uniquely-owned
+    /// `PlannedProduct` after import advisories have been collected.
+    pub fn release_unique_build_state(&mut self, drop_suppliers: bool) {
+        for (_, deployment) in &mut self.0 {
+            if let Ok(planned_rc) = deployment
+                && let Some(planned) = Rc::get_mut(planned_rc)
+            {
+                planned.release_unique_build_state(drop_suppliers);
+            }
+        }
+    }
+
     /// Tear down opened target plans and their syntax/preparation tables in parallel.
     pub fn parallel_drop(self) {
         let Self(deployments, rechecks, timings) = self;

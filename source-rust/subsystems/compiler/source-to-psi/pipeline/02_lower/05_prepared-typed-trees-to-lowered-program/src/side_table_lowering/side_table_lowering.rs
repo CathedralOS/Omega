@@ -3,7 +3,8 @@
 // `TypedSideTable`, `PreparedSideTable`) directly into canonical Terminal Psi
 // (`Elaboration`) without cloning AST trees or allocating `TypedTrees`.
 //
-// `lower_from_side_tables_internal` drives the cliff in order:
+// `lower_side_table_bodies` (Stage 05a) and `finish_lowered_side_table_compilation`
+// (Stage 05b) drive the cliff in order:
 // 1. Validate that Stages 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 recorded no refusals (fail closed).
 // 2. Plan declarations, signatures, trait-bound contracts, and theorem parameters
 //    (`declarations`, `contracts`).
@@ -83,8 +84,8 @@ use orchestration::{
     core_marker_revision,
 };
 use orchestration::{
-    boundary_boolean_identity, ensure_side_table_structural_scalar,
-    lower_from_side_tables_internal, provider_contract, scalar_identity, storage_location_operand,
+    boundary_boolean_identity, ensure_side_table_structural_scalar, finish_provider_roots,
+    lower_side_table_bodies_internal, provider_contract, scalar_identity, storage_location_operand,
 };
 
 #[cfg(test)]
@@ -618,6 +619,44 @@ pub struct SideTableLoweringRequest<'a> {
     pub prelude_reuse: BuildPreludeLoweringReuse<'a>,
 }
 
+/// Frontend-free Stage 05a handoff holding lowered machine bodies and
+/// pre-extracted post-storage metadata with zero borrows of frozen syntax or
+/// Stages 02–04 side-tables.
+///
+/// Callers can drop `TypedSyntaxProgram` and `PreparedSideTable` right after
+/// [`lower_side_table_bodies`] returns and before running Stage 05b storage
+/// elaboration via [`finish_lowered_side_table_compilation`].
+pub struct LoweredSideTableBodies {
+    entry: MachineId,
+    has_entry_specialization: bool,
+    publication: terminal_codec::TerminalPublication,
+    elaboration: Elaboration,
+    mathematics: MathematicalSignature,
+    extra_roots: SideTableLoweredRoots,
+    requirements: Vec<LoweredRequirement>,
+    calls: Vec<SideTableCallSite>,
+    scratch_stats: SideTableScratchStats,
+    post_storage: orchestration::PreExtractedPostStorage,
+    frozen_tail_hit: Option<std::sync::Arc<prelude_declarations::FrozenPreludeTail>>,
+    frozen_tail_commit: Option<orchestration::OwnedFrozenTailCommit>,
+}
+
+impl LoweredSideTableBodies {
+    /// Exposes the Stage 05a lowered root/service/symbol index so the driver
+    /// can resolve source-keyed metadata before dropping frontend tables.
+    pub fn extra_roots(&self) -> &SideTableLoweredRoots {
+        &self.extra_roots
+    }
+}
+
+/// Frontend-free inputs required by Stage 05b ([`finish_lowered_side_table_compilation`]).
+#[derive(Default)]
+pub struct SideTableFinishRequest<'a> {
+    pub sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
+    pub prepared_provider_selections: &'a [PreparedProviderSelection],
+    pub prelude_reuse: BuildPreludeLoweringReuse<'a>,
+}
+
 /// Complete output of [`lower_side_table_compilation`].
 pub struct SideTableLoweredOutput {
     pub elaboration: Elaboration,
@@ -650,14 +689,13 @@ pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elab
     Ok(lower_side_table_compilation(input, SideTableLoweringRequest::default())?.elaboration)
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
-/// canonical Terminal Psi ([`Elaboration`]) alongside optional proof-only
-/// mathematics, seeded extra roots, provider conformances, call-site metadata,
-/// and scratch reuse watermarks configured in `request`.
-pub fn lower_side_table_compilation(
+/// Runs Stage 05a: lowers declarations, machine bodies, envelopes, services,
+/// and provider contracts from frozen syntax and Stages 02–04 side-tables into
+/// a frontend-free [`LoweredSideTableBodies`] handoff.
+pub fn lower_side_table_bodies(
     input: SideTableLoweringInput<'_>,
     request: SideTableLoweringRequest<'_>,
-) -> Checked<SideTableLoweredOutput> {
+) -> Checked<LoweredSideTableBodies> {
     let SideTableLoweringRequest {
         sources,
         target,
@@ -715,34 +753,51 @@ pub fn lower_side_table_compilation(
         }
     };
 
-    let mut mathematics = MathematicalSignature::default();
-    let (elaboration, calls, scratch_stats, extra_roots, requirements) =
-        lower_from_side_tables_internal(
-            input,
-            orchestration::SideTableLoweringContext {
-                sources,
-                target,
-                publication,
-                scope,
-                prelude_reuse,
-            },
-            orchestration::SideTableRootSelections {
-                extra_root_symbols: roots,
-                provider_conformance_symbols,
-                calling_policy_specs,
-                prepared_provider_selections,
-                closed_native_specializations,
-            },
-            collect_mathematics.then_some(&mut mathematics),
-        )?;
-    Ok(SideTableLoweredOutput {
-        elaboration,
-        mathematics,
-        extra_roots,
-        requirements,
-        calls,
-        scratch_stats,
-    })
+    lower_side_table_bodies_internal(
+        input,
+        orchestration::SideTableLoweringContext {
+            sources,
+            target,
+            publication,
+            scope,
+            prelude_reuse,
+        },
+        orchestration::SideTableRootSelections {
+            extra_root_symbols: roots,
+            provider_conformance_symbols,
+            calling_policy_specs,
+            prepared_provider_selections,
+            closed_native_specializations,
+        },
+        collect_mathematics,
+    )
+}
+
+/// Runs Stage 05b: finishes storage elaboration, provider policies, WebAssembly
+/// providers, native/static callback conformances, and closed-reach
+/// applications over [`LoweredSideTableBodies`] after all frontend tables drop.
+pub fn finish_lowered_side_table_compilation(
+    bodies: LoweredSideTableBodies,
+    request: SideTableFinishRequest<'_>,
+) -> Checked<SideTableLoweredOutput> {
+    finish_provider_roots(bodies, request)
+}
+
+/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// canonical Terminal Psi ([`Elaboration`]) alongside optional proof-only
+/// mathematics, seeded extra roots, provider conformances, call-site metadata,
+/// and scratch reuse watermarks configured in `request`.
+pub fn lower_side_table_compilation(
+    input: SideTableLoweringInput<'_>,
+    request: SideTableLoweringRequest<'_>,
+) -> Checked<SideTableLoweredOutput> {
+    let finish = SideTableFinishRequest {
+        sources: request.sources,
+        prepared_provider_selections: request.prepared_provider_selections,
+        prelude_reuse: request.prelude_reuse,
+    };
+    let bodies = lower_side_table_bodies(input, request)?;
+    finish_lowered_side_table_compilation(bodies, finish)
 }
 
 /// The storage proof needs the original declaration of each machine before

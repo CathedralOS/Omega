@@ -25,9 +25,12 @@ use super::super::{
 };
 
 use artifacts::compile_timings::{BoundaryCounts, StageMeta};
+use prepared_typed_trees_to_lowered_program::side_table_lowering::{
+    SideTableFinishRequest, finish_lowered_side_table_compilation, lower_side_table_bodies,
+};
 use prepared_typed_trees_to_lowered_program::{
     SideTableEntryScope, SideTableLoweredOutput, SideTableLoweringInput, SideTableLoweringRequest,
-    lower_side_table_compilation, lower_side_table_declaration_forms_for_sources,
+    lower_side_table_declaration_forms_for_sources,
 };
 use std::time::Instant;
 
@@ -80,6 +83,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     extent_target_override: Option<&str>,
     imported_interfaces: &[symbol_resolved_trees::side_table::ImportedInterfaceSummary],
     admission: DependencyAdmission,
+    compact_remainder: bool,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     use super::super::ProductEntry;
     let (explicit_entry_machine, proof_session) = match entry {
@@ -446,6 +450,11 @@ pub(in super::super) fn compile_product_for_extent_target(
                         admission
                     } else {
                         DependencyAdmission::OnRequest
+                    },
+                    if cohort_index == last_index {
+                        compact_remainder
+                    } else {
+                        true
                     },
                 )?;
                 final_compiled = Some(compiled);
@@ -1743,48 +1752,52 @@ pub(in super::super) fn compile_product_for_extent_target(
         .filter(|file| is_subject_root_file(file, source.product.subject, false))
         .map(|file| file.source_id)
         .collect();
-    // Declaration forms read the same frozen frontend tables as body lowering and
-    // nothing it produces. Their refusal still surfaces after a lowering refusal.
-    let lowered = timings.record_result_counted(
-        stages::LOWER,
-        || {
-            lower_side_table_compilation(
-                SideTableLoweringInput {
-                    syntax: &typed.ast,
-                    dense_index: &typed.dense_index,
-                    resolved: &typed.resolved,
-                    typed: &typed.typed,
-                    prepared: &prepared_side_table,
-                    entry_specialization,
-                },
-                SideTableLoweringRequest {
-                    sources: Some(&source.parsed.files),
-                    target: product_target,
-                    entry_scope: SideTableEntryScope::ProductOrPrimaryFile,
-                    extra_root_symbols: &extra_root_symbols,
-                    provider_conformance_symbols: &provider_conformance_symbols,
-                    calling_policy_specs: &calling_policy_specs,
-                    prepared_provider_selections: &prepared_provider_selections,
-                    closed_native_specializations: &closed_native_specializations,
-                    collect_mathematics: true,
-                    ..Default::default()
-                },
-            )
-            .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
+    // Stage 05a: lower bodies and pre-extract post-storage metadata while
+    // frontend tables are still open, collect all frontend-reading Product
+    // metadata (`declaration_forms`, `runtime_declarations`, service IDs, and
+    // `exported_data`), then drop `prepared_side_table`, `root_index`, and
+    // `typed` BEFORE Stage 05b storage elaboration runs.
+    let lower_a_start = Instant::now();
+    let lowered_bodies = lower_side_table_bodies(
+        SideTableLoweringInput {
+            syntax: &typed.ast,
+            dense_index: &typed.dense_index,
+            resolved: &typed.resolved,
+            typed: &typed.typed,
+            prepared: &prepared_side_table,
+            entry_specialization,
         },
-        |result| match result {
-            Ok(lowered) => artifacts::compile_timings::BoundaryCounts::new(
-                prepared_bodies,
-                "prepared_bodies",
-                lowered.elaboration.lowered_instruction_count(),
-                "lowered_instructions",
-            ),
-            Err(_) => artifacts::compile_timings::BoundaryCounts::input(
-                prepared_bodies,
-                "prepared_bodies",
-            ),
+        SideTableLoweringRequest {
+            sources: Some(&source.parsed.files),
+            target: product_target,
+            entry_scope: SideTableEntryScope::ProductOrPrimaryFile,
+            extra_root_symbols: &extra_root_symbols,
+            provider_conformance_symbols: &provider_conformance_symbols,
+            calling_policy_specs: &calling_policy_specs,
+            prepared_provider_selections: &prepared_provider_selections,
+            closed_native_specializations: &closed_native_specializations,
+            collect_mathematics: true,
+            ..Default::default()
         },
-    );
+    )
+    .map_err(crate::driver::side_table_pipeline::lowering_diagnostics);
+    let lower_a_elapsed = lower_a_start.elapsed();
+    let lowered_bodies = match lowered_bodies {
+        Ok(bodies) => bodies,
+        Err(diagnostics) => {
+            if timings.is_enabled() {
+                timings.add_completed_with_counts(
+                    stages::LOWER,
+                    lower_a_elapsed.as_micros(),
+                    artifacts::compile_timings::BoundaryCounts::input(
+                        prepared_bodies,
+                        "prepared_bodies",
+                    ),
+                );
+            }
+            return Err(diagnostics);
+        }
+    };
     let (declaration_forms, declaration_time) = {
         let started = Instant::now();
         let forms = lower_side_table_declaration_forms_for_sources(
@@ -1802,6 +1815,152 @@ pub(in super::super) fn compile_product_for_extent_target(
         .map_err(crate::driver::side_table_pipeline::lowering_diagnostics);
         (forms, started.elapsed())
     };
+    let authored_grants: Vec<_> = prepared_product
+        .policy
+        .grants
+        .iter()
+        .map(|grant| {
+            authored_root_grant_from_side_table(
+                grant,
+                prepared_product
+                    .providers
+                    .iter()
+                    .chain(&prepared_product.default_providers),
+                &source.parsed.files,
+            )
+        })
+        .collect();
+    let runtime_declarations = crate::RuntimePermissionDeclarations::from_side_tables(
+        &typed.ast,
+        &source.parsed.files,
+        &authored_grants,
+    );
+    // Resolve deferred-service symbol -> `ServiceId` mappings before dropping
+    // `typed` and `root_index`; ceiling applications are read after Stage 05b.
+    let (description_services, dependency_services_result) = {
+        let extra_roots = lowered_bodies.extra_roots();
+        let toolchain_core_marker = |owner: symbol_resolved_trees::side_table::SymbolId| {
+            let handle = root_index.item_by_symbol(owner)?;
+            let syntax_trees::item::Item::Trait(definition) = typed.ast.items.item(handle) else {
+                return None;
+            };
+            let span = definition.name.source_span();
+            let file = source.parsed.files.get(span.source_id)?;
+            (file.origin == source_admission::SourceOrigin::Toolchain
+                && definition.is_boundary
+                && definition.is_public
+                && definition.machines.is_empty()
+                && definition.type_parameters.is_empty())
+            .then_some((file.path.as_ref(), file.source.as_ref(), span.span))
+        };
+        let service_id_for =
+            |owner| {
+                extra_roots.service_for_symbol(owner).or_else(|| {
+                    let (path, text, span) = toolchain_core_marker(owner)?;
+                    extra_roots.service_owners().iter().enumerate().find_map(
+                        |(index, candidate)| {
+                            let candidate_owner = (*candidate)?;
+                            let (other_path, other_text, other_span) =
+                                toolchain_core_marker(candidate_owner)?;
+                            (path == other_path && span == other_span && text == other_text)
+                                .then(|| semantic_vocabulary::ServiceId::new(index as u64 + 1))
+                                .flatten()
+                        },
+                    )
+                })
+            };
+        let description_services: Vec<(String, Option<semantic_vocabulary::ServiceId>)> =
+            prepared_product
+                .policy
+                .declarations
+                .service_descriptions
+                .iter()
+                .map(|(path, owner)| (path.to_string(), service_id_for(*owner)))
+                .collect();
+        let mut dependency_services = Vec::new();
+        let mut dependency_error = None;
+        if !source.product.reach_policy.service_descriptions.is_empty() {
+            let files = &source.parsed.files;
+            for &handle in typed.ast.root_item_handles() {
+                let syntax_trees::item::Item::Trait(definition) = typed.ast.root_item(handle)
+                else {
+                    continue;
+                };
+                if !definition.is_boundary {
+                    continue;
+                }
+                let Some(owner) = typed.resolved.item_symbol(&typed.dense_index, handle) else {
+                    continue;
+                };
+                let Some(service_id) = service_id_for(owner) else {
+                    continue;
+                };
+                let span = definition.name.source_span();
+                let Some(file) = files.file_at(span) else {
+                    dependency_error = Some(vec![Diagnostic::error(
+                        "service declaration lost its source",
+                    )]);
+                    break;
+                };
+                if file.package_identity.is_none() && !file.origin.is_toolchain() {
+                    // An anonymous Product file cannot supply a package's retained declaration.
+                    continue;
+                }
+                match declarations::boundary_key(file, span) {
+                    Ok(key) => dependency_services.push((key, service_id)),
+                    Err(reason) => {
+                        dependency_error = Some(vec![Diagnostic::error(reason)]);
+                        break;
+                    }
+                }
+            }
+        }
+        let dependency_services_result = if let Some(err) = dependency_error {
+            Err(err)
+        } else {
+            Ok(dependency_services)
+        };
+        (description_services, dependency_services_result)
+    };
+    let exported_data_result = if prepared_product.policy.native_export_constants.is_empty() {
+        Ok(Vec::new())
+    } else {
+        let extra_roots = lowered_bodies.extra_roots();
+        materialize_exported_data_objects_from_side_tables(
+            &typed,
+            &prepared_side_table,
+            &prepared_product.policy.native_export_constants,
+            &prepared_product.callback_bindings,
+            &prepared_product.providers,
+            |symbol| extra_roots.machine_for_symbol(symbol.raw()),
+        )
+    };
+    // Drop Stage 04 + Stage 01–03 frontend tables BEFORE Stage 05b storage
+    // elaboration (`finish_side_table_storage`), keeping `typed` only for
+    // package review mode where `PackageDeclarations` retains it.
+    drop(prepared_side_table);
+    drop(root_index);
+    let mut retained_typed_for_review = if review_declarations.is_some() {
+        Some(typed)
+    } else {
+        drop(typed);
+        if prepared_bodies >= 256 {
+            worker_budget::purge_phase_memory();
+        }
+        None
+    };
+
+    let lower_b_start = Instant::now();
+    let lowered = finish_lowered_side_table_compilation(
+        lowered_bodies,
+        SideTableFinishRequest {
+            sources: Some(&source.parsed.files),
+            prepared_provider_selections: &prepared_provider_selections,
+            prelude_reuse: Default::default(),
+        },
+    )
+    .map_err(crate::driver::side_table_pipeline::lowering_diagnostics);
+    let lower_total_elapsed = lower_a_elapsed + lower_b_start.elapsed();
     let SideTableLoweredOutput {
         mut elaboration,
         mathematics,
@@ -1809,7 +1968,36 @@ pub(in super::super) fn compile_product_for_extent_target(
         requirements: lowered_requirements,
         calls: collected_calls,
         ..
-    } = lowered?;
+    } = match lowered {
+        Ok(output) => {
+            if timings.is_enabled() {
+                timings.add_completed_with_counts(
+                    stages::LOWER,
+                    lower_total_elapsed.as_micros(),
+                    artifacts::compile_timings::BoundaryCounts::new(
+                        prepared_bodies,
+                        "prepared_bodies",
+                        output.elaboration.lowered_instruction_count(),
+                        "lowered_instructions",
+                    ),
+                );
+            }
+            output
+        }
+        Err(diagnostics) => {
+            if timings.is_enabled() {
+                timings.add_completed_with_counts(
+                    stages::LOWER,
+                    lower_total_elapsed.as_micros(),
+                    artifacts::compile_timings::BoundaryCounts::input(
+                        prepared_bodies,
+                        "prepared_bodies",
+                    ),
+                );
+            }
+            return Err(diagnostics);
+        }
+    };
     if timings.is_enabled() {
         timings.add_completed(
             StageMeta::new(
@@ -1972,26 +2160,6 @@ pub(in super::super) fn compile_product_for_extent_target(
             );
         }
     }
-    let authored_grants: Vec<_> = prepared_product
-        .policy
-        .grants
-        .iter()
-        .map(|grant| {
-            authored_root_grant_from_side_table(
-                grant,
-                prepared_product
-                    .providers
-                    .iter()
-                    .chain(&prepared_product.default_providers),
-                &source.parsed.files,
-            )
-        })
-        .collect();
-    let runtime_declarations = crate::RuntimePermissionDeclarations::from_side_tables(
-        &typed.ast,
-        &source.parsed.files,
-        &authored_grants,
-    );
     let behavior_exclusions: Vec<_> = prepared_product
         .policy
         .exclusions
@@ -2004,79 +2172,23 @@ pub(in super::super) fn compile_product_for_extent_target(
         "ServiceBindings",
         "ExecutionReachPolicy",
     ));
-    // Join the retained declaration to this publication's service ID. A valid
-    // description with no calls contributes no authority to this deployment.
-    // A toolchain core marker trait (such as `ProgramLaunch`) may be imported
-    // into the Build file as a distinct `SourceId` copy from the lowered
-    // Product's copy; match identical toolchain marker declarations by exact
-    // path, source bytes, and span.
-    let toolchain_core_marker = |owner: symbol_resolved_trees::side_table::SymbolId| {
-        let handle = root_index.item_by_symbol(owner)?;
-        let syntax_trees::item::Item::Trait(definition) = typed.ast.items.item(handle) else {
-            return None;
+    let mut descriptions = Vec::with_capacity(description_services.len());
+    for (path, service_id) in description_services {
+        let applications = match service_id.and_then(|service| elaboration.module.service(service))
+        {
+            Some(declaration) => ceiling_applications(&elaboration.module, declaration)?,
+            None => Vec::new(),
         };
-        let span = definition.name.source_span();
-        let file = source.parsed.files.get(span.source_id)?;
-        (file.origin == source_admission::SourceOrigin::Toolchain
-            && definition.is_boundary
-            && definition.is_public
-            && definition.machines.is_empty()
-            && definition.type_parameters.is_empty())
-        .then_some((file.path.as_ref(), file.source.as_ref(), span.span))
-    };
-    let applications_for = |owner| -> Result<Vec<String>, Vec<Diagnostic>> {
-        let service_id = extra_root_machines.service_for_symbol(owner).or_else(|| {
-            let (path, text, span) = toolchain_core_marker(owner)?;
-            extra_root_machines
-                .service_owners()
-                .iter()
-                .enumerate()
-                .find_map(|(index, candidate)| {
-                    let candidate_owner = (*candidate)?;
-                    let (other_path, other_text, other_span) =
-                        toolchain_core_marker(candidate_owner)?;
-                    (path == other_path && span == other_span && text == other_text)
-                        .then(|| semantic_vocabulary::ServiceId::new(index as u64 + 1))
-                        .flatten()
-                })
-        });
-        let Some(declaration) = service_id.and_then(|service| elaboration.module.service(service))
-        else {
-            return Ok(Vec::new());
-        };
-        ceiling_applications(&elaboration.module, declaration)
-    };
-    let mut descriptions = Vec::new();
-    for (path, owner) in &prepared_product.policy.declarations.service_descriptions {
-        descriptions.push((path.to_string(), applications_for(*owner)?));
+        descriptions.push((path, applications));
     }
-    let mut dependency_applications = Vec::new();
-    if !source.product.reach_policy.service_descriptions.is_empty() {
-        let files = &source.parsed.files;
-        for &handle in typed.ast.root_item_handles() {
-            let syntax_trees::item::Item::Trait(definition) = typed.ast.root_item(handle) else {
-                continue;
-            };
-            if !definition.is_boundary {
-                continue;
-            }
-            let Some(owner) = typed.resolved.item_symbol(&typed.dense_index, handle) else {
-                continue;
-            };
-            let applications = applications_for(owner)?;
-            if applications.is_empty() {
-                continue;
-            }
-            let span = definition.name.source_span();
-            let file = files
-                .file_at(span)
-                .ok_or_else(|| vec![Diagnostic::error("service declaration lost its source")])?;
-            if file.package_identity.is_none() && !file.origin.is_toolchain() {
-                // An anonymous Product file cannot supply a package's retained declaration.
-                continue;
-            }
-            let key = declarations::boundary_key(file, span)
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    let dependency_services = dependency_services_result?;
+    let mut dependency_applications = Vec::with_capacity(dependency_services.len());
+    for (key, service_id) in dependency_services {
+        let Some(declaration) = elaboration.module.service(service_id) else {
+            continue;
+        };
+        let applications = ceiling_applications(&elaboration.module, declaration)?;
+        if !applications.is_empty() {
             dependency_applications.push((key, applications));
         }
     }
@@ -2097,26 +2209,14 @@ pub(in super::super) fn compile_product_for_extent_target(
         .iter()
         .map(|test| extra_root_machines.machine_for_symbol(test.test.raw()))
         .collect::<Vec<_>>();
-    let exported_data = if prepared_product.policy.native_export_constants.is_empty() {
-        Vec::new()
-    } else {
-        materialize_exported_data_objects_from_side_tables(
-            &typed,
-            &prepared_side_table,
-            &prepared_product.policy.native_export_constants,
-            &prepared_product.callback_bindings,
-            &prepared_product.providers,
-            |symbol| extra_root_machines.machine_for_symbol(symbol.raw()),
-        )?
-    };
+    let exported_data = exported_data_result?;
 
-    // Ordinary compilation releases all frontend tables after lowering.
+    // Ordinary compilation releases all frontend tables before Stage 05b.
     lowering.next(StageMeta::new(
         "Product/prepare judgment",
         "DeclarationForms",
         "SideTableLoweredCompilation",
     ));
-    drop(prepared_side_table);
     let bound_entry_arrivals: Vec<(
         String,
         semantic_vocabulary::MachineId,
@@ -2150,7 +2250,6 @@ pub(in super::super) fn compile_product_for_extent_target(
             &elaboration,
             &bound_entry_arrivals,
         );
-    drop(root_index);
     drop(entry_contract_inputs);
     drop(bound_entry_arrivals);
     if let Some(declarations) = review_declarations {
@@ -2158,7 +2257,9 @@ pub(in super::super) fn compile_product_for_extent_target(
         let (bodies, indexed_helpers, erased_private_machines, service_owners) =
             extra_root_machines.into_review_bindings();
         *declarations = Some(PackageDeclarations {
-            syntax: typed,
+            syntax: retained_typed_for_review
+                .take()
+                .expect("review mode retained typed syntax"),
             indexed_helpers,
             erased_private_machines,
             bodies,
@@ -2174,10 +2275,6 @@ pub(in super::super) fn compile_product_for_extent_target(
             extra_root_machines.prepare_inventory(&mut elaboration);
         }
         drop(extra_root_machines);
-        drop(typed);
-        if elaboration.module.machines.len() >= 256 {
-            worker_budget::purge_phase_memory();
-        }
     }
 
     let lowered_instructions = elaboration.lowered_instruction_count();
@@ -2304,17 +2401,34 @@ pub(in super::super) fn compile_product_for_extent_target(
     );
     drop(publication);
 
-    // An executed optimization fixed this program's canonical identity before
-    // publication. Without one, publication itself establishes the identity
-    // that admission reads, so the verdict waits for the caller's request.
-    let admitted_targets: &[&str] = if admission == DependencyAdmission::BesidePublication
-        && checked.program().optimization().is_some()
-    {
-        source.product.calling_targets
+    let has_optimization = checked.program().optimization().is_some();
+    let (_, mut program_arc, _) = checked.into_source_and_program();
+    // Validate and release Stage 06 `CheckTables` (~374 MiB on `tools/xtask`)
+    // before dependency admission and Stage 07 sealing, and withhold any
+    // unpublishable `ensures` clauses on unoptimized portable programs so
+    // pre-emit admission sees the final published canonical identity.
+    let identity_ready_for_admission = if let Some(program) = Arc::get_mut(&mut program_arc) {
+        let ready =
+            checked_program_to_psi::PreparedTerminalPublication::prepare_for_portable_admission(
+                program,
+            )?;
+        if lowered_instructions >= 50_000 {
+            worker_budget::purge_phase_memory();
+        }
+        ready
     } else {
-        &[]
+        has_optimization
     };
-    let (_, program_arc, _) = checked.into_source_and_program();
+    let (admitted_targets, retain_reaches): (&[&str], bool) = match admission {
+        DependencyAdmission::BesidePublication { retain_reaches }
+            if identity_ready_for_admission =>
+        {
+            (source.product.calling_targets, retain_reaches)
+        }
+        DependencyAdmission::BesidePublication { .. } | DependencyAdmission::OnRequest => {
+            (&[], false)
+        }
+    };
     let finish_publish = |mut prepared_pub: checked_program_to_psi::PreparedTerminalPublication,
                           timings: &mut crate::CompileTimings| {
         if !selection_declarations.is_empty() {
@@ -2400,13 +2514,17 @@ pub(in super::super) fn compile_product_for_extent_target(
             };
             admitted_targets
                 .iter()
-                .map(|&target| match inputs.admit_with_reaches(&[target]) {
-                    Ok(reaches) => {
-                        settled_reaches.extend(reaches);
-                        (Box::from(target), Ok(()))
-                    }
-                    Err(diagnostics) => (Box::from(target), Err(diagnostics)),
-                })
+                .map(
+                    |&target| match inputs.admit_with_options(&[target], retain_reaches) {
+                        Ok(reaches) => {
+                            if retain_reaches {
+                                settled_reaches.extend(reaches);
+                            }
+                            (Box::from(target), Ok(()))
+                        }
+                        Err(diagnostics) => (Box::from(target), Err(diagnostics)),
+                    },
+                )
                 .collect()
         }
         // The unsafe-service refusal below ends this compilation.
@@ -2445,6 +2563,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                     checked_program_to_psi::PreparedTerminalPublication::from_checked_program_owned(
                         program,
                         terminal_codec::TerminalPublication::Portable,
+                        compact_remainder,
                     )?;
                 let psi = finish_publish(prepared_pub, timings)?;
                 Ok::<_, Vec<Diagnostic>>((psi, remainder))
@@ -2485,6 +2604,9 @@ pub(in super::super) fn compile_product_for_extent_target(
             StageMeta::new("Product/encode proof ledger", "ProofLedger", "PublishedPsi"),
             |_| psi.with_proof_ledger(ledger),
         );
+        if lowered_instructions >= 50_000 {
+            worker_budget::purge_phase_memory();
+        }
     }
     let psi = Arc::new(psi);
     let native_supplies = native_supplies_result?;

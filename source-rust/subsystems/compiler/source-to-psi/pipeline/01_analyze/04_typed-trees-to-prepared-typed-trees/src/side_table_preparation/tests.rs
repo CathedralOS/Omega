@@ -381,9 +381,9 @@ fn specializes_generic_machine_without_cloning_syntax_trees_and_closes_calls() {
         prepared.specialized_type(spec_u64, local_idx_u64),
         Some(TypeId::U64.raw())
     );
-    assert_eq!(
-        prepared.specialized_coercion(spec_u32, local_idx_u32),
-        Some(CoercionKind::UntypedIntMaterialize as u32)
+    assert!(
+        prepared.spec_expr_coercions.is_empty(),
+        "Stage 04 avoids duplicating TypedSideTable coercions per specialization"
     );
 
     // Closed call targets in `main`.
@@ -3559,14 +3559,8 @@ fn body_columns_keep_holes_and_fold_across_tiles() {
         .find_monomorphic_specialization(machine.raw())
         .unwrap();
     let local = |slot| prepared.local_expression_index(spec, slot).unwrap();
-    assert_eq!(
-        prepared.specialized_type(spec, local(left_slot)),
-        Some(TypeId::U32.raw())
-    );
-    assert_eq!(
-        prepared.specialized_coercion(spec, local(left_slot)),
-        Some(CoercionKind::DomainCarrier as u32)
-    );
+    assert_eq!(prepared.specialized_type(spec, local(left_slot)), None);
+    assert_eq!(prepared.specialized_coercion(spec, local(left_slot)), None);
     assert_eq!(prepared.specialized_type(spec, local(hole_slot)), None);
     assert_eq!(prepared.specialized_symbol(spec, local(hole_slot)), None);
     assert_eq!(prepared.specialized_const_id(spec, local(hole_slot)), None);
@@ -3574,4 +3568,43 @@ fn body_columns_keep_holes_and_fold_across_tiles() {
         prepared.specialized_const_value(spec, local(dense.expression_slot(sum).unwrap())),
         Some(PreparedConstValue::Uint(12))
     );
+    assert!(prepared.spec_expr_symbols.is_empty());
+    assert!(prepared.spec_expr_coercions.is_empty());
+    assert!(prepared.spec_expr_types.is_empty());
+}
+
+#[test]
+fn skips_const_slice_allocation_for_constant_free_monomorphic_body() {
+    let mut syntax = SyntaxTrees::new(SourceId(99));
+    let body_expr = name_reference(&mut syntax);
+    let statement = syntax
+        .statements
+        .insert(StatementNode::Expression(body_expr));
+    let first = syntax.items.append_statement_handle(statement);
+    let state = syntax.items.insert_state(&State {
+        statements: HandleSpan::from_parts(first, 1),
+        ..Default::default()
+    });
+    let states = HandleSpan::from_parts(syntax.items.append_state_handle(state), 1);
+    let root = syntax.push_root_item(Item::Machine(Machine {
+        states,
+        ..Default::default()
+    }));
+    let dense = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    let sym = SymbolId::from_zero_based(1);
+    resolved.bind_item_symbol(&dense, root, sym);
+    let mut typed = build_typed_side_table(&syntax, 2);
+    typed.bind_expression_type(dense.expression_slot(body_expr).unwrap(), TypeId::U64);
+
+    let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
+    assert!(prepared.is_ok());
+    let spec = prepared
+        .find_monomorphic_specialization(sym.raw())
+        .expect("monomorphic specialization registered");
+    assert!(prepared.spec_expr_types.is_empty());
+    assert!(prepared.spec_expr_symbols.is_empty());
+    assert!(prepared.spec_expr_coercions.is_empty());
+    assert!(prepared.spec_expr_consts.is_empty());
+    assert!(prepared.specialized_consts_slice(spec).is_empty());
 }

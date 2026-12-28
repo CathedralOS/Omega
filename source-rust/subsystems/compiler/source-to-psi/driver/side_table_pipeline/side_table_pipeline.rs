@@ -46,7 +46,6 @@ use optimization::PsiOptimizationSelections;
 use prepared_source::side_table::SpecId;
 use prepared_typed_trees_to_lowered_program::{
     SideTableEntryScope, SideTableLoweringInput, SideTableLoweringRequest,
-    lower_side_table_compilation,
 };
 use syntax_trees_to_symbol_resolved_trees::{ResolutionRequest, resolve_to_side_table};
 use terminal_check_tables::compilation::CompilationForPublication;
@@ -895,16 +894,10 @@ fn lower_syntax(
         },
     };
 
-    // Stage 05: translation cliff -> canonical Terminal Psi (`Elaboration`).
-    let input = SideTableLoweringInput {
-        syntax: &typed_program.ast,
-        dense_index: &typed_program.dense_index,
-        resolved: &typed_program.resolved,
-        typed: &typed_program.typed,
-        prepared: &prepared,
-        entry_specialization,
-    };
-    let (elaboration, mathematics) = if let Some(files) = files.as_deref() {
+    // Stage 05a: lower bodies and pre-extract post-storage metadata, compute
+    // declaration forms, then drop frozen syntax and Stages 02–04 side-tables
+    // before Stage 05b storage elaboration runs.
+    let (bodies, providers) = if let Some(files) = files.as_deref() {
         let mut providers = Vec::new();
         let mut symbols = Vec::new();
         super::compile_product::collect_user_providers(
@@ -933,46 +926,50 @@ fn lower_syntax(
                 "standalone providers require a program entry",
             )]);
         }
-        let input = SideTableLoweringInput {
-            entry_specialization: if providers.is_empty() {
-                entry_specialization
-            } else {
-                entry
-            },
-            ..input
-        };
-        let lowered = lower_side_table_compilation(
-            input,
-            SideTableLoweringRequest {
-                sources: Some(files),
-                entry_scope: SideTableEntryScope::ProductOrPrimaryFile,
-                provider_conformance_symbols: &symbols,
-                prepared_provider_selections: &providers,
-                collect_mathematics: true,
-                ..Default::default()
-            },
-        )
-        .map_err(lowering_diagnostics)?;
-        let mut elaboration = lowered.elaboration;
-        // Resolve callable owners before dropping the standalone source map.
-        prepared_typed_trees_to_lowered_program::side_table_lowering::populate_side_table_proof_scope(
-            &mut elaboration,
-            semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
-            Some((&lowered.extra_roots, files)),
-        );
-
-        (elaboration, lowered.mathematics)
+        let bodies =
+            prepared_typed_trees_to_lowered_program::side_table_lowering::lower_side_table_bodies(
+                SideTableLoweringInput {
+                    syntax: &typed_program.ast,
+                    dense_index: &typed_program.dense_index,
+                    resolved: &typed_program.resolved,
+                    typed: &typed_program.typed,
+                    prepared: &prepared,
+                    entry_specialization: if providers.is_empty() {
+                        entry_specialization
+                    } else {
+                        entry
+                    },
+                },
+                SideTableLoweringRequest {
+                    sources: Some(files),
+                    entry_scope: SideTableEntryScope::ProductOrPrimaryFile,
+                    provider_conformance_symbols: &symbols,
+                    prepared_provider_selections: &providers,
+                    collect_mathematics: true,
+                    ..Default::default()
+                },
+            )
+            .map_err(lowering_diagnostics)?;
+        (bodies, providers)
     } else {
-        let lowered = lower_side_table_compilation(
-            input,
-            SideTableLoweringRequest {
-                entry_scope: SideTableEntryScope::PrimaryFile,
-                collect_mathematics: true,
-                ..Default::default()
-            },
-        )
-        .map_err(lowering_diagnostics)?;
-        (lowered.elaboration, lowered.mathematics)
+        let bodies =
+            prepared_typed_trees_to_lowered_program::side_table_lowering::lower_side_table_bodies(
+                SideTableLoweringInput {
+                    syntax: &typed_program.ast,
+                    dense_index: &typed_program.dense_index,
+                    resolved: &typed_program.resolved,
+                    typed: &typed_program.typed,
+                    prepared: &prepared,
+                    entry_specialization,
+                },
+                SideTableLoweringRequest {
+                    entry_scope: SideTableEntryScope::PrimaryFile,
+                    collect_mathematics: true,
+                    ..Default::default()
+                },
+            )
+            .map_err(lowering_diagnostics)?;
+        (bodies, Vec::new())
     };
     let declaration_forms =
         prepared_typed_trees_to_lowered_program::lower_side_table_declaration_forms(
@@ -986,7 +983,30 @@ fn lower_syntax(
             },
             prepared_typed_trees_to_lowered_program::SideTableTarget::default(),
         )
-        .map_err(lowering_diagnostics)?;
+        .map_err(lowering_diagnostics);
+    drop(prepared);
+    drop(typed_program);
+
+    let lowered = prepared_typed_trees_to_lowered_program::side_table_lowering::finish_lowered_side_table_compilation(
+        bodies,
+        prepared_typed_trees_to_lowered_program::side_table_lowering::SideTableFinishRequest {
+            sources: files.as_deref(),
+            prepared_provider_selections: &providers,
+            prelude_reuse: Default::default(),
+        },
+    )
+    .map_err(lowering_diagnostics)?;
+    let mut elaboration = lowered.elaboration;
+    if let Some(files) = files.as_deref() {
+        // Resolve callable owners before dropping the standalone source map.
+        prepared_typed_trees_to_lowered_program::side_table_lowering::populate_side_table_proof_scope(
+            &mut elaboration,
+            semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
+            Some((&lowered.extra_roots, files)),
+        );
+    }
+    let mathematics = lowered.mathematics;
+    let declaration_forms = declaration_forms?;
 
     stats.record_lowered_elaboration(&elaboration);
     Ok(SideTableLoweredCompilation::with_mathematics_and_forms(
