@@ -488,10 +488,10 @@ pub(crate) fn scan_plan_streaming_facts_in<
                             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
                         )]
                         match &instruction.kind {
-                            LegalizedScalarInstructionKind::MachineAddress { machine } => {
-                                local_entries.push(*machine);
-                            }
-                            LegalizedScalarInstructionKind::EstablishNativeCodeLayout {
+                            // MachineAddress reads the entry from the same native layout
+                            // record. Both queries need instruction spans after streaming.
+                            LegalizedScalarInstructionKind::MachineAddress { machine }
+                            | LegalizedScalarInstructionKind::EstablishNativeCodeLayout {
                                 machine,
                                 ..
                             } => {
