@@ -150,6 +150,7 @@ public data CanonicalPsiPublishWorkspace {
     diagnostic_step: u8;
     diagnostic_code: u8;
     diagnostic_machine: u64;
+    diagnostic_symbol: u32;
     diagnostic_inst: u64;
     diagnostic_op: u8;
 }

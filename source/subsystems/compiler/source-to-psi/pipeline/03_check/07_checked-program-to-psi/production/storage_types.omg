@@ -1492,10 +1492,84 @@ machine visit(
                                         },
                                         false -> {
                                             let referent: u32 = |typed_table|::type_data_a(@typed.pool, child);
+                                            let referent_kind: u8 = |typed_table|::type_kind(@typed.pool, referent);
                                             let reference_key: u64 = (referent as u64) -| 1;
                                             let reference_access: u8 = borrow_access(|typed_table|::type_data_b(@typed.pool, child));
                                             match {
                                                 referent == 0 || reference_key >= map.ids.length || reference_access == 0u8 -> Declaration::Unsupported,
+                                                referent_kind == |typed_table|::TY_KIND_SLICE -> {
+                                                    let element_ty: u32 = |typed_table|::type_data_a(@typed.pool, referent);
+                                                    let element_key: u64 = (element_ty as u64) -| 1;
+                                                    let raw_element: u32 = match |typed_table|::type_kind(@typed.pool, element_ty) == |typed_table|::TY_KIND_POLICY_INTEGER
+                                                            && |typed_table|::type_data_b(@typed.pool, element_ty) != 0 {
+                                                        true -> |typed_table|::type_data_a(@typed.pool, element_ty),
+                                                        false -> element_ty
+                                                    };
+                                                    let scalar_elem: bool8 = fixed_storage_scalar(raw_element) != |typed_table|::TYPE_NONE || |typed_table|::boolean_width(
+                                                        @typed.pool,
+                                                        raw_element
+                                                    ) == 8u64;
+                                                    match {
+                                                        reference_access != |declaration|::ACCESS_SHARED_BORROW && reference_access != |declaration|::ACCESS_MUTABLE_BORROW ->
+                                                            Declaration::Unsupported,
+                                                        element_ty == 0 || element_key >= map.ids.length -> Declaration::Unsupported,
+                                                        id_at(map, element_key) == 0 && needs_layout(program, resolved, typed, element_ty, false) ->
+                                                            match depth < map.pending.length {
+                                                                false -> Declaration::Full,
+                                                                true -> {
+                                                                    set_frame(|dynamic_buffer|::as_mut_slice::<Frame>(@mutable map.pending), depth, element_ty);
+                                                                    visit(resolved, typed, program, map, input, depth + 1, fuel - 1)
+                                                                }
+                                                            },
+                                                        id_at(map, element_key) == 0 && scalar_elem -> {
+                                                            let elem_carrier: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, element_ty);
+                                                            let elem_id: u64 = |canonical_publish|::scalar_storage_type(input, elem_carrier, false, 0);
+                                                            match elem_id == 0 {
+                                                                true -> Declaration::Full,
+                                                                false -> {
+                                                                    set_id(map, element_key, elem_id);
+                                                                    let seq_shape: |canonical_publish|::NominalSequence = match reference_access == |declaration|::ACCESS_MUTABLE_BORROW {
+                                                                        true -> |canonical_publish|::NominalSequence::MutableView,
+                                                                        false -> |canonical_publish|::NominalSequence::SharedView
+                                                                    };
+                                                                    let view_id: u64 = |canonical_publish|::nominal_sequence_type(input, elem_id, seq_shape);
+                                                                    match view_id == 0 {
+                                                                        true -> Declaration::Unsupported,
+                                                                        false -> {
+                                                                            set_id(map, key, view_id);
+                                                                            match advance_frame(map, depth, frame.next) {
+                                                                                true -> visit(resolved, typed, program, map, input, depth, fuel - 1),
+                                                                                false -> Declaration::Full
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        id_at(map, element_key) == 0 -> Declaration::Unsupported,
+                                                        _ -> {
+                                                            let seq_shape: |canonical_publish|::NominalSequence = match reference_access == |declaration|::ACCESS_MUTABLE_BORROW {
+                                                                true -> |canonical_publish|::NominalSequence::MutableView,
+                                                                false -> |canonical_publish|::NominalSequence::SharedView
+                                                            };
+                                                            let view_id: u64 = |canonical_publish|::nominal_sequence_type(
+                                                                input,
+                                                                id_at(map, element_key),
+                                                                seq_shape
+                                                            );
+                                                            match view_id == 0 {
+                                                                true -> Declaration::Unsupported,
+                                                                false -> {
+                                                                    set_id(map, key, view_id);
+                                                                    match advance_frame(map, depth, frame.next) {
+                                                                        true -> visit(resolved, typed, program, map, input, depth, fuel - 1),
+                                                                        false -> Declaration::Full
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
                                                 id_at(map, reference_key) == 0 && needs_layout(program, resolved, typed, referent, false) ->
                                                     match depth < map.pending.length {
                                                         false -> Declaration::Full,
@@ -1504,6 +1578,27 @@ machine visit(
                                                             visit(resolved, typed, program, map, input, depth + 1, fuel - 1)
                                                         }
                                                     },
+                                                id_at(map, reference_key) == 0 && scalar_referent(typed, referent) -> {
+                                                    let ref_carrier: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, referent);
+                                                    let scalar_id: u64 = |canonical_publish|::scalar_storage_type(input, ref_carrier, false, 0);
+                                                    match scalar_id == 0 {
+                                                        true -> Declaration::Full,
+                                                        false -> {
+                                                            set_id(map, reference_key, scalar_id);
+                                                            let reference_id: u64 = |canonical_publish|::reference_type(input, scalar_id, reference_access);
+                                                            match reference_id == 0 {
+                                                                true -> Declaration::Unsupported,
+                                                                false -> {
+                                                                    set_id(map, key, reference_id);
+                                                                    match advance_frame(map, depth, frame.next) {
+                                                                        true -> visit(resolved, typed, program, map, input, depth, fuel - 1),
+                                                                        false -> Declaration::Full
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
                                                 id_at(map, reference_key) == 0 -> Declaration::Unsupported,
                                                 _ -> {
                                                     let reference_id: u64 = |canonical_publish|::reference_type(
@@ -1626,7 +1721,7 @@ machine aggregate(
                 _ -> {
                     mutable application: StoredApplication = StoredApplication {
                         receiver: receiver,
-                        owner: match |resolved_table|::data_lifetime_count_at(resolved, index) == 1 {
+                        owner: match |resolved_table|::data_lifetime_count_at(resolved, index) >= 1 {
                             true -> owner,
                             false -> 0
                         },
@@ -1648,12 +1743,12 @@ machine aggregate(
                         },
                         _ -> Declaration::Unsupported
                     };
+                    let lifetime_count: u32 = |resolved_table|::data_lifetime_count_at(resolved, index);
                     match {
                         !(result in Declaration::Ready) -> result,
-                        |resolved_table|::data_lifetime_count_at(resolved, index) > 1 -> Declaration::Unsupported,
                         application.owner != 0 && !application.witnessed && application.nested_application -> Declaration::Unsupported,
                         _ -> {
-                            spec.has_erased_lifetimes = application.owner != 0 && !application.witnessed;
+                            spec.has_erased_lifetimes = application.owner != 0 && (lifetime_count > 1 || !application.witnessed);
                             let requirement_status: Declaration = match {
                                 |lowered_ir|::is_empty_record(program, index) ->
                                     match |canonical_publish|::push_empty_domain(input, spec.id) {
@@ -2042,8 +2137,10 @@ machine members(
             let type_index: u64 = applied as u64;
             let index: u64 = symbol -| 1;
             let view: bool8 = |typed_table|::type_kind(@typed.pool, applied) == |typed_table|::TY_KIND_REFERENCE;
-            let referent_kind: u8 = |typed_table|::type_kind(@typed.pool, |typed_table|::type_data_a(@typed.pool, applied));
-            let nominal_reference: bool8 = view && (referent_kind == |typed_table|::TY_KIND_DATA || referent_kind == |typed_table|::TY_KIND_GENERIC_INSTANCE);
+            let referent_type: u32 = |typed_table|::type_data_a(@typed.pool, applied);
+            let referent_kind: u8 = |typed_table|::type_kind(@typed.pool, referent_type);
+            let nominal_reference: bool8 = view && (referent_kind == |typed_table|::TY_KIND_DATA || referent_kind == |typed_table|::TY_KIND_GENERIC_INSTANCE
+                || referent_kind == |typed_table|::TY_KIND_SLICE || scalar_referent(typed, referent_type));
             match {
                 field.explicit_identity || symbol == 0 || symbol >(resolved.symbol_count as u64) || index >= resolved.symbol_kind.length || type_index == 0 || type_index > map.ids.length ->
                     Declaration::Unsupported,
@@ -2107,7 +2204,7 @@ machine members(
                                             },
                                         inline ->
                                             |field_wire|::FieldType::ByteSequence {
-                                                carrier: |canonical_publish|::borrowed_byte_carrier(|declaration|::ACCESS_SHARED_BORROW)
+                                                carrier: |canonical_publish|::borrowed_byte_carrier(row.target_access)
                                             },
                                         _ -> |field_wire|::FieldType::Structural { type_id: child }
                                     }

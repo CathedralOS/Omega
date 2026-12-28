@@ -15,6 +15,7 @@ use production/publication/structure/instructions.omg;
 use production/publication/values/value_bindings.omg;
 use production/publication/values/scalar_operations.omg;
 use production/machines/machine_results.omg;
+use production/values/collection_views.omg;
 use {wire}/numerics/intrinsics.omg as ni;
 use production/publication/places/indexed_access.omg;
 use production/publication/places/atomic_access.omg;
@@ -1263,6 +1264,78 @@ public machine layout_constant_and_borrowed_slice_returns()
         @mutable workspace.input
     );
     check(invalid_access_shape.storage == 0u64 && invalid_access_shape.referent == 0u64);
+
+    |arenas_mod|::release(move arenas);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+public machine address_const_and_slice_view_length()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+
+    // OP_CONST_UINT with TYPE_ADDRESS emits INTEGER_CONSTANT(u64) + OP_INTEGER_EXACT_CAST -> address.
+    mutable state: |block_state|::MachineBlockState = fresh_state();
+    |instructions|::emit_const_int_op(
+        @types,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_CONST_UINT,
+            type_id: |typed_table|::TYPE_ADDRESS,
+            imm_u64: 0u64,
+            ..
+        },
+        0u64,
+        @mutable state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(state.error_code == |publisher|::CANONICAL_PUB_OK);
+    check(workspace.input.op_count == 2u64 && workspace.input.struct_op_count == 1u64 && workspace.input.evidence_seal_count == 1u64);
+    check(workspace.input.ops[0].kind == |scalar_body|::INTEGER_CONSTANT && workspace.input.ops[0].constant == 0u64);
+    check(workspace.input.struct_ops[0].op_tag == |structural_operation_encode|::OP_INTEGER_EXACT_CAST);
+    check(workspace.input.ops[1].result.scalar_type.is_address);
+
+    // Borrowed slice view descriptors (@[u64] / @mutable [u64]) support length_tag & declared_element; mismatched access fails closed.
+    reset_workspace(@mutable workspace);
+    types.pool.count = 32u32;
+    seed_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U64, 0u32);
+    seed_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_REFERENCE, 22u32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 24u32, |typed_table|::TY_KIND_REFERENCE, 22u32, |typed_table|::REF_ACCESS_MUTABLE);
+
+    let mut_u64_shape: |machine_results|::Shape = |machine_results|::describe(
+        @resolved,
+        @types,
+        @program,
+        24u32,
+        @mutable arenas.storage_types,
+        @mutable workspace.input
+    );
+    check(mut_u64_shape.storage != 0u64);
+    let mut_place: |projection|::Place = |projection|::Place {
+        id: 1u64,
+        storage: mut_u64_shape.storage,
+        access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    check(|collection_views|::length_tag(@types.pool, 24u32, mut_place, @workspace.input) == |structural_operation_encode|::OP_ELEMENT_VIEW_LENGTH);
+    check(|collection_views|::declared_element(@types.pool, 24u32, mut_place, @arenas.storage_types, @workspace.input) != 0u64);
+    // Negative twin: shared access passed for mutable slice view descriptor must fail closed.
+    let wrong_access: |projection|::Place = |projection|::Place {
+        id: 1u64,
+        storage: mut_u64_shape.storage,
+        access: |decl_tags|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    check(|collection_views|::declared_element(@types.pool, 24u32, wrong_access, @arenas.storage_types, @workspace.input) == 0u64);
 
     |arenas_mod|::release(move arenas);
     |lowered_program|::lowered_program_release(move program);
