@@ -1,6 +1,6 @@
 // Section 5: boundary_machines decoders and proposition/term skimmers.
 
-use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use {wire}/numerics/intrinsics.omg as ni;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use codecs/sections/calling/boundary_execution.omg as execution;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;

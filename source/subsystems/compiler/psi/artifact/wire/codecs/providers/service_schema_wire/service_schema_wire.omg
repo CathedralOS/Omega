@@ -13,6 +13,7 @@
 // streaming duplicate-free provider identity tables, and program/provider
 // contract headers with zero heap allocation.
 
+use {wire}/codec_bytes.omg;
 use {omega}/language/core/collections/byte_observation.omg as observation;
 
 public const MAX_SERVICE_IDENTITY_BYTES: u64 = 1048576u64;
@@ -165,10 +166,7 @@ public data DecodeMembershipStep [copy] {
     value: MembershipStep;
 }
 
-public data ByteSpan [copy] {
-    start: u64;
-    len: u64;
-}
+public data ByteSpan = |codec_bytes|::ByteSpan;
 
 public data DecodeIdentityTableSummary [copy] {
     code: u32;

@@ -2,7 +2,7 @@
 // IEEE operation calls a sealed overload with its own result equation.
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {compiler_foundation}/language-core/intrinsics/float_operations.omg as floats;
-use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use {wire}/numerics/intrinsics.omg as ni;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;

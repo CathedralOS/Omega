@@ -1,0 +1,16 @@
+// Wire signatures and arithmetic domains share these scalar identities.
+public const ARITH_NONE: u8 = 0u8;
+public const ARITH_EXACT: u8 = 1u8;
+public const ARITH_WRAPPING: u8 = 2u8;
+public const ARITH_SATURATING: u8 = 3u8;
+public const ARITH_TRAPPING: u8 = 4u8;
+
+public const SIGN_SIGNED: u8 = 0u8;
+public const SIGN_UNSIGNED: u8 = 1u8;
+
+public machine valid_integer(
+    sign: u8,
+    width: u64
+) -> bool8 {
+    (sign == SIGN_SIGNED || sign == SIGN_UNSIGNED) && width > 0
+}

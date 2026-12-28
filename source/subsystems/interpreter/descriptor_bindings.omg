@@ -9,9 +9,9 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 // Resolve one execution boundary using the callable preserved in its Psi
 // declaration, the selected target installation and the shared descriptor ABI.
 // A missing supply cannot confer any authority through a spelling match.
-use {admit_native_bindings}/plans.omg;
-use {backend_runtime_abi}/host/descriptor_io.omg as abi;
-use {compiler_build_model}/native_bindings.omg as native;
+use {compiler_foundation}/native_bindings/selection.omg as plans;
+use {compiler_foundation}/native_bindings/descriptor_io.omg as abi;
+use {compiler_foundation}/native_bindings.omg as native;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
@@ -22,7 +22,6 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg;
-use {backend_target}/target_profile.omg as profile;
 use {wire}/hashes/digest_encoder.omg as digest;
 use engine/indexing.omg;
 use engine/clock.omg as host_clock;
@@ -47,7 +46,7 @@ public machine bind(
     storage: @[u8],
     supplies: @[|native|::Binding]
 ) -> Binding {
-    let target: u8 = |profile|::profile_from_target_name(target_name);
+    let target: u8 = |products|::profile_from_target_name(target_name);
     let name: u64 = row.declaration_callable as u64;
     let service: u64 = row.service_declaration_start;
     let outcome: Binding = match {
@@ -116,8 +115,8 @@ machine from_plan(
             match plan {
                 |plans|::Resolution::Syscall { number,.. } -> {
                     let platform: u8 = match target {
-                        |profile|::PROFILE_LINUX_X64 -> |clock|::TARGET_LINUX_X64,
-                        |profile|::PROFILE_LINUX_ARM64 -> |clock|::TARGET_LINUX_ARM64,
+                        |products|::PROFILE_LINUX_X64 -> |clock|::TARGET_LINUX_X64,
+                        |products|::PROFILE_LINUX_ARM64 -> |clock|::TARGET_LINUX_ARM64,
                         _ -> |clock|::TARGET_OTHER
                     };
                     let selected: |clock|::ClockSelectionResult = |clock|::select_clock_syscall(platform, number as u64);
@@ -647,7 +646,7 @@ public machine install_published(
                 semantic,
                 @types[..counts.structural_type_count],
                 @rows[..counts.boundary_machine_count],
-                |profile|::profile_from_target_name(target),
+                |products|::profile_from_target_name(target),
                 |products|::product_target_from_canonical_name(target),
                 storage,
                 published,
@@ -703,7 +702,7 @@ machine bind_published(
         |native|::Provider::Intrinsic -> Binding::Missing,
         |native|::Provider::Native { locator } ->
             match {
-                product >= |products|::TARGET_COUNT || source.target != product || !|plans|::is_known_target_profile(target) -> Binding::Refused,
+                product >= |products|::TARGET_COUNT || source.target != product || !|products|::profile_is_valid(target) -> Binding::Refused,
                 !row.has_declaration || row.execution.tag != |execution|::PROVIDER -> Binding::Refused,
                 source.parameter_count as u64 != row.parameter_count -> Binding::Refused,
                 _ -> {

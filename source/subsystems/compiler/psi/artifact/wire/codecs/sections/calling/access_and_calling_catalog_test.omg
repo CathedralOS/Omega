@@ -2,7 +2,7 @@
 // sections following `root_service_reach` in `module_wire.rs` (lines 200-207)
 // both individually and sequentially via `decode_access_and_calling_catalogs`.
 
-use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use {wire}/numerics/intrinsics.omg as ni;
 use codecs/sections/calling/boundary_execution.omg as execution;
 use codecs/sections/calling/access_and_calling_catalog.omg as catalog;
 use {psi_declaration_encoding}/wire.omg;

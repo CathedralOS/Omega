@@ -22,7 +22,9 @@ use the same names for the shared concepts.
 relative offsets and bit ranges for Psi placements and interpreter access.
 [Semantic records](semantic-records) carry scalar, proof and storage facts
 between stages. For a number, follow [literal parsing](numeric-literals/numeric_literals.omg)
-to [arithmetic](numerics/arithmetic.omg). For facts that propagate across
+to [arithmetic](numerics/arithmetic.omg). The [numeric wire catalogue](../../../foundation/wire/numerics/intrinsics.omg)
+owns the intrinsic signatures and encoding shared by the compiler, Psi and the
+interpreter. For facts that propagate across
 dependencies, follow [graph reachability](graphs/reach.omg).
 
 For per-ID state, use a [bitset](dense/dense_bitset.omg) for membership or an
@@ -30,6 +32,11 @@ For per-ID state, use a [bitset](dense/dense_bitset.omg) for membership or an
 [Kind buckets](dense/kind_buckets.omg) group records by tag or edges by source.
 [Proof waves](graphs/proof_dag_waves.omg) order a dependency graph so that
 independent components can be proved in parallel and merged in one fixed order.
+
+[Native binding rows](native_bindings.omg) borrow locator bytes from a compilation
+or publication. [Build](../build/model/native_bindings.omg) checks the receipt.
+[Selection](native_bindings/selection.omg) matches its target and service for
+both native admission and the interpreter.
 
 ## Follow a build
 

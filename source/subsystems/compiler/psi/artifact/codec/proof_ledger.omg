@@ -14,6 +14,7 @@ use {omega_arena}/epoch_marks.omg;
 use {psi_packed_tables}/packed.omg;
 use {psi_packed_tables}/varint.omg;
 use {wire}/codec_bytes.omg;
+use {wire}/proof_ledger_fields.omg as fields;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
@@ -43,17 +44,8 @@ public data Status [copy] {
     case ResourceLimit;
 }
 
-public data PublicationEvidenceSpan [copy] {
-    valid: bool8;
-    start: u64;
-    end: u64;
-}
-
-public data MachineKey [copy] {
-    abi_hash: [u8; 32];
-    content_sha256: [u8; 32];
-    identity_hash: [u8; 32];
-}
+public data PublicationEvidenceSpan = |fields|::PublicationEvidenceSpan;
+public data MachineKey = |fields|::MachineKey;
 
 public data MappedMachineSealSpan [copy] {
     identity_hash: [u8; 32];
@@ -134,22 +126,7 @@ machine zeroes(
 public machine extract_publication_evidence(
     publication: @[u8]
 ) -> PublicationEvidenceSpan {
-    let outcome: PublicationEvidenceSpan = match publication.length < 8u64 {
-        true -> PublicationEvidenceSpan { valid: false, start: 0u64, end: 0u64 },
-        false -> {
-            let metadata_len: u64 = |bytes|::load_u64_le(publication, 0u64);
-            let remaining: u64 = publication.length - 8u64;
-            match metadata_len >= remaining {
-                true -> PublicationEvidenceSpan { valid: false, start: 0u64, end: 0u64 },
-                false -> PublicationEvidenceSpan {
-                        valid: true,
-                        start: 8u64 + metadata_len,
-                        end: publication.length
-                    }
-            }
-        }
-    };
-    outcome
+    |fields|::extract_publication_evidence(publication)
 }
 
 public machine verify_publication_evidence_with_scratch(

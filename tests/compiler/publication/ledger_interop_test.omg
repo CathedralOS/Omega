@@ -1,0 +1,331 @@
+// Exercise both sides of the artifact admission boundary with real encoded seals.
+use {stage06_discharge_knowledge_index}/ledger.omg;
+use {compiler_psi}/proof_reuse.omg as reuse;
+use {wire}/hashes/digest_encoder.omg as digest_enc;
+use {psi_artifact_codec}/envelope.omg as artifact_envelope;
+use {psi_artifact_codec}/proof_ledger.omg as codec_ledger;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_wire}/delta_admission.omg as delta;
+use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
+use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
+use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/synthesis.omg as prim_synth;
+public trait LedgerInteropTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill_digest(
+    seed: u8
+) -> [u8; 32] {
+    mutable out: [u8; 32];
+    fill_loop(@mutable out, seed, 0u64);
+    out
+
+    machine fill_loop(
+        out: @mutable [u8; 32],
+        seed: u8,
+        cursor: u64
+    )
+        requires cursor <= 32u64
+        terminates by 32u64 - cursor
+    {
+        match cursor < 32u64 {
+            false -> {},
+            true -> {
+                out[cursor] = seed ^ ((cursor as u8) +% 1u8);
+                fill_loop(out, seed, cursor + 1u64)
+            }
+        };
+    }
+}
+
+// 7. Live cross-package interoperability with merged `#29657` `{psi_artifact_codec}/proof_ledger.omg`
+//    (`PSIALN\0\0` rev 4 Mode A + Mode B) and `{psi_artifact_wire}/verification/operation_evidence.omg`
+//    (`PSIOEVD\0` v3): verifies unchanged reuse, leaf body-only edit, ABI propagation,
+//    `CHECK_MODE_FLOOR_ONLY` bypass, 1-bit tamper rejection, and Mode B stdlib zero-copy open + lazy seal check!
+public machine test_live_codec_rev4_and_v3_interop_pass1_and_pass2()
+    satisfies LedgerInteropTests::run
+    crashes? Trap
+{
+    assert_true(|ledger|::PROOF_LEDGER_REVISION == |codec_ledger|::PROOF_LEDGER_REVISION);
+    assert_true(|ledger|::PROOF_LEDGER_HEADER_LEN == |codec_ledger|::PROOF_LEDGER_HEADER_BYTES);
+
+    let semantic: [u8; 12] = "PSITERM\0\x4a\x01\x8f\0";
+    mutable enc: |digest_enc|::DomainDigestEncoder;
+    |digest_enc|::dde_init(@mutable enc, "psi-terminal-semantic-fingerprint\0");
+    |digest_enc|::dde_bytes(@mutable enc, @semantic[..]);
+    let mod_id: |wire_loading|::TerminalPsiIdentity = |wire_loading|::TerminalPsiIdentity {
+        vocabulary_marker: 143u16,
+        program_fingerprint: |digest_enc|::dde_finish(@enc)
+    };
+
+    mutable artifact: [u8; 4096];
+    let bare: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(@semantic[..], "", false, "", false, "", @mutable artifact[..]);
+    assert_true(bare.status == |artifact_envelope|::ENV_OK && bare.written == 47u64);
+
+    // Emit a canonical Oracle-PCC v3 proof payload (`TRUTH`).
+    mutable term_arena: |compact_terms|::CompactTermArena;
+    |compact_terms|::arena_reset(@mutable term_arena);
+    mutable proof_arena: |oracle_codec|::OracleProofArena;
+    |oracle_codec|::proof_arena_reset(@mutable proof_arena);
+    let truth_prop: u32 = |compact_terms|::make_prop_nullary(@mutable term_arena, |compact_terms|::PROP_TRUTH);
+    let root_node: u32 = |oracle_codec|::proof_make_primitive(@mutable proof_arena, truth_prop, |prim_synth|::PRIM_TRUTH);
+    let empty_ids: [u32; 0] = [];
+    mutable raw_payload: [u8; 64];
+    let seal_wr: |oracle_codec|::SealPayloadWriteResult = |oracle_codec|::write_oracle_seal_payload(
+        @mutable term_arena,
+        @proof_arena,
+        truth_prop,
+        @empty_ids[..],
+        @empty_ids[..],
+        root_node,
+        1u64,
+        |oracle_codec|::PROOF_SYSTEM_MARKER_CANONICAL,
+        @mutable raw_payload[..],
+        0u64
+    );
+    match seal_wr.ok && seal_wr.total_len > 0u64 && seal_wr.total_len <= 64u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let seals: [|oevd|::RawSealRecord; 2] = [
+                |oevd|::RawSealRecord {
+                    machine_id: 1u64,
+                    obligation_id: 1u64,
+                    payload_offset: 0u64,
+                    payload_len: seal_wr.total_len
+                },
+                |oevd|::RawSealRecord {
+                    machine_id: 2u64,
+                    obligation_id: 1u64,
+                    payload_offset: 0u64,
+                    payload_len: seal_wr.total_len
+                }
+            ];
+            let compiler_id: [u8; 32] = fill_digest(0x11u8);
+            let decl_digest: [u8; 32] = fill_digest(0x22u8);
+            let spec_zero: [u8; 32] = |ledger|::zero_digest();
+            let id0: [u8; 32] = |ledger|::compute_machine_identity_hash("leaf_fn", "entry", false, @spec_zero);
+            let id1: [u8; 32] = |ledger|::compute_machine_identity_hash("caller_fn", "entry", false, @spec_zero);
+            let machines: [|ledger|::MachineKey; 2] = [
+                |ledger|::MachineKey {
+                    abi_hash: fill_digest(0x31u8),
+                    content_sha256: fill_digest(0x41u8),
+                    identity_hash: id0
+                },
+                |ledger|::MachineKey {
+                    abi_hash: fill_digest(0x32u8),
+                    content_sha256: fill_digest(0x42u8),
+                    identity_hash: id1
+                }
+            ];
+            let abi_offsets: [u32; 3] = [0u32, 1u32, 1u32];
+            let abi_callers: [u32; 1] = [1u32];
+            let empty_offsets: [u32; 3] = [0u32, 0u32, 0u32];
+            let empty_callers: [u32; 0] = [];
+            let empty_comp: [u8; 0] = [];
+
+            // Mode A: encode real Section 6 `PSIALN\0\0` rev 4 modular columnar suffix.
+            let suffix_res: |codec_ledger|::LedgerEncodeResult = |codec_ledger|::encode_modular_columnar(
+                @artifact[..47u64],
+                mod_id,
+                compiler_id,
+                decl_digest,
+                @machines[..],
+                @abi_offsets[..],
+                @abi_callers[..],
+                @empty_offsets[..],
+                @empty_callers[..],
+                @empty_comp[..],
+                @seals[..],
+                @raw_payload[..seal_wr.total_len],
+                @mutable artifact[47u64..]
+            );
+            match suffix_res.ok && suffix_res.written >= 178u64 && suffix_res.written <= 4096u64 - 47u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let total_len: u64 = 47u64 + suffix_res.written;
+                    mutable verdicts: [u8; 2];
+                    mutable dirty: [bool8; 2];
+                    mutable account: |closed_module|::LoadAccount = |closed_module|::LoadAccount { limit: 100000u64, used: 0u64 };
+
+                    // A. Unchanged program -> Pass 1 session active, 2/2 clean!
+                    let s_clean: |ledger|::PassOneSession = |ledger|::plan_pass_one_from_psi_artifact(
+                        |ledger|::CHECK_MODE_STANDARD,
+                        @artifact[..total_len],
+                        47u64,
+                        @semantic[..],
+                        compiler_id,
+                        decl_digest,
+                        @machines[..],
+                        2u32,
+                        0u32,
+                        @mutable verdicts[..],
+                        @mutable dirty[..],
+                        @mutable account
+                    );
+                    assert_true(s_clean.active && s_clean.clean_count == 2u32 && s_clean.dirty_count == 0u32 && !dirty[0u64] && !dirty[1u64]);
+
+                    // B. Leaf body-only edit on machine 0 -> machine 0 dirty, caller 1 CLEAN!
+                    mutable body_next: [|ledger|::MachineKey; 2] = machines;
+                    body_next[0u64].content_sha256 = fill_digest(0x91u8);
+                    account = |closed_module|::LoadAccount { limit: 100000u64, used: 0u64 };
+                    let s_body: |ledger|::PassOneSession = |ledger|::plan_pass_one_from_psi_artifact(
+                        |ledger|::CHECK_MODE_STANDARD,
+                        @artifact[..total_len],
+                        47u64,
+                        @semantic[..],
+                        compiler_id,
+                        decl_digest,
+                        @body_next[..],
+                        2u32,
+                        0u32,
+                        @mutable verdicts[..],
+                        @mutable dirty[..],
+                        @mutable account
+                    );
+                    assert_true(s_body.active && s_body.clean_count == 1u32 && s_body.dirty_count == 1u32 && dirty[0u64] && !dirty[1u64]);
+                    assert_true(verdicts[0u64] == |delta|::DELTA_ADMIT_RECHECK_BODY && verdicts[1u64] == |delta|::DELTA_ADMIT_REUSE);
+
+                    // C. ABI edit on machine 0 -> propagates to caller 1 (2/2 dirty)!
+                    mutable abi_next: [|ledger|::MachineKey; 2] = machines;
+                    abi_next[0u64].abi_hash = fill_digest(0x92u8);
+                    account = |closed_module|::LoadAccount { limit: 100000u64, used: 0u64 };
+                    let s_abi: |ledger|::PassOneSession = |ledger|::plan_pass_one_from_psi_artifact(
+                        |ledger|::CHECK_MODE_STANDARD,
+                        @artifact[..total_len],
+                        47u64,
+                        @semantic[..],
+                        compiler_id,
+                        decl_digest,
+                        @abi_next[..],
+                        2u32,
+                        0u32,
+                        @mutable verdicts[..],
+                        @mutable dirty[..],
+                        @mutable account
+                    );
+                    assert_true(!s_abi.active && s_abi.clean_count == 0u32 && s_abi.dirty_count == 2u32 && dirty[0u64] && dirty[1u64]);
+
+                    // D. `CHECK_MODE_FLOOR_ONLY` unconditionally disables reuse (0 clean)!
+                    account = |closed_module|::LoadAccount { limit: 100000u64, used: 0u64 };
+                    let s_floor: |ledger|::PassOneSession = |ledger|::plan_pass_one_from_psi_artifact(
+                        |ledger|::CHECK_MODE_FLOOR_ONLY,
+                        @artifact[..total_len],
+                        47u64,
+                        @semantic[..],
+                        compiler_id,
+                        decl_digest,
+                        @machines[..],
+                        2u32,
+                        0u32,
+                        @mutable verdicts[..],
+                        @mutable dirty[..],
+                        @mutable account
+                    );
+                    assert_true(!s_floor.active && s_floor.clean_count == 0u32 && s_floor.dirty_count == 2u32 && dirty[0u64] && dirty[1u64]);
+
+                    // E. 1-bit tamper on `.psi` artifact fails closed!
+                    artifact[60u64] = artifact[60u64] ^ 0x01u8;
+                    account = |closed_module|::LoadAccount { limit: 100000u64, used: 0u64 };
+                    let s_tamper: |ledger|::PassOneSession = |ledger|::plan_pass_one_from_psi_artifact(
+                        |ledger|::CHECK_MODE_STANDARD,
+                        @artifact[..total_len],
+                        47u64,
+                        @semantic[..],
+                        compiler_id,
+                        decl_digest,
+                        @machines[..],
+                        2u32,
+                        0u32,
+                        @mutable verdicts[..],
+                        @mutable dirty[..],
+                        @mutable account
+                    );
+                    assert_true(!s_tamper.active && s_tamper.clean_count == 0u32 && dirty[0u64] && dirty[1u64]);
+
+                    // Mode B: encode real 64-byte-aligned stdlib rev 4 suffix, open zero-copy,
+                    // verify per-machine `PSIOEVD\0` v3 seals lazily, and reject 1-bit tamper!
+                    mutable stdlib_art: [u8; 4096];
+                    let bare_std: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(
+                        @semantic[..],
+                        "",
+                        false,
+                        "",
+                        false,
+                        "",
+                        @mutable stdlib_art[..]
+                    );
+                    assert_true(bare_std.status == |artifact_envelope|::ENV_OK && bare_std.written == 47u64);
+                    let src_digest: [u8; 32] = fill_digest(0x77u8);
+                    let std_res: |codec_ledger|::LedgerEncodeResult = |codec_ledger|::encode_stdlib_mapped(
+                        @stdlib_art[..47u64],
+                        mod_id,
+                        compiler_id,
+                        decl_digest,
+                        src_digest,
+                        @machines[..],
+                        @abi_offsets[..],
+                        @abi_callers[..],
+                        @empty_offsets[..],
+                        @empty_callers[..],
+                        @empty_comp[..],
+                        @seals[..],
+                        @raw_payload[..seal_wr.total_len],
+                        @mutable stdlib_art[47u64..]
+                    );
+                    match std_res.ok && std_res.written >= 178u64 && std_res.written <= 4096u64 - 47u64 {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            let std_total: u64 = 47u64 + std_res.written;
+                            mutable spans: [|codec_ledger|::MappedMachineSealSpan; 2];
+                            let opened: |codec_ledger|::MappedStdlibLedgerHeader = |reuse|::open_stdlib_ledger_via_codec(
+                                @stdlib_art[..std_total],
+                                47u64,
+                                mod_id,
+                                compiler_id,
+                                src_digest,
+                                @mutable spans[..]
+                            );
+                            assert_true(opened.valid && opened.machine_count == 2u64);
+                            let span_zero: |codec_ledger|::MappedMachineSealSpan = spans[0u64];
+                            assert_true(|ledger|::digest_equal(@span_zero.identity_hash, @id0));
+                            mutable work: |wire_loading|::LoadAccount = |wire_loading|::LoadAccount { limit: 100000u64, used: 0u64 };
+                            assert_true(|reuse|::verify_stdlib_machine_seals_via_codec(@stdlib_art[..std_total], @opened, spans[0u64], 0u64, @mutable work));
+                            // Wrong source digest fails closed on open!
+                            let bad_open: |codec_ledger|::MappedStdlibLedgerHeader = |reuse|::open_stdlib_ledger_via_codec(
+                                @stdlib_art[..std_total],
+                                47u64,
+                                mod_id,
+                                compiler_id,
+                                fill_digest(0x88u8),
+                                @mutable spans[..]
+                            );
+                            assert_true(!bad_open.valid);
+                        }
+                    };
+                }
+            };
+        }
+    };
+}

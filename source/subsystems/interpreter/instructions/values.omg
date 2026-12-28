@@ -3,7 +3,7 @@
 // All arithmetic uses explicit wrapping limb helpers so every operation is
 // total, zero-heap, and zero-`crashes?`.
 
-use {compiler_foundation}/numerics/intrinsics.omg as numeric_intrinsics;
+use {wire}/numerics/intrinsics.omg as numeric_intrinsics;
 use {interpreter_numeric_imports}/numeric_imports.omg;
 use {omega}/language/core/numeric/integer.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;

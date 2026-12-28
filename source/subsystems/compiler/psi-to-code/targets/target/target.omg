@@ -3,7 +3,7 @@
 // Directory map:
 // - Root: `target.omg` (entry facade), `target_profile.omg`, `target_semantics.omg`, `explicit_target_set.omg`, `alpha_abi.omg`
 // - `features/`: `aarch64_features.omg`, `cpu_feature_policies.omg`, `float_realization.omg`, `simd_features.omg`, `x86_features.omg`
-// - `image/`: `component_locator.omg`, `elf_loader.omg`, `entry_contract.omg`, `foreign_locator.omg`, `image_request.omg`, `linux_filesystem.omg`
+// - `image/`: `component_locator.omg`, `elf_loader.omg`, `entry_contract.omg`, `image_request.omg`, `linux_filesystem.omg`
 
 use {wire}/hashes/digest_encoder.omg;
 use alpha_abi.omg as alpha;
@@ -16,7 +16,7 @@ use features/x86_features.omg;
 use image/component_locator.omg;
 use image/elf_loader.omg;
 use image/entry_contract.omg;
-use image/foreign_locator.omg;
+use {compiler_foundation}/native_bindings/foreign_locator.omg;
 use image/image_request.omg;
 use image/linux_filesystem.omg;
 use target_profile.omg;

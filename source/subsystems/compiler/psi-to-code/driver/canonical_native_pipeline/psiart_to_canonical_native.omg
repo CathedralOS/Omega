@@ -15,6 +15,8 @@ use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {psiart_to_admitted_input}/psiart_to_admitted_input.omg as admitted_bridge;
 use {psiart_to_admitted_input}/hosted_storage.omg as psiart_storage;
 use canonical_native_pipeline.omg as driver;
@@ -109,6 +111,75 @@ public machine no_imports(
     mutable imports: ExternalImports;
     |publication|::reset_external_imports(@mutable imports.table);
     imports
+}
+
+// Inspection of a newly published artifact uses the same external imports
+// as compilation. Keep the admission table and translation status private.
+public data Inspection [copy] {
+    case Ready;
+    case Refused(code: u32, site: u64);
+}
+
+public machine inspect_published_program(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    external_imports: @ExternalImports,
+    machines: @mutable [|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_parameters: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    declaration_scratch: @mutable [u8],
+    goals: @mutable [|evidence|::GoalLink],
+    types: @mutable [u32],
+    graph_rows: @mutable [|scope|::GraphMachine],
+    rl_places: @mutable [|retained|::Place],
+    rl_fields: @mutable [|retained|::Field],
+    rl_key_segments: @mutable [u64],
+    rl_domains: @mutable [|retained|::DomainRow],
+    rl_clauses: @mutable [|conditions|::Comparison]
+) -> Inspection {
+    let status: |admitted_bridge|::BlockTranslationStatus = |admitted_bridge|::inspect_saved_program(
+        artifact_bytes,
+        load_limits,
+        selected_profile,
+        @external_imports.table,
+        machines,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_parameters,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        ids,
+        scratch,
+        declaration_scratch,
+        goals,
+        types,
+        graph_rows,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses
+    );
+    transition status.ok {
+        true -> Inspection::Ready,
+        false -> Inspection::Refused { code: status.error_code, site: status.error_site }
+    }
 }
 
 public machine register_import(

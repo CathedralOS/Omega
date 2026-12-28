@@ -6,8 +6,8 @@ use {wire}/hashes/digest_encoder.omg;
 use validation/acceptance.omg;
 use {omega_source_text}/source_text.omg as text;
 
-use {backend_target}/target_profile.omg;
-use {backend_target}/image/foreign_locator.omg;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as target_profile;
+use {compiler_foundation}/native_bindings/foreign_locator.omg;
 
 public const EVAL_BIND_OK: u8 = 0u8;
 public const EVAL_BIND_ERR_ZERO_DIGEST: u8 = 1u8;

@@ -1,17 +1,13 @@
 // Each native binding record is a view of one compilation's decoded bytes.
 // Primitive reads and shared allocation accounting belong to record-storage.
 // Keep the first error so no prefix can become a successful installation.
+use {compiler_foundation}/native_bindings.omg as native;
 use {omega_record_storage}/reader.omg;
 use {omega_record_storage}/limits.omg;
 
 public data Cursor {
     reader: |reader|::RecordReader;
     status: |limits|::RecordStatus;
-}
-
-public data Span [copy] {
-    start: u64;
-    end: u64;
 }
 
 public machine accept(
@@ -105,27 +101,27 @@ public machine sequence(
 public machine text(
     cursor: @mutable Cursor,
     bytes: @[u8]
-) -> Span {
+) -> |native|::Span {
     let read: |reader|::TakeResult = |reader|::rr_read_str(@mutable cursor.reader, bytes);
     accept(cursor, read.status);
-    Span { start: read.start, end: read.end }
+    |native|::Span { start: read.start, end: read.end }
 }
 
 public machine blob(
     cursor: @mutable Cursor,
     bytes: @[u8]
-) -> Span {
+) -> |native|::Span {
     let count: u64 = sequence(cursor, bytes, 1u64);
     let read: |reader|::TakeResult = |reader|::rr_take(@mutable cursor.reader, bytes, count);
     accept(cursor, read.status);
-    Span { start: read.start, end: read.end }
+    |native|::Span { start: read.start, end: read.end }
 }
 
 public machine digest(
     cursor: @mutable Cursor,
     bytes: @[u8]
-) -> Span {
-    let row: Span = blob(cursor, bytes);
+) -> |native|::Span {
+    let row: |native|::Span = blob(cursor, bytes);
     require_valid(cursor, row.start <= row.end && row.end - row.start == 32u64);
     row
 }
@@ -147,8 +143,8 @@ machine nonzero(
 public machine package_identity(
     cursor: @mutable Cursor,
     bytes: @[u8]
-) -> Span {
-    let row: Span = digest(cursor, bytes);
+) -> |native|::Span {
+    let row: |native|::Span = digest(cursor, bytes);
     require_valid(cursor, row.start <= row.end && row.end <= bytes.length && nonzero(@bytes[row.start..row.end], 0u64));
     row
 }

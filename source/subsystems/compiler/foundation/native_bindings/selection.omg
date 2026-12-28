@@ -1,0 +1,139 @@
+// Join the saved callable to a reviewed target installation. The lock reader
+// checks each supplier, occurrence and Build receipt once. Keep the row index
+// so consumers see that same evidence alongside the normalized locator.
+use native_bindings.omg as native;
+use {omega}/language/core/collections/slice.omg as slice_ops;
+use semantic-records/source/source_selections.omg as profile;
+use native_bindings/foreign_locator.omg;
+use {wire}/hashes/digest_encoder.omg as digest;
+
+public machine target_supports_linux_syscall(
+    target: u8
+) -> bool8 {
+    |profile|::profile_platform_family(target) == |profile|::FAMILY_LINUX
+}
+
+public data Resolution [copy] {
+    case Missing;
+    case Invalid;
+    case Ambiguous;
+    case Syscall(index: u64, number: u32);
+    case Import(index: u64, locator: |foreign_locator|::NormalizedForeignLocator);
+    case FunctionField(index: u64);
+}
+
+machine field(
+    bytes: @[u8],
+    span: |native|::Span
+) -> @[u8] {
+    transition span.start < span.end && span.end <= bytes.length {
+        true -> @bytes[span.start..span.end],
+        false -> @bytes[..0u64]
+    }
+}
+
+machine imported(
+    index: u64,
+    locator: |foreign_locator|::NormalizedForeignLocator
+) -> Resolution {
+    transition locator.error == |foreign_locator|::FOREIGN_LOC_OK {
+        true -> Resolution::Import { index: index, locator: locator },
+        false -> Resolution::Invalid
+    }
+}
+
+public machine normalize(
+    index: u64,
+    target: u8,
+    bytes: @[u8],
+    locator: |native|::Locator
+) -> Resolution {
+    mutable encoder: |digest|::DomainDigestEncoder;
+    let outcome: Resolution = match locator {
+        |native|::Locator::Invalid -> Resolution::Invalid,
+        |native|::Locator::Syscall { number } ->
+            match target_supports_linux_syscall(target) && number <= 4294967295u64 {
+                true -> Resolution::Syscall { index: index, number: number as u32 },
+                false -> Resolution::Invalid
+            },
+        |native|::Locator::FunctionField { table, field as member } ->
+            match field(bytes, table).length != 0 && field(bytes, member).length != 0 {
+                true -> Resolution::FunctionField { index: index },
+                false -> Resolution::Invalid
+            },
+        |native|::Locator::PeByName { library, symbol } ->
+            imported(index, |foreign_locator|::normalize_pe_by_name(@mutable encoder, target, field(bytes, library), field(bytes, symbol))),
+        |native|::Locator::PeByOrdinal { library, ordinal } ->
+            imported(index, |foreign_locator|::normalize_pe_by_ordinal(@mutable encoder, target, field(bytes, library), ordinal)),
+        |native|::Locator::ElfVersioned { object, symbol, version } ->
+            imported(
+                index,
+                |foreign_locator|::normalize_elf_versioned(@mutable encoder, target, field(bytes, object), field(bytes, symbol), field(bytes, version))
+            ),
+        |native|::Locator::MachODylibSymbol { install_name, symbol } ->
+            imported(index, |foreign_locator|::normalize_macho_dylib_symbol(@mutable encoder, target, field(bytes, install_name), field(bytes, symbol))),
+        |native|::Locator::WasmImport { module_name, symbol } ->
+            imported(index, |foreign_locator|::normalize_wasm_import(@mutable encoder, target, field(bytes, module_name), field(bytes, symbol)))
+    };
+    outcome
+}
+
+public machine resolve(
+    requirement: @[u8],
+    service: @[u8],
+    target: u8,
+    storage: @[u8],
+    rows: @[|native|::Binding]
+) -> Resolution {
+    let zero: [u8; 32] = zero_value::<[u8; 32]>();
+    let outcome: Resolution = match {
+        requirement.length == 0 || service.length != 32 || |slice_ops|::bytes_equal(service, @zero[..]) -> Resolution::Invalid,
+        !|profile|::profile_is_valid(target) -> Resolution::Invalid,
+        _ -> select(requirement, service, target, storage, rows, 0, Resolution::Missing)
+    };
+    outcome
+}
+
+machine select(
+    requirement: @[u8],
+    service: @[u8],
+    target: u8,
+    storage: @[u8],
+    rows: @[|native|::Binding],
+    index: u64,
+    selected: Resolution
+) -> Resolution
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let outcome: Resolution = match index < rows.length {
+        false -> selected,
+        true -> {
+            let row: |native|::Binding = rows[index];
+            let start: u64 = row.frame_offset;
+            let size: u64 = row.frame_length;
+            match start <= storage.length && size <= storage.length - start {
+                false -> Resolution::Invalid,
+                true -> {
+                    let bytes: @[u8] = @storage[start..start + size];
+                    let name: @[u8] = field(bytes, row.requirement);
+                    match {
+                        name.length == 0 -> Resolution::Invalid,
+                        !|slice_ops|::bytes_equal(name, requirement) -> select(requirement, service, target, storage, rows, index + 1, selected),
+                        !|slice_ops|::bytes_equal(field(bytes, row.service), service) -> Resolution::Invalid,
+                        !|slice_ops|::bytes_equal(field(bytes, row.target), |profile|::profile_target_name(target)) -> Resolution::Invalid,
+                        !(selected in Resolution::Missing) -> Resolution::Ambiguous,
+                        _ -> {
+                            let result: Resolution = normalize(index, target, bytes, row.locator);
+                            match result {
+                                Resolution::Invalid -> Resolution::Invalid,
+                                _ -> select(requirement, service, target, storage, rows, index + 1, result)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

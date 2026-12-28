@@ -1,6 +1,6 @@
 use engine/filesystem_io.omg;
 use engine/argument_memberships.omg as domains;
-use {compiler_build_model}/native_bindings.omg as native;
+use {compiler_foundation}/native_bindings.omg as native;
 use descriptor_bindings.omg as hosted;
 use numeric_boundaries.omg as numeric;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;

@@ -1,7 +1,6 @@
 use schema/entry_contract.omg as contract;
 use methods/receiver.omg;
 use methods/service_method.omg as method;
-use {psi_service_surface}/commitment.omg;
 use methods/method_body.omg as body;
 use {psi_declaration_encoding}/error.omg as codec;
 use schema/schema_header.omg as schema;
@@ -351,8 +350,8 @@ public machine service_method_body()
     // Publishing declared names must produce the exact Rust body, even
     // when the selected reach occupies only a slice of the spelling pool.
     let names: @[u8] = "prefixStandardOutput!";
-    mutable effects: [|commitment|::TextSpan; 1];
-    effects[0] = |commitment|::TextSpan { start: 6, len: 14 };
+    mutable effects: [|service_schema_wire|::ByteSpan; 1];
+    effects[0] = |service_schema_wire|::ByteSpan { start: 6, len: 14 };
     mutable declared: [u8; 58];
     let emitted: |service_schema_wire|::WireCursor = |body|::encode_declared_fields(@mutable declared[..], 0, 0, false, false, 0, true, names, @effects[..]);
     assert_true(emitted.code == |service_schema_wire|::OK && emitted.offset == declared.length && same_bytes(@fixture[107..], @declared[..], 0));

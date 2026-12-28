@@ -1,12 +1,13 @@
+use {wire}/numerics/carrier.omg as contracts;
 use {omega}/language/core/collections/slice.omg as slice_ops;
 // Arithmetic domains (`Exact`, `Wrapping`, `Saturating`, `Trapping`).
 // Mirrors `source-rust/subsystems/compiler/foundation/numerics/src/arithmetic.rs` 1:1.
 
-public const ARITH_NONE: u8 = 0u8;
-public const ARITH_EXACT: u8 = 1u8;
-public const ARITH_WRAPPING: u8 = 2u8;
-public const ARITH_SATURATING: u8 = 3u8;
-public const ARITH_TRAPPING: u8 = 4u8;
+public const ARITH_NONE: u8 = |contracts|::ARITH_NONE;
+public const ARITH_EXACT: u8 = |contracts|::ARITH_EXACT;
+public const ARITH_WRAPPING: u8 = |contracts|::ARITH_WRAPPING;
+public const ARITH_SATURATING: u8 = |contracts|::ARITH_SATURATING;
+public const ARITH_TRAPPING: u8 = |contracts|::ARITH_TRAPPING;
 
 const NAME_WRAPPING: [u8; 8] = "Wrapping";
 const NAME_SATURATING: [u8; 10] = "Saturating";

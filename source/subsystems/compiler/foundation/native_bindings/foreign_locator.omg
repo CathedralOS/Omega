@@ -4,8 +4,7 @@
 
 use {wire}/codec_bytes.omg;
 use {wire}/hashes/digest_encoder.omg;
-use target_profile.omg;
-use features/aarch64_features.omg;
+use semantic-records/source/source_selections.omg as target_profile;
 
 // ForeignLocatorCandidate tags (1..=5 matching wire/hash tags).
 public const FOREIGN_LOC_PE_BY_NAME: u8 = 1u8;
@@ -55,7 +54,7 @@ public machine evaluated_syscall_identity_digest(
     number: u32
 ) -> Digest32Result {
     let outcome: Digest32Result = match !|target_profile|::profile_is_valid(target) {
-        true -> Digest32Result { ok: false, digest: |aarch64_features|::digest32_zero() },
+        true -> Digest32Result { ok: false, digest: zero_value::<[u8; 32]>() },
         false -> {
             let domain: [u8; 42] = "omega.evaluated-syscall-binding.blake3.v1\0";
             |digest_encoder|::dde_init(enc, @domain[..]);
@@ -224,7 +223,7 @@ machine err_locator(
         kind: kind,
         target: target,
         ordinal: 0u16,
-        identity_digest: |aarch64_features|::digest32_zero()
+        identity_digest: zero_value::<[u8; 32]>()
     }
 }
 

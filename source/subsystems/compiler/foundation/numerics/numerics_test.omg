@@ -10,7 +10,7 @@ use numerics/scalar_predicates.omg;
 use foundation.omg;
 use numerics/float_projection.omg;
 use numerics/core_integer_operators.omg;
-use numerics/intrinsics.omg as intr;
+use {wire}/numerics/intrinsics.omg as intr;
 use numerics/float_semantics.omg as fsem;
 use numerics/slice_ordering.omg as sord;
 use numerics/checked_arithmetic.omg as carith;
@@ -483,11 +483,8 @@ public machine test_intrinsics_and_core_integer_operators(
     require_true(|core_integer_operators|::core_int_op_result(lt_sel.signature).kind == |core_integer_operators|::CORE_INT_RESULT_BOOLEAN);
 
     // NumericType canonical encoding round-trip (widths 1, 257, u64::MAX, F32, F64) & malformed rejection.
-    let numeric_type: |intr|::NumericType = |intr|::numeric_type_integer(|integer_carrier|::FixedInteger { sign: |integer_carrier|::SIGN_SIGNED, width: 257u64 });
-    let umax: |intr|::NumericType = |intr|::numeric_type_integer(|integer_carrier|::FixedInteger {
-        sign: |integer_carrier|::SIGN_UNSIGNED,
-        width: 18446744073709551615u64
-    });
+    let numeric_type: |intr|::NumericType = |intr|::numeric_type_integer(|integer_carrier|::SIGN_SIGNED, 257u64);
+    let umax: |intr|::NumericType = |intr|::numeric_type_integer(|integer_carrier|::SIGN_UNSIGNED, 18446744073709551615u64);
     let e_i257: [u8; 10] = |intr|::numeric_type_canonical_encoding(numeric_type);
     let d_i257: |intr|::OptNumericType = |intr|::numeric_type_from_canonical_encoding(e_i257);
     require_true(d_i257.some && |intr|::numeric_type_eq(d_i257.value, numeric_type));
@@ -543,10 +540,15 @@ public machine test_intrinsics_and_core_integer_operators(
     require_true(|intr|::numeric_signature_accepts(conv_sig, @parameters_ok[..], true, result_ok));
     require_true(!|intr|::numeric_signature_accepts(conv_sig, @parameters_ok[..], false, result_ok));
 
-    let unknown: |intr|::NumericType = |intr|::NumericType { kind: 255u8, carrier: numeric_type.carrier };
+    let unknown: |intr|::NumericType = |intr|::NumericType {
+        kind: 255u8,
+        sign: numeric_type.sign,
+        width: numeric_type.width
+    };
     let invalid_sign_operand: |intr|::NumericType = |intr|::NumericType {
         kind: |intr|::NUMERIC_TYPE_INTEGER,
-        carrier: |integer_carrier|::FixedInteger { sign: 255u8, width: 257u64 }
+        sign: 255u8,
+        width: 257u64
     };
     reject_invalid_operand(unknown);
     reject_invalid_operand(invalid_sign_operand);

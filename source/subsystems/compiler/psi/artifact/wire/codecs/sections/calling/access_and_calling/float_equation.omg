@@ -1,14 +1,12 @@
 // Numeric boundaries retain the same FloatMeaning Identity as the checked
 // declaration. Value zero projects the result. Each subsequent projection
 // supplies one operand to the final FloatSemantics application.
-use {compiler_foundation}/numerics/intrinsics.omg as ni;
-use {compiler_foundation}/numerics/float_semantics.omg as semantics;
-use {compiler_foundation}/numerics/float_projection.omg as projection;
+use {wire}/numerics/intrinsics.omg as ni;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
-use {wire}/hashes/digest_encoder.omg as digest;
-use {wire}/codec_bytes.omg as cb;
+use codecs/sections/contracts/float_contracts.omg as catalogue;
+use codecs/sections/contracts/proof_and_crash_catalog.omg as tags;
 
 const IDENTITY: u8 = 23u8;
 const MEANING_CARRIER: u8 = 3u8;
@@ -26,50 +24,27 @@ public machine write(
 ) -> u8 {
     let signature: |ni|::NumericSignature = |ni|::numeric_intrinsic_signature(intrinsic);
     let arity: u64 = signature.operand_count;
-    mutable name: [u8; 48];
-    let end: |cb|::WriteResult = |ni|::numeric_intrinsic_write_float_op_name(intrinsic, @mutable name[..], 0);
+    let row: u8 = |catalogue|::semantic_row(intrinsic.kind, intrinsic.op_tag);
+    let application: |catalogue|::Operation = |catalogue|::fixed(row);
     let outcome: u8 = match {
         !signature.valid || !|ni|::numeric_type_is_float(signature.operand) || signature.result.kind != |ni|::NUMERIC_RES_PRIMITIVE ->
             |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        !|ni|::numeric_type_eq(signature.operand, signature.result.primitive) || !end.ok || end.next_pos > name.length ->
+        !|ni|::numeric_type_eq(signature.operand, signature.result.primitive) || arity == 0 || arity > 3 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        !application.formatted || application.result != |catalogue|::MEANING || (application.operands as u64) != arity ->
             |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
-            let row: u8 = |semantics|::fixed_op_from_name(@name[..end.next_pos]);
-            match {
-                row >= |semantics|::FLOAT_SEMANTIC_FIXED_OP_COUNT || arity == 0 || arity > 3 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                !accepts(|semantics|::fixed_operation_signature(row), arity) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                _ -> {
-                    let wide: bool8 = signature.operand.kind == |ni|::NUMERIC_TYPE_F64;
-                    let format: u8 = match wide {
-                        true -> |places|::FLOAT_BINARY64,
-                        false -> |places|::FLOAT_BINARY32
-                    };
-                    let meaning: u8 = match wide {
-                        true -> |projection|::FLOAT_PROJ_MEANING64,
-                        false -> |projection|::FLOAT_PROJ_MEANING32
-                    };
-                    mutable encoder: |digest|::DomainDigestEncoder;
-                    let project: |projection|::FloatProjectionContractIdentity = |projection|::float_proj_contract_identity(@mutable encoder, meaning);
-                    let op: |semantics|::FloatSemanticOpIdentity = |semantics|::FloatSemanticOpIdentity { tag: |semantics|::OP_ID_FIXED, fixed_row: row, .. };
-                    let apply: |semantics|::FloatSemanticContractIdentity = |semantics|::float_semantic_contract_identity(@mutable encoder, op);
-                    match equation(writer, bytes, format, arity, project, apply) {
-                        true -> |codec|::CODEC_OK,
-                        false -> |codec|::CODEC_ERR_UNEXPECTED_END
-                    }
-                }
+            let format: u8 = match signature.operand.kind == |ni|::NUMERIC_TYPE_F64 {
+                true -> |places|::FLOAT_BINARY64,
+                false -> |places|::FLOAT_BINARY32
+            };
+            let projection: |catalogue|::Projection = |catalogue|::projection(format);
+            match equation(writer, bytes, format, arity, projection, row, application) {
+                true -> |codec|::CODEC_OK,
+                false -> |codec|::CODEC_ERR_UNEXPECTED_END
             }
         }
     };
     outcome
-}
-
-machine accepts(
-    signature: |semantics|::FloatSemanticSignature,
-    arity: u64
-) -> bool8 {
-    signature.param_count as u64 == arity +| 1 && signature.result.tag == |semantics|::VALUE_KIND_MEANING && signature.p0.tag == |semantics|::VALUE_KIND_FORMAT
-        && signature.p1.tag == |semantics|::VALUE_KIND_MEANING && (arity < 2 || signature.p2.tag == |semantics|::VALUE_KIND_MEANING) && (arity < 3
-        || signature.p3.tag == |semantics|::VALUE_KIND_MEANING)
 }
 
 machine equation(
@@ -77,8 +52,9 @@ machine equation(
     bytes: @mutable [u8],
     format: u8,
     arity: u64,
-    project: |projection|::FloatProjectionContractIdentity,
-    apply: |semantics|::FloatSemanticContractIdentity
+    project: |catalogue|::Projection,
+    row: u8,
+    apply: |catalogue|::Operation
 ) -> bool8
     requires arity <= 3
 {
@@ -90,14 +66,14 @@ machine equation(
     ) == 0 && projections(writer, bytes, format, arity, project, 0) && operand(writer, bytes, format, APPLICATION) && |wire|::write_u8(
         writer,
         bytes,
-        apply.operation.tag
-    ) == 0 && |wire|::write_u8(writer, bytes, apply.operation.fixed_row) == 0 && |wire|::write_u16(writer, bytes, apply.catalog_version) == 0
-        && |wire|::write_bytes(writer, bytes, @apply.commitment[..]) == 0 && |wire|::write_u8(writer, bytes, format) == 0 && |wire|::write_len(
+        |tags|::TAG_FLOAT_SEMANTIC_FIXED
+    ) == 0 && |wire|::write_u8(writer, bytes, row) == 0 && |wire|::write_u16(writer, bytes, |catalogue|::SEMANTIC_VERSION) == 0 && |wire|::write_bytes(
         writer,
         bytes,
-        arity + 1
-    ) == 0 && |wire|::write_u8(writer, bytes, FORMAT) == 0 && |wire|::write_u8(writer, bytes, format) == 0 && arguments(writer, bytes, arity as u32, 1)
-        && |wire|::write_u32(writer, bytes, 0) == 0 && |wire|::write_u32(writer, bytes, (arity + 1) as u32) == 0
+        @apply.commitment[..]
+    ) == 0 && |wire|::write_u8(writer, bytes, format) == 0 && |wire|::write_len(writer, bytes, arity + 1) == 0 && |wire|::write_u8(writer, bytes, FORMAT) == 0
+        && |wire|::write_u8(writer, bytes, format) == 0 && arguments(writer, bytes, arity as u32, 1) && |wire|::write_u32(writer, bytes, 0) == 0
+        && |wire|::write_u32(writer, bytes, (arity + 1) as u32) == 0
 }
 
 machine operand(
@@ -115,7 +91,7 @@ machine projections(
     bytes: @mutable [u8],
     format: u8,
     arity: u64,
-    project: |projection|::FloatProjectionContractIdentity,
+    project: |catalogue|::Projection,
     index: u64
 ) -> bool8
     requires arity <= 3, index <= arity + 1
@@ -131,9 +107,9 @@ machine projections(
         // The scalar source is itself a single-node term table.
         |wire|::write_len(writer, bytes, 1) != 0 || |wire|::write_u8(writer, bytes, SCALAR_VALUE) != 0 || |wire|::write_id(writer, bytes, value) != 0 -> false,
         |wire|::write_u8(writer, bytes, |places|::SCALAR_IEEE_FLOAT) != 0 || |wire|::write_u8(writer, bytes, format) != 0 -> false,
-        |wire|::write_u16(writer, bytes, project.format) != 0 || |wire|::write_u8(writer, bytes, project.operation) != 0 || |wire|::write_u8(writer, bytes, project.declaration) != 0 ->
+        |wire|::write_u16(writer, bytes, project.format) != 0 || |wire|::write_u8(writer, bytes, project.operation) != 0 || |wire|::write_u8(writer, bytes, project.operation) != 0 ->
             false,
-        |wire|::write_u16(writer, bytes, project.catalog_version) != 0 || |wire|::write_bytes(writer, bytes, @project.commitment[..]) != 0 -> false,
+        |wire|::write_u16(writer, bytes, |catalogue|::PROJECTION_VERSION) != 0 || |wire|::write_bytes(writer, bytes, @project.commitment[..]) != 0 -> false,
         _ -> projections(writer, bytes, format, arity, project, index + 1)
     };
     outcome

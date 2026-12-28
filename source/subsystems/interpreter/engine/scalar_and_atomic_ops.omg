@@ -3,7 +3,7 @@ use engine.omg;
 use engine/indexing.omg;
 use engine/paths_and_views.omg as paths;
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
-use {compiler_foundation}/numerics/intrinsics.omg as numeric_intrinsics;
+use {wire}/numerics/intrinsics.omg as numeric_intrinsics;
 use {interpreter_atomics_and_call_args}/atomic_operations.omg as atomics;
 use {interpreter_host_numerics}/c_integer_word.omg;
 use {interpreter_host_numerics}/integer_division.omg as c_div;

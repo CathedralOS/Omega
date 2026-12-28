@@ -1,3 +1,4 @@
+use ledger_interop_test.omg as interop;
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use publish_canonical_psiart_test.omg as canonical_tests;
@@ -28,7 +29,6 @@ machine build(
         @vm_reach[..]
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/foundation/wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/build/model" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/foundation" }));
     _ = Build::dependency(
         builder,
@@ -49,6 +49,13 @@ machine build(
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/identities/applications" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/codec" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/discharge"
+        })
+    );
     _ = |dependency|::add(
         builder,
         |dependency|::from_source(Source::Path {
@@ -95,6 +102,7 @@ machine build(
     _ = builder.tests.group::<|identity_tests|::BoundaryIdentityTests::run>();
     _ = builder.tests.group::<|candidate_tests|::StaticCandidateTests::run>();
     _ = builder.tests.group::<|candidate_tests|::NativeBindingTests::run>();
+    _ = builder.tests.group::<|interop|::LedgerInteropTests::run>();
     _ = builder.tests.group::<|cleanup_tests|::CleanupTests::run>();
     _ = builder.tests.group::<|constant_tests|::ConstantStorageTests::run>();
 }

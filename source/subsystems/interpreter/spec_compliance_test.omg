@@ -1,4 +1,4 @@
-use {compiler_build_model}/native_bindings.omg as native;
+use {compiler_foundation}/native_bindings.omg as native;
 // End-to-end positive and negative-twin spec-compliance tests for all 7
 // Pure-Omega interpreter audit defects:
 //   - AUD3-05: ByteSequenceConcat capacity/overflow, ByteSequenceStore access/cap/aliasing,

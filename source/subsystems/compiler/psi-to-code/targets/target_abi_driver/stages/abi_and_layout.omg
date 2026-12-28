@@ -13,7 +13,7 @@ use {compiler_foundation}/semantic-records/scalars/scalars.omg as scalar_records
 use {backend_target}/target_profile.omg;
 use {backend_target_layout}/layout.omg as target_layout;
 use {backend_target_layout}/boundary_values.omg;
-use {backend_runtime_abi}/host/descriptor_io.omg;
+use {compiler_foundation}/native_bindings/descriptor_io.omg;
 use {backend_runtime_abi}/host/network_address.omg;
 use {backend_runtime_abi}/runtime_abi.omg;
 use {backend_runtime_abi}/storage/activation_owners.omg;

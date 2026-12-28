@@ -1,11 +1,10 @@
-use {compiler_build_model}/native_bindings.omg as native;
-use {compiler_build_model}/native_bindings/fields.omg;
+use {compiler_foundation}/native_bindings.omg as native;
 use {backend_target}/target_profile.omg;
-use {backend_target}/image/foreign_locator.omg;
+use {compiler_foundation}/native_bindings/foreign_locator.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as admitted;
 use {operation_evidence}/foreign_return.omg as evidence;
 use foreign_return.omg as projection;
-use plans.omg;
+use {compiler_foundation}/native_bindings/selection.omg as plans;
 
 public trait NativeBindingsTests {
     machine run()
@@ -39,9 +38,9 @@ machine binding(
     |native|::Binding {
         frame_offset: 3,
         frame_length: 72,
-        requirement: |fields|::Span { start: 0, end: 4 },
-        service: |fields|::Span { start: 4, end: 36 },
-        target: |fields|::Span { start: 36, end: 48 },
+        requirement: |native|::Span { start: 0, end: 4 },
+        service: |native|::Span { start: 4, end: 36 },
+        target: |native|::Span { start: 36, end: 48 },
         locator: locator,
         ..
     }
@@ -72,7 +71,7 @@ public machine test_reviewed_declaration_join()
     require_ok(|plans|::resolve(@name[..], "0123456789abcdef0123456789ABCDEf", target, @storage[..], @rows[..1]) in |plans|::Resolution::Invalid);
     require_ok(|plans|::resolve(@name[..], @contract[..], |target_profile|::PROFILE_LINUX_ARM64, @storage[..], @rows[..1]) in |plans|::Resolution::Invalid);
     require_ok(|plans|::resolve(@name[..], @contract[..], target, @storage[..74], @rows[..1]) in |plans|::Resolution::Invalid);
-    rows[0].requirement = |fields|::Span { start: 48, end: 57 };
+    rows[0].requirement = |native|::Span { start: 48, end: 57 };
     match |plans|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..]) {
         |plans|::Resolution::Syscall { index,.. } -> require_ok(index == 1),
         _ -> {
@@ -90,9 +89,9 @@ public machine test_physical_coordinates()
     let storage: [u8; 75] = "padread0123456789abcdef0123456789ABCDEFlinux_x86_64libc.so.6readGLIBC_2.2.5";
     let contract: [u8; 32] = "0123456789abcdef0123456789ABCDEF";
     let target: u8 = |target_profile|::PROFILE_LINUX_X64;
-    let library: |fields|::Span = |fields|::Span { start: 48, end: 57 };
-    let symbol: |fields|::Span = |fields|::Span { start: 57, end: 61 };
-    let version: |fields|::Span = |fields|::Span { start: 61, end: 72 };
+    let library: |native|::Span = |native|::Span { start: 48, end: 57 };
+    let symbol: |native|::Span = |native|::Span { start: 57, end: 61 };
+    let version: |native|::Span = |native|::Span { start: 61, end: 72 };
     mutable rows: [|native|::Binding; 1] = [binding(|native|::Locator::ElfVersioned { object: library, symbol: symbol, version: version })];
     match |plans|::resolve("read", @contract[..], target, @storage[..], @rows[..]) {
         |plans|::Resolution::Import { index, locator } ->

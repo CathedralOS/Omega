@@ -9,6 +9,9 @@ hands a program to the [interpreter](../../interpreter/README.md) or
 | --- | --- |
 | A machine or operation | [Machine records](machines/core) or [calls](machines/calls) |
 | A required call before normal return | [Invocation analysis](required_invocation.omg) over ordered direct calls and successors |
+| A prior proof artifact | [Admission and machine reuse](proof_reuse.omg), then [Stage 06 discharge](../source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/discharge/ledger.omg) |
+| A block argument changing qualification | [Receipt lookup](qualification_changes.omg) on the published edge |
+| A saved supplier | [Host inspection](../../../application/inspection/psi/README.md) |
 | An entry point | [Execution roots](execution/reach/roots.omg), [reachability](execution/reach/static_reach_and_activation.omg) and [execution inputs](execution-inputs) |
 | A value or reference | [Types](types), [layouts](layouts) and [access](access) |
 | A question about legality | [Semantic checks](semantics/README.md) and the [verifiers](semantics/verifiers) |

@@ -1,0 +1,37 @@
+// Shared proof ledger fields for the saved-artifact codec and the checker.
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+public data PublicationEvidenceSpan [copy] {
+    valid: bool8;
+    start: u64;
+    end: u64;
+}
+
+public data MachineKey [copy] {
+    abi_hash: [u8; 32];
+    content_sha256: [u8; 32];
+    identity_hash: [u8; 32];
+}
+
+// Extracts the trailing non-empty `PSIOEVD\0` byte span from a Section 4
+// (`publication`) payload formatted as `u64_le(metadata_len) || metadata || PSIOEVD\0`.
+public machine extract_publication_evidence(
+    publication: @[u8]
+) -> PublicationEvidenceSpan {
+    let outcome: PublicationEvidenceSpan = match publication.length < 8u64 {
+        true -> PublicationEvidenceSpan { valid: false, start: 0u64, end: 0u64 },
+        false -> {
+            let metadata_len: u64 = |bytes|::load_u64_le(publication, 0u64);
+            let remaining: u64 = publication.length - 8u64;
+            match metadata_len >= remaining {
+                true -> PublicationEvidenceSpan { valid: false, start: 0u64, end: 0u64 },
+                false -> PublicationEvidenceSpan {
+                        valid: true,
+                        start: 8u64 + metadata_len,
+                        end: publication.length
+                    }
+            }
+        }
+    };
+    outcome
+}

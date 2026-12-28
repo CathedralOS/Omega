@@ -1,6 +1,5 @@
 // Native and WebAssembly emission take the same decoded program and rows.
 use {backend_target}/target_profile.omg as targets;
-use {psiart_to_admitted_input}/psiart_to_admitted_input.omg as admission;
 use {system}/virtual_memory/virtual_memory.omg;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
@@ -120,11 +119,11 @@ public machine inspect_published_program(
     rl_domains: @mutable [|retained|::DomainRow],
     rl_clauses: @mutable [|conditions|::Comparison]
 ) -> Inspection {
-    let status: |admission|::BlockTranslationStatus = |admission|::inspect_saved_program(
+    let result: |bridge|::Inspection = |bridge|::inspect_published_program(
         artifact_bytes,
         load_limits,
         selected_profile,
-        @external_imports.table,
+        external_imports,
         machines,
         parameters,
         operations,
@@ -148,10 +147,9 @@ public machine inspect_published_program(
         rl_domains,
         rl_clauses
     );
-    Inspection {
-        ok: status.ok,
-        error_code: status.error_code,
-        error_site: status.error_site
+    transition result {
+        |bridge|::Inspection::Ready -> Inspection { ok: true, .. },
+        |bridge|::Inspection::Refused { code, site } -> Inspection { ok: false, error_code: code, error_site: site }
     }
 }
 

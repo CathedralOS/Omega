@@ -3,7 +3,7 @@
 use {wire}/hashes/digest_encoder.omg;
 use {compiler_foundation}/language-core/intrinsics/builtin_function.omg;
 use {compiler_foundation}/language-core/machine/register_operations.omg;
-use {compiler_foundation}/numerics/intrinsics.omg;
+use {wire}/numerics/intrinsics.omg;
 use {compiler_foundation}/numerics/integer_carrier.omg;
 use intrinsics.omg as ti;
 
@@ -97,11 +97,8 @@ public machine test_retired_tag_and_identity_encodings(
     let r_neg: |ti|::IdentityBytesResult = |ti|::encode_named_float_negation_identity(1u8, @mutable output_bytes[..]);
     require_true(r_neg.ok && r_neg.len == 8u64 && output_bytes[0u64] == |ti|::TAG_NAMED_FLOAT_NEGATION && output_bytes[1u64] == 1u8 && output_bytes[7u64] == 0u8);
 
-    // Primitive integer comparison (18 bytes) and float conversion (28 bytes) reuse compiler_foundation NumericType encoding.
-    let u32_type: |intrinsics|::NumericType = |intrinsics|::numeric_type_integer(|integer_carrier|::FixedInteger {
-        sign: |integer_carrier|::SIGN_UNSIGNED,
-        width: 32u64
-    });
+    // Primitive integer comparison (18 bytes) and float conversion (28 bytes) reuse the portable NumericType encoding.
+    let u32_type: |intrinsics|::NumericType = |intrinsics|::numeric_type_integer(|integer_carrier|::SIGN_UNSIGNED, 32u64);
     let f64_type: |intrinsics|::NumericType = |intrinsics|::numeric_type_f64();
     let r_cmp: |ti|::IdentityBytesResult = |ti|::encode_primitive_int_cmp_identity(|intrinsics|::PINT_CMP_LESS, u32_type, @mutable output_bytes[..]);
     require_true(r_cmp.ok && r_cmp.len == 18u64 && output_bytes[0u64] == 7u8 && output_bytes[1u64] == |intrinsics|::PINT_CMP_LESS);
@@ -189,7 +186,7 @@ public machine test_retired_tag_and_identity_encodings(
     require_true(!|ti|::encode_primitive_int_cmp_identity(|intrinsics|::PINT_CMP_COUNT, u32_type, @mutable output_bytes[..]).ok);
     require_true(!|ti|::encode_primitive_int_cmp_identity(|intrinsics|::PINT_CMP_LESS, f64_type, @mutable output_bytes[..]).ok);
     require_true(!|ti|::encode_named_float_conversion_identity(u32_type, f64_type, 4u8, @mutable output_bytes[..]).ok);
-    let bad_type: |intrinsics|::NumericType = |intrinsics|::NumericType { kind: 9u8, carrier: u32_type.carrier };
+    let bad_type: |intrinsics|::NumericType = |intrinsics|::NumericType { kind: 9u8, sign: u32_type.sign, width: u32_type.width };
     require_true(!|ti|::encode_named_float_conversion_identity(bad_type, f64_type, |ti|::ARITH_DOMAIN_EXACT, @mutable output_bytes[..]).ok);
     require_true(!|ti|::encode_accessor_scalar_access_identity(c_read, placement, 3u32, 4u8, @mutable output_bytes[..]).ok);
 }

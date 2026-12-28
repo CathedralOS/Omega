@@ -10,7 +10,7 @@ use engine.omg;
 use engine/indexing.omg;
 use engine/paths_and_views.omg as paths;
 use engine/scalar_and_atomic_ops.omg as scalar_and_atomic_operations;
-use {compiler_foundation}/numerics/intrinsics.omg as numeric_intrinsics;
+use {wire}/numerics/intrinsics.omg as numeric_intrinsics;
 use {interpreter_numeric_imports}/numeric_imports.omg;
 use {interpreter_scalar_array_init_loans}/ieee_binary16.omg;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;

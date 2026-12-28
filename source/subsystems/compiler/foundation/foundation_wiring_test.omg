@@ -37,7 +37,7 @@ use language-core/core_vocabulary.omg as cvocab;
 use language-core/source_semantics.omg as ssem;
 use numeric-literals/numeric_literals.omg as numlit;
 use numerics/integer_policy.omg as ipol;
-use numerics/intrinsics.omg as nintr;
+use {wire}/numerics/intrinsics.omg as nintr;
 use optimization-selections/selections.omg as osels;
 use semantic-records/proofs/declaration_contracts.omg as dcon;
 use semantic-records/proofs/fact_transport.omg as ftrans;
@@ -469,7 +469,7 @@ public machine test_wired_final_foundation_entrypoints()
     let bridge: |ipol|::IntegerPolicyBridge = |foundation|::fe_integer_policy_bridge(|ipol|::PRIM_ADD, 2u8);
     require_true(bridge.result_law == |ipol|::RESULT_LAW_WRAP_TO_CARRIER);
 
-    // 49. numerics/intrinsics.omg
+    // 49. {wire}/numerics/intrinsics.omg
     let numeric_type: |nintr|::NumericType = |foundation|::fe_numeric_type_f32();
     require_true(numeric_type.kind == |nintr|::NUMERIC_TYPE_F32);
 

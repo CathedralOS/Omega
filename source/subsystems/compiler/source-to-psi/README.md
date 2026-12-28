@@ -15,6 +15,12 @@ only the evidence needed for later calls and final admission. Stage 07
 encodes that range into Format 330 columns before the next range reuses
 its slots. A refusal at any point prevents publication.
 
+For a prior artifact, [portable Psi](../psi/proof_reuse.omg) validates its
+ledger and identifies machines that need checking. [Stage 06](pipeline/03_check/06_lowered-program-to-checked-program/discharge/ledger.omg)
+applies the check mode and verifies candidate seals against live hypotheses.
+The [interoperability test](../../../../tests/compiler/publication/ledger_interop_test.omg)
+exercises both sides with saved artifacts.
+
 For a standalone application, `publish_checked_application` selects an entry
 from the retained columns and writes the Psi artifact into the caller's buffer. The
 [application value checks](driver/source_batch/entry/application_values.omg)

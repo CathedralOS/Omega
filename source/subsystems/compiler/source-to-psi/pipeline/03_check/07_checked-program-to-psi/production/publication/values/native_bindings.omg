@@ -1,8 +1,7 @@
 use production/providers/native_services.omg;
 use {lowered_program_names}/publication_facts.omg as symbols;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
-use {compiler_build_model}/native_bindings.omg as build_bindings;
-use {compiler_build_model}/native_bindings/fields.omg;
+use {compiler_foundation}/native_bindings.omg as build_bindings;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 
@@ -169,8 +168,8 @@ machine publish_binding(
 machine span(
     start: u32,
     length: u32
-) -> |fields|::Span {
-    |fields|::Span { start: start as u64, end: (start as u64) + (length as u64) }
+) -> |build_bindings|::Span {
+    |build_bindings|::Span { start: start as u64, end: (start as u64) + (length as u64) }
 }
 
 // A count beyond the fixed native ABI capacity rejects the publication.

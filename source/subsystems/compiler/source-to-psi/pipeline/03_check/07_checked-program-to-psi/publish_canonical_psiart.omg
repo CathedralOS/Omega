@@ -1,4 +1,4 @@
-use {compiler_build_model}/native_bindings.omg as build_bindings;
+use {compiler_foundation}/native_bindings.omg as build_bindings;
 use {system}/virtual_memory/dynamic_buffer.omg;
 // Stage 07 canonical `PSIART` v4 (`PSITERM\0`) publisher.
 //

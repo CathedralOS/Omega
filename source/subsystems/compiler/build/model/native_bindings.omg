@@ -2,6 +2,7 @@
 // its variable-width fields by offset from the owning compilation frame.
 // native_bindings/fields.omg delegates wire reads to record-storage.
 // native_bindings/evaluation.omg checks shared BER3 receipts and Build usage.
+use {compiler_foundation}/native_bindings.omg as native;
 use {omega_record_storage}/reader.omg;
 use {omega_record_storage}/limits.omg;
 use native_bindings/fields.omg;
@@ -9,45 +10,6 @@ use native_bindings/evaluation.omg;
 
 const BINDING_BYTES: u64 = 224u64;
 const FUNCTION_FIELD_BYTES: u64 = 320u64;
-
-public data Locator [copy] {
-    case PeByName(library: |fields|::Span, symbol: |fields|::Span);
-    case PeByOrdinal(library: |fields|::Span, ordinal: u16);
-    case ElfVersioned(object: |fields|::Span, symbol: |fields|::Span, version: |fields|::Span);
-    case MachODylibSymbol(install_name: |fields|::Span, symbol: |fields|::Span);
-    case WasmImport(module_name: |fields|::Span, symbol: |fields|::Span);
-    case Syscall(number: u64);
-    case FunctionField(table: |fields|::Span, field: |fields|::Span);
-    case Invalid;
-}
-
-// The publisher has already resolved a concrete boundary application.
-// Like recovered bindings, these rows borrow the owner's locator bytes.
-public data Published [copy] {
-    boundary_id: u64;
-    target: u8;
-    provider: Provider;
-    parameter_count: u8;
-    parameter_kinds: [u8; 8];
-}
-
-public data Provider [copy] {
-    case Intrinsic;
-    case Native(locator: Locator);
-}
-
-public data Binding [copy] {
-    frame_offset: u64;
-    frame_length: u64;
-    requirement: |fields|::Span;
-    service: |fields|::Span;
-    target: |fields|::Span;
-    locator: Locator;
-    producer: |fields|::Span;
-    supplier: |fields|::Span;
-    occurrence: |fields|::Span;
-    evaluation_offset: u64;
-}
 
 public data Recovery [copy] {
     status: |limits|::RecordStatus;
@@ -57,45 +19,28 @@ public data Recovery [copy] {
 machine import_locator(
     cursor: @mutable |fields|::Cursor,
     bytes: @[u8]
-) -> Locator {
+) -> |native|::Locator {
     let kind: u8 = |fields|::byte(cursor, bytes);
-    let name: |fields|::Span = |fields|::blob(cursor, bytes);
-    let symbol: |fields|::Span = match kind == 1 || kind > 4 {
-        true -> |fields|::Span { .. },
+    let name: |native|::Span = |fields|::blob(cursor, bytes);
+    let symbol: |native|::Span = match kind == 1 || kind > 4 {
+        true -> |native|::Span { .. },
         false -> |fields|::blob(cursor, bytes)
     };
     let ordinal: u16 = match kind == 1 {
         true -> |fields|::short(cursor, bytes),
         false -> 0
     };
-    let version: |fields|::Span = match kind == 2 {
+    let version: |native|::Span = match kind == 2 {
         true -> |fields|::blob(cursor, bytes),
-        false -> |fields|::Span { .. }
+        false -> |native|::Span { .. }
     };
-    imported(kind, name, symbol, version, ordinal)
-}
-
-public machine imported(
-    kind: u8,
-    name: |fields|::Span,
-    symbol: |fields|::Span,
-    version: |fields|::Span,
-    ordinal: u16
-) -> Locator {
-    transition kind {
-        0u8 -> Locator::PeByName { library: name, symbol: symbol },
-        1u8 -> Locator::PeByOrdinal { library: name, ordinal: ordinal },
-        2u8 -> Locator::ElfVersioned { object: name, symbol: symbol, version: version },
-        3u8 -> Locator::MachODylibSymbol { install_name: name, symbol: symbol },
-        4u8 -> Locator::WasmImport { module_name: name, symbol: symbol },
-        _ -> Locator::Invalid
-    }
+    |native|::imported(kind, name, symbol, version, ordinal)
 }
 
 machine function_field(
     cursor: @mutable |fields|::Cursor,
     bytes: @[u8]
-) -> Locator {
+) -> |native|::Locator {
     let charge: |limits|::RecordStatus = |reader|::rr_allocate(@mutable cursor.reader, FUNCTION_FIELD_BYTES);
     |fields|::accept(cursor, charge);
     let table_start: u64 = cursor.reader.position;
@@ -119,21 +64,21 @@ machine function_field(
     _ = |fields|::flag(cursor, bytes);
     _ = |fields|::wide(cursor, bytes);
     _ = |fields|::blob(cursor, bytes);
-    Locator::FunctionField {
-        table: |fields|::Span { start: table_start, end: field_start },
-        field: |fields|::Span { start: field_start, end: cursor.reader.position }
+    |native|::Locator::FunctionField {
+        table: |native|::Span { start: table_start, end: field_start },
+        field: |native|::Span { start: field_start, end: cursor.reader.position }
     }
 }
 
 machine read_locator(
     cursor: @mutable |fields|::Cursor,
     bytes: @[u8]
-) -> Locator {
-    let outcome: Locator = match |fields|::byte(cursor, bytes) {
+) -> |native|::Locator {
+    let outcome: |native|::Locator = match |fields|::byte(cursor, bytes) {
         0u8 -> import_locator(cursor, bytes),
-        1u8 -> Locator::Syscall { number: |fields|::wide(cursor, bytes) },
+        1u8 -> |native|::Locator::Syscall { number: |fields|::wide(cursor, bytes) },
         2u8 -> function_field(cursor, bytes),
-        _ -> Locator::Invalid
+        _ -> |native|::Locator::Invalid
     };
     outcome
 }
@@ -155,7 +100,7 @@ machine equal(
 
 machine matches_field(
     bytes: @[u8],
-    span: |fields|::Span,
+    span: |native|::Span,
     expected: @[u8]
 ) -> bool8 {
     span.start <= span.end && span.end <= bytes.length && span.end - span.start == expected.length && equal(@bytes[span.start..span.end], expected, 0u64)
@@ -168,7 +113,7 @@ machine read_rows(
     supplier: @[u8; 32],
     target: @[u8],
     slots: @mutable [|reader|::SharedSlot],
-    rows: @mutable [Binding],
+    rows: @mutable [|native|::Binding],
     index: u64
 )
     requires index <= rows.length
@@ -177,7 +122,7 @@ machine read_rows(
     match index < rows.length && cursor.status.code == |limits|::REC_OK {
         false -> {},
         true -> {
-            mutable row: Binding;
+            mutable row: |native|::Binding;
             row.frame_offset = frame_offset;
             row.frame_length = bytes.length;
             row.requirement = |fields|::text(cursor, bytes);
@@ -185,7 +130,7 @@ machine read_rows(
             row.target = |fields|::text(cursor, bytes);
             |fields|::require_valid(cursor, matches_field(bytes, row.target, target));
             row.locator = read_locator(cursor, bytes);
-            |fields|::require_valid(cursor, !(row.locator in Locator::Invalid));
+            |fields|::require_valid(cursor, !(row.locator in |native|::Locator::Invalid));
             row.producer = |fields|::text(cursor, bytes);
             row.supplier = |fields|::package_identity(cursor, bytes);
             |fields|::require_valid(cursor, matches_field(bytes, row.supplier, @supplier[..]));
@@ -207,7 +152,7 @@ public machine recover(
     target: @[u8],
     budget: @mutable |limits|::RecordLimits,
     slots: @mutable [|reader|::SharedSlot],
-    rows: @mutable [Binding]
+    rows: @mutable [|native|::Binding]
 ) -> Recovery
     ensures result.binding_count <= rows.length
 {
