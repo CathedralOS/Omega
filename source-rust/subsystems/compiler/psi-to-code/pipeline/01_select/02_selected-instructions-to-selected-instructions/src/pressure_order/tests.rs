@@ -671,3 +671,358 @@ fn scalar_schedule_keeps_edge_transfer_argument_defs_as_barriers() {
         "edge-transfer arg def ({arg_def_pos}) moved ahead of param use ({last_param_use_pos})"
     );
 }
+
+#[test]
+fn hot_loop_latency_schedule_hoists_critical_chain_without_churning_warm_blocks() {
+    use selected_instruction_analyses::{BlockHotness, simd_cost::MicroarchModel};
+
+    let target = NativeTarget::linux_x64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let mut base = example(target, [0, 1, 2, 3]);
+    base.calls.clear();
+    base.virtual_registers.truncate(1);
+    base.virtual_registers[0].origin = VirtualRegisterOrigin::EntryParameter {
+        source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+        parameter_index: 0,
+    };
+    base.blocks[0].instructions.clear();
+
+    let mut emit = |kind, key, inputs: &[u32]| {
+        let position = SelectedInstructionId(base.blocks[0].instructions.len() as u32);
+        let result = VirtualRegisterId(base.virtual_registers.len() as u32);
+        let operands: Vec<_> = inputs
+            .iter()
+            .copied()
+            .map(VirtualRegisterId)
+            .chain([result])
+            .collect();
+        let mut row = instruction(
+            position,
+            kind,
+            environment.constraint(key).unwrap(),
+            &operands,
+        );
+        // Keep clobbers empty so the test isolates data-dependency latency ordering.
+        row.clobbers.clear();
+        let mut register = base.virtual_registers[0].clone();
+        register.id = result;
+        register.origin = VirtualRegisterOrigin::InstructionScratch {
+            instruction: position,
+            operand: row.operands.last().unwrap().operand,
+        };
+        base.virtual_registers.push(register);
+        base.blocks[0].instructions.push(row);
+        result.0
+    };
+
+    // Eight independent 1-cycle adds fill 1+ full Zen 4 dispatch cycles ahead
+    // of a 12-cycle critical multiply chain. Hoisting the critical chain into
+    // cycle 0 reduces OoO makespan without exceeding the GPR budget.
+    let mut non_critical = 0u32;
+    for step in 0..8 {
+        non_critical = emit(
+            Kind::WrappingAddI64Immediate { offset: step + 1 },
+            keys.add_i64_immediate,
+            &[non_critical],
+        );
+    }
+    let mut critical = 0u32;
+    for _ in 0..4 {
+        critical = emit(
+            Kind::WrappingMultiplyI64Immediate { immediate: 3 },
+            keys.multiply_i64_immediate.unwrap(),
+            &[critical],
+        );
+    }
+    let final_sum = emit(
+        Kind::WrappingAddI64,
+        keys.add_i64,
+        &[non_critical, critical],
+    );
+    let term_id = SelectedInstructionId(base.blocks[0].instructions.len() as u32);
+    let terminal = terminator_instruction_mut(&mut base.blocks[0].terminator);
+    terminal.id = term_id;
+    terminal.operands[0].virtual_register = VirtualRegisterId(final_sum);
+
+    // Warm single-block twin must not churn when registers already fit.
+    let mut warm = base.clone();
+    let warm_hotness = BlockHotness::analyze(&warm, None);
+    let warm_capacity = Capacity::scalar_for_model(14, &MicroarchModel::X86_64_ZEN4, warm_hotness);
+    assert!(!dag::schedule(
+        &mut warm,
+        &warm_capacity,
+        &mut 65536,
+        &mut 65536,
+        &mut 8,
+    ));
+    assert_eq!(warm, base);
+
+    // Hot loop body hoists the critical multiply chain ahead of the non-critical adds.
+    let mut hot_loop = in_loop(base, target);
+    let first_mul_before = hot_loop.blocks[1]
+        .instructions
+        .iter()
+        .position(|row| matches!(row.kind, Kind::WrappingMultiplyI64Immediate { .. }))
+        .unwrap();
+    assert_eq!(first_mul_before, 8);
+    let hot_hotness = BlockHotness::analyze(&hot_loop, None);
+    assert!(hot_hotness.is_hot(1));
+    let hot_capacity = Capacity::scalar_for_model(14, &MicroarchModel::X86_64_ZEN4, hot_hotness);
+    assert!(dag::schedule(
+        &mut hot_loop,
+        &hot_capacity,
+        &mut 65536,
+        &mut 65536,
+        &mut 8,
+    ));
+    let first_mul_after = hot_loop.blocks[1]
+        .instructions
+        .iter()
+        .position(|row| matches!(row.kind, Kind::WrappingMultiplyI64Immediate { .. }))
+        .unwrap();
+    assert!(
+        first_mul_after < first_mul_before,
+        "critical multiply chain should dispatch earlier: {first_mul_after} vs {first_mul_before}"
+    );
+    assert!(cost(&hot_loop).peak <= 14);
+}
+
+#[test]
+fn microarch_port_schedule_interleaves_skylake_lea_and_shift_without_churning_zen4() {
+    use selected_instruction_analyses::BlockHotness;
+    use target::MicroarchProfile;
+
+    let target = NativeTarget::linux_x64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let mut base = example(target, [0, 1, 2, 3]);
+    base.calls.clear();
+    base.virtual_registers.truncate(1);
+    base.virtual_registers[0].origin = VirtualRegisterOrigin::EntryParameter {
+        source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+        parameter_index: 0,
+    };
+    base.blocks[0].instructions.clear();
+
+    let mut emit = |kind, key, inputs: &[u32]| {
+        let position = SelectedInstructionId(base.blocks[0].instructions.len() as u32);
+        let result = VirtualRegisterId(base.virtual_registers.len() as u32);
+        let operands: Vec<_> = inputs
+            .iter()
+            .copied()
+            .map(VirtualRegisterId)
+            .chain([result])
+            .collect();
+        let mut row = instruction(
+            position,
+            kind,
+            environment.constraint(key).unwrap(),
+            &operands,
+        );
+        row.clobbers.clear();
+        let mut register = base.virtual_registers[0].clone();
+        register.id = result;
+        register.origin = VirtualRegisterOrigin::InstructionScratch {
+            instruction: position,
+            operand: row.operands.last().unwrap().operand,
+        };
+        base.virtual_registers.push(register);
+        base.blocks[0].instructions.push(row);
+        result.0
+    };
+
+    // Eight independent 3-operand LEAs (Skylake P1|P5, Zen 4 ALU0|ALU1)
+    // followed by eight independent shifts (Skylake P0|P6, Zen 4 ALU0|ALU1).
+    let mut lea_results = Vec::new();
+    for _ in 0..8 {
+        lea_results.push(emit(
+            Kind::AddShiftedLeftI64 { shift: 2 },
+            keys.add_i64,
+            &[0, 0],
+        ));
+    }
+    let mut shift_results = Vec::new();
+    for _ in 0..8 {
+        shift_results.push(emit(
+            Kind::ShiftRightU64Immediate { shift: 3 },
+            keys.add_i64_immediate,
+            &[0],
+        ));
+    }
+    // Fold all 16 leaves in a symmetric 4-level binary tree so every leaf has
+    // identical depth 4. On Zen 4 (where LEA and shift share `alu01`), the last
+    // of the 16 `alu01` ops always finishes at cycle 8 -> makespan 12 regardless
+    // of order. On Skylake (`p15` LEA vs `p06` shift), interleaving cuts leaf
+    // completion from cycle 6 to cycle 4 -> makespan 10 to 8.
+    let mut level: Vec<u32> = lea_results.into_iter().chain(shift_results).collect();
+    while level.len() > 1 {
+        let mut next_level = Vec::with_capacity(level.len() / 2);
+        for &[left, right] in level.as_chunks::<2>().0 {
+            next_level.push(emit(Kind::BitwiseXorI64, keys.subtract_i64, &[left, right]));
+        }
+        level = next_level;
+    }
+    let accumulator = level[0];
+    let term_id = SelectedInstructionId(base.blocks[0].instructions.len() as u32);
+    let terminal = terminator_instruction_mut(&mut base.blocks[0].terminator);
+    terminal.id = term_id;
+    terminal.operands[0].virtual_register = VirtualRegisterId(accumulator);
+    let looped = in_loop(base, target);
+
+    // On Skylake (`p15` LEA vs `p06` shift), interleaving cuts port stalls.
+    let mut skylake_fn = looped.clone();
+    let hotness = BlockHotness::analyze(&skylake_fn, None);
+    let skylake_cap = Capacity::scalar_for_model(
+        24,
+        selected_instruction_analyses::simd_cost::MicroarchModel::for_microarch(
+            MicroarchProfile::X86_64Skylake,
+        ),
+        hotness.clone(),
+    );
+    assert!(dag::schedule(
+        &mut skylake_fn,
+        &skylake_cap,
+        &mut 65536,
+        &mut 65536,
+        &mut 8,
+    ));
+    let first_shift_skylake = skylake_fn.blocks[1]
+        .instructions
+        .iter()
+        .position(|row| matches!(row.kind, Kind::ShiftRightU64Immediate { .. }))
+        .unwrap();
+    assert!(
+        first_shift_skylake < 4,
+        "Skylake should interleave P0|P6 shifts with P1|P5 LEAs; first shift at {first_shift_skylake}"
+    );
+
+    // On Zen 4 (both LEA and shift share `alu01`), makespan is unchanged so
+    // the scheduler must not churn.
+    let mut zen4_fn = looped.clone();
+    let zen4_cap = Capacity::scalar_for_model(
+        24,
+        selected_instruction_analyses::simd_cost::MicroarchModel::for_microarch(
+            MicroarchProfile::X86_64Zen4,
+        ),
+        hotness.clone(),
+    );
+    assert!(!dag::schedule(
+        &mut zen4_fn,
+        &zen4_cap,
+        &mut 65536,
+        &mut 65536,
+        &mut 8,
+    ));
+    assert_eq!(zen4_fn, looped);
+
+    // Tight register budget (only 3 GPRs): latency scheduling must not exceed
+    // the budget even when interleaving would save cycles.
+    let mut tight_fn = looped;
+    let tight_cap = Capacity::scalar_for_model(
+        3,
+        selected_instruction_analyses::simd_cost::MicroarchModel::for_microarch(
+            MicroarchProfile::X86_64Skylake,
+        ),
+        hotness,
+    );
+    let _ = dag::schedule(&mut tight_fn, &tight_cap, &mut 65536, &mut 65536, &mut 8);
+    assert!(
+        cost(&tight_fn).peak <= cost(&skylake_fn).peak,
+        "tight budget must never increase peak live registers beyond the unconstrained schedule"
+    );
+}
+
+#[test]
+fn three_operand_pure_ops_are_movable_and_pass_window_certificate() {
+    let target = NativeTarget::macos_arm64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let madd_key = keys.multiply_add_i64.expect("AArch64 has MultiplyAddI64");
+
+    let mut function = example(target, [0, 1, 2, 3]);
+    function.calls.clear();
+    function.virtual_registers.truncate(1);
+    function.virtual_registers[0].origin = VirtualRegisterOrigin::EntryParameter {
+        source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+        parameter_index: 0,
+    };
+    function.blocks[0].instructions.clear();
+
+    let mut emit = |kind, key, inputs: &[u32]| {
+        let position = SelectedInstructionId(function.blocks[0].instructions.len() as u32);
+        let result = VirtualRegisterId(function.virtual_registers.len() as u32);
+        let operands: Vec<_> = inputs
+            .iter()
+            .copied()
+            .map(VirtualRegisterId)
+            .chain([result])
+            .collect();
+        let mut row = instruction(
+            position,
+            kind,
+            environment.constraint(key).unwrap(),
+            &operands,
+        );
+        row.clobbers.clear();
+        let mut register = function.virtual_registers[0].clone();
+        register.id = result;
+        register.origin = VirtualRegisterOrigin::InstructionScratch {
+            instruction: position,
+            operand: row.operands.last().unwrap().operand,
+        };
+        function.virtual_registers.push(register);
+        function.blocks[0].instructions.push(row);
+        result.0
+    };
+
+    // Build 12 loads feeding 4 three-operand `MultiplyAddI64` instructions so
+    // peak pressure exceeds a tight 6-GPR budget until loads and MADDs interleave.
+    let mut loaded = Vec::new();
+    for offset in 0..12 {
+        loaded.push(emit(
+            Kind::Load64 {
+                byte_offset: offset * 8,
+            },
+            keys.load64.unwrap(),
+            &[0],
+        ));
+    }
+    let mut acc = emit(
+        Kind::MultiplyAddI64,
+        madd_key,
+        &[loaded[0], loaded[1], loaded[2]],
+    );
+    for group in 1..4 {
+        let base = group * 3;
+        let term = emit(
+            Kind::MultiplyAddI64,
+            madd_key,
+            &[loaded[base], loaded[base + 1], loaded[base + 2]],
+        );
+        acc = emit(Kind::WrappingAddI64, keys.add_i64, &[acc, term]);
+    }
+    let term_id = SelectedInstructionId(function.blocks[0].instructions.len() as u32);
+    let terminal = terminator_instruction_mut(&mut function.blocks[0].terminator);
+    terminal.id = term_id;
+    terminal.operands[0].virtual_register = VirtualRegisterId(acc);
+
+    assert!(
+        function.blocks[0].instructions.iter().all(dag::movable),
+        "all loads, 3-operand MultiplyAddI64, and WrappingAddI64 rows must be movable"
+    );
+    let peak_before = cost(&function).peak;
+    assert!(peak_before > 8);
+    assert!(dag::schedule(
+        &mut function,
+        &Capacity::scalar(8),
+        &mut 65536,
+        &mut 65536,
+        &mut 8,
+    ));
+    assert!(
+        cost(&function).peak < peak_before,
+        "3-operand MADD scheduling should reduce peak live GPRs: {} vs {peak_before}",
+        cost(&function).peak
+    );
+}

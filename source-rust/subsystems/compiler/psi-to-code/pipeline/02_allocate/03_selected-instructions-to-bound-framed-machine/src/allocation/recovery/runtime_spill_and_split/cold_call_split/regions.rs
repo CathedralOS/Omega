@@ -1,33 +1,32 @@
-// Split untouched words across natural loops before per-use spill recovery.
+// Split untouched scalar words and packed vectors across natural loops
+// (including dedicated multi-exit loops) before per-use spill recovery.
 use super::*;
 
-#[derive(Default, Clone, Copy)]
-struct Boundary {
-    incoming: usize,
-    outgoing: usize,
-    targets: usize,
-    peak: usize,
-}
-
-impl Boundary {
-    fn absorb(&mut self, child: Self) {
-        self.incoming += child.incoming;
-        self.outgoing += child.outgoing;
-        self.targets ^= child.targets;
-        self.peak = self.peak.max(child.peak);
-    }
+#[derive(Clone, Copy)]
+struct RegionGates {
+    entry: usize,
+    exits_start: u32,
+    exits_len: u32,
 }
 
 struct Region {
     header: usize,
     parent: Option<usize>,
-    gates: Option<(usize, usize)>,
+    gates: Option<RegionGates>,
     excess: usize,
 }
 
 struct Forest {
     owner: Vec<Option<usize>>,
     regions: Vec<Region>, // Children precede parents.
+    exit_targets: Box<[usize]>,
+}
+
+impl Forest {
+    fn exits(&self, gates: RegionGates) -> &[usize] {
+        let start = gates.exits_start as usize;
+        &self.exit_targets[start..start + gates.exits_len as usize]
+    }
 }
 
 // A latch can reach both its own header and an enclosing loop. Carry
@@ -69,6 +68,14 @@ fn include_header(
 /// deepest loop reached through its successors. Entering a child from outside
 /// contributes its parent. A backedge contributes its own header. Reject
 /// irreducible cycles rather than guessing a nesting order.
+///
+/// A loop region receives valid `RegionGates` iff:
+/// 1. Its header has a single non-backedge predecessor `entry` ending in `Jump`,
+///    and no non-header block inside the region has an outside predecessor.
+/// 2. Every exit target `e` reachable from the region has ALL of its CFG
+///    incoming edges strictly from inside the region (`e` is dedicated),
+///    guaranteeing `entry` dominates every exit so stores at `entry` dominate
+///    reloads at any live exit without polluting shared merge blocks.
 fn forest(
     body: &SelectedFunction,
     dominance: &BlockDominance,
@@ -81,19 +88,16 @@ fn forest(
     let mut headers = vec![false; count];
     let mut enclosing = vec![None; count];
     let mut outer = vec![None; count];
-    let mut boundary = vec![Boundary::default(); count];
+    let mut peak = peaks.to_vec();
     let mut incoming = vec![0usize; count];
+    let mut succ_offsets = Vec::with_capacity(count + 1);
+    let mut succ_targets = Vec::with_capacity(count.saturating_mul(2));
+    succ_offsets.push(0);
     for (source, block) in body.blocks.iter().enumerate() {
-        boundary[source].peak = peaks[source];
         for edge in terminator_successors(&block.terminator) {
             let target = body.block_index(edge.block)?;
+            succ_targets.push(target);
             incoming[target] += 1;
-            // Every internal edge cancels when folding the subtree. With
-            // one entry and one exit, removing the header leaves the exit ID.
-            boundary[source].outgoing += 1;
-            boundary[source].targets ^= target;
-            boundary[target].incoming += 1;
-            boundary[target].targets ^= target;
             if dominance.dominates(target, source) {
                 headers[target] = true;
                 include_header(source, target, &mut enclosing, &mut outer, dominance)?;
@@ -102,6 +106,7 @@ fn forest(
                 predecessors[target].push(source);
             }
         }
+        succ_offsets.push(succ_targets.len());
     }
     let mut ready: Vec<_> = (0..count).filter(|&index| pending[index] == 0).collect();
     let mut order = Vec::with_capacity(count);
@@ -143,40 +148,211 @@ fn forest(
             if !dominance.dominates(header, block) {
                 return None;
             }
-            let child = boundary[block];
-            boundary[header].absorb(child);
+            peak[header] = peak[header].max(peak[block]);
             owner[block] = indices[header];
         }
         if let Some(index) = indices[block] {
-            let region = &mut regions[index];
-            region.parent = owner[block];
+            regions[index].parent = owner[block];
             owner[block] = Some(index);
-            let summary = boundary[block];
-            region.excess = summary.peak.saturating_sub(capacity);
-            if let &[entry] = predecessors[block].as_slice()
-                && summary.incoming == summary.outgoing
-                && matches!(
-                    body.blocks[entry].terminator,
-                    selected_instructions::SelectedTerminator::Jump { .. }
-                )
-            {
-                let exit = summary.targets ^ block;
-                if incoming.get(exit) == Some(&1)
-                    && body.blocks[exit].id != body.entry_block
-                    && entry != exit
-                {
-                    region.gates = Some((entry, exit));
+            regions[index].excess = peak[block].saturating_sub(capacity);
+        }
+    }
+
+    // Build flat region -> member-blocks CSR so gate validation touches only
+    // each region's member blocks and their outgoing edges.
+    let region_count = regions.len();
+    let mut region_counts = vec![0usize; region_count];
+    for &first_region in &owner {
+        let mut cursor = first_region;
+        while let Some(region_idx) = cursor {
+            region_counts[region_idx] += 1;
+            cursor = regions[region_idx].parent;
+        }
+    }
+    let mut region_offsets = Vec::with_capacity(region_count + 1);
+    region_offsets.push(0);
+    let mut total_members = 0usize;
+    for &len in &region_counts {
+        total_members += len;
+        region_offsets.push(total_members);
+    }
+    let mut region_blocks = vec![0usize; total_members];
+    let mut region_cursor = region_offsets[..region_count].to_vec();
+    for (block, &first_region) in owner.iter().enumerate() {
+        let mut cursor = first_region;
+        while let Some(region_idx) = cursor {
+            let slot = region_cursor[region_idx];
+            region_blocks[slot] = block;
+            region_cursor[region_idx] = slot + 1;
+            cursor = regions[region_idx].parent;
+        }
+    }
+
+    let mut in_region = vec![false; count];
+    let mut internal_in = vec![0usize; count];
+    let mut exit_edges_to = vec![0usize; count];
+    let mut region_exits = Vec::new();
+    let mut exit_targets = Vec::new();
+
+    for region_idx in 0..region_count {
+        let header = regions[region_idx].header;
+        let &[entry] = predecessors[header].as_slice() else {
+            continue;
+        };
+        if !matches!(
+            body.blocks[entry].terminator,
+            selected_instructions::SelectedTerminator::Jump { .. }
+        ) {
+            continue;
+        }
+        let members = &region_blocks[region_offsets[region_idx]..region_offsets[region_idx + 1]];
+        for &block in members {
+            in_region[block] = true;
+        }
+        let mut valid_region = !in_region[entry];
+        if valid_region {
+            for &block in members {
+                let start = succ_offsets[block];
+                let end = succ_offsets[block + 1];
+                for &target in &succ_targets[start..end] {
+                    if in_region[target] {
+                        internal_in[target] += 1;
+                    } else {
+                        if exit_edges_to[target] == 0 {
+                            region_exits.push(target);
+                        }
+                        exit_edges_to[target] += 1;
+                    }
+                }
+            }
+            for &block in members {
+                let expected = if block == header {
+                    internal_in[block] + 1
+                } else {
+                    internal_in[block]
+                };
+                if incoming[block] != expected {
+                    valid_region = false;
+                    break;
                 }
             }
         }
+        if valid_region && !region_exits.is_empty() {
+            let all_dedicated = region_exits.iter().all(|&exit| {
+                exit != entry
+                    && body.blocks[exit].id != body.entry_block
+                    && exit_edges_to[exit] == incoming[exit]
+            });
+            if all_dedicated {
+                region_exits.sort_unstable();
+                let exits_start = u32::try_from(exit_targets.len()).ok()?;
+                let exits_len = u32::try_from(region_exits.len()).ok()?;
+                exit_targets.extend_from_slice(&region_exits);
+                regions[region_idx].gates = Some(RegionGates {
+                    entry,
+                    exits_start,
+                    exits_len,
+                });
+            }
+        }
+        for &block in members {
+            in_region[block] = false;
+            internal_in[block] = 0;
+        }
+        for &exit in &region_exits {
+            exit_edges_to[exit] = 0;
+        }
+        region_exits.clear();
     }
-    Some(Forest { owner, regions })
+
+    Some(Forest {
+        owner,
+        regions,
+        exit_targets: exit_targets.into_boxed_slice(),
+    })
 }
 
 #[derive(Default)]
 struct Gap {
     loads: Vec<SelectedInstruction>,
     stores: Vec<SelectedInstruction>,
+}
+
+#[derive(Clone, Copy)]
+enum SplitBank {
+    ScalarWord(register_model::RegisterClassId),
+    Packed {
+        classes: [Option<register_model::RegisterClassId>; 2],
+        allow_512: bool,
+    },
+}
+
+impl SplitBank {
+    fn contains(self, class: register_model::RegisterClassId) -> bool {
+        match self {
+            Self::ScalarWord(word) => class == word,
+            Self::Packed { classes, .. } => classes.contains(&Some(class)),
+        }
+    }
+
+    fn allows_register(self, value: &VirtualRegister) -> Option<SpillWidth> {
+        if value.entry_fixed_view.is_some() {
+            return None;
+        }
+        let width = spill_width_for_register(value)?;
+        match self {
+            Self::ScalarWord(_) => {
+                if !matches!(
+                    value.origin,
+                    VirtualRegisterOrigin::InstructionResult { .. }
+                        | VirtualRegisterOrigin::BlockParameter { .. }
+                ) || width != SpillWidth::Word
+                {
+                    return None;
+                }
+                Some(width)
+            }
+            Self::Packed { allow_512, .. } => {
+                if !matches!(
+                    value.origin,
+                    VirtualRegisterOrigin::InstructionResult { .. }
+                        | VirtualRegisterOrigin::BlockParameter { .. }
+                        | VirtualRegisterOrigin::InstructionScratch { .. }
+                ) {
+                    return None;
+                }
+                match width {
+                    SpillWidth::Packed128 | SpillWidth::Packed256 if !allow_512 => Some(width),
+                    SpillWidth::Packed512 if allow_512 => Some(width),
+                    SpillWidth::Word
+                    | SpillWidth::Packed128
+                    | SpillWidth::Packed256
+                    | SpillWidth::Packed512 => None,
+                }
+            }
+        }
+    }
+
+    fn allows_transfer(self, transfer_kind: SpillTransferKind) -> bool {
+        match self {
+            Self::ScalarWord(_) => matches!(transfer_kind, SpillTransferKind::GprWordDirectFrame),
+            Self::Packed { .. } => matches!(
+                transfer_kind,
+                SpillTransferKind::PackedDirectFrame(_) | SpillTransferKind::PackedIndirect(_)
+            ),
+        }
+    }
+}
+
+fn def_class_for_key(
+    environment: &ValidatedTargetRegisterEnvironment,
+    key: Option<register_model::RegisterConstraintKey>,
+) -> Option<register_model::RegisterClassId> {
+    let row = environment.constraint(key?)?;
+    row.operands
+        .iter()
+        .find(|operand| operand.access == RegisterOperandAccess::Def)
+        .map(|operand| operand.class)
 }
 
 /// Fold uses up the tree and carry saves down it. A value already in memory
@@ -190,25 +366,125 @@ pub(crate) fn split(
     environment: &ValidatedTargetRegisterEnvironment,
     dominance: &BlockDominance,
 ) -> Option<(VirtualRegisterId, SelectedProgram)> {
+    let candidate_list: Vec<VirtualRegisterId> = candidates.collect();
+    if let Some((word, available)) = word_capacity(environment)
+        && let Some(result) = split_for_bank(
+            source,
+            function,
+            ranges,
+            &candidate_list,
+            environment,
+            dominance,
+            SplitBank::ScalarWord(word),
+            available,
+        )
+    {
+        return Some(result);
+    }
+
+    let keys = environment.selected_keys_ref();
+    let vec128 = def_class_for_key(
+        environment,
+        keys.packed_load_128_frame.or(keys.packed_load_128),
+    );
+    let vec256 = def_class_for_key(
+        environment,
+        keys.packed_load_256_frame.or(keys.packed_load_256),
+    );
+    if vec128.is_some() || vec256.is_some() {
+        let bank = if source
+            .selected_plan()
+            .contracts
+            .x86_deployment_features()
+            .contains(target::X86TargetFeature::Avx512vl)
+        {
+            selected_instruction_analyses::loop_optimization::legality::LoopVectorBank::ShortEvex
+        } else {
+            selected_instruction_analyses::loop_optimization::legality::LoopVectorBank::Baseline
+        };
+        let available = usize::from(
+            bank.capacities(environment.physical(), environment.reservations())
+                .1,
+        );
+        if available > 1
+            && let Some(result) = split_for_bank(
+                source,
+                function,
+                ranges,
+                &candidate_list,
+                environment,
+                dominance,
+                SplitBank::Packed {
+                    classes: [vec128, vec256],
+                    allow_512: false,
+                },
+                available,
+            )
+        {
+            return Some(result);
+        }
+    }
+
+    if let Some(vec512) = def_class_for_key(
+        environment,
+        keys.packed_load_512_frame.or(keys.packed_load_512),
+    ) {
+        let available = usize::from(
+            selected_instruction_analyses::loop_optimization::legality::LoopVectorBank::Zmm
+                .capacities(environment.physical(), environment.reservations())
+                .1,
+        );
+        if available > 1 {
+            return split_for_bank(
+                source,
+                function,
+                ranges,
+                &candidate_list,
+                environment,
+                dominance,
+                SplitBank::Packed {
+                    classes: [Some(vec512), None],
+                    allow_512: true,
+                },
+                available,
+            );
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn split_for_bank(
+    source: &impl ValidatedSelectedAnalysis,
+    function: usize,
+    ranges: &FunctionLiveRanges,
+    candidates: &[VirtualRegisterId],
+    environment: &ValidatedTargetRegisterEnvironment,
+    dominance: &BlockDominance,
+    bank: SplitBank,
+    available: usize,
+) -> Option<(VirtualRegisterId, SelectedProgram)> {
     let body = source.selected_plan().functions.get(function)?;
-    let (word, available) = word_capacity(environment)?;
     // Leave a transient home for a phase transition (a two-address copy
     // or the address scratch of a direct frame transfer).
     let capacity = available.checked_sub(1)?;
     let count = body.blocks.len();
-    let peaks = peak_pressure(body, ranges, &vec![true; count], word);
+    let peaks = peak_pressure_for_classes(body, ranges, &vec![true; count], |class| {
+        bank.contains(class)
+    });
     if !peaks.iter().any(|&peak| peak > capacity) {
         return None;
     }
-    let Forest { owner, regions } = forest(body, dominance, &peaks, capacity)?;
-    if !regions
+    let forest = forest(body, dominance, &peaks, capacity)?;
+    if !forest
+        .regions
         .iter()
         .any(|region| region.gates.is_some() && region.excess > 0)
     {
         return None;
     }
     let mut excluded = vec![true; body.virtual_registers.len()];
-    for register in candidates {
+    for &register in candidates {
         excluded[register.0 as usize] = false;
     }
     for transfer in &ranges.edge_transfers {
@@ -227,8 +503,9 @@ pub(crate) fn split(
     // Short blocks intentionally have conservative spans in SelectedBlocks.
     // Index exact preheader gaps once, before extending any live ranges.
     let mut gaps = vec![Vec::new(); excluded.len()];
-    for region in &regions {
-        if let Some((entry, _)) = region.gates {
+    for region in &forest.regions {
+        if let Some(gates) = region.gates {
+            let entry = gates.entry;
             for (position, instruction) in body.blocks[entry].instructions.iter().enumerate() {
                 for operand in &instruction.operands {
                     gaps[operand.virtual_register.0 as usize].push((entry, position + 1));
@@ -245,14 +522,15 @@ pub(crate) fn split(
 
     let mut live_in = vec![false; count];
     let mut live_out = vec![false; count];
-    let mut touched = vec![false; regions.len()];
-    let mut saved = vec![false; regions.len()];
-    let mut local_saves = vec![0; regions.len()];
-    let mut inherited = vec![0; regions.len()];
+    let mut touched = vec![false; forest.regions.len()];
+    let mut saved = vec![false; forest.regions.len()];
+    let mut local_saves = vec![0; forest.regions.len()];
+    let mut inherited = vec![0; forest.regions.len()];
     let mut first = None;
     let mut saves_at_entry = vec![None; count];
     let mut reloads_at_exit = vec![None; count];
-    let mut boundaries = Vec::new();
+    let mut boundaries: Vec<(usize, usize, usize)> = Vec::new();
+    let mut live_exits_pool: Vec<usize> = Vec::new();
     let mut renamed = vec![None; excluded.len()];
     let mut rebind = vec![false; count];
     let structural: Vec<_> = body
@@ -267,20 +545,13 @@ pub(crate) fn split(
     for range in &ranges.virtual_registers {
         let register = range.virtual_register;
         let index = register.0 as usize;
-        if range.class != word || excluded[index] {
+        if !bank.contains(range.class) || excluded[index] {
             continue;
         }
         let value = body.virtual_register(register)?;
-        if value.entry_fixed_view.is_some()
-            || !matches!(
-                value.origin,
-                VirtualRegisterOrigin::InstructionResult { .. }
-                    | VirtualRegisterOrigin::BlockParameter { .. }
-            )
-            || !matches!(spill_width_for_register(value), Some(SpillWidth::Word))
-        {
+        let Some(width) = bank.allows_register(value) else {
             continue;
-        }
+        };
         for &(entry, gap) in &gaps[index] {
             last[entry] = gap;
         }
@@ -288,7 +559,7 @@ pub(crate) fn split(
         let fragments = ranges.fragments(range);
         for fragment in fragments {
             let block = body.block_index(fragment.block)?;
-            if let Some(region) = owner[block]
+            if let Some(region) = forest.owner[block]
                 && body.blocks.block_references_register(block, register)
             {
                 touched[region] = true;
@@ -297,48 +568,63 @@ pub(crate) fn split(
             live_in[block] |= fragment.start == domain.start;
             live_out[block] |= fragment.end == domain.end;
         }
-        for (ordinal, region) in regions.iter().enumerate() {
+        for (ordinal, region) in forest.regions.iter().enumerate() {
             if let Some(parent) = region.parent {
                 touched[parent] |= touched[ordinal];
             }
         }
         let slot = LocalStorageSlotId::Spill { register };
         boundaries.clear();
-        for (ordinal, region) in regions.iter().enumerate().rev() {
+        live_exits_pool.clear();
+        for (ordinal, region) in forest.regions.iter().enumerate().rev() {
             saved[ordinal] = region.parent.is_some_and(|parent| saved[parent]);
             inherited[ordinal] = region
                 .parent
                 .map_or(0, |parent| inherited[parent] + local_saves[parent]);
-            let Some((entry, exit)) = region.gates else {
+            let Some(gates) = region.gates else {
                 continue;
             };
+            let entry = gates.entry;
             if saved[ordinal]
                 || touched[ordinal]
                 || local_saves[ordinal] + inherited[ordinal] >= region.excess
                 || settled[entry]
-                || settled[exit]
                 || !live_out[entry]
-                || !live_in[exit]
                 || !live_in[region.header]
                 || !live_out[region.header]
             {
                 continue;
             }
+            let exits = forest.exits(gates);
+            let exits_start = live_exits_pool.len();
+            let mut any_live_exit_settled = false;
+            for &exit in exits {
+                if live_in[exit] {
+                    if settled[exit] {
+                        any_live_exit_settled = true;
+                        break;
+                    }
+                    live_exits_pool.push(exit);
+                }
+            }
+            let exits_len = live_exits_pool.len() - exits_start;
+            if any_live_exit_settled || exits_len == 0 {
+                live_exits_pool.truncate(exits_start);
+                continue;
+            }
             saved[ordinal] = true;
             local_saves[ordinal] += 1;
-            boundaries.push((entry, exit));
+            boundaries.push((entry, exits_start, exits_len));
             if last[entry] == 0 {
                 saves_at_entry[entry] = Some(register);
             }
-            reloads_at_exit[exit] = Some(register);
+            for &exit in &live_exits_pool[exits_start..exits_start + exits_len] {
+                reloads_at_exit[exit] = Some(register);
+            }
         }
         if !boundaries.is_empty() {
-            let constraints =
-                verify_spill_constraints(environment, value, SpillWidth::Word, false).ok()?;
-            if !matches!(
-                constraints.transfer_kind,
-                SpillTransferKind::GprWordDirectFrame
-            ) {
+            let constraints = verify_spill_constraints(environment, value, width, false).ok()?;
+            if !bank.allows_transfer(constraints.transfer_kind) {
                 return None;
             }
             first.get_or_insert(register);
@@ -349,16 +635,14 @@ pub(crate) fn split(
                 alignment: descriptor.alignment,
                 reason: selected_instructions::StackSlotReason::RegisterSpill(register),
             });
-            for &(entry, exit) in &boundaries {
-                for block in [entry, exit] {
-                    if edits[block].is_empty() {
-                        edits[block]
-                            .resize_with(body.blocks[block].instructions.len() + 1, Gap::default);
-                    }
+            for &(entry, exits_start, exits_len) in &boundaries {
+                if edits[entry].is_empty() {
+                    edits[entry]
+                        .resize_with(body.blocks[entry].instructions.len() + 1, Gap::default);
                 }
                 // Save before the preheader creates the next phase's temporaries.
                 let save_at = last[entry];
-                // At a shared exit/preheader, leave a word in its slot if the
+                // At a shared exit/preheader, leave a value in its slot if the
                 // next loop also parks it without an intervening use.
                 if save_at != 0 || reloads_at_exit[entry] != Some(register) {
                     emit_cold_store(
@@ -371,55 +655,64 @@ pub(crate) fn split(
                         &mut edits[entry].get_mut(save_at)?.stores,
                     )?;
                 }
-                if saves_at_entry[exit] != Some(register) {
-                    // A bank produced in the preheader can interfere with
-                    // every hot home there. Give its post-loop segment an
-                    // independent home when the exit dominates all later
-                    // references. Never rename through a join or backedge.
-                    let mut destination = register;
-                    if boundaries.len() == 1
-                        && !live_in[entry]
-                        && save_at > 0
-                        && let VirtualRegisterOrigin::InstructionResult { source_value, .. } =
-                            value.origin
-                        && fragments.iter().all(|fragment| {
-                            let block = fragment.block.0 as usize;
-                            block == entry
-                                || !body.blocks.block_references_register(block, register)
-                                || (dominance.dominates(exit, block)
-                                    && !structural[block]
-                                    && !settled[block])
-                        })
-                    {
-                        destination = VirtualRegisterId(next_reg);
-                        next_reg = next_reg.checked_add(1)?;
-                        added.push(VirtualRegister {
-                            id: destination,
-                            origin: VirtualRegisterOrigin::InstructionResult {
-                                instruction: SelectedInstructionId(next_inst),
-                                source_value,
-                            },
-                            ..value.clone()
-                        });
-                        renamed[index] = Some((entry, destination));
-                        for fragment in fragments {
-                            let block = fragment.block.0 as usize;
-                            if block != entry
-                                && body.blocks.block_references_register(block, register)
-                            {
-                                rebind[block] = true;
+                let live_exits = &live_exits_pool[exits_start..exits_start + exits_len];
+                for &exit in live_exits {
+                    if edits[exit].is_empty() {
+                        edits[exit]
+                            .resize_with(body.blocks[exit].instructions.len() + 1, Gap::default);
+                    }
+                    if saves_at_entry[exit] != Some(register) {
+                        // A bank produced in the preheader can interfere with
+                        // every hot home there. Give its post-loop segment an
+                        // independent home when the single live exit dominates
+                        // all later references. Never rename through a join or
+                        // backedge.
+                        let mut destination = register;
+                        if boundaries.len() == 1
+                            && live_exits.len() == 1
+                            && !live_in[entry]
+                            && save_at > 0
+                            && let VirtualRegisterOrigin::InstructionResult { source_value, .. } =
+                                value.origin
+                            && fragments.iter().all(|fragment| {
+                                let block = fragment.block.0 as usize;
+                                block == entry
+                                    || !body.blocks.block_references_register(block, register)
+                                    || (dominance.dominates(exit, block)
+                                        && !structural[block]
+                                        && !settled[block])
+                            })
+                        {
+                            destination = VirtualRegisterId(next_reg);
+                            next_reg = next_reg.checked_add(1)?;
+                            added.push(VirtualRegister {
+                                id: destination,
+                                origin: VirtualRegisterOrigin::InstructionResult {
+                                    instruction: SelectedInstructionId(next_inst),
+                                    source_value,
+                                },
+                                ..value.clone()
+                            });
+                            renamed[index] = Some((entry, destination));
+                            for fragment in fragments {
+                                let block = fragment.block.0 as usize;
+                                if block != entry
+                                    && body.blocks.block_references_register(block, register)
+                                {
+                                    rebind[block] = true;
+                                }
                             }
                         }
+                        emit_cold_reload(
+                            &constraints,
+                            slot,
+                            destination,
+                            &mut next_inst,
+                            &mut next_reg,
+                            &mut added,
+                            &mut edits[exit][0].loads,
+                        )?;
                     }
-                    emit_cold_reload(
-                        &constraints,
-                        slot,
-                        destination,
-                        &mut next_inst,
-                        &mut next_reg,
-                        &mut added,
-                        &mut edits[exit][0].loads,
-                    )?;
                 }
             }
         }
@@ -496,7 +789,7 @@ fn apply(
                 let block = &blocks[index];
                 let mut instructions = Vec::new();
                 for (position, gap) in gaps.into_iter().enumerate() {
-                    // Retire outgoing words before bringing the next bank in.
+                    // Retire outgoing values before bringing the next bank in.
                     instructions.extend(gap.stores);
                     instructions.extend(gap.loads);
                     if let Some(instruction) = block.instructions.get(position) {
