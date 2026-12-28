@@ -468,43 +468,104 @@ public machine scalar_terms_equal_slice(
     compare_scalar_terms_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps) == |model|::CMP_EQUAL
 }
 
+const CMP_OVERFLOW: u8 = 3u8;
+
+machine compare_scalar_term_leaf_fast(
+    left_node: |model|::ScalarTermNode,
+    right_node: |model|::ScalarTermNode
+) -> u8 {
+    let kind_comparison: u8 = compare_u8(left_node.kind, right_node.kind);
+    let outcome: u8 = match {
+        kind_comparison != |model|::CMP_EQUAL -> kind_comparison,
+        left_node.kind == |model|::SCALAR_TERM_VALUE -> {
+            let id_comparison: u8 = compare_u64(left_node.value_id, right_node.value_id);
+            match id_comparison != |model|::CMP_EQUAL {
+                true -> id_comparison,
+                false -> compare_scalar_types(left_node.scalar_type, right_node.scalar_type)
+            }
+        },
+        left_node.kind == |model|::SCALAR_TERM_INTEGER -> {
+            let type_comparison: u8 = compare_scalar_types(left_node.scalar_type, right_node.scalar_type);
+            match type_comparison != |model|::CMP_EQUAL {
+                true -> type_comparison,
+                false -> compare_integer_literals(left_node.integer_value, right_node.integer_value)
+            }
+        },
+        left_node.kind == |model|::SCALAR_TERM_BOOLEAN -> compare_bool(left_node.boolean_value, right_node.boolean_value),
+        left_node.kind == |model|::SCALAR_TERM_IEEE_FLOAT_LITERAL -> {
+            let fmt_comparison: u8 = compare_u8(left_node.float_format, right_node.float_format);
+            match fmt_comparison != |model|::CMP_EQUAL {
+                true -> fmt_comparison,
+                false -> compare_u64(left_node.float_bits, right_node.float_bits)
+            }
+        },
+        _ -> CMP_OVERFLOW
+    };
+    outcome
+}
+
 public machine local_compare_scalar_terms(
     left_arena: @[|model|::ScalarTermNode],
     left_root: u64,
     right_arena: @[|model|::ScalarTermNode],
     right_root: u64
 ) -> u8 {
-    let slots: u64 = (left_arena.length +| right_arena.length +| 1u64) *| 3u64;
-    let selected_outcome: u8 = match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
-        |dynamic_buffer|::CreateOutcome::Failed -> {
-            |model|::CMP_LESS
-        },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_left_stack } -> {
-            mutable left_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_left_stack;
-            match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u64>(move left_stack);
-                    |model|::CMP_LESS
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_right_stack } -> {
-                    mutable right_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_right_stack;
-                    let outcome: u8 = compare_scalar_terms_slice(
-                        left_arena,
-                        left_root,
-                        right_arena,
-                        right_root,
-                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable left_stack),
-                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable right_stack),
-                        |model|::transport_steps(slots)
-                    );
-                    |dynamic_buffer|::release::<u64>(move right_stack);
-                    |dynamic_buffer|::release::<u64>(move left_stack);
-                    outcome
+    let outcome: u8 = match left_root < left_arena.length && right_root < right_arena.length {
+        false -> compare_u64(left_root, right_root),
+        true -> {
+            let leaf_cmp: u8 = compare_scalar_term_leaf_fast(left_arena[left_root], right_arena[right_root]);
+            match leaf_cmp != CMP_OVERFLOW {
+                true -> leaf_cmp,
+                false -> {
+                    let slots: u64 = (left_arena.length +| right_arena.length +| 1u64) *| 3u64;
+                    match slots <= 32u64 {
+                        true -> {
+                            mutable left_stack: [u64; 32];
+                            mutable right_stack: [u64; 32];
+                            compare_scalar_terms_slice(
+                                left_arena,
+                                left_root,
+                                right_arena,
+                                right_root,
+                                @mutable left_stack[..],
+                                @mutable right_stack[..],
+                                |model|::transport_steps(slots)
+                            )
+                        },
+                        false ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> |model|::CMP_LESS,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_left_stack } -> {
+                                    mutable left_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_left_stack;
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move left_stack);
+                                            |model|::CMP_LESS
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_right_stack } -> {
+                                            mutable right_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_right_stack;
+                                            let result_cmp: u8 = compare_scalar_terms_slice(
+                                                left_arena,
+                                                left_root,
+                                                right_arena,
+                                                right_root,
+                                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable left_stack),
+                                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable right_stack),
+                                                |model|::transport_steps(slots)
+                                            );
+                                            |dynamic_buffer|::release::<u64>(move right_stack);
+                                            |dynamic_buffer|::release::<u64>(move left_stack);
+                                            result_cmp
+                                        }
+                                    }
+                                }
+                            }
+                    }
                 }
             }
         }
     };
-    selected_outcome
+    outcome
 }
 
 machine compare_math_term_one(
@@ -635,43 +696,88 @@ public machine math_terms_equal_slice(
     compare_math_terms_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps) == |model|::CMP_EQUAL
 }
 
+machine compare_math_term_leaf_fast(
+    left_node: |model|::IntegerMathTermNode,
+    right_node: |model|::IntegerMathTermNode
+) -> u8 {
+    let kind_comparison: u8 = compare_u8(left_node.kind, right_node.kind);
+    let outcome: u8 = match {
+        kind_comparison != |model|::CMP_EQUAL -> kind_comparison,
+        left_node.kind == |model|::MATH_TERM_LITERAL -> compare_integer_literals(left_node.literal_value, right_node.literal_value),
+        left_node.kind == |model|::MATH_TERM_VALUE -> {
+            let type_comparison: u8 = compare_scalar_types(left_node.source_type, right_node.source_type);
+            match type_comparison != |model|::CMP_EQUAL {
+                true -> type_comparison,
+                false -> compare_u64(left_node.value_id, right_node.value_id)
+            }
+        },
+        _ -> CMP_OVERFLOW
+    };
+    outcome
+}
+
 public machine local_compare_math_terms(
     left_arena: @[|model|::IntegerMathTermNode],
     left_root: u64,
     right_arena: @[|model|::IntegerMathTermNode],
     right_root: u64
 ) -> u8 {
-    let slots: u64 = (left_arena.length +| right_arena.length +| 1u64) *| 3u64;
-    let selected_outcome: u8 = match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
-        |dynamic_buffer|::CreateOutcome::Failed -> {
-            |model|::CMP_LESS
-        },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_left_stack } -> {
-            mutable left_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_left_stack;
-            match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u64>(move left_stack);
-                    |model|::CMP_LESS
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_right_stack } -> {
-                    mutable right_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_right_stack;
-                    let outcome: u8 = compare_math_terms_slice(
-                        left_arena,
-                        left_root,
-                        right_arena,
-                        right_root,
-                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable left_stack),
-                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable right_stack),
-                        |model|::transport_steps(slots)
-                    );
-                    |dynamic_buffer|::release::<u64>(move right_stack);
-                    |dynamic_buffer|::release::<u64>(move left_stack);
-                    outcome
+    let outcome: u8 = match left_root < left_arena.length && right_root < right_arena.length {
+        false -> compare_u64(left_root, right_root),
+        true -> {
+            let leaf_cmp: u8 = compare_math_term_leaf_fast(left_arena[left_root], right_arena[right_root]);
+            match leaf_cmp != CMP_OVERFLOW {
+                true -> leaf_cmp,
+                false -> {
+                    let slots: u64 = (left_arena.length +| right_arena.length +| 1u64) *| 3u64;
+                    match slots <= 32u64 {
+                        true -> {
+                            mutable left_stack: [u64; 32];
+                            mutable right_stack: [u64; 32];
+                            compare_math_terms_slice(
+                                left_arena,
+                                left_root,
+                                right_arena,
+                                right_root,
+                                @mutable left_stack[..],
+                                @mutable right_stack[..],
+                                |model|::transport_steps(slots)
+                            )
+                        },
+                        false ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> |model|::CMP_LESS,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_left_stack } -> {
+                                    mutable left_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_left_stack;
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move left_stack);
+                                            |model|::CMP_LESS
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_right_stack } -> {
+                                            mutable right_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_right_stack;
+                                            let result_cmp: u8 = compare_math_terms_slice(
+                                                left_arena,
+                                                left_root,
+                                                right_arena,
+                                                right_root,
+                                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable left_stack),
+                                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable right_stack),
+                                                |model|::transport_steps(slots)
+                                            );
+                                            |dynamic_buffer|::release::<u64>(move right_stack);
+                                            |dynamic_buffer|::release::<u64>(move left_stack);
+                                            result_cmp
+                                        }
+                                    }
+                                }
+                            }
+                    }
                 }
             }
         }
     };
-    selected_outcome
+    outcome
 }
 
 machine scalar_term_list_equal_step(
@@ -1077,43 +1183,70 @@ public machine local_propositions_equal(
     right_children: @[u64],
     right_root: u64
 ) -> bool8 {
-    let slots: u64 = (left_terms.length +| left_maths.length +| left_props.length +| left_children.length +| right_terms.length +| right_maths.length +| right_props.length +| right_children.length +| 1u64) *| 3u64;
-    let selected_outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
-        |dynamic_buffer|::CreateOutcome::Failed -> {
-            false
-        },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_left_stack } -> {
-            mutable left_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_left_stack;
-            match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u64>(move left_stack);
-                    false
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_right_stack } -> {
-                    mutable right_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_right_stack;
-                    let outcome: bool8 = propositions_equal_slice(
+    let outcome: bool8 = match left_root < left_props.length && right_root < right_props.length {
+        false -> false,
+        true -> {
+            let left_prop: |model|::PropositionNode = left_props[left_root];
+            let right_prop: |model|::PropositionNode = right_props[right_root];
+            let is_scalar_rel: bool8 = left_prop.kind == |model|::PROP_EQUAL || left_prop.kind == |model|::PROP_LESS_THAN || left_prop.kind == |model|::PROP_LESS_OR_EQUAL;
+            let is_math_rel: bool8 = left_prop.kind == |model|::PROP_INT_MATH_EQUAL || left_prop.kind == |model|::PROP_INT_MATH_LESS_THAN || left_prop.kind == |model|::PROP_INT_MATH_LESS_OR_EQUAL;
+            match {
+                left_prop.kind != right_prop.kind -> false,
+                left_prop.kind == |model|::PROP_TRUTH || left_prop.kind == |model|::PROP_FALSEHOOD -> true,
+                is_scalar_rel ->
+                    local_compare_scalar_terms(left_terms, left_prop.left_index, right_terms, right_prop.left_index) == |model|::CMP_EQUAL && local_compare_scalar_terms(
                         left_terms,
-                        left_maths,
-                        left_props,
-                        left_children,
-                        left_root,
+                        left_prop.right_index,
                         right_terms,
+                        right_prop.right_index
+                    ) == |model|::CMP_EQUAL,
+                is_math_rel ->
+                    local_compare_math_terms(left_maths, left_prop.left_index, right_maths, right_prop.left_index) == |model|::CMP_EQUAL && local_compare_math_terms(
+                        left_maths,
+                        left_prop.right_index,
                         right_maths,
-                        right_props,
-                        right_children,
-                        right_root,
-                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable left_stack),
-                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable right_stack),
-                        |model|::transport_steps(slots)
-                    );
-                    |dynamic_buffer|::release::<u64>(move right_stack);
-                    |dynamic_buffer|::release::<u64>(move left_stack);
-                    outcome
+                        right_prop.right_index
+                    ) == |model|::CMP_EQUAL,
+                _ -> {
+                    let slots: u64 = (left_terms.length +| left_maths.length +| left_props.length +| left_children.length +| right_terms.length +| right_maths.length +| right_props.length +| right_children.length +| 1u64) *| 3u64;
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_left_stack } -> {
+                            mutable left_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_left_stack;
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(slots) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move left_stack);
+                                    false
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_right_stack } -> {
+                                    mutable right_stack: |dynamic_buffer|::DynamicBuffer<u64> = move created_right_stack;
+                                    let eq_result: bool8 = propositions_equal_slice(
+                                        left_terms,
+                                        left_maths,
+                                        left_props,
+                                        left_children,
+                                        left_root,
+                                        right_terms,
+                                        right_maths,
+                                        right_props,
+                                        right_children,
+                                        right_root,
+                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable left_stack),
+                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable right_stack),
+                                        |model|::transport_steps(slots)
+                                    );
+                                    |dynamic_buffer|::release::<u64>(move right_stack);
+                                    |dynamic_buffer|::release::<u64>(move left_stack);
+                                    eq_result
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     };
-    selected_outcome
+    outcome
 }
 
 // Mirrors `specialization.rs::leaf_terms`: collects Value, Integer, Boolean, and

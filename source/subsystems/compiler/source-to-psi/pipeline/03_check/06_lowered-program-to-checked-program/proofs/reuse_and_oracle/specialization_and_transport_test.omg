@@ -3708,3 +3708,174 @@ public machine test_comparison_visits_the_leaf_after_512_steps()
     right[257u64].right_term = 258u64;
     assert_true(|terms_and_equality|::local_compare_scalar_terms(@left[..], 257u64, @right[..], 257u64) != |model|::CMP_EQUAL);
 }
+
+public machine test_zero_alloc_leaf_depth1_transport_and_dense_sparse_value_lookup_twins()
+    satisfies SpecializationAndTransportTests::run
+    crashes? Trap
+{
+    let u64_ty: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 64u64);
+    // Dense value table (`values[id - 1].value_id == id`) + sparse/unsorted table twin.
+    mutable dense_vals: [|model|::ValueTableRow; 3];
+    dense_vals[0u64] = |model|::ValueTableRow {
+        value_id: 1u64,
+        scalar_type: u64_ty,
+        origin_kind: |model|::VALUE_ORIGIN_MACHINE_PARAMETER,
+        origin_position: 0u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    dense_vals[1u64] = |model|::ValueTableRow {
+        value_id: 2u64,
+        scalar_type: u64_ty,
+        origin_kind: |model|::VALUE_ORIGIN_MACHINE_PARAMETER,
+        origin_position: 1u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    dense_vals[2u64] = |model|::ValueTableRow {
+        value_id: 3u64,
+        scalar_type: u64_ty,
+        origin_kind: |model|::VALUE_ORIGIN_MACHINE_RESULT,
+        origin_position: 0u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    assert_true(|term_transport|::find_value_row(@dense_vals[..], 2u64) == 1u64);
+    assert_true(|term_transport|::find_value_row(@dense_vals[..], 99u64) == |model|::INVALID_INDEX);
+
+    mutable sparse_vals: [|model|::ValueTableRow; 2];
+    sparse_vals[0u64] = |model|::ValueTableRow {
+        value_id: 40u64,
+        scalar_type: u64_ty,
+        origin_kind: |model|::VALUE_ORIGIN_MACHINE_PARAMETER,
+        origin_position: 0u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    sparse_vals[1u64] = |model|::ValueTableRow {
+        value_id: 2u64,
+        scalar_type: u64_ty,
+        origin_kind: |model|::VALUE_ORIGIN_MACHINE_PARAMETER,
+        origin_position: 1u64,
+        has_rigid_type: false,
+        rigid_type_ordinal: 0u64
+    };
+    assert_true(|term_transport|::find_value_row(@sparse_vals[..], 2u64) == 1u64);
+    assert_true(|term_transport|::find_value_row(@sparse_vals[..], 40u64) == 0u64);
+
+    // Depth-1 `ExactAdd(x, x)` MUST preserve DAG sharing (2 dest terms), while
+    // `ExactAdd(x, y)` emits 3 dest terms, and tight buffer (2 slots) fails closed!
+    mutable inst: |model|::InstantiationState = test_state(1u64, 3u64, 0u64);
+    let policy: |model|::TransportPolicy = make_default_policy(|model|::TRANSPORT_MODE_INSTANTIATION);
+    mutable empty_actuals: [u64; 1];
+    mutable empty_explicit: [|model|::ExplicitValueMapping; 1];
+    mutable src_terms: [|model|::ScalarTermNode; 5];
+    src_terms[0u64] = make_value_term(1u64, u64_ty);
+    src_terms[1u64] = make_value_term(2u64, u64_ty);
+    src_terms[2u64] = make_value_term(99u64, u64_ty); // foreign value ID!
+    src_terms[3u64] = |model|::ScalarTermNode {
+        kind: |model|::SCALAR_TERM_EXACT_ADD,
+        value_id: 0u64,
+        scalar_type: u64_ty,
+        integer_value: |terms_and_equality|::integer_literal_unsigned(0u64),
+        boolean_value: false,
+        float_format: 0u8,
+        float_bits: 0u64,
+        left_term: 0u64,
+        right_term: 0u64
+    };
+    src_terms[4u64] = |model|::ScalarTermNode {
+        kind: |model|::SCALAR_TERM_EXACT_ADD,
+        value_id: 0u64,
+        scalar_type: u64_ty,
+        integer_value: |terms_and_equality|::integer_literal_unsigned(0u64),
+        boolean_value: false,
+        float_format: 0u8,
+        float_bits: 0u64,
+        left_term: 0u64,
+        right_term: 1u64
+    };
+    mutable dst_terms: [|model|::ScalarTermNode; 8];
+    let shared_res: |model|::NodeTransportResult = |term_transport|::local_transport_scalar_term(
+        policy,
+        @inst,
+        @dense_vals[..],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @src_terms[..],
+        3u64,
+        @mutable dst_terms[..],
+        make_zero_counts()
+    );
+    assert_true(shared_res.status == |model|::STATUS_OK && shared_res.counts.scalar_term_count == 2u64);
+    let shared_parent: |model|::ScalarTermNode = read_term_node(@dst_terms[..], shared_res.result_node_index);
+    assert_true(shared_parent.left_term == shared_parent.right_term);
+
+    let pair_res: |model|::NodeTransportResult = |term_transport|::local_transport_scalar_term(
+        policy,
+        @inst,
+        @dense_vals[..],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @src_terms[..],
+        4u64,
+        @mutable dst_terms[..],
+        make_zero_counts()
+    );
+    assert_true(pair_res.status == |model|::STATUS_OK && pair_res.counts.scalar_term_count == 3u64);
+
+    // Negative twin 1: tight 2-slot buffer refuses 3-slot `ExactAdd(x, y)` with `STATUS_CAPACITY_EXCEEDED`.
+    mutable tight_terms: [|model|::ScalarTermNode; 2];
+    let cap_res: |model|::NodeTransportResult = |term_transport|::local_transport_scalar_term(
+        policy,
+        @inst,
+        @dense_vals[..],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @src_terms[..],
+        4u64,
+        @mutable tight_terms[..],
+        make_zero_counts()
+    );
+    assert_true(cap_res.status == |model|::STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin 2: foreign value ID fails leaf transport with `STATUS_UNMAPPED_NODE`.
+    let foreign_res: |model|::NodeTransportResult = |term_transport|::local_transport_scalar_term(
+        policy,
+        @inst,
+        @dense_vals[..],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @src_terms[..],
+        2u64,
+        @mutable dst_terms[..],
+        make_zero_counts()
+    );
+    assert_true(foreign_res.status == |model|::STATUS_UNMAPPED_NODE);
+
+    // Negative twin 3: `MATH_TERM_EMBED` fails zero-alloc math term transport with `STATUS_UNMAPPED_NODE`.
+    mutable src_maths: [|model|::IntegerMathTermNode; 1];
+    src_maths[0u64] = |model|::IntegerMathTermNode {
+        kind: |model|::MATH_TERM_EMBED,
+        source_type: u64_ty,
+        value_id: 1u64,
+        literal_value: |terms_and_equality|::integer_literal_unsigned(0u64),
+        left_term: 0u64,
+        right_term: 0u64
+    };
+    mutable dst_maths: [|model|::IntegerMathTermNode; 4];
+    let embed_res: |model|::NodeTransportResult = |term_transport|::local_transport_integer_math_term(
+        policy,
+        @inst,
+        @dense_vals[..],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @src_maths[..],
+        0u64,
+        @mutable dst_maths[..],
+        make_zero_counts()
+    );
+    assert_true(embed_res.status == |model|::STATUS_UNMAPPED_NODE);
+
+    |terms_and_equality|::release_state(move inst);
+}

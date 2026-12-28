@@ -25,6 +25,36 @@ public const RECHECK_BODY: u8 = 4u8;
 public const PASS2_MODE_FULL_RECHECK: u8 = 0u8;
 public const PASS2_MODE_REUSE_AFFINE_ONLY: u8 = 1u8;
 public const PASS2_MODE_REUSE_ALL: u8 = 2u8;
+public const PASS2_MODE_REUSE_AFFINE_AND_ARRIVALS: u8 = 3u8;
+
+// Detailed Pass 2 recheck classification for safe arrival proof reuse across
+// jump-operand-only (`RECHECK_SCALAR_INPUTS`) and flipped-branch
+// (`RECHECK_BRANCH_POLARITY`) post-optimization rechecks (`#183` Wave 4).
+public data PassTwoRecheckDetail [copy] {
+    recheck_level: u8;
+    jump_operand_only: bool8;
+    operand_domain_preserved: bool8;
+    branch_inversion_verified: bool8;
+    arrival_snapshot_digest_matches: bool8;
+    erased_arg_changed: bool8;
+}
+
+public data PassTwoArrivalReusePlan [copy] {
+    base_plan: PassTwoMachinePlan;
+    can_reuse_arrivals: bool8;
+    requires_polarity_graft: bool8;
+    requires_jump_operand_rebind: bool8;
+    effective_mode: u8;
+}
+
+public data PassTwoArrivalReuseSummary [copy] {
+    ok: bool8;
+    machine_count: u32;
+    reuse_all_count: u32;
+    arrival_reused_count: u32;
+    affine_only_count: u32;
+    full_recheck_count: u32;
+}
 
 public data PassOneSnapshotRow [copy] {
     machine_id: u32;
@@ -564,6 +594,325 @@ public machine plan_pass_two_reuse(
                     cursor + 1u64,
                     next_affine,
                     next_proof,
+                    next_full
+                )
+            }
+        };
+        summary
+    }
+}
+
+// Fail-closed per-machine gate for reusing Pass 1 arrival proofs across
+// jump-operand-only (`RECHECK_SCALAR_INPUTS`) and verified flipped-branch
+// (`RECHECK_BRANCH_POLARITY`) rechecks. Rejects any snapshot mismatch,
+// callee/guarantee change, erased-argument mutation, domain change, or
+// unknown recheck tag.
+public machine arrival_reuse_eligible_for_machine(
+    detail: PassTwoRecheckDetail,
+    pass1_row: @PassOneSnapshotRow,
+    pass2_row: @PassOneSnapshotRow
+) -> bool8 {
+    let snap_ok: bool8 = validate_pass_one_snapshot(pass1_row, pass2_row);
+    let contract_stable: bool8 = snap_ok && !pass2_row.has_selected_callee && !pass2_row.applied_operations_changed && !pass2_row.realized_guarantees_changed
+        && !detail.erased_arg_changed && detail.arrival_snapshot_digest_matches;
+    let outcome: bool8 = match !contract_stable {
+        true -> false,
+        false ->
+            match {
+                detail.recheck_level == RECHECK_NONE -> true,
+                detail.recheck_level == RECHECK_SCALAR_INPUTS -> detail.jump_operand_only && detail.operand_domain_preserved,
+                detail.recheck_level == RECHECK_BRANCH_POLARITY -> detail.branch_inversion_verified && detail.operand_domain_preserved,
+                detail.recheck_level == RECHECK_PROOFS -> false,
+                detail.recheck_level == RECHECK_BODY -> false,
+                _ -> false
+            }
+    };
+    outcome
+}
+
+// Plans per-machine Pass 2 reuse including safe Pass 1 arrival proof reuse for
+// jump-operand-only and flipped-branch changes (and their unchanged callers
+// when external contracts & snapshots remain bit-identical). Fails closed on
+// `FloorOnly`, malformed CSR, snapshot mismatch, erased-arg mutation, domain
+// mismatch, or unverified polarity flips.
+public machine plan_pass_two_arrival_reuse(
+    is_floor_only: bool8,
+    machine_count: u32,
+    details: @[PassTwoRecheckDetail],
+    pass1_snapshots: @[PassOneSnapshotRow],
+    pass2_snapshots: @[PassOneSnapshotRow],
+    rev_call_header: |csr|::CsrHeader,
+    rev_call_offsets: @[u32],
+    rev_call_items: @[u32],
+    scratch_cfg_seeds: @mutable [bool8],
+    scratch_cfg_affected: @mutable [bool8],
+    scratch_eq_seeds: @mutable [bool8],
+    scratch_eq_affected: @mutable [bool8],
+    scratch_hard_seeds: @mutable [bool8],
+    scratch_hard_affected: @mutable [bool8],
+    scratch_queue: @mutable [u32],
+    scratch_marks: @mutable [u32],
+    out_plans: @mutable [PassTwoArrivalReusePlan]
+) -> PassTwoArrivalReuseSummary {
+    let count_u64: u64 = machine_count as u64;
+    let buffers_ok: bool8 = count_u64 <= details.length && count_u64 <= pass1_snapshots.length && count_u64 <= pass2_snapshots.length && count_u64 <= scratch_cfg_seeds.length
+        && count_u64 <= scratch_cfg_affected.length && count_u64 <= scratch_eq_seeds.length && count_u64 <= scratch_eq_affected.length && count_u64 <= scratch_hard_seeds.length
+        && count_u64 <= scratch_hard_affected.length && count_u64 <= scratch_queue.length && count_u64 <= scratch_marks.length && count_u64 <= out_plans.length;
+    let outcome: PassTwoArrivalReuseSummary = match !buffers_ok {
+        true ->
+            PassTwoArrivalReuseSummary {
+                ok: false,
+                machine_count: 0u32,
+                reuse_all_count: 0u32,
+                arrival_reused_count: 0u32,
+                affine_only_count: 0u32,
+                full_recheck_count: machine_count
+            },
+        false ->
+            match is_floor_only {
+                true -> {
+                    fill_arrival_full_recheck(out_plans, count_u64, 0u64);
+                    PassTwoArrivalReuseSummary {
+                        ok: true,
+                        machine_count: machine_count,
+                        reuse_all_count: 0u32,
+                        arrival_reused_count: 0u32,
+                        affine_only_count: 0u32,
+                        full_recheck_count: machine_count
+                    }
+                },
+                false -> {
+                    build_arrival_seeds(details, pass1_snapshots, pass2_snapshots, count_u64, scratch_cfg_seeds, scratch_eq_seeds, scratch_hard_seeds, 0u64);
+                    let cfg_ok: bool8 = propagate_reverse_call_closure(
+                        machine_count,
+                        @scratch_cfg_seeds[..],
+                        rev_call_header,
+                        rev_call_offsets,
+                        rev_call_items,
+                        scratch_cfg_affected,
+                        scratch_queue,
+                        scratch_marks
+                    );
+                    let eq_ok: bool8 = cfg_ok && propagate_reverse_call_closure(
+                        machine_count,
+                        @scratch_eq_seeds[..],
+                        rev_call_header,
+                        rev_call_offsets,
+                        rev_call_items,
+                        scratch_eq_affected,
+                        scratch_queue,
+                        scratch_marks
+                    );
+                    let hard_ok: bool8 = eq_ok && propagate_reverse_call_closure(
+                        machine_count,
+                        @scratch_hard_seeds[..],
+                        rev_call_header,
+                        rev_call_offsets,
+                        rev_call_items,
+                        scratch_hard_affected,
+                        scratch_queue,
+                        scratch_marks
+                    );
+                    match !hard_ok {
+                        true -> {
+                            fill_arrival_full_recheck(out_plans, count_u64, 0u64);
+                            PassTwoArrivalReuseSummary {
+                                ok: false,
+                                machine_count: machine_count,
+                                reuse_all_count: 0u32,
+                                arrival_reused_count: 0u32,
+                                affine_only_count: 0u32,
+                                full_recheck_count: machine_count
+                            }
+                        },
+                        false ->
+                            assemble_arrival_plans(
+                                machine_count,
+                                details,
+                                pass1_snapshots,
+                                pass2_snapshots,
+                                @scratch_cfg_affected[..],
+                                @scratch_eq_affected[..],
+                                @scratch_hard_affected[..],
+                                count_u64,
+                                out_plans,
+                                0u64,
+                                0u32,
+                                0u32,
+                                0u32,
+                                0u32
+                            )
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine fill_arrival_full_recheck(
+        out_plans: @mutable [PassTwoArrivalReusePlan],
+        limit: u64,
+        cursor: u64
+    )
+        requires limit <= out_plans.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        match cursor < limit {
+            false -> {},
+            true -> {
+                out_plans[cursor] = PassTwoArrivalReusePlan {
+                    base_plan: PassTwoMachinePlan {
+                        eligible_affine: false,
+                        eligible_proofs: false,
+                        needs_cfg_recheck: true,
+                        needs_proof_recheck: true,
+                        reuse_mode: PASS2_MODE_FULL_RECHECK
+                    },
+                    can_reuse_arrivals: false,
+                    requires_polarity_graft: false,
+                    requires_jump_operand_rebind: false,
+                    effective_mode: PASS2_MODE_FULL_RECHECK
+                };
+                fill_arrival_full_recheck(out_plans, limit, cursor + 1u64)
+            }
+        };
+    }
+
+    machine build_arrival_seeds(
+        details: @[PassTwoRecheckDetail],
+        pass1_snapshots: @[PassOneSnapshotRow],
+        pass2_snapshots: @[PassOneSnapshotRow],
+        limit: u64,
+        cfg_seeds: @mutable [bool8],
+        eq_seeds: @mutable [bool8],
+        hard_seeds: @mutable [bool8],
+        cursor: u64
+    )
+        requires limit <= details.length
+            && limit <= pass1_snapshots.length
+            && limit <= pass2_snapshots.length
+            && limit <= cfg_seeds.length
+            && limit <= eq_seeds.length
+            && limit <= hard_seeds.length
+            && cursor <= limit
+        terminates by limit - cursor
+    {
+        match cursor < limit {
+            false -> {},
+            true -> {
+                let detail: PassTwoRecheckDetail = details[cursor];
+                let level: u8 = detail.recheck_level;
+                let p1_row: PassOneSnapshotRow = pass1_snapshots[cursor];
+                let p2_row: PassOneSnapshotRow = pass2_snapshots[cursor];
+                let snap_ok: bool8 = validate_pass_one_snapshot(@p1_row, @p2_row);
+                let cfg_dirty: bool8 = !snap_ok || level >= RECHECK_BODY || p2_row.has_selected_callee;
+                let eq_dirty: bool8 = cfg_dirty || level != RECHECK_NONE || p2_row.applied_operations_changed || p2_row.realized_guarantees_changed;
+                let arrival_ok: bool8 = !cfg_dirty && arrival_reuse_eligible_for_machine(detail, @p1_row, @p2_row);
+                cfg_seeds[cursor] = cfg_dirty;
+                eq_seeds[cursor] = eq_dirty;
+                hard_seeds[cursor] = !arrival_ok;
+                build_arrival_seeds(details, pass1_snapshots, pass2_snapshots, limit, cfg_seeds, eq_seeds, hard_seeds, cursor + 1u64)
+            }
+        };
+    }
+
+    machine assemble_arrival_plans(
+        machine_count: u32,
+        details: @[PassTwoRecheckDetail],
+        pass1_snapshots: @[PassOneSnapshotRow],
+        pass2_snapshots: @[PassOneSnapshotRow],
+        cfg_affected: @[bool8],
+        eq_affected: @[bool8],
+        hard_affected: @[bool8],
+        limit: u64,
+        out_plans: @mutable [PassTwoArrivalReusePlan],
+        cursor: u64,
+        reuse_all_count: u32,
+        arrival_reused_count: u32,
+        affine_only_count: u32,
+        full_recheck_count: u32
+    ) -> PassTwoArrivalReuseSummary
+        requires limit <= details.length
+            && limit <= pass1_snapshots.length
+            && limit <= pass2_snapshots.length
+            && limit <= cfg_affected.length
+            && limit <= eq_affected.length
+            && limit <= hard_affected.length
+            && limit <= out_plans.length
+            && cursor <= limit
+        terminates by limit - cursor
+    {
+        let summary: PassTwoArrivalReuseSummary = match cursor < limit {
+            false ->
+                PassTwoArrivalReuseSummary {
+                    ok: true,
+                    machine_count: machine_count,
+                    reuse_all_count: reuse_all_count,
+                    arrival_reused_count: arrival_reused_count,
+                    affine_only_count: affine_only_count,
+                    full_recheck_count: full_recheck_count
+                },
+            true -> {
+                let detail: PassTwoRecheckDetail = details[cursor];
+                let p1_row: PassOneSnapshotRow = pass1_snapshots[cursor];
+                let p2_row: PassOneSnapshotRow = pass2_snapshots[cursor];
+                let snap_ok: bool8 = validate_pass_one_snapshot(@p1_row, @p2_row);
+                let eligible_affine: bool8 = snap_ok && !cfg_affected[cursor];
+                let eligible_proofs: bool8 = eligible_affine && !eq_affected[cursor];
+                let can_reuse_arrivals: bool8 = eligible_affine && !hard_affected[cursor];
+                let base_mode: u8 = match {
+                    eligible_affine && eligible_proofs -> PASS2_MODE_REUSE_ALL,
+                    eligible_affine -> PASS2_MODE_REUSE_AFFINE_ONLY,
+                    _ -> PASS2_MODE_FULL_RECHECK
+                };
+                let effective_mode: u8 = match {
+                    eligible_proofs -> PASS2_MODE_REUSE_ALL,
+                    can_reuse_arrivals -> PASS2_MODE_REUSE_AFFINE_AND_ARRIVALS,
+                    eligible_affine -> PASS2_MODE_REUSE_AFFINE_ONLY,
+                    _ -> PASS2_MODE_FULL_RECHECK
+                };
+                out_plans[cursor] = PassTwoArrivalReusePlan {
+                    base_plan: PassTwoMachinePlan {
+                        eligible_affine: eligible_affine,
+                        eligible_proofs: eligible_proofs,
+                        needs_cfg_recheck: !eligible_affine,
+                        needs_proof_recheck: !eligible_proofs,
+                        reuse_mode: base_mode
+                    },
+                    can_reuse_arrivals: can_reuse_arrivals,
+                    requires_polarity_graft: can_reuse_arrivals && detail.recheck_level == RECHECK_BRANCH_POLARITY,
+                    requires_jump_operand_rebind: can_reuse_arrivals && detail.recheck_level == RECHECK_SCALAR_INPUTS,
+                    effective_mode: effective_mode
+                };
+                let next_all: u32 = match effective_mode == PASS2_MODE_REUSE_ALL && reuse_all_count < 4294967295u32 {
+                    true -> reuse_all_count + 1u32,
+                    false -> reuse_all_count
+                };
+                let next_arrivals: u32 = match effective_mode == PASS2_MODE_REUSE_AFFINE_AND_ARRIVALS && arrival_reused_count < 4294967295u32 {
+                    true -> arrival_reused_count + 1u32,
+                    false -> arrival_reused_count
+                };
+                let next_affine: u32 = match effective_mode == PASS2_MODE_REUSE_AFFINE_ONLY && affine_only_count < 4294967295u32 {
+                    true -> affine_only_count + 1u32,
+                    false -> affine_only_count
+                };
+                let next_full: u32 = match effective_mode == PASS2_MODE_FULL_RECHECK && full_recheck_count < 4294967295u32 {
+                    true -> full_recheck_count + 1u32,
+                    false -> full_recheck_count
+                };
+                assemble_arrival_plans(
+                    machine_count,
+                    details,
+                    pass1_snapshots,
+                    pass2_snapshots,
+                    cfg_affected,
+                    eq_affected,
+                    hard_affected,
+                    limit,
+                    out_plans,
+                    cursor + 1u64,
+                    next_all,
+                    next_arrivals,
+                    next_affine,
                     next_full
                 )
             }

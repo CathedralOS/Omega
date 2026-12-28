@@ -23,67 +23,42 @@ public machine compatible(
 ) -> bool8 {
     let first: |equality|::ScalarTypeSpec = carrier(left.width);
     let second: |equality|::ScalarTypeSpec = carrier(right.width);
-    left.kind == |graph|::TERM && right.kind == |graph|::TERM && match left.width == 0u32 {
-        true -> kind == |tables|::PROP_EQUAL && |equality|::scalar_types_equal(first, second),
-        false -> |equality|::is_bridged_integer(first, first, second)
+    left.kind == |graph|::TERM && right.kind == |graph|::TERM && match |graph|::math_relation(kind) {
+        true -> left.width > 0u32 && left.width <= 64u32 && right.width > 0u32 && right.width <= 64u32,
+        false ->
+            match left.width == 0u32 {
+                true -> kind == |tables|::PROP_EQUAL && |equality|::scalar_types_equal(first, second),
+                false -> |equality|::is_bridged_integer(first, first, second)
+            }
     }
 }
 
-// Return exact `target - anchor` from one active, unpruned `PROP_EQUAL` row.
-machine equality_delta(
-    row: |graph|::Cell,
-    target: u32,
-    anchor: u32
-) -> |order|::OptI64 {
-    transition {
-        row.pruned || row.level == 0u64 || row.node.kind != |tables|::PROP_EQUAL -> |order|::OptI64 { .. },
-        row.node.left.subject == target && row.node.right.subject == anchor -> |order|::checked_sub_i64(row.node.right.offset, row.node.left.offset),
-        row.node.right.subject == target && row.node.left.subject == anchor -> |order|::checked_sub_i64(row.node.left.offset, row.node.right.offset),
-        _ -> |order|::OptI64 { .. }
-    }
-}
-
-machine find_anchor_delta(
-    rows: @[|graph|::Cell],
-    remaining: u64,
-    target: u32,
-    anchor: u32
-) -> |order|::OptI64
+machine clear_reached_marks(
+    rows: @mutable [|graph|::Cell],
+    remaining: u64
+)
     requires remaining <= rows.length
     terminates by remaining
 {
-    let outcome: |order|::OptI64 = match remaining == 0u64 {
-        true -> |order|::OptI64 { .. },
-        false -> {
-            let delta: |order|::OptI64 = equality_delta(rows[remaining - 1u64], target, anchor);
-            match delta.present {
-                true -> delta,
-                false -> find_anchor_delta(rows, remaining - 1u64, target, anchor)
-            }
+    match remaining > 0u64 {
+        false -> {},
+        true -> {
+            rows[remaining - 1u64].reached = false;
+            clear_reached_marks(rows, remaining - 1u64)
         }
     };
-    outcome
 }
 
-machine equal_with_delta(
-    left_delta: |order|::OptI64,
-    left_offset: i64,
-    right_delta: |order|::OptI64,
-    right_offset: i64
-) -> bool8 {
-    let left_value: |order|::OptI64 = |order|::checked_add_i64(left_delta.value, left_offset);
-    let right_value: |order|::OptI64 = |order|::checked_add_i64(right_delta.value, right_offset);
-    left_delta.present && right_delta.present && left_value.present && right_value.present && left_value.value == right_value.value
-}
-
-// Mirror `feb5e6b2e`: close `left == right` directly when active equalities
-// tie both endpoints to the same anchor (such as the same literal) with matching
-// checked displacements, avoiding full Bellman-Ford passes on dead disjuncts.
-machine shared_anchor_equal_loop(
-    rows: @[|graph|::Cell],
+// Pass 1 (O(N)): Mark every anchor reachable in one active equality hop from
+// `left.subject`, storing exact `anchor - left.subject` in `rows[anchor].distance`.
+// Closes direct `left == right` immediately if found.
+machine mark_left_anchors(
+    rows: @mutable [|graph|::Cell],
     remaining: u64,
-    left: |graph|::Endpoint,
-    right: |graph|::Endpoint
+    left_subject: u32,
+    right_subject: u32,
+    need_delta: i64,
+    bool_domain: bool8
 ) -> bool8
     requires remaining <= rows.length
     terminates by remaining
@@ -91,60 +66,189 @@ machine shared_anchor_equal_loop(
     let outcome: bool8 = match remaining == 0u64 {
         true -> false,
         false -> {
-            let row: |graph|::Cell = rows[remaining - 1u64];
-            let active_eq: bool8 = !row.pruned && row.level != 0u64 && row.node.kind == |tables|::PROP_EQUAL;
-            let matched: bool8 = match active_eq {
+            let slot: u64 = remaining - 1u64;
+            let row: |graph|::Cell = rows[slot];
+            let active_eq: bool8 = !row.pruned && row.level != 0u64 && |graph|::is_equal_relation(row.node.kind);
+            let direct_hit: bool8 = match active_eq {
                 false -> false,
                 true -> {
-                    let row_left: |graph|::Endpoint = row.node.left;
-                    let row_right: |graph|::Endpoint = row.node.right;
-                    match {
-                        row_left.subject == left.subject && row_right.subject != left.subject -> {
-                            let left_delta: |order|::OptI64 = |order|::checked_sub_i64(row_right.offset, row_left.offset);
-                            let right_delta: |order|::OptI64 = match row_right.subject == right.subject {
-                                true -> |order|::OptI64 { present: true, value: 0i64 },
-                                false -> find_anchor_delta(rows, rows.length, right.subject, row_right.subject)
-                            };
-                            equal_with_delta(left_delta, left.offset, right_delta, right.offset)
-                        },
-                        row_right.subject == left.subject && row_left.subject != left.subject -> {
-                            let left_delta: |order|::OptI64 = |order|::checked_sub_i64(row_left.offset, row_right.offset);
-                            let right_delta: |order|::OptI64 = match row_left.subject == right.subject {
-                                true -> |order|::OptI64 { present: true, value: 0i64 },
-                                false -> find_anchor_delta(rows, rows.length, right.subject, row_left.subject)
-                            };
-                            equal_with_delta(left_delta, left.offset, right_delta, right.offset)
-                        },
-                        _ -> false
+                    let edge_left: u32 = row.node.left.subject;
+                    let edge_right: u32 = row.node.right.subject;
+                    let edge_left_slot: u64 = edge_left as u64;
+                    let edge_right_slot: u64 = edge_right as u64;
+                    let endpoints_ok: bool8 = edge_left_slot < rows.length && edge_right_slot < rows.length && !rows[edge_left_slot].pruned && !rows[edge_right_slot].pruned
+                        && compatible(rows[edge_left_slot].node, rows[edge_right_slot].node, row.node.kind) && (rows[edge_left_slot].node.width == 0u32) == bool_domain
+                        && (rows[edge_right_slot].node.width == 0u32) == bool_domain;
+                    match endpoints_ok {
+                        false -> false,
+                        true ->
+                            match {
+                                edge_left == left_subject && edge_right != left_subject -> {
+                                    // left + oL == anchor + oR  =>  anchor - left == oL - oR
+                                    let anchor_delta: |order|::OptI64 = |order|::checked_sub_i64(row.node.left.offset, row.node.right.offset);
+                                    match anchor_delta.present {
+                                        false -> false,
+                                        true ->
+                                            match edge_right == right_subject && anchor_delta.value == need_delta {
+                                                true -> true,
+                                                false -> {
+                                                    match !rows[edge_right_slot].reached {
+                                                        true -> {
+                                                            rows[edge_right_slot].reached = true;
+                                                            rows[edge_right_slot].distance = anchor_delta.value;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    false
+                                                }
+                                            }
+                                    }
+                                },
+                                edge_right == left_subject && edge_left != left_subject -> {
+                                    // anchor + oL == left + oR  =>  anchor - left == oR - oL
+                                    let anchor_delta: |order|::OptI64 = |order|::checked_sub_i64(row.node.right.offset, row.node.left.offset);
+                                    match anchor_delta.present {
+                                        false -> false,
+                                        true ->
+                                            match edge_left == right_subject && anchor_delta.value == need_delta {
+                                                true -> true,
+                                                false -> {
+                                                    match !rows[edge_left_slot].reached {
+                                                        true -> {
+                                                            rows[edge_left_slot].reached = true;
+                                                            rows[edge_left_slot].distance = anchor_delta.value;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    false
+                                                }
+                                            }
+                                    }
+                                },
+                                _ -> false
+                            }
                     }
                 }
             };
-            match matched {
+            match direct_hit {
                 true -> true,
-                false -> shared_anchor_equal_loop(rows, remaining - 1u64, left, right)
+                false -> mark_left_anchors(rows, slot, left_subject, right_subject, need_delta, bool_domain)
             }
         }
     };
     outcome
 }
 
-// Equality supplies both directed edges. Reflexivity and matching active
-// equality anchors close directly before falling back to weak-order transport.
+// Pass 2 (O(N)): Check whether any active equality links `right_subject` to a
+// marked left-anchor with exact checked displacement `right - left == need_delta`.
+machine match_right_anchors(
+    rows: @[|graph|::Cell],
+    remaining: u64,
+    right_subject: u32,
+    need_delta: i64,
+    bool_domain: bool8
+) -> bool8
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> false,
+        false -> {
+            let slot: u64 = remaining - 1u64;
+            let row: |graph|::Cell = rows[slot];
+            let active_eq: bool8 = !row.pruned && row.level != 0u64 && |graph|::is_equal_relation(row.node.kind);
+            let matched: bool8 = match active_eq {
+                false -> false,
+                true -> {
+                    let edge_left: u32 = row.node.left.subject;
+                    let edge_right: u32 = row.node.right.subject;
+                    let edge_left_slot: u64 = edge_left as u64;
+                    let edge_right_slot: u64 = edge_right as u64;
+                    let endpoints_ok: bool8 = edge_left_slot < rows.length && edge_right_slot < rows.length && !rows[edge_left_slot].pruned && !rows[edge_right_slot].pruned
+                        && compatible(rows[edge_left_slot].node, rows[edge_right_slot].node, row.node.kind) && (rows[edge_left_slot].node.width == 0u32) == bool_domain
+                        && (rows[edge_right_slot].node.width == 0u32) == bool_domain;
+                    match endpoints_ok {
+                        false -> false,
+                        true ->
+                            match {
+                                edge_left == right_subject && rows[edge_right_slot].reached -> {
+                                    // right + oL == anchor + oR  =>  right - anchor == oR - oL
+                                    let right_from_anchor: |order|::OptI64 = |order|::checked_sub_i64(row.node.right.offset, row.node.left.offset);
+                                    let total_delta: |order|::OptI64 = |order|::checked_add_i64(rows[edge_right_slot].distance, right_from_anchor.value);
+                                    right_from_anchor.present && total_delta.present && total_delta.value == need_delta
+                                },
+                                edge_right == right_subject && rows[edge_left_slot].reached -> {
+                                    // anchor + oL == right + oR  =>  right - anchor == oL - oR
+                                    let right_from_anchor: |order|::OptI64 = |order|::checked_sub_i64(row.node.left.offset, row.node.right.offset);
+                                    let total_delta: |order|::OptI64 = |order|::checked_add_i64(rows[edge_left_slot].distance, right_from_anchor.value);
+                                    right_from_anchor.present && total_delta.present && total_delta.value == need_delta
+                                },
+                                _ -> false
+                            }
+                    }
+                }
+            };
+            match matched {
+                true -> true,
+                false -> match_right_anchors(rows, slot, right_subject, need_delta, bool_domain)
+            }
+        }
+    };
+    outcome
+}
+
+// O(N) shared-anchor equality closure (replaces O(N^2) nested scan): marks
+// left-reachable anchors in one linear sweep, then matches right-incident
+// equalities in a second linear sweep.
+public machine shared_anchor_equal_linear(
+    rows: @mutable [|graph|::Cell],
+    left: |graph|::Endpoint,
+    right: |graph|::Endpoint
+) -> bool8 {
+    let left_slot: u64 = left.subject as u64;
+    let right_slot: u64 = right.subject as u64;
+    let need: |order|::OptI64 = |order|::checked_sub_i64(left.offset, right.offset);
+    let valid_endpoints: bool8 = left_slot < rows.length && right_slot < rows.length && !rows[left_slot].pruned && !rows[right_slot].pruned && need.present;
+    let outcome: bool8 = match !valid_endpoints {
+        true -> false,
+        false -> {
+            let bool_domain: bool8 = rows[left_slot].node.width == 0u32;
+            match (rows[right_slot].node.width == 0u32) != bool_domain {
+                true -> false,
+                false -> {
+                    clear_reached_marks(rows, rows.length);
+                    rows[left_slot].reached = true;
+                    rows[left_slot].distance = 0i64;
+                    mark_left_anchors(rows, rows.length, left.subject, right.subject, need.value, bool_domain) || match_right_anchors(
+                        @rows[..],
+                        rows.length,
+                        right.subject,
+                        need.value,
+                        bool_domain
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Equality supplies both directed edges. Reflexivity and O(N) active equality
+// anchors close directly before full weak-order transport.
 public machine value_equality_transport(
     rows: @mutable [|graph|::Cell],
     goal: |graph|::Node
 ) -> bool8 {
     let left_slot: u64 = goal.left.subject as u64;
     let right_slot: u64 = goal.right.subject as u64;
-    let outcome: bool8 = match left_slot >= rows.length || right_slot >= rows.length {
+    let outcome: bool8 = match left_slot >= rows.length || right_slot >= rows.length || rows[left_slot].pruned || rows[right_slot].pruned || !compatible(
+            rows[left_slot].node,
+            rows[right_slot].node,
+            goal.kind
+        ) {
         true -> false,
         false ->
-            match (goal.left.subject == goal.right.subject && goal.left.offset == goal.right.offset) || shared_anchor_equal_loop(
-                    rows,
-                    rows.length,
-                    goal.left,
-                    goal.right
-                ) {
+            match (goal.left.subject == goal.right.subject && goal.left.offset == goal.right.offset) || shared_anchor_equal_linear(rows, goal.left, goal.right) {
                 true -> true,
                 false -> {
                     let edge_count: u64 = |graph|::collect_edges(rows);
@@ -164,6 +268,12 @@ public machine value_equality_transport(
 // An equality assigning opposite Boolean literals (represented by 0 and
 // 1 relative to the same origin) entails a strictly positive return path.
 // The same witness refutes a strict order cycle in an integer component.
+//
+// Sound optimization: every positive-weight directed cycle MUST contain at
+// least one strictly positive-weight edge (u -> v, w > 0) whose source `u`
+// also has at least one incoming directed edge. Marking in-degrees and
+// checking only positive-edge sources with in-degree > 0 is mathematically
+// equivalent to checking every vertex while skipping zero-weight components.
 public machine contradictory(
     rows: @mutable [|graph|::Cell],
     remaining: u64
@@ -175,6 +285,8 @@ public machine contradictory(
         true -> false,
         false -> {
             clear_seen_subjects(rows, rows.length);
+            // Bit 1u32: has incoming edge. Bit 2u32: source of positive edge. Bit 4u32: checked.
+            mark_cycle_candidates(rows, edge_count, 0u64);
             scan_contradictions(rows, edge_count, remaining)
         }
     };
@@ -196,6 +308,67 @@ public machine contradictory(
         };
     }
 
+    machine mark_cycle_candidates(
+        rows: @mutable [|graph|::Cell],
+        edge_count: u64,
+        edge_index: u64
+    )
+        requires edge_index <= rows.length
+        terminates by rows.length - edge_index
+    {
+        match edge_index < edge_count && edge_index < rows.length {
+            false -> {},
+            true -> {
+                let row_slot: u64 = rows[edge_index].links.second as u64;
+                match row_slot < rows.length {
+                    false -> {},
+                    true -> {
+                        let node: |graph|::Node = rows[row_slot].node;
+                        let left_slot: u64 = node.left.subject as u64;
+                        let right_slot: u64 = node.right.subject as u64;
+                        match left_slot < rows.length && right_slot < rows.length {
+                            false -> {},
+                            true -> {
+                                let fwd_weight: |order|::OptI64 = |graph|::required(node.left, node.right, |graph|::is_strict_relation(node.kind));
+                                match fwd_weight.present {
+                                    true -> {
+                                        rows[right_slot].links.pending = rows[right_slot].links.pending | 1u32;
+                                        match fwd_weight.value > 0i64 {
+                                            true -> {
+                                                rows[left_slot].links.pending = rows[left_slot].links.pending | 2u32;
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                match |graph|::is_equal_relation(node.kind) {
+                                    true -> {
+                                        let rev_weight: |order|::OptI64 = |graph|::required(node.right, node.left, false);
+                                        match rev_weight.present {
+                                            true -> {
+                                                rows[left_slot].links.pending = rows[left_slot].links.pending | 1u32;
+                                                match rev_weight.value > 0i64 {
+                                                    true -> {
+                                                        rows[right_slot].links.pending = rows[right_slot].links.pending | 2u32;
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            }
+                        };
+                    }
+                };
+                mark_cycle_candidates(rows, edge_count, edge_index + 1u64)
+            }
+        };
+    }
+
     machine scan_contradictions(
         rows: @mutable [|graph|::Cell],
         edge_count: u64,
@@ -207,21 +380,21 @@ public machine contradictory(
         let outcome: bool8 = match cursor > 0u64 {
             false -> false,
             true -> {
-                let row: |graph|::Cell = rows[cursor - 1u64];
-                let subject: u32 = row.node.left.subject;
-                let subject_slot: u64 = subject as u64;
-                let conflict: bool8 = match !row.pruned && row.level != 0u64 && |graph|::relation(row.node.kind) && subject_slot < rows.length
-                        && rows[subject_slot].links.pending == 0u32 {
+                let slot: u64 = cursor - 1u64;
+                let flags: u32 = rows[slot].links.pending;
+                let needs_check: bool8 = !rows[slot].pruned && (flags & 3u32) == 3u32 && (flags & 4u32) == 0u32 && slot < 4294967295u64;
+                let conflict: bool8 = match needs_check {
                     false -> false,
                     true -> {
-                        rows[subject_slot].links.pending = 1u32;
+                        rows[slot].links.pending = flags | 4u32;
+                        let subject: u32 = slot as u32;
                         let path: |order|::OptI64 = |graph|::distance_collected(rows, edge_count, subject, subject);
                         path.present && path.value > 0i64
                     }
                 };
                 match conflict {
                     true -> true,
-                    false -> scan_contradictions(rows, edge_count, cursor - 1u64)
+                    false -> scan_contradictions(rows, edge_count, slot)
                 }
             }
         };

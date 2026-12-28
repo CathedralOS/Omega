@@ -1844,8 +1844,52 @@ public machine transport_proof_dag_slice(
     outcome
 }
 
+// Exact upper bound on `work_stack` frames ever pushed across `source_proofs`
+// (each source proof enters `WORK_PHASE_ENTER` at most once and pushes 1 build
+// frame plus its fixed and list child frames).
+machine proof_dag_frame_bound(
+    source_proofs: @[|model|::ProofNodeRecord],
+    cursor: u64,
+    accumulated: u64
+) -> u64
+    requires cursor <= source_proofs.length
+    terminates by source_proofs.length - cursor
+{
+    let outcome: u64 = match cursor < source_proofs.length {
+        false -> accumulated,
+        true -> {
+            let rec: |model|::ProofNodeRecord = source_proofs[cursor];
+            let fixed_children: u64 = (
+                match proof_rule_has_first_child(rec.rule_kind) {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            ) +| (
+                match proof_rule_has_second_child(rec.rule_kind) || (rec.rule_kind == |model|::PROOF_RULE_FLOAT_INTEGER_CONVERSION && rec.has_optional_child) {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            ) +| (
+                match proof_rule_has_third_child(rec.rule_kind) {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            );
+            let list_children: u64 = match proof_rule_has_child_list(rec.rule_kind) {
+                true -> rec.child_list_count,
+                false -> 0u64
+            };
+            let node_frames: u64 = 1u64 +| fixed_children +| list_children;
+            proof_dag_frame_bound(source_proofs, cursor + 1u64, accumulated +| node_frames)
+        }
+    };
+    outcome
+}
+
 // Mirrors `Transport::proof_evidence` (`transport.rs:346-796`), preserving DAG
-// sharing via `|tables|::TransportedProofIndex`.
+// sharing via `|tables|::TransportedProofIndex`. Uses inline stack scratch for
+// small DAGs whose exact proved frame bound fits in 128 frames, and seamlessly
+// allocates an exact-sized `DynamicBuffer` for arbitrarily large DAGs.
 public machine local_transport_proof_dag(
     policy: |model|::TransportPolicy,
     instantiation: @|model|::InstantiationState,
@@ -1894,18 +1938,12 @@ public machine local_transport_proof_dag(
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
     ensures result.counts.transport_index_entry_count <= transport_entries.length
 {
-    let slots: u64 = (source_terms.length +| source_maths.length +| source_props.length +| source_prop_children.length +| source_proofs.length +| source_proof_children.length +| source_def_axioms.length +| source_lit_axioms.length +| 1u64) *| 3u64;
-    let selected_outcome: |model|::NodeTransportResult = match |dynamic_buffer|::allocate_zeroed::<|model|::WorkFrame>(slots) {
-        |dynamic_buffer|::CreateOutcome::Failed -> {
-            |model|::NodeTransportResult {
-                status: |model|::STATUS_CAPACITY_EXCEEDED,
-                result_node_index: |model|::INVALID_INDEX,
-                counts: counts
-            }
-        },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_work_stack } -> {
-            mutable work_stack: |dynamic_buffer|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
-            let outcome: |model|::NodeTransportResult = transport_proof_dag_slice(
+    let exact_slots: u64 = proof_dag_frame_bound(source_proofs, 0u64, 1u64);
+    let step_budget: u64 = |model|::transport_steps(exact_slots);
+    let selected_outcome: |model|::NodeTransportResult = match exact_slots <= 128u64 {
+        true -> {
+            mutable stack_frames: [|model|::WorkFrame; 128];
+            transport_proof_dag_slice(
                 policy,
                 instantiation,
                 specialization_values,
@@ -1933,12 +1971,55 @@ public machine local_transport_proof_dag(
                 transport_entries,
                 transport_buckets,
                 counts,
-                |dynamic_buffer|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
-                |model|::transport_steps(slots)
-            );
-            |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
-            outcome
-        }
+                @mutable stack_frames[..],
+                step_budget
+            )
+        },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<|model|::WorkFrame>(exact_slots) {
+                |dynamic_buffer|::CreateOutcome::Failed ->
+                    |model|::NodeTransportResult {
+                        status: |model|::STATUS_CAPACITY_EXCEEDED,
+                        result_node_index: |model|::INVALID_INDEX,
+                        counts: counts
+                    },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as created_work_stack } -> {
+                    mutable work_stack: |dynamic_buffer|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
+                    let outcome: |model|::NodeTransportResult = transport_proof_dag_slice(
+                        policy,
+                        instantiation,
+                        specialization_values,
+                        call_actuals,
+                        explicit_values,
+                        explicit_assumptions,
+                        explicit_axioms,
+                        source_terms,
+                        source_maths,
+                        source_props,
+                        source_prop_children,
+                        source_proofs,
+                        source_proof_children,
+                        source_def_axioms,
+                        source_lit_axioms,
+                        root_proof_index,
+                        dest_terms,
+                        dest_maths,
+                        dest_props,
+                        dest_prop_children,
+                        dest_proofs,
+                        dest_proof_children,
+                        dest_def_axioms,
+                        dest_lit_axioms,
+                        transport_entries,
+                        transport_buckets,
+                        counts,
+                        |dynamic_buffer|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
+                        step_budget
+                    );
+                    |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
+                    outcome
+                }
+            }
     };
     selected_outcome
 }
