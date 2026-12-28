@@ -45,6 +45,7 @@ pub mod proof_ledger;
 mod sections;
 #[path = "semantic_module/semantic_module.rs"]
 mod semantic_module;
+pub(crate) mod sorted_lookup;
 #[cfg(test)]
 mod spec_tag_tables;
 mod verification;

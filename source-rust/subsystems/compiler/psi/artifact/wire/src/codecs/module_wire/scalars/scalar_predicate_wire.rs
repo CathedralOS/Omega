@@ -110,19 +110,11 @@ pub(crate) fn decode(
     reader: &mut Reader<'_>,
     conditions: &mut ScalarConditions,
 ) -> Result<(), CodecError> {
-    let predicate_count =
-        usize::try_from(reader.count()?).map_err(|_| CodecError::UnexpectedEnd)?;
-    if predicate_count > reader.remaining() {
-        return Err(CodecError::UnexpectedEnd);
-    }
-    for _ in 0..predicate_count {
+    for _ in 0..super::super::super::super::wire::bounded_count(reader, 1)? {
         let subject = Subject::read(reader)?;
         let role = Role::read(reader)?;
         let description = reader.arc_str("scalar predicate description")?;
-        let node_count = usize::try_from(reader.count()?).map_err(|_| CodecError::UnexpectedEnd)?;
-        if node_count > reader.remaining() {
-            return Err(CodecError::UnexpectedEnd);
-        }
+        let node_count = super::super::super::super::wire::bounded_count(reader, 1)?;
         let mut nodes = Arena::new();
         let mut references = Vec::with_capacity(node_count);
         for _ in 0..node_count {

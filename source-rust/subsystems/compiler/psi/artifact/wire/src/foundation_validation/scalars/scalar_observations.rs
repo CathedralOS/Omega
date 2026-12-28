@@ -15,9 +15,9 @@ use terminal_semantics::{
     StructuralDeclarations, canonical_structural_path_tip, structural_read_scalar_type,
 };
 
-pub(crate) fn machine(
+pub(crate) fn machine<'machine>(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
-    machine: &TerminalMachine,
+    machine: &'machine TerminalMachine,
     scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
 ) -> Result<(), CodecError> {
     use terminal_semantics::ValueTypes;
@@ -91,7 +91,30 @@ pub(crate) fn machine(
             &value,
         )?;
     }
-    let mut scratch_scalars = Vec::new();
+    let mut scratch_scalars: Vec<(&'machine ScalarTerm, bool)> = Vec::new();
+    let mut validate_erased = |terms: &'machine [ScalarTerm]| -> Result<(), CodecError> {
+        if !terms.is_empty() {
+            scratch_scalars.clear();
+            scratch_scalars.extend(terms.iter().map(|term| (term, false)));
+            validate_terms_in_place(analyses, &mut scratch_scalars, None, &root, &value)?;
+        }
+        Ok(())
+    };
+    let validate_route_guards =
+        |routes: &[terminal_psi::CrashRouteBucket]| -> Result<(), CodecError> {
+            for route in routes.iter().flat_map(|row| &row.alternatives) {
+                if let terminal_psi::CrashRouteGuard::Predicate(predicate) = route {
+                    validate(
+                        analyses,
+                        Some(machine.id),
+                        predicate.proposition(),
+                        &root,
+                        &value,
+                    )?;
+                }
+            }
+            Ok(())
+        };
     for operation in machine.operations() {
         use terminal_psi::OperationKind;
         let (arguments, routes): (&[ScalarTerm], &[terminal_psi::CrashRouteBucket]) =
@@ -131,72 +154,26 @@ pub(crate) fn machine(
             } else {
                 (&[], &[])
             };
-        if !arguments.is_empty() {
-            scratch_scalars.clear();
-            scratch_scalars.extend(arguments.iter().map(|term| (term, false)));
-            validate_terms_in_place(analyses, &mut scratch_scalars, None, &root, &value)?;
-        }
-        for route in routes.iter().flat_map(|row| &row.alternatives) {
-            if let terminal_psi::CrashRouteGuard::Predicate(predicate) = route {
-                validate(
-                    analyses,
-                    Some(machine.id),
-                    predicate.proposition(),
-                    &root,
-                    &value,
-                )?;
-            }
-        }
+        validate_erased(arguments)?;
+        validate_route_guards(routes)?;
     }
     for block in &machine.blocks {
         use terminal_psi::Terminator;
         if let Some(invocation) = block.terminator.module_invocation() {
-            if !invocation.erased_arguments.is_empty() {
-                scratch_scalars.clear();
-                scratch_scalars
-                    .extend(invocation.erased_arguments.iter().map(|term| (term, false)));
-                validate_terms_in_place(analyses, &mut scratch_scalars, None, &root, &value)?;
-            }
-            for route in invocation
-                .crash_continuations
-                .iter()
-                .flat_map(|row| &row.alternatives)
-            {
-                if let terminal_psi::CrashRouteGuard::Predicate(predicate) = route {
-                    validate(
-                        analyses,
-                        Some(machine.id),
-                        predicate.proposition(),
-                        &root,
-                        &value,
-                    )?;
-                }
-            }
+            validate_erased(invocation.erased_arguments)?;
+            validate_route_guards(invocation.crash_continuations)?;
         }
         match &block.terminator {
             Terminator::Jump {
                 erased_arguments, ..
-            } if !erased_arguments.is_empty() => {
-                scratch_scalars.clear();
-                scratch_scalars.extend(erased_arguments.iter().map(|term| (term, false)));
-                validate_terms_in_place(analyses, &mut scratch_scalars, None, &root, &value)?;
-            }
+            } => validate_erased(erased_arguments)?,
             Terminator::Conditional {
                 when_true,
                 when_false,
                 ..
-            } if !when_true.erased_arguments.is_empty()
-                || !when_false.erased_arguments.is_empty() =>
-            {
-                scratch_scalars.clear();
-                scratch_scalars.extend(
-                    when_true
-                        .erased_arguments
-                        .iter()
-                        .chain(&when_false.erased_arguments)
-                        .map(|term| (term, false)),
-                );
-                validate_terms_in_place(analyses, &mut scratch_scalars, None, &root, &value)?;
+            } => {
+                validate_erased(&when_true.erased_arguments)?;
+                validate_erased(&when_false.erased_arguments)?;
             }
             Terminator::Crash { site_guard, .. } => {
                 for predicate in site_guard {
@@ -212,8 +189,6 @@ pub(crate) fn machine(
             Terminator::EliminateEmpty { .. }
             | Terminator::InvokeNoNormal { .. }
             | Terminator::ExternalCompletion { .. }
-            | Terminator::Jump { .. }
-            | Terminator::Conditional { .. }
             | Terminator::StructuralCase { .. }
             | Terminator::Return { .. }
             | Terminator::ReturnUnit { .. }
@@ -291,6 +266,19 @@ pub(in crate::foundation_validation) fn validate(
     validate_with_returned_stores(analyses, owner, proposition, None, root_type, value_type)
 }
 
+fn resolve_scoped_root(
+    bound_binders: &[(PlaceId, StructuralTypeId)],
+    root_type: &impl Fn(PlaceId) -> Option<StructuralTypeId>,
+    place: PlaceId,
+) -> Option<StructuralTypeId> {
+    bound_binders
+        .iter()
+        .rev()
+        .find(|(binder, _)| *binder == place)
+        .map(|(_, carrier)| *carrier)
+        .or_else(|| root_type(place))
+}
+
 pub(in crate::foundation_validation) fn validate_with_returned_stores(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     owner: Option<semantic_vocabulary::MachineId>,
@@ -315,27 +303,20 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
     let mut work = vec![ValidationStep::Proposition(proposition)];
     let mut bound_binders: Vec<(PlaceId, StructuralTypeId)> = Vec::new();
     let mut scalars = Vec::new();
+    let flush_scoped_scalars = |scalars: &mut Vec<(&ScalarTerm, bool)>,
+                                bound_binders: &[(PlaceId, StructuralTypeId)]|
+     -> Result<(), CodecError> {
+        if scalars.is_empty() {
+            return Ok(());
+        }
+        let scoped_root = |place| resolve_scoped_root(bound_binders, root_type, place);
+        validate_terms_in_place(analyses, scalars, returned_stores, &scoped_root, value_type)
+    };
     while let Some(step) = work.pop() {
         let proposition = match step {
             ValidationStep::Proposition(proposition) => proposition,
             ValidationStep::PopBinder => {
-                if !scalars.is_empty() {
-                    let scoped_root = |place| {
-                        bound_binders
-                            .iter()
-                            .rev()
-                            .find(|(binder, _)| *binder == place)
-                            .map(|(_, carrier)| *carrier)
-                            .or_else(|| root_type(place))
-                    };
-                    validate_terms_in_place(
-                        analyses,
-                        &mut scalars,
-                        returned_stores,
-                        &scoped_root,
-                        value_type,
-                    )?;
-                }
+                flush_scoped_scalars(&mut scalars, &bound_binders)?;
                 bound_binders.pop();
                 continue;
             }
@@ -360,12 +341,8 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
                 for value in &clause.values {
                     match (value.carrier, &value.operand) {
                         (ClauseCarrier::Structural(carrier), ClauseOperand::Input(subject)) => {
-                            let Some(root) = bound_binders
-                                .iter()
-                                .rev()
-                                .find(|(binder, _)| *binder == subject.root())
-                                .map(|(_, bound_carrier)| *bound_carrier)
-                                .or_else(|| root_type(subject.root()))
+                            let Some(root) =
+                                resolve_scoped_root(&bound_binders, root_type, subject.root())
                             else {
                                 return malformed("Identity input has no readable declared root");
                             };
@@ -462,23 +439,7 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
                 if analyses.types().find_declaration(*carrier).is_none() {
                     return malformed("universal proposition names an unknown carrier type");
                 }
-                if !scalars.is_empty() {
-                    let scoped_root = |place| {
-                        bound_binders
-                            .iter()
-                            .rev()
-                            .find(|(bound, _)| *bound == place)
-                            .map(|(_, bound_carrier)| *bound_carrier)
-                            .or_else(|| root_type(place))
-                    };
-                    validate_terms_in_place(
-                        analyses,
-                        &mut scalars,
-                        returned_stores,
-                        &scoped_root,
-                        value_type,
-                    )?;
-                }
+                flush_scoped_scalars(&mut scalars, &bound_binders)?;
                 bound_binders.push((*binder, *carrier));
                 work.push(ValidationStep::PopBinder);
                 work.push(ValidationStep::Proposition(body));
@@ -492,16 +453,7 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
             | Proposition::ContentConservation(_) => {}
         }
     }
-    if scalars.is_empty() {
-        return Ok(());
-    }
-    validate_terms_in_place(
-        analyses,
-        &mut scalars,
-        returned_stores,
-        root_type,
-        value_type,
-    )
+    flush_scoped_scalars(&mut scalars, &bound_binders)
 }
 
 // A normal guarantee describes the storage the caller regains. Resolve each
@@ -658,34 +610,25 @@ fn validate_terms_in_place(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use language_core::BindingRelevance;
+    use crate::semantic_module::entry_tests::{
+        plain_structural_case, plain_structural_field, plain_structural_parameter,
+        plain_structural_type,
+    };
     use semantic_vocabulary::{
         CanonicalStructuralPathSegment, ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue,
         ContentPlaceVersion, ContractId, IeeeFloatFormat, IeeeFloatValue, MachineId,
-        StructuralCaseId, StructuralCaseSubject, StructuralFieldId,
+        StructuralCaseSubject, StructuralFieldId,
     };
     use terminal_psi::{
-        LayoutApplicationId, MachineContract, StructuralCaseDeclaration,
-        StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
-        StructuralParameterDeclaration, StructuralRecordStorage, StructuralSumStorage,
-        StructuralTypeDeclaration, TerminalIdentityIndex,
+        LayoutApplicationId, MachineContract, StructuralFieldType, StructuralRecordStorage,
+        StructuralSumStorage, StructuralTypeDeclaration,
     };
 
     fn structural_decl(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
         StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            quotient_carrier: None,
-            id: StructuralTypeId::new(id).unwrap(),
-            identity: TerminalIdentityIndex(id as u32),
-            owns_linear_claim: false,
-            multiplicity: StructuralMultiplicity::Unrestricted,
             no_code_affine_cleanup: true,
             descriptor_cleanup: true,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape,
-            scalar_restriction: None,
-            requires: Vec::new(),
+            ..plain_structural_type(id, id as u32, shape)
         }
     }
 
@@ -699,12 +642,7 @@ mod tests {
             StructuralTypeShape::TargetSum {
                 storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
                 fields: Vec::new(),
-                cases: vec![StructuralCaseDeclaration {
-                    declaration_identity: Default::default(),
-                    id: StructuralCaseId::new(1).unwrap(),
-                    identity: TerminalIdentityIndex(10),
-                    fields: Vec::new(),
-                }],
+                cases: vec![plain_structural_case(1, 10, Vec::new())],
             },
         ));
         module
@@ -715,8 +653,8 @@ mod tests {
         let place_target_sum = PlaceId::new(1).unwrap();
         let place_opaque = PlaceId::new(2).unwrap();
         let root_type = |place| match place {
-            p if p == place_target_sum => Some(target_sum_id),
-            p if p == place_opaque => Some(opaque_id),
+            candidate if candidate == place_target_sum => Some(target_sum_id),
+            candidate if candidate == place_opaque => Some(opaque_id),
             _ => None,
         };
         let value_type = |_| None;
@@ -772,14 +710,12 @@ mod tests {
         let written_field = StructuralFieldId::new(1).unwrap();
         let sibling_field = StructuralFieldId::new(2).unwrap();
         let float_format = IeeeFloatFormat::Binary64;
-        let float_field = |id| StructuralFieldDeclaration {
-            declaration_identity: Default::default(),
-            inline_carrier: None,
-            id,
-            identity: TerminalIdentityIndex(id.get() as u32),
-            field_type: StructuralFieldType::Scalar(ScalarType::IeeeFloat(float_format)),
-            relevance: BindingRelevance::Relevant,
-            storage: None,
+        let float_field = |id: StructuralFieldId| {
+            plain_structural_field(
+                id.get(),
+                id.get() as u32,
+                StructuralFieldType::Scalar(ScalarType::IeeeFloat(float_format)),
+            )
         };
         module.types.structural_types.push(structural_decl(
             1,
@@ -793,16 +729,12 @@ mod tests {
         let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
         contract
             .structural_parameters
-            .push(StructuralParameterDeclaration {
+            .push(plain_structural_parameter(
                 place,
-                position: 0,
-                structural_type: record_id,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                access: StructuralAccess::WriteOnlyBorrow,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-            });
+                0,
+                record_id,
+                StructuralAccess::WriteOnlyBorrow,
+            ));
         contract.published_writes = Some(vec![(0, vec![written_field])]);
 
         let float_eq = |field_id, version| {

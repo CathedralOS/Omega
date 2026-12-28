@@ -348,23 +348,27 @@ pub(crate) fn write_hypothesis_pool_refs_with_scratch(
     write_hypothesis_pool_refs_from_indices(writer, scratch_indices, next_expected_new_id, previous)
 }
 
-/// Decodes one canonical prefix-shared hypothesis list, strictly rejecting
-/// non-canonical aliases (`code == 1` on empty `previous`, `code == 2` with
-/// full exact match, or `code >= 3` sharing element 0 with `previous`).
-pub(crate) fn read_hypothesis_pool_refs(
+fn decode_hypothesis_pool_refs_into<Index: Copy + PartialEq>(
     reader: &mut Reader<'_>,
     pool_len: usize,
     next_expected_new_id: &mut usize,
-    previous: &mut Vec<usize>,
-) -> Result<Vec<usize>, CodecError> {
+    previous: &mut Vec<Index>,
+    destination: &mut Vec<Index>,
+    convert: impl Fn(usize) -> Result<Index, CodecError>,
+) -> Result<(), CodecError> {
     let code = read_usize(reader)?;
-    let indices = match code {
-        0 => Vec::new(),
+    let start_len = destination.len();
+    match code {
+        0 => {
+            previous.clear();
+            return Ok(());
+        }
         1 => {
             if previous.is_empty() {
                 return Err(CodecError::NonCanonicalEncoding);
             }
-            previous.clone()
+            destination.extend_from_slice(previous);
+            return Ok(());
         }
         2 => {
             let shared_prefix = read_usize(reader)?
@@ -381,44 +385,58 @@ pub(crate) fn read_hypothesis_pool_refs(
             let total_len = shared_prefix
                 .checked_add(tail_len)
                 .ok_or(CodecError::NonCanonicalEncoding)?;
-            let mut result = Vec::with_capacity(total_len);
-            result.extend_from_slice(&previous[..shared_prefix]);
+            destination.reserve(total_len);
+            destination.extend_from_slice(&previous[..shared_prefix]);
             for _ in 0..tail_len {
-                result.push(read_hybrid_pool_index(
-                    reader,
-                    pool_len,
-                    next_expected_new_id,
-                )?);
+                let pool_index = read_hybrid_pool_index(reader, pool_len, next_expected_new_id)?;
+                destination.push(convert(pool_index)?);
             }
             // Canonicality: shared prefix must be maximal.
             if shared_prefix < previous.len()
                 && tail_len > 0
-                && result[shared_prefix] == previous[shared_prefix]
+                && destination[start_len + shared_prefix] == previous[shared_prefix]
             {
                 return Err(CodecError::NonCanonicalEncoding);
             }
-            result
         }
         disjoint_code => {
             let count = disjoint_code - 2;
             if count > reader.remaining() {
                 return Err(CodecError::UnexpectedEnd);
             }
-            let mut result = Vec::with_capacity(count);
+            destination.reserve(count);
             for _ in 0..count {
-                result.push(read_hybrid_pool_index(
-                    reader,
-                    pool_len,
-                    next_expected_new_id,
-                )?);
+                let pool_index = read_hybrid_pool_index(reader, pool_len, next_expected_new_id)?;
+                destination.push(convert(pool_index)?);
             }
-            if !previous.is_empty() && result[0] == previous[0] {
+            if !previous.is_empty() && destination[start_len] == previous[0] {
                 return Err(CodecError::NonCanonicalEncoding);
             }
-            result
         }
-    };
-    *previous = indices.clone();
+    }
+    previous.clear();
+    previous.extend_from_slice(&destination[start_len..]);
+    Ok(())
+}
+
+/// Decodes one canonical prefix-shared hypothesis list, strictly rejecting
+/// non-canonical aliases (`code == 1` on empty `previous`, `code == 2` with
+/// full exact match, or `code >= 3` sharing element 0 with `previous`).
+pub(crate) fn read_hypothesis_pool_refs(
+    reader: &mut Reader<'_>,
+    pool_len: usize,
+    next_expected_new_id: &mut usize,
+    previous: &mut Vec<usize>,
+) -> Result<Vec<usize>, CodecError> {
+    let mut indices = Vec::new();
+    decode_hypothesis_pool_refs_into(
+        reader,
+        pool_len,
+        next_expected_new_id,
+        previous,
+        &mut indices,
+        Ok,
+    )?;
     Ok(indices)
 }
 
@@ -518,13 +536,49 @@ pub(crate) fn parse_raw_seal_parts_into<'payload>(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
+fn write_pooled_seal_payload<Index>(
+    writer: &mut Writer,
+    unpacked_bytes: &[u8],
+    span_for: impl Fn(usize) -> Result<(usize, usize), CodecError>,
+    goal_index: usize,
+    assumption_indices: &[Index],
+    axiom_indices: &[Index],
+    index_to_usize: impl Fn(&Index) -> usize,
+    identity: EvidenceIdentity,
+    proof_system_marker: ProofSystemMarker,
+    bit_bytes: &[u8],
+    literal_bytes: &[u8],
+) -> Result<u32, CodecError> {
+    let (goal_start, goal_end_offset) = span_for(goal_index)?;
+    let goal_slice = &unpacked_bytes[goal_start..goal_end_offset];
+    let goal_end = u32::try_from(goal_slice.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
+    writer.bytes(goal_slice);
+    for indices in [assumption_indices, axiom_indices] {
+        write_usize(writer, indices.len())?;
+        for pool_index in indices {
+            let (start, end) = span_for(index_to_usize(pool_index))?;
+            let slice = &unpacked_bytes[start..end];
+            write_usize(writer, slice.len())?;
+            writer.bytes(slice);
+        }
+    }
+    write_uleb128(writer, identity.get());
+    writer.u16(proof_system_marker.get());
+    write_usize(writer, bit_bytes.len())?;
+    writer.bytes(bit_bytes);
+    write_usize(writer, literal_bytes.len())?;
+    writer.bytes(literal_bytes);
+    Ok(goal_end)
+}
+
 /// Rebuilds a canonical `ObligationEvidenceSeal` payload directly from validated
 /// pool byte spans and oracle bitstream slices (zero `Proposition` re-encoding).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_seal_payload_from_pool(
     unpacked_bytes: &[u8],
     pool_spans: &[(usize, usize)],
-    goal_idx: usize,
+    goal_index: usize,
     assumption_indices: &[usize],
     axiom_indices: &[usize],
     identity: EvidenceIdentity,
@@ -532,43 +586,32 @@ pub(crate) fn assemble_seal_payload_from_pool(
     bit_bytes: &[u8],
     literal_bytes: &[u8],
 ) -> Result<(Box<[u8]>, u32), CodecError> {
-    let (goal_start, goal_end_pos) = *pool_spans
-        .get(goal_idx)
+    let (goal_start, goal_end_offset) = *pool_spans
+        .get(goal_index)
         .ok_or(CodecError::NonCanonicalEncoding)?;
-    let goal_slice = &unpacked_bytes[goal_start..goal_end_pos];
-    let goal_end = u32::try_from(goal_slice.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
-
-    let estimated = goal_slice
-        .len()
+    let estimated = (goal_end_offset - goal_start)
         .saturating_add(bit_bytes.len())
         .saturating_add(literal_bytes.len())
         .saturating_add(32);
     let mut writer = Writer::with_capacity(estimated);
-    writer.bytes(goal_slice);
-    write_usize(&mut writer, assumption_indices.len())?;
-    for &pool_idx in assumption_indices {
-        let (start, end) = *pool_spans
-            .get(pool_idx)
-            .ok_or(CodecError::NonCanonicalEncoding)?;
-        let slice = &unpacked_bytes[start..end];
-        write_usize(&mut writer, slice.len())?;
-        writer.bytes(slice);
-    }
-    write_usize(&mut writer, axiom_indices.len())?;
-    for &pool_idx in axiom_indices {
-        let (start, end) = *pool_spans
-            .get(pool_idx)
-            .ok_or(CodecError::NonCanonicalEncoding)?;
-        let slice = &unpacked_bytes[start..end];
-        write_usize(&mut writer, slice.len())?;
-        writer.bytes(slice);
-    }
-    write_uleb128(&mut writer, identity.get());
-    writer.u16(proof_system_marker.get());
-    write_usize(&mut writer, bit_bytes.len())?;
-    writer.bytes(bit_bytes);
-    write_usize(&mut writer, literal_bytes.len())?;
-    writer.bytes(literal_bytes);
+    let goal_end = write_pooled_seal_payload(
+        &mut writer,
+        unpacked_bytes,
+        |pool_index| {
+            pool_spans
+                .get(pool_index)
+                .copied()
+                .ok_or(CodecError::NonCanonicalEncoding)
+        },
+        goal_index,
+        assumption_indices,
+        axiom_indices,
+        |&pool_index| pool_index,
+        identity,
+        proof_system_marker,
+        bit_bytes,
+        literal_bytes,
+    )?;
     Ok((writer.finish().into_boxed_slice(), goal_end))
 }
 
@@ -710,208 +753,111 @@ pub(super) fn decode_operation_evidence_payload_parts(
 // Constant-RAM Online Oracle Proof-Kernel Adapter (`proof-admission`)
 // ---------------------------------------------------------------------------
 
-fn to_online_proof_rule(
-    header: OracleRuleHeader,
-) -> terminal_semantics::proof_admission::OnlineProofRule {
-    use terminal_semantics::proof_admission::OnlineProofRule;
-    match header {
-        OracleRuleHeader::ValueEqualityTransport { equality_count } => {
-            OnlineProofRule::ValueEqualityTransport { equality_count }
+macro_rules! map_online_proof_rules {
+    (
+        unit: [$($unit:ident),+ $(,)?],
+        copy_fields: [$($copy_variant:ident { $copy_field:ident }),+ $(,)?],
+        arc_fields: [$($arc_variant:ident { $arc_field:ident }),+ $(,)?],
+    ) => {
+        fn to_online_proof_rule(
+            header: OracleRuleHeader,
+        ) -> terminal_semantics::proof_admission::OnlineProofRule {
+            use terminal_semantics::proof_admission::OnlineProofRule;
+            match header {
+                $(OracleRuleHeader::$unit => OnlineProofRule::$unit,)+
+                OracleRuleHeader::Primitive(judgment) => OnlineProofRule::Primitive(judgment),
+                $(OracleRuleHeader::$copy_variant { $copy_field } => {
+                    OnlineProofRule::$copy_variant { $copy_field }
+                })+
+                $(OracleRuleHeader::$arc_variant { $arc_field } => {
+                    OnlineProofRule::$arc_variant { $arc_field }
+                })+
+                OracleRuleHeader::IntegerOrderSubstitution {
+                    endpoint,
+                    order_mode,
+                } => OnlineProofRule::IntegerOrderSubstitution {
+                    endpoint,
+                    order_mode: order_mode as u8,
+                },
+            }
         }
-        OracleRuleHeader::PredicateDenotation => OnlineProofRule::PredicateDenotation,
-        OracleRuleHeader::Primitive(judgment) => OnlineProofRule::Primitive(judgment),
-        OracleRuleHeader::SemanticAxiom { index } => OnlineProofRule::SemanticAxiom { index },
-        OracleRuleHeader::Assumption { index } => OnlineProofRule::Assumption { index },
-        OracleRuleHeader::ConjunctionIntroduction { count } => {
-            OnlineProofRule::ConjunctionIntroduction { count }
+
+        fn from_online_proof_rule(
+            rule: &terminal_semantics::proof_admission::OnlineProofRule,
+        ) -> Result<OracleRuleHeader, terminal_semantics::proof_admission::ProofError> {
+            use terminal_semantics::proof_admission::OnlineProofRule;
+            Ok(match rule {
+                $(OnlineProofRule::$unit => OracleRuleHeader::$unit,)+
+                OnlineProofRule::Primitive(judgment) => OracleRuleHeader::Primitive(*judgment),
+                $(OnlineProofRule::$copy_variant { $copy_field } => {
+                    OracleRuleHeader::$copy_variant { $copy_field: *$copy_field }
+                })+
+                $(OnlineProofRule::$arc_variant { $arc_field } => {
+                    OracleRuleHeader::$arc_variant {
+                        $arc_field: std::sync::Arc::clone($arc_field),
+                    }
+                })+
+                OnlineProofRule::IntegerOrderSubstitution {
+                    endpoint,
+                    order_mode,
+                } => {
+                    let decoded_mode = SubstitutionOrderMode::from_choice(usize::from(*order_mode))
+                        .map_err(|_| {
+                            terminal_semantics::proof_admission::ProofError::RulePremiseMismatch(
+                                "malformed oracle proof bitstream",
+                            )
+                        })?;
+                    OracleRuleHeader::IntegerOrderSubstitution {
+                        endpoint: *endpoint,
+                        order_mode: decoded_mode,
+                    }
+                }
+            })
         }
-        OracleRuleHeader::ConjunctionElimination { conjunct } => {
-            OnlineProofRule::ConjunctionElimination { conjunct }
-        }
-        OracleRuleHeader::DisjunctionIntroduction { index } => {
-            OnlineProofRule::DisjunctionIntroduction { index }
-        }
-        OracleRuleHeader::DisjunctionElimination { branch_count } => {
-            OnlineProofRule::DisjunctionElimination { branch_count }
-        }
-        OracleRuleHeader::ImplicationIntroduction => OnlineProofRule::ImplicationIntroduction,
-        OracleRuleHeader::ImplicationElimination => OnlineProofRule::ImplicationElimination,
-        OracleRuleHeader::EqualityTransitivity { right_first } => {
-            OnlineProofRule::EqualityTransitivity { right_first }
-        }
-        OracleRuleHeader::EqualitySymmetry => OnlineProofRule::EqualitySymmetry,
-        OracleRuleHeader::IntegerOrderWeakening => OnlineProofRule::IntegerOrderWeakening,
-        OracleRuleHeader::IntegerOrderDiscreteness => OnlineProofRule::IntegerOrderDiscreteness,
-        OracleRuleHeader::IntegerMathOrderTranslation { addend } => {
-            OnlineProofRule::IntegerMathOrderTranslation { addend }
-        }
-        OracleRuleHeader::IntegerOrderAntisymmetry => OnlineProofRule::IntegerOrderAntisymmetry,
-        OracleRuleHeader::IntegerSubtractOrder => OnlineProofRule::IntegerSubtractOrder,
-        OracleRuleHeader::IntegerAddOrder => OnlineProofRule::IntegerAddOrder,
-        OracleRuleHeader::IntegerSubtractAntitone => OnlineProofRule::IntegerSubtractAntitone,
-        OracleRuleHeader::IntegerLessOrEqualTransitivity { right_first } => {
-            OnlineProofRule::IntegerLessOrEqualTransitivity { right_first }
-        }
-        OracleRuleHeader::IntegerStrictOrderTransitivity { right_first } => {
-            OnlineProofRule::IntegerStrictOrderTransitivity { right_first }
-        }
-        OracleRuleHeader::IntegerOrderSubstitution {
-            endpoint,
-            order_mode,
-        } => OnlineProofRule::IntegerOrderSubstitution {
-            endpoint,
-            order_mode: order_mode as u8,
-        },
-        OracleRuleHeader::IntegerAffineBound { witness } => {
-            OnlineProofRule::IntegerAffineBound { witness }
-        }
-        OracleRuleHeader::IntegerExactAddDefinitionBound { definition_axiom } => {
-            OnlineProofRule::IntegerExactAddDefinitionBound { definition_axiom }
-        }
-        OracleRuleHeader::IntegerExactSubtractDefinitionBound { definition_axiom } => {
-            OnlineProofRule::IntegerExactSubtractDefinitionBound { definition_axiom }
-        }
-        OracleRuleHeader::IntegerCastBound { witness } => {
-            OnlineProofRule::IntegerCastBound { witness }
-        }
-        OracleRuleHeader::IntegerCorrelatedForbiddenRoots { witness } => {
-            OnlineProofRule::IntegerCorrelatedForbiddenRoots { witness }
-        }
-        OracleRuleHeader::IntegerPowerOfTwoOrder => OnlineProofRule::IntegerPowerOfTwoOrder,
-        OracleRuleHeader::IeeeFloatOrderChain { count } => {
-            OnlineProofRule::IeeeFloatOrderChain { count }
-        }
-        OracleRuleHeader::FloatMeaningNormalization { count } => {
-            OnlineProofRule::FloatMeaningNormalization { count }
-        }
-        OracleRuleHeader::FloatIntegerConversion { has_computed } => {
-            OnlineProofRule::FloatIntegerConversion { has_computed }
-        }
-        OracleRuleHeader::IntegerFloatExact => OnlineProofRule::IntegerFloatExact,
-        OracleRuleHeader::StructuralCaseExhaustion => OnlineProofRule::StructuralCaseExhaustion,
-        OracleRuleHeader::IntegerMultiplyOrder => OnlineProofRule::IntegerMultiplyOrder,
-        OracleRuleHeader::IntegerMathRemainderZero { count } => {
-            OnlineProofRule::IntegerMathRemainderZero { count }
-        }
-    }
+    };
 }
 
-fn from_online_proof_rule(
-    rule: &terminal_semantics::proof_admission::OnlineProofRule,
-) -> Result<OracleRuleHeader, terminal_semantics::proof_admission::ProofError> {
-    use terminal_semantics::proof_admission::OnlineProofRule;
-    Ok(match rule {
-        OnlineProofRule::ValueEqualityTransport { equality_count } => {
-            OracleRuleHeader::ValueEqualityTransport {
-                equality_count: *equality_count,
-            }
-        }
-        OnlineProofRule::PredicateDenotation => OracleRuleHeader::PredicateDenotation,
-        OnlineProofRule::Primitive(judgment) => OracleRuleHeader::Primitive(*judgment),
-        OnlineProofRule::SemanticAxiom { index } => {
-            OracleRuleHeader::SemanticAxiom { index: *index }
-        }
-        OnlineProofRule::Assumption { index } => OracleRuleHeader::Assumption { index: *index },
-        OnlineProofRule::ConjunctionIntroduction { count } => {
-            OracleRuleHeader::ConjunctionIntroduction { count: *count }
-        }
-        OnlineProofRule::ConjunctionElimination { conjunct } => {
-            OracleRuleHeader::ConjunctionElimination {
-                conjunct: *conjunct,
-            }
-        }
-        OnlineProofRule::DisjunctionIntroduction { index } => {
-            OracleRuleHeader::DisjunctionIntroduction { index: *index }
-        }
-        OnlineProofRule::DisjunctionElimination { branch_count } => {
-            OracleRuleHeader::DisjunctionElimination {
-                branch_count: *branch_count,
-            }
-        }
-        OnlineProofRule::ImplicationIntroduction => OracleRuleHeader::ImplicationIntroduction,
-        OnlineProofRule::ImplicationElimination => OracleRuleHeader::ImplicationElimination,
-        OnlineProofRule::EqualityTransitivity { right_first } => {
-            OracleRuleHeader::EqualityTransitivity {
-                right_first: *right_first,
-            }
-        }
-        OnlineProofRule::EqualitySymmetry => OracleRuleHeader::EqualitySymmetry,
-        OnlineProofRule::IntegerOrderWeakening => OracleRuleHeader::IntegerOrderWeakening,
-        OnlineProofRule::IntegerOrderDiscreteness => OracleRuleHeader::IntegerOrderDiscreteness,
-        OnlineProofRule::IntegerMathOrderTranslation { addend } => {
-            OracleRuleHeader::IntegerMathOrderTranslation {
-                addend: std::sync::Arc::clone(addend),
-            }
-        }
-        OnlineProofRule::IntegerOrderAntisymmetry => OracleRuleHeader::IntegerOrderAntisymmetry,
-        OnlineProofRule::IntegerSubtractOrder => OracleRuleHeader::IntegerSubtractOrder,
-        OnlineProofRule::IntegerAddOrder => OracleRuleHeader::IntegerAddOrder,
-        OnlineProofRule::IntegerSubtractAntitone => OracleRuleHeader::IntegerSubtractAntitone,
-        OnlineProofRule::IntegerLessOrEqualTransitivity { right_first } => {
-            OracleRuleHeader::IntegerLessOrEqualTransitivity {
-                right_first: *right_first,
-            }
-        }
-        OnlineProofRule::IntegerStrictOrderTransitivity { right_first } => {
-            OracleRuleHeader::IntegerStrictOrderTransitivity {
-                right_first: *right_first,
-            }
-        }
-        OnlineProofRule::IntegerOrderSubstitution {
-            endpoint,
-            order_mode,
-        } => {
-            let decoded_mode = SubstitutionOrderMode::from_choice(usize::from(*order_mode))
-                .map_err(|_| {
-                    terminal_semantics::proof_admission::ProofError::RulePremiseMismatch(
-                        "malformed oracle proof bitstream",
-                    )
-                })?;
-            OracleRuleHeader::IntegerOrderSubstitution {
-                endpoint: *endpoint,
-                order_mode: decoded_mode,
-            }
-        }
-        OnlineProofRule::IntegerAffineBound { witness } => OracleRuleHeader::IntegerAffineBound {
-            witness: std::sync::Arc::clone(witness),
-        },
-        OnlineProofRule::IntegerExactAddDefinitionBound { definition_axiom } => {
-            OracleRuleHeader::IntegerExactAddDefinitionBound {
-                definition_axiom: *definition_axiom,
-            }
-        }
-        OnlineProofRule::IntegerExactSubtractDefinitionBound { definition_axiom } => {
-            OracleRuleHeader::IntegerExactSubtractDefinitionBound {
-                definition_axiom: *definition_axiom,
-            }
-        }
-        OnlineProofRule::IntegerCastBound { witness } => OracleRuleHeader::IntegerCastBound {
-            witness: std::sync::Arc::clone(witness),
-        },
-        OnlineProofRule::IntegerCorrelatedForbiddenRoots { witness } => {
-            OracleRuleHeader::IntegerCorrelatedForbiddenRoots {
-                witness: std::sync::Arc::clone(witness),
-            }
-        }
-        OnlineProofRule::IntegerPowerOfTwoOrder => OracleRuleHeader::IntegerPowerOfTwoOrder,
-        OnlineProofRule::IeeeFloatOrderChain { count } => {
-            OracleRuleHeader::IeeeFloatOrderChain { count: *count }
-        }
-        OnlineProofRule::FloatMeaningNormalization { count } => {
-            OracleRuleHeader::FloatMeaningNormalization { count: *count }
-        }
-        OnlineProofRule::FloatIntegerConversion { has_computed } => {
-            OracleRuleHeader::FloatIntegerConversion {
-                has_computed: *has_computed,
-            }
-        }
-        OnlineProofRule::IntegerFloatExact => OracleRuleHeader::IntegerFloatExact,
-        OnlineProofRule::StructuralCaseExhaustion => OracleRuleHeader::StructuralCaseExhaustion,
-        OnlineProofRule::IntegerMultiplyOrder => OracleRuleHeader::IntegerMultiplyOrder,
-        OnlineProofRule::IntegerMathRemainderZero { count } => {
-            OracleRuleHeader::IntegerMathRemainderZero { count: *count }
-        }
-    })
+map_online_proof_rules! {
+    unit: [
+        PredicateDenotation,
+        ImplicationIntroduction,
+        ImplicationElimination,
+        EqualitySymmetry,
+        IntegerOrderWeakening,
+        IntegerOrderDiscreteness,
+        IntegerOrderAntisymmetry,
+        IntegerSubtractOrder,
+        IntegerAddOrder,
+        IntegerSubtractAntitone,
+        IntegerPowerOfTwoOrder,
+        IntegerFloatExact,
+        StructuralCaseExhaustion,
+        IntegerMultiplyOrder,
+    ],
+    copy_fields: [
+        ValueEqualityTransport { equality_count },
+        SemanticAxiom { index },
+        Assumption { index },
+        ConjunctionIntroduction { count },
+        ConjunctionElimination { conjunct },
+        DisjunctionIntroduction { index },
+        DisjunctionElimination { branch_count },
+        EqualityTransitivity { right_first },
+        IntegerLessOrEqualTransitivity { right_first },
+        IntegerStrictOrderTransitivity { right_first },
+        IntegerExactAddDefinitionBound { definition_axiom },
+        IntegerExactSubtractDefinitionBound { definition_axiom },
+        IeeeFloatOrderChain { count },
+        FloatMeaningNormalization { count },
+        FloatIntegerConversion { has_computed },
+        IntegerMathRemainderZero { count },
+    ],
+    arc_fields: [
+        IntegerMathOrderTranslation { addend },
+        IntegerAffineBound { witness },
+        IntegerCastBound { witness },
+        IntegerCorrelatedForbiddenRoots { witness },
+    ],
 }
 
 struct OracleStreamAdapter<'wire, 'premises, 'scratch> {
@@ -1094,11 +1040,8 @@ pub(crate) fn write_seal_chunks(
     let base_digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
 
     // Verify all seal fingerprints (parallelized when large).
-    let single_threaded = total_seals < 256
-        || chunks.len() <= 1
-        || std::thread::available_parallelism().map_or(1, |count| count.get()) <= 1;
-    if single_threaded {
-        for chunk in &chunks {
+    let verify_chunks = |chunk_batch: &[&[ObligationEvidenceSeal]]| -> Result<(), CodecError> {
+        for chunk in chunk_batch {
             for seal in *chunk {
                 if compute_seal_fingerprint(
                     &base_digest,
@@ -1113,6 +1056,13 @@ pub(crate) fn write_seal_chunks(
                 }
             }
         }
+        Ok(())
+    };
+    let single_threaded = total_seals < 256
+        || chunks.len() <= 1
+        || std::thread::available_parallelism().map_or(1, |count| count.get()) <= 1;
+    if single_threaded {
+        verify_chunks(&chunks)?;
     } else {
         const TARGET_BATCH_SEALS: usize = 256;
         let mut batches: Vec<std::ops::Range<usize>> = Vec::new();
@@ -1134,25 +1084,7 @@ pub(crate) fn write_seal_chunks(
         }
         let slice_batches: Vec<&[&[ObligationEvidenceSeal]]> =
             batches.into_iter().map(|range| &chunks[range]).collect();
-        let checks = terminal_semantics::ordered_work::map_batches(slice_batches, |batch| {
-            for chunk in batch {
-                for seal in *chunk {
-                    if compute_seal_fingerprint(
-                        &base_digest,
-                        seal.machine,
-                        seal.obligation,
-                        &seal.payload,
-                    )? != seal.fingerprint
-                    {
-                        return Err(CodecError::MalformedMathematicalProofEvidence(
-                            "operation evidence seal fingerprint mismatch",
-                        ));
-                    }
-                }
-            }
-            Ok::<(), CodecError>(())
-        });
-        for result in checks {
+        for result in terminal_semantics::ordered_work::map_batches(slice_batches, verify_chunks) {
             result?;
         }
     }
@@ -1327,7 +1259,7 @@ pub(crate) fn with_seal_decode_scratch<ResultValue>(
 pub(crate) struct ParsedSealRow {
     pub(crate) machine: MachineId,
     pub(crate) obligation: ObligationId,
-    pub(crate) goal_idx: usize,
+    pub(crate) goal_index: usize,
     pub(crate) assumption_indices: Vec<usize>,
     pub(crate) axiom_indices: Vec<usize>,
     pub(crate) identity: EvidenceIdentity,
@@ -1336,145 +1268,17 @@ pub(crate) struct ParsedSealRow {
     pub(crate) literal_range: std::ops::Range<usize>,
 }
 
-/// Validates oracle bitstreams and assembles [`ObligationEvidenceSeal`]s in
-/// constant RAM per seal (zero `ProofNode` AST allocation), parallelizing
-/// across worker batches when large. When `expected_fingerprints` is `Some`,
-/// every seal's SHA-256 fingerprint is checked strictly against it; when `None`
-/// (Section 6), the seal's fingerprint is computed fresh.
-pub(crate) fn validate_and_materialize_pooled_seals(
-    unpacked: &[u8],
-    pool: &DecodedPropositionPool,
-    rows: &[ParsedSealRow],
-    bits_column: &[u8],
-    literals_column: &[u8],
-    expected_fingerprints: Option<&[u8]>,
-) -> Result<Vec<ObligationEvidenceSeal>, CodecError> {
-    let base_digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
-    let process_one = |row_index: usize,
-                       row: &ParsedSealRow,
-                       scratch: &mut SealDecodeScratch,
-                       assumptions_buf: &mut Vec<Proposition>,
-                       axioms_buf: &mut Vec<Proposition>|
-     -> Result<ObligationEvidenceSeal, CodecError> {
-        let goal = pool
-            .propositions
-            .get(row.goal_idx)
-            .ok_or(CodecError::NonCanonicalEncoding)?;
-        assumptions_buf.clear();
-        for &pool_idx in &row.assumption_indices {
-            assumptions_buf.push(
-                pool.propositions
-                    .get(pool_idx)
-                    .ok_or(CodecError::NonCanonicalEncoding)?
-                    .clone(),
-            );
-        }
-        axioms_buf.clear();
-        for &pool_idx in &row.axiom_indices {
-            axioms_buf.push(
-                pool.propositions
-                    .get(pool_idx)
-                    .ok_or(CodecError::NonCanonicalEncoding)?
-                    .clone(),
-            );
-        }
-        let bit_bytes = &bits_column[row.bit_range.clone()];
-        let literal_bytes = &literals_column[row.literal_range.clone()];
-        let _node_count = validate_oracle_proof_streams(
-            goal,
-            assumptions_buf,
-            axioms_buf,
-            bit_bytes,
-            literal_bytes,
-            &mut scratch.prop_scratch,
-            &mut scratch.scalar_scratch,
-            &mut scratch.integer_scratch,
-        )?;
-        let (payload, goal_end) = assemble_seal_payload_from_pool(
-            unpacked,
-            &pool.spans,
-            row.goal_idx,
-            &row.assumption_indices,
-            &row.axiom_indices,
-            row.identity,
-            row.proof_system_marker,
-            bit_bytes,
-            literal_bytes,
-        )?;
-        let computed =
-            compute_seal_fingerprint(&base_digest, row.machine, row.obligation, &payload)?;
-        if let Some(raw_fps) = expected_fingerprints {
-            let fp_offset = row_index * 32;
-            let expected = &raw_fps[fp_offset..fp_offset + 32];
-            if computed != expected {
-                return Err(CodecError::MalformedMathematicalProofEvidence(
-                    "operation evidence seal fingerprint mismatch",
-                ));
-            }
-        }
-        Ok(ObligationEvidenceSeal {
-            machine: row.machine,
-            obligation: row.obligation,
-            payload,
-            goal_end,
-            fingerprint: computed,
-        })
-    };
-
-    let single_threaded = rows.len() < 256
-        || std::thread::available_parallelism().map_or(1, |count| count.get()) <= 1;
-    if single_threaded {
-        return with_seal_decode_scratch(|scratch| {
-            let mut seals = Vec::with_capacity(rows.len());
-            let mut assumptions_buf = Vec::new();
-            let mut axioms_buf = Vec::new();
-            for (row_index, row) in rows.iter().enumerate() {
-                seals.push(process_one(
-                    row_index,
-                    row,
-                    scratch,
-                    &mut assumptions_buf,
-                    &mut axioms_buf,
-                )?);
-            }
-            Ok(seals)
-        });
-    }
-
-    const BATCH_SIZE: usize = 256;
-    let batches: Vec<(usize, &[ParsedSealRow])> = rows
-        .chunks(BATCH_SIZE)
-        .enumerate()
-        .map(|(batch_index, slice)| (batch_index * BATCH_SIZE, slice))
-        .collect();
-    let results = terminal_semantics::ordered_work::map_batches(batches, |(base_index, slice)| {
-        with_seal_decode_scratch(|scratch| {
-            let mut batch_seals = Vec::with_capacity(slice.len());
-            let mut assumptions_buf = Vec::new();
-            let mut axioms_buf = Vec::new();
-            for (local_index, row) in slice.iter().enumerate() {
-                batch_seals.push(process_one(
-                    base_index + local_index,
-                    row,
-                    scratch,
-                    &mut assumptions_buf,
-                    &mut axioms_buf,
-                )?);
-            }
-            Ok::<_, CodecError>(batch_seals)
-        })
-    });
-    let mut seals = Vec::with_capacity(rows.len());
-    for batch_result in results {
-        seals.extend(batch_result?);
-    }
-    Ok(seals)
-}
-
-pub(crate) fn read_seals(
-    bytes: &[u8],
-    mut accept: impl FnMut(ObligationEvidenceSeal) -> Result<(), CodecError>,
-) -> Result<crate::TerminalPsiIdentity, CodecError> {
+fn read_psioevd_envelope<'input>(
+    bytes: &'input [u8],
+) -> Result<
+    (
+        crate::TerminalPsiIdentity,
+        usize,
+        &'input [u8],
+        std::borrow::Cow<'input, [u8]>,
+    ),
+    CodecError,
+> {
     let mut reader = Reader::new_untracked(bytes);
     if reader.take(OPERATION_EVIDENCE_MAGIC.len())? != OPERATION_EVIDENCE_MAGIC {
         return Err(CodecError::InvalidMagic);
@@ -1491,16 +1295,213 @@ pub(crate) fn read_seals(
         program_fingerprint: crate::SemanticFingerprint::from_bytes(reader.array()?),
     };
     let count = reader.count()? as usize;
-    let expected_fp_bytes = count
+    let expected_fingerprint_bytes = count
         .checked_mul(32)
         .ok_or(CodecError::NonCanonicalEncoding)?;
-    let fingerprints = reader.take(expected_fp_bytes)?;
+    let fingerprints = reader.take(expected_fingerprint_bytes)?;
     let mut account = crate::LoadAccount::open(Default::default(), bytes.len())?;
-    let unpacked = crate::packed::read(&mut reader, &mut account)?;
+    let unpacked = crate::packed::read(&mut reader, &mut account)?.into_cow();
     if reader.remaining() != 0 {
         return Err(CodecError::TrailingBytes(reader.remaining()));
     }
+    Ok((module, count, fingerprints, unpacked))
+}
 
+pub(crate) fn read_marker_column(
+    reader: &mut Reader<'_>,
+    count: usize,
+) -> Result<Vec<ProofSystemMarker>, CodecError> {
+    let mut markers = Vec::with_capacity(count);
+    for _ in 0..count {
+        let raw_marker = read_uleb128(reader)?
+            .checked_add(1)
+            .and_then(|value| u16::try_from(value).ok())
+            .ok_or(CodecError::NonCanonicalEncoding)?;
+        markers.push(ProofSystemMarker::new(raw_marker).ok_or(
+            CodecError::MalformedStructuralFoundation("unsupported proof-system marker"),
+        )?);
+    }
+    Ok(markers)
+}
+
+pub(crate) fn read_len_ranges_column(
+    reader: &mut Reader<'_>,
+    count: usize,
+) -> Result<(Vec<std::ops::Range<usize>>, usize), CodecError> {
+    let mut ranges = Vec::with_capacity(count);
+    let mut total_bytes = 0usize;
+    for _ in 0..count {
+        let entry_len = read_usize(reader)?;
+        let entry_end = total_bytes
+            .checked_add(entry_len)
+            .ok_or(CodecError::NonCanonicalEncoding)?;
+        ranges.push(total_bytes..entry_end);
+        total_bytes = entry_end;
+    }
+    Ok((ranges, total_bytes))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn read_pooled_seal_rows(
+    reader: &mut Reader<'_>,
+    pool_len: usize,
+    machines: &[MachineId],
+    obligations: &[ObligationId],
+    identities: &[EvidenceIdentity],
+    markers: &[ProofSystemMarker],
+    bit_ranges: &[std::ops::Range<usize>],
+    literal_ranges: &[std::ops::Range<usize>],
+) -> Result<Vec<ParsedSealRow>, CodecError> {
+    let count = machines.len();
+    let mut rows = Vec::with_capacity(count);
+    let mut next_expected_new_id = 0usize;
+    let mut previous_assumptions = Vec::new();
+    let mut previous_axioms = Vec::new();
+    for row_index in 0..count {
+        let goal_index = read_hybrid_pool_index(reader, pool_len, &mut next_expected_new_id)?;
+        let assumption_indices = read_hypothesis_pool_refs(
+            reader,
+            pool_len,
+            &mut next_expected_new_id,
+            &mut previous_assumptions,
+        )?;
+        let axiom_indices = read_hypothesis_pool_refs(
+            reader,
+            pool_len,
+            &mut next_expected_new_id,
+            &mut previous_axioms,
+        )?;
+        rows.push(ParsedSealRow {
+            machine: machines[row_index],
+            obligation: obligations[row_index],
+            goal_index,
+            assumption_indices,
+            axiom_indices,
+            identity: identities[row_index],
+            proof_system_marker: markers[row_index],
+            bit_range: bit_ranges[row_index].clone(),
+            literal_range: literal_ranges[row_index].clone(),
+        });
+    }
+    if next_expected_new_id != pool_len {
+        return Err(CodecError::NonCanonicalEncoding);
+    }
+    Ok(rows)
+}
+
+/// Validates oracle bitstreams and assembles [`ObligationEvidenceSeal`]s in
+/// constant RAM per seal (zero `ProofNode` AST allocation), parallelizing
+/// across worker batches when large. When `expected_fingerprints` is `Some`,
+/// every seal's SHA-256 fingerprint is checked strictly against it; when `None`
+/// (Section 6), the seal's fingerprint is computed fresh.
+pub(crate) fn validate_and_materialize_pooled_seals(
+    unpacked: &[u8],
+    pool: &DecodedPropositionPool,
+    rows: &[ParsedSealRow],
+    bits_column: &[u8],
+    literals_column: &[u8],
+    expected_fingerprints: Option<&[u8]>,
+) -> Result<Vec<ObligationEvidenceSeal>, CodecError> {
+    let base_digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
+    let process_batch = |base_index: usize,
+                         slice: &[ParsedSealRow]|
+     -> Result<Vec<ObligationEvidenceSeal>, CodecError> {
+        with_seal_decode_scratch(|scratch| {
+            let mut batch_seals = Vec::with_capacity(slice.len());
+            let mut assumptions_scratch = Vec::new();
+            let mut axioms_scratch = Vec::new();
+            for (local_index, row) in slice.iter().enumerate() {
+                let row_index = base_index + local_index;
+                let goal = pool
+                    .propositions
+                    .get(row.goal_index)
+                    .ok_or(CodecError::NonCanonicalEncoding)?;
+                for (indices, destination) in [
+                    (&row.assumption_indices, &mut assumptions_scratch),
+                    (&row.axiom_indices, &mut axioms_scratch),
+                ] {
+                    destination.clear();
+                    for &pool_index in indices {
+                        destination.push(
+                            pool.propositions
+                                .get(pool_index)
+                                .ok_or(CodecError::NonCanonicalEncoding)?
+                                .clone(),
+                        );
+                    }
+                }
+                let bit_bytes = &bits_column[row.bit_range.clone()];
+                let literal_bytes = &literals_column[row.literal_range.clone()];
+                let _node_count = validate_oracle_proof_streams(
+                    goal,
+                    &assumptions_scratch,
+                    &axioms_scratch,
+                    bit_bytes,
+                    literal_bytes,
+                    &mut scratch.prop_scratch,
+                    &mut scratch.scalar_scratch,
+                    &mut scratch.integer_scratch,
+                )?;
+                let (payload, goal_end) = assemble_seal_payload_from_pool(
+                    unpacked,
+                    &pool.spans,
+                    row.goal_index,
+                    &row.assumption_indices,
+                    &row.axiom_indices,
+                    row.identity,
+                    row.proof_system_marker,
+                    bit_bytes,
+                    literal_bytes,
+                )?;
+                let computed =
+                    compute_seal_fingerprint(&base_digest, row.machine, row.obligation, &payload)?;
+                if let Some(raw_fingerprints) = expected_fingerprints {
+                    let fingerprint_offset = row_index * 32;
+                    if computed != raw_fingerprints[fingerprint_offset..fingerprint_offset + 32] {
+                        return Err(CodecError::MalformedMathematicalProofEvidence(
+                            "operation evidence seal fingerprint mismatch",
+                        ));
+                    }
+                }
+                batch_seals.push(ObligationEvidenceSeal {
+                    machine: row.machine,
+                    obligation: row.obligation,
+                    payload,
+                    goal_end,
+                    fingerprint: computed,
+                });
+            }
+            Ok(batch_seals)
+        })
+    };
+
+    const BATCH_SIZE: usize = 256;
+    if rows.len() < BATCH_SIZE
+        || std::thread::available_parallelism().map_or(1, |count| count.get()) <= 1
+    {
+        return process_batch(0, rows);
+    }
+
+    let batches: Vec<(usize, &[ParsedSealRow])> = rows
+        .chunks(BATCH_SIZE)
+        .enumerate()
+        .map(|(batch_index, slice)| (batch_index * BATCH_SIZE, slice))
+        .collect();
+    let results = terminal_semantics::ordered_work::map_batches(batches, |(base_index, slice)| {
+        process_batch(base_index, slice)
+    });
+    let mut seals = Vec::with_capacity(rows.len());
+    for batch_result in results {
+        seals.extend(batch_result?);
+    }
+    Ok(seals)
+}
+
+pub(crate) fn read_seals(
+    bytes: &[u8],
+    mut accept: impl FnMut(ObligationEvidenceSeal) -> Result<(), CodecError>,
+) -> Result<crate::TerminalPsiIdentity, CodecError> {
+    let (module, count, fingerprints, unpacked) = read_psioevd_envelope(bytes)?;
     let mut body_reader = Reader::new_untracked(&unpacked);
     let pool =
         with_seal_decode_scratch(|scratch| decode_proposition_pool(&mut body_reader, scratch))?;
@@ -1509,94 +1510,50 @@ pub(crate) fn read_seals(
         return Err(CodecError::UnexpectedEnd);
     }
 
-    let mut machines = Vec::with_capacity(count);
-    for _ in 0..count {
-        let raw = read_uleb128(&mut body_reader)?;
-        machines.push(
-            MachineId::new(raw).ok_or(CodecError::ZeroIdentity("operation evidence machine"))?,
-        );
-    }
-    let mut obligations = Vec::with_capacity(count);
-    for _ in 0..count {
-        let raw = read_uleb128(&mut body_reader)?;
-        obligations.push(
-            ObligationId::new(raw)
-                .ok_or(CodecError::ZeroIdentity("operation evidence obligation"))?,
-        );
-    }
-    let mut identities = Vec::with_capacity(count);
-    for _ in 0..count {
-        let raw = read_uleb128(&mut body_reader)?;
-        identities.push(
-            EvidenceIdentity::new(raw)
-                .ok_or(CodecError::ZeroIdentity("proof evidence identity"))?,
-        );
-    }
-    let mut markers = Vec::with_capacity(count);
-    for _ in 0..count {
-        let raw = read_uleb128(&mut body_reader)?
-            .checked_add(1)
-            .and_then(|value| u16::try_from(value).ok())
-            .ok_or(CodecError::NonCanonicalEncoding)?;
-        markers.push(ProofSystemMarker::new(raw).ok_or(
-            CodecError::MalformedStructuralFoundation("unsupported proof-system marker"),
-        )?);
-    }
-    let mut bit_ranges = Vec::with_capacity(count);
-    let mut total_bit_bytes = 0usize;
-    for _ in 0..count {
-        let bit_len = read_usize(&mut body_reader)?;
-        let bit_end = total_bit_bytes
-            .checked_add(bit_len)
-            .ok_or(CodecError::NonCanonicalEncoding)?;
-        bit_ranges.push(total_bit_bytes..bit_end);
-        total_bit_bytes = bit_end;
-    }
-    let mut literal_ranges = Vec::with_capacity(count);
-    let mut total_literal_bytes = 0usize;
-    for _ in 0..count {
-        let literal_len = read_usize(&mut body_reader)?;
-        let literal_end = total_literal_bytes
-            .checked_add(literal_len)
-            .ok_or(CodecError::NonCanonicalEncoding)?;
-        literal_ranges.push(total_literal_bytes..literal_end);
-        total_literal_bytes = literal_end;
+    fn read_nonzero_id_column<T>(
+        reader: &mut Reader<'_>,
+        count: usize,
+        make: fn(u64) -> Option<T>,
+        label: &'static str,
+    ) -> Result<Vec<T>, CodecError> {
+        let mut values = Vec::with_capacity(count);
+        for _ in 0..count {
+            values.push(make(read_uleb128(reader)?).ok_or(CodecError::ZeroIdentity(label))?);
+        }
+        Ok(values)
     }
 
-    let mut rows = Vec::with_capacity(count);
-    let mut next_expected_new_id = 0usize;
-    let mut prev_assumptions = Vec::new();
-    let mut prev_axioms = Vec::new();
-    for index in 0..count {
-        let goal_idx =
-            read_hybrid_pool_index(&mut body_reader, pool_len, &mut next_expected_new_id)?;
-        let assumption_indices = read_hypothesis_pool_refs(
-            &mut body_reader,
-            pool_len,
-            &mut next_expected_new_id,
-            &mut prev_assumptions,
-        )?;
-        let axiom_indices = read_hypothesis_pool_refs(
-            &mut body_reader,
-            pool_len,
-            &mut next_expected_new_id,
-            &mut prev_axioms,
-        )?;
-        rows.push(ParsedSealRow {
-            machine: machines[index],
-            obligation: obligations[index],
-            goal_idx,
-            assumption_indices,
-            axiom_indices,
-            identity: identities[index],
-            proof_system_marker: markers[index],
-            bit_range: bit_ranges[index].clone(),
-            literal_range: literal_ranges[index].clone(),
-        });
-    }
-    if next_expected_new_id != pool_len {
-        return Err(CodecError::NonCanonicalEncoding);
-    }
+    let machines = read_nonzero_id_column(
+        &mut body_reader,
+        count,
+        MachineId::new,
+        "operation evidence machine",
+    )?;
+    let obligations = read_nonzero_id_column(
+        &mut body_reader,
+        count,
+        ObligationId::new,
+        "operation evidence obligation",
+    )?;
+    let identities = read_nonzero_id_column(
+        &mut body_reader,
+        count,
+        EvidenceIdentity::new,
+        "proof evidence identity",
+    )?;
+    let markers = read_marker_column(&mut body_reader, count)?;
+    let (bit_ranges, total_bit_bytes) = read_len_ranges_column(&mut body_reader, count)?;
+    let (literal_ranges, total_literal_bytes) = read_len_ranges_column(&mut body_reader, count)?;
+    let rows = read_pooled_seal_rows(
+        &mut body_reader,
+        pool_len,
+        &machines,
+        &obligations,
+        &identities,
+        &markers,
+        &bit_ranges,
+        &literal_ranges,
+    )?;
     let bits_column = body_reader.take(total_bit_bytes)?;
     let literals_column = body_reader.take(total_literal_bytes)?;
     if body_reader.remaining() != 0 {
@@ -1644,66 +1601,14 @@ fn read_hypothesis_pool_refs_into_csr(
     previous: &mut Vec<u32>,
     flat_indices: &mut Vec<u32>,
 ) -> Result<(), CodecError> {
-    let code = read_usize(reader)?;
-    let start_len = flat_indices.len();
-    match code {
-        0 => {
-            previous.clear();
-            return Ok(());
-        }
-        1 => {
-            if previous.is_empty() {
-                return Err(CodecError::NonCanonicalEncoding);
-            }
-            flat_indices.extend_from_slice(previous);
-            return Ok(());
-        }
-        2 => {
-            let shared_prefix = read_usize(reader)?
-                .checked_add(1)
-                .ok_or(CodecError::NonCanonicalEncoding)?;
-            if shared_prefix > previous.len() {
-                return Err(CodecError::NonCanonicalEncoding);
-            }
-            let tail_len = read_bounded_count(reader, 1)?;
-            if shared_prefix == previous.len() && tail_len == 0 {
-                return Err(CodecError::NonCanonicalEncoding);
-            }
-            flat_indices.reserve(shared_prefix.saturating_add(tail_len));
-            flat_indices.extend_from_slice(&previous[..shared_prefix]);
-            for _ in 0..tail_len {
-                let pool_index = read_hybrid_pool_index(reader, pool_len, next_expected_new_id)?;
-                let compact_index =
-                    u32::try_from(pool_index).map_err(|_| CodecError::NonCanonicalEncoding)?;
-                flat_indices.push(compact_index);
-            }
-            if shared_prefix < previous.len()
-                && tail_len > 0
-                && flat_indices[start_len + shared_prefix] == previous[shared_prefix]
-            {
-                return Err(CodecError::NonCanonicalEncoding);
-            }
-        }
-        disjoint_code => {
-            let count = disjoint_code - 2;
-            if count > reader.remaining() {
-                return Err(CodecError::UnexpectedEnd);
-            }
-            flat_indices.reserve(count);
-            for _ in 0..count {
-                let pool_index = read_hybrid_pool_index(reader, pool_len, next_expected_new_id)?;
-                let compact_index =
-                    u32::try_from(pool_index).map_err(|_| CodecError::NonCanonicalEncoding)?;
-                flat_indices.push(compact_index);
-            }
-            if !previous.is_empty() && flat_indices[start_len] == previous[0] {
-                return Err(CodecError::NonCanonicalEncoding);
-            }
-        }
-    }
-    previous.clear();
-    previous.extend_from_slice(&flat_indices[start_len..]);
-    Ok(())
+    decode_hypothesis_pool_refs_into(
+        reader,
+        pool_len,
+        next_expected_new_id,
+        previous,
+        flat_indices,
+        |pool_index| u32::try_from(pool_index).map_err(|_| CodecError::NonCanonicalEncoding),
+    )
 }
 
 /// Validates and unpacks one machine's canonical `PSIOEVD\0` format-3 blob into
@@ -1716,39 +1621,11 @@ pub(crate) fn unpack_machine_psioevd_columns<'input>(
     bytes: &'input [u8],
     expected_module: crate::TerminalPsiIdentity,
 ) -> Result<UnpackedMachineSeals<'input>, CodecError> {
-    let mut reader = Reader::new_untracked(bytes);
-    if reader.take(OPERATION_EVIDENCE_MAGIC.len())? != OPERATION_EVIDENCE_MAGIC {
-        return Err(CodecError::InvalidMagic);
-    }
-    let marker = reader.u16()?;
-    if marker != OPERATION_EVIDENCE_FORMAT_MARKER {
-        return Err(CodecError::UnsupportedFormatMarker(marker));
-    }
-    let raw_vocabulary = reader.u16()?;
-    let vocabulary_marker = terminal_psi::VocabularyMarker::new(raw_vocabulary)
-        .ok_or(CodecError::UnsupportedVocabularyMarker(raw_vocabulary))?;
-    let module = crate::TerminalPsiIdentity {
-        vocabulary_marker,
-        program_fingerprint: crate::SemanticFingerprint::from_bytes(reader.array()?),
-    };
-    if module != expected_module {
-        return Err(CodecError::NonCanonicalEncoding);
-    }
-    let count = reader.count()? as usize;
-    if count != expected_seal_count as usize {
-        return Err(CodecError::NonCanonicalEncoding);
-    }
-    let expected_fp_bytes = count
-        .checked_mul(32)
-        .ok_or(CodecError::NonCanonicalEncoding)?;
-    let fingerprints = reader.take(expected_fp_bytes)?;
-    let mut account = crate::LoadAccount::open(Default::default(), bytes.len())?;
-    let unpacked_table = crate::packed::read(&mut reader, &mut account)?;
-    if reader.remaining() != 0 {
-        return Err(CodecError::TrailingBytes(reader.remaining()));
-    }
-    let unpacked = unpacked_table.into_cow();
-    if unpacked.len() > u32::MAX as usize {
+    let (module, count, fingerprints, unpacked) = read_psioevd_envelope(bytes)?;
+    if module != expected_module
+        || count != expected_seal_count as usize
+        || unpacked.len() > u32::MAX as usize
+    {
         return Err(CodecError::NonCanonicalEncoding);
     }
 
@@ -1794,8 +1671,7 @@ pub(crate) fn unpack_machine_psioevd_columns<'input>(
             .and_then(|slot_u64| slot_u64.checked_add(1))
             .ok_or(CodecError::NonCanonicalEncoding)?;
         for _ in 0..count {
-            let raw_machine = read_uleb128(&mut body_reader)?;
-            if raw_machine != expected_machine {
+            if read_uleb128(&mut body_reader)? != expected_machine {
                 return Err(CodecError::NonCanonicalEncoding);
             }
         }
@@ -1826,51 +1702,23 @@ pub(crate) fn unpack_machine_psioevd_columns<'input>(
         let mut identities = Vec::with_capacity(count);
         let mut identities_writer = Writer::with_capacity(count);
         for _ in 0..count {
-            let identity_raw = read_uleb128(&mut body_reader)?;
-            let identity = EvidenceIdentity::new(identity_raw)
+            let identity = EvidenceIdentity::new(read_uleb128(&mut body_reader)?)
                 .ok_or(CodecError::ZeroIdentity("proof evidence identity"))?;
             identities.push(identity);
             write_uleb128(&mut identities_writer, identity.get() - 1);
         }
 
         let markers_start = body_reader.offset() as u32;
-        let mut markers = Vec::with_capacity(count);
-        for _ in 0..count {
-            let raw_marker = read_uleb128(&mut body_reader)?
-                .checked_add(1)
-                .and_then(|value| u16::try_from(value).ok())
-                .ok_or(CodecError::NonCanonicalEncoding)?;
-            let marker = ProofSystemMarker::new(raw_marker).ok_or(
-                CodecError::MalformedStructuralFoundation("unsupported proof-system marker"),
-            )?;
-            markers.push(marker);
-        }
+        let markers = read_marker_column(&mut body_reader, count)?;
         let markers_end = body_reader.offset() as u32;
 
         let bit_lens_start = body_reader.offset() as u32;
-        let mut bit_ranges = Vec::with_capacity(count);
-        let mut total_bit_bytes = 0usize;
-        for _ in 0..count {
-            let bit_len = read_usize(&mut body_reader)?;
-            let bit_end = total_bit_bytes
-                .checked_add(bit_len)
-                .ok_or(CodecError::NonCanonicalEncoding)?;
-            bit_ranges.push(total_bit_bytes..bit_end);
-            total_bit_bytes = bit_end;
-        }
+        let (bit_ranges, total_bit_bytes) = read_len_ranges_column(&mut body_reader, count)?;
         let bit_lens_end = body_reader.offset() as u32;
 
         let literal_lens_start = body_reader.offset() as u32;
-        let mut literal_ranges = Vec::with_capacity(count);
-        let mut total_literal_bytes = 0usize;
-        for _ in 0..count {
-            let literal_len = read_usize(&mut body_reader)?;
-            let literal_end = total_literal_bytes
-                .checked_add(literal_len)
-                .ok_or(CodecError::NonCanonicalEncoding)?;
-            literal_ranges.push(total_literal_bytes..literal_end);
-            total_literal_bytes = literal_end;
-        }
+        let (literal_ranges, total_literal_bytes) =
+            read_len_ranges_column(&mut body_reader, count)?;
         let literal_lens_end = body_reader.offset() as u32;
 
         let mut goal_indices = Vec::with_capacity(count);
@@ -1881,34 +1729,32 @@ pub(crate) fn unpack_machine_psioevd_columns<'input>(
         assumption_offsets.push(0u32);
         axiom_offsets.push(0u32);
         let mut next_expected_new_id = 0usize;
-        let mut prev_assumptions = Vec::new();
-        let mut prev_axioms = Vec::new();
+        let mut previous_assumptions = Vec::new();
+        let mut previous_axioms = Vec::new();
         for _ in 0..count {
             let goal_index =
                 read_hybrid_pool_index(&mut body_reader, pool_len, &mut next_expected_new_id)?;
             goal_indices
                 .push(u32::try_from(goal_index).map_err(|_| CodecError::NonCanonicalEncoding)?);
-            read_hypothesis_pool_refs_into_csr(
-                &mut body_reader,
-                pool_len,
-                &mut next_expected_new_id,
-                &mut prev_assumptions,
-                &mut assumption_indices,
-            )?;
-            assumption_offsets.push(
-                u32::try_from(assumption_indices.len())
-                    .map_err(|_| CodecError::NonCanonicalEncoding)?,
-            );
-            read_hypothesis_pool_refs_into_csr(
-                &mut body_reader,
-                pool_len,
-                &mut next_expected_new_id,
-                &mut prev_axioms,
-                &mut axiom_indices,
-            )?;
-            axiom_offsets.push(
-                u32::try_from(axiom_indices.len()).map_err(|_| CodecError::NonCanonicalEncoding)?,
-            );
+            for (previous, indices, offsets) in [
+                (
+                    &mut previous_assumptions,
+                    &mut assumption_indices,
+                    &mut assumption_offsets,
+                ),
+                (&mut previous_axioms, &mut axiom_indices, &mut axiom_offsets),
+            ] {
+                read_hypothesis_pool_refs_into_csr(
+                    &mut body_reader,
+                    pool_len,
+                    &mut next_expected_new_id,
+                    previous,
+                    indices,
+                )?;
+                offsets.push(
+                    u32::try_from(indices.len()).map_err(|_| CodecError::NonCanonicalEncoding)?,
+                );
+            }
         }
         if next_expected_new_id != pool_len {
             return Err(CodecError::NonCanonicalEncoding);
@@ -1931,36 +1777,26 @@ pub(crate) fn unpack_machine_psioevd_columns<'input>(
         for seal_index in 0..count {
             payload_scratch.clear();
             let mut payload_writer = Writer::with_bytes(std::mem::take(&mut payload_scratch));
-            let (goal_start, goal_end_pos) = pool_spans[goal_indices[seal_index] as usize];
-            payload_writer.bytes(&unpacked[goal_start as usize..goal_end_pos as usize]);
-            let assumption_start = assumption_offsets[seal_index] as usize;
-            let assumption_end = assumption_offsets[seal_index + 1] as usize;
-            let seal_assumptions = &assumption_indices[assumption_start..assumption_end];
-            write_usize(&mut payload_writer, seal_assumptions.len())?;
-            for &pool_idx in seal_assumptions {
-                let (prop_start, prop_end) = pool_spans[pool_idx as usize];
-                let slice = &unpacked[prop_start as usize..prop_end as usize];
-                write_usize(&mut payload_writer, slice.len())?;
-                payload_writer.bytes(slice);
-            }
-            let axiom_start = axiom_offsets[seal_index] as usize;
-            let axiom_end = axiom_offsets[seal_index + 1] as usize;
-            let seal_axioms = &axiom_indices[axiom_start..axiom_end];
-            write_usize(&mut payload_writer, seal_axioms.len())?;
-            for &pool_idx in seal_axioms {
-                let (prop_start, prop_end) = pool_spans[pool_idx as usize];
-                let slice = &unpacked[prop_start as usize..prop_end as usize];
-                write_usize(&mut payload_writer, slice.len())?;
-                payload_writer.bytes(slice);
-            }
-            write_uleb128(&mut payload_writer, identities[seal_index].get());
-            payload_writer.u16(markers[seal_index].get());
-            let bit_bytes = &bits_column[bit_ranges[seal_index].clone()];
-            write_usize(&mut payload_writer, bit_bytes.len())?;
-            payload_writer.bytes(bit_bytes);
-            let literal_bytes = &literals_column[literal_ranges[seal_index].clone()];
-            write_usize(&mut payload_writer, literal_bytes.len())?;
-            payload_writer.bytes(literal_bytes);
+            let assumption_slice = &assumption_indices[assumption_offsets[seal_index] as usize
+                ..assumption_offsets[seal_index + 1] as usize];
+            let axiom_slice = &axiom_indices
+                [axiom_offsets[seal_index] as usize..axiom_offsets[seal_index + 1] as usize];
+            write_pooled_seal_payload(
+                &mut payload_writer,
+                &unpacked,
+                |pool_index| {
+                    let (start, end) = pool_spans[pool_index];
+                    Ok((start as usize, end as usize))
+                },
+                goal_indices[seal_index] as usize,
+                assumption_slice,
+                axiom_slice,
+                |&pool_index| pool_index as usize,
+                identities[seal_index],
+                markers[seal_index],
+                &bits_column[bit_ranges[seal_index].clone()],
+                &literals_column[literal_ranges[seal_index].clone()],
+            )?;
             payload_scratch = payload_writer.finish();
             let computed = compute_seal_fingerprint(
                 &base_digest,
@@ -1968,8 +1804,8 @@ pub(crate) fn unpack_machine_psioevd_columns<'input>(
                 obligations[seal_index],
                 &payload_scratch,
             )?;
-            let fp_offset = seal_index * 32;
-            if computed != fingerprints[fp_offset..fp_offset + 32] {
+            let fingerprint_offset = seal_index * 32;
+            if computed != fingerprints[fingerprint_offset..fingerprint_offset + 32] {
                 return Err(CodecError::MalformedMathematicalProofEvidence(
                     "operation evidence seal fingerprint mismatch",
                 ));
@@ -2104,80 +1940,20 @@ impl EncodedOperationEvidence {
 }
 
 pub(super) fn contains_machine_id(sorted_ids: &[MachineId], target: MachineId) -> bool {
-    let Some(&first) = sorted_ids.first() else {
-        return false;
-    };
-    if target <= first {
-        return target == first;
-    }
-    let last_index = sorted_ids.len() - 1;
-    let last = sorted_ids[last_index];
-    if target >= last {
-        return target == last;
-    }
-    if last_index <= 1 {
-        return false;
-    }
-    if let Some(slot) = target
-        .get()
-        .checked_sub(1)
-        .and_then(|slot| usize::try_from(slot).ok())
-        && sorted_ids.get(slot) == Some(&target)
-    {
-        return true;
-    }
-    if let Some(offset) = target
-        .get()
-        .checked_sub(first.get())
-        .and_then(|slot| usize::try_from(slot).ok())
-        && sorted_ids.get(offset) == Some(&target)
-    {
-        return true;
-    }
-    sorted_ids[1..last_index].binary_search(&target).is_ok()
+    crate::sorted_lookup::contains_dense_sorted(sorted_ids, target, |id| id.get())
 }
 
 fn contains_machine_in_slice(
     sorted_machines: &[terminal_psi::TerminalMachine],
     target: MachineId,
 ) -> bool {
-    let Some(first) = sorted_machines.first() else {
-        return false;
-    };
-    if target <= first.id {
-        return target == first.id;
-    }
-    let last_index = sorted_machines.len() - 1;
-    let last = &sorted_machines[last_index];
-    if target >= last.id {
-        return target == last.id;
-    }
-    if last_index <= 1 {
-        return false;
-    }
-    if let Some(slot) = target
-        .get()
-        .checked_sub(1)
-        .and_then(|slot| usize::try_from(slot).ok())
-        && sorted_machines
-            .get(slot)
-            .is_some_and(|candidate| candidate.id == target)
-    {
-        return true;
-    }
-    if let Some(offset) = target
-        .get()
-        .checked_sub(first.id.get())
-        .and_then(|slot| usize::try_from(slot).ok())
-        && sorted_machines
-            .get(offset)
-            .is_some_and(|candidate| candidate.id == target)
-    {
-        return true;
-    }
-    sorted_machines[1..last_index]
-        .binary_search_by_key(&target, |machine| machine.id)
-        .is_ok()
+    crate::sorted_lookup::find_dense_index_by_key(
+        sorted_machines,
+        target,
+        |machine| machine.id,
+        |id| id.get(),
+    )
+    .is_some()
 }
 
 impl EvidenceSeals {

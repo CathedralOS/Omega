@@ -3,11 +3,17 @@
 use semantic_vocabulary::{IntegerMathLiteral, IntegerMathTerm};
 
 use crate::CodecError;
-use crate::terms::scalar::{decode_scalar_term, decode_scalar_term_in, encode_scalar_term};
-use crate::terms::scalar_types::{decode_integer_type, encode_integer_type};
+use crate::terms::scalar::{
+    decode_scalar_term, decode_scalar_term_in, encode_scalar_term, try_decode_integer_leaf_bytes,
+    try_decode_value_leaf_bytes,
+};
+use crate::terms::scalar_types::{
+    decode_fixed_integer_type_bytes, decode_integer_type, encode_integer_type,
+    record_tracked_integer_type,
+};
 use crate::terms::table::{
     ChildSink, TableChildren, TermEncoding, TermTableScratch,
-    decode_term_table_with_count_and_scratch, encode_term_table,
+    decode_term_table_with_count_and_scratch, encode_term_table, reject_three_node_pair_handles,
 };
 use crate::wire::{Reader, Writer};
 
@@ -26,6 +32,47 @@ pub fn decode_integer_math_term(reader: &mut Reader<'_>) -> Result<IntegerMathTe
     })
 }
 
+#[inline(always)]
+fn decode_integer_math_literal(reader: &mut Reader<'_>) -> Result<IntegerMathLiteral, CodecError> {
+    if let Some(chunk) = reader.peek_chunk::<17>()
+        && chunk[0] <= 1
+    {
+        let negative = chunk[0] == 1;
+        let magnitude = u128::from_le_bytes(chunk[1..17].try_into().expect("16-byte slice"));
+        let literal = IntegerMathLiteral::new(negative, magnitude)
+            .map_err(CodecError::MalformedProposition)?;
+        reader.skip(17);
+        return Ok(literal);
+    }
+    let negative = match reader.u8()? {
+        0 => false,
+        1 => true,
+        bool_tag => return Err(CodecError::InvalidTag("Boolean", bool_tag)),
+    };
+    IntegerMathLiteral::new(negative, u128::from_le_bytes(reader.array()?))
+        .map_err(CodecError::MalformedProposition)
+}
+
+#[inline(always)]
+fn construct_integer_math_binary(
+    op_tag: u8,
+    left: Box<IntegerMathTerm>,
+    right: Box<IntegerMathTerm>,
+) -> IntegerMathTerm {
+    match op_tag {
+        3 => IntegerMathTerm::Add(left, right),
+        4 => IntegerMathTerm::Subtract(left, right),
+        5 => IntegerMathTerm::Multiply(left, right),
+        6 => IntegerMathTerm::ShiftLeft {
+            value: left,
+            count: right,
+        },
+        8 => IntegerMathTerm::Quotient(left, right),
+        9 => IntegerMathTerm::Remainder(left, right),
+        _ => unreachable!(),
+    }
+}
+
 #[inline]
 fn decode_integer_math_leaf(
     tag: u8,
@@ -33,34 +80,7 @@ fn decode_integer_math_leaf(
     scalar_scratch: &mut TermTableScratch<semantic_vocabulary::ScalarTerm>,
 ) -> Result<IntegerMathTerm, CodecError> {
     Ok(match tag {
-        1 => {
-            if let Some(chunk) = reader.peek_chunk::<17>()
-                && chunk[0] <= 1
-            {
-                let negative = chunk[0] == 1;
-                let magnitude = u128::from_le_bytes([
-                    chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7], chunk[8],
-                    chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14], chunk[15],
-                    chunk[16],
-                ]);
-                let literal = IntegerMathLiteral::new(negative, magnitude)
-                    .map_err(CodecError::MalformedProposition)?;
-                reader.skip(17);
-                IntegerMathTerm::IntegerLiteral(literal)
-            } else {
-                IntegerMathTerm::IntegerLiteral(
-                    IntegerMathLiteral::new(
-                        match reader.u8()? {
-                            0 => false,
-                            1 => true,
-                            bool_tag => return Err(CodecError::InvalidTag("Boolean", bool_tag)),
-                        },
-                        u128::from_le_bytes(reader.array()?),
-                    )
-                    .map_err(CodecError::MalformedProposition)?,
-                )
-            }
-        }
+        1 => IntegerMathTerm::IntegerLiteral(decode_integer_math_literal(reader)?),
         2 => IntegerMathTerm::MathValue {
             source_type: decode_integer_type(reader)?,
             value: reader.id("ValueId")?,
@@ -78,53 +98,31 @@ pub fn decode_integer_math_term_in(
     scalar_scratch: &mut TermTableScratch<semantic_vocabulary::ScalarTerm>,
 ) -> Result<IntegerMathTerm, CodecError> {
     if let Some(prefix) = reader.peek_chunk::<5>()
-        && prefix[0] == 1
-        && prefix[1] == 0
-        && prefix[2] == 0
-        && prefix[3] == 0
+        && prefix[..4] == [1, 0, 0, 0]
     {
         match prefix[4] {
             2 => {
                 if let Some(chunk) = reader.peek_chunk::<16>()
-                    && (chunk[5] == 1 || chunk[5] == 2)
+                    && let Some(source_type) =
+                        decode_fixed_integer_type_bytes(chunk[5], chunk[6], chunk[7])
+                    && let Some(value) = semantic_vocabulary::ValueId::new(u64::from_le_bytes(
+                        chunk[8..16].try_into().expect("8-byte slice"),
+                    ))
                 {
-                    let bits = u16::from_le_bytes([chunk[6], chunk[7]]);
-                    let raw_id = u64::from_le_bytes([
-                        chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14],
-                        chunk[15],
-                    ]);
-                    if (1..=128).contains(&bits)
-                        && let Some(value) = semantic_vocabulary::ValueId::new(raw_id)
-                    {
-                        let sign = if chunk[5] == 1 {
-                            semantic_vocabulary::IntegerSign::Signed
-                        } else {
-                            semantic_vocabulary::IntegerSign::Unsigned
-                        };
-                        if let Ok(source_type) = semantic_vocabulary::IntegerType::new(sign, bits) {
-                            reader.skip(16);
-                            if reader.tracks_integer_types() {
-                                crate::terms::scalar_types::record_tracked_integer_type(
-                                    reader,
-                                    source_type,
-                                )?;
-                            }
-                            return Ok(IntegerMathTerm::MathValue { source_type, value });
-                        }
+                    reader.skip(16);
+                    if reader.tracks_integer_types() {
+                        record_tracked_integer_type(reader, source_type)?;
                     }
+                    return Ok(IntegerMathTerm::MathValue { source_type, value });
                 }
             }
             1 => {
                 if let Some(chunk) = reader.peek_chunk::<22>()
                     && chunk[5] <= 1
                 {
-                    let negative = chunk[5] == 1;
-                    let magnitude = u128::from_le_bytes([
-                        chunk[6], chunk[7], chunk[8], chunk[9], chunk[10], chunk[11], chunk[12],
-                        chunk[13], chunk[14], chunk[15], chunk[16], chunk[17], chunk[18],
-                        chunk[19], chunk[20], chunk[21],
-                    ]);
-                    if let Ok(literal) = IntegerMathLiteral::new(negative, magnitude) {
+                    let magnitude =
+                        u128::from_le_bytes(chunk[6..22].try_into().expect("16-byte slice"));
+                    if let Ok(literal) = IntegerMathLiteral::new(chunk[5] == 1, magnitude) {
                         reader.skip(22);
                         return Ok(IntegerMathTerm::IntegerLiteral(literal));
                     }
@@ -132,82 +130,24 @@ pub fn decode_integer_math_term_in(
             }
             7 => {
                 if let Some(chunk) = reader.peek_chunk::<22>()
-                    && chunk[5] == 1
-                    && chunk[6] == 0
-                    && chunk[7] == 0
-                    && chunk[8] == 0
-                    && chunk[9] == 1
-                    && chunk[18] == 2
-                    && (chunk[19] == 1 || chunk[19] == 2)
+                    && chunk[5..10] == [1, 0, 0, 0, 1]
+                    && let Some(scalar) = try_decode_value_leaf_bytes(
+                        reader,
+                        chunk[10..18].try_into().expect("8-byte slice"),
+                        chunk[18..22].try_into().expect("4-byte slice"),
+                        22,
+                    )?
                 {
-                    let raw_id = u64::from_le_bytes([
-                        chunk[10], chunk[11], chunk[12], chunk[13], chunk[14], chunk[15],
-                        chunk[16], chunk[17],
-                    ]);
-                    let bits = u16::from_le_bytes([chunk[20], chunk[21]]);
-                    if (1..=128).contains(&bits)
-                        && let Some(value_id) = semantic_vocabulary::ValueId::new(raw_id)
-                    {
-                        let sign = if chunk[19] == 1 {
-                            semantic_vocabulary::IntegerSign::Signed
-                        } else {
-                            semantic_vocabulary::IntegerSign::Unsigned
-                        };
-                        if let Ok(integer) = semantic_vocabulary::IntegerType::new(sign, bits) {
-                            reader.skip(22);
-                            if reader.tracks_integer_types() {
-                                crate::terms::scalar_types::record_tracked_integer_type(
-                                    reader, integer,
-                                )?;
-                            }
-                            return Ok(IntegerMathTerm::Embed(Box::new(
-                                semantic_vocabulary::ScalarTerm::value(
-                                    value_id,
-                                    semantic_vocabulary::ScalarType::Integer(integer),
-                                ),
-                            )));
-                        }
-                    }
+                    return Ok(IntegerMathTerm::Embed(Box::new(scalar)));
                 } else if let Some(chunk) = reader.peek_chunk::<30>()
-                    && chunk[5] == 1
-                    && chunk[6] == 0
-                    && chunk[7] == 0
-                    && chunk[8] == 0
-                    && chunk[9] == 3
-                    && (chunk[10] == 1 || chunk[10] == 2)
-                    && (chunk[13] == 1 || chunk[13] == 2)
+                    && chunk[5..10] == [1, 0, 0, 0, 3]
+                    && let Some(scalar) = try_decode_integer_leaf_bytes(
+                        reader,
+                        chunk[10..30].try_into().expect("20-byte slice"),
+                        30,
+                    )?
                 {
-                    let bits = u16::from_le_bytes([chunk[11], chunk[12]]);
-                    if (1..=128).contains(&bits) {
-                        let sign = if chunk[10] == 1 {
-                            semantic_vocabulary::IntegerSign::Signed
-                        } else {
-                            semantic_vocabulary::IntegerSign::Unsigned
-                        };
-                        if let Ok(integer) = semantic_vocabulary::IntegerType::new(sign, bits) {
-                            let raw_value = u128::from_le_bytes([
-                                chunk[14], chunk[15], chunk[16], chunk[17], chunk[18], chunk[19],
-                                chunk[20], chunk[21], chunk[22], chunk[23], chunk[24], chunk[25],
-                                chunk[26], chunk[27], chunk[28], chunk[29],
-                            ]);
-                            let value = if chunk[13] == 1 {
-                                semantic_vocabulary::IntegerValue::Signed(raw_value as i128)
-                            } else {
-                                semantic_vocabulary::IntegerValue::Unsigned(raw_value)
-                            };
-                            if let Ok(scalar) =
-                                semantic_vocabulary::ScalarTerm::integer(integer, value)
-                            {
-                                reader.skip(30);
-                                if reader.tracks_integer_types() {
-                                    crate::terms::scalar_types::record_tracked_integer_type(
-                                        reader, integer,
-                                    )?;
-                                }
-                                return Ok(IntegerMathTerm::Embed(Box::new(scalar)));
-                            }
-                        }
-                    }
+                    return Ok(IntegerMathTerm::Embed(Box::new(scalar)));
                 }
             }
             _ => {}
@@ -241,37 +181,16 @@ fn decode_integer_math_term_multi_in(
             3..=6 | 8 | 9 => {
                 if reader.peek_chunk::<8>() == Some(&[0, 0, 0, 0, 1, 0, 0, 0]) {
                     reader.skip(8);
-                } else {
-                    let first_handle = reader.u32()?;
-                    if first_handle != 0 {
-                        return Err(if first_handle >= 2 {
-                            CodecError::TermTableForwardReference(IntegerMathTable::LABEL)
-                        } else {
-                            CodecError::NonCanonicalTermTable(IntegerMathTable::LABEL)
-                        });
-                    }
-                    let second_handle = reader.u32()?;
-                    if second_handle >= 2 {
-                        return Err(CodecError::TermTableForwardReference(
-                            IntegerMathTable::LABEL,
-                        ));
-                    }
-                    return Err(CodecError::NonCanonicalTermTable(IntegerMathTable::LABEL));
+                    return Ok(construct_integer_math_binary(
+                        op_tag,
+                        Box::new(left),
+                        Box::new(right),
+                    ));
                 }
-                let left = Box::new(left);
-                let right = Box::new(right);
-                return Ok(match op_tag {
-                    3 => IntegerMathTerm::Add(left, right),
-                    4 => IntegerMathTerm::Subtract(left, right),
-                    5 => IntegerMathTerm::Multiply(left, right),
-                    6 => IntegerMathTerm::ShiftLeft {
-                        value: left,
-                        count: right,
-                    },
-                    8 => IntegerMathTerm::Quotient(left, right),
-                    9 => IntegerMathTerm::Remainder(left, right),
-                    _ => unreachable!(),
-                });
+                return Err(reject_three_node_pair_handles(
+                    reader,
+                    IntegerMathTable::LABEL,
+                ));
             }
             1 | 2 | 7 => {
                 let _ = decode_integer_math_leaf(op_tag, reader, scalar_scratch)?;
@@ -399,50 +318,16 @@ fn read_integer_row_inner(
     children: &mut TableChildren<'_, IntegerMathTerm>,
     decode_scalar: impl FnOnce(&mut Reader<'_>) -> Result<semantic_vocabulary::ScalarTerm, CodecError>,
 ) -> Result<IntegerMathTerm, CodecError> {
-    let mut pair = |reader: &mut Reader<'_>| {
-        let (left, right) = children.take_two(reader)?;
-        Ok::<_, CodecError>((Box::new(left), Box::new(right)))
-    };
     Ok(match reader.u8()? {
         7 => IntegerMathTerm::Embed(Box::new(decode_scalar(reader)?)),
-        1 => IntegerMathTerm::IntegerLiteral(
-            IntegerMathLiteral::new(
-                match reader.u8()? {
-                    0 => false,
-                    1 => true,
-                    tag => return Err(CodecError::InvalidTag("Boolean", tag)),
-                },
-                u128::from_le_bytes(reader.array()?),
-            )
-            .map_err(CodecError::MalformedProposition)?,
-        ),
+        1 => IntegerMathTerm::IntegerLiteral(decode_integer_math_literal(reader)?),
         2 => IntegerMathTerm::MathValue {
             source_type: decode_integer_type(reader)?,
             value: reader.id("ValueId")?,
         },
-        3 => {
-            let (left, right) = pair(reader)?;
-            IntegerMathTerm::Add(left, right)
-        }
-        4 => {
-            let (left, right) = pair(reader)?;
-            IntegerMathTerm::Subtract(left, right)
-        }
-        5 => {
-            let (left, right) = pair(reader)?;
-            IntegerMathTerm::Multiply(left, right)
-        }
-        6 => {
-            let (value, count) = pair(reader)?;
-            IntegerMathTerm::ShiftLeft { value, count }
-        }
-        8 => {
-            let (left, right) = pair(reader)?;
-            IntegerMathTerm::Quotient(left, right)
-        }
-        9 => {
-            let (left, right) = pair(reader)?;
-            IntegerMathTerm::Remainder(left, right)
+        op_tag @ (3..=6 | 8 | 9) => {
+            let (left, right) = children.take_two(reader)?;
+            construct_integer_math_binary(op_tag, Box::new(left), Box::new(right))
         }
         tag => return Err(CodecError::InvalidTag("IntegerMathTerm", tag)),
     })

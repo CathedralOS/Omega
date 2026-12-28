@@ -1,16 +1,14 @@
 // Tests wire round-trips and receiving-side operand/result validation for task-register and segment-descriptor operations.
 
-use super::entry_tests::{identity_table, unit_machine};
+use super::entry_tests::{
+    identity_table, plain_structural_parameter, plain_structural_type, plain_value, unit_machine,
+    unsigned_type as unsigned,
+};
 use crate::{decode_module, encode_module};
 use semantic_vocabulary::{
-    IntegerSign, IntegerType, MachineId, OperationId, PlaceId, ScalarType, ServiceId,
-    StructuralPlaceKind, StructuralTypeId, ValueId,
+    MachineId, OperationId, PlaceId, ServiceId, StructuralPlaceKind, StructuralTypeId, ValueId,
 };
 use terminal_psi::*;
-
-fn unsigned(bits: u16) -> ScalarType {
-    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap())
-}
 
 fn task_module() -> TerminalModule {
     let machine_id = MachineId::new(1).unwrap();
@@ -42,19 +40,10 @@ fn task_module() -> TerminalModule {
             .types
             .structural_types
             .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                requires: Vec::new(),
-                id: StructuralTypeId::new(index as u64 + 1).unwrap(),
-                identity: TerminalIdentityIndex(index as u32 + 3),
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+                multiplicity: StructuralMultiplicity::Affine,
                 no_code_affine_cleanup: true,
                 descriptor_cleanup: true,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                scalar_restriction: None,
-                shape,
+                ..plain_structural_type(index as u64 + 1, index as u32 + 3, shape)
             });
     }
     let mut machine = unit_machine(machine_id);
@@ -72,18 +61,14 @@ fn task_module() -> TerminalModule {
         machine
             .parameter_order
             .push(BoundaryParameterKind::Structural);
-        machine
-            .structural_parameters
-            .push(StructuralParameterDeclaration {
-                place,
-                position: position as u32,
-                structural_type: StructuralTypeId::new(position as u64 + 1).unwrap(),
-                multiplicity: StructuralMultiplicity::Affine,
-                access,
-                qualifications: vec![],
-                projected_qualifications: vec![],
-                additional_input_qualifications: Vec::new(),
-            });
+        let mut parameter = plain_structural_parameter(
+            place,
+            position as u32,
+            StructuralTypeId::new(position as u64 + 1).unwrap(),
+            access,
+        );
+        parameter.multiplicity = StructuralMultiplicity::Affine;
+        machine.structural_parameters.push(parameter);
         machine.structural_places.push(StructuralPlaceDeclaration {
             id: place,
             kind: StructuralPlaceKind::Parameter {
@@ -92,11 +77,7 @@ fn task_module() -> TerminalModule {
         });
     }
     let selector = ValueId::new(1).unwrap();
-    machine.parameters.push(ValueDeclaration {
-        id: selector,
-        scalar_type: unsigned(16),
-        qualifications: Default::default(),
-    });
+    machine.parameters.push(plain_value(1, unsigned(16)));
     machine.parameter_order.push(BoundaryParameterKind::Scalar);
     machine
         .declared_service_reach
@@ -104,11 +85,7 @@ fn task_module() -> TerminalModule {
         .push(service);
     machine.blocks[0].operations.push(Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Scalar(ValueDeclaration {
-            id: ValueId::new(2).unwrap(),
-            scalar_type: unsigned(8),
-            qualifications: Default::default(),
-        }),
+        OperationResult::Scalar(plain_value(2, unsigned(8))),
         OperationKind::ActivateTaskRegister {
             service,
             entries: 5,
@@ -129,11 +106,7 @@ fn task_module() -> TerminalModule {
     ));
     machine.blocks[0].operations.push(Operation::unsuspended(
         OperationId::new(2).unwrap(),
-        OperationResult::Scalar(ValueDeclaration {
-            id: ValueId::new(3).unwrap(),
-            scalar_type: unsigned(16),
-            qualifications: Default::default(),
-        }),
+        OperationResult::Scalar(plain_value(3, unsigned(16))),
         OperationKind::ReadTaskRegister { service },
     ));
     // Task-register and segment fixtures inherit one explicit service

@@ -1,10 +1,13 @@
 // Tests wire round-trips and receiving-side validation for `FxState`, `PrivilegeExit`, sealed MSR writes, and hardware entry/exit constraints.
 
-use super::entry_tests::{identity_table, unit_machine};
+use super::entry_tests::{
+    assert_module_round_trip, identity_table, plain_structural_parameter, plain_structural_type,
+    plain_value, u32_type, u64_type, unit_machine,
+};
 use crate::{decode_module, encode_module};
 use semantic_vocabulary::{
-    EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, OperationId, PlaceId, ScalarType,
-    ServiceId, StructuralPlaceKind, StructuralTypeId, ValueId,
+    EdgeId, IntegerValue, MachineId, OperationId, PlaceId, ServiceId, StructuralPlaceKind,
+    StructuralTypeId, ValueId,
 };
 use terminal_psi::*;
 
@@ -12,46 +15,29 @@ fn fx_state_module(operation: FxStateOperation) -> TerminalModule {
     let machine_id = MachineId::new(1).unwrap();
     let mut module = TerminalModule::for_entry(machine_id);
     module.identities = identity_table(3);
-    let carrier = StructuralTypeId::new(1).unwrap();
-    module
-        .types
-        .structural_types
-        .push(StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            requires: Vec::new(),
-            id: carrier,
-            identity: TerminalIdentityIndex(3),
-            quotient_carrier: None,
-            owns_linear_claim: false,
-            multiplicity: StructuralMultiplicity::Affine,
-            no_code_affine_cleanup: true,
-            descriptor_cleanup: true,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
-                capacity: 512,
-                access: Some(StructuralAccess::MutableBorrow),
-            }),
-        });
+    let mut carrier = plain_structural_type(
+        1,
+        3,
+        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
+            capacity: 512,
+            access: Some(StructuralAccess::MutableBorrow),
+        }),
+    );
+    carrier.multiplicity = StructuralMultiplicity::Affine;
+    carrier.no_code_affine_cleanup = true;
+    carrier.descriptor_cleanup = true;
+    let carrier_id = carrier.id;
+    module.types.structural_types.push(carrier);
     let place = PlaceId::new(1).unwrap();
     let mut machine = unit_machine(machine_id);
     machine.declaration.as_mut().unwrap().parameter_types = vec![TerminalIdentityIndex(3)];
     machine
         .parameter_order
         .push(BoundaryParameterKind::Structural);
-    machine
-        .structural_parameters
-        .push(StructuralParameterDeclaration {
-            place,
-            position: 0,
-            structural_type: carrier,
-            multiplicity: StructuralMultiplicity::Affine,
-            access: StructuralAccess::MutableBorrow,
-            qualifications: vec![],
-            projected_qualifications: vec![],
-            additional_input_qualifications: Vec::new(),
-        });
+    let mut parameter =
+        plain_structural_parameter(place, 0, carrier_id, StructuralAccess::MutableBorrow);
+    parameter.multiplicity = StructuralMultiplicity::Affine;
+    machine.structural_parameters.push(parameter);
     machine.structural_places.push(StructuralPlaceDeclaration {
         id: place,
         kind: StructuralPlaceKind::Parameter { position: 0 },
@@ -74,60 +60,34 @@ fn privilege_exit_module(kind: PrivilegeExitKind) -> TerminalModule {
     module.identities = identity_table(5);
     let machine_control = ServiceId::new(1).unwrap();
     let interrupt_control = ServiceId::new(2).unwrap();
-    module.interfaces.services.push(ServiceDeclaration {
-        id: machine_control,
-        identity: TerminalIdentityIndex(4),
-        parents: vec![],
-    });
-    module.interfaces.services.push(ServiceDeclaration {
-        id: interrupt_control,
-        identity: TerminalIdentityIndex(5),
-        parents: vec![],
-    });
+    module.interfaces.services = vec![
+        ServiceDeclaration {
+            id: machine_control,
+            identity: TerminalIdentityIndex(4),
+            parents: vec![],
+        },
+        ServiceDeclaration {
+            id: interrupt_control,
+            identity: TerminalIdentityIndex(5),
+            parents: vec![],
+        },
+    ];
     let mut machine = unit_machine(machine_id);
-    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let u64_ty = u64_type();
     let restored_registers = if kind.restores_register_block() {
         let elem = StructuralTypeId::new(1).unwrap();
         let carrier = StructuralTypeId::new(2).unwrap();
-        module
-            .types
-            .structural_types
-            .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                requires: Vec::new(),
-                id: elem,
-                identity: TerminalIdentityIndex(2),
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                no_code_affine_cleanup: false,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                scalar_restriction: None,
-                shape: StructuralTypeShape::PrimitiveScalar(u64_ty),
-            });
-        module
-            .types
-            .structural_types
-            .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                requires: Vec::new(),
-                id: carrier,
-                identity: TerminalIdentityIndex(3),
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                no_code_affine_cleanup: false,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                scalar_restriction: None,
-                shape: StructuralTypeShape::FixedArray {
+        module.types.structural_types.extend([
+            plain_structural_type(1, 2, StructuralTypeShape::PrimitiveScalar(u64_ty)),
+            plain_structural_type(
+                2,
+                3,
+                StructuralTypeShape::FixedArray {
                     element: elem,
                     length: ArrayExtent::Literal(15),
                 },
-            });
+            ),
+        ]);
         let place = PlaceId::new(1).unwrap();
         machine.declaration.as_mut().unwrap().parameter_types = vec![TerminalIdentityIndex(3)];
         machine
@@ -135,16 +95,12 @@ fn privilege_exit_module(kind: PrivilegeExitKind) -> TerminalModule {
             .push(BoundaryParameterKind::Structural);
         machine
             .structural_parameters
-            .push(StructuralParameterDeclaration {
+            .push(plain_structural_parameter(
                 place,
-                position: 0,
-                structural_type: carrier,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                access: StructuralAccess::SharedBorrow,
-                qualifications: vec![],
-                projected_qualifications: vec![],
-                additional_input_qualifications: Vec::new(),
-            });
+                0,
+                carrier,
+                StructuralAccess::SharedBorrow,
+            ));
         machine.structural_places.push(StructuralPlaceDeclaration {
             id: place,
             kind: StructuralPlaceKind::Parameter { position: 0 },
@@ -157,20 +113,15 @@ fn privilege_exit_module(kind: PrivilegeExitKind) -> TerminalModule {
         None
     };
     let mut operands = Vec::new();
-    for idx in 1..=kind.input_count() as u64 {
-        let value = ValueId::new(idx).unwrap();
+    for index in 1..=kind.input_count() as u64 {
         machine.blocks[0].operations.push(Operation::unsuspended(
-            OperationId::new(idx).unwrap(),
-            OperationResult::Scalar(ValueDeclaration {
-                id: value,
-                scalar_type: u64_ty,
-                qualifications: Default::default(),
-            }),
+            OperationId::new(index).unwrap(),
+            OperationResult::Scalar(plain_value(index, u64_ty)),
             OperationKind::IntegerConstant {
-                value: IntegerValue::Unsigned(idx as u128),
+                value: IntegerValue::Unsigned(u128::from(index)),
             },
         ));
-        operands.push(value);
+        operands.push(ValueId::new(index).unwrap());
     }
     machine.blocks[0].terminator = Terminator::PrivilegeExit {
         edge: EdgeId::new(1).unwrap(),
@@ -197,9 +148,7 @@ fn refusal(module: &TerminalModule) -> String {
 #[test]
 fn fx_state_directions_round_trip_with_exact_512_byte_buffer() {
     for operation in [FxStateOperation::Save, FxStateOperation::Restore] {
-        let module = fx_state_module(operation);
-        let bytes = encode_module(&module).unwrap();
-        assert_eq!(decode_module(&bytes).unwrap(), module);
+        assert_module_round_trip(&fx_state_module(operation));
     }
 }
 
@@ -238,9 +187,7 @@ fn privilege_exit_terminators_round_trip_with_exact_u64_operands() {
         PrivilegeExitKind::InterruptReturnFullContext,
         PrivilegeExitKind::SystemReturnFullContext,
     ] {
-        let module = privilege_exit_module(kind);
-        let bytes = encode_module(&module).unwrap();
-        assert_eq!(decode_module(&bytes).unwrap(), module);
+        assert_module_round_trip(&privilege_exit_module(kind));
     }
 }
 
@@ -304,11 +251,10 @@ fn privilege_exit_receiving_rejects_wrong_arity_type_or_missing_service() {
     assert!(refusal(&wrong_arity).contains("operand count disagrees"));
 
     let mut wrong_type = privilege_exit_module(PrivilegeExitKind::SystemReturn);
-    let u32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
     if let OperationResult::Scalar(decl) =
         &mut wrong_type.machines[0].blocks[0].operations[0].result
     {
-        decl.scalar_type = u32_ty;
+        decl.scalar_type = u32_type();
     }
     assert!(refusal(&wrong_type).contains("u64 scalars"));
 
@@ -325,16 +271,11 @@ fn privilege_exit_receiving_rejects_wrong_arity_type_or_missing_service() {
 #[test]
 fn sealed_msr_entry_write_round_trips_and_rejects_unknown_target_machine() {
     let mut module = privilege_exit_module(PrivilegeExitKind::SystemReturn);
-    let u32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
     let index_val = ValueId::new(10).unwrap();
     module.machines[0].blocks[0].operations = vec![
         Operation::unsuspended(
             OperationId::new(1).unwrap(),
-            OperationResult::Scalar(ValueDeclaration {
-                id: index_val,
-                scalar_type: u32_ty,
-                qualifications: Default::default(),
-            }),
+            OperationResult::Scalar(plain_value(10, u32_type())),
             OperationKind::IntegerConstant {
                 value: IntegerValue::Unsigned(3221225602),
             },
@@ -355,8 +296,7 @@ fn sealed_msr_entry_write_round_trips_and_rejects_unknown_target_machine() {
     module.machines[0].blocks[0].terminator = unit_machine(MachineId::new(1).unwrap()).blocks[0]
         .terminator
         .clone();
-    let bytes = encode_module(&module).unwrap();
-    assert_eq!(decode_module(&bytes).unwrap(), module);
+    assert_module_round_trip(&module);
 
     let mut missing_target = module;
     if let OperationKind::RegisterAccess {
@@ -380,8 +320,7 @@ fn hardware_entry_exit_round_trips_and_rejects_mismatched_target_terminator_or_f
     idt_module.machines[0].blocks[0].assembly_exit = Some(
         AssemblyExitConstraint::HardwareEntryExit(AssemblyHardwareEntry::IdtNoErrorCode),
     );
-    let bytes = encode_module(&idt_module).unwrap();
-    assert_eq!(decode_module(&bytes).unwrap(), idt_module);
+    assert_module_round_trip(&idt_module);
 
     // Negative twin 1: non-x86_64 target requirement must reject.
     let mut wrong_target = idt_module.clone();
@@ -405,23 +344,16 @@ fn hardware_entry_exit_round_trips_and_rejects_mismatched_target_terminator_or_f
 
     // Positive twin: Syscall hardware entry with `(user_rip, user_rflags, user_rsp)` u64 params.
     let mut syscall_module = privilege_exit_module(PrivilegeExitKind::SystemReturn);
-    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     syscall_module.machines[0].assembly_target_requirement = RegisterTargetApplicability::X86_64;
     syscall_module.machines[0].contract.parameters = [101u64, 102, 103]
         .into_iter()
-        .map(|raw| ValueDeclaration {
-            id: ValueId::new(raw).unwrap(),
-            scalar_type: u64_ty,
-            qualifications: Default::default(),
-        })
+        .map(|raw| plain_value(raw, u64_type()))
         .collect();
-    syscall_module.machines[0].contract.parameter_order =
-        vec![terminal_psi::BoundaryParameterKind::Scalar; 3];
+    syscall_module.machines[0].contract.parameter_order = vec![BoundaryParameterKind::Scalar; 3];
     syscall_module.machines[0].blocks[0].assembly_exit = Some(
         AssemblyExitConstraint::HardwareEntryExit(AssemblyHardwareEntry::Syscall),
     );
-    let bytes = encode_module(&syscall_module).unwrap();
-    assert_eq!(decode_module(&bytes).unwrap(), syscall_module);
+    assert_module_round_trip(&syscall_module);
 
     // Negative twin 4: Syscall with 2 scalar parameters (wrong arrival count) must reject.
     let mut bad_syscall = syscall_module;

@@ -1,24 +1,32 @@
 // Wire round-trip and negative-mutation tests for routed scalar qualifications, declaration contracts, and closed-reach callback telescopes.
 
-use super::entry_tests::{identity_table, unit_machine};
+use super::entry_tests::{
+    assert_module_round_trip, assert_raw_decode_err, assert_unsupported_format_marker, i64_type,
+    identity_table, plain_boundary_machine, plain_value, unit_machine,
+};
 use super::module_wire::encode_raw;
-use crate::{decode_module, encode_module, semantic_fingerprint};
+use crate::{CodecError, decode_module, encode_module, semantic_fingerprint};
 use semantic_vocabulary::{
-    DomainSemanticId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, ObligationId,
-    Proposition, ScalarDomainId, ScalarQualificationSetId, ScalarTerm, ScalarType, ValueId,
+    BoundaryMachineId, CrashCause, DomainSemanticId, EdgeId, IntegerValue, MachineId, ObligationId,
+    OperationId, Proposition, ScalarDomainId, ScalarQualificationSetId, ScalarTerm, ScalarType,
+    Termination, ValueId,
 };
 use terminal_psi::{
-    BoundaryCompletion, BoundaryDeclarationRole, BoundaryParameterKind, BoundaryRequirementKind,
-    CheckedMachineSpecialization, ClosedReachApplication, ContractClause,
-    NominalDeclarationIdentity, ScalarDomainDeclaration, ScalarDomainEstablishmentRoute,
-    ScalarDomainPredicate, ScalarQualificationSet, ScalarReturnOrigin, ScalarReturnQualification,
-    ScalarReturnSite, TerminalIdentityIndex, TerminalMachineResult, TerminalModule, Terminator,
+    BoundaryMachineResult, BoundaryRequirementKind, CallSite, CheckedBoundaryCallable,
+    CheckedBoundaryExecution, CheckedMachineSpecialization, ClosedForwardedBoundaryCall,
+    ClosedReachApplication, ClosedReachArgument, ClosedReachMachineBinding, ClosedReachParameter,
+    ContractClause, ContractDependency, CrashRouteBucket, CrashRouteGuard,
+    NominalDeclarationIdentity, Operation, OperationKind, OperationResult, ScalarDomainDeclaration,
+    ScalarDomainEstablishmentRoute, ScalarDomainPredicate, ScalarQualificationSet,
+    ScalarReturnOrigin, ScalarReturnQualification, ScalarReturnSite, TerminalBoundaryEnvelope,
+    TerminalCallableEnvelope, TerminalCallableTermination, TerminalIdentityIndex,
+    TerminalIdentityTableBuilder, TerminalMachineResult, TerminalModule, Terminator,
     ValueDeclaration,
 };
 
 fn module() -> TerminalModule {
     let machine_id = MachineId::new(1).unwrap();
-    let scalar_type = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+    let scalar_type = i64_type();
     let subject = ValueId::new(1).unwrap();
     let result = ValueId::new(2).unwrap();
     let domain = ScalarDomainId::new(1).unwrap();
@@ -33,21 +41,18 @@ fn module() -> TerminalModule {
             scalar_type,
         },
     );
-    let guarantee = predicate.clone();
-    let guarantee = guarantee.remapped_value_ids(|_| result).unwrap();
+    let guarantee = predicate.clone().remapped_value_ids(|_| result).unwrap();
     let mut machine = unit_machine(machine_id);
-    machine.declaration.as_mut().unwrap().callable = TerminalIdentityIndex(3);
-    machine.declaration.as_mut().unwrap().semantic_declaration = TerminalIdentityIndex(1);
-    machine.parameter_order.push(BoundaryParameterKind::Scalar);
-    machine.parameters.push(ValueDeclaration {
-        id: subject,
-        scalar_type,
-        qualifications: ScalarQualificationSetId::ZERO,
-    });
+    let declaration = machine.declaration.as_mut().unwrap();
+    declaration.callable = TerminalIdentityIndex(3);
+    declaration.semantic_declaration = TerminalIdentityIndex(1);
+    machine
+        .parameter_order
+        .push(terminal_psi::BoundaryParameterKind::Scalar);
+    machine.parameters.push(plain_value(1, scalar_type));
     machine.result = TerminalMachineResult::Scalar(ValueDeclaration {
-        id: result,
-        scalar_type,
         qualifications,
+        ..plain_value(2, scalar_type)
     });
     machine.blocks[0].terminator = Terminator::Return {
         edge: EdgeId::new(1).unwrap(),
@@ -116,17 +121,102 @@ fn qualify_input(module: &mut TerminalModule) {
         .proposition
         .clone();
     let machine = &mut module.machines[0];
-    let input = &mut machine.parameters[0];
-    input.qualifications = qualifications;
-    let predicate = predicate.remapped_value_ids(|_| input.id).unwrap();
-    machine.requires.push(predicate);
+    let input_id = machine.parameters[0].id;
+    machine.parameters[0].qualifications = qualifications;
+    machine
+        .requires
+        .push(predicate.remapped_value_ids(|_| input_id).unwrap());
+}
+
+fn recompute_template_commitment(application: &mut ClosedReachApplication) {
+    application.template_commitment = terminal_psi::closed_reach_template_commitment(
+        application.template_base_commitment,
+        application.parameters(),
+        &application.suspension_dependency,
+        &application.blocking_dependency,
+        &application.crash_dependencies,
+        &application.termination_dependency,
+        &application.write_frame_dependency,
+        |_| None,
+        |_, _| Err("unused"),
+    )
+    .unwrap();
+}
+
+fn plain_closed_reach_application(
+    template_identity: TerminalIdentityIndex,
+    template_base_commitment: [u8; 32],
+    specialization_commitment: [u8; 32],
+    parameter_kinds: Vec<u8>,
+    telescope: Vec<ClosedReachParameter>,
+) -> ClosedReachApplication {
+    let mut application = ClosedReachApplication {
+        template_identity,
+        template_base_commitment,
+        template_commitment: [0; 32],
+        suspension_dependency: false.into(),
+        blocking_dependency: false.into(),
+        crash_dependencies: [false.into(), false.into()],
+        termination_dependency: true.into(),
+        write_frame_dependency: None,
+        specialization_commitment,
+        parameter_kinds,
+        telescope,
+        capture: None,
+        reach_dependency: Default::default(),
+        calls: Vec::new(),
+        forwarded_calls: Vec::new(),
+        forwarded_boundary_calls: Vec::new(),
+    };
+    recompute_template_commitment(&mut application);
+    application
+}
+
+fn plain_machine_binding(
+    selected_identity: TerminalIdentityIndex,
+    selected_contract_commitment: [u8; 32],
+) -> ClosedReachMachineBinding {
+    ClosedReachMachineBinding {
+        nominal_requirement: None,
+        requirement_parameter_kinds: Vec::new(),
+        requirement_arguments: Vec::new(),
+        upper_bound: Some(Vec::new()),
+        upper_bound_may_suspend: false,
+        upper_bound_may_block: false,
+        upper_bound_crashes: [true, true],
+        upper_bound_terminates: false,
+        selected_may_suspend: false,
+        selected_may_block: false,
+        selected_crashes: [false, false],
+        selected_terminates: false,
+        selected_identity,
+        selected_contract_commitment,
+        selected_reach: Vec::new(),
+        selected_writes: None,
+        callee: None,
+        schema: None,
+    }
+}
+
+fn plain_specialization(
+    template_identity: TerminalIdentityIndex,
+    template_callable: TerminalIdentityIndex,
+    commitment: [u8; 32],
+) -> CheckedMachineSpecialization {
+    CheckedMachineSpecialization {
+        capture: None,
+        template_entry: NominalDeclarationIdentity::new(template_identity),
+        template: NominalDeclarationIdentity::new(template_identity),
+        template_callable,
+        template_semantic_declaration: template_identity,
+        commitment,
+    }
 }
 
 #[test]
 fn routed_scalar_result_round_trips_and_commits_predicate_and_origin() {
     let module = module();
-    let bytes = encode_module(&module).unwrap();
-    assert_eq!(decode_module(&bytes).unwrap(), module);
+    assert_module_round_trip(&module);
     let original = semantic_fingerprint(&module).unwrap();
     let mut changed = module.clone();
     changed.types.scalar_qualifications.domains[0]
@@ -135,79 +225,40 @@ fn routed_scalar_result_round_trips_and_commits_predicate_and_origin() {
         .unwrap()
         .proposition = Proposition::Truth;
     assert_ne!(semantic_fingerprint(&changed).unwrap(), original);
-    let mut changed = module.clone();
+    let mut changed = module;
     changed.types.scalar_qualifications.returns[0].origins = vec![ScalarReturnOrigin::Forwarded];
     assert_ne!(semantic_fingerprint(&changed).unwrap(), original);
 }
 
 #[test]
 fn scalar_boundary_result_retains_membership_and_rejects_detached_types() {
-    use terminal_psi::{
-        BoundaryMachineDeclaration, BoundaryMachineResult, Operation, OperationKind,
-        OperationResult,
-    };
     let mut module = module();
     let result = module.machines[0].result.scalar().unwrap().value_type();
-    let boundary = semantic_vocabulary::BoundaryMachineId::new(1).unwrap();
+    let boundary = BoundaryMachineId::new(1).unwrap();
     module
         .interfaces
         .boundary_machines
-        .push(BoundaryMachineDeclaration {
-            numeric_intrinsic: None,
-            membership_requires: Vec::new(),
-            membership_ensures: Vec::new(),
-            normal_qualifications: Vec::new(),
-            scalar_domain_requirements: Vec::new(),
-            declaration: None,
-            role: BoundaryDeclarationRole::Callable,
-            id: boundary,
-            kind: BoundaryRequirementKind::Machine,
-            completion: BoundaryCompletion::NormalReturn,
-            unconditional_termination: false,
-            identity: TerminalIdentityIndex(1),
-            attachment: None,
-            owner: NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
-            parameter_order: Vec::new(),
-            scalar_parameters: Vec::new(),
-            crash_routes: Vec::new(),
-            structural_parameters: Vec::new(),
+        .push(terminal_psi::BoundaryMachineDeclaration {
             result: BoundaryMachineResult::Scalar(result),
-            requires: Vec::new(),
-            scalar_requires: Vec::new(),
-            scalar_ensures: Vec::new(),
-            program_local_root_introductions: Vec::new(),
-            content_guarantees: Vec::new(),
-            result_reference_regions: Vec::new(),
-            result_lifetimes: None,
-            reference_outputs: Vec::new(),
-            fixed_service_reach: Vec::new(),
-            service_reach_is_installation_bound: false,
-            owning_service: None,
-            published_synchronous_entries: Vec::new(),
-            published_service_ceiling: Vec::new(),
+            ..plain_boundary_machine(1, 1)
         });
-    module.machines[0].blocks[0].operations.push(Operation {
-        id: semantic_vocabulary::OperationId::new(1).unwrap(),
-        static_reach_binding: None,
-        required_contract: None,
-        suspension_crossing: None,
-        result: OperationResult::Scalar(ValueDeclaration {
-            id: ValueId::new(3).unwrap(),
-            scalar_type: result.scalar_type,
-            qualifications: result.qualifications,
-        }),
-        kind: OperationKind::BoundaryCall {
-            boundary,
-            arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            completion_receipts: Vec::new(),
-            requirement_obligations: Vec::new(),
-        },
-    });
-    assert_eq!(
-        decode_module(&encode_module(&module).unwrap()).unwrap(),
-        module
-    );
+    module.machines[0].blocks[0]
+        .operations
+        .push(Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Scalar(ValueDeclaration {
+                qualifications: result.qualifications,
+                ..plain_value(3, result.scalar_type)
+            }),
+            OperationKind::BoundaryCall {
+                boundary,
+                arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                completion_receipts: Vec::new(),
+                requirement_obligations: Vec::new(),
+            },
+        ));
+    assert_module_round_trip(&module);
     for mutation in 0..4 {
         let mut malformed = module.clone();
         let BoundaryMachineResult::Scalar(declared) =
@@ -237,7 +288,6 @@ fn scalar_boundary_result_retains_membership_and_rejects_detached_types() {
 
 #[test]
 fn routed_scalar_completion_retains_the_exact_formation_edge() {
-    use terminal_psi::ScalarReturnSite;
     let mut module = module();
     let machine = &mut module.machines[0];
     let mut completion = machine.blocks[0].clone();
@@ -279,8 +329,9 @@ fn routed_scalar_completion_retains_the_exact_formation_edge() {
         .as_ref()
         .unwrap()
         .proposition
-        .clone();
-    let predicate = predicate.remapped_value_ids(|_| destination).unwrap();
+        .clone()
+        .remapped_value_ids(|_| destination)
+        .unwrap();
     module
         .proofs
         .scalar_block_invariants
@@ -293,17 +344,14 @@ fn routed_scalar_completion_retains_the_exact_formation_edge() {
                 obligation: ObligationId::new(2).unwrap(),
             }],
         });
-    assert_eq!(
-        decode_module(&encode_module(&module).unwrap()).unwrap(),
-        module
-    );
+    assert_module_round_trip(&module);
     let mut missing_predicate = module.clone();
     missing_predicate.proofs.scalar_block_invariants.clear();
-    assert_eq!(
-        decode_module(&encode_raw(&missing_predicate).unwrap()),
-        Err(crate::CodecError::MalformedStructuralFoundation(
+    assert_raw_decode_err(
+        &missing_predicate,
+        CodecError::MalformedStructuralFoundation(
             "scalar establishment completion lost its declared predicate obligation",
-        ))
+        ),
     );
     for mutation in 0..5 {
         let mut malformed = module.clone();
@@ -311,9 +359,7 @@ fn routed_scalar_completion_retains_the_exact_formation_edge() {
             0 => {
                 malformed.types.scalar_qualifications.returns.remove(0);
             }
-            1 => {
-                malformed.types.scalar_qualifications.returns[0].edge = EdgeId::new(2).unwrap();
-            }
+            1 => malformed.types.scalar_qualifications.returns[0].edge = EdgeId::new(2).unwrap(),
             2 => {
                 malformed.types.scalar_qualifications.returns[0].site =
                     ScalarReturnSite::Completion {
@@ -337,20 +383,16 @@ fn routed_scalar_completion_retains_the_exact_formation_edge() {
     module.types.scalar_qualifications.domains[0].establishment_routes = None;
     module.types.scalar_qualifications.domains[0].predicate = None;
     module.types.scalar_qualifications.returns[0].origins = vec![ScalarReturnOrigin::Vacuous];
-    assert_eq!(
-        decode_module(&encode_module(&module).unwrap()).unwrap(),
-        module
-    );
+    assert_module_round_trip(&module);
 }
 
 #[test]
 fn routed_scalar_result_rejects_detached_or_forged_transport() {
     type Mutation = fn(&mut TerminalModule);
-    for (label, mutate) in [
-        (
-            "missing return row",
-            (|module| module.types.scalar_qualifications.returns.clear()) as Mutation,
-        ),
+    let mutations: [(&str, Mutation); 12] = [
+        ("missing return row", |module| {
+            module.types.scalar_qualifications.returns.clear()
+        }),
         ("wrong edge", |module| {
             module.types.scalar_qualifications.returns[0].edge = EdgeId::new(9).unwrap()
         }),
@@ -404,7 +446,8 @@ fn routed_scalar_result_rejects_detached_or_forged_transport() {
             module.types.scalar_qualifications.returns[0].origins =
                 vec![ScalarReturnOrigin::Established { route: 1 }]
         }),
-    ] {
+    ];
+    for (label, mutate) in mutations {
         let mut candidate = module();
         mutate(&mut candidate);
         assert!(
@@ -420,16 +463,13 @@ fn routed_scalar_forwarding_preserves_membership_without_issuer_status() {
     qualify_input(&mut module);
     module.machines[0].declaration.as_mut().unwrap().callable = TerminalIdentityIndex(2);
     module.types.scalar_qualifications.returns[0].origins = vec![ScalarReturnOrigin::Forwarded];
-    assert_eq!(
-        decode_module(&encode_module(&module).unwrap()).unwrap(),
-        module
-    );
+    assert_module_round_trip(&module);
     module.machines[0].requires.clear();
-    assert_eq!(
-        decode_module(&encode_raw(&module).unwrap()),
-        Err(crate::CodecError::MalformedStructuralFoundation(
+    assert_raw_decode_err(
+        &module,
+        CodecError::MalformedStructuralFoundation(
             "scalar signature lost its declared domain predicate",
-        ))
+        ),
     );
 }
 
@@ -446,7 +486,7 @@ fn empty_issuer_set_round_trips_without_authorizing_fresh_membership() {
     let error =
         decode_module(&encoded).expect_err("an empty issuer set cannot establish fresh membership");
     assert!(
-        matches!(error, crate::CodecError::MalformedScalarReturnFoundation { ref reason, .. }
+        matches!(error, CodecError::MalformedScalarReturnFoundation { ref reason, .. }
         if reason.contains("origin authorized=false") && reason.contains("issuer=None")),
         "{error:?}"
     );
@@ -454,17 +494,11 @@ fn empty_issuer_set_round_trips_without_authorizing_fresh_membership() {
     qualify_input(&mut denied);
     denied.machines[0].declaration.as_mut().unwrap().callable = TerminalIdentityIndex(2);
     denied.types.scalar_qualifications.returns[0].origins = vec![ScalarReturnOrigin::Forwarded];
-    assert_eq!(
-        decode_module(&encode_module(&denied).unwrap()).unwrap(),
-        denied
-    );
+    assert_module_round_trip(&denied);
 
     let mut unrestricted = denied.clone();
     unrestricted.types.scalar_qualifications.domains[0].establishment_routes = None;
-    assert_eq!(
-        decode_module(&encode_module(&unrestricted).unwrap()).unwrap(),
-        unrestricted
-    );
+    assert_module_round_trip(&unrestricted);
     assert_ne!(
         semantic_fingerprint(&denied).unwrap(),
         semantic_fingerprint(&unrestricted).unwrap()
@@ -475,7 +509,7 @@ fn empty_issuer_set_round_trips_without_authorizing_fresh_membership() {
     let error = decode_module(&encode_raw(&detached).unwrap())
         .expect_err("forwarding needs actual existing membership on its unchanged source");
     assert!(
-        matches!(error, crate::CodecError::MalformedScalarReturnFoundation { ref reason, .. }
+        matches!(error, CodecError::MalformedScalarReturnFoundation { ref reason, .. }
         if reason.contains("origin authorized=false")),
         "{error:?}"
     );
@@ -504,17 +538,18 @@ fn declaration_contract_roundtrip_keeps_public_promises_separate_from_body() {
         ),
     });
     public.id = required;
-    public.declaration.as_mut().unwrap().parameter_types = vec![TerminalIdentityIndex(3)];
-    public.declaration.as_mut().unwrap().result_type = TerminalIdentityIndex(3);
+    let public_declaration = public.declaration.as_mut().unwrap();
+    public_declaration.parameter_types = vec![TerminalIdentityIndex(3)];
+    public_declaration.result_type = TerminalIdentityIndex(3);
     public.requires = vec![Proposition::Truth];
-    public.termination = semantic_vocabulary::Termination::Terminates;
+    public.termination = Termination::Terminates;
     // Receiving validation refuses a public declaration without its own
     // operational envelope, so publish one that repeats what the contract
     // already promises: no services, no suspension, guaranteed termination.
     module.execution.callables.declaration_envelopes.push(
         terminal_psi::TerminalDeclarationEnvelope {
             contract: required,
-            envelope: terminal_psi::TerminalCallableEnvelope {
+            envelope: TerminalCallableEnvelope {
                 service_reach: public.published_service_ceiling.clone(),
                 invocations: public
                     .published_synchronous_entries
@@ -524,7 +559,7 @@ fn declaration_contract_roundtrip_keeps_public_promises_separate_from_body() {
                     .collect(),
                 suspends: public.published_may_suspend,
                 blocks: public.published_may_block,
-                termination: terminal_psi::TerminalCallableTermination::Terminates {
+                termination: TerminalCallableTermination::Terminates {
                     premises: Vec::new(),
                 },
             },
@@ -533,29 +568,24 @@ fn declaration_contract_roundtrip_keeps_public_promises_separate_from_body() {
     module.execution.declaration_contracts.push(public);
     let decoded = decode_module(&encode_module(&module).unwrap()).unwrap();
     assert_eq!(decoded, module);
+    let public_decoded = decoded.declaration_contract(required).unwrap();
+    assert_eq!(public_decoded.requires, [Proposition::Truth]);
     assert_eq!(
-        decoded.declaration_contract(required).unwrap().requires,
-        [Proposition::Truth]
-    );
-    assert_eq!(
-        decoded.declaration_contract(required).unwrap().ensures,
+        public_decoded.ensures,
         [decoded.machines[0].contract.ensures[0].clone()],
     );
     assert_eq!(decoded.machines[0].contract.ensures.len(), 2);
-    assert_eq!(
-        decoded.declaration_contract(required).unwrap().termination,
-        semantic_vocabulary::Termination::Terminates
-    );
+    assert_eq!(public_decoded.termination, Termination::Terminates);
 
     let mut missing_predicate = module.clone();
     missing_predicate.execution.declaration_contracts[0]
         .ensures
         .clear();
-    assert_eq!(
-        decode_module(&encode_raw(&missing_predicate).unwrap()),
-        Err(crate::CodecError::MalformedStructuralFoundation(
+    assert_raw_decode_err(
+        &missing_predicate,
+        CodecError::MalformedStructuralFoundation(
             "scalar signature lost its declared domain predicate",
-        ))
+        ),
     );
 
     let mut executable_requirement = module.clone();
@@ -566,22 +596,20 @@ fn declaration_contract_roundtrip_keeps_public_promises_separate_from_body() {
         .max()
         .unwrap_or(0)
         + 1;
-    body.blocks[0]
-        .operations
-        .push(terminal_psi::Operation::unsuspended(
-            semantic_vocabulary::OperationId::new(operation).unwrap(),
-            terminal_psi::OperationResult::Unit,
-            terminal_psi::OperationKind::CallUnit {
-                callee: semantic_vocabulary::MachineId::new(required.get()).unwrap(),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-            },
-        ));
+    body.blocks[0].operations.push(Operation::unsuspended(
+        OperationId::new(operation).unwrap(),
+        OperationResult::Unit,
+        OperationKind::CallUnit {
+            callee: MachineId::new(required.get()).unwrap(),
+            arguments: Vec::new(),
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: Vec::new(),
+            structural_arguments: Vec::new(),
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+        },
+    ));
     assert!(
         decode_module(&encode_raw(&executable_requirement).unwrap()).is_err(),
         "a declaration-only contract cannot supply an executable machine"
@@ -595,16 +623,12 @@ fn declaration_contract_roundtrip_keeps_public_promises_separate_from_body() {
         .as_mut()
         .unwrap()
         .specialization = Some(CheckedMachineSpecialization {
-        template_entry: NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
-        template: NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
-        template_callable: TerminalIdentityIndex(3),
-        template_semantic_declaration: TerminalIdentityIndex(1),
-        commitment: [9; 32],
         capture: Some(terminal_psi::CheckedMachineCapture {
             template_identity: TerminalIdentityIndex(1),
             template_commitment: [7; 32],
             specialization_commitment: [8; 32],
         }),
+        ..plain_specialization(TerminalIdentityIndex(1), TerminalIdentityIndex(3), [9; 32])
     });
     assert_eq!(
         decode_module(&encode_raw(&captured).unwrap()).unwrap(),
@@ -639,16 +663,11 @@ fn declaration_contract_roundtrip_keeps_public_promises_separate_from_body() {
                 .clear(),
             2 => contract.parameter_order.clear(),
             _ => {
-                contract.requires = vec![Proposition::Equal(
-                    ScalarTerm::Value {
-                        id: ValueId::new(99).unwrap(),
-                        scalar_type: contract.parameters[0].scalar_type,
-                    },
-                    ScalarTerm::Value {
-                        id: ValueId::new(99).unwrap(),
-                        scalar_type: contract.parameters[0].scalar_type,
-                    },
-                )]
+                let term = ScalarTerm::Value {
+                    id: ValueId::new(99).unwrap(),
+                    scalar_type: contract.parameters[0].scalar_type,
+                };
+                contract.requires = vec![Proposition::Equal(term.clone(), term)];
             }
         }
         assert!(
@@ -660,40 +679,23 @@ fn declaration_contract_roundtrip_keeps_public_promises_separate_from_body() {
 
 #[test]
 fn previous_issuer_choice_format_refuses_before_decoding() {
-    let mut bytes = b"PSITERM\0".to_vec();
-    bytes.extend_from_slice(&257_u16.to_le_bytes());
-    assert_eq!(
-        decode_module(&bytes),
-        Err(crate::CodecError::UnsupportedFormatMarker(257))
-    );
+    assert_unsupported_format_marker(b"PSITERM\0\0\0", 257);
 }
 
 #[test]
 fn previous_body_owned_signature_format_refuses_before_decoding() {
-    let mut bytes = b"PSITERM\0".to_vec();
-    bytes.extend_from_slice(&256_u16.to_le_bytes());
-    assert_eq!(
-        decode_module(&bytes),
-        Err(crate::CodecError::UnsupportedFormatMarker(256))
-    );
+    assert_unsupported_format_marker(b"PSITERM\0\0\0", 256);
 }
 
 #[test]
 fn previous_callback_contract_format_refuses_before_decoding() {
-    let mut bytes = b"PSITERM\0".to_vec();
-    bytes.extend_from_slice(&253_u16.to_le_bytes());
-    assert!(matches!(
-        decode_module(&bytes),
-        Err(crate::CodecError::UnsupportedFormatMarker(253))
-    ));
+    assert_unsupported_format_marker(b"PSITERM\0\0\0", 253);
 }
 
 #[test]
 fn const_telescope_wire_round_trips_static_callable_records_and_refuses_bad_profiles() {
     use application_identity::conformance_identity::MachineApplicationCommitment;
-    use application_identity::const_value::CanonicalConstValue;
-    use application_identity::const_value::DecodedCanonicalConstValue;
-    use terminal_psi::ClosedReachParameter;
+    use application_identity::const_value::{CanonicalConstValue, DecodedCanonicalConstValue};
 
     let mut module = module();
     let template = module.identities.text(TerminalIdentityIndex(3)).unwrap();
@@ -720,50 +722,22 @@ fn const_telescope_wire_round_trips_static_callable_records_and_refuses_bad_prof
     let commitment = commitment.finish();
     let declaration = module.machines[0].declaration.as_mut().unwrap();
     declaration.callable = TerminalIdentityIndex(2);
-    declaration.specialization = Some(CheckedMachineSpecialization {
-        capture: None,
-        template_entry: NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
-        template: NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
-        template_callable: TerminalIdentityIndex(3),
-        template_semantic_declaration: TerminalIdentityIndex(1),
+    declaration.specialization = Some(plain_specialization(
+        TerminalIdentityIndex(1),
+        TerminalIdentityIndex(3),
         commitment,
-    });
-    let mut application = ClosedReachApplication {
-        template_identity: TerminalIdentityIndex(1),
-        template_base_commitment: [7; 32],
-        template_commitment: [0; 32],
-        suspension_dependency: false.into(),
-        blocking_dependency: false.into(),
-        crash_dependencies: [false.into(), false.into()],
-        termination_dependency: true.into(),
-        write_frame_dependency: None,
-        specialization_commitment: commitment,
-        parameter_kinds: vec![1],
-        telescope: vec![ClosedReachParameter::Const {
+    ));
+    module.machines[0].closed_reach_application = Some(plain_closed_reach_application(
+        TerminalIdentityIndex(1),
+        [7; 32],
+        commitment,
+        vec![1],
+        vec![ClosedReachParameter::Const {
             argument: argument.clone(),
         }],
-        capture: None,
-        reach_dependency: Default::default(),
-        calls: Vec::new(),
-        forwarded_calls: Vec::new(),
-        forwarded_boundary_calls: Vec::new(),
-    };
-    application.template_commitment = terminal_psi::closed_reach_template_commitment(
-        application.template_base_commitment,
-        application.parameters(),
-        &application.suspension_dependency,
-        &application.blocking_dependency,
-        &application.crash_dependencies,
-        &application.termination_dependency,
-        &application.write_frame_dependency,
-        |_| None,
-        |_, _| Err("unused"),
-    )
-    .unwrap();
-    module.machines[0].closed_reach_application = Some(application);
-    let bytes = encode_module(&module).unwrap();
+    ));
+    let bytes = assert_module_round_trip(&module);
     let decoded = decode_module(&bytes).unwrap();
-    assert_eq!(decoded, module);
     assert_eq!(encode_module(&decoded).unwrap(), bytes);
     let ClosedReachParameter::Const {
         argument: transported,
@@ -793,12 +767,11 @@ fn const_telescope_wire_round_trips_static_callable_records_and_refuses_bad_prof
             unreachable!()
         };
         argument.encoding = encoding.into();
-        let error = decode_module(&encode_raw(&malformed).unwrap()).unwrap_err();
-        assert_eq!(
-            error,
-            crate::CodecError::MalformedStructuralFoundation(
+        assert_raw_decode_err(
+            &malformed,
+            CodecError::MalformedStructuralFoundation(
                 "closed reach telescope has no canonical static carrier and value",
-            )
+            ),
         );
     }
     for mutation in 0..5 {
@@ -841,10 +814,9 @@ fn const_telescope_wire_round_trips_static_callable_records_and_refuses_bad_prof
             unreachable!()
         };
         *argument = changed;
-        let error = decode_module(&encode_raw(&stale).unwrap()).unwrap_err();
         assert_eq!(
-            error,
-            crate::CodecError::MalformedStructuralFoundation(
+            decode_module(&encode_raw(&stale).unwrap()).unwrap_err(),
+            CodecError::MalformedStructuralFoundation(
                 "machine application arguments differ from their retained commitment",
             ),
             "mutation {mutation}"
@@ -864,148 +836,91 @@ fn routed_specialization_retains_its_callback_contract_and_exact_issuer() {
     .finish();
     let declaration = module.machines[0].declaration.as_mut().unwrap();
     declaration.callable = TerminalIdentityIndex(2);
-    declaration.specialization = Some(CheckedMachineSpecialization {
-        capture: None,
-        template_entry: NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
-        template: NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
-        template_callable: TerminalIdentityIndex(3),
-        template_semantic_declaration: TerminalIdentityIndex(1),
+    declaration.specialization = Some(plain_specialization(
+        TerminalIdentityIndex(1),
+        TerminalIdentityIndex(3),
         commitment,
-    });
-    module.machines[0].closed_reach_application = Some(ClosedReachApplication {
-        template_identity: TerminalIdentityIndex(1),
-        template_base_commitment: [7; 32],
-        template_commitment: terminal_psi::closed_reach_template_commitment(
-            [7; 32],
-            [],
-            &false.into(),
-            &false.into(),
-            &[false.into(), false.into()],
-            &true.into(),
-            &None,
-            |_| None,
-            |_, _| Err("unused"),
-        )
-        .unwrap(),
-        suspension_dependency: false.into(),
-        blocking_dependency: false.into(),
-        crash_dependencies: [false.into(), false.into()],
-        termination_dependency: true.into(),
-        write_frame_dependency: None,
-        specialization_commitment: commitment,
-        parameter_kinds: Vec::new(),
-        telescope: Vec::new(),
-        capture: None,
-        reach_dependency: Default::default(),
-        calls: Vec::new(),
-        forwarded_calls: Vec::new(),
-        forwarded_boundary_calls: Vec::new(),
-    });
-    assert_eq!(
-        decode_module(&encode_module(&module).unwrap()).unwrap(),
-        module
-    );
-    let mut stale_commitment = module.clone();
-    stale_commitment.machines[0]
-        .declaration
-        .as_mut()
-        .unwrap()
-        .specialization
-        .as_mut()
-        .unwrap()
-        .commitment = [9; 32];
-    stale_commitment.machines[0]
-        .closed_reach_application
-        .as_mut()
-        .unwrap()
-        .specialization_commitment = [9; 32];
-    assert_eq!(
-        decode_module(&encode_raw(&stale_commitment).unwrap()),
-        Err(crate::CodecError::MalformedStructuralFoundation(
+    ));
+    module.machines[0].closed_reach_application = Some(plain_closed_reach_application(
+        TerminalIdentityIndex(1),
+        [7; 32],
+        commitment,
+        Vec::new(),
+        Vec::new(),
+    ));
+    assert_module_round_trip(&module);
+
+    type Mutation = fn(&mut TerminalModule);
+    let rejection_cases: [(Mutation, &'static str); 4] = [
+        (
+            |candidate| {
+                candidate.machines[0]
+                    .declaration
+                    .as_mut()
+                    .unwrap()
+                    .specialization
+                    .as_mut()
+                    .unwrap()
+                    .commitment = [9; 32];
+                candidate.machines[0]
+                    .closed_reach_application
+                    .as_mut()
+                    .unwrap()
+                    .specialization_commitment = [9; 32];
+            },
             "machine application arguments differ from their retained commitment",
-        ))
-    );
-    let mut missing = module.clone();
-    missing.machines[0].closed_reach_application = None;
-    assert_eq!(
-        decode_module(&encode_raw(&missing).unwrap()),
-        Err(crate::CodecError::MalformedStructuralFoundation(
+        ),
+        (
+            |candidate| candidate.machines[0].closed_reach_application = None,
             "checked specialization has no retained application",
-        ))
-    );
-    let mut another_template = module.clone();
-    another_template.machines[0]
-        .closed_reach_application
-        .as_mut()
-        .unwrap()
-        .template_identity = TerminalIdentityIndex(2);
-    assert_eq!(
-        decode_module(&encode_raw(&another_template).unwrap()),
-        Err(crate::CodecError::MalformedStructuralFoundation(
+        ),
+        (
+            |candidate| {
+                candidate.machines[0]
+                    .closed_reach_application
+                    .as_mut()
+                    .unwrap()
+                    .template_identity = TerminalIdentityIndex(2);
+            },
             "closed reach application differs from its checked template identity",
-        ))
-    );
-    let mut another_specialization = module.clone();
-    another_specialization.machines[0]
-        .closed_reach_application
-        .as_mut()
-        .unwrap()
-        .specialization_commitment = [8; 32];
-    assert_eq!(
-        decode_module(&encode_raw(&another_specialization).unwrap()),
-        Err(crate::CodecError::MalformedStructuralFoundation(
+        ),
+        (
+            |candidate| {
+                candidate.machines[0]
+                    .closed_reach_application
+                    .as_mut()
+                    .unwrap()
+                    .specialization_commitment = [8; 32];
+            },
             "closed reach application differs from its checked declaration commitment",
-        ))
-    );
+        ),
+    ];
+    for (mutate, message) in rejection_cases {
+        let mut candidate = module.clone();
+        mutate(&mut candidate);
+        assert_raw_decode_err(
+            &candidate,
+            CodecError::MalformedStructuralFoundation(message),
+        );
+    }
+
     {
         let application = module.machines[0]
             .closed_reach_application
             .as_mut()
             .unwrap();
         application.parameter_kinds = vec![3];
-        application.telescope = vec![terminal_psi::ClosedReachParameter::Machine(
-            terminal_psi::ClosedReachMachineBinding {
-                nominal_requirement: None,
-                requirement_parameter_kinds: Vec::new(),
-                requirement_arguments: Vec::new(),
-                upper_bound: Some(Vec::new()),
-                upper_bound_may_suspend: true,
-                upper_bound_may_block: false,
-                upper_bound_crashes: [true, true],
-                upper_bound_terminates: false,
-                selected_may_suspend: false,
-                selected_may_block: false,
-                selected_crashes: [false, false],
-                selected_terminates: false,
-                selected_identity: TerminalIdentityIndex(2),
-                selected_contract_commitment: [3; 32],
-                selected_reach: Vec::new(),
-                selected_writes: None,
-                callee: None,
-                schema: None,
-            },
-        )];
-        application.suspension_dependency = terminal_psi::ContractDependency {
+        application.telescope = vec![ClosedReachParameter::Machine(ClosedReachMachineBinding {
+            upper_bound_may_suspend: true,
+            ..plain_machine_binding(TerminalIdentityIndex(2), [3; 32])
+        })];
+        application.suspension_dependency = ContractDependency {
             concrete: false,
             parameters: vec![0],
         };
-        application.template_commitment = terminal_psi::closed_reach_template_commitment(
-            application.template_base_commitment,
-            application.parameters(),
-            &application.suspension_dependency,
-            &application.blocking_dependency,
-            &application.crash_dependencies,
-            &application.termination_dependency,
-            &application.write_frame_dependency,
-            |_| None,
-            |_, _| Err("unused"),
-        )
-        .unwrap();
+        recompute_template_commitment(application);
     }
-    assert_eq!(
-        decode_module(&encode_module(&module).unwrap()).unwrap(),
-        module
-    );
+    assert_module_round_trip(&module);
     // effects.md: a binder's crash bounds admit only selections within
     // each allowed cause (`[false, false]` is `crashes none`), and the
     // bounds are committed so dropping one changes the template commitment.
@@ -1016,54 +931,42 @@ fn routed_specialization_retains_its_callback_contract_and_exact_issuer() {
                 .closed_reach_application
                 .as_mut()
                 .unwrap();
-            let terminal_psi::ClosedReachParameter::Machine(binding) =
-                &mut application.telescope[0]
-            else {
+            let ClosedReachParameter::Machine(binding) = &mut application.telescope[0] else {
                 panic!("the telescope holds one machine binder");
             };
             binding.upper_bound_crashes = bounds;
             binding.selected_crashes = crashes;
             if recommit {
-                application.template_commitment = terminal_psi::closed_reach_template_commitment(
-                    application.template_base_commitment,
-                    application.parameters(),
-                    &application.suspension_dependency,
-                    &application.blocking_dependency,
-                    &application.crash_dependencies,
-                    &application.termination_dependency,
-                    &application.write_frame_dependency,
-                    |_| None,
-                    |_, _| Err("unused"),
-                )
-                .unwrap();
+                recompute_template_commitment(application);
             }
             changed
         };
-        let crash_free = crash_bound([false, false], [false, false], true);
-        assert_eq!(
-            decode_module(&encode_module(&crash_free).unwrap()).unwrap(),
-            crash_free
-        );
-        assert_eq!(
-            decode_module(&encode_raw(&crash_bound([false, false], [true, false], true)).unwrap()),
-            Err(crate::CodecError::MalformedStructuralFoundation(
+        assert_module_round_trip(&crash_bound([false, false], [false, false], true));
+        for (bounds, crashes, recommit, message) in [
+            (
+                [false, false],
+                [true, false],
+                true,
                 "selected callback crash routes exceed its requirement bound",
-            ))
-        );
-        assert_eq!(
-            decode_module(&encode_raw(&crash_bound([true, false], [false, true], true)).unwrap()),
-            Err(crate::CodecError::MalformedStructuralFoundation(
-                "selected callback crash routes exceed its requirement bound",
-            ))
-        );
-        assert_eq!(
-            decode_module(
-                &encode_raw(&crash_bound([false, false], [false, false], false)).unwrap()
             ),
-            Err(crate::CodecError::MalformedStructuralFoundation(
+            (
+                [true, false],
+                [false, true],
+                true,
+                "selected callback crash routes exceed its requirement bound",
+            ),
+            (
+                [false, false],
+                [false, false],
+                false,
                 "closed callback contract differs from its committed bounds or dependencies",
-            ))
-        );
+            ),
+        ] {
+            assert_raw_decode_err(
+                &crash_bound(bounds, crashes, recommit),
+                CodecError::MalformedStructuralFoundation(message),
+            );
+        }
     }
     // A captured helper still uses the callback supplied to its method.
     // The guard names that method slot after the capture's type slot.
@@ -1073,7 +976,7 @@ fn routed_specialization_retains_its_callback_contract_and_exact_issuer() {
             .as_mut()
             .unwrap();
         application.suspension_dependency.parameters = vec![1];
-        let capture_telescope = vec![terminal_psi::ClosedReachParameter::Type {
+        let capture_telescope = vec![ClosedReachParameter::Type {
             argument: "u32".into(),
         }];
         let capture_commitment = terminal_psi::closed_reach_template_commitment(
@@ -1101,18 +1004,7 @@ fn routed_specialization_retains_its_callback_contract_and_exact_issuer() {
             parameter_kinds: vec![0],
             telescope: capture_telescope,
         });
-        application.template_commitment = terminal_psi::closed_reach_template_commitment(
-            application.template_base_commitment,
-            application.parameters(),
-            &application.suspension_dependency,
-            &application.blocking_dependency,
-            &application.crash_dependencies,
-            &application.termination_dependency,
-            &application.write_frame_dependency,
-            |_| None,
-            |_, _| Err("unused"),
-        )
-        .unwrap();
+        recompute_template_commitment(application);
         capture_commitment
     };
     module.machines[0]
@@ -1134,14 +1026,14 @@ fn routed_specialization_retains_its_callback_contract_and_exact_issuer() {
         .unwrap()
         .suspension_dependency
         .parameters = vec![2];
-    assert_eq!(
-        decode_module(&encode_raw(&module).unwrap()),
-        Err(crate::CodecError::MalformedStructuralFoundation(
+    assert_raw_decode_err(
+        &module,
+        CodecError::MalformedStructuralFoundation(
             "published callback dependency is not a normalized term over its telescope",
-        ))
+        ),
     );
     module = preserved.clone();
-    if let terminal_psi::ClosedReachParameter::Machine(binding) = &mut module.machines[0]
+    if let ClosedReachParameter::Machine(binding) = &mut module.machines[0]
         .closed_reach_application
         .as_mut()
         .unwrap()
@@ -1149,17 +1041,14 @@ fn routed_specialization_retains_its_callback_contract_and_exact_issuer() {
     {
         binding.selected_may_suspend = true;
     }
-    assert_eq!(
-        decode_module(&encode_raw(&module).unwrap()),
-        Err(crate::CodecError::MalformedStructuralFoundation(
+    assert_raw_decode_err(
+        &module,
+        CodecError::MalformedStructuralFoundation(
             "closed callback substitution differs from its published operational contract",
-        ))
+        ),
     );
     module = preserved;
-    assert_eq!(
-        decode_module(&encode_module(&module).unwrap()).unwrap(),
-        module
-    );
+    assert_module_round_trip(&module);
     module.machines[0]
         .declaration
         .as_mut()
@@ -1171,7 +1060,7 @@ fn routed_specialization_retains_its_callback_contract_and_exact_issuer() {
     let error = decode_module(&encode_raw(&module).unwrap())
         .expect_err("another template callable cannot supply exact issuer authority");
     assert!(
-        matches!(error, crate::CodecError::MalformedScalarReturnFoundation { ref reason, .. }
+        matches!(error, CodecError::MalformedScalarReturnFoundation { ref reason, .. }
         if reason.contains("origin authorized=false")),
         "{error:?}"
     );
@@ -1179,17 +1068,6 @@ fn routed_specialization_retains_its_callback_contract_and_exact_issuer() {
 
 #[test]
 fn boundary_operational_dependencies_and_forwarded_boundary_calls_roundtrip_and_reject_tampering() {
-    use semantic_vocabulary::{BoundaryMachineId, CrashCause, MachineId, OperationId, Termination};
-    use terminal_psi::{
-        BoundaryCompletion, BoundaryDeclarationRole, BoundaryMachineDeclaration,
-        BoundaryMachineResult, BoundaryRequirementKind, CallSite, CheckedBoundaryCallable,
-        CheckedBoundaryExecution, ClosedForwardedBoundaryCall, ClosedReachApplication,
-        ClosedReachArgument, ClosedReachParameter, ContractDependency, CrashRouteBucket,
-        CrashRouteGuard, NominalDeclarationIdentity, Operation, OperationKind, OperationResult,
-        TerminalBoundaryEnvelope, TerminalCallableEnvelope, TerminalCallableTermination,
-        TerminalIdentityTableBuilder, TerminalModule,
-    };
-
     let mut module = TerminalModule::declarations();
     let mut identities = TerminalIdentityTableBuilder::default();
     let worker_identity = identities.intern("test::worker");
@@ -1206,15 +1084,13 @@ fn boundary_operational_dependencies_and_forwarded_boundary_calls_roundtrip_and_
     let boundary_id = BoundaryMachineId::new(1).unwrap();
     let call_op = OperationId::new(1).unwrap();
 
-    let mut worker = crate::semantic_module::entry_tests::unit_machine(worker_id);
+    let mut worker = unit_machine(worker_id);
     worker.contract.termination = Termination::Terminates;
     let worker_declaration = worker.declaration.as_mut().unwrap();
     worker_declaration.semantic_declaration = worker_identity;
     worker_declaration.callable = worker_callable;
     worker_declaration.result_type = unit_identity;
     worker_declaration.contract = [3; 32];
-    worker_declaration.published_may_suspend = false;
-    worker_declaration.published_may_block = false;
     let worker_contract = worker_declaration.contract;
 
     let mut boundary_source = worker_declaration.clone();
@@ -1223,7 +1099,7 @@ fn boundary_operational_dependencies_and_forwarded_boundary_calls_roundtrip_and_
     boundary_source.machine = boundary_owner.clone();
     boundary_source.state = boundary_owner.clone();
     boundary_source.contract = [4; 32];
-    boundary_source.specialization = Some(terminal_psi::CheckedMachineSpecialization {
+    boundary_source.specialization = Some(CheckedMachineSpecialization {
         capture: None,
         template_entry: boundary_owner.clone(),
         template: boundary_owner.clone(),
@@ -1232,34 +1108,22 @@ fn boundary_operational_dependencies_and_forwarded_boundary_calls_roundtrip_and_
         commitment: [9; 32],
     });
 
+    let param_dep = ContractDependency {
+        concrete: false,
+        parameters: vec![0],
+    };
     let deps: [ContractDependency<bool, Vec<u32>>; 5] = [
-        ContractDependency {
-            concrete: false,
-            parameters: Vec::new(),
-        },
-        ContractDependency {
-            concrete: false,
-            parameters: vec![0],
-        },
-        ContractDependency {
-            concrete: true,
-            parameters: Vec::new(),
-        },
-        ContractDependency {
-            concrete: false,
-            parameters: vec![0],
-        },
-        ContractDependency {
-            concrete: false,
-            parameters: Vec::new(),
-        },
+        false.into(),
+        param_dep.clone(),
+        true.into(),
+        param_dep.clone(),
+        false.into(),
     ];
 
     module
         .interfaces
         .boundary_machines
-        .push(BoundaryMachineDeclaration {
-            id: boundary_id,
+        .push(terminal_psi::BoundaryMachineDeclaration {
             declaration: Some(CheckedBoundaryCallable {
                 service_declaration: [5; 32],
                 source: boundary_source,
@@ -1268,41 +1132,17 @@ fn boundary_operational_dependencies_and_forwarded_boundary_calls_roundtrip_and_
                     identity: worker_identity,
                     contract_commitment: worker_contract,
                 }],
-                operational_dependencies: Some(Box::new(deps.clone())),
+                operational_dependencies: Some(Box::new(deps)),
             }),
-            numeric_intrinsic: None,
-            role: BoundaryDeclarationRole::Callable,
             kind: BoundaryRequirementKind::Trait,
-            completion: BoundaryCompletion::NormalReturn,
             unconditional_termination: true,
             identity: boundary_identity,
             owner: boundary_owner,
-            attachment: None,
-            parameter_order: Vec::new(),
-            scalar_parameters: Vec::new(),
             crash_routes: vec![CrashRouteBucket {
                 cause: CrashCause::Trap,
                 alternatives: vec![CrashRouteGuard::Truth],
             }],
-            structural_parameters: Vec::new(),
-            result: BoundaryMachineResult::Unit,
-            result_reference_regions: Vec::new(),
-            result_lifetimes: None,
-            requires: Vec::new(),
-            membership_requires: Vec::new(),
-            membership_ensures: Vec::new(),
-            normal_qualifications: Vec::new(),
-            scalar_domain_requirements: Vec::new(),
-            scalar_requires: Vec::new(),
-            scalar_ensures: Vec::new(),
-            reference_outputs: Vec::new(),
-            program_local_root_introductions: Vec::new(),
-            content_guarantees: Vec::new(),
-            fixed_service_reach: Vec::new(),
-            service_reach_is_installation_bound: false,
-            owning_service: None,
-            published_service_ceiling: Vec::new(),
-            published_synchronous_entries: Vec::new(),
+            ..plain_boundary_machine(1, boundary_identity.0)
         });
     module
         .execution
@@ -1321,7 +1161,7 @@ fn boundary_operational_dependencies_and_forwarded_boundary_calls_roundtrip_and_
             },
         }));
 
-    let mut wrapper = crate::semantic_module::entry_tests::unit_machine(wrapper_id);
+    let mut wrapper = unit_machine(wrapper_id);
     wrapper.contract.termination = Termination::Terminates;
     wrapper.crash_routes = vec![CrashRouteBucket {
         cause: CrashCause::Trap,
@@ -1343,30 +1183,13 @@ fn boundary_operational_dependencies_and_forwarded_boundary_calls_roundtrip_and_
     wrapper_declaration.callable = wrapper_callable;
     wrapper_declaration.result_type = unit_identity;
     wrapper_declaration.contract = [6; 32];
-    wrapper_declaration.published_may_suspend = false;
-    wrapper_declaration.published_may_block = false;
-    let telescope = vec![ClosedReachParameter::Machine(
-        terminal_psi::ClosedReachMachineBinding {
-            nominal_requirement: None,
-            requirement_parameter_kinds: Vec::new(),
-            requirement_arguments: Vec::new(),
-            upper_bound: Some(Vec::new()),
-            upper_bound_may_suspend: false,
-            upper_bound_may_block: true,
-            upper_bound_crashes: [true, true],
-            upper_bound_terminates: true,
-            selected_may_suspend: false,
-            selected_may_block: false,
-            selected_crashes: [false, false],
-            selected_terminates: true,
-            selected_identity: worker_identity,
-            selected_contract_commitment: worker_contract,
-            selected_reach: Vec::new(),
-            selected_writes: None,
-            callee: Some(worker_id),
-            schema: None,
-        },
-    )];
+    let telescope = vec![ClosedReachParameter::Machine(ClosedReachMachineBinding {
+        upper_bound_may_block: true,
+        upper_bound_terminates: true,
+        selected_terminates: true,
+        callee: Some(worker_id),
+        ..plain_machine_binding(worker_identity, worker_contract)
+    })];
     let mut commitment_builder =
         application_identity::conformance_identity::MachineApplicationCommitment::new(
             module.identities.text(wrapper_callable).unwrap(),
@@ -1376,125 +1199,56 @@ fn boundary_operational_dependencies_and_forwarded_boundary_calls_roundtrip_and_
         .machine_argument(module.identities.text(worker_identity).unwrap())
         .unwrap();
     let spec_commitment = commitment_builder.finish();
-    wrapper_declaration.specialization = Some(terminal_psi::CheckedMachineSpecialization {
-        capture: None,
-        template_entry: NominalDeclarationIdentity::new(wrapper_identity),
-        template: NominalDeclarationIdentity::new(wrapper_identity),
-        template_callable: wrapper_callable,
-        template_semantic_declaration: wrapper_identity,
-        commitment: spec_commitment,
-    });
-    let blocking_dep = ContractDependency {
-        concrete: false,
-        parameters: vec![0],
-    };
-    let trap_dep = ContractDependency {
-        concrete: true,
-        parameters: Vec::new(),
-    };
-    let abort_dep = ContractDependency {
-        concrete: false,
-        parameters: vec![0],
-    };
-    let template_commitment = terminal_psi::closed_reach_template_commitment(
+    wrapper_declaration.specialization = Some(plain_specialization(
+        wrapper_identity,
+        wrapper_callable,
+        spec_commitment,
+    ));
+    let mut application = plain_closed_reach_application(
+        wrapper_identity,
         [8; 32],
-        telescope.iter(),
-        &false.into(),
-        &blocking_dep,
-        &[trap_dep.clone(), abort_dep.clone()],
-        &false.into(),
-        &None,
-        |_| None,
-        |_, _| Err("unused"),
-    )
-    .unwrap();
-    wrapper.closed_reach_application = Some(ClosedReachApplication {
-        template_identity: wrapper_identity,
-        template_base_commitment: [8; 32],
-        template_commitment,
-        suspension_dependency: false.into(),
-        blocking_dependency: blocking_dep,
-        crash_dependencies: [trap_dep, abort_dep],
-        termination_dependency: false.into(),
-        write_frame_dependency: None,
-        specialization_commitment: spec_commitment,
-        parameter_kinds: vec![3],
+        spec_commitment,
+        vec![3],
         telescope,
-        capture: None,
-        reach_dependency: Default::default(),
-        calls: Vec::new(),
-        forwarded_calls: Vec::new(),
-        forwarded_boundary_calls: vec![ClosedForwardedBoundaryCall {
-            site: CallSite::Operation(call_op),
-            boundary: boundary_id,
-            bindings: vec![(0, 0)],
-        }],
-    });
+    );
+    application.blocking_dependency = param_dep.clone();
+    application.crash_dependencies = [true.into(), param_dep];
+    application.termination_dependency = false.into();
+    application.forwarded_boundary_calls = vec![ClosedForwardedBoundaryCall {
+        site: CallSite::Operation(call_op),
+        boundary: boundary_id,
+        bindings: vec![(0, 0)],
+    }];
+    recompute_template_commitment(&mut application);
+    wrapper.closed_reach_application = Some(application);
     module.machines.push(worker);
     module.machines.push(wrapper);
 
     // Positive roundtrip with operational_dependencies and forwarded_boundary_calls.
-    let encoded = encode_module(&module).unwrap();
-    assert_eq!(decode_module(&encoded).unwrap(), module);
+    assert_module_round_trip(&module);
 
-    // Negative 1: concrete=true combined with non-empty parameters.
-    let mut both = module.clone();
-    both.interfaces.boundary_machines[0]
-        .declaration
-        .as_mut()
-        .unwrap()
-        .operational_dependencies
-        .as_mut()
-        .unwrap()[1] = ContractDependency {
-        concrete: true,
-        parameters: vec![0],
-    };
-    assert!(decode_module(&encode_raw(&both).unwrap()).is_err());
-
-    // Negative 2: duplicate / unsorted parameters.
-    let mut dup = module.clone();
-    dup.interfaces.boundary_machines[0]
-        .declaration
-        .as_mut()
-        .unwrap()
-        .operational_dependencies
-        .as_mut()
-        .unwrap()[1]
-        .parameters = vec![0, 0];
-    assert!(decode_module(&encode_raw(&dup).unwrap()).is_err());
-
-    // Negative 3: parameter index out of range of method_arguments.
-    let mut oob = module.clone();
-    oob.interfaces.boundary_machines[0]
-        .declaration
-        .as_mut()
-        .unwrap()
-        .operational_dependencies
-        .as_mut()
-        .unwrap()[1]
-        .parameters = vec![1];
-    assert!(decode_module(&encode_raw(&oob).unwrap()).is_err());
-
-    // Negative 4: concrete=true for blocking while boundary does not publish blocking.
-    let mut mismatch = module.clone();
-    mismatch.interfaces.boundary_machines[0]
-        .declaration
-        .as_mut()
-        .unwrap()
-        .operational_dependencies
-        .as_mut()
-        .unwrap()[1] = ContractDependency {
-        concrete: true,
-        parameters: Vec::new(),
-    };
-    assert!(decode_module(&encode_raw(&mismatch).unwrap()).is_err());
-
-    // Negative 5: forwarded_boundary_calls references a boundary without operational_dependencies.
-    let mut forged = module.clone();
-    forged.interfaces.boundary_machines[0]
-        .declaration
-        .as_mut()
-        .unwrap()
-        .operational_dependencies = None;
-    assert!(decode_module(&encode_raw(&forged).unwrap()).is_err());
+    // Negative 1..5: concrete+params, duplicate params, out-of-range param, unpublished concrete blocking, missing dependencies.
+    type Mutation = fn(&mut CheckedBoundaryCallable);
+    let negatives: [Mutation; 5] = [
+        |decl| {
+            decl.operational_dependencies.as_mut().unwrap()[1] = ContractDependency {
+                concrete: true,
+                parameters: vec![0],
+            };
+        },
+        |decl| decl.operational_dependencies.as_mut().unwrap()[1].parameters = vec![0, 0],
+        |decl| decl.operational_dependencies.as_mut().unwrap()[1].parameters = vec![1],
+        |decl| decl.operational_dependencies.as_mut().unwrap()[1] = true.into(),
+        |decl| decl.operational_dependencies = None,
+    ];
+    for mutate in negatives {
+        let mut malformed = module.clone();
+        mutate(
+            malformed.interfaces.boundary_machines[0]
+                .declaration
+                .as_mut()
+                .unwrap(),
+        );
+        assert!(decode_module(&encode_raw(&malformed).unwrap()).is_err());
+    }
 }

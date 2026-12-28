@@ -1107,9 +1107,9 @@ pub(crate) mod scalar_qualification_wire {
     use super::wire::{Reader, Writer, require_increasing, strictly_increasing};
     use super::wire_fields::{
         Field, Flag, Float, Id, Ids, Index, Integer, IntegerTypeField, List, Optional, Proposition,
-        Scalar, U32, delegated_fields, wire_enum, wire_record,
+        QualificationSet as SetId, Scalar, U32, delegated_fields, wire_enum, wire_record,
     };
-    use semantic_vocabulary::{QualifiedScalarType, ScalarQualificationSetId};
+    use psi_declaration_encoding::results::QualifiedScalar;
     use terminal_psi::{
         ScalarDomainDeclaration, ScalarDomainPredicate, ScalarFieldQualification, ScalarFloatRange,
         ScalarIntegerRange, ScalarPrimitiveQualification, ScalarQualificationCatalog,
@@ -1117,17 +1117,8 @@ pub(crate) mod scalar_qualification_wire {
         ScalarReturnQualification, ScalarReturnSite,
     };
 
-    struct SetId;
-    impl Field<ScalarQualificationSetId> for SetId {
-        fn write(writer: &mut Writer, value: &ScalarQualificationSetId) -> Result<(), CodecError> {
-            writer.u64(value.get());
-            Ok(())
-        }
-        fn read(reader: &mut Reader<'_>) -> Result<ScalarQualificationSetId, CodecError> {
-            Ok(ScalarQualificationSetId::new(reader.u64()?))
-        }
-    }
-
+    #[cfg(test)]
+    use semantic_vocabulary::ScalarQualificationSetId;
     #[cfg(test)]
     use terminal_psi::TerminalIdentityIndex;
 
@@ -1175,7 +1166,6 @@ pub(crate) mod scalar_qualification_wire {
             origins: List<ReturnOrigin>,
         }
         QualificationSet: ScalarQualificationSet { id: SetId, domains: Ids }
-        QualifiedScalar: QualifiedScalarType { scalar_type: Scalar, qualifications: SetId }
         FieldQualification: ScalarFieldQualification { field: Id, value_type: QualifiedScalar }
         PrimitiveQualification: ScalarPrimitiveQualification {
             structural_type: Id,

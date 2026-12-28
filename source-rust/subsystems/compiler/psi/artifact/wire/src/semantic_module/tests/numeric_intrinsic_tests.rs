@@ -1,14 +1,12 @@
 // Tests `NumericIntrinsic` boundary wire round-trips, signature validation, canonical padding refusal, and truncation checks.
 
-use super::entry_tests::{identity_table, unit_machine};
+use super::entry_tests::{identity_table, plain_boundary_machine, unit_machine};
 use super::module_wire::encode_raw;
 use crate::{decode_module, encode_module, semantic_fingerprint};
 use numerics::intrinsics::NumericIntrinsic;
 use numerics::intrinsics::NumericResult;
 use numerics::intrinsics::NumericType;
-use semantic_vocabulary::{
-    BoundaryMachineId, MachineId, QualifiedScalarType, ScalarQualificationSetId, ScalarType,
-};
+use semantic_vocabulary::{MachineId, QualifiedScalarType, ScalarQualificationSetId, ScalarType};
 use terminal_psi::*;
 
 pub(crate) fn module(meaning: NumericIntrinsic) -> TerminalModule {
@@ -22,49 +20,16 @@ pub(crate) fn module(meaning: NumericIntrinsic) -> TerminalModule {
         NumericResult::Boolean => ScalarType::Boolean,
         NumericResult::FloatClass => panic!("this helper creates scalar boundaries"),
     };
-    module
-        .interfaces
-        .boundary_machines
-        .push(BoundaryMachineDeclaration {
-            id: BoundaryMachineId::new(1).unwrap(),
-            numeric_intrinsic: Some(meaning),
-            declaration: None,
-            role: BoundaryDeclarationRole::Callable,
-            kind: BoundaryRequirementKind::Machine,
-            completion: BoundaryCompletion::NormalReturn,
-            unconditional_termination: false,
-            identity: TerminalIdentityIndex(3),
-            owner: NominalDeclarationIdentity::new(TerminalIdentityIndex(3)),
-            attachment: None,
-            parameter_order: vec![BoundaryParameterKind::Scalar; signature.operand_count],
-            scalar_parameters: vec![
-                ScalarType::from_numeric_type(signature.operand).unwrap();
-                signature.operand_count
-            ],
-            structural_parameters: Vec::new(),
-            result: BoundaryMachineResult::Scalar(QualifiedScalarType {
-                scalar_type: result,
-                qualifications: ScalarQualificationSetId::ZERO,
-            }),
-            membership_requires: Vec::new(),
-            membership_ensures: Vec::new(),
-            normal_qualifications: Vec::new(),
-            scalar_domain_requirements: Vec::new(),
-            crash_routes: Vec::new(),
-            requires: Vec::new(),
-            scalar_requires: Vec::new(),
-            scalar_ensures: Vec::new(),
-            program_local_root_introductions: Vec::new(),
-            content_guarantees: Vec::new(),
-            result_reference_regions: Vec::new(),
-            result_lifetimes: None,
-            reference_outputs: Vec::new(),
-            fixed_service_reach: Vec::new(),
-            service_reach_is_installation_bound: false,
-            owning_service: None,
-            published_synchronous_entries: Vec::new(),
-            published_service_ceiling: Vec::new(),
-        });
+    let mut boundary = plain_boundary_machine(1, 3);
+    boundary.numeric_intrinsic = Some(meaning);
+    boundary.parameter_order = vec![BoundaryParameterKind::Scalar; signature.operand_count];
+    boundary.scalar_parameters =
+        vec![ScalarType::from_numeric_type(signature.operand).unwrap(); signature.operand_count];
+    boundary.result = BoundaryMachineResult::Scalar(QualifiedScalarType {
+        scalar_type: result,
+        qualifications: ScalarQualificationSetId::ZERO,
+    });
+    module.interfaces.boundary_machines.push(boundary);
     module
 }
 

@@ -147,6 +147,38 @@ impl Field<AccessPermissions> for RegionPermissions {
     }
 }
 
+pub(crate) struct BoundaryReachField;
+impl Field<BoundaryReach> for BoundaryReachField {
+    fn write(writer: &mut Writer, reach: &BoundaryReach) -> Result<(), CodecError> {
+        let services = reach.services();
+        writer.len("boundary reach", services.len())?;
+        writer.reserve(services.len().saturating_mul(8));
+        for service in services {
+            writer.u64(service.normalized_identity());
+        }
+        Ok(())
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<BoundaryReach, CodecError> {
+        let service_count = crate::wire::bounded_count(reader, 8)?;
+        let mut services = Vec::new();
+        if service_count > 0 {
+            let raw_bytes = reader.take(service_count * 8)?;
+            services
+                .try_reserve_exact(service_count)
+                .map_err(|_| CodecError::CollectionTooLong("boundary reach"))?;
+            for chunk in raw_bytes.as_chunks::<8>().0 {
+                let raw_identity = u64::from_le_bytes(*chunk);
+                services.push(
+                    BoundaryServiceReachId::from_normalized_identity(raw_identity)
+                        .map_err(|error| CodecError::AccessPlan(error.to_string().into()))?,
+                );
+            }
+        }
+        Ok(BoundaryReach::from_services(services))
+    }
+}
+
 /// A placement is decoded through its snapshot so the receiver re-validates it.
 pub struct ValidatedLayout;
 impl Field<ValidatedPlacement> for ValidatedLayout {
@@ -154,29 +186,13 @@ impl Field<ValidatedPlacement> for ValidatedLayout {
         let snapshot = placement.snapshot();
         Layout::write(writer, &snapshot.layout)?;
         List::<FieldAccessKind>::write(writer, &snapshot.access)?;
-        let services = snapshot.reach.services();
-        writer.len("placement reach", services.len())?;
-        writer.reserve(services.len().saturating_mul(8));
-        for service in services {
-            writer.u64(service.normalized_identity());
-        }
-        Ok(())
+        BoundaryReachField::write(writer, &snapshot.reach)
     }
     fn read(reader: &mut Reader<'_>) -> Result<ValidatedPlacement, CodecError> {
-        let layout = Layout::read(reader)?;
-        let access = List::<FieldAccessKind>::read(reader)?;
-        let service_count = crate::wire::bounded_count(reader, 8)?;
-        let mut services = Vec::with_capacity(service_count);
-        for _ in 0..service_count {
-            services.push(
-                BoundaryServiceReachId::from_normalized_identity(reader.u64()?)
-                    .map_err(|error| CodecError::AccessPlan(error.to_string().into()))?,
-            );
-        }
         PlacementSnapshot {
-            layout,
-            access,
-            reach: BoundaryReach::from_services(services),
+            layout: Layout::read(reader)?,
+            access: List::<FieldAccessKind>::read(reader)?,
+            reach: BoundaryReachField::read(reader)?,
         }
         .validate()
         .map_err(|error| CodecError::AccessPlan(error.to_string().into()))

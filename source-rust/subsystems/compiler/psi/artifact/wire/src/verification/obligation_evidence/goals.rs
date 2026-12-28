@@ -399,22 +399,7 @@ impl WantedObligations<'_> {
     pub(super) fn contains(self, obligation: ObligationId) -> bool {
         match self {
             WantedObligations::All => true,
-            WantedObligations::Only(ids) => match ids.len() {
-                0 => false,
-                1 => obligation == ids[0],
-                2..=8 => {
-                    let first = ids[0];
-                    let last = ids[ids.len() - 1];
-                    obligation >= first && obligation <= last && ids.contains(&obligation)
-                }
-                _ => {
-                    let first = ids[0];
-                    let last = ids[ids.len() - 1];
-                    obligation >= first
-                        && obligation <= last
-                        && ids.binary_search(&obligation).is_ok()
-                }
-            },
+            WantedObligations::Only(ids) => crate::sorted_lookup::contains_sorted(ids, &obligation),
         }
     }
 }

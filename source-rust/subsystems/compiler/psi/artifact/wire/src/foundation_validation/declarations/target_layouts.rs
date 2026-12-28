@@ -15,29 +15,7 @@ fn has_realization_field(
     fields: &[terminal_psi::TargetLayoutFieldStorage],
     target: semantic_vocabulary::StructuralFieldId,
 ) -> bool {
-    let Some(first) = fields.first() else {
-        return false;
-    };
-    if target < first.field {
-        return false;
-    }
-    if target == first.field {
-        return true;
-    }
-    let last_index = fields.len() - 1;
-    let last = &fields[last_index];
-    if target > last.field {
-        return false;
-    }
-    if target == last.field {
-        return true;
-    }
-    if last_index <= 1 {
-        return false;
-    }
-    fields[1..last_index]
-        .binary_search_by_key(&target, |field| field.field)
-        .is_ok()
+    crate::sorted_lookup::find_index_by_key(fields, &target, |field| field.field).is_some()
 }
 
 fn has_duplicate<T: Ord>(values: &mut [T]) -> bool {

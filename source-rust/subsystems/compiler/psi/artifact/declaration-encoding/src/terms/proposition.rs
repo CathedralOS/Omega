@@ -102,36 +102,26 @@ fn is_fast_proposition_leaf_tag(tag: u8) -> bool {
 fn decode_proposition_leaf_with_tag(
     tag: u8,
     reader: &mut Reader<'_>,
-    scalar_scratch: &mut TermTableScratch<ScalarTerm>,
-    integer_scratch: &mut TermTableScratch<IntegerMathTerm>,
+    scratch: &mut impl PropositionOperandScratch,
 ) -> Result<Proposition, CodecError> {
     Ok(match tag {
         1 => Proposition::Truth,
         2 => Proposition::Falsehood,
         3 => Proposition::Atom(reader.id::<PropositionId>("PropositionId")?),
-        4 => Proposition::Equal(
-            decode_scalar_term_in(reader, scalar_scratch)?,
-            decode_scalar_term_in(reader, scalar_scratch)?,
-        ),
-        5 => Proposition::LessThan(
-            decode_scalar_term_in(reader, scalar_scratch)?,
-            decode_scalar_term_in(reader, scalar_scratch)?,
-        ),
-        6 => Proposition::LessOrEqual(
-            decode_scalar_term_in(reader, scalar_scratch)?,
-            decode_scalar_term_in(reader, scalar_scratch)?,
-        ),
+        4 => Proposition::Equal(scratch.read_scalar(reader)?, scratch.read_scalar(reader)?),
+        5 => Proposition::LessThan(scratch.read_scalar(reader)?, scratch.read_scalar(reader)?),
+        6 => Proposition::LessOrEqual(scratch.read_scalar(reader)?, scratch.read_scalar(reader)?),
         14 => Proposition::IntegerMathEqual(
-            decode_integer_math_term_in(reader, integer_scratch, scalar_scratch)?,
-            decode_integer_math_term_in(reader, integer_scratch, scalar_scratch)?,
+            scratch.read_integer(reader)?,
+            scratch.read_integer(reader)?,
         ),
         15 => Proposition::IntegerMathLessThan(
-            decode_integer_math_term_in(reader, integer_scratch, scalar_scratch)?,
-            decode_integer_math_term_in(reader, integer_scratch, scalar_scratch)?,
+            scratch.read_integer(reader)?,
+            scratch.read_integer(reader)?,
         ),
         16 => Proposition::IntegerMathLessOrEqual(
-            decode_integer_math_term_in(reader, integer_scratch, scalar_scratch)?,
-            decode_integer_math_term_in(reader, integer_scratch, scalar_scratch)?,
+            scratch.read_integer(reader)?,
+            scratch.read_integer(reader)?,
         ),
         _ => unreachable!(),
     })
@@ -145,31 +135,27 @@ pub fn decode_proposition_with_scratch(
     integer_scratch: &mut TermTableScratch<IntegerMathTerm>,
 ) -> Result<Proposition, CodecError> {
     if let Some(prefix) = reader.peek_chunk::<5>()
-        && prefix[0] == 1
-        && prefix[1] == 0
-        && prefix[2] == 0
-        && prefix[3] == 0
+        && prefix[..4] == [1, 0, 0, 0]
         && is_fast_proposition_leaf_tag(prefix[4])
     {
         reader.skip(5);
-        return decode_proposition_leaf_with_tag(
-            prefix[4],
-            reader,
-            scalar_scratch,
-            integer_scratch,
-        );
-    }
-    let count = bounded_count(reader, 1)?;
-    if count == 1 {
-        let tag = reader.u8()?;
-        if is_fast_proposition_leaf_tag(tag) {
-            return decode_proposition_leaf_with_tag(tag, reader, scalar_scratch, integer_scratch);
-        }
-        let mut children = TableChildren::empty(PropositionTable::LABEL);
         let mut scratch = WithTermScratch {
             scalar: scalar_scratch,
             integer: integer_scratch,
         };
+        return decode_proposition_leaf_with_tag(prefix[4], reader, &mut scratch);
+    }
+    let count = bounded_count(reader, 1)?;
+    if count == 1 {
+        let tag = reader.u8()?;
+        let mut scratch = WithTermScratch {
+            scalar: scalar_scratch,
+            integer: integer_scratch,
+        };
+        if is_fast_proposition_leaf_tag(tag) {
+            return decode_proposition_leaf_with_tag(tag, reader, &mut scratch);
+        }
+        let mut children = TableChildren::empty(PropositionTable::LABEL);
         return read_proposition_row_with_tag(tag, reader, &mut children, &mut scratch);
     }
     decode_proposition_multi_with_scratch(
@@ -194,18 +180,17 @@ fn decode_proposition_multi_with_scratch(
         && is_fast_proposition_leaf_tag(first_tag)
     {
         reader.skip(1);
-        let first =
-            decode_proposition_leaf_with_tag(first_tag, reader, scalar_scratch, integer_scratch)?;
+        let mut operand_scratch = WithTermScratch {
+            scalar: scalar_scratch,
+            integer: integer_scratch,
+        };
+        let first = decode_proposition_leaf_with_tag(first_tag, reader, &mut operand_scratch)?;
         if let Some(&[second_tag]) = reader.peek_chunk::<1>()
             && is_fast_proposition_leaf_tag(second_tag)
         {
             reader.skip(1);
-            let second = decode_proposition_leaf_with_tag(
-                second_tag,
-                reader,
-                scalar_scratch,
-                integer_scratch,
-            )?;
+            let second =
+                decode_proposition_leaf_with_tag(second_tag, reader, &mut operand_scratch)?;
             if let Some(&[third_tag]) = reader.peek_chunk::<1>() {
                 if third_tag == 8
                     && reader
@@ -235,12 +220,7 @@ fn decode_proposition_multi_with_scratch(
                 PropositionTable::LABEL,
                 3,
                 |reader, children| {
-                    read_proposition_row_with_scratch(
-                        reader,
-                        children,
-                        scalar_scratch,
-                        integer_scratch,
-                    )
+                    read_proposition_row_inner(reader, children, &mut operand_scratch)
                 },
                 reader,
                 first,
@@ -250,9 +230,7 @@ fn decode_proposition_multi_with_scratch(
         return prop_scratch.finish_rows_from(
             PropositionTable::LABEL,
             3,
-            |reader, children| {
-                read_proposition_row_with_scratch(reader, children, scalar_scratch, integer_scratch)
-            },
+            |reader, children| read_proposition_row_inner(reader, children, &mut operand_scratch),
             reader,
             first,
             None,
@@ -261,14 +239,16 @@ fn decode_proposition_multi_with_scratch(
     if count == 0 {
         return Err(CodecError::NonCanonicalTermTable(PropositionTable::LABEL));
     }
+    let mut operand_scratch = WithTermScratch {
+        scalar: scalar_scratch,
+        integer: integer_scratch,
+    };
     crate::terms::table::decode_term_table_with_count_and_scratch(
         reader,
         count,
         PropositionTable::LABEL,
         prop_scratch,
-        |reader, children| {
-            read_proposition_row_with_scratch(reader, children, scalar_scratch, integer_scratch)
-        },
+        |reader, children| read_proposition_row_inner(reader, children, &mut operand_scratch),
     )
 }
 
@@ -305,25 +285,21 @@ impl TermEncoding for PropositionTable {
                 writer.bytes(&[8, 0, 0, 0, 0, 1, 0, 0, 0]);
                 Ok(true)
             }
-            Proposition::Conjunction(members) if members.len() == 2 => {
-                if Self::is_leaf(&members[0]) && Self::is_leaf(&members[1]) {
-                    writer.u32(3);
-                    write_proposition_row(writer, &members[0])?;
-                    write_proposition_row(writer, &members[1])?;
-                    writer.bytes(&[7, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
-                    return Ok(true);
-                }
-                Ok(false)
-            }
-            Proposition::Disjunction(members) if members.len() == 2 => {
-                if Self::is_leaf(&members[0]) && Self::is_leaf(&members[1]) {
-                    writer.u32(3);
-                    write_proposition_row(writer, &members[0])?;
-                    write_proposition_row(writer, &members[1])?;
-                    writer.bytes(&[10, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
-                    return Ok(true);
-                }
-                Ok(false)
+            Proposition::Conjunction(members) | Proposition::Disjunction(members)
+                if members.len() == 2
+                    && Self::is_leaf(&members[0])
+                    && Self::is_leaf(&members[1]) =>
+            {
+                let tag = if matches!(term, Proposition::Conjunction(_)) {
+                    7
+                } else {
+                    10
+                };
+                writer.u32(3);
+                write_proposition_row(writer, &members[0])?;
+                write_proposition_row(writer, &members[1])?;
+                writer.bytes(&[tag, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
+                Ok(true)
             }
             Proposition::Truth
             | Proposition::Falsehood
@@ -794,20 +770,6 @@ fn read_proposition_row(
 }
 
 #[inline]
-fn read_proposition_row_with_scratch(
-    reader: &mut Reader<'_>,
-    children: &mut TableChildren<'_, Proposition>,
-    scalar_scratch: &mut TermTableScratch<ScalarTerm>,
-    integer_scratch: &mut TermTableScratch<IntegerMathTerm>,
-) -> Result<Proposition, CodecError> {
-    let mut scratch = WithTermScratch {
-        scalar: scalar_scratch,
-        integer: integer_scratch,
-    };
-    read_proposition_row_inner(reader, children, &mut scratch)
-}
-
-#[inline]
 fn read_proposition_row_inner(
     reader: &mut Reader<'_>,
     children: &mut TableChildren<'_, Proposition>,
@@ -826,42 +788,25 @@ fn read_proposition_row_with_tag(
     children: &mut TableChildren<'_, Proposition>,
     scratch: &mut impl PropositionOperandScratch,
 ) -> Result<Proposition, CodecError> {
-    Ok(match tag {
-        1 => Proposition::Truth,
-        2 => Proposition::Falsehood,
-        3 => Proposition::Atom(reader.id::<PropositionId>("PropositionId")?),
-        4 => Proposition::Equal(scratch.read_scalar(reader)?, scratch.read_scalar(reader)?),
-        5 => Proposition::LessThan(scratch.read_scalar(reader)?, scratch.read_scalar(reader)?),
-        6 => Proposition::LessOrEqual(scratch.read_scalar(reader)?, scratch.read_scalar(reader)?),
+    match tag {
+        1..=6 | 14..=16 => decode_proposition_leaf_with_tag(tag, reader, scratch),
         7 => {
             let count = bounded_count(reader, 4)?;
-            Proposition::Conjunction(children.take(reader, count)?)
+            Ok(Proposition::Conjunction(children.take(reader, count)?))
         }
         8 => {
             let (premise, conclusion) = children.take_two(reader)?;
-            Proposition::Implication {
+            Ok(Proposition::Implication {
                 premise: Box::new(premise),
                 conclusion: Box::new(conclusion),
-            }
+            })
         }
         10 => {
             let count = bounded_count(reader, 4)?;
-            Proposition::Disjunction(children.take(reader, count)?)
+            Ok(Proposition::Disjunction(children.take(reader, count)?))
         }
-        14 => Proposition::IntegerMathEqual(
-            scratch.read_integer(reader)?,
-            scratch.read_integer(reader)?,
-        ),
-        15 => Proposition::IntegerMathLessThan(
-            scratch.read_integer(reader)?,
-            scratch.read_integer(reader)?,
-        ),
-        16 => Proposition::IntegerMathLessOrEqual(
-            scratch.read_integer(reader)?,
-            scratch.read_integer(reader)?,
-        ),
-        _ => return read_proposition_row_cold(tag, reader, children, scratch),
-    })
+        _ => read_proposition_row_cold(tag, reader, children, scratch),
+    }
 }
 
 #[cold]
@@ -936,6 +881,20 @@ fn read_proposition_row_cold(
         tag => return Err(CodecError::InvalidTag("Proposition", tag)),
     })
 }
+
+#[cfg(test)]
+fn encode_and_decode_proposition(
+    original: &Proposition,
+) -> Result<(Vec<u8>, Proposition), CodecError> {
+    let mut writer = Writer::default();
+    encode_proposition(&mut writer, original)?;
+    let bytes = writer.finish();
+    let mut reader = Reader::new(&bytes);
+    let decoded = decode_proposition(&mut reader)?;
+    assert_eq!(reader.remaining(), 0);
+    Ok((bytes, decoded))
+}
+
 #[cfg(test)]
 mod meaning_equation_tests {
     use super::*;
@@ -944,6 +903,16 @@ mod meaning_equation_tests {
         FloatSemanticValueKind::{Format, Meaning},
     };
     use semantic_vocabulary::{ClauseIdentity, IeeeFloatFormat, ScalarType, ValueId};
+
+    fn flip_commitment_byte(bytes: &[u8], commitment: &[u8]) -> Vec<u8> {
+        let mut changed = bytes.to_vec();
+        let position = changed
+            .windows(commitment.len())
+            .position(|window| window == commitment)
+            .unwrap();
+        changed[position] ^= 1;
+        changed
+    }
 
     #[test]
     fn integer_conversion_predicates_round_trip_the_complete_contract_and_carriers() {
@@ -975,22 +944,12 @@ mod meaning_equation_tests {
             Proposition::FloatIntegerConversion(Box::new(graph.clone())),
             Proposition::IeeeFloatIntegerExact { source, target },
         ] {
-            let mut writer = Writer::default();
-            encode_proposition(&mut writer, &original).unwrap();
-            let bytes = writer.finish();
-            let mut reader = Reader::new(&bytes);
-            let decoded = decode_proposition(&mut reader).unwrap();
+            let (bytes, decoded) = encode_and_decode_proposition(&original).unwrap();
             decoded.validate().unwrap();
-            assert_eq!(reader.remaining(), 0);
             assert_eq!(decoded, original);
             if matches!(original, Proposition::FloatIntegerConversion(_)) {
                 for commitment in [graph.operation.commitment, graph.projection.commitment] {
-                    let mut changed = bytes.clone();
-                    let position = changed
-                        .windows(commitment.len())
-                        .position(|window| window == commitment)
-                        .unwrap();
-                    changed[position] ^= 1;
+                    let changed = flip_commitment_byte(&bytes, &commitment);
                     assert!(
                         decode_proposition(&mut Reader::new(&changed))
                             .unwrap()
@@ -1031,10 +990,7 @@ mod meaning_equation_tests {
             )
             .unwrap(),
         );
-        let mut writer = Writer::default();
-        encode_proposition(&mut writer, &original).unwrap();
-        let encoded = writer.finish();
-        let mut decoded = decode_proposition(&mut Reader::new(&encoded)).unwrap();
+        let (_, mut decoded) = encode_and_decode_proposition(&original).unwrap();
         decoded.validate().unwrap();
         assert_eq!(decoded, original);
         let Proposition::DeclarationIdentity(ref mut clause) = decoded else {
@@ -1053,9 +1009,8 @@ mod meaning_equation_tests {
         ));
         // An Identity is checked before it is written, so a changed integer
         // carrier never reaches the wire.
-        let mut writer = Writer::default();
         assert!(matches!(
-            encode_proposition(&mut writer, &decoded),
+            encode_proposition(&mut Writer::default(), &decoded),
             Err(CodecError::MalformedProposition(_))
         ));
     }
@@ -1081,21 +1036,10 @@ mod meaning_equation_tests {
             )
             .unwrap(),
         );
-        let mut writer = Writer::default();
-        encode_proposition(&mut writer, &original).unwrap();
-        let bytes = writer.finish();
-        let mut reader = Reader::new(&bytes);
-        let decoded = decode_proposition(&mut reader).unwrap();
+        let (bytes, decoded) = encode_and_decode_proposition(&original).unwrap();
         decoded.validate().unwrap();
-        assert_eq!(reader.remaining(), 0);
         assert_eq!(decoded, original);
-        let mut changed = bytes;
-        let commitment = operation.contract_identity().commitment;
-        let position = changed
-            .windows(commitment.len())
-            .position(|window| window == commitment)
-            .unwrap();
-        changed[position] ^= 1;
+        let changed = flip_commitment_byte(&bytes, &operation.contract_identity().commitment);
         assert!(
             matches!(
                 decode_proposition(&mut Reader::new(&changed)),
@@ -1124,13 +1068,7 @@ mod identity_tests {
     }
 
     fn round_trip(original: &Proposition) -> Result<Proposition, CodecError> {
-        let mut writer = Writer::default();
-        encode_proposition(&mut writer, original)?;
-        let bytes = writer.finish();
-        let mut reader = Reader::new(&bytes);
-        let decoded = decode_proposition(&mut reader)?;
-        assert_eq!(reader.remaining(), 0);
-        Ok(decoded)
+        encode_and_decode_proposition(original).map(|(_, decoded)| decoded)
     }
 
     #[test]

@@ -499,7 +499,11 @@ impl<'bytes> Reader<'bytes> {
         self.str_slice(label).map(std::sync::Arc::from)
     }
 
-    pub fn strings(&mut self, label: &'static str) -> Result<Vec<String>, CodecError> {
+    fn read_counted_strings<T>(
+        &mut self,
+        label: &'static str,
+        mut decode_entry: impl FnMut(&mut Self, &'static str) -> Result<T, CodecError>,
+    ) -> Result<Vec<T>, CodecError> {
         let count = bounded_count(self, 4)?;
         if count == 0 {
             return Ok(Vec::new());
@@ -509,27 +513,20 @@ impl<'bytes> Reader<'bytes> {
             .try_reserve_exact(count)
             .map_err(|_| CodecError::CollectionTooLong(label))?;
         for _ in 0..count {
-            values.push(self.string(label)?);
+            values.push(decode_entry(self, label)?);
         }
         Ok(values)
+    }
+
+    pub fn strings(&mut self, label: &'static str) -> Result<Vec<String>, CodecError> {
+        self.read_counted_strings(label, Self::string)
     }
 
     pub fn arc_strings(
         &mut self,
         label: &'static str,
     ) -> Result<Vec<std::sync::Arc<str>>, CodecError> {
-        let count = bounded_count(self, 4)?;
-        if count == 0 {
-            return Ok(Vec::new());
-        }
-        let mut values = Vec::new();
-        values
-            .try_reserve_exact(count)
-            .map_err(|_| CodecError::CollectionTooLong(label))?;
-        for _ in 0..count {
-            values.push(self.arc_str(label)?);
-        }
-        Ok(values)
+        self.read_counted_strings(label, Self::arc_str)
     }
 
     #[inline(always)]

@@ -3,130 +3,124 @@
 
 use super::validate_establish_reference;
 use crate::codec_error::CodecError;
-use crate::semantic_module::entry_tests::unit_machine;
+use crate::semantic_module::entry_tests::{
+    plain_structural_field, plain_structural_parameter, plain_structural_type, plain_value,
+    u8_type, u64_type, unit_machine,
+};
 use semantic_vocabulary::{
     AuthoredFieldStorage, AuthoredRecordStorage, IntegerSign, IntegerType, IntegerValue, MachineId,
-    OperationId, PlaceId, ScalarType, StructuralFieldId, StructuralPlaceKind, StructuralTypeId,
-    ValueId,
+    OperationId, PlaceId, ScalarType, StructuralPlaceKind, StructuralTypeId, ValueId,
 };
 use terminal_psi::*;
+
+fn structural_op(
+    id: u64,
+    place: u64,
+    structural_type: StructuralTypeId,
+    multiplicity: StructuralMultiplicity,
+    kind: OperationKind,
+) -> Operation {
+    Operation::unsuspended(
+        OperationId::new(id).unwrap(),
+        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            place: PlaceId::new(place).unwrap(),
+            structural_type,
+            multiplicity,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        })),
+        kind,
+    )
+}
+
+fn push_shapes(
+    module: &mut TerminalModule,
+    multiplicity: StructuralMultiplicity,
+    shapes: impl IntoIterator<Item = StructuralTypeShape>,
+) {
+    for (index, shape) in shapes.into_iter().enumerate() {
+        let mut declaration = plain_structural_type(index as u64 + 1, index as u32 + 1, shape);
+        declaration.multiplicity = multiplicity;
+        declaration.no_code_affine_cleanup = true;
+        module.types.structural_types.push(declaration);
+    }
+}
 
 #[test]
 fn native_borrows_require_address_or_exact_shared_reference_and_affine_result() {
     use super::validate_native_borrow;
     use StructuralAccess::{MutableBorrow, SharedBorrow};
     let ty = |id| StructuralTypeId::new(id).unwrap();
-    let byte = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let byte = u8_type();
     let address_type = ScalarType::Integer(IntegerType::address(64).unwrap());
     let address = ValueId::new(1).unwrap();
     let argument = PlaceId::new(1).unwrap();
     let mut module = TerminalModule::declarations();
-    let shapes = [
-        StructuralTypeShape::PrimitiveScalar(byte),
-        StructuralTypeShape::Reference {
-            referent: ty(1),
-            access: SharedBorrow,
-        },
-        StructuralTypeShape::Reference {
-            referent: ty(1),
-            access: MutableBorrow,
-        },
-        StructuralTypeShape::Reference {
-            referent: ty(2),
-            access: MutableBorrow,
-        },
-        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-            access: Some(SharedBorrow),
-        }),
-        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-            access: Some(MutableBorrow),
-        }),
-        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
-            access: Some(SharedBorrow),
-            capacity: 4,
-        }),
-        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
-            access: Some(MutableBorrow),
-            capacity: 4,
-        }),
-        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
-            access: Some(MutableBorrow),
-            capacity: 8,
-        }),
-        StructuralTypeShape::ElementView {
-            element: ty(1),
-            access: Some(SharedBorrow),
-        },
-        StructuralTypeShape::ElementView {
-            element: ty(1),
-            access: Some(MutableBorrow),
-        },
-        StructuralTypeShape::ElementView {
-            element: ty(2),
-            access: Some(MutableBorrow),
-        },
-        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access: None }),
-        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { capacity: 4 }),
-    ];
-    for (index, shape) in shapes.into_iter().enumerate() {
-        module
-            .types
-            .structural_types
-            .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                id: ty(index as u64 + 1),
-                identity: TerminalIdentityIndex(index as u32 + 1),
-                shape,
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                multiplicity: StructuralMultiplicity::Affine,
-                no_code_affine_cleanup: true,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                scalar_restriction: None,
-                requires: Vec::new(),
-            });
-    }
+    push_shapes(
+        &mut module,
+        StructuralMultiplicity::Affine,
+        [
+            StructuralTypeShape::PrimitiveScalar(byte),
+            StructuralTypeShape::Reference {
+                referent: ty(1),
+                access: SharedBorrow,
+            },
+            StructuralTypeShape::Reference {
+                referent: ty(1),
+                access: MutableBorrow,
+            },
+            StructuralTypeShape::Reference {
+                referent: ty(2),
+                access: MutableBorrow,
+            },
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(SharedBorrow),
+            }),
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(MutableBorrow),
+            }),
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
+                access: Some(SharedBorrow),
+                capacity: 4,
+            }),
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
+                access: Some(MutableBorrow),
+                capacity: 4,
+            }),
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
+                access: Some(MutableBorrow),
+                capacity: 8,
+            }),
+            StructuralTypeShape::ElementView {
+                element: ty(1),
+                access: Some(SharedBorrow),
+            },
+            StructuralTypeShape::ElementView {
+                element: ty(1),
+                access: Some(MutableBorrow),
+            },
+            StructuralTypeShape::ElementView {
+                element: ty(2),
+                access: Some(MutableBorrow),
+            },
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access: None }),
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { capacity: 4 }),
+        ],
+    );
     let mut machine = unit_machine(MachineId::new(1).unwrap());
-    machine.parameters.push(ValueDeclaration {
-        id: address,
-        scalar_type: address_type,
-        qualifications: Default::default(),
-    });
+    machine.parameters.push(plain_value(1, address_type));
     machine.structural_places.push(StructuralPlaceDeclaration {
         id: argument,
         kind: StructuralPlaceKind::Parameter { position: 0 },
     });
-    machine
-        .structural_parameters
-        .push(StructuralParameterDeclaration {
-            place: argument,
-            position: 0,
-            structural_type: ty(2),
-            multiplicity: StructuralMultiplicity::Affine,
-            access: SharedBorrow,
-            qualifications: vec![],
-            projected_qualifications: vec![],
-            additional_input_qualifications: vec![],
-        });
-    let operation = |kind, result_ty, multiplicity| Operation {
-        id: OperationId::new(1).unwrap(),
-        required_contract: None,
-        static_reach_binding: None,
-        suspension_crossing: None,
-        result: OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-            place: PlaceId::new(2).unwrap(),
-            structural_type: result_ty,
-            multiplicity,
-            qualifications: vec![],
-            projected_qualifications: vec![],
-            additional_input_qualifications: vec![],
-            qualification_establishments: vec![],
-            claims: vec![],
-        })),
-        kind,
-    };
+    let mut parameter = plain_structural_parameter(argument, 0, ty(2), SharedBorrow);
+    parameter.multiplicity = StructuralMultiplicity::Affine;
+    machine.structural_parameters.push(parameter);
+    let operation =
+        |kind, result_ty, multiplicity| structural_op(1, 2, result_ty, multiplicity, kind);
     let check_native = |module: &TerminalModule, body: &TerminalMachine, op: &Operation| {
         let analyses = terminal_semantics::ModuleAnalyses::new(module).unwrap();
         let scalar_index = terminal_semantics::MachineScalarIndex::new(body);
@@ -146,13 +140,9 @@ fn native_borrows_require_address_or_exact_shared_reference_and_affine_result() 
     assert!(check_native(&module, &machine, &operation(at, ty(3), affine)).is_err());
 
     let element_count = ValueId::new(2).unwrap();
-    let unsigned_count = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let unsigned_count = u64_type();
     machine.parameters[0].scalar_type = unsigned_count;
-    machine.parameters.push(ValueDeclaration {
-        id: element_count,
-        scalar_type: unsigned_count,
-        qualifications: Default::default(),
-    });
+    machine.parameters.push(plain_value(2, unsigned_count));
     let slice = OperationKind::BorrowAt {
         address,
         element_count: Some(element_count),
@@ -168,15 +158,10 @@ fn native_borrows_require_address_or_exact_shared_reference_and_affine_result() 
     machine.parameters[1].scalar_type = byte;
     assert!(check_native(&module, &machine, &operation(slice, ty(10), affine)).is_err());
 
-    let upgrade = OperationKind::UpgradeMutability {
+    let upgrade = || OperationKind::UpgradeMutability {
         source: StructuralArgument::whole(argument, SharedBorrow),
     };
-    check_native(
-        &module,
-        &machine,
-        &operation(upgrade.clone(), ty(3), affine),
-    )
-    .unwrap();
+    check_native(&module, &machine, &operation(upgrade(), ty(3), affine)).unwrap();
     for (result, multiplicity) in [
         (ty(2), affine),
         (ty(4), affine),
@@ -186,17 +171,14 @@ fn native_borrows_require_address_or_exact_shared_reference_and_affine_result() 
             check_native(
                 &module,
                 &machine,
-                &operation(upgrade.clone(), result, multiplicity)
+                &operation(upgrade(), result, multiplicity)
             )
             .is_err()
         );
     }
     machine.structural_parameters[0].structural_type = ty(3);
-    assert!(check_native(&module, &machine, &operation(upgrade, ty(3), affine)).is_err());
+    assert!(check_native(&module, &machine, &operation(upgrade(), ty(3), affine)).is_err());
 
-    let upgrade = || OperationKind::UpgradeMutability {
-        source: StructuralArgument::whole(argument, SharedBorrow),
-    };
     for (input, output, accepted) in [
         (5, 6, true),
         (7, 8, true),
@@ -231,60 +213,39 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
     let ty = |raw| StructuralTypeId::new(raw).unwrap();
     let scalar = |bits| ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap());
     let mut module = TerminalModule::declarations();
-    let shapes = [
-        StructuralTypeShape::PrimitiveScalar(scalar(64)),
-        StructuralTypeShape::PrimitiveScalar(scalar(8)),
-        StructuralTypeShape::Record {
-            fields: vec![StructuralFieldDeclaration {
-                declaration_identity: Default::default(),
-                id: StructuralFieldId::new(1).unwrap(),
-                identity: TerminalIdentityIndex(7),
-                field_type: StructuralFieldType::Scalar(scalar(64)),
-                storage: Some(AuthoredFieldStorage::Scalar {
-                    byte_offset: 0,
-                    stored_scalar: Some(scalar(32)),
+    let mut field = plain_structural_field(1, 7, StructuralFieldType::Scalar(scalar(64)));
+    field.storage = Some(AuthoredFieldStorage::Scalar {
+        byte_offset: 0,
+        stored_scalar: Some(scalar(32)),
+    });
+    field.inline_carrier = Some(ty(1));
+    push_shapes(
+        &mut module,
+        StructuralMultiplicity::Unrestricted,
+        [
+            StructuralTypeShape::PrimitiveScalar(scalar(64)),
+            StructuralTypeShape::PrimitiveScalar(scalar(8)),
+            StructuralTypeShape::Record {
+                fields: vec![field],
+                storage: StructuralRecordStorage::Authored(AuthoredRecordStorage {
+                    byte_size: 4,
+                    byte_alignment: 4,
                 }),
-                inline_carrier: Some(ty(1)),
-                relevance: BindingRelevance::Relevant,
-            }],
-            storage: StructuralRecordStorage::Authored(AuthoredRecordStorage {
-                byte_size: 4,
-                byte_alignment: 4,
-            }),
-        },
-        StructuralTypeShape::FixedArray {
-            element: ty(2),
-            length: ArrayExtent::Literal(8),
-        },
-        StructuralTypeShape::Reference {
-            referent: ty(4),
-            access: StructuralAccess::SharedBorrow,
-        },
-        StructuralTypeShape::Reference {
-            referent: ty(1),
-            access: StructuralAccess::SharedBorrow,
-        },
-    ];
-    for (index, shape) in shapes.into_iter().enumerate() {
-        module
-            .types
-            .structural_types
-            .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                id: ty(index as u64 + 1),
-                identity: TerminalIdentityIndex(index as u32 + 1),
-                shape,
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                no_code_affine_cleanup: true,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                scalar_restriction: None,
-                requires: Vec::new(),
-            });
-    }
+            },
+            StructuralTypeShape::FixedArray {
+                element: ty(2),
+                length: ArrayExtent::Literal(8),
+            },
+            StructuralTypeShape::Reference {
+                referent: ty(4),
+                access: StructuralAccess::SharedBorrow,
+            },
+            StructuralTypeShape::Reference {
+                referent: ty(1),
+                access: StructuralAccess::SharedBorrow,
+            },
+        ],
+    );
     let source = PlaceId::new(1).unwrap();
     let offset = ValueId::new(1).unwrap();
     let mut machine = unit_machine(MachineId::new(1).unwrap());
@@ -292,48 +253,23 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         id: source,
         kind: StructuralPlaceKind::Parameter { position: 0 },
     });
-    machine
-        .structural_parameters
-        .push(StructuralParameterDeclaration {
-            place: source,
-            position: 0,
-            structural_type: ty(3),
-            multiplicity: StructuralMultiplicity::Affine,
-            access: StructuralAccess::SharedBorrow,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-        });
-    machine.blocks[0].operations.push(Operation {
-        id: OperationId::new(1).unwrap(),
-        static_reach_binding: None,
-        required_contract: None,
-        suspension_crossing: None,
-        result: OperationResult::Scalar(ValueDeclaration {
-            id: offset,
-            scalar_type: scalar(64),
-            qualifications: Default::default(),
-        }),
-        kind: OperationKind::IntegerConstant {
+    let mut parameter =
+        plain_structural_parameter(source, 0, ty(3), StructuralAccess::SharedBorrow);
+    parameter.multiplicity = StructuralMultiplicity::Affine;
+    machine.structural_parameters.push(parameter);
+    machine.blocks[0].operations.push(Operation::unsuspended(
+        OperationId::new(1).unwrap(),
+        OperationResult::Scalar(plain_value(1, scalar(64))),
+        OperationKind::IntegerConstant {
             value: IntegerValue::Unsigned(0),
         },
-    });
-    let mut formation = Operation {
-        id: OperationId::new(2).unwrap(),
-        static_reach_binding: None,
-        required_contract: None,
-        suspension_crossing: None,
-        result: OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-            place: PlaceId::new(2).unwrap(),
-            structural_type: ty(5),
-            multiplicity: StructuralMultiplicity::Affine,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
-        })),
-        kind: OperationKind::EstablishReference {
+    ));
+    let mut formation = structural_op(
+        2,
+        2,
+        ty(5),
+        StructuralMultiplicity::Affine,
+        OperationKind::EstablishReference {
             source: StructuralArgument {
                 place: source,
                 path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(7))],
@@ -345,18 +281,22 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
                 stored_scalar: None,
             }),
         },
-    };
+    );
     let check_ref = |module: &TerminalModule, body: &TerminalMachine, op: &Operation| {
         let analyses = terminal_semantics::ModuleAnalyses::new(module).unwrap();
         let scalar_index = terminal_semantics::MachineScalarIndex::new(body);
         validate_establish_reference(&analyses, body, op, &scalar_index, false)
     };
-    assert_eq!(
-        check_ref(&module, &machine, &formation),
-        Err(CodecError::MalformedStructuralFoundation(
-            "reference establishment has incompatible source storage geometry"
-        ))
-    );
+    let incompatible = Err(CodecError::MalformedStructuralFoundation(
+        "reference establishment has incompatible source storage geometry",
+    ));
+    let crossing_fence = Err(CodecError::MalformedStructuralFoundation(
+        "reference view crossing requires its captured physical storage correspondence",
+    ));
+    let inconsistent_carrier = Err(CodecError::MalformedStructuralFoundation(
+        "reference establishment has inconsistent carrier ownership or access",
+    ));
+    assert_eq!(check_ref(&module, &machine, &formation), incompatible);
     // Saving the field loan before recasting it must give the same answer
     // as a direct view. Its u64 presentation alone cannot prove eight bytes.
     let saved = |module: &TerminalModule, replaced, moved, intermediate| {
@@ -365,9 +305,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
             let next = body.blocks[0].operations.len() as u64 + 1;
             let place = PlaceId::new(next + 1).unwrap();
             op.id = OperationId::new(next).unwrap();
-            let Some(result) = op.result.structural_mut() else {
-                unreachable!()
-            };
+            let result = op.result.structural_mut().unwrap();
             result.place = place;
             result.structural_type = ty(6);
             body.structural_places.push(StructuralPlaceDeclaration {
@@ -389,23 +327,18 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         if replaced {
             // A whole descriptor store must invalidate the original capture.
             let replacement = define(&mut body, parent);
-            body.blocks[0].operations.push(Operation {
-                id: OperationId::new(4).unwrap(),
-                kind: OperationKind::StoreStructuralField {
+            body.blocks[0].operations.push(Operation::unsuspended(
+                OperationId::new(4).unwrap(),
+                OperationResult::Unit,
+                OperationKind::StoreStructuralField {
                     streaming: false,
                     destination: descriptor,
                     path: Vec::new(),
                     field: None,
-                    value: StructuralArgument {
-                        place: replacement,
-                        path: Vec::new(),
-                        access: StructuralAccess::Owned,
-                    },
+                    value: StructuralArgument::whole(replacement, StructuralAccess::Owned),
                     disposition: StructuralStoreDisposition::ReplaceDiscardable,
                 },
-                result: OperationResult::Unit,
-                ..formation.clone()
-            });
+            ));
         }
         if let Some(previous) = intermediate {
             // A second cast must still measure the field behind the first view.
@@ -425,11 +358,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         if moved {
             let mut transfer = formation.clone();
             transfer.kind = OperationKind::MoveStructuralValue {
-                source: StructuralArgument {
-                    place: descriptor,
-                    path: Vec::new(),
-                    access: StructuralAccess::Owned,
-                },
+                source: StructuralArgument::whole(descriptor, StructuralAccess::Owned),
             };
             descriptor = define(&mut body, transfer);
         }
@@ -441,9 +370,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         source.place = descriptor;
         source.path = vec![StructuralPathSegment::Referent];
         body.blocks[0].operations.push(child.clone());
-        let analyses = terminal_semantics::ModuleAnalyses::new(module).unwrap();
-        let scalar_index = terminal_semantics::MachineScalarIndex::new(&body);
-        validate_establish_reference(&analyses, &body, &child, &scalar_index, false)
+        check_ref(module, &body, &child)
     };
     let whole = |bits| ReferenceStorageView {
         byte_offset: offset,
@@ -452,12 +379,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
     };
     for moved in [false, true] {
         for intermediate in [None, Some(whole(64)), Some(whole(32))] {
-            assert_eq!(
-                saved(&module, false, moved, intermediate),
-                Err(CodecError::MalformedStructuralFoundation(
-                    "reference establishment has incompatible source storage geometry"
-                ))
-            );
+            assert_eq!(saved(&module, false, moved, intermediate), incompatible);
         }
     }
     let StructuralTypeShape::Record { fields, storage } =
@@ -479,71 +401,56 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         byte_offset: ValueId::new(2).unwrap(),
         ..whole(64)
     };
-    assert_eq!(
-        saved(&module, false, false, Some(shifted)),
-        Err(CodecError::MalformedStructuralFoundation(
-            "reference establishment has incompatible source storage geometry"
-        ))
-    );
+    assert_eq!(saved(&module, false, false, Some(shifted)), incompatible);
     for moved in [false, true] {
         for intermediate in [None, Some(whole(64))] {
             assert_eq!(saved(&module, false, moved, intermediate), Ok(()));
-            assert_eq!(
-                saved(&module, true, moved, intermediate),
-                Err(CodecError::MalformedStructuralFoundation(
-                    "reference view crossing requires its captured physical storage correspondence"
-                ))
-            );
+            assert_eq!(saved(&module, true, moved, intermediate), crossing_fence);
         }
     }
     // The source producer marks shared references as copyable. The
     // importer must retain that permission without granting it to
     // an exclusive reference or inventing a linear claim.
-    let Some(result) = formation.result.structural_mut() else {
-        unreachable!()
-    };
-    result.multiplicity = StructuralMultiplicity::Unrestricted;
+    formation.result.structural_mut().unwrap().multiplicity = StructuralMultiplicity::Unrestricted;
     assert_eq!(check_ref(&module, &machine, &formation), Ok(()));
-    let StructuralTypeShape::Reference { access, .. } = &mut module.types.structural_types[4].shape
-    else {
-        unreachable!()
+    let set_access = |module: &mut TerminalModule,
+                      machine: &mut TerminalMachine,
+                      formation: &mut Operation,
+                      new_access| {
+        let StructuralTypeShape::Reference { access, .. } =
+            &mut module.types.structural_types[4].shape
+        else {
+            unreachable!()
+        };
+        *access = new_access;
+        let OperationKind::EstablishReference { source, .. } = &mut formation.kind else {
+            unreachable!()
+        };
+        source.access = new_access;
+        machine.structural_parameters[0].access = new_access;
     };
-    *access = StructuralAccess::MutableBorrow;
-    let OperationKind::EstablishReference { source, .. } = &mut formation.kind else {
-        unreachable!()
-    };
-    source.access = StructuralAccess::MutableBorrow;
-    machine.structural_parameters[0].access = StructuralAccess::MutableBorrow;
+    set_access(
+        &mut module,
+        &mut machine,
+        &mut formation,
+        StructuralAccess::MutableBorrow,
+    );
     assert_eq!(
         check_ref(&module, &machine, &formation),
-        Err(CodecError::MalformedStructuralFoundation(
-            "reference establishment has inconsistent carrier ownership or access"
-        ))
+        inconsistent_carrier
     );
-    let StructuralTypeShape::Reference { access, .. } = &mut module.types.structural_types[4].shape
-    else {
-        unreachable!()
-    };
-    *access = StructuralAccess::SharedBorrow;
-    let OperationKind::EstablishReference { source, .. } = &mut formation.kind else {
-        unreachable!()
-    };
-    source.access = StructuralAccess::SharedBorrow;
-    machine.structural_parameters[0].access = StructuralAccess::SharedBorrow;
-    let Some(result) = formation.result.structural_mut() else {
-        unreachable!()
-    };
-    result.multiplicity = StructuralMultiplicity::Linear;
+    set_access(
+        &mut module,
+        &mut machine,
+        &mut formation,
+        StructuralAccess::SharedBorrow,
+    );
+    formation.result.structural_mut().unwrap().multiplicity = StructuralMultiplicity::Linear;
     assert_eq!(
         check_ref(&module, &machine, &formation),
-        Err(CodecError::MalformedStructuralFoundation(
-            "reference establishment has inconsistent carrier ownership or access"
-        ))
+        inconsistent_carrier
     );
-    let Some(result) = formation.result.structural_mut() else {
-        unreachable!()
-    };
-    result.multiplicity = StructuralMultiplicity::Affine;
+    formation.result.structural_mut().unwrap().multiplicity = StructuralMultiplicity::Affine;
 
     // A reference result can retain its own narrower physical codec.
     // Reducing its referent to u64 must not erase the crossing fence.
@@ -553,10 +460,5 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
         unreachable!()
     };
     source.path = vec![StructuralPathSegment::Referent];
-    assert_eq!(
-        check_ref(&module, &machine, &formation),
-        Err(CodecError::MalformedStructuralFoundation(
-            "reference view crossing requires its captured physical storage correspondence"
-        ))
-    );
+    assert_eq!(check_ref(&module, &machine, &formation), crossing_fence);
 }

@@ -8,7 +8,10 @@
 // conserved-content rules from the wire tables. Flow-sensitive case establishment and affine
 // availability across blocks are checked separately in `case_path_foundations`.
 
-use super::super::{structural_place_type, validate_structural_path_in};
+use super::super::{
+    find_structural_producer_result, machine_scalar_type, structural_place_type,
+    validate_structural_path_in,
+};
 use crate::codec_error::{CodecError, malformed};
 use semantic_vocabulary::{
     IntegerSign, IntegerType, PlaceId, ScalarType, StructuralFieldId, StructuralPlaceKind,
@@ -66,46 +69,24 @@ fn reference_store_carrier<'path>(
         written.push(StructuralPathSegment::Field(member.identity));
         structural_memberships_disjoint_from_write(whole, projected, &written)
     };
-    let (multiplicity, access) = if let Some(parameter) = machine.structural_parameter(destination)
-    {
-        if !preserves(
-            &parameter.qualifications,
-            &parameter.projected_qualifications,
-        ) {
-            return None;
-        }
-        (parameter.multiplicity, parameter.access)
-    } else {
-        let result = match machine
-            .structural_place(destination)
-            .map(|place| place.kind)
-        {
-            Some(StructuralPlaceKind::OperationResult { producer, .. }) => machine
-                .operation(producer)
-                .and_then(|operation| operation.result.structural())
+    let (multiplicity, access) =
+        if let Some(parameter) = machine.structural_parameter(destination) {
+            if !preserves(
+                &parameter.qualifications,
+                &parameter.projected_qualifications,
+            ) {
+                return None;
+            }
+            (parameter.multiplicity, parameter.access)
+        } else {
+            let result = find_structural_producer_result(machine, destination, canonical_ids)
                 .filter(|result| {
-                    result.place == destination
-                        && result.structural_type == structural_type
+                    result.structural_type == structural_type
                         && preserves(&result.qualifications, &result.projected_qualifications)
                         && result.claims.is_empty()
-                }),
-            _ => None,
-        }
-        .or_else(|| {
-            (!canonical_ids).then(|| {
-                machine
-                    .operations()
-                    .filter_map(|operation| operation.result.structural())
-                    .find(|result| {
-                        result.place == destination
-                            && result.structural_type == structural_type
-                            && preserves(&result.qualifications, &result.projected_qualifications)
-                            && result.claims.is_empty()
-                    })
-            })?
-        })?;
-        (result.multiplicity, StructuralAccess::Owned)
-    };
+                })?;
+            (result.multiplicity, StructuralAccess::Owned)
+        };
     if !reference_source_projection_accessible(
         types,
         structural_type,
@@ -252,15 +233,7 @@ pub(crate) fn validate_native_borrow(
     scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
 ) -> Result<(), CodecError> {
     let module = analyses.module();
-    let scalar_type = |value| {
-        terminal_semantics::ValueTypes::value_type(scalar_index, value).or_else(|| {
-            machine
-                .result
-                .scalar_ref()
-                .filter(|result| result.id == value)
-                .map(|result| result.scalar_type)
-        })
-    };
+    let scalar_type = |value| machine_scalar_type(machine, scalar_index, value);
     let Some(result) = operation.result.structural() else {
         return malformed("native borrow requires a structural result");
     };
@@ -379,20 +352,11 @@ pub(crate) fn validate_establish_reference(
     }
     let compatible = match storage {
         Some(storage) if storage.window_end.is_some() => {
-            let value_types = |id| {
-                terminal_semantics::ValueTypes::value_type(scalar_index, id).or_else(|| {
-                    machine
-                        .result
-                        .scalar_ref()
-                        .filter(|result| result.id == id)
-                        .map(|result| result.scalar_type)
-                })
-            };
             terminal_semantics::reference_byte_window_goal(
                 module,
                 source_type,
                 operation,
-                value_types,
+                |value_id| machine_scalar_type(machine, scalar_index, value_id),
             )
             .map_err(CodecError::MalformedStructuralFoundation)?;
             validate_storage_interpretation(

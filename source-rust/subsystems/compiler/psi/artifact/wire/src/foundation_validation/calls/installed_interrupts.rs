@@ -186,21 +186,7 @@ fn find_call_slot_from<K: Copy + Ord, V>(
     start: usize,
     target: K,
 ) -> Option<usize> {
-    let tail = calls.get(start..)?;
-    let (first, rest) = tail.split_first()?;
-    match first.0.cmp(&target) {
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Equal => return Some(start),
-        std::cmp::Ordering::Less => {}
-    }
-    let (last, middle) = rest.split_last()?;
-    match last.0.cmp(&target) {
-        std::cmp::Ordering::Less => return None,
-        std::cmp::Ordering::Equal => return Some(calls.len() - 1),
-        std::cmp::Ordering::Greater => {}
-    }
-    middle
-        .binary_search_by_key(&target, |&(existing, _, _)| existing)
-        .ok()
-        .map(|offset| start + 1 + offset)
+    crate::sorted_lookup::find_index_by_key_from(calls, start, &target, |&(existing, _, _)| {
+        existing
+    })
 }

@@ -214,13 +214,16 @@ pub(in crate::foundation_validation) fn validate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::semantic_module::entry_tests::{
+        plain_return_unit, plain_structural_case, plain_structural_field,
+        plain_structural_parameter, plain_structural_result, plain_structural_type, unit_machine,
+    };
     use semantic_vocabulary::{
         EdgeId, MachineId, PlaceId, Proposition, StructuralPlaceKind, StructuralTypeId,
     };
     use terminal_psi::{
-        BoundaryParameterKind, StructuralMultiplicity, StructuralParameterDeclaration,
-        StructuralPlaceDeclaration, StructuralRecordStorage, StructuralTypeDeclaration,
-        TerminalIdentityIndex,
+        BoundaryParameterKind, StructuralPlaceDeclaration, StructuralRecordStorage,
+        StructuralTypeDeclaration, TerminalIdentityIndex,
     };
 
     fn module() -> TerminalModule {
@@ -230,25 +233,19 @@ mod tests {
             .types
             .structural_types
             .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                id: structural_type_id,
-                identity: TerminalIdentityIndex::ABSENT,
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 no_code_affine_cleanup: true,
                 descriptor_cleanup: true,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                shape: StructuralTypeShape::Record {
-                    fields: Vec::new(),
-                    storage: StructuralRecordStorage::Packed,
-                },
-                scalar_restriction: None,
                 requires: vec![Proposition::Falsehood],
+                ..plain_structural_type(
+                    1,
+                    TerminalIdentityIndex::ABSENT.0,
+                    StructuralTypeShape::Record {
+                        fields: Vec::new(),
+                        storage: StructuralRecordStorage::Packed,
+                    },
+                )
             });
-        let mut machine =
-            crate::semantic_module::entry_tests::unit_machine(MachineId::new(1).unwrap());
+        let mut machine = unit_machine(MachineId::new(1).unwrap());
         let place = PlaceId::new(1).unwrap();
         machine.structural_places.push(StructuralPlaceDeclaration {
             id: place,
@@ -256,16 +253,12 @@ mod tests {
         });
         machine
             .structural_parameters
-            .push(StructuralParameterDeclaration {
+            .push(plain_structural_parameter(
                 place,
-                position: 0,
-                structural_type: structural_type_id,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                access: StructuralAccess::Owned,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-            });
+                0,
+                structural_type_id,
+                StructuralAccess::Owned,
+            ));
         machine
             .parameter_order
             .push(BoundaryParameterKind::Structural);
@@ -296,18 +289,10 @@ mod tests {
     }
 
     fn result(place: PlaceId) -> terminal_psi::OperationResult {
-        terminal_psi::OperationResult::Structural(std::sync::Arc::new(
-            terminal_psi::StructuralOperationResult {
-                place,
-                structural_type: StructuralTypeId::new(1).unwrap(),
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
-            },
-        ))
+        terminal_psi::OperationResult::Structural(std::sync::Arc::new(plain_structural_result(
+            place,
+            StructuralTypeId::new(1).unwrap(),
+        )))
     }
 
     #[test]
@@ -376,39 +361,24 @@ mod tests {
     }
 
     fn case_dispatch() -> TerminalModule {
-        use semantic_vocabulary::{BlockId, StructuralCaseId, StructuralFieldId};
-        use terminal_psi::{
-            StructuralCaseDeclaration, StructuralCaseSuccessorEdge, StructuralFieldDeclaration,
-            StructuralFieldType,
-        };
+        use semantic_vocabulary::{BlockId, StructuralCaseId};
+        use terminal_psi::{StructuralCaseSuccessorEdge, StructuralFieldType};
         let mut module = module();
         let mut sum = module.types.structural_types[0].clone();
         sum.id = StructuralTypeId::new(2).unwrap();
         sum.requires.clear();
         sum.shape = StructuralTypeShape::Sum {
             cases: vec![
-                StructuralCaseDeclaration {
-                    declaration_identity: Default::default(),
-                    id: StructuralCaseId::new(1).unwrap(),
-                    identity: TerminalIdentityIndex(1),
-                    fields: Vec::new(),
-                },
-                StructuralCaseDeclaration {
-                    declaration_identity: Default::default(),
-                    id: StructuralCaseId::new(2).unwrap(),
-                    identity: TerminalIdentityIndex(2),
-                    fields: vec![StructuralFieldDeclaration {
-                        declaration_identity: Default::default(),
-                        id: StructuralFieldId::new(1).unwrap(),
-                        identity: TerminalIdentityIndex(3),
-                        relevance: Default::default(),
-                        field_type: StructuralFieldType::Structural(
-                            StructuralTypeId::new(1).unwrap(),
-                        ),
-                        inline_carrier: None,
-                        storage: None,
-                    }],
-                },
+                plain_structural_case(1, 1, Vec::new()),
+                plain_structural_case(
+                    2,
+                    2,
+                    vec![plain_structural_field(
+                        1,
+                        3,
+                        StructuralFieldType::Structural(StructuralTypeId::new(1).unwrap()),
+                    )],
+                ),
             ],
         };
         module.types.structural_types.push(sum);
@@ -416,10 +386,7 @@ mod tests {
         machine.structural_parameters[0].structural_type = StructuralTypeId::new(2).unwrap();
         let mut normal = machine.blocks[0].clone();
         normal.id = BlockId::new(2).unwrap();
-        normal.terminator = Terminator::ReturnUnit {
-            edge: EdgeId::new(3).unwrap(),
-            cleanup_actions: Vec::new(),
-        };
+        normal.terminator = plain_return_unit(3);
         let mut excluded = machine.blocks[0].clone();
         excluded.id = BlockId::new(3).unwrap();
         excluded.terminator = Terminator::EliminateEmpty {

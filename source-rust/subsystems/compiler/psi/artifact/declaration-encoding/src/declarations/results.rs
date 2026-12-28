@@ -180,39 +180,22 @@ wire_record! {
 }
 
 wire_enum! {
-        CallResult: BoundaryMachineResult, "BoundaryMachineResult" {
-            0 => Unit,
-            1 => Scalar(result: QualifiedScalar),
-            2 => Structural(result: StructuralResult),
-        }
-}
-
-pub struct Multiplicity;
-
-impl Field<StructuralMultiplicity> for Multiplicity {
-    fn write(writer: &mut Writer, value: &StructuralMultiplicity) -> Result<(), CodecError> {
-        encode_multiplicity(writer, *value);
-        Ok(())
+    CallResult: BoundaryMachineResult, "BoundaryMachineResult" {
+        0 => Unit,
+        1 => Scalar(result: QualifiedScalar),
+        2 => Structural(result: StructuralResult),
     }
-
-    fn read(reader: &mut Reader<'_>) -> Result<StructuralMultiplicity, CodecError> {
-        decode_multiplicity(reader)
+    Multiplicity: StructuralMultiplicity, "StructuralMultiplicity" {
+        1 => Unrestricted,
+        2 => Affine,
+        3 => Linear,
     }
 }
 
 pub fn encode_multiplicity(writer: &mut Writer, multiplicity: StructuralMultiplicity) {
-    writer.u8(match multiplicity {
-        StructuralMultiplicity::Unrestricted => 1,
-        StructuralMultiplicity::Affine => 2,
-        StructuralMultiplicity::Linear => 3,
-    });
+    let _ = Multiplicity::write(writer, &multiplicity);
 }
 
 pub fn decode_multiplicity(reader: &mut Reader<'_>) -> Result<StructuralMultiplicity, CodecError> {
-    match reader.u8()? {
-        1 => Ok(StructuralMultiplicity::Unrestricted),
-        2 => Ok(StructuralMultiplicity::Affine),
-        3 => Ok(StructuralMultiplicity::Linear),
-        tag => Err(CodecError::InvalidTag("StructuralMultiplicity", tag)),
-    }
+    Multiplicity::read(reader)
 }

@@ -4,18 +4,20 @@ pub(crate) use psi_callable_encoding::signatures::Claim;
 
 #[cfg(test)]
 mod tests {
-    use super::super::entry_tests::{identity_table, unit_machine};
+    use super::super::entry_tests::{
+        assert_module_round_trip, identity_table, plain_structural_parameter,
+        plain_structural_type, plain_value, u32_type, unit_machine,
+    };
     use super::super::module_wire::encode_raw;
-    use crate::{decode_module, encode_module, semantic_fingerprint};
+    use crate::{decode_module, semantic_fingerprint};
     use semantic_vocabulary::{
-        IntegerSign, IntegerType, MachineId, PlaceId, ScalarType, StructuralPlaceKind,
-        StructuralTypeId, ValueId,
+        IntegerSign, IntegerType, MachineId, PlaceId, StructuralPlaceKind, StructuralTypeId,
+        ValueId,
     };
     use terminal_psi::{
         BoundaryParameterKind::{Scalar, Structural},
-        StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration,
-        StructuralPlaceDeclaration, StructuralRecordStorage, StructuralTypeDeclaration,
-        StructuralTypeShape, TerminalIdentityIndex, TerminalModule, ValueDeclaration,
+        StructuralAccess, StructuralPlaceDeclaration, StructuralRecordStorage, StructuralTypeShape,
+        TerminalIdentityIndex, TerminalModule,
     };
 
     fn module() -> TerminalModule {
@@ -24,53 +26,30 @@ mod tests {
         module.identities = identity_table(4);
         let mut machine = unit_machine(identity);
         machine.declaration.as_mut().unwrap().parameter_types = vec![TerminalIdentityIndex(3); 4];
-        let scalar_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
-        machine.parameters = [1, 2]
-            .map(|value| ValueDeclaration {
-                id: ValueId::new(value).unwrap(),
-                scalar_type,
-                qualifications: Default::default(),
-            })
-            .to_vec();
+        let scalar_type = u32_type();
+        machine.parameters = vec![plain_value(1, scalar_type), plain_value(2, scalar_type)];
         let place = PlaceId::new(1).unwrap();
         let structural_type = StructuralTypeId::new(1).unwrap();
         machine
             .structural_parameters
-            .push(StructuralParameterDeclaration {
+            .push(plain_structural_parameter(
                 place,
-                position: 0,
+                0,
                 structural_type,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                access: StructuralAccess::SharedBorrow,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-            });
+                StructuralAccess::SharedBorrow,
+            ));
         machine.structural_places.push(StructuralPlaceDeclaration {
             id: place,
             kind: StructuralPlaceKind::Parameter { position: 0 },
         });
-        module
-            .types
-            .structural_types
-            .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                requires: Vec::new(),
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                no_code_affine_cleanup: false,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                scalar_restriction: None,
-                id: structural_type,
-                identity: TerminalIdentityIndex(3),
-                shape: StructuralTypeShape::Record {
-                    fields: Vec::new(),
-                    storage: StructuralRecordStorage::Packed,
-                },
-            });
+        module.types.structural_types.push(plain_structural_type(
+            1,
+            3,
+            StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: StructuralRecordStorage::Packed,
+            },
+        ));
         module.layouts.native_layouts.insert(
             structural_type,
             TerminalIdentityIndex(3),
@@ -87,9 +66,8 @@ mod tests {
     #[test]
     fn machine_parameter_order_round_trip_and_bind_identity() {
         let original = module();
-        let bytes = encode_module(&original).unwrap();
+        let bytes = assert_module_round_trip(&original);
         let decoded = decode_module(&bytes).unwrap();
-        assert_eq!(decoded, original);
         assert_eq!(
             decoded.machines[0].runtime_parameter_formals().unwrap(),
             [0, 2, 1]
@@ -104,10 +82,7 @@ mod tests {
             semantic_fingerprint(&original).unwrap(),
             semantic_fingerprint(&different).unwrap()
         );
-        assert_eq!(
-            decode_module(&encode_module(&different).unwrap()).unwrap(),
-            different
-        );
+        assert_module_round_trip(&different);
     }
 
     #[test]
@@ -205,38 +180,31 @@ mod tests {
             .rank_values(component.edges[0].successor_ranks)
             .unwrap()[0];
         component.edges[0].successor_ranks = component.observations.insert_many([first]);
-        let mut writer = super::Writer::default();
         assert_eq!(
-            super::encode_ranked_scc(&mut writer, Some(&original)),
+            super::encode_ranked_scc(&mut super::Writer::default(), Some(&original)),
             Err(crate::CodecError::MalformedRanking(
                 "incomplete or differently typed rank tuple"
             ))
         );
 
+        let wide = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let block = semantic_vocabulary::BlockId::new(1).unwrap();
         let mut writer = super::Writer::default();
         writer.u8(3);
         writer.len("components", 1).unwrap();
         writer.len("blocks", 1).unwrap();
-        writer.id(semantic_vocabulary::BlockId::new(1).unwrap());
+        writer.id(block);
         writer.len("rank", 2).unwrap();
         for identity in [1, 2] {
-            super::encode_integer_type(
-                &mut writer,
-                IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
-            )
-            .unwrap();
+            super::encode_integer_type(&mut writer, wide).unwrap();
             writer.id(ValueId::new(identity).unwrap());
         }
         writer.len("edges", 1).unwrap();
         writer.id(semantic_vocabulary::EdgeId::new(1).unwrap());
-        writer.id(semantic_vocabulary::BlockId::new(1).unwrap());
-        writer.id(semantic_vocabulary::BlockId::new(1).unwrap());
+        writer.id(block);
+        writer.id(block);
         writer.len("successor", 1).unwrap();
-        super::encode_integer_type(
-            &mut writer,
-            IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
-        )
-        .unwrap();
+        super::encode_integer_type(&mut writer, wide).unwrap();
         writer.id(ValueId::new(3).unwrap());
         writer.u8(2);
         let bytes = writer.finish();
@@ -261,9 +229,8 @@ mod tests {
             .to_vec();
         values.swap(0, 1);
         component.edges[0].successor_ranks = component.observations.insert_many(values);
-        let mut writer = super::Writer::default();
         assert_eq!(
-            super::encode_ranked_scc(&mut writer, Some(&original)),
+            super::encode_ranked_scc(&mut super::Writer::default(), Some(&original)),
             Err(crate::CodecError::MalformedRanking(
                 "incomplete or differently typed rank tuple"
             ))
@@ -355,6 +322,11 @@ wire_enum! {
         0 => Never,
         1 => May,
         2 => Must,
+    }
+    SyncRetryKind: TerminalSynchronizationRetryKind, "TerminalSynchronizationRetryKind" {
+        1 => ControlFlow,
+        2 => ParkedWait,
+        3 => CompareExchangeContention,
     }
 }
 crate::columns::split_record! {
@@ -480,16 +452,23 @@ pub(crate) fn encode_machine_header(
     super::contract_wire::Contract::write(writer, &machine.contract)
 }
 
+fn encode_for_digest(
+    buffer: &mut Vec<u8>,
+    encode: impl FnOnce(&mut Writer) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    let mut writer = Writer::proof_ledger_digest_with_bytes(std::mem::take(buffer));
+    let result = encode(&mut writer);
+    *buffer = writer.finish();
+    result
+}
+
 /// Binary wire encoding of a `TerminalMachine` for proof-ledger content
 /// digesting (reuses `buffer` across machines without cloning the machine).
 pub fn encode_machine_for_digest(
     machine: &TerminalMachine,
     buffer: &mut Vec<u8>,
 ) -> Result<(), CodecError> {
-    let mut writer = Writer::proof_ledger_digest_with_bytes(std::mem::take(buffer));
-    let result = encode_machine(&mut writer, machine);
-    *buffer = writer.finish();
-    result
+    encode_for_digest(buffer, |writer| encode_machine(writer, machine))
 }
 
 /// Binary wire encoding of a `TerminalMachine`'s ABI header for proof-ledger
@@ -498,10 +477,7 @@ pub fn encode_machine_header_for_digest(
     machine: &TerminalMachine,
     buffer: &mut Vec<u8>,
 ) -> Result<(), CodecError> {
-    let mut writer = Writer::proof_ledger_digest_with_bytes(std::mem::take(buffer));
-    let result = encode_machine_header(&mut writer, machine);
-    *buffer = writer.finish();
-    result
+    encode_for_digest(buffer, |writer| encode_machine_header(writer, machine))
 }
 
 pub(crate) fn encode_declaration(
@@ -520,6 +496,29 @@ pub(crate) fn decode_declaration(reader: &mut Reader<'_>) -> Result<ValueDeclara
         scalar_type: decode_scalar_type(reader)?,
         qualifications: semantic_vocabulary::ScalarQualificationSetId::new(reader.u64()?),
     })
+}
+
+fn read_counted_vec<T>(
+    reader: &mut Reader<'_>,
+    min_item_bytes: usize,
+    empty_error: Option<&'static str>,
+    mut read_item: impl FnMut(&mut Reader<'_>) -> Result<T, CodecError>,
+) -> Result<Vec<T>, CodecError> {
+    let count = bounded_count(reader, min_item_bytes)?;
+    if count == 0 {
+        if let Some(message) = empty_error {
+            return Err(CodecError::MalformedRanking(message));
+        }
+        return Ok(Vec::new());
+    }
+    let mut items = Vec::new();
+    items
+        .try_reserve_exact(count)
+        .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
+    for _ in 0..count {
+        items.push(read_item(reader)?);
+    }
+    Ok(items)
 }
 
 // @Volatile: `TerminalRankedScc` tag 0 is `None`, tag 3 is natural rank tuples,
@@ -545,19 +544,18 @@ fn encode_ranked_scc(
                 if component.ranks.is_empty() {
                     return Err(CodecError::MalformedRanking("empty cyclic rank roster"));
                 }
-                for rank in &component.ranks {
-                    if component.rank_values(rank.values).is_none() {
-                        return Err(CodecError::MalformedRanking(
-                            "incomplete or differently typed rank tuple",
-                        ));
-                    }
-                }
-                for edge in &component.edges {
-                    if component.rank_values(edge.successor_ranks).is_none() {
-                        return Err(CodecError::MalformedRanking(
-                            "incomplete or differently typed rank tuple",
-                        ));
-                    }
+                if component
+                    .ranks
+                    .iter()
+                    .any(|rank| component.rank_values(rank.values).is_none())
+                    || component
+                        .edges
+                        .iter()
+                        .any(|edge| component.rank_values(edge.successor_ranks).is_none())
+                {
+                    return Err(CodecError::MalformedRanking(
+                        "incomplete or differently typed rank tuple",
+                    ));
                 }
             }
             writer.u8(3);
@@ -585,30 +583,24 @@ fn encode_ranked_scc(
                     "empty synchronization retry component roster",
                 ));
             }
-            for component in components {
-                if component.blocks.is_empty() || component.edges.is_empty() {
-                    return Err(CodecError::MalformedRanking(
-                        "empty synchronization retry cycle blocks or edges",
-                    ));
-                }
+            if components
+                .iter()
+                .any(|component| component.blocks.is_empty() || component.edges.is_empty())
+            {
+                return Err(CodecError::MalformedRanking(
+                    "empty synchronization retry cycle blocks or edges",
+                ));
             }
             writer.u8(4);
             writer.len("synchronization retry components", components.len())?;
             for component in components {
-                writer.len("synchronization retry blocks", component.blocks.len())?;
-                for &block in &component.blocks {
-                    writer.id(block);
-                }
+                writer.ids("synchronization retry blocks", &component.blocks)?;
                 writer.len("synchronization retry edges", component.edges.len())?;
                 for edge in &component.edges {
                     writer.id(edge.edge);
                     writer.id(edge.source);
                     writer.id(edge.target);
-                    writer.u8(match edge.kind {
-                        TerminalSynchronizationRetryKind::ControlFlow => 1,
-                        TerminalSynchronizationRetryKind::ParkedWait => 2,
-                        TerminalSynchronizationRetryKind::CompareExchangeContention => 3,
-                    });
+                    SyncRetryKind::write(writer, &edge.kind)?;
                 }
             }
             Ok(())
@@ -622,129 +614,75 @@ pub(crate) fn decode_ranked_scc(
     match reader.u8()? {
         0 => Ok(None),
         3 => {
-            let component_count = bounded_count(reader, 8)?;
-            if component_count == 0 {
-                return Err(CodecError::MalformedRanking(
-                    "empty ranked component roster",
-                ));
-            }
-            let mut components = Vec::new();
-            components
-                .try_reserve_exact(component_count)
-                .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
-            for _ in 0..component_count {
-                let mut observations = arena::Arena::new();
-                let rank_count = bounded_count(reader, 12)?;
-                let mut ranks = Vec::new();
-                if rank_count > 0 {
-                    ranks
-                        .try_reserve_exact(rank_count)
-                        .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
-                    for _ in 0..rank_count {
-                        ranks.push(TerminalBlockNaturalRank {
+            let components =
+                read_counted_vec(reader, 8, Some("empty ranked component roster"), |reader| {
+                    let mut observations = arena::Arena::new();
+                    let ranks = read_counted_vec(reader, 12, None, |reader| {
+                        Ok(TerminalBlockNaturalRank {
                             block: Id::read(reader)?,
                             values: decode_rank_values(reader, &mut observations)?,
-                        });
-                    }
-                }
-                let edge_count = bounded_count(reader, 29)?;
-                let mut edges = Vec::new();
-                if edge_count > 0 {
-                    edges
-                        .try_reserve_exact(edge_count)
-                        .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
-                    for _ in 0..edge_count {
-                        edges.push(TerminalNaturalRankEdge {
+                        })
+                    })?;
+                    let edges = read_counted_vec(reader, 29, None, |reader| {
+                        Ok(TerminalNaturalRankEdge {
                             edge: Id::read(reader)?,
                             source: Id::read(reader)?,
                             target: Id::read(reader)?,
                             successor_ranks: decode_rank_values(reader, &mut observations)?,
                             comparison: RankComparison::read(reader)?,
-                        });
+                        })
+                    })?;
+                    let component = TerminalNaturalCycle {
+                        observations,
+                        ranks,
+                        edges,
+                    };
+                    if component.ranks.is_empty()
+                        || component
+                            .ranks
+                            .iter()
+                            .any(|rank_row| component.rank_values(rank_row.values).is_none())
+                        || component
+                            .edges
+                            .iter()
+                            .any(|edge| component.rank_values(edge.successor_ranks).is_none())
+                    {
+                        return Err(CodecError::MalformedRanking(
+                            "incomplete or differently typed rank tuple",
+                        ));
                     }
-                }
-                let component = TerminalNaturalCycle {
-                    observations,
-                    ranks,
-                    edges,
-                };
-                if component.ranks.is_empty()
-                    || component
-                        .ranks
-                        .iter()
-                        .any(|rank_row| component.rank_values(rank_row.values).is_none())
-                    || component
-                        .edges
-                        .iter()
-                        .any(|edge| component.rank_values(edge.successor_ranks).is_none())
-                {
-                    return Err(CodecError::MalformedRanking(
-                        "incomplete or differently typed rank tuple",
-                    ));
-                }
-                components.push(component);
-            }
+                    Ok(component)
+                })?;
             Ok(Some(TerminalRankedScc::Natural(components)))
         }
         4 => {
-            let component_count = bounded_count(reader, 8)?;
-            if component_count == 0 {
-                return Err(CodecError::MalformedRanking(
-                    "empty synchronization retry component roster",
-                ));
-            }
-            let mut components = Vec::new();
-            components
-                .try_reserve_exact(component_count)
-                .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
-            for _ in 0..component_count {
-                let block_count = bounded_count(reader, 8)?;
-                if block_count == 0 {
-                    return Err(CodecError::MalformedRanking(
-                        "empty synchronization retry cycle blocks or edges",
-                    ));
-                }
-                let mut blocks = Vec::new();
-                blocks
-                    .try_reserve_exact(block_count)
-                    .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
-                for _ in 0..block_count {
-                    blocks.push(Id::read(reader)?);
-                }
-                let edge_count = bounded_count(reader, 25)?;
-                if edge_count == 0 {
-                    return Err(CodecError::MalformedRanking(
-                        "empty synchronization retry cycle blocks or edges",
-                    ));
-                }
-                let mut edges = Vec::new();
-                edges
-                    .try_reserve_exact(edge_count)
-                    .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
-                for _ in 0..edge_count {
-                    let edge = Id::read(reader)?;
-                    let source = Id::read(reader)?;
-                    let target = Id::read(reader)?;
-                    let kind = match reader.u8()? {
-                        1 => TerminalSynchronizationRetryKind::ControlFlow,
-                        2 => TerminalSynchronizationRetryKind::ParkedWait,
-                        3 => TerminalSynchronizationRetryKind::CompareExchangeContention,
-                        tag => {
-                            return Err(CodecError::InvalidTag(
-                                "TerminalSynchronizationRetryKind",
-                                tag,
-                            ));
-                        }
-                    };
-                    edges.push(TerminalSynchronizationRetryEdge {
-                        edge,
-                        source,
-                        target,
-                        kind,
-                    });
-                }
-                components.push(TerminalSynchronizationRetryCycle { blocks, edges });
-            }
+            let components = read_counted_vec(
+                reader,
+                8,
+                Some("empty synchronization retry component roster"),
+                |reader| {
+                    let blocks = read_counted_vec(
+                        reader,
+                        8,
+                        Some("empty synchronization retry cycle blocks or edges"),
+                        Id::read,
+                    )?;
+                    let edges = read_counted_vec(
+                        reader,
+                        25,
+                        Some("empty synchronization retry cycle blocks or edges"),
+                        |reader| {
+                            Ok(TerminalSynchronizationRetryEdge {
+                                edge: Id::read(reader)?,
+                                source: Id::read(reader)?,
+                                target: Id::read(reader)?,
+                                kind: SyncRetryKind::read(reader)?,
+                            })
+                        },
+                    )?;
+                    Ok(TerminalSynchronizationRetryCycle { blocks, edges })
+                },
+            )?;
             Ok(Some(TerminalRankedScc::SynchronizationRetry(components)))
         }
         tag => Err(CodecError::InvalidTag("TerminalRankedScc", tag)),
@@ -768,16 +706,6 @@ fn decode_rank_values(
     reader: &mut Reader<'_>,
     observations: &mut arena::Arena<TerminalIntegerRankValue>,
 ) -> Result<arena::HandleSpan<TerminalIntegerRankValue>, CodecError> {
-    let count = bounded_count(reader, 10)?;
-    if count == 0 {
-        return Err(CodecError::MalformedRanking("empty rank tuple"));
-    }
-    let mut values = Vec::new();
-    values
-        .try_reserve_exact(count)
-        .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
-    for _ in 0..count {
-        values.push(RankValue::read(reader)?);
-    }
+    let values = read_counted_vec(reader, 10, Some("empty rank tuple"), RankValue::read)?;
     Ok(observations.insert_many(values))
 }

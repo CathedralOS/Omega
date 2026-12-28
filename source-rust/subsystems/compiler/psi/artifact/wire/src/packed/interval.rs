@@ -143,10 +143,42 @@ impl<'model> Encoder<'model> {
     }
 }
 
+macro_rules! decode_interval_bits {
+    ($input:expr, $offset:expr, $low:expr, $high:expr, $code:expr, $node:expr, $step:expr) => {{
+        if let Some(window) = $input.get($offset..$offset + 32) {
+            let mut consumed = 0usize;
+            for _ in 0..8 {
+                $step;
+                while ($low ^ $high) < (1 << 24) {
+                    let next = window[consumed];
+                    consumed += 1;
+                    $low <<= 8;
+                    $high = ($high << 8) | 255;
+                    $code = ($code << 8) | u32::from(next);
+                }
+            }
+            $offset += consumed;
+        } else {
+            for _ in 0..8 {
+                $step;
+                while ($low ^ $high) < (1 << 24) {
+                    let Some(&next) = $input.get($offset) else {
+                        return Err(CodecError::UnexpectedEnd);
+                    };
+                    $offset += 1;
+                    $low <<= 8;
+                    $high = ($high << 8) | 255;
+                    $code = ($code << 8) | u32::from(next);
+                }
+            }
+        }
+    }};
+}
+
 pub(super) struct Decoder<'bytes, 'model> {
     interval: Interval<'model>,
     input: &'bytes [u8],
-    pos: usize,
+    offset: usize,
     code: u32,
 }
 
@@ -162,7 +194,7 @@ impl<'bytes, 'model> Decoder<'bytes, 'model> {
         Ok(Self {
             interval: Interval::new(scratch),
             input,
-            pos: 4,
+            offset: 4,
             code,
         })
     }
@@ -181,64 +213,29 @@ impl<'bytes, 'model> Decoder<'bytes, 'model> {
         let mut low = self.interval.low;
         let mut high = self.interval.high;
         let mut code = self.code;
-        let mut pos = self.pos;
+        let mut offset = self.offset;
         let input = self.input;
         let probabilities = &mut self.interval.probabilities[context];
         self.interval.dirty[context >> 6] |= 1u64 << (context & 63);
         let mut node = 1usize;
-        if let Some(window) = input.get(pos..pos + 32) {
-            let mut consumed = 0usize;
-            for _ in 0..8 {
-                let slot = node & 255;
-                let probability = probabilities[slot];
-                let mid = low + ((u64::from(high - low) * u64::from(probability)) >> 12) as u32;
-                let one = code > mid;
-                probabilities[slot] = if one {
-                    probability - (probability >> 5)
-                } else {
-                    probability + ((4096 - probability) >> 5)
-                };
-                low = if one { mid + 1 } else { low };
-                high = if one { high } else { mid };
-                node = (node << 1) | usize::from(one);
-                while (low ^ high) < (1 << 24) {
-                    let next = window[consumed];
-                    consumed += 1;
-                    low <<= 8;
-                    high = (high << 8) | 255;
-                    code = (code << 8) | u32::from(next);
-                }
-            }
-            pos += consumed;
-        } else {
-            for _ in 0..8 {
-                let slot = node & 255;
-                let probability = probabilities[slot];
-                let mid = low + ((u64::from(high - low) * u64::from(probability)) >> 12) as u32;
-                let one = code > mid;
-                probabilities[slot] = if one {
-                    probability - (probability >> 5)
-                } else {
-                    probability + ((4096 - probability) >> 5)
-                };
-                low = if one { mid + 1 } else { low };
-                high = if one { high } else { mid };
-                node = (node << 1) | usize::from(one);
-                while (low ^ high) < (1 << 24) {
-                    let Some(&next) = input.get(pos) else {
-                        return Err(CodecError::UnexpectedEnd);
-                    };
-                    pos += 1;
-                    low <<= 8;
-                    high = (high << 8) | 255;
-                    code = (code << 8) | u32::from(next);
-                }
-            }
-        }
+        decode_interval_bits!(input, offset, low, high, code, node, {
+            let slot = node & 255;
+            let probability = probabilities[slot];
+            let mid = low + ((u64::from(high - low) * u64::from(probability)) >> 12) as u32;
+            let one = code > mid;
+            probabilities[slot] = if one {
+                probability - (probability >> 5)
+            } else {
+                probability + ((4096 - probability) >> 5)
+            };
+            low = if one { mid + 1 } else { low };
+            high = if one { high } else { mid };
+            node = (node << 1) | usize::from(one);
+        });
         self.interval.low = low;
         self.interval.high = high;
         self.code = code;
-        self.pos = pos;
+        self.offset = offset;
         Ok(node as u8)
     }
 
@@ -247,59 +244,31 @@ impl<'bytes, 'model> Decoder<'bytes, 'model> {
         let mut low = self.interval.low;
         let mut high = self.interval.high;
         let mut code = self.code;
-        let mut pos = self.pos;
+        let mut offset = self.offset;
         let input = self.input;
         let mut node = 1usize;
-        if let Some(window) = input.get(pos..pos + 32) {
-            let mut consumed = 0usize;
-            for _ in 0..8 {
-                let mid = low + ((high - low) >> 1);
-                let one = code > mid;
-                low = if one { mid + 1 } else { low };
-                high = if one { high } else { mid };
-                node = (node << 1) | usize::from(one);
-                while (low ^ high) < (1 << 24) {
-                    let next = window[consumed];
-                    consumed += 1;
-                    low <<= 8;
-                    high = (high << 8) | 255;
-                    code = (code << 8) | u32::from(next);
-                }
-            }
-            pos += consumed;
-        } else {
-            for _ in 0..8 {
-                let mid = low + ((high - low) >> 1);
-                let one = code > mid;
-                low = if one { mid + 1 } else { low };
-                high = if one { high } else { mid };
-                node = (node << 1) | usize::from(one);
-                while (low ^ high) < (1 << 24) {
-                    let Some(&next) = input.get(pos) else {
-                        return Err(CodecError::UnexpectedEnd);
-                    };
-                    pos += 1;
-                    low <<= 8;
-                    high = (high << 8) | 255;
-                    code = (code << 8) | u32::from(next);
-                }
-            }
-        }
+        decode_interval_bits!(input, offset, low, high, code, node, {
+            let mid = low + ((high - low) >> 1);
+            let one = code > mid;
+            low = if one { mid + 1 } else { low };
+            high = if one { high } else { mid };
+            node = (node << 1) | usize::from(one);
+        });
         self.interval.low = low;
         self.interval.high = high;
         self.code = code;
-        self.pos = pos;
+        self.offset = offset;
         Ok(node as u8)
     }
 
     #[inline]
     pub(super) fn emitted(&self) -> usize {
-        self.pos - 4
+        self.offset - 4
     }
 
     #[inline]
     pub(super) fn verify_exact_finish(&self) -> bool {
-        self.pos == self.input.len() && self.code == self.interval.low
+        self.offset == self.input.len() && self.code == self.interval.low
     }
 
     pub(super) fn number(&mut self, context: usize) -> Result<usize, CodecError> {

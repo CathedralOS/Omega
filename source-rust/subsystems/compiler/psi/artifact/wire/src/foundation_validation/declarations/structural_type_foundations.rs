@@ -36,36 +36,7 @@ fn has_structural_type(catalog: &StructuralCatalog<'_>, id: StructuralTypeId) ->
     terminal_psi::find_structural_type(catalog.structural_types, id).is_some()
 }
 fn contains_sorted_structural_type(sorted: &[StructuralTypeId], target: StructuralTypeId) -> bool {
-    let Some(&first) = sorted.first() else {
-        return false;
-    };
-    if target < first {
-        return false;
-    }
-    if target == first {
-        return true;
-    }
-    let last_index = sorted.len() - 1;
-    let last = sorted[last_index];
-    if target > last {
-        return false;
-    }
-    if target == last {
-        return true;
-    }
-    if last_index <= 1 {
-        return false;
-    }
-    // Fast path for dense 1-based `StructuralTypeId`s before falling back to binary search.
-    if let Some(slot) = target
-        .get()
-        .checked_sub(1)
-        .and_then(|slot| usize::try_from(slot).ok())
-        && sorted.get(slot) == Some(&target)
-    {
-        return true;
-    }
-    sorted[1..last_index].binary_search(&target).is_ok()
+    crate::sorted_lookup::contains_dense_sorted(sorted, target, StructuralTypeId::get)
 }
 
 pub(crate) fn validate_type_shape(
@@ -452,33 +423,36 @@ fn validate_field_storage_envelope(shape: &StructuralTypeShape) -> Result<(), Co
 
 #[cfg(test)]
 mod authored_storage_envelope_tests {
+    use super::{validate_authored_field_extent, validate_field_storage_envelope};
+    use crate::semantic_module::entry_tests::{
+        identity_table, plain_structural_case, plain_structural_field, plain_structural_type,
+        u8_type,
+    };
     use semantic_vocabulary::{
-        AuthoredBitFragment, AuthoredBitFragments, IntegerSign, IntegerType, MachineId,
-        StructuralTypeId,
+        AuthoredBitFragment, AuthoredBitFragments, AuthoredFieldStorage, AuthoredRecordStorage,
+        IntegerSign, IntegerType, MachineId, ScalarType, StructuralTypeId,
     };
     use terminal_psi::{
-        ArrayExtent, StructuralTypeDeclaration, TerminalIdentityIndex, TerminalModule,
+        ArrayExtent, BindingRelevance, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralMultiplicity, StructuralRecordStorage, StructuralTypeDeclaration,
+        StructuralTypeShape, TerminalIdentityIndex, TerminalModule,
     };
 
-    use super::{validate_authored_field_extent, validate_field_storage_envelope};
-    use semantic_vocabulary::{
-        AuthoredFieldStorage, AuthoredRecordStorage, ScalarType, StructuralCaseId,
-        StructuralFieldId,
-    };
-    use terminal_psi::{
-        BindingRelevance, StructuralCaseDeclaration, StructuralFieldDeclaration,
-        StructuralFieldType, StructuralRecordStorage, StructuralTypeShape,
-    };
+    fn affine_type(
+        id: u64,
+        identity: u32,
+        shape: StructuralTypeShape,
+    ) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            multiplicity: StructuralMultiplicity::Affine,
+            ..plain_structural_type(id, identity, shape)
+        }
+    }
 
     fn erased_field(field_type: StructuralFieldType) -> StructuralFieldDeclaration {
         StructuralFieldDeclaration {
-            declaration_identity: Default::default(),
-            inline_carrier: None,
-            id: StructuralFieldId::new(1).unwrap(),
-            identity: TerminalIdentityIndex(1),
             relevance: BindingRelevance::Erased,
-            field_type,
-            storage: None,
+            ..plain_structural_field(1, 1, field_type)
         }
     }
 
@@ -510,7 +484,7 @@ mod authored_storage_envelope_tests {
     #[test]
     fn erased_field_types_require_a_live_module_identity() {
         let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
-        module.identities = crate::semantic_module::entry_tests::identity_table(2);
+        module.identities = identity_table(2);
         let catalog = super::StructuralCatalog::from(&module);
         for scalar in [None, Some(ScalarType::Boolean)] {
             for index in [2, 0, 3, u32::MAX] {
@@ -527,29 +501,18 @@ mod authored_storage_envelope_tests {
 
     #[test]
     fn field_geometry_requires_the_record_envelope_in_every_field_roster() {
-        let field = StructuralFieldDeclaration {
-            declaration_identity: Default::default(),
-            inline_carrier: None,
-            id: StructuralFieldId::new(1).expect("field identity"),
-            identity: TerminalIdentityIndex(291),
-            relevance: BindingRelevance::Relevant,
-            field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
-            storage: Some(AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new(
-                [AuthoredBitFragment {
-                    container_byte_offset: 0,
-                    container_width_bits: 8,
-                    destination_lsb: 0,
-                    source_lsb: 0,
-                    width: 1,
-                }],
-            ))),
-        };
-        let case = StructuralCaseDeclaration {
-            declaration_identity: Default::default(),
-            id: StructuralCaseId::new(1).expect("case identity"),
-            identity: TerminalIdentityIndex(826),
-            fields: vec![field.clone()],
-        };
+        let mut field =
+            plain_structural_field(1, 291, StructuralFieldType::Scalar(ScalarType::Boolean));
+        field.storage = Some(AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new(
+            [AuthoredBitFragment {
+                container_byte_offset: 0,
+                container_width_bits: 8,
+                destination_lsb: 0,
+                source_lsb: 0,
+                width: 1,
+            }],
+        )));
+        let case = plain_structural_case(1, 826, vec![field.clone()]);
         for shape in [
             StructuralTypeShape::Record {
                 fields: vec![field.clone()],
@@ -582,17 +545,10 @@ mod authored_storage_envelope_tests {
     #[test]
     fn a_whole_field_and_a_low_transfer_byte_overlap_according_to_the_target() {
         let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
-        module.identities = crate::semantic_module::entry_tests::identity_table(3);
+        module.identities = identity_table(3);
         let field = |id, storage| StructuralFieldDeclaration {
-            declaration_identity: Default::default(),
-            inline_carrier: None,
-            id: StructuralFieldId::new(id).unwrap(),
-            identity: TerminalIdentityIndex(id as u32),
-            relevance: BindingRelevance::Relevant,
-            field_type: StructuralFieldType::Scalar(ScalarType::Integer(
-                IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
-            )),
             storage: Some(storage),
+            ..plain_structural_field(id, id as u32, StructuralFieldType::Scalar(u8_type()))
         };
         let low =
             AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new([AuthoredBitFragment {
@@ -604,20 +560,10 @@ mod authored_storage_envelope_tests {
             }]));
         for (little, low_byte) in [(true, 0), (false, 1)] {
             for whole in [low_byte, 1 - low_byte] {
-                let received = StructuralTypeDeclaration {
-                    declaration_identity: Default::default(),
-                    requires: Vec::new(),
-                    quotient_carrier: None,
-                    owns_linear_claim: false,
-                    no_code_affine_cleanup: false,
-                    multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-                    descriptor_cleanup: false,
-                    has_erased_lifetimes: false,
-                    nominal_cleanup: None,
-                    scalar_restriction: None,
-                    id: StructuralTypeId::new(1).unwrap(),
-                    identity: TerminalIdentityIndex(3),
-                    shape: StructuralTypeShape::Record {
+                let received = affine_type(
+                    1,
+                    3,
+                    StructuralTypeShape::Record {
                         storage: StructuralRecordStorage::Authored(AuthoredRecordStorage {
                             byte_size: 2,
                             byte_alignment: 1,
@@ -627,7 +573,7 @@ mod authored_storage_envelope_tests {
                             field(2, AuthoredFieldStorage::Direct { byte_offset: whole }),
                         ],
                     },
-                };
+                );
                 let result = super::validate_catalog_type_shape(
                     &super::StructuralCatalog::from(&module),
                     &received,
@@ -655,33 +601,12 @@ mod authored_storage_envelope_tests {
         let scalar_type = StructuralTypeId::new(1).expect("scalar type");
         let integer =
             ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).expect("signed integer"));
-        module
-            .types
-            .structural_types
-            .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                requires: Vec::new(),
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                no_code_affine_cleanup: false,
-                multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                scalar_restriction: None,
-                id: scalar_type,
-                identity: TerminalIdentityIndex(77),
-                shape: StructuralTypeShape::PrimitiveScalar(integer),
-            });
-        let field = StructuralFieldDeclaration {
-            declaration_identity: Default::default(),
-            inline_carrier: None,
-            id: StructuralFieldId::new(1).expect("field"),
-            identity: TerminalIdentityIndex(291),
-            relevance: BindingRelevance::Relevant,
-            field_type: StructuralFieldType::Structural(scalar_type),
-            storage: None,
-        };
+        module.types.structural_types.push(affine_type(
+            1,
+            77,
+            StructuralTypeShape::PrimitiveScalar(integer),
+        ));
+        let field = plain_structural_field(1, 291, StructuralFieldType::Structural(scalar_type));
         for storage in [
             AuthoredFieldStorage::Scalar {
                 byte_offset: 0,
@@ -725,56 +650,24 @@ mod authored_storage_envelope_tests {
         let mut module = TerminalModule::for_entry(MachineId::new(1).expect("entry"));
         let element = StructuralTypeId::new(1).expect("element");
         let array = StructuralTypeId::new(2).expect("array");
-        module
-            .types
-            .structural_types
-            .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                requires: Vec::new(),
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                no_code_affine_cleanup: false,
-                multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                scalar_restriction: None,
-                id: element,
-                identity: TerminalIdentityIndex(599),
-                shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+        module.types.structural_types.extend([
+            affine_type(
+                1,
+                599,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
                     IntegerType::new(IntegerSign::Signed, 64).expect("signed integer"),
                 )),
-            });
-        module
-            .types
-            .structural_types
-            .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                requires: Vec::new(),
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                no_code_affine_cleanup: false,
-                multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                scalar_restriction: None,
-                id: array,
-                identity: TerminalIdentityIndex(941),
-                shape: StructuralTypeShape::FixedArray {
+            ),
+            affine_type(
+                2,
+                941,
+                StructuralTypeShape::FixedArray {
                     element,
                     length: ArrayExtent::Literal(2),
                 },
-            });
-        let field = StructuralFieldDeclaration {
-            declaration_identity: Default::default(),
-            inline_carrier: None,
-            id: StructuralFieldId::new(1).expect("field"),
-            identity: TerminalIdentityIndex(535),
-            relevance: BindingRelevance::Relevant,
-            field_type: StructuralFieldType::Structural(array),
-            storage: None,
-        };
+            ),
+        ]);
+        let field = plain_structural_field(1, 535, StructuralFieldType::Structural(array));
         let storage = AuthoredFieldStorage::Repeated {
             byte_offset: 0,
             element_stride: 8,

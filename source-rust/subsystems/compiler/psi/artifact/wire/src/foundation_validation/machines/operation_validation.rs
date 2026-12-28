@@ -364,16 +364,7 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
             &result.projected_qualifications,
         )?;
     }
-    let scalar_type_of = |value_id| {
-        use terminal_semantics::ValueTypes;
-        scalar_index.value_type(value_id).or_else(|| {
-            machine
-                .result
-                .scalar_ref()
-                .filter(|result| result.id == value_id)
-                .map(|result| result.scalar_type)
-        })
-    };
+    let scalar_type_of = |value_id| machine_scalar_type(machine, scalar_index, value_id);
     match &operation.kind {
         OperationKind::CpuSupports { .. } => {
             if operation.result.scalar().map(|result| result.scalar_type)

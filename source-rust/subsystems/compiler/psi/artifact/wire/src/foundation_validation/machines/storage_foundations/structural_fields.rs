@@ -243,13 +243,7 @@ pub(crate) fn validate_structural_scalar_field_store(
         .stored_field_type(machine.id, operation.id)
         .and_then(StructuralFieldType::scalar_type)
         .unwrap_or(expected);
-    let actual = terminal_semantics::ValueTypes::value_type(scalar_index, *value).or_else(|| {
-        machine
-            .result
-            .scalar_ref()
-            .filter(|result| result.id == *value)
-            .map(|result| result.scalar_type)
-    });
+    let actual = machine_scalar_type(machine, scalar_index, *value);
     if actual != Some(expected) {
         return malformed("structural scalar field store value type does not match field");
     }
@@ -488,18 +482,7 @@ fn borrowed_field_store_root_type(
     {
         return Some(parameter.structural_type);
     }
-    machine
-        .producing_operation(place)
-        .and_then(|(producer, _)| producer.result.structural())
-        .filter(|result| result.place == place)
-        .or_else(|| {
-            (!canonical_ids).then(|| {
-                machine
-                    .operations()
-                    .filter_map(|producer| producer.result.structural())
-                    .find(|result| result.place == place)
-            })?
-        })
+    find_structural_producer_result(machine, place, canonical_ids)
         .map(|result| result.structural_type)
 }
 
@@ -535,24 +518,12 @@ pub(crate) fn declared_memberships(
             )
         })
         .or_else(|| {
-            machine
-                .producing_operation(place)
-                .and_then(|(operation, _)| operation.result.structural())
-                .filter(|result| result.place == place)
-                .or_else(|| {
-                    (!canonical_ids).then(|| {
-                        machine
-                            .operations()
-                            .filter_map(|operation| operation.result.structural())
-                            .find(|result| result.place == place)
-                    })?
-                })
-                .map(|result| {
-                    (
-                        result.qualifications.as_slice(),
-                        result.projected_qualifications.as_slice(),
-                    )
-                })
+            find_structural_producer_result(machine, place, canonical_ids).map(|result| {
+                (
+                    result.qualifications.as_slice(),
+                    result.projected_qualifications.as_slice(),
+                )
+            })
         })
 }
 

@@ -3,7 +3,7 @@
 
 use super::super::installed_interrupts::validate;
 use crate::CodecError;
-use crate::semantic_module::entry_tests::unit_machine;
+use crate::semantic_module::entry_tests::{plain_boundary_machine, unit_machine};
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId, ServiceId};
 use terminal_psi::*;
 
@@ -54,49 +54,20 @@ fn installed_module() -> TerminalModule {
     source.result_type = requirement;
     source.machine = nominal.clone();
     source.state = nominal.clone();
+    let mut boundary_declaration = plain_boundary_machine(1, requirement.0);
+    boundary_declaration.declaration = Some(CheckedBoundaryCallable {
+        service_declaration: [1; 32],
+        source: source.clone(),
+        execution: CheckedBoundaryExecution::StaticInterruptInstall,
+        method_arguments: Vec::new(),
+        operational_dependencies: None,
+    });
+    boundary_declaration.owner = nominal.clone();
+    boundary_declaration.published_service_ceiling = vec![service];
     module
         .interfaces
         .boundary_machines
-        .push(BoundaryMachineDeclaration {
-            id: boundary,
-            declaration: Some(CheckedBoundaryCallable {
-                service_declaration: [1; 32],
-                source: source.clone(),
-                execution: CheckedBoundaryExecution::StaticInterruptInstall,
-                method_arguments: Vec::new(),
-                operational_dependencies: None,
-            }),
-            numeric_intrinsic: None,
-            role: BoundaryDeclarationRole::Callable,
-            kind: BoundaryRequirementKind::Machine,
-            completion: BoundaryCompletion::NormalReturn,
-            unconditional_termination: false,
-            identity: requirement,
-            owner: nominal.clone(),
-            attachment: None,
-            parameter_order: Vec::new(),
-            scalar_parameters: Vec::new(),
-            crash_routes: Vec::new(),
-            structural_parameters: Vec::new(),
-            result: BoundaryMachineResult::Unit,
-            result_reference_regions: Vec::new(),
-            result_lifetimes: None,
-            requires: Vec::new(),
-            membership_requires: Vec::new(),
-            membership_ensures: Vec::new(),
-            normal_qualifications: Vec::new(),
-            scalar_domain_requirements: Vec::new(),
-            scalar_requires: Vec::new(),
-            scalar_ensures: Vec::new(),
-            reference_outputs: Vec::new(),
-            program_local_root_introductions: Vec::new(),
-            content_guarantees: Vec::new(),
-            fixed_service_reach: Vec::new(),
-            service_reach_is_installation_bound: false,
-            owning_service: None,
-            published_service_ceiling: vec![service],
-            published_synchronous_entries: Vec::new(),
-        });
+        .push(boundary_declaration);
     let slot_encoding = vec![1];
     module.interfaces.installed_interrupt_registrations.push(
         TerminalInstalledInterruptRegistration {

@@ -1,12 +1,13 @@
 // Unit tests for receiving tagged-sum target layout validation in `target_layouts`.
 
 use super::*;
-use crate::semantic_module::entry_tests::identity_table;
-use semantic_vocabulary::{AuthoredRecordStorage, StructuralCaseId};
+use crate::semantic_module::entry_tests::{
+    identity_table, plain_structural_case, plain_structural_type,
+};
+use semantic_vocabulary::AuthoredRecordStorage;
 use terminal_psi::{
-    LayoutApplicationId, StructuralCaseDeclaration, StructuralMultiplicity, StructuralSumStorage,
-    StructuralTypeDeclaration, TargetLayoutApplication, TargetLayoutInput,
-    TargetLayoutSchemaArgument, TargetSumCase, TargetTaggedLayout,
+    LayoutApplicationId, StructuralCaseDeclaration, StructuralSumStorage, TargetLayoutApplication,
+    TargetLayoutInput, TargetLayoutSchemaArgument, TargetSumCase, TargetTaggedLayout,
 };
 
 // Number order (#3, #9) differs from declaration order (#9, #3). The
@@ -16,9 +17,7 @@ fn tagged_module() -> TerminalModule {
         (0..2)
             .map(|index| StructuralCaseDeclaration {
                 declaration_identity: TerminalIdentityIndex(index + 5),
-                id: StructuralCaseId::new(first + u64::from(index)).unwrap(),
-                identity: TerminalIdentityIndex(index + 5),
-                fields: vec![],
+                ..plain_structural_case(first + u64::from(index), index + 5, vec![])
             })
             .collect::<Vec<_>>()
     };
@@ -81,24 +80,11 @@ fn tagged_module() -> TerminalModule {
     .into_iter()
     .enumerate()
     {
-        module
-            .types
-            .structural_types
-            .push(StructuralTypeDeclaration {
-                id: StructuralTypeId::new(index as u64 + 1).unwrap(),
-                identity: TerminalIdentityIndex(index as u32 + 1),
-                declaration_identity: Default::default(),
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                no_code_affine_cleanup: false,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                scalar_restriction: None,
-                requires: vec![],
-                shape,
-            });
+        module.types.structural_types.push(plain_structural_type(
+            index as u64 + 1,
+            index as u32 + 1,
+            shape,
+        ));
     }
     module
         .layouts

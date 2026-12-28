@@ -356,66 +356,24 @@ impl ModuleSubjectIndex {
     }
 }
 
-// Probe the 1-based and first-ID-relative slots directly before binary search so
-// dense canonical ID tables resolve in O(1) without branches into the search loop.
 fn find_debug_file_index(files: &[DebugSourceFile], target: DebugFileId) -> Option<usize> {
-    let first = files.first()?;
-    if target <= first.id {
-        return (target == first.id).then_some(0);
-    }
-    let last_index = files.len() - 1;
-    let last = &files[last_index];
-    if target >= last.id {
-        return (target == last.id).then_some(last_index);
-    }
-    if last_index <= 1 {
-        return None;
-    }
-    if let Some(slot) = target
-        .get()
-        .checked_sub(1)
-        .and_then(|slot| usize::try_from(slot).ok())
-        && files.get(slot).is_some_and(|file| file.id == target)
-    {
-        return Some(slot);
-    }
-    if let Some(offset) = target
-        .get()
-        .checked_sub(first.id.get())
-        .and_then(|slot| usize::try_from(slot).ok())
-        && files.get(offset).is_some_and(|file| file.id == target)
-    {
-        return Some(offset);
-    }
-    files[1..last_index]
-        .binary_search_by_key(&target, |file| file.id)
-        .ok()
-        .map(|offset| 1 + offset)
+    crate::sorted_lookup::find_dense_index_by_key(
+        files,
+        target,
+        |file| file.id,
+        |id| u64::from(id.get()),
+    )
 }
 
 fn contains_id<T: Copy + Ord>(ids: &[T], target: T, raw: u64) -> bool {
-    let Some(&first) = ids.first() else {
-        return false;
-    };
-    if target <= first {
-        return target == first;
-    }
-    let last_index = ids.len() - 1;
-    let last = ids[last_index];
-    if target >= last {
-        return target == last;
-    }
-    if last_index <= 1 {
-        return false;
-    }
     if let Some(slot) = raw
         .checked_sub(1)
-        .and_then(|slot_value| usize::try_from(slot_value).ok())
+        .and_then(|value| usize::try_from(value).ok())
         && ids.get(slot) == Some(&target)
     {
         return true;
     }
-    ids[1..last_index].binary_search(&target).is_ok()
+    crate::sorted_lookup::contains_sorted(ids, &target)
 }
 
 fn finalize_sorted<T: Ord>(values: &mut [T]) {
