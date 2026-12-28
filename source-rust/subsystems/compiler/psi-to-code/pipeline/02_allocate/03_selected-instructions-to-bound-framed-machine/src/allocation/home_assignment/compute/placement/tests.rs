@@ -1037,6 +1037,7 @@ fn aarch64_entry_copy_chain_keeps_the_argument_view_unless_it_interferes() {
                     ranges: &ranges,
                     selected: Some(&function),
                     physical,
+                    callee_saved: None,
                     avoid_mask: RegisterMask::EMPTY,
                     avoid_views: &[],
                 },
@@ -1172,6 +1173,7 @@ fn entry_snapshots_coalesce_across_permuted_loop_parameters_and_vector_aliases()
                     ranges: &ranges,
                     selected: Some(&function),
                     physical,
+                    callee_saved: None,
                     avoid_mask: RegisterMask::EMPTY,
                     avoid_views: &[],
                 },
@@ -1257,6 +1259,7 @@ fn x86_entry_hint_stops_at_ipra_avoidance_call_clobbers_and_interference() {
                 ranges,
                 selected: Some(&function),
                 physical,
+                callee_saved: None,
                 avoid_mask,
                 avoid_views: &[],
             },
@@ -1315,6 +1318,7 @@ fn placement_scratch_reuse_matches_fresh_across_heterogeneous_functions() {
                 ranges,
                 selected: None,
                 physical: environment.physical(),
+                callee_saved: None,
                 avoid_mask: RegisterMask::EMPTY,
                 avoid_views: &[],
             },
@@ -1325,6 +1329,89 @@ fn placement_scratch_reuse_matches_fresh_across_heterogeneous_functions() {
     }
     assert!(scratch.domain_of.capacity() >= 160);
     assert!(scratch.homes.capacity() >= 160);
+}
+
+#[test]
+fn active_abi_preservation_ranks_rdi_rsi_caller_saved_for_sysv_and_private_win64() {
+    let win_env = baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
+    let physical = win_env.physical();
+    let view = |name| physical.model().view_named(name).unwrap().id;
+    let rbx = view("rbx");
+    let rdi = view("rdi");
+    let rsi = view("rsi");
+    let r10 = view("r10");
+
+    let private_saved =
+        super::super::preservation_preference::active_callee_saved_for_private(&win_env, true);
+    let public_saved =
+        super::super::preservation_preference::active_callee_saved_for_private(&win_env, false);
+
+    for candidate_saved in [rdi, rsi] {
+        let (mut legality, mut ranges) = build_synthetic_function(&win_env, 1, 2, 2, 1);
+        ranges.copy_affinities.clear();
+        set_candidate_views(&mut legality, &mut ranges, physical, 0, &[rbx]);
+        set_candidate_views(
+            &mut legality,
+            &mut ranges,
+            physical,
+            1,
+            &[rbx, candidate_saved],
+        );
+        let mut scratch = PlacementScratch::default();
+        let private_homes = place_function(
+            PlacementInputs {
+                function: 0,
+                legality: &legality,
+                ranges: &ranges,
+                selected: None,
+                physical,
+                callee_saved: private_saved,
+                avoid_mask: RegisterMask::EMPTY,
+                avoid_views: &[],
+            },
+            None,
+            &mut scratch,
+        )
+        .unwrap();
+        assert_eq!(private_homes.assignments[1].view, candidate_saved);
+
+        let public_homes = place_function(
+            PlacementInputs {
+                function: 0,
+                legality: &legality,
+                ranges: &ranges,
+                selected: None,
+                physical,
+                callee_saved: public_saved,
+                avoid_mask: RegisterMask::EMPTY,
+                avoid_views: &[],
+            },
+            None,
+            &mut scratch,
+        )
+        .unwrap();
+        assert_eq!(public_homes.assignments[1].view, rbx);
+    }
+
+    let (mut legality, mut ranges) = build_synthetic_function(&win_env, 1, 1, 2, 1);
+    set_candidate_views(&mut legality, &mut ranges, physical, 0, &[rdi, r10]);
+    let mut scratch = PlacementScratch::default();
+    let public_homes = place_function(
+        PlacementInputs {
+            function: 0,
+            legality: &legality,
+            ranges: &ranges,
+            selected: None,
+            physical,
+            callee_saved: public_saved,
+            avoid_mask: RegisterMask::EMPTY,
+            avoid_views: &[],
+        },
+        None,
+        &mut scratch,
+    )
+    .unwrap();
+    assert_eq!(public_homes.assignments[0].view, r10);
 }
 
 fn run_base_copy_allocation_case(redefine_base_while_copy_live: bool) -> (bool, bool) {

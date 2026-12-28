@@ -1531,11 +1531,10 @@ mod tests {
                 let mut reuse = FunctionHomeReuse::default();
                 reuse
                     .probe_all(
-                        environment.identity(),
+                        &environment,
                         &program.plan,
                         &legality.plan().functions[..1],
                         &ranges.plan().functions[..1],
-                        environment.physical(),
                         Some((&context, table)),
                     )
                     .unwrap();

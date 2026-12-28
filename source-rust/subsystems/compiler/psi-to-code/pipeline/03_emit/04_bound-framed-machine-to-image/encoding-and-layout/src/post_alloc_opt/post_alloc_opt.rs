@@ -339,6 +339,34 @@ fn optimize_fragment_into(
         &escape,
         &mut scratch.foreign_sites,
     );
+    if architecture == Architecture::X86_64
+        && !escape.is_empty()
+        && spill_reload::dedup_write_once_stack_slots(
+            fragment,
+            &successors,
+            &escape,
+            &mut scratch.forward_reload,
+            &mut scratch.foreign_sites,
+        )
+    {
+        changed = true;
+        changed |= scratch.forward_reload.forward_reloads(
+            fragment,
+            architecture,
+            &successors,
+            &escape,
+            &mut scratch.foreign_sites,
+        );
+    }
+    if !escape.is_empty() {
+        changed |= spill_reload::eliminate_dead_stack_stores(
+            fragment,
+            architecture,
+            &successors,
+            &escape,
+            &mut scratch.foreign_sites,
+        );
+    }
     #[cfg(feature = "recovery-trace")]
     trace_spans(fragment, "forwarded");
     if architecture == Architecture::Aarch64 {
@@ -476,6 +504,15 @@ fn optimize_fragment_into(
     changed |= blocks_changed;
     if blocks_changed && spill_reload::has_stack_reload(fragment, architecture) {
         changed |= scratch.forward_reload.forward_reloads(
+            fragment,
+            architecture,
+            &successors,
+            &escape,
+            &mut scratch.foreign_sites,
+        );
+    }
+    if blocks_changed && !escape.is_empty() {
+        changed |= spill_reload::eliminate_dead_stack_stores(
             fragment,
             architecture,
             &successors,

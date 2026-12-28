@@ -3,6 +3,14 @@
 use super::{RuntimeSpillError, control};
 use selected_instructions::SelectedFunction;
 
+#[derive(Clone, Copy)]
+struct DominanceNode {
+    enter: u32,
+    exit: u32,
+    immediate: u32,
+    depth: u32,
+}
+
 /// Which blocks of one function dominate which. The recovery loop builds one
 /// per selected program and passes it to every spill, split and
 /// rematerialization it tries there, so each attempt answers its dominance
@@ -10,10 +18,9 @@ use selected_instructions::SelectedFunction;
 /// rewrites change instructions inside blocks, never blocks or edges.
 pub(crate) struct BlockDominance {
     function: usize, // Function index this dominator tree was built for; checked on every query.
-    // Preorder entry and exit counters of each block in the dominator tree.
-    // `UNREACHED` marks a block the entry cannot reach.
-    enter: Vec<u32>,
-    exit: Vec<u32>, // `anchor` dominates `block` iff `enter[anchor] <= enter[block]` and `exit[block] <= exit[anchor]`.
+    // Dominator tree preorder interval, immediate dominator, and tree depth per block.
+    // `enter == UNREACHED` marks a block the entry cannot reach.
+    nodes: Box<[DominanceNode]>,
 }
 
 impl BlockDominance {
@@ -50,8 +57,12 @@ impl BlockDominance {
             }
             return Ok(Self {
                 function: function_index,
-                enter: vec![0],
-                exit: vec![1],
+                nodes: Box::from([DominanceNode {
+                    enter: 0,
+                    exit: 1,
+                    immediate: entry as u32,
+                    depth: 0,
+                }]),
             });
         }
         const NO_BLOCK: u32 = u32::MAX;
@@ -178,11 +189,23 @@ impl BlockDominance {
                 first_child[parent] = block;
             }
         }
-        let mut enter = vec![Self::UNREACHED; block_count];
-        let mut exit = vec![Self::UNREACHED; block_count];
+        let mut nodes = vec![
+            DominanceNode {
+                enter: Self::UNREACHED,
+                exit: Self::UNREACHED,
+                immediate: NO_BLOCK,
+                depth: 0,
+            };
+            block_count
+        ];
         let mut counter = 0u32;
         walk.clear();
-        enter[entry] = counter;
+        nodes[entry] = DominanceNode {
+            enter: counter,
+            exit: Self::UNREACHED,
+            immediate: entry as u32,
+            depth: 0,
+        };
         walk.push((entry as u32, first_child[entry]));
         while let Some(&(block, next_child)) = walk.last() {
             if next_child != NO_BLOCK {
@@ -190,18 +213,23 @@ impl BlockDominance {
                     top.1 = next_sibling[next_child as usize];
                 }
                 counter += 1;
-                enter[next_child as usize] = counter;
-                walk.push((next_child, first_child[next_child as usize]));
+                let child_index = next_child as usize;
+                nodes[child_index] = DominanceNode {
+                    enter: counter,
+                    exit: Self::UNREACHED,
+                    immediate: immediate[child_index],
+                    depth: nodes[block as usize].depth + 1,
+                };
+                walk.push((next_child, first_child[child_index]));
             } else {
                 counter += 1;
-                exit[block as usize] = counter;
+                nodes[block as usize].exit = counter;
                 walk.pop();
             }
         }
         Ok(Self {
             function: function_index,
-            enter,
-            exit,
+            nodes: nodes.into_boxed_slice(),
         })
     }
 
@@ -211,23 +239,51 @@ impl BlockDominance {
 
     /// Whether `block` is reachable from the function's entry block.
     pub(crate) fn is_reachable(&self, block: usize) -> bool {
-        self.enter
+        self.nodes
             .get(block)
-            .is_some_and(|&enter| enter != Self::UNREACHED)
+            .is_some_and(|node| node.enter != Self::UNREACHED)
     }
 
     /// Whether every path from the entry to `block` passes through `anchor`.
     /// A block the entry cannot reach is dominated by nothing.
     pub(crate) fn dominates(&self, anchor: usize, block: usize) -> bool {
-        let (Some(&anchor_enter), Some(&block_enter)) =
-            (self.enter.get(anchor), self.enter.get(block))
+        let (Some(anchor_node), Some(block_node)) = (self.nodes.get(anchor), self.nodes.get(block))
         else {
             return false;
         };
-        anchor_enter != Self::UNREACHED
-            && block_enter != Self::UNREACHED
-            && anchor_enter <= block_enter
-            && self.exit[block] <= self.exit[anchor]
+        anchor_node.enter != Self::UNREACHED
+            && block_node.enter != Self::UNREACHED
+            && anchor_node.enter <= block_node.enter
+            && block_node.exit <= anchor_node.exit
+    }
+
+    /// Returns the lowest common dominator of all blocks in `blocks`, or `None`
+    /// if `blocks` is empty or any block is out of range or unreachable.
+    pub(crate) fn lowest_common_dominator(&self, blocks: &[usize]) -> Option<usize> {
+        let (&first, rest) = blocks.split_first()?;
+        if !self.is_reachable(first) {
+            return None;
+        }
+        let mut common = first as u32;
+        for &next_block in rest {
+            if !self.is_reachable(next_block) {
+                return None;
+            }
+            let mut candidate = next_block as u32;
+            while common != candidate {
+                let common_node = self.nodes[common as usize];
+                let candidate_node = self.nodes[candidate as usize];
+                if common_node.depth > candidate_node.depth {
+                    common = common_node.immediate;
+                } else if candidate_node.depth > common_node.depth {
+                    candidate = candidate_node.immediate;
+                } else {
+                    common = common_node.immediate;
+                    candidate = candidate_node.immediate;
+                }
+            }
+        }
+        Some(common as usize)
     }
 }
 
@@ -242,7 +298,7 @@ pub(crate) fn require_dominated_uses(
     anchor: usize,
     use_blocks: &[usize],
 ) -> Result<(), RuntimeSpillError> {
-    if dominance.function != function_index || dominance.enter.len() != function.blocks.len() {
+    if dominance.function != function_index || dominance.nodes.len() != function.blocks.len() {
         return Err(RuntimeSpillError::SourceMismatch);
     }
     if anchor >= function.blocks.len()
@@ -288,7 +344,7 @@ pub(crate) fn require_defined_uses(
         retained_uses,
         structural_uses,
     } = uses;
-    if dominance.function != function_index || dominance.enter.len() != function.blocks.len() {
+    if dominance.function != function_index || dominance.nodes.len() != function.blocks.len() {
         return Err(RuntimeSpillError::SourceMismatch);
     }
     let block_count = function.blocks.len();
@@ -483,6 +539,8 @@ mod tests {
         let dom1 = BlockDominance::of_function(0, &single).unwrap();
         assert!(dom1.is_reachable(0));
         assert!(dom1.dominates(0, 0));
+        assert_eq!(dom1.lowest_common_dominator(&[0]), Some(0));
+        assert_eq!(dom1.lowest_common_dominator(&[]), None);
 
         // Diamond + loop back-edge + unreachable block 4:
         // b0 -> {b1, b2}, b1 -> b3, b2 -> b3, b3 -> {b0, b3}, b4 unreachable.
@@ -537,5 +595,9 @@ mod tests {
         // Unreachable block 4 is admitted by require_dominated_uses, while b1 does not dominate b3.
         assert!(require_dominated_uses(&dom, 2, &function, 0, &[1, 3, 4]).is_ok());
         assert!(require_dominated_uses(&dom, 2, &function, 1, &[3]).is_err());
+        assert_eq!(dom.lowest_common_dominator(&[1, 2]), Some(0));
+        assert_eq!(dom.lowest_common_dominator(&[1, 3]), Some(0));
+        assert_eq!(dom.lowest_common_dominator(&[3, 3]), Some(3));
+        assert_eq!(dom.lowest_common_dominator(&[1, 4]), None);
     }
 }

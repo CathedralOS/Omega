@@ -326,6 +326,7 @@ impl FunctionHomeReuse {
             ranges,
             selected,
             physical,
+            callee_saved,
         } = inputs;
         if self.register_environment != Some(register_environment) {
             self.register_environment = Some(register_environment);
@@ -354,6 +355,7 @@ impl FunctionHomeReuse {
                 ranges,
                 selected,
                 physical,
+                callee_saved,
                 avoid_mask: RegisterMask::EMPTY,
                 avoid_views: &[],
             },
@@ -409,6 +411,7 @@ impl FunctionHomeReuse {
             ranges,
             selected,
             physical,
+            callee_saved,
         } = inputs;
         if self.register_environment != Some(register_environment) {
             self.register_environment = Some(register_environment);
@@ -438,6 +441,7 @@ impl FunctionHomeReuse {
                 ranges,
                 selected,
                 physical,
+                callee_saved,
                 avoid_mask,
                 avoid_views,
             },
@@ -499,13 +503,14 @@ impl FunctionHomeReuse {
 
     pub(crate) fn probe_all(
         &mut self,
-        register_environment: TargetRegisterEnvironmentIdentity,
+        environment: &ValidatedTargetRegisterEnvironment,
         selected_plan: &SelectedInstructionPlan,
         legality_functions: &[Arc<FunctionAllocationLegality>],
         range_functions: &[Arc<FunctionLiveRanges>],
-        physical: &ValidatedPhysicalRegisterModel,
         callees: Option<(&ipra::IpraContext, &ipra::IpraClobberTable)>,
     ) -> Result<(), RegisterHomeError> {
+        let register_environment = environment.identity();
+        let physical = environment.physical();
         if legality_functions.len() != range_functions.len() {
             return Err(RegisterHomeError::RootMismatch);
         }
@@ -534,6 +539,11 @@ impl FunctionHomeReuse {
                         std::borrow::Cow::Borrowed(_) => None,
                     }
                 });
+            let callee_saved = preservation_preference::active_callee_saved(
+                environment,
+                selected_plan,
+                legality.machine,
+            );
             self.probe_into_slot(
                 FunctionReuseInputs {
                     register_environment,
@@ -542,6 +552,7 @@ impl FunctionHomeReuse {
                     ranges,
                     selected,
                     physical,
+                    callee_saved,
                 },
                 refined,
             )?;
@@ -558,6 +569,7 @@ pub(crate) struct FunctionReuseInputs<'a> {
     pub(crate) ranges: &'a Arc<FunctionLiveRanges>,
     pub(crate) selected: Option<&'a SelectedFunction>,
     pub(crate) physical: &'a ValidatedPhysicalRegisterModel,
+    pub(crate) callee_saved: Option<&'a [register_model::RegisterUnitId]>,
 }
 
 pub(crate) fn compute_terminal_register_homes(
@@ -658,6 +670,11 @@ fn compute_terminal_register_homes_mode(
                     std::borrow::Cow::Borrowed(_) => None,
                 }
             });
+            let callee_saved = preservation_preference::active_callee_saved(
+                environment,
+                selected_plan,
+                fn_legality.machine,
+            );
             let homes = reuse.compute(
                 FunctionReuseInputs {
                     register_environment,
@@ -666,6 +683,7 @@ fn compute_terminal_register_homes_mode(
                     ranges: fn_ranges,
                     selected,
                     physical: environment.physical(),
+                    callee_saved,
                 },
                 refined.as_ref(),
                 avoid_mask,
@@ -711,13 +729,20 @@ fn compute_terminal_register_homes_mode(
                 },
                 |scratch, index| {
                     let mut pressure = Vec::new();
+                    let fn_legality = &legality.plan().functions[index];
+                    let callee_saved = preservation_preference::active_callee_saved(
+                        environment,
+                        selected_plan,
+                        fn_legality.machine,
+                    );
                     let result = place_function(
                         PlacementInputs {
                             function: index,
-                            legality: &legality.plan().functions[index],
+                            legality: fn_legality,
                             ranges: &ranges.plan().functions[index],
                             selected: selected_plan.functions.get(index),
                             physical: environment.physical(),
+                            callee_saved,
                             avoid_mask: RegisterMask::EMPTY,
                             avoid_views: &[],
                         },
@@ -752,6 +777,11 @@ fn compute_terminal_register_homes_mode(
             let fn_legality = &legality.plan().functions[index];
             let fn_ranges = &ranges.plan().functions[index];
             let selected = selected_plan.functions.get(index);
+            let callee_saved = preservation_preference::active_callee_saved(
+                environment,
+                selected_plan,
+                fn_legality.machine,
+            );
             let homes = match reuse.as_deref_mut() {
                 Some(reuse) => {
                     if take_homes
@@ -773,6 +803,7 @@ fn compute_terminal_register_homes_mode(
                                 ranges: fn_ranges,
                                 selected,
                                 physical: environment.physical(),
+                                callee_saved,
                             },
                             None,
                             RegisterMask::EMPTY,
@@ -787,6 +818,7 @@ fn compute_terminal_register_homes_mode(
                         ranges: fn_ranges,
                         selected,
                         physical: environment.physical(),
+                        callee_saved,
                         avoid_mask: RegisterMask::EMPTY,
                         avoid_views: &[],
                     },
@@ -910,6 +942,7 @@ mod tests {
             ranges: &ranges,
             selected: None,
             physical: env.physical(),
+            callee_saved: None,
         };
         let error = reuse
             .compute(reuse_inputs(), None, RegisterMask::EMPTY, &[])
@@ -1068,6 +1101,7 @@ mod tests {
             ranges: &ranges,
             selected: None,
             physical: env.physical(),
+            callee_saved: None,
         };
         assert!(
             reuse

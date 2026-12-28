@@ -80,7 +80,6 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
     live_after: &mut Vec<u32>,
     bit_scan_facts: Option<BitScanFacts<'_>>,
 ) -> bool {
-    const OP_LEA: u32 = 1 << 0;
     const OP_VEX: u32 = 1 << 1;
     const OP_MOVSLQ: u32 = 1 << 2;
     const OP_MOV_REG: u32 = 1 << 3;
@@ -97,9 +96,6 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
         if first == 0xc5 || first == 0xc4 || first == 0x62 {
             *ops |= OP_VEX;
             return;
-        }
-        if first == 0x8d || second == 0x8d {
-            *ops |= OP_LEA;
         }
         if bytes.len() == 3 && second == 0x63 {
             *ops |= OP_MOVSLQ;
@@ -406,7 +402,6 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
                     if dead_after {
                         region[index].bytes.clear();
                         rewritten.write_into(&mut region[next_index].bytes);
-                        region_ops |= OP_LEA;
                         changed = true;
                         pass_changed = true;
                         index = next_index;
@@ -686,7 +681,6 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
                 )
             {
                 lea.write_into(&mut region[index].bytes);
-                region_ops |= OP_LEA;
                 changed = true;
                 pass_changed = true;
                 index += 1;
@@ -709,7 +703,6 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
             {
                 region[index].bytes.clear();
                 lea_bytes.write_into(&mut region[next_index].bytes);
-                region_ops |= OP_LEA;
                 changed = true;
                 pass_changed = true;
                 index = next_index + 1;
@@ -806,33 +799,49 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
         }
     }
 
-    // Post-fold dead-LEA cleanup: Pass 1d (`mov + alu -> lea`) or address/operand
-    // folding can leave a pure `lea` whose destination is overwritten before any read.
-    if (region_ops & OP_LEA) != 0 {
+    // Post-fold dead pure GPR instruction cleanup: address/operand folding,
+    // spill-store elimination, or dead shifts/copies (for example `mov` + `shr`
+    // overwritten before any read) can leave pure non-memory GPR definitions
+    // whose written registers and (when modified) `RFLAGS` are completely dead.
+    {
         let mut live_gpr = live_gpr_at_end | (1u16 << 4);
+        let mut live_flags = !flags_dead_at_end;
         for index in (0..len).rev() {
             let bytes = region[index].bytes.as_slice();
             if bytes.is_empty() {
                 continue;
             }
-            if let Some((destination, _)) = match_lea64(bytes)
-                && destination != 4
-                && (live_gpr & (1u16 << (destination & 15))) == 0
-            {
-                region[index].bytes.clear();
-                changed = true;
-                continue;
-            }
             let decoded = crate::post_alloc_opt::x86::decode::decode_liveness(bytes);
             if !decoded.is_barrier {
+                let writes_other = (decoded.writes & !(0xffef_u128 | REG_FLAGS)) != 0;
+                let written_gprs = (decoded.writes as u16) & 0xffef;
+                let writes_flags = (decoded.writes & REG_FLAGS) != 0;
+                if decoded.mem == MemAccess::None
+                    && !writes_other
+                    && written_gprs != 0
+                    && (live_gpr & written_gprs) == 0
+                    && (!writes_flags || !live_flags)
+                {
+                    region[index].bytes.clear();
+                    changed = true;
+                    continue;
+                }
                 if !is_partial_gpr_write(bytes) {
-                    live_gpr &= !((decoded.writes as u16) & 0xffef);
+                    live_gpr &= !written_gprs;
                 }
                 live_gpr |= decoded.reads as u16;
+                if writes_flags {
+                    live_flags = false;
+                }
+                if (decoded.reads & REG_FLAGS) != 0 {
+                    live_flags = true;
+                }
             } else if let Some(gpr_reads) = decode_vex_simd_gpr_reads(bytes) {
                 live_gpr |= gpr_reads;
+                live_flags = true;
             } else {
                 live_gpr = 0xffff;
+                live_flags = true;
             }
             live_gpr |= 1u16 << 4;
         }

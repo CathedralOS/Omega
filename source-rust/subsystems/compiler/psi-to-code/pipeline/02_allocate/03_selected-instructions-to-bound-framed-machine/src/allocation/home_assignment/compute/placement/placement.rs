@@ -37,6 +37,7 @@ pub(crate) struct PlacementInputs<'a> {
     pub(crate) ranges: &'a FunctionLiveRanges,
     pub(crate) selected: Option<&'a SelectedFunction>,
     pub(crate) physical: &'a ValidatedPhysicalRegisterModel,
+    pub(crate) callee_saved: Option<&'a [register_model::RegisterUnitId]>,
     pub(crate) avoid_mask: RegisterMask,
     pub(crate) avoid_views: &'a [bool],
 }
@@ -207,6 +208,7 @@ pub(crate) fn compute_function(
             ranges,
             selected,
             physical,
+            callee_saved: None,
             avoid_mask: RegisterMask::EMPTY,
             avoid_views: &[],
         },
@@ -258,6 +260,7 @@ fn assign_domains(
         ranges,
         selected,
         physical,
+        callee_saved,
         avoid_mask,
         avoid_views,
     } = inputs;
@@ -332,7 +335,8 @@ fn assign_domains(
         &scratch.conflicts,
         &scratch.loop_topology.depths,
     );
-    let preference = PreservationPreference::with_avoided_views(physical, avoid_mask, avoid_views);
+    let preference =
+        PreservationPreference::for_convention(physical, callee_saved, avoid_mask, avoid_views);
     if scratch.conflicts.uses_bitmasks() {
         let context = PlacementContext {
             function,
@@ -496,6 +500,7 @@ pub(crate) fn reuse_caller_scratch(
     legality: &FunctionAllocationLegality,
     ranges: &FunctionLiveRanges,
     physical: &ValidatedPhysicalRegisterModel,
+    callee_saved: Option<&[register_model::RegisterUnitId]>,
     homes: &mut FunctionRegisterHomes,
 ) -> Result<(), RegisterHomeError> {
     let mut domain_scratch = DomainScratch::default();
@@ -513,7 +518,8 @@ pub(crate) fn reuse_caller_scratch(
         PreparedConflicts::new(function, domains, &domain_of, ranges, physical, &copies)?;
     // A singly occupied view cannot be part of an inter-domain match.
     // Leave every other domain alone, including every existing matched pair.
-    let preference = PreservationPreference::with_avoided_views(physical, RegisterMask::EMPTY, &[]);
+    let preference =
+        PreservationPreference::for_convention(physical, callee_saved, RegisterMask::EMPTY, &[]);
     recolor::exchange::improve(domains, &conflicts, &mut assigned, &copies, &preference);
     for home in &mut homes.assignments {
         home.view = assigned[home.virtual_register.0 as usize].unwrap();

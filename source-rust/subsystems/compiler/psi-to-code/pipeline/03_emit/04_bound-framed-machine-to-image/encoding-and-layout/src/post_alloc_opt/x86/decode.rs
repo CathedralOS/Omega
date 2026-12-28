@@ -57,6 +57,22 @@ pub(in crate::post_alloc_opt) fn decode_liveness(bytes: &[u8]) -> DecodedInsn {
             return DecodedInsn::pure(x86_gpr(register), x86_gpr(register) | flags, 1);
         }
     }
+    // `neg r64; add r64, r64` emitted as `WrappingSubtractI64` variant 2.
+    if let Some((source, destination)) = neg_add_span(bytes) {
+        return DecodedInsn::pure(
+            x86_gpr(source) | x86_gpr(destination),
+            x86_gpr(destination) | REG_FLAGS,
+            2,
+        );
+    }
+    // `setcc r8; movzbl r8, r32` emitted as a single `MaterializeBoolean*` span.
+    if let Some(destination) = materialize_boolean_span(bytes) {
+        return DecodedInsn::pure(REG_FLAGS, x86_gpr(destination), 2);
+    }
+    // Non-zero `bsf` / `bsr; xor imm8` bit-scan spans.
+    if let Some((source, destination)) = nonzero_bit_scan(bytes) {
+        return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 3);
+    }
     // Baseline bit-scan sequence: `[REX]? 0x0f (0xbc|0xbd) modrm 0x75 skip [REX]? 0xb8+r imm32 ([REX]? 0x83 0xf0+r imm8)?`.
     if let Some((source, destination)) = baseline_bit_scan(bytes) {
         return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 5);
@@ -76,6 +92,21 @@ pub(in crate::post_alloc_opt) fn decode_liveness(bytes: &[u8]) -> DecodedInsn {
             1,
         );
     }
+    // BMI1 `andn` (`0xf2`) and BMI2 `bzhi` (`0xf5`): VEX.NDS.LZ.0F38.W0/W1 reg-reg.
+    if let &[0xc4, map, control, 0xf2 | 0xf5, operands] = bytes
+        && map & 0x1f == 2
+        && (control & 0x07) == 0
+        && (operands >> 6) == 3
+    {
+        let source_vvvv = (!control >> 3) & 15;
+        let source_rm = (operands & 7) | ((!map >> 2) & 8);
+        let destination = ((operands >> 3) & 7) | ((!map >> 4) & 8);
+        return DecodedInsn::pure(
+            x86_gpr(source_vvvv) | x86_gpr(source_rm),
+            x86_gpr(destination) | REG_FLAGS,
+            1,
+        );
+    }
     // BMI1 `blsr dst, src`: VEX.NDD.LZ.0F38.W1 F3 /1 (reads src, writes dst + flags).
     if let &[0xc4, map, control, 0xf3, operands] = bytes
         && map & 0x1f == 2
@@ -87,8 +118,8 @@ pub(in crate::post_alloc_opt) fn decode_liveness(bytes: &[u8]) -> DecodedInsn {
         let destination = (!control >> 3) & 15;
         return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 1);
     }
-    // BMI1 `tzcnt r64/r32, r64/r32`: F3 [REX]? 0F BC /r (reads src, writes dst + flags).
-    if let Some((source, destination)) = bmi1_tzcnt(bytes) {
+    // BMI1 `tzcnt` (`0xbc`) / ABM `lzcnt` (`0xbd`): F3 [REX]? 0F (BC|BD) /r (reads src, writes dst + flags).
+    if let Some((source, destination)) = bmi1_bit_count(bytes) {
         return DecodedInsn::pure(x86_gpr(source), x86_gpr(destination) | REG_FLAGS, 3);
     }
     decode_x86_64(bytes)
@@ -138,13 +169,96 @@ fn baseline_bit_scan(bytes: &[u8]) -> Option<(u8, u8)> {
     Some((source, destination))
 }
 
-fn bmi1_tzcnt(bytes: &[u8]) -> Option<(u8, u8)> {
+fn neg_add_span(bytes: &[u8]) -> Option<(u8, u8)> {
+    let &[
+        neg_rex @ (0x48 | 0x49),
+        0xf7,
+        neg_modrm,
+        add_rex @ 0x48..=0x4f,
+        0x01,
+        add_modrm,
+    ] = bytes
+    else {
+        return None;
+    };
+    if (neg_modrm & 0xf8) != 0xd8 || (add_rex & 2) != 0 || (add_modrm >> 6) != 3 {
+        return None;
+    }
+    let neg_register = (neg_modrm & 7) | ((neg_rex & 1) << 3);
+    let add_source = ((add_modrm >> 3) & 7) | (((add_rex >> 2) & 1) << 3);
+    let add_destination = (add_modrm & 7) | ((add_rex & 1) << 3);
+    (add_destination == neg_register).then_some((add_source, add_destination))
+}
+
+/// Match `setcc r8; movzbl r8, r32` emitted as a single `MaterializeBoolean*` span.
+/// Writes the full 64-bit destination (zero-extended 0/1) and reads only `RFLAGS`.
+pub(in crate::post_alloc_opt) fn materialize_boolean_span(bytes: &[u8]) -> Option<u8> {
+    let (set_rex, rest) = match bytes {
+        [prefix @ 0x40..=0x4f, tail @ ..] => (*prefix, tail),
+        _ => (0, bytes),
+    };
+    let &[0x0f, 0x90..=0x9f, set_modrm, ref tail @ ..] = rest else {
+        return None;
+    };
+    if (set_modrm >> 6) != 3 || ((set_modrm >> 3) & 7) != 0 {
+        return None;
+    }
+    let set_destination = (set_modrm & 7) | ((set_rex & 1) << 3);
+    if set_rex == 0 && set_destination >= 4 {
+        return None;
+    }
+    let (mov_rex, mov_body) = match tail {
+        [prefix @ 0x40..=0x4f, tail @ ..] => (*prefix, tail),
+        _ => (0, tail),
+    };
+    let &[0x0f, 0xb6, mov_modrm] = mov_body else {
+        return None;
+    };
+    if (mov_modrm >> 6) != 3 {
+        return None;
+    }
+    let mov_source = (mov_modrm & 7) | ((mov_rex & 1) << 3);
+    let mov_destination = ((mov_modrm >> 3) & 7) | (((mov_rex >> 2) & 1) << 3);
+    if (mov_rex == 0 && mov_source >= 4)
+        || mov_source != set_destination
+        || mov_destination != set_destination
+    {
+        return None;
+    }
+    Some(mov_destination)
+}
+
+fn nonzero_bit_scan(bytes: &[u8]) -> Option<(u8, u8)> {
+    let (rex, rest) = match bytes {
+        [prefix @ 0x40..=0x4f, tail @ ..] => (*prefix, tail),
+        _ => (0, bytes),
+    };
+    let &[0x0f, opcode @ (0xbc | 0xbd), modrm, ref suffix @ ..] = rest else {
+        return None;
+    };
+    if (modrm >> 6) != 3 {
+        return None;
+    }
+    let source = (modrm & 7) | ((rex & 1) << 3);
+    let destination = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
+    if opcode == 0xbc {
+        return suffix.is_empty().then_some((source, destination));
+    }
+    let xor_ok = match suffix {
+        [0x83, rm, _] => (rm & 0xf8) == 0xf0 && (rm & 7) == destination,
+        [0x41, 0x83, rm, _] => (rm & 0xf8) == 0xf0 && ((rm & 7) | 8) == destination,
+        _ => false,
+    };
+    xor_ok.then_some((source, destination))
+}
+
+fn bmi1_bit_count(bytes: &[u8]) -> Option<(u8, u8)> {
     let rest = bytes.strip_prefix(&[0xf3])?;
     let (rex, body) = match rest {
         [prefix @ 0x40..=0x4f, tail @ ..] => (*prefix, tail),
         _ => (0, rest),
     };
-    let &[0x0f, 0xbc, modrm] = body else {
+    let &[0x0f, 0xbc | 0xbd, modrm] = body else {
         return None;
     };
     if (modrm >> 6) != 3 {
@@ -333,6 +447,42 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                     x86_gpr(reg),
                     MemAccess::Load(loc),
                     InstructionSchedulingClass::ScalarLoad,
+                    model,
+                ),
+            };
+        }
+        // `bswap r32/r64` (`0x0f 0xc8..=0xcf`, no 0x66).
+        if (0xc8..=0xcf).contains(&second_opcode) && !has_66 && index == bytes.len() {
+            let destination = (second_opcode - 0xc8) | rex_b;
+            return DecodedInsn::pure_classed(
+                x86_gpr(destination),
+                x86_gpr(destination),
+                InstructionSchedulingClass::ScalarAlu,
+                model,
+            );
+        }
+        return DecodedInsn::BARRIER;
+    }
+
+    // `mov r/m32|64, imm32` (`0xc7 /0`, no 0x66; sign-extends imm32 when REX.W is set).
+    if opcode == 0xc7 && !has_66 {
+        let size = if (rex & 0x08) != 0 { 8 } else { 4 };
+        let Some((subop, rm, end)) = decode_modrm(bytes, index, 0, rex_x, rex_b, size) else {
+            return DecodedInsn::BARRIER;
+        };
+        if subop == 0 && end + 4 == bytes.len() {
+            return match rm {
+                RmOperand::Reg(destination) => DecodedInsn::pure_classed(
+                    0,
+                    x86_gpr(destination),
+                    InstructionSchedulingClass::ScalarMove,
+                    model,
+                ),
+                RmOperand::Mem { reads, loc } => DecodedInsn::memory_classed(
+                    reads,
+                    0,
+                    MemAccess::Store(loc),
+                    InstructionSchedulingClass::ScalarStore,
                     model,
                 ),
             };

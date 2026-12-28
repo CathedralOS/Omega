@@ -559,8 +559,10 @@ pub(crate) fn derive_runtime_spill<'env>(
                 register,
                 victim: scanned.victim,
                 definitions: &scanned.definitions,
+                redefinitions_empty: scanned.redefinitions.is_empty(),
                 dedicated_tie_uses: &scanned.dedicated_tie_uses,
                 dominance,
+                physical: environment.physical(),
                 pressure_block,
             },
             &mut scanned.use_positions,
@@ -572,6 +574,12 @@ pub(crate) fn derive_runtime_spill<'env>(
     } else {
         call_boundary::CallBoundaryPlan::empty()
     };
+    if let Some(target_block) = call_boundary.sunk_definition_block {
+        let definition = &mut scanned.definitions[0];
+        definition.block_index = target_block;
+        definition.position = super::StoragePosition::BlockStart;
+        definition.anchor = NO_DEFINITION_ANCHOR;
+    }
     unit_effects::preserve_or_defer_live_units(
         function_index,
         function,
@@ -597,6 +605,7 @@ pub(crate) fn derive_runtime_spill<'env>(
     let has_retained_end_of_block = !call_boundary.retained_end_of_block.is_empty();
     let victim_dead_after_spill = scanned.retained_uses.is_empty()
         && !has_retained_end_of_block
+        && call_boundary.sunk_definition_block.is_none()
         && scanned.resident_bindings.is_empty()
         && scanned.self_pass_edges.is_empty();
     let assignment = slot::assign(slot::SlotAssignmentRequest {

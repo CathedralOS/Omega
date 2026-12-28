@@ -1369,7 +1369,14 @@ fn x86_peephole_folds_dead_reloads_into_immediate_comparisons() {
     for instructions in [
         &[reload, compare][..],
         &[reload, &[0x41, 0x83, 0xf9, 1], overwrite][..],
-        &[reload, &[0x49, 0x83, 0xc1, 1], overwrite][..],
+        // Keep `add $1, %r9`'s flags live via `setne %al` so dead pure-GPR
+        // cleanup retains it while `%r9` stays dead after `add`.
+        &[
+            reload,
+            &[0x49, 0x83, 0xc1, 1],
+            &[0x0f, 0x95, 0xc0],
+            overwrite,
+        ][..],
     ] {
         assert_x86_unchanged(instructions);
     }
@@ -3812,4 +3819,203 @@ fn post_alloc_opt_resolves_and_replays_selected_microarch_profile() {
     )
     .unwrap();
     assert_eq!(optimized.bytes, replayed.bytes);
+}
+
+#[test]
+fn cfg_dead_stack_store_elimination_and_write_once_slot_dedup() {
+    use machine_code::FunctionFragmentConditionalBranchPredicate;
+
+    let store_slot0_rax: &[u8] = &[0x48, 0x89, 0x44, 0x24, 0x10]; // movq %rax, 0x10(%rsp)
+    let store_slot0_rdx: &[u8] = &[0x48, 0x89, 0x54, 0x24, 0x10]; // movq %rdx, 0x10(%rsp)
+    let store_slot1_rax: &[u8] = &[0x48, 0x89, 0x44, 0x24, 0x18]; // movq %rax, 0x18(%rsp)
+    let load_slot0_rax: &[u8] = &[0x48, 0x8b, 0x44, 0x24, 0x10]; // movq 0x10(%rsp), %rax
+    let load_slot1_rax: &[u8] = &[0x48, 0x8b, 0x44, 0x24, 0x18]; // movq 0x18(%rsp), %rax
+    let test_rax: &[u8] = &[0x48, 0x85, 0xc0]; // testq %rax, %rax
+    let jz_rel8: &[u8] = &[0x74, 0x00];
+    let ret_bytes: &[u8] = &[0xc3];
+
+    // 1. Entry store to non-escaping slot 0x10 is unread on early exit (B1) and
+    // overwritten before read on fallthrough (B2) -> entry store eliminated,
+    // while B2's store + live `%rax` return reload remain intact.
+    let build_cfg = || {
+        let mut builder = FragmentBuilder::new(7);
+        builder.block(0, |block| {
+            block.family(store_slot0_rax, MachineAlternativeFamily::Store64);
+            block.insn(test_rax);
+            block.cond_branch(
+                jz_rel8,
+                FunctionFragmentConditionalBranchPredicate::ZeroV1,
+                1,
+                2,
+            );
+        });
+        builder.block(1, |block| {
+            block.ret(ret_bytes, 1);
+        });
+        builder.block(2, |block| {
+            block.family(store_slot0_rdx, MachineAlternativeFamily::Store64);
+            block.internal_call(&[0xe8, 0, 0, 0, 0], 9, 1);
+            block.family(load_slot0_rax, MachineAlternativeFamily::Load64Frame);
+            block.ret(ret_bytes, 2);
+        });
+        builder.finish()
+    };
+
+    let mut private_frag = build_cfg();
+    let frame = private_slot_frame(private_frag.machine, 16, 16);
+    opt_with_frame(&mut private_frag, Architecture::X86_64, Some(&frame));
+    assert!(private_frag.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        private_frag.blocks[2].instructions[0].bytes.as_slice(),
+        store_slot0_rdx
+    );
+    assert_eq!(
+        private_frag.blocks[2].instructions[2].bytes.as_slice(),
+        load_slot0_rax
+    );
+
+    // Negative: without escape proof (frame = None), entry store must stay.
+    let mut escaping_frag = build_cfg();
+    opt_x86(&mut escaping_frag);
+    assert_eq!(
+        escaping_frag.blocks[0].instructions[0].bytes.as_slice(),
+        store_slot0_rax
+    );
+
+    // 2. Write-once duplicate non-escaping 8-byte slots (`0x10` and `0x18` both
+    // storing `%rax` in B0): redirect B0's live `%rax` reload of `0x18` to `0x10`
+    // and eliminate the now-dead duplicate store to `0x18`.
+    let mut dedup_builder = FragmentBuilder::new(8);
+    dedup_builder.block(0, |block| {
+        block.family(store_slot0_rax, MachineAlternativeFamily::Store64);
+        block.family(store_slot1_rax, MachineAlternativeFamily::Store64);
+        block.internal_call(&[0xe8, 0, 0, 0, 0], 9, 2);
+        block.family(load_slot1_rax, MachineAlternativeFamily::Load64Frame);
+        block.ret(ret_bytes, 3);
+    });
+    let mut dedup_frag = dedup_builder.finish();
+    let dedup_frame = private_slot_frame(dedup_frag.machine, 16, 16);
+    opt_with_frame(&mut dedup_frag, Architecture::X86_64, Some(&dedup_frame));
+    assert_eq!(
+        dedup_frag.blocks[0].instructions[0].bytes.as_slice(),
+        store_slot0_rax
+    );
+    assert!(dedup_frag.blocks[0].instructions[1].bytes.is_empty());
+    assert_eq!(
+        dedup_frag.blocks[0].instructions[3].bytes.as_slice(),
+        load_slot0_rax
+    );
+
+    // 3. Generalized dead pure GPR cleanup deletes dead `mov + shr` chain when
+    // flags are dead, and retains `shr` when flags are live.
+    let mov_r8_rsi: &[u8] = &[0x49, 0x89, 0xf0]; // movq %rsi, %r8
+    let shr_r8_32: &[u8] = &[0x49, 0xc1, 0xe8, 0x20]; // shrq $0x20, %r8
+    let movzbl_r8d_dl: &[u8] = &[0x44, 0x0f, 0xb6, 0xc2]; // movzbl %dl, %r8d
+    let mut dead_flags_frag =
+        make_x86_single_block_fragment(&[mov_r8_rsi, shr_r8_32, movzbl_r8d_dl]);
+    super::x86::peephole::optimize_x86_64_region(
+        &mut dead_flags_frag.blocks[0].instructions,
+        true,
+        1 << 8,
+    );
+    assert!(dead_flags_frag.blocks[0].instructions[0].bytes.is_empty());
+    assert!(dead_flags_frag.blocks[0].instructions[1].bytes.is_empty());
+    assert_eq!(
+        dead_flags_frag.blocks[0].instructions[2].bytes.as_slice(),
+        movzbl_r8d_dl
+    );
+
+    let mut live_flags_frag =
+        make_x86_single_block_fragment(&[mov_r8_rsi, shr_r8_32, movzbl_r8d_dl]);
+    super::x86::peephole::optimize_x86_64_region(
+        &mut live_flags_frag.blocks[0].instructions,
+        false,
+        1 << 8,
+    );
+    assert_eq!(
+        live_flags_frag.blocks[0].instructions[0].bytes.as_slice(),
+        mov_r8_rsi
+    );
+    assert_eq!(
+        live_flags_frag.blocks[0].instructions[1].bytes.as_slice(),
+        shr_r8_32
+    );
+}
+
+#[test]
+fn x86_bswap_lzcnt_materialize_bool_div_and_redundant_self_store() {
+    let store_slot0_rax: &[u8] = &[0x48, 0x89, 0x44, 0x24, 0x10]; // movq %rax, 0x10(%rsp)
+    let store_slot1_rax: &[u8] = &[0x48, 0x89, 0x44, 0x24, 0x18]; // movq %rax, 0x18(%rsp)
+    let load_slot0_rax: &[u8] = &[0x48, 0x8b, 0x44, 0x24, 0x10]; // movq 0x10(%rsp), %rax
+    let load_slot1_rax: &[u8] = &[0x48, 0x8b, 0x44, 0x24, 0x18]; // movq 0x18(%rsp), %rax
+    let bswap_r10d: &[u8] = &[0x41, 0x0f, 0xca]; // bswapl %r10d
+    let lzcnt_r11_rdi: &[u8] = &[0xf3, 0x4c, 0x0f, 0xbd, 0xdf]; // lzcntq %rdi, %r11
+    let materialize_bool_r8: &[u8] = &[0x41, 0x0f, 0x94, 0xc0, 0x45, 0x0f, 0xb6, 0xc0]; // sete %r8b; movzbl %r8b, %r8d
+    let movq_neg1_r12: &[u8] = &[0x49, 0xc7, 0xc4, 0xff, 0xff, 0xff, 0xff]; // movq $-1, %r12
+    let divq_rcx: &[u8] = &[0x48, 0xf7, 0xf1]; // divq %rcx
+    let movw_cx_slot2: &[u8] = &[0x66, 0x89, 0x4c, 0x24, 0x20]; // movw %cx, 0x20(%rsp)
+    let ret_bytes: &[u8] = &[0xc3];
+
+    // `divq` must still fail closed as a liveness/scheduling barrier (can trap on zero).
+    assert!(super::x86::decode::decode_liveness(divq_rcx).is_barrier);
+    assert!(!super::x86::decode::decode_liveness(bswap_r10d).is_barrier);
+    assert!(!super::x86::decode::decode_liveness(lzcnt_r11_rdi).is_barrier);
+    assert!(!super::x86::decode::decode_liveness(materialize_bool_r8).is_barrier);
+    assert!(!super::x86::decode::decode_liveness(movq_neg1_r12).is_barrier);
+    assert!(!super::x86::peephole::is_partial_gpr_write(
+        materialize_bool_r8
+    ));
+
+    // 1. None of `bswap`, `lzcnt`, `MaterializeBoolean`, `movq $-1, r64`,
+    // `divq r64`, or `movw r16, [rsp+0x20]` may block dead-store elimination or
+    // write-once duplicate-slot redirection on private slots `0x10`/`0x18`.
+    let mut builder = FragmentBuilder::new(9);
+    builder.block(0, |block| {
+        block.family(store_slot0_rax, MachineAlternativeFamily::Store64);
+        block.family(store_slot1_rax, MachineAlternativeFamily::Store64);
+        block.insn(bswap_r10d);
+        block.insn(lzcnt_r11_rdi);
+        block.insn(materialize_bool_r8);
+        block.insn(movq_neg1_r12);
+        block.insn(divq_rcx);
+        block.insn(movw_cx_slot2);
+        block.internal_call(&[0xe8, 0, 0, 0, 0], 12, 1);
+        block.family(load_slot1_rax, MachineAlternativeFamily::Load64Frame);
+        block.ret(ret_bytes, 1);
+    });
+    let mut frag = builder.finish();
+    let frame = private_slot_frame(frag.machine, 16, 24);
+    opt_with_frame(&mut frag, Architecture::X86_64, Some(&frame));
+    assert_eq!(
+        frag.blocks[0].instructions[0].bytes.as_slice(),
+        store_slot0_rax
+    );
+    assert!(
+        frag.blocks[0].instructions[1].bytes.is_empty(),
+        "duplicate write-once store to 0x18(%rsp) should be eliminated after redirect to 0x10(%rsp)"
+    );
+    assert_eq!(
+        frag.blocks[0].instructions[9].bytes.as_slice(),
+        load_slot0_rax
+    );
+
+    // 2. Redundant self-store (`movq 0x10(%rsp), %rax; movq %rax, 0x10(%rsp)`)
+    // is elided by `forward_reloads`, even without non-escape proofs when no
+    // intervening write occurs.
+    let mut self_store_builder = FragmentBuilder::new(10);
+    self_store_builder.block(0, |block| {
+        block.family(load_slot0_rax, MachineAlternativeFamily::Load64Frame);
+        block.family(store_slot0_rax, MachineAlternativeFamily::Store64);
+        block.ret(ret_bytes, 2);
+    });
+    let mut self_store_frag = self_store_builder.finish();
+    opt_x86(&mut self_store_frag);
+    assert_eq!(
+        self_store_frag.blocks[0].instructions[0].bytes.as_slice(),
+        load_slot0_rax
+    );
+    assert!(
+        self_store_frag.blocks[0].instructions[1].bytes.is_empty(),
+        "storing %rax straight back into the exact slot it was loaded from is a no-op"
+    );
 }

@@ -580,6 +580,11 @@ fn recover_single_function_pass(
                     ranges: &ranges,
                     selected: Some(function.as_ref()),
                     physical: environment.physical(),
+                    callee_saved: crate::allocation::home_assignment::compute::preservation_preference::active_callee_saved(
+                        environment,
+                        rewrite.selected().selected_plan(),
+                        legality.machine,
+                    ),
                     avoid_mask: RegisterMask::EMPTY,
                     avoid_views: &[],
                 },
@@ -616,11 +621,10 @@ fn recover_single_function_pass(
                 reanalysis_scratch,
             )?;
             match home_reuse.probe_all(
-                environment.identity(),
+                environment,
                 current.selected().selected_plan(),
                 unsealed.legality_functions(),
                 unsealed.range_functions(),
-                environment.physical(),
                 callees,
             ) {
                 Ok(()) => return finish(current, unsealed, home_reuse, recorded),
@@ -1388,11 +1392,10 @@ fn recover_single_function_pass(
                                 reanalysis_scratch,
                             )?;
                             match home_reuse.probe_all(
-                                environment.identity(),
+                                environment,
                                 crossing.selected_plan(),
                                 probe.legality_functions(),
                                 probe.range_functions(),
-                                environment.physical(),
                                 callees,
                             ) {
                                 Ok(()) => {
@@ -1752,11 +1755,10 @@ fn recover_single_function_pass(
                 reanalysis_scratch,
             )?;
             let probe_result = home_reuse.probe_all(
-                environment.identity(),
+                environment,
                 rewrite.selected().selected_plan(),
                 unsealed.legality_functions(),
                 unsealed.range_functions(),
-                environment.physical(),
                 callees,
             );
             (unsealed, probe_result)
