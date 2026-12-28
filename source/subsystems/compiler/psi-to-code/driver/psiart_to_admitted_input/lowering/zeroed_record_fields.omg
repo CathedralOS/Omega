@@ -4290,6 +4290,7 @@ public machine byte_sequence_equal(
             out_input.arguments.count = argument_start + 2u64;
             operations[dest] = |abstract_operation_program|::AdmittedOpInput {
                 psi_operation: operation.id,
+                psi_result_value: operation.result.id as u32,
                 operation_kind: |abstract_operation_program|::ADMIT_OP_BYTE_SEQUENCE_EQUAL,
                 result_value_id: operation.result.id,
                 left_value_id: left_base,
@@ -4337,6 +4338,7 @@ machine scan_byte_sequence(
         _ -> {
             operations[destination] = |abstract_operation_program|::AdmittedOpInput {
                 psi_operation: operation.id,
+                psi_result_value: operation.result.id as u32,
                 operation_kind: |abstract_operation_program|::ADMIT_OP_SCAN_BYTE_SEQUENCE,
                 result_value_id: operation.result.id,
                 left_value_id: base,

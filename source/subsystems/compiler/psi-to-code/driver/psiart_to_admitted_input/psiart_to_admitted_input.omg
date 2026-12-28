@@ -106,6 +106,17 @@ data ScalarOpEmitOutcome [copy] {
     next_dest: u64;
 }
 
+machine psi_value_u32(
+    value_id: u64
+) -> u32
+    reaches none
+{
+    transition value_id <= 4294967295u64 {
+        true -> value_id as u32,
+        false -> 0u32
+    }
+}
+
 machine failed_scalar_op(
     destination_cursor: u64
 ) -> ScalarOpEmitOutcome {
@@ -172,6 +183,7 @@ machine lower_arith_scalar_op(
             admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
                 operation_kind: admit_kind,
                 psi_operation: operation.id,
+                psi_result_value: psi_value_u32(operation.result.id),
                 result_value_id: operation.result.id,
                 left_value_id: operation.left,
                 right_value_id: operation.right,
@@ -221,6 +233,7 @@ machine lower_shift_scalar_op(
             false -> |integer|::SHIFT_POLICY_WRAPPING
         },
         shift_site: |abstract_ir|::IntegerShiftSite { count_type: map_scalar_type(count_type), right: right },
+        psi_result_value: psi_value_u32(operation.result.id),
         result_value_id: operation.result.id,
         left_value_id: operation.left,
         right_value_id: operation.right,
@@ -274,6 +287,7 @@ machine lower_compare_scalar_op(
             admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
                 operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
                 psi_operation: operation.id,
+                psi_result_value: psi_value_u32(operation.result.id),
                 result_value_id: operation.result.id,
                 result_scalar_type: map_scalar_type(operation.result.scalar_type),
                 comparison: |abstract_ir|::ScalarComparison {
@@ -637,6 +651,7 @@ machine lower_one_scalar_op(
                             true -> |abstract_ir|::ADMIT_OP_CONST_BOOL,
                             false -> |abstract_ir|::ADMIT_OP_CONST_INT
                         },
+                        psi_result_value: psi_value_u32(operation.result.id),
                         result_value_id: operation.result.id,
                         result_scalar_type: mapped_result_type,
                         register_class: |abstract_ir|::REG_CLASS_GPR64,
@@ -665,6 +680,7 @@ machine lower_one_scalar_op(
                     admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
                         operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
                         psi_operation: operation.id,
+                        psi_result_value: psi_value_u32(operation.result.id),
                         result_value_id: operation.result.id,
                         left_value_id: operation.left,
                         right_value_id: operation.right,
@@ -698,6 +714,7 @@ machine lower_one_scalar_op(
                     admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
                         operation_kind: |abstract_ir|::ADMIT_OP_NOT,
                         psi_operation: operation.id,
+                        psi_result_value: psi_value_u32(operation.result.id),
                         result_value_id: operation.result.id,
                         left_value_id: operation.left,
                         result_scalar_type: mapped_result_type,
@@ -722,6 +739,7 @@ machine lower_one_scalar_op(
                         psi_operation: operation.id,
                         obligation: operation.obligation,
                         conversion_source_type: map_scalar_type(source_type),
+                        psi_result_value: psi_value_u32(operation.result.id),
                         result_value_id: operation.result.id,
                         left_value_id: operation.left,
                         result_scalar_type: mapped_result_type,
@@ -743,6 +761,7 @@ machine lower_one_scalar_op(
                     };
                     admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
                         operation_kind: admit_kind,
+                        psi_result_value: psi_value_u32(operation.result.id),
                         result_value_id: operation.result.id,
                         left_value_id: operation.left,
                         right_value_id: operation.right,
@@ -786,6 +805,7 @@ machine lower_one_scalar_op(
                             admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
                                 operation_kind: |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER,
                                 psi_operation: operation.id,
+                                psi_result_value: psi_value_u32(operation.result.id),
                                 result_value_id: operation.result.id,
                                 left_value_id: operation.left,
                                 right_value_id: operation.right,
@@ -845,6 +865,7 @@ machine lower_one_scalar_op(
                             admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
                                 operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
                                 psi_operation: operation.id,
+                                psi_result_value: psi_value_u32(operation.result.id),
                                 result_value_id: operation.result.id,
                                 left_value_id: left_value,
                                 right_value_id: right_value,
@@ -923,6 +944,7 @@ machine lower_one_scalar_op(
                                             true -> |abstract_ir|::ADMIT_OP_CALL_EXTERNAL,
                                             false -> |abstract_ir|::ADMIT_OP_CALL_MACHINE
                                         },
+                                        psi_result_value: psi_value_u32(res_id),
                                         result_value_id: res_id,
                                         result_field_count: rec_result.count as u32,
                                         result_scalar_type: result_scalar_type,

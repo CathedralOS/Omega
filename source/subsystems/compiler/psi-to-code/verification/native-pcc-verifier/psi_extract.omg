@@ -1064,6 +1064,40 @@ public machine extract_psi_index_from_inspected_psi_with_policy(
     outcome
 }
 
+// Extracts a `PsiVerificationIndex` directly from already-inspected in-memory
+// `ScalarProgram` tables before backend lowering or tail-recursive group
+// folding so every original Psi machine, value, operation, and obligation ID
+// remains addressable during Native PCC verification.
+public machine extract_psi_index_from_verified_tables(
+    program: @|scalar_insp|::ScalarProgram,
+    machines: @[|scalar_insp|::MachineSummary],
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
+    block_rows: @[|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue]
+) -> PsiExtractOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PsiExtractOutcome = match psi_index_new(program.identity.vocabulary_marker, program.identity.program_fingerprint) {
+        PsiExtractOutcome::Failed { missing_proof_ledger } -> PsiExtractOutcome::Failed { missing_proof_ledger: missing_proof_ledger },
+        PsiExtractOutcome::Ok { index as raw_idx } -> {
+            mutable idx: PsiVerificationIndex = move raw_idx;
+            let machines_ok: bool8 = extract_all_machines(@mutable idx, program.count, machines, parameters, operations, block_rows, block_parameters);
+            match machines_ok {
+                true -> {
+                    psi_index_finalize(@mutable idx);
+                    PsiExtractOutcome::Ok { index: move idx }
+                },
+                false -> {
+                    psi_index_release(move idx);
+                    PsiExtractOutcome::Failed { missing_proof_ledger: false }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine extract_all_machines(
     index: @mutable PsiVerificationIndex,
     machine_count: u64,
