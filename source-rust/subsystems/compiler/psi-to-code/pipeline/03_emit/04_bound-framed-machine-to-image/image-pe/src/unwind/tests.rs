@@ -354,6 +354,120 @@ fn arm64_extended_header_and_large_stack_round_trip() {
 }
 
 #[test]
+fn arm64_probes_past_the_code_word_limit_preserve_each_partial_frame() {
+    // An upper allocation holds LR. The first .xdata record can fit
+    // 338 pairs plus the next adjustment, ending just before its load.
+    let adjust = |bytes| FrameProtocolEffect::AdjustStack { bytes };
+    let link = saved(MachineRegister::Aarch64X(30), 8);
+    let last_save = saved(MachineRegister::Aarch64X(19), 0);
+    let mut prologue = vec![step(4, adjust(32)), step(8, link)];
+    for page in 0..344 {
+        prologue.push(step(12 + page * 8, adjust(4096)));
+        prologue.push(step(16 + page * 8, FrameProtocolEffect::Unchanged));
+    }
+    prologue.push(step(2764, last_save));
+    let frame = FunctionFrameUnwind {
+        prologue,
+        epilogue: vec![
+            step(4, last_save),
+            step(8, adjust(344 * 4096)),
+            step(12, link),
+            step(16, adjust(32)),
+        ],
+        epilogue_offsets: vec![2800, 2848],
+    };
+    let mut bytes = emit_pe_executable(
+        image_with(NativeTarget::windows_arm64(), 2880, frame),
+        3,
+        target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+    )
+    .unwrap()
+    .bytes
+    .to_vec();
+    let (directory, size) = exception_directory(&bytes);
+    let table = file_offset(&bytes, directory);
+    let start = u32_at(&bytes, table);
+    let first = file_offset(&bytes, u32_at(&bytes, table + 4));
+    assert_eq!(size, 8 * 8);
+    assert_eq!(u32_at(&bytes, first), 679);
+    assert_eq!(u32_at(&bytes, first + 4), 255 << 16);
+    // Directly inspect the OS-visible rows. Both the load and the
+    // following subtraction see the same SP before they execute.
+    for page in 339..=344 {
+        let row = table + 8 * (page as usize - 338);
+        let info = file_offset(&bytes, u32_at(&bytes, row + 4));
+        assert_eq!(u32_at(&bytes, row), start + 4 + page * 8);
+        assert_eq!(u32_at(&bytes, info), (3 << 27) | 2);
+        assert_eq!(
+            &bytes[info + 4..info + 13],
+            &[0xe5, 0xe0, 1, (page & 255) as u8, 0, 0xd2, 0xc1, 2, 0xe4],
+        );
+    }
+    let last = file_offset(&bytes, u32_at(&bytes, table + 7 * 8 + 4));
+    assert_eq!(u32_at(&bytes, table + 7 * 8), start + 2764);
+    assert_eq!(u32_at(&bytes, last + 4), (11 << 22) | 9);
+    assert_eq!(u32_at(&bytes, last + 8), (11 << 22) | 21);
+    assert_eq!(
+        read_pe_function_frames(&bytes).unwrap(),
+        [PeFunctionFrame {
+            begin_rva: start,
+            end_rva: start + 2880,
+            frame_bytes: 344 * 4096 + 32,
+            saved: vec![
+                (MachineRegister::Aarch64X(19), 0),
+                (MachineRegister::Aarch64X(30), 344 * 4096 + 8),
+            ],
+            epilogue_offsets: vec![2800, 2848],
+        }]
+    );
+    // A bad intermediate LR offset must fail even if the body and
+    // both epilogues are still correct.
+    let second = file_offset(&bytes, u32_at(&bytes, table + 12));
+    // Preserve LR relative to the incoming SP but claim an extra 16 bytes
+    // of allocation before the next subtraction has executed.
+    bytes[second + 8] = 1;
+    assert!(
+        read_pe_function_frames(&bytes)
+            .unwrap_err()
+            .contains("completed prologue")
+    );
+    bytes[second + 8] = 0;
+    bytes[second + 10] = 0xc0;
+    assert!(
+        read_pe_function_frames(&bytes)
+            .unwrap_err()
+            .contains("parent saves")
+    );
+}
+
+#[test]
+fn arm64_epilogue_spill_rebases_the_scope_without_splitting_the_epilogue() {
+    let mut prologue = vec![step(4, FrameProtocolEffect::AdjustStack { bytes: 64 })];
+    prologue.extend((2..=1019).map(|word| step(word * 4, FrameProtocolEffect::Unchanged)));
+    let frame = FunctionFrameUnwind {
+        prologue,
+        epilogue: vec![step(4, FrameProtocolEffect::AdjustStack { bytes: 64 })],
+        epilogue_offsets: vec![4096],
+    };
+    let bytes = emit_pe_executable(
+        image_with(NativeTarget::windows_arm64(), 4128, frame),
+        3,
+        target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+    )
+    .unwrap()
+    .bytes;
+    let (directory, size) = exception_directory(&bytes);
+    assert_eq!(size, 16);
+    let table = file_offset(&bytes, directory);
+    let info = file_offset(&bytes, u32_at(&bytes, table + 12));
+    assert_eq!(u32_at(&bytes, info + 4), (3 << 22) | 5);
+    assert_eq!(&bytes[info + 8..info + 13], &[0xe5, 4, 0xe4, 4, 0xe4]);
+    let frames = read_pe_function_frames(&bytes).unwrap();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].epilogue_offsets, [4096]);
+}
+
+#[test]
 fn arm64_refuses_invalid_epilogue_offsets_and_reserved_bits() {
     let valid_prologue = vec![
         step(4, FrameProtocolEffect::AdjustStack { bytes: 32 }),

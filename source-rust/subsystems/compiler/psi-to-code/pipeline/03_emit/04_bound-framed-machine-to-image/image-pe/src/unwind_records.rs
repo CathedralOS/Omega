@@ -466,6 +466,7 @@ fn x64_register(number: u8) -> Result<MachineRegister, String> {
 
 fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFrame>, String> {
     let mut frames: Vec<PeFunctionFrame> = Vec::with_capacity((size / 8) as usize);
+    let mut previous_continuation = false;
     for (row, begin) in sorted_rows(pe, rva, size, 8)? {
         if begin & 3 != 0 {
             return Err(format!("ARM64 row at {begin:#x} is not 4-byte aligned"));
@@ -530,7 +531,10 @@ fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFram
         {
             return Err(format!("ARM64 row at {begin:#x} overlaps its neighbor"));
         }
-        let prologue = arm64_codes(codes, 0)?;
+        // A leading end_c denotes a zero-length local prologue. Its
+        // phantom codes unwind the frame in force throughout this row.
+        let continuation = codes.first() == Some(&0xe5);
+        let prologue = arm64_codes(codes, usize::from(continuation))?;
         let mut saved = prologue.saved;
         if sort_and_has_duplicate_register(&mut saved) {
             return Err(format!(
@@ -557,8 +561,25 @@ fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFram
             }
             epilogue_offsets.push(offset);
         }
+        let begin_rva = if continuation {
+            let previous = frames.pop().ok_or("ARM64 continuation without a parent")?;
+            check_continuation(
+                &previous,
+                begin,
+                prologue.frame_bytes,
+                &saved,
+                previous_continuation,
+            )?;
+            for offset in &mut epilogue_offsets {
+                *offset += begin - previous.begin_rva;
+            }
+            previous.begin_rva
+        } else {
+            begin
+        };
+        previous_continuation = continuation;
         frames.push(PeFunctionFrame {
-            begin_rva: begin,
+            begin_rva,
             end_rva: end,
             frame_bytes: prologue.frame_bytes,
             saved,
@@ -566,6 +587,45 @@ fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFram
         });
     }
     Ok(frames)
+}
+
+// Adjacent fragments belong to one function. Each boundary preserves
+// all earlier saves at the same addresses relative to the incoming SP.
+// Only one instruction (a stack adjustment or a save) can take effect.
+fn check_continuation(
+    parent: &PeFunctionFrame,
+    begin: u32,
+    frame_bytes: u64,
+    saved: &[(MachineRegister, u64)],
+    parent_is_continuation: bool,
+) -> Result<(), String> {
+    if parent.end_rva != begin || !parent.epilogue_offsets.is_empty() {
+        return Err(format!(
+            "ARM64 continuation at {begin:#x} has no adjacent open parent"
+        ));
+    }
+    let growth = frame_bytes
+        .checked_sub(parent.frame_bytes)
+        .ok_or_else(|| format!("ARM64 continuation at {begin:#x} shrinks its parent"))?;
+    // The primary row already accounts for its last instruction. The first
+    // phantom prologue must start with exactly that completed frame.
+    if !parent_is_continuation && (growth != 0 || saved.len() != parent.saved.len()) {
+        return Err(format!(
+            "ARM64 continuation at {begin:#x} changes the completed prologue"
+        ));
+    }
+    let allowed = if growth == 0 { 2 } else { 0 };
+    if saved.len() > parent.saved.len() + allowed
+        || parent
+            .saved
+            .iter()
+            .any(|&(register, offset)| saved.binary_search(&(register, offset + growth)).is_err())
+    {
+        return Err(format!(
+            "ARM64 continuation at {begin:#x} disagrees with parent saves"
+        ));
+    }
+    Ok(())
 }
 
 struct Arm64Frame {

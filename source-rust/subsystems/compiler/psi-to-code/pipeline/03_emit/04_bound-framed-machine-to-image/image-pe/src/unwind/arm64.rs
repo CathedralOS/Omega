@@ -4,17 +4,19 @@ use super::*;
 
 const NOP: u8 = 0xe3;
 const END: u8 = 0xe4;
+const END_C: u8 = 0xe5;
+const MAX_CODE_BYTES: usize = u8::MAX as usize * 4;
 const MAX_SCALED_OFFSET: u32 = (1 << 18) - 1;
 
 pub(super) struct Arm64CodeBuffer {
-    bytes: [u8; 1024], // Extended `.xdata` encodes up to 255 4-byte code words (1020 bytes); 1024 covers the ceiling.
-    len: usize, // Tracks total logical bytes pushed even past 1024 so overflow is caught before emission.
+    bytes: [u8; MAX_CODE_BYTES],
+    len: usize, // Track the logical size even when the complete record would overflow.
 }
 
 impl Arm64CodeBuffer {
     pub(super) const fn new() -> Self {
         Self {
-            bytes: [NOP; 1024],
+            bytes: [NOP; MAX_CODE_BYTES],
             len: 0,
         }
     }
@@ -56,9 +58,11 @@ impl Arm64CodeBuffer {
     }
 }
 
-pub(super) fn append_xdata(
+pub(super) fn append_rows(
     function: &FunctionRange<'_>,
+    base_rva: u32,
     xdata: &mut Vec<u8>,
+    rows: &mut Vec<PdataRow>,
     codes: &mut Arm64CodeBuffer,
 ) -> Result<(), Diagnostic> {
     let frame = function.frame;
@@ -92,10 +96,28 @@ pub(super) fn append_xdata(
         }
         previous_offset = Some(offset);
     }
+    let mut output = Fragments {
+        base_rva,
+        xdata,
+        rows,
+        origin: function.begin,
+        begin: function.begin,
+    };
     codes.clear();
     for step in frame.prologue.iter().rev() {
         append_code(step.effect, codes)?;
     }
+    let epilogue_index = finish_codes(codes, frame)?;
+    if codes.len <= MAX_CODE_BYTES {
+        return output.write(function.end, codes, epilogue_index, &frame.epilogue_offsets);
+    }
+    output.split_prologue(function, codes)
+}
+
+fn finish_codes(
+    codes: &mut Arm64CodeBuffer,
+    frame: &FunctionFrameUnwind,
+) -> Result<usize, Diagnostic> {
     codes.push(END);
     let epilogue_index = codes.len;
     if !frame.epilogue_offsets.is_empty() {
@@ -104,45 +126,174 @@ pub(super) fn append_xdata(
         }
         codes.push(END);
     }
-    if epilogue_index > 0x3ff {
-        return Err(unrepresentable("ARM64 prologue codes beyond index 1023"));
+    Ok(epilogue_index)
+}
+
+struct Fragments<'a> {
+    base_rva: u32,
+    xdata: &'a mut Vec<u8>,
+    rows: &'a mut Vec<PdataRow>,
+    origin: u32,
+    begin: u32,
+}
+
+impl Fragments<'_> {
+    // Keep the longest ordinary prologue that fits. For the rest, a PC
+    // before a stack adjustment still sees the old SP, while the next PC
+    // sees the new one. Split at instruction *ends*, never at probe loads.
+    // Each continuation has zero local prologue instructions (end_c) and
+    // a phantom prologue describing just its already-established frame.
+    fn split_prologue(
+        &mut self,
+        function: &FunctionRange<'_>,
+        codes: &mut Arm64CodeBuffer,
+    ) -> Result<(), Diagnostic> {
+        let frame = function.frame;
+        let body = frame
+            .epilogue_offsets
+            .first()
+            .copied()
+            .unwrap_or(function.end - function.begin);
+        let mut prefix = 0;
+        codes.clear();
+        for (index, step) in frame.prologue.iter().enumerate() {
+            if step.end_offset as usize != (index + 1) * 4 || step.end_offset > body {
+                return Err(unrepresentable(
+                    "an invalid ARM64 prologue instruction boundary",
+                ));
+            }
+            if codes.len < MAX_CODE_BYTES {
+                append_code(step.effect, codes)?;
+                if codes.len < MAX_CODE_BYTES {
+                    prefix += 1;
+                }
+            }
+        }
+        if prefix == 0
+            || frame
+                .prologue
+                .last()
+                .is_some_and(|step| step.end_offset == function.end - function.begin)
+        {
+            return Err(unrepresentable(
+                "an ARM64 function without room for a continuation",
+            ));
+        }
+        let (initial, remaining) = frame.prologue.split_at(prefix);
+        let mut established = Vec::new();
+        codes.clear();
+        for step in initial.iter().rev() {
+            append_code(step.effect, codes)?;
+        }
+        codes.push(END);
+        self.write(
+            function.begin + initial[prefix - 1].end_offset,
+            codes,
+            0,
+            &[],
+        )?;
+        for step in initial {
+            establish(&mut established, step.effect);
+        }
+        for step in remaining {
+            if step.effect == FrameProtocolEffect::Unchanged {
+                continue;
+            }
+            phantom_prologue(codes, &established)?;
+            codes.push(END);
+            self.write(function.begin + step.end_offset, codes, 0, &[])?;
+            establish(&mut established, step.effect);
+        }
+        phantom_prologue(codes, &established)?;
+        let epilogue_index = finish_codes(codes, frame)?;
+        self.write(function.end, codes, epilogue_index, &frame.epilogue_offsets)
     }
-    let code_words = codes.len.div_ceil(4);
-    let epilogue_count = frame.epilogue_offsets.len();
-    // Inline header fields are 5 bits wide (max 31); exceeding either count
-    // zeroes both inline fields and appends the 32-bit extension word.
-    let extended = epilogue_count > 31 || code_words > 31;
-    let mut header = length / 4;
-    if !extended {
-        header |= (epilogue_count as u32) << 22 | (code_words as u32) << 27;
+
+    fn write(
+        &mut self,
+        end: u32,
+        codes: &mut Arm64CodeBuffer,
+        epilogue_index: usize,
+        epilogue_offsets: &[u32],
+    ) -> Result<(), Diagnostic> {
+        let info = rva(self.base_rva, self.xdata.len())?;
+        let length = end - self.begin;
+        let xdata = &mut *self.xdata;
+        let code_words = codes.len.div_ceil(4);
+        let epilogue_count = epilogue_offsets.len();
+        // Inline header fields are 5 bits wide (max 31); exceeding either count
+        // zeroes both inline fields and appends the 32-bit extension word.
+        let extended = epilogue_count > 31 || code_words > 31;
+        let mut header = length / 4;
+        if !extended {
+            header |= (epilogue_count as u32) << 22 | (code_words as u32) << 27;
+        }
+        let padded_len = code_words * 4;
+        let words = if extended {
+            Some(
+                u8::try_from(code_words)
+                    .map_err(|_| unrepresentable("more than 255 ARM64 unwind code words"))?,
+            )
+        } else {
+            None
+        };
+        let epilogues = if extended {
+            Some(
+                u16::try_from(epilogue_count)
+                    .map_err(|_| unrepresentable("more than 65535 ARM64 epilogues"))?,
+            )
+        } else {
+            None
+        };
+        codes.pad_to_word(padded_len);
+        xdata.reserve(4 + usize::from(extended) * 4 + epilogue_count * 4 + padded_len);
+        write_u32(xdata, header);
+        if let (Some(epilogues), Some(words)) = (epilogues, words) {
+            write_u32(xdata, u32::from(epilogues) | u32::from(words) << 16);
+        }
+        for &offset in epilogue_offsets {
+            write_u32(
+                xdata,
+                ((offset - (self.begin - self.origin)) / 4) | ((epilogue_index as u32) << 22),
+            );
+        }
+        xdata.extend_from_slice(codes.as_slice());
+        self.rows.push(PdataRow {
+            begin: self.begin,
+            end,
+            unwind: info,
+        });
+        self.begin = end;
+        Ok(())
     }
-    let padded_len = code_words * 4;
-    let words = if extended {
-        Some(
-            u8::try_from(code_words)
-                .map_err(|_| unrepresentable("more than 255 ARM64 unwind code words"))?,
-        )
-    } else {
-        None
-    };
-    let epilogues = if extended {
-        Some(
-            u16::try_from(epilogue_count)
-                .map_err(|_| unrepresentable("more than 65535 ARM64 epilogues"))?,
-        )
-    } else {
-        None
-    };
-    codes.pad_to_word(padded_len);
-    xdata.reserve(4 + usize::from(extended) * 4 + epilogue_count * 4 + padded_len);
-    write_u32(xdata, header);
-    if let (Some(epilogues), Some(words)) = (epilogues, words) {
-        write_u32(xdata, u32::from(epilogues) | u32::from(words) << 16);
+}
+
+// Coalesce only completed allocations at the same save depth. A register
+// save separates two different SP-relative bases and must stay between them.
+fn establish(effects: &mut Vec<FrameProtocolEffect>, effect: FrameProtocolEffect) {
+    if effect == FrameProtocolEffect::Unchanged {
+        return;
     }
-    for &offset in &frame.epilogue_offsets {
-        write_u32(xdata, (offset / 4) | ((epilogue_index as u32) << 22));
+    if let FrameProtocolEffect::AdjustStack { bytes } = effect
+        && let Some(FrameProtocolEffect::AdjustStack { bytes: prior }) = effects.last_mut()
+        && let Some(total) = prior.checked_add(bytes)
+        && total < (1 << 28)
+    {
+        *prior = total;
+        return;
     }
-    xdata.extend_from_slice(codes.as_slice());
+    effects.push(effect);
+}
+
+fn phantom_prologue(
+    codes: &mut Arm64CodeBuffer,
+    established: &[FrameProtocolEffect],
+) -> Result<(), Diagnostic> {
+    codes.clear();
+    codes.push(END_C);
+    for &effect in established.iter().rev() {
+        append_code(effect, codes)?;
+    }
     Ok(())
 }
 
