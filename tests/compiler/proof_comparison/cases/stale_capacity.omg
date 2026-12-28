@@ -1,0 +1,26 @@
+data Run [copy] {
+    count: u64;
+}
+
+data Buffer [copy]
+    requires self.length <= self.high_water, self.high_water <= self.run.count
+{
+    run: Run;
+    length: u64;
+    high_water: u64;
+}
+
+machine set_extent(
+    slot: @mutable Buffer,
+    new_length: u64,
+    next_high_water: u64
+) -> bool8
+    requires new_length <= next_high_water, next_high_water <= slot.run.count, slot.length <= next_high_water
+    reaches none
+    ensures slot.length == new_length
+{
+    slot.run.count = 0u64;
+    slot.high_water = next_high_water;
+    slot.length = new_length;
+    true
+}

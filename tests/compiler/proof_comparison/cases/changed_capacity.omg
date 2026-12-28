@@ -1,0 +1,30 @@
+data Run [copy] {
+    count: u64;
+    stride: u64;
+}
+
+data Buffer [copy] {
+    run: Run;
+    length: u64;
+}
+
+machine use_capacity(
+    slot: @mutable Buffer,
+    length: u64
+)
+    requires length <= slot.run.count
+    reaches none
+{
+    slot.length = length;
+}
+
+machine forward(
+    slot: @mutable Buffer,
+    length: u64
+)
+    requires length <= slot.run.count
+    reaches none
+{
+    slot.run.count = 0u64;
+    use_capacity(slot, length);
+}

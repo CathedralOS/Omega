@@ -13,7 +13,7 @@ target/release/omega build --build-dir target/proof-comparison tests/compiler/pr
 target/proof-comparison/proof_comparison ./target/release/omega tests/compiler/proof_comparison/cases/*.omg
 ```
 
-The fifteen controls should exit 0 with five acceptances and ten matching refusals. Check the individual rows too.
+The twenty-two controls should exit 0 with eight acceptances and fourteen matching refusals. Check the individual rows too.
 
 | File | Expected from both |
 | --- | --- |
@@ -28,6 +28,13 @@ The fifteen controls should exit 0 with five acceptances and ten matching refusa
 | `wrong_variant.omg` | Postcondition when the forwarding machine promises the other case |
 | `constructor_order.omg` | Accept the length and capacity supplied by the caller |
 | `reversed_order.omg` | Domain violation when the capacity bound is reversed |
+| `paired_writes.omg` | Accept two writes that restore field order |
+| `reversed_writes.omg` | Domain violation when the assigned values have the opposite bound |
+| `buffer_extent.omg` | Accept paired writes under an unchanged nested capacity bound |
+| `missing_capacity.omg` | Domain violation when the capacity bound is missing |
+| `stale_capacity.omg` | Domain violation when a previous write changed the capacity |
+| `forward_capacity.omg` | Accept a nested bound after writing its sibling |
+| `changed_capacity.omg` | Precondition when the caller changed the bounded field |
 | `missing_adjacency.omg` | Precondition |
 | `bounds.omg` | Bounds |
 | `overflow.omg` | Arithmetic overflow |

@@ -1,3 +1,4 @@
+use bounds/field_bounds.omg;
 use bounds/embed_equations.omg;
 use engine/layout_queries.omg;
 use engine/check_workspace.omg as flow;
@@ -1081,6 +1082,8 @@ machine ordered_arguments(
 // Zero starts a traversal of an unsigned field. A successor stays
 // within that field only on a strict edge for the same cursor.
 machine cursor_argument(
+    block: u32,
+    call_inst_id: u32,
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
@@ -1104,7 +1107,33 @@ machine cursor_argument(
         // Zero is below every unsigned endpoint. The actual already
         // matches the declared record type, even for a case payload.
         literal(program, verdict, cursor, carrier, 0) -> |record_limits|::valid_field(program, facts, upper.local, path, carrier),
-        owner == 0 -> false,
+        // Writable references are excluded from stable_local. For a
+        // forwarded parameter prove preservation up to this call instead.
+        owner == 0 -> {
+            let parent: |lowered_program|::FieldPath = match path.prefix > 0u32 && path.prefix <= program.field_prefix_count && (path.prefix as u64) <= program.field_prefixes.length {
+                true -> |lowered_program|::field_prefixes_at(program, (path.prefix as u64) - 1u64),
+                false -> |lowered_program|::FieldPath { .. }
+            };
+            let outer_field: u32 = match path.prefix == 0u32 {
+                true -> path.field,
+                false -> parent.field
+            };
+            let child_field: u32 = match path.prefix == 0u32 {
+                true -> 0u32,
+                false -> path.field
+            };
+            path.field != 0u32 && parent.prefix == 0u32 && parameter_le_preserved_field(
+                program,
+                facts,
+                caller,
+                block,
+                call_inst_id,
+                record,
+                cursor,
+                outer_field,
+                child_field
+            )
+        },
         // Forwarding the same cursor needs no strict step. The separate
         // termination check still has to prove progress on a recursive cycle.
         row.op != |lowered_program|::OP_ADD ->
@@ -1247,11 +1276,12 @@ public machine admits(
                         verdict,
                         workspace,
                         block_local,
+                        call_inst_id,
                         call,
                         |lowered_program|::first_guard_for_machine(program, call.arg_a),
                         program.guard_count
                     ),
-                false -> scan_linear(block, caller_machine_idx, program, facts, verdict, workspace, block_local, call, remaining)
+                false -> scan_linear(block, caller_machine_idx, program, facts, verdict, workspace, block_local, call_inst_id, call, remaining)
             }
     };
     outcome
@@ -1264,6 +1294,7 @@ public machine admits(
         verdict: @|checks|::CheckedProgramVerdict,
         workspace: @|flow|::MachineCheckWorkspace,
         block_local: u64,
+        call_inst_id: u32,
         call: |lowered_program|::LoweredInst,
         guard: |lowered_program|::EntryGuard
     ) -> bool8
@@ -1345,6 +1376,8 @@ public machine admits(
                     0u32,
                     false
                 )))) || (|record_limits|::unsigned_cursor(guard.carrier) && cursor_argument(
+                    block,
+                    call_inst_id,
                     program,
                     facts,
                     verdict,
@@ -2016,6 +2049,7 @@ public machine admits(
         verdict: @|checks|::CheckedProgramVerdict,
         workspace: @|flow|::MachineCheckWorkspace,
         block_local: u64,
+        call_inst_id: u32,
         call: |lowered_program|::LoweredInst,
         slot_one_based: u64,
         budget: u64
@@ -2027,7 +2061,7 @@ public machine admits(
             true -> true,
             false -> {
                 let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot_one_based - 1u64);
-                match guard_proved(block, caller_machine_idx, program, facts, verdict, workspace, block_local, call, guard) {
+                match guard_proved(block, caller_machine_idx, program, facts, verdict, workspace, block_local, call_inst_id, call, guard) {
                     false -> false,
                     true ->
                         scan_indexed(
@@ -2038,6 +2072,7 @@ public machine admits(
                             verdict,
                             workspace,
                             block_local,
+                            call_inst_id,
                             call,
                             |lowered_program|::next_guard_for_machine(program, slot_one_based),
                             budget - 1u64
@@ -2056,6 +2091,7 @@ public machine admits(
         verdict: @|checks|::CheckedProgramVerdict,
         workspace: @|flow|::MachineCheckWorkspace,
         block_local: u64,
+        call_inst_id: u32,
         call: |lowered_program|::LoweredInst,
         remaining: u64
     ) -> bool8
@@ -2067,9 +2103,9 @@ public machine admits(
             remaining > program.guards.length -> false,
             _ -> {
                 let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, remaining - 1);
-                match guard_proved(block, caller_machine_idx, program, facts, verdict, workspace, block_local, call, guard) {
+                match guard_proved(block, caller_machine_idx, program, facts, verdict, workspace, block_local, call_inst_id, call, guard) {
                     false -> false,
-                    true -> scan_linear(block, caller_machine_idx, program, facts, verdict, workspace, block_local, call, remaining - 1)
+                    true -> scan_linear(block, caller_machine_idx, program, facts, verdict, workspace, block_local, call_inst_id, call, remaining - 1)
                 }
             }
         };
@@ -6898,10 +6934,10 @@ machine value_guard_subject(
     outcome
 }
 
-// A constructor can forward a parameter or a single field of a record
-// parameter. Only use entry facts for immutable values, never for a view
-// whose referent could have changed since entry.
-public machine constructor_arguments_ordered(
+// Constructors and paired writes can forward a parameter or a single
+// field of a record parameter. Only use entry facts for immutable values,
+// never for a view whose referent could have changed since entry.
+public machine immutable_arguments_ordered(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     machine_idx: u32,
@@ -6941,6 +6977,87 @@ public machine constructor_arguments_ordered(
                     false -> kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE
                 };
                 shape && |lowered_program|::locals_at(program, local_id - 1u64).is_param && !|lowered_program|::locals_at(program, local_id - 1u64).is_mutable
+            }
+        };
+        outcome
+    }
+}
+
+// A write or a call may reuse an entry bound only if every path to
+// this instruction preserves the same field of the same parameter.
+public machine parameter_le_preserved_field(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    block: u32,
+    before: u32,
+    receiver_value: u32,
+    scalar_value: u32,
+    outer_field: u32,
+    child_field: u32
+) -> bool8 {
+    let receiver: u32 = |bounds|::loaded_local(program, receiver_value);
+    let value: u32 = |bounds|::loaded_local(program, scalar_value);
+    let outcome: bool8 = match receiver == 0u32 || value == 0u32 || outer_field == 0u32 || program.guard_count > program.guards.length {
+        true -> false,
+        false -> {
+            let parameter: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, (receiver as u64) - 1u64);
+            let input: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, (value as u64) - 1u64);
+            let indexed: bool8 = |lowered_program|::guard_index_ready(program);
+            let first: u64 = match indexed {
+                true -> |lowered_program|::first_guard_for_machine(program, machine_idx),
+                false -> program.guard_count
+            };
+            // A mutable reference grants write access. The path check below
+            // proves that this particular field still has its entry value.
+            parameter.is_param && |types|::type_kind(@facts.pool, parameter.type_id) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
+                @facts.pool,
+                parameter.type_id
+            ) == |types|::REF_ACCESS_MUTABLE && input.is_param && !input.is_mutable && |types|::type_kind(@facts.pool, input.type_id) == |types|::TY_KIND_INT
+                && matches_order(program, machine_idx, input.type_id, value, receiver, outer_field, child_field, indexed, first, program.guard_count)
+                && |field_bounds|::ref_param_path_unmodified(program, facts, machine_idx, block, before, receiver, outer_field as u64, child_field)
+        }
+    };
+    outcome
+
+    machine matches_order(
+        program: @|lowered_program|::LoweredProgram,
+        machine_idx: u32,
+        carrier: u32,
+        value: u32,
+        receiver: u32,
+        outer_field: u32,
+        child_field: u32,
+        indexed: bool8,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            slot == 0u64 || slot > program.guard_count || slot > program.guards.length || remaining == 0u64 -> false,
+            _ -> {
+                let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1u64);
+                let found: bool8 = guard.machine_id == machine_idx && guard.carrier == carrier && match guard.predicate {
+                    |lowered_program|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                        lower.local == value && lower.field == 0u32 && !lower.is_length && upper.local == receiver && !upper.is_length && match {
+                            child_field == 0u32 -> upper_prefix == 0u32 && upper.field == outer_field,
+                            upper_prefix == 0u32 || upper_prefix > program.field_prefix_count || (upper_prefix as u64) > program.field_prefixes.length -> false,
+                            _ -> {
+                                let parent: |lowered_program|::FieldPath = |lowered_program|::field_prefixes_at(program, (upper_prefix as u64) - 1u64);
+                                parent.prefix == 0u32 && parent.field == outer_field && upper.field == child_field
+                            }
+                        },
+                    _ -> false
+                };
+                let next: u64 = match indexed {
+                    true -> |lowered_program|::next_guard_for_machine(program, slot),
+                    false -> slot - 1u64
+                };
+                match found {
+                    true -> true,
+                    false -> matches_order(program, machine_idx, carrier, value, receiver, outer_field, child_field, indexed, next, remaining - 1u64)
+                }
             }
         };
         outcome
