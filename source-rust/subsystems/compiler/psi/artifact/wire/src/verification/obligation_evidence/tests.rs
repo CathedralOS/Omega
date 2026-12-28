@@ -7,11 +7,35 @@ use terminal_psi::{
 
 use super::*;
 
-fn truth() -> ProofNode {
+pub(super) fn truth() -> ProofNode {
     ProofNode {
         conclusion: Proposition::Truth,
         rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
     }
+}
+
+pub(super) fn assumption_seal(
+    machine: MachineId,
+    obligation: ObligationId,
+    identity: u64,
+    goal: &Proposition,
+) -> ObligationEvidenceSeal {
+    ObligationEvidenceSeal::seal(
+        machine,
+        obligation,
+        goal,
+        std::slice::from_ref(goal),
+        &[],
+        &ProofEvidenceEnvelope {
+            identity: EvidenceIdentity::new(identity).unwrap(),
+            proof_system_marker: ProofSystemMarker::CURRENT,
+            proof: ProofNode {
+                conclusion: goal.clone(),
+                rule: ProofRule::Assumption { index: 0 },
+            },
+        },
+    )
+    .unwrap()
 }
 
 fn seal(proof: ProofNode) -> ObligationEvidenceSeal {
@@ -36,32 +60,9 @@ fn a_changed_part_no_longer_matches_its_fingerprint() {
     let parts = sealed.decode_parts().unwrap();
     assert!(sealed.intact().unwrap());
     assert_ne!(sealed.fingerprint, [0; 32]);
-    let goal = sealed
-        .clone()
-        .with_parts(
-            &Proposition::Falsehood,
-            &parts.assumptions,
-            &parts.axioms,
-            &parts.proof_evidence,
-        )
-        .unwrap();
-    assert!(!goal.intact().unwrap());
     let mut changed_assumptions = parts.assumptions.clone();
     changed_assumptions.push(Proposition::Truth);
-    let hypotheses = sealed
-        .clone()
-        .with_parts(
-            &parts.goal,
-            &changed_assumptions,
-            &parts.axioms,
-            &parts.proof_evidence,
-        )
-        .unwrap();
-    assert!(!hypotheses.intact().unwrap());
-    let mut obligation = sealed.clone();
-    obligation.obligation = ObligationId::new(3).unwrap();
-    assert!(!obligation.intact().unwrap());
-    let mut changed_proof = parts.proof_evidence;
+    let mut changed_proof = parts.proof_evidence.clone();
     changed_proof.proof = ProofNode {
         conclusion: Proposition::Truth,
         rule: ProofRule::ConjunctionIntroduction(vec![
@@ -69,15 +70,27 @@ fn a_changed_part_no_longer_matches_its_fingerprint() {
             std::sync::Arc::new(truth()),
         ]),
     };
-    let proof_evidence = sealed
-        .with_parts(
-            &parts.goal,
+    for (goal, assumptions, proof_evidence) in [
+        (
+            &Proposition::Falsehood,
             &parts.assumptions,
-            &parts.axioms,
-            &changed_proof,
-        )
-        .unwrap();
-    assert!(!proof_evidence.intact().unwrap());
+            &parts.proof_evidence,
+        ),
+        (&parts.goal, &changed_assumptions, &parts.proof_evidence),
+        (&parts.goal, &parts.assumptions, &changed_proof),
+    ] {
+        assert!(
+            !sealed
+                .clone()
+                .with_parts(goal, assumptions, &parts.axioms, proof_evidence)
+                .unwrap()
+                .intact()
+                .unwrap()
+        );
+    }
+    let mut obligation = sealed;
+    obligation.obligation = ObligationId::new(3).unwrap();
+    assert!(!obligation.intact().unwrap());
 }
 
 #[test]
@@ -90,18 +103,16 @@ fn equal_proof_evidence_encode_equally_and_distinct_rules_do_not() {
         conclusion: Proposition::Truth,
         rule: ProofRule::SemanticAxiom { index: 0 },
     };
+    let first = canonical_proof_evidence_bytes(&assumption(0)).unwrap();
     assert_eq!(
-        canonical_proof_evidence_bytes(&assumption(0)).unwrap(),
+        first,
         canonical_proof_evidence_bytes(&assumption(0)).unwrap()
     );
     assert_ne!(
-        canonical_proof_evidence_bytes(&assumption(0)).unwrap(),
+        first,
         canonical_proof_evidence_bytes(&assumption(1)).unwrap()
     );
-    assert_ne!(
-        canonical_proof_evidence_bytes(&assumption(0)).unwrap(),
-        canonical_proof_evidence_bytes(&axiom).unwrap()
-    );
+    assert_ne!(first, canonical_proof_evidence_bytes(&axiom).unwrap());
 }
 
 #[test]
@@ -110,6 +121,14 @@ fn ordered_rule_fingerprints_cover_each_child_order_and_family() {
         conclusion: Proposition::Truth,
         rule: ProofRule::Assumption { index },
     };
+    fn children_mut(node: &mut ProofNode) -> &mut Vec<std::sync::Arc<ProofNode>> {
+        let (ProofRule::IeeeFloatOrderChain(children)
+        | ProofRule::FloatMeaningNormalization(children)) = &mut node.rule
+        else {
+            unreachable!()
+        };
+        children
+    }
     let mut encodings = Vec::new();
     for meaning in [false, true] {
         let children = vec![std::sync::Arc::new(leaf(0)), std::sync::Arc::new(leaf(1))];
@@ -125,30 +144,15 @@ fn ordered_rule_fingerprints_cover_each_child_order_and_family() {
         encodings.push(original.clone());
         for position in 0..2 {
             let mut changed = proof.clone();
-            let (ProofRule::IeeeFloatOrderChain(children)
-            | ProofRule::FloatMeaningNormalization(children)) = &mut changed.rule
-            else {
-                unreachable!()
-            };
-            std::sync::Arc::make_mut(&mut children[position]).rule =
+            std::sync::Arc::make_mut(&mut children_mut(&mut changed)[position]).rule =
                 ProofRule::Assumption { index: 7 };
             assert_ne!(canonical_proof_evidence_bytes(&changed).unwrap(), original);
         }
         let mut reversed = proof.clone();
-        let (ProofRule::IeeeFloatOrderChain(children)
-        | ProofRule::FloatMeaningNormalization(children)) = &mut reversed.rule
-        else {
-            unreachable!()
-        };
-        children.reverse();
+        children_mut(&mut reversed).reverse();
         assert_ne!(canonical_proof_evidence_bytes(&reversed).unwrap(), original);
         let mut shorter = proof;
-        let (ProofRule::IeeeFloatOrderChain(children)
-        | ProofRule::FloatMeaningNormalization(children)) = &mut shorter.rule
-        else {
-            unreachable!()
-        };
-        children.pop();
+        children_mut(&mut shorter).pop();
         assert_ne!(canonical_proof_evidence_bytes(&shorter).unwrap(), original);
     }
     assert_ne!(encodings[0], encodings[1]);
@@ -379,10 +383,7 @@ fn complete_proof_evidence_rules_and_witness_fields_round_trip() {
     };
     let scalar = semantic_vocabulary::ScalarTerm::value(
         semantic_vocabulary::ValueId::new(3).unwrap(),
-        semantic_vocabulary::ScalarType::Integer(
-            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
-                .unwrap(),
-        ),
+        crate::semantic_module::entry_tests::u64_type(),
     );
     let branch = || CorrelatedAffineBranchWitness {
         root: scalar.clone(),
@@ -549,20 +550,18 @@ fn complete_proof_evidence_rules_and_witness_fields_round_trip() {
 #[test]
 fn proof_evidence_decoder_rejects_marker_and_noncanonical_child_references() {
     use crate::wire_fields::Field;
-    let mut bytes = encoded_envelope(&envelope(ProofNode {
-        conclusion: Proposition::Truth,
-        rule: ProofRule::ImplicationIntroduction {
-            body: std::sync::Arc::new(truth()),
-        },
-    }));
+    let implication = || {
+        encoded_envelope(&envelope(ProofNode {
+            conclusion: Proposition::Truth,
+            rule: ProofRule::ImplicationIntroduction {
+                body: std::sync::Arc::new(truth()),
+            },
+        }))
+    };
+    let mut bytes = implication();
     bytes[8..10].copy_from_slice(&0_u16.to_le_bytes());
     assert!(ProofEvidence::read(&mut Reader::new(&bytes)).is_err());
-    let mut bytes = encoded_envelope(&envelope(ProofNode {
-        conclusion: Proposition::Truth,
-        rule: ProofRule::ImplicationIntroduction {
-            body: std::sync::Arc::new(truth()),
-        },
-    }));
+    let mut bytes = implication();
     let last = bytes.len() - 4;
     bytes[last..].copy_from_slice(&1_u32.to_le_bytes());
     assert!(matches!(
@@ -649,18 +648,21 @@ fn online_oracle_verifier_matches_proof_node_and_rejects_tampered_bitstreams() {
     // right child + root goal are synthesized; `Assumption` uses 1 bit; 0 literal bytes!
     assert_eq!(decoded.literal_bytes.len(), 0);
 
-    let online_route = ObligationEvidenceSeal::verify_oracle_streams_online(
-        &context,
-        &goal,
-        &decoded.assumptions,
-        &decoded.axioms,
-        &decoded.axioms,
-        decoded.identity,
-        decoded.proof_system_marker,
-        decoded.bit_bytes,
-        decoded.literal_bytes,
-    )
-    .expect("online oracle verifier must accept valid proof");
+    let verify_online = |target_goal: &Proposition, bits: &[u8], literals: &[u8]| {
+        ObligationEvidenceSeal::verify_oracle_streams_online(
+            &context,
+            target_goal,
+            &decoded.assumptions,
+            &decoded.axioms,
+            &decoded.axioms,
+            decoded.identity,
+            decoded.proof_system_marker,
+            bits,
+            literals,
+        )
+    };
+    let online_route = verify_online(&goal, decoded.bit_bytes, decoded.literal_bytes)
+        .expect("online oracle verifier must accept valid proof");
     let tree_route = terminal_semantics::proof_admission::verify_proof_evidence_borrowed(
         &context,
         &goal,
@@ -674,92 +676,36 @@ fn online_oracle_verifier_matches_proof_node_and_rejects_tampered_bitstreams() {
     // Every truncation of oracle bit_bytes fails closed.
     for cut in 0..decoded.bit_bytes.len() {
         assert!(
-            ObligationEvidenceSeal::verify_oracle_streams_online(
-                &context,
-                &goal,
-                &decoded.assumptions,
-                &decoded.axioms,
-                &decoded.axioms,
-                decoded.identity,
-                decoded.proof_system_marker,
-                &decoded.bit_bytes[..cut],
-                decoded.literal_bytes,
-            )
-            .is_err(),
+            verify_online(&goal, &decoded.bit_bytes[..cut], decoded.literal_bytes).is_err(),
             "truncated oracle bitstream at {cut} must fail closed"
         );
     }
 
     // Every single-bit flip in oracle bit_bytes fails closed at the kernel!
-    for byte_idx in 0..decoded.bit_bytes.len() {
+    for byte_index in 0..decoded.bit_bytes.len() {
         for bit in 0..8u8 {
             let mut flipped = decoded.bit_bytes.to_vec();
-            flipped[byte_idx] ^= 1 << bit;
+            flipped[byte_index] ^= 1 << bit;
             assert!(
-                ObligationEvidenceSeal::verify_oracle_streams_online(
-                    &context,
-                    &goal,
-                    &decoded.assumptions,
-                    &decoded.axioms,
-                    &decoded.axioms,
-                    decoded.identity,
-                    decoded.proof_system_marker,
-                    &flipped,
-                    decoded.literal_bytes,
-                )
-                .is_err(),
-                "bit-flip at byte {byte_idx} bit {bit} must fail closed"
+                verify_online(&goal, &flipped, decoded.literal_bytes).is_err(),
+                "bit-flip at byte {byte_index} bit {bit} must fail closed"
             );
         }
     }
 
-    // Trailing garbage byte in either stream fails closed.
+    // Trailing garbage byte in either stream or goal substitution fails closed.
     let mut extra_bits = decoded.bit_bytes.to_vec();
     extra_bits.push(0);
-    assert!(
-        ObligationEvidenceSeal::verify_oracle_streams_online(
-            &context,
-            &goal,
-            &decoded.assumptions,
-            &decoded.axioms,
-            &decoded.axioms,
-            decoded.identity,
-            decoded.proof_system_marker,
-            &extra_bits,
-            decoded.literal_bytes,
-        )
-        .is_err()
-    );
+    assert!(verify_online(&goal, &extra_bits, decoded.literal_bytes).is_err());
 
-    let mut extra_lits = decoded.literal_bytes.to_vec();
-    extra_lits.push(0);
+    let mut extra_literals = decoded.literal_bytes.to_vec();
+    extra_literals.push(0);
+    assert!(verify_online(&goal, decoded.bit_bytes, &extra_literals).is_err());
     assert!(
-        ObligationEvidenceSeal::verify_oracle_streams_online(
-            &context,
-            &goal,
-            &decoded.assumptions,
-            &decoded.axioms,
-            &decoded.axioms,
-            decoded.identity,
-            decoded.proof_system_marker,
-            decoded.bit_bytes,
-            &extra_lits,
-        )
-        .is_err()
-    );
-
-    // Goal substitution with the same oracle bitstream fails closed.
-    assert!(
-        ObligationEvidenceSeal::verify_oracle_streams_online(
-            &context,
+        verify_online(
             &Proposition::Falsehood,
-            &decoded.assumptions,
-            &decoded.axioms,
-            &decoded.axioms,
-            decoded.identity,
-            decoded.proof_system_marker,
             decoded.bit_bytes,
-            decoded.literal_bytes,
+            decoded.literal_bytes
         )
         .is_err()
     );

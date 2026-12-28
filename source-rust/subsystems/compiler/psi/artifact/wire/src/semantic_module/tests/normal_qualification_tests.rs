@@ -1,19 +1,18 @@
 // Tests wire round-trips, fingerprint sensitivity, and carrier validation for boundary result lifetimes, authored records, issuer sets, and normal/input qualifications.
 
-use super::entry_tests::{identity_table, unit_machine};
-use super::module_wire::encode_raw;
+use super::entry_tests::{
+    assert_module_round_trip, assert_raw_decode_err, identity_table, plain_boundary_machine,
+    plain_structural_field, plain_structural_parameter, plain_structural_type, unit_machine,
+};
 use crate::{CodecError, decode_module, encode_module, semantic_fingerprint};
 use semantic_vocabulary::{
-    BoundaryMachineId, DomainSemanticId, MachineId, PlaceId, StructuralDomainId, StructuralFieldId,
-    StructuralTypeId,
+    DomainSemanticId, MachineId, PlaceId, StructuralDomainId, StructuralTypeId,
 };
 use terminal_psi::{
-    BindingRelevance, BoundaryCompletion, BoundaryLifetimeDependency, BoundaryMachineDeclaration,
-    BoundaryMachineResult, BoundaryParameterKind, BoundaryReferenceDestination,
-    BoundaryReferenceOutput, BoundaryRequirementKind, NominalDeclarationIdentity, StructuralAccess,
-    StructuralDomainDeclaration, StructuralDomainRequirement, StructuralFieldDeclaration,
-    StructuralFieldType, StructuralMultiplicity, StructuralParameterDeclaration,
-    StructuralPathSegment, StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
+    BoundaryLifetimeDependency, BoundaryMachineResult, BoundaryParameterKind,
+    BoundaryReferenceDestination, BoundaryReferenceOutput, StructuralAccess,
+    StructuralDomainDeclaration, StructuralDomainRequirement, StructuralFieldType,
+    StructuralMultiplicity, StructuralPathSegment, StructuralRecordStorage, StructuralTypeShape,
     TerminalIdentityIndex, TerminalModule,
 };
 
@@ -48,14 +47,12 @@ fn module() -> TerminalModule {
             fields: [8, 9]
                 .into_iter()
                 .enumerate()
-                .map(|(position, identity)| StructuralFieldDeclaration {
-                    declaration_identity: Default::default(),
-                    inline_carrier: None,
-                    id: StructuralFieldId::new(position as u64 + 1).unwrap(),
-                    identity: TerminalIdentityIndex(identity),
-                    relevance: BindingRelevance::Relevant,
-                    field_type: StructuralFieldType::Structural(type_id(1)),
-                    storage: None,
+                .map(|(position, identity)| {
+                    plain_structural_field(
+                        position as u64 + 1,
+                        identity,
+                        StructuralFieldType::Structural(type_id(1)),
+                    )
                 })
                 .collect(),
         },
@@ -76,24 +73,11 @@ fn module() -> TerminalModule {
                 [],
             );
         }
-        module
-            .types
-            .structural_types
-            .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                requires: Vec::new(),
-                id: type_id(position as u64 + 1),
-                identity: TerminalIdentityIndex(position as u32 + 4),
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                no_code_affine_cleanup: position != 2,
-                multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                scalar_restriction: None,
-                shape,
-            });
+        let mut declaration =
+            plain_structural_type(position as u64 + 1, position as u32 + 4, shape);
+        declaration.multiplicity = StructuralMultiplicity::Affine;
+        declaration.no_code_affine_cleanup = position != 2;
+        module.types.structural_types.push(declaration);
     }
     let domain = StructuralDomainId::new(1).unwrap();
     module
@@ -113,114 +97,72 @@ fn module() -> TerminalModule {
             byte_predicate: None,
             establishment_routes: None,
         });
-    module
-        .interfaces
-        .boundary_machines
-        .push(BoundaryMachineDeclaration {
-            id: BoundaryMachineId::new(1).unwrap(),
-            declaration: None,
-            role: terminal_psi::BoundaryDeclarationRole::Callable,
-            kind: BoundaryRequirementKind::Machine,
-            completion: BoundaryCompletion::NormalReturn,
-            numeric_intrinsic: None,
-            unconditional_termination: false,
-            identity: TerminalIdentityIndex(11),
-            owner: NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
-            attachment: None,
-            scalar_parameters: Vec::new(),
-            parameter_order: vec![BoundaryParameterKind::Structural; 3],
-            crash_routes: Vec::new(),
-            structural_parameters: [1, 4, 3]
-                .into_iter()
-                .enumerate()
-                .map(|(position, carrier)| StructuralParameterDeclaration {
-                    place: PlaceId::new(position as u64 + 1).unwrap(),
-                    position: position as u32,
-                    structural_type: type_id(carrier),
-                    multiplicity: StructuralMultiplicity::Affine,
-                    access: StructuralAccess::MutableBorrow,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                })
-                .collect(),
-            result: BoundaryMachineResult::Unit,
-            requires: vec![StructuralDomainRequirement {
-                argument_index: 1,
-                path: vec![field(8)],
-                domain,
-            }],
-            membership_requires: Vec::new(),
-            membership_ensures: Vec::new(),
-            normal_qualifications: [
-                (0, Vec::new()),
-                (1, vec![field(8)]),
-                (
-                    2,
-                    vec![
-                        StructuralPathSegment::Referent,
-                        StructuralPathSegment::AllElements,
-                    ],
-                ),
-            ]
-            .into_iter()
-            .map(|(argument_index, path)| StructuralDomainRequirement {
-                argument_index,
-                path,
-                domain,
-            })
-            .collect(),
-            scalar_domain_requirements: Vec::new(),
-            scalar_requires: Vec::new(),
-            scalar_ensures: Vec::new(),
-            result_reference_regions: Vec::new(),
-            result_lifetimes: None,
-            reference_outputs: vec![BoundaryReferenceOutput {
-                destination: BoundaryReferenceDestination::Parameter(2),
-                path: Vec::new(),
-                access: StructuralAccess::MutableBorrow,
-                dependencies: vec![BoundaryLifetimeDependency::Stored {
-                    argument_index: 2,
-                    path: Vec::new(),
-                    access: StructuralAccess::MutableBorrow,
-                }],
-            }],
-            program_local_root_introductions: Vec::new(),
-            content_guarantees: Vec::new(),
-            fixed_service_reach: Vec::new(),
-            service_reach_is_installation_bound: false,
-            owning_service: None,
-            published_synchronous_entries: Vec::new(),
-            published_service_ceiling: Vec::new(),
-        });
+    let mut boundary = plain_boundary_machine(1, 11);
+    boundary.owner = terminal_psi::NominalDeclarationIdentity::new(TerminalIdentityIndex(1));
+    boundary.parameter_order = vec![BoundaryParameterKind::Structural; 3];
+    boundary.structural_parameters = [1, 4, 3]
+        .into_iter()
+        .enumerate()
+        .map(|(position, carrier)| {
+            let mut parameter = plain_structural_parameter(
+                PlaceId::new(position as u64 + 1).unwrap(),
+                position as u32,
+                type_id(carrier),
+                StructuralAccess::MutableBorrow,
+            );
+            parameter.multiplicity = StructuralMultiplicity::Affine;
+            parameter
+        })
+        .collect();
+    boundary.requires = vec![StructuralDomainRequirement {
+        argument_index: 1,
+        path: vec![field(8)],
+        domain,
+    }];
+    boundary.normal_qualifications = [
+        (0, Vec::new()),
+        (1, vec![field(8)]),
+        (
+            2,
+            vec![
+                StructuralPathSegment::Referent,
+                StructuralPathSegment::AllElements,
+            ],
+        ),
+    ]
+    .into_iter()
+    .map(|(argument_index, path)| StructuralDomainRequirement {
+        argument_index,
+        path,
+        domain,
+    })
+    .collect();
+    boundary.reference_outputs = vec![BoundaryReferenceOutput {
+        destination: BoundaryReferenceDestination::Parameter(2),
+        path: Vec::new(),
+        access: StructuralAccess::MutableBorrow,
+        dependencies: vec![BoundaryLifetimeDependency::Stored {
+            argument_index: 2,
+            path: Vec::new(),
+            access: StructuralAccess::MutableBorrow,
+        }],
+    }];
+    module.interfaces.boundary_machines.push(boundary);
     module
 }
 
 #[test]
 fn boundary_logical_result_lifetimes_round_trip_and_reject_missing_frontiers() {
     let mut module = module();
-    module
-        .types
-        .structural_types
-        .push(StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            requires: Vec::new(),
-            id: type_id(5),
-            identity: TerminalIdentityIndex(12),
-            quotient_carrier: None,
-            owns_linear_claim: false,
-            no_code_affine_cleanup: true,
-            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            shape: StructuralTypeShape::ByteSequence(
-                terminal_psi::ByteSequenceCarrier::BorrowedView {
-                    access: Some(StructuralAccess::SharedBorrow),
-                },
-            ),
-        });
+    let mut byte_view = plain_structural_type(
+        5,
+        12,
+        StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+            access: Some(StructuralAccess::SharedBorrow),
+        }),
+    );
+    byte_view.no_code_affine_cleanup = true;
+    module.types.structural_types.push(byte_view);
     let boundary = &mut module.interfaces.boundary_machines[0];
     boundary.result =
         BoundaryMachineResult::Structural(terminal_psi::BoundaryStructuralResultDeclaration {
@@ -275,8 +217,7 @@ fn boundary_logical_result_lifetimes_round_trip_and_reject_missing_frontiers() {
         .as_mut()
         .unwrap()[0];
     group.inputs.clear();
-    let bytes = encode_module(&module).unwrap();
-    let decoded = decode_module(&bytes).unwrap();
+    let decoded = decode_module(&encode_module(&module).unwrap()).unwrap();
     assert_eq!(
         decoded.interfaces.boundary_machines,
         module.interfaces.boundary_machines
@@ -288,9 +229,8 @@ fn boundary_logical_result_lifetimes_round_trip_and_reject_missing_frontiers() {
         .as_mut()
         .unwrap()[0];
     group.results = vec![vec![field(8)]];
-    let bytes = encode_module(&module).unwrap();
     assert_eq!(
-        decode_module(&bytes).unwrap_err(),
+        decode_module(&encode_module(&module).unwrap()).unwrap_err(),
         CodecError::MalformedStructuralFoundation(
             "boundary result leaf has no unique declared lifetime"
         )
@@ -305,17 +245,12 @@ fn an_authored_record_keeps_its_invariant_through_public_module_readback() {
         panic!("the fixture starts with an empty record");
     };
     assert!(fields.is_empty());
-    *storage = terminal_psi::StructuralRecordStorage::Authored(
-        semantic_vocabulary::AuthoredRecordStorage {
-            byte_size: 0,
-            byte_alignment: 1,
-        },
-    );
+    *storage = StructuralRecordStorage::Authored(semantic_vocabulary::AuthoredRecordStorage {
+        byte_size: 0,
+        byte_alignment: 1,
+    });
     record.requires = vec![semantic_vocabulary::Proposition::Truth];
-    let bytes = encode_module(&module).unwrap();
-    let decoded = decode_module(&bytes).unwrap();
-    assert_eq!(decoded, module);
-    assert_eq!(encode_module(&decoded).unwrap(), bytes);
+    assert_module_round_trip(&module);
 }
 
 // A dormant structural declaration still commits its issuer choice. No
@@ -324,16 +259,17 @@ fn an_authored_record_keeps_its_invariant_through_public_module_readback() {
 fn structural_wire_preserves_an_explicit_empty_issuer_set() {
     let mut unrestricted = module();
     unrestricted.interfaces.boundary_machines.clear();
-    let unrestricted_bytes = encode_module(&unrestricted).unwrap();
-    assert_eq!(decode_module(&unrestricted_bytes).unwrap(), unrestricted);
+    let unrestricted_bytes = assert_module_round_trip(&unrestricted);
 
     let mut denied = unrestricted.clone();
     denied.types.structural_domains[0].establishment_routes = Some(Vec::new());
-    let denied_bytes = encode_module(&denied).unwrap();
-    let decoded = decode_module(&denied_bytes).unwrap();
-    assert_eq!(decoded, denied);
+    let denied_bytes = assert_module_round_trip(&denied);
     assert_eq!(
-        decoded.types.structural_domains[0].establishment_routes,
+        decode_module(&denied_bytes)
+            .unwrap()
+            .types
+            .structural_domains[0]
+            .establishment_routes,
         Some(Vec::new())
     );
     assert_ne!(denied_bytes, unrestricted_bytes);
@@ -345,11 +281,7 @@ fn structural_wire_preserves_an_explicit_empty_issuer_set() {
 
 #[test]
 fn normal_qualification_round_trip_retains_root_field_and_all_referent_elements() {
-    let module = module();
-    let bytes = encode_module(&module).unwrap();
-    let decoded = decode_module(&bytes).unwrap();
-    assert_eq!(decoded, module);
-    assert_eq!(encode_module(&decoded).unwrap(), bytes);
+    assert_module_round_trip(&module());
 }
 
 #[test]
@@ -374,8 +306,7 @@ fn input_fact_lifetimes_survive_encoding_and_change_the_semantic_identity() {
     parameters[1]
         .additional_input_qualifications
         .push(projected);
-    let bytes = encode_module(&module).unwrap();
-    assert_eq!(decode_module(&bytes).unwrap(), module);
+    assert_module_round_trip(&module);
     let identity = semantic_fingerprint(&module).unwrap();
     for parameter in &mut module.interfaces.boundary_machines[0].structural_parameters {
         parameter.additional_input_qualifications.clear();
@@ -393,10 +324,9 @@ fn an_input_fact_cannot_replace_missing_membership_evidence() {
             path: [].into(),
             domain,
         });
-    let wire = encode_raw(&module).unwrap();
-    assert_eq!(
-        decode_module(&wire).unwrap_err(),
-        CodecError::NonCanonicalOrder("input observations by exact qualification subject",)
+    assert_raw_decode_err(
+        &module,
+        CodecError::NonCanonicalOrder("input observations by exact qualification subject"),
     );
 }
 
@@ -412,46 +342,37 @@ fn normal_qualification_and_required_paths_change_whole_semantic_fingerprint() {
     let mut changed = module.clone();
     changed.interfaces.boundary_machines[0].normal_qualifications[2].path[1] =
         StructuralPathSegment::FixedIndex(0);
-    assert_eq!(
-        decode_module(&encode_module(&changed).unwrap()).unwrap(),
-        changed
-    );
+    assert_module_round_trip(&changed);
     assert_ne!(semantic_fingerprint(&changed).unwrap(), original);
     let mut changed = module.clone();
     changed.interfaces.boundary_machines[0].requires[0].path = vec![field(9)];
-    assert_eq!(
-        decode_module(&encode_module(&changed).unwrap()).unwrap(),
-        changed
-    );
+    assert_module_round_trip(&changed);
     assert_ne!(semantic_fingerprint(&changed).unwrap(), original);
 }
 
 #[test]
 fn normal_qualification_public_decoder_rejects_wrong_carrier_and_missing_path() {
     let original = module();
-    assert_eq!(
-        decode_module(&encode_module(&original).unwrap()).unwrap(),
-        original
-    );
+    assert_module_round_trip(&original);
     for path in [
         vec![StructuralPathSegment::Referent],
         vec![StructuralPathSegment::FixedIndex(0)],
     ] {
         let mut malformed = original.clone();
         malformed.interfaces.boundary_machines[0].normal_qualifications[2].path = path;
-        assert_eq!(
-            decode_module(&encode_raw(&malformed).unwrap()),
-            Err(CodecError::MalformedStructuralFoundation(
-                "boundary normal guarantee has the wrong mutable path carrier"
-            )),
+        assert_raw_decode_err(
+            &malformed,
+            CodecError::MalformedStructuralFoundation(
+                "boundary normal guarantee has the wrong mutable path carrier",
+            ),
         );
     }
     let mut malformed = original;
     malformed.interfaces.boundary_machines[0].requires[0].path = vec![field(12)];
-    assert_eq!(
-        decode_module(&encode_raw(&malformed).unwrap()),
-        Err(CodecError::MalformedStructuralFoundation(
-            "boundary requirement domain has the wrong path carrier"
-        )),
+    assert_raw_decode_err(
+        &malformed,
+        CodecError::MalformedStructuralFoundation(
+            "boundary requirement domain has the wrong path carrier",
+        ),
     );
 }

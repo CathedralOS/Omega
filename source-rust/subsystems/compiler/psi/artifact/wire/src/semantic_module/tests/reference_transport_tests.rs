@@ -1,13 +1,41 @@
 // Tests wire round-trips and structural validation for `FiniteFamily` records, task activation demands, reference transport roles, inline field carriers, and opaque storage representations.
 
-use super::entry_tests::identity_table;
+use super::entry_tests::{
+    assert_module_round_trip, identity_table, plain_structural_field, plain_structural_type,
+    unit_machine,
+};
 use crate::{CodecError, decode_module, encode_module};
 use semantic_vocabulary::{StructuralFieldId, StructuralTypeId};
 use terminal_psi::{
-    BindingRelevance, StructuralAccess, StructuralFieldDeclaration, StructuralFieldType,
-    StructuralRecordStorage, StructuralReferentIdentity, StructuralTypeDeclaration,
-    StructuralTypeShape, TerminalIdentityIndex, TerminalModule,
+    StructuralAccess, StructuralFieldType, StructuralMultiplicity, StructuralRecordStorage,
+    StructuralReferentIdentity, StructuralTypeShape, TerminalIdentityIndex, TerminalModule,
 };
+
+fn raw_decode_err_contains(module: &TerminalModule, expected: &str) {
+    let error = decode_module(&super::module_wire::encode_raw(module).unwrap()).unwrap_err();
+    assert!(error.to_string().contains(expected), "{error}");
+}
+
+fn insert_record_native_layout(
+    module: &mut TerminalModule,
+    type_id: StructuralTypeId,
+    identity: TerminalIdentityIndex,
+    fields: &[terminal_psi::StructuralFieldDeclaration],
+) {
+    module.layouts.native_layouts.insert(
+        type_id,
+        identity,
+        TerminalIdentityIndex::ABSENT,
+        TerminalIdentityIndex::ABSENT,
+        fields
+            .iter()
+            .map(|field| terminal_psi::NativeLayoutFieldIdentity {
+                field: field.id,
+                declaration_identity: field.identity,
+            }),
+        [],
+    );
+}
 
 #[test]
 fn finite_family_rejects_non_callable_fields() {
@@ -35,33 +63,22 @@ fn reference_module(foreign_descriptor: bool) -> TerminalModule {
             foreign_descriptor,
             abstract_opaque: false,
         });
-    module
-        .types
-        .structural_types
-        .push(StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            requires: Vec::new(),
-            id: StructuralTypeId::new(2).unwrap(),
-            identity: TerminalIdentityIndex(2),
-            quotient_carrier: None,
-            owns_linear_claim: false,
-            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: true,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            shape: StructuralTypeShape::Reference {
-                referent: StructuralTypeId::new(1).unwrap(),
-                access: StructuralAccess::SharedBorrow,
-            },
-        });
+    let mut reference = plain_structural_type(
+        2,
+        2,
+        StructuralTypeShape::Reference {
+            referent: StructuralTypeId::new(1).unwrap(),
+            access: StructuralAccess::SharedBorrow,
+        },
+    );
+    reference.descriptor_cleanup = true;
+    module.types.structural_types.push(reference);
     module
 }
 
 #[test]
 fn task_values_use_the_modules_storage_declaration() {
-    use super::module_wire::encode_raw;
+    use super::entry_tests::assert_raw_decode_err;
     use terminal_psi::{
         TerminalTaskActivationDemand, TerminalTaskFrame, TerminalTaskFrameState,
         TerminalTaskResidentValue, TerminalTaskSignatureValue, TerminalTaskStartOperation,
@@ -70,11 +87,27 @@ fn task_values_use_the_modules_storage_declaration() {
     let mut module = reference_module(false);
     let callable = TerminalIdentityIndex(3);
     let entry = TerminalIdentityIndex(4);
-    let mut frame = wire::fnv1a::Fnv1a::new();
-    frame.byte(0x57);
-    frame.string_terminated(module.identities.text(callable).unwrap());
-    frame.string_terminated(module.identities.text(entry).unwrap());
-    let frame = frame.finish_or(1);
+    let frame_hash = |left, right| {
+        let mut hasher = wire::fnv1a::Fnv1a::new();
+        hasher.byte(0x57);
+        hasher.string_terminated(module.identities.text(left).unwrap());
+        hasher.string_terminated(module.identities.text(right).unwrap());
+        hasher.finish_or(1)
+    };
+    let frame = frame_hash(callable, entry);
+    let make_frame = |identity, machine_callable_identity, may_suspend| TerminalTaskFrame {
+        identity,
+        machine_callable_identity,
+        entry,
+        may_suspend,
+        states: vec![TerminalTaskFrameState {
+            state: entry,
+            resident: Vec::new(),
+            crossing_arguments: Vec::new(),
+        }],
+        calls: Vec::new(),
+        unresolved_calls: Vec::new(),
+    };
     let reference = TerminalTaskValueType::Structural(StructuralTypeId::new(2).unwrap());
     module
         .execution
@@ -108,23 +141,10 @@ fn task_values_use_the_modules_storage_declaration() {
                 is_mutable: false,
             },
             root_frame: frame,
-            frames: vec![TerminalTaskFrame {
-                identity: frame,
-                machine_callable_identity: callable,
-                entry,
-                may_suspend: false,
-                states: vec![TerminalTaskFrameState {
-                    state: entry,
-                    resident: Vec::new(),
-                    crossing_arguments: Vec::new(),
-                }],
-                calls: Vec::new(),
-                unresolved_calls: Vec::new(),
-            }],
+            frames: vec![make_frame(frame, callable, false)],
             crossings: Vec::new(),
         });
-    let bytes = encode_module(&module).unwrap();
-    assert_eq!(decode_module(&bytes).unwrap(), module);
+    assert_module_round_trip(&module);
 
     // Scheduled task demands also preserve Split storage selections and enforce
     // that non-suspending frames never call suspending frames.
@@ -134,15 +154,10 @@ fn task_values_use_the_modules_storage_declaration() {
     {
         selection.storage = terminal_psi::TerminalActivationStorage::Split;
     }
-    let split_bytes = encode_module(&split_module).unwrap();
-    assert_eq!(decode_module(&split_bytes).unwrap(), split_module);
+    assert_module_round_trip(&split_module);
 
     let mut invalid_callee = split_module;
-    let mut callee_hash = wire::fnv1a::Fnv1a::new();
-    callee_hash.byte(0x57);
-    callee_hash.string_terminated(invalid_callee.identities.text(entry).unwrap());
-    callee_hash.string_terminated(invalid_callee.identities.text(entry).unwrap());
-    let callee_frame = callee_hash.finish_or(1);
+    let callee_frame = frame_hash(entry, entry);
     invalid_callee.execution.task_activation_demands[0].frames[0]
         .calls
         .push(terminal_psi::TerminalTaskFrameCall {
@@ -150,28 +165,16 @@ fn task_values_use_the_modules_storage_declaration() {
         });
     invalid_callee.execution.task_activation_demands[0]
         .frames
-        .push(TerminalTaskFrame {
-            identity: callee_frame,
-            machine_callable_identity: entry,
-            entry,
-            may_suspend: true,
-            states: vec![TerminalTaskFrameState {
-                state: entry,
-                resident: Vec::new(),
-                crossing_arguments: Vec::new(),
-            }],
-            calls: Vec::new(),
-            unresolved_calls: Vec::new(),
-        });
+        .push(make_frame(callee_frame, entry, true));
     invalid_callee.execution.task_activation_demands[0]
         .frames
         .sort_unstable_by_key(|frame| frame.identity);
-    assert!(matches!(
-        decode_module(&encode_raw(&invalid_callee).unwrap()),
-        Err(CodecError::MalformedStructuralFoundation(
-            "non-suspending task activation frame cannot call a suspending frame"
-        ))
-    ));
+    assert_raw_decode_err(
+        &invalid_callee,
+        CodecError::MalformedStructuralFoundation(
+            "non-suspending task activation frame cannot call a suspending frame",
+        ),
+    );
 
     // A different owner tag cannot turn a scheduled task into a
     // caller-controlled invocation of a body chosen by its local ID.
@@ -184,12 +187,12 @@ fn task_values_use_the_modules_storage_declaration() {
                 storage: terminal_psi::TerminalActivationStorage::Fixed,
             },
         );
-    assert!(matches!(
-        decode_module(&encode_raw(&unbound).unwrap()),
-        Err(CodecError::MalformedStructuralFoundation(
-            "prepare selected a different worker or storage plan"
-        ))
-    ));
+    assert_raw_decode_err(
+        &unbound,
+        CodecError::MalformedStructuralFoundation(
+            "prepare selected a different worker or storage plan",
+        ),
+    );
 
     // ID 1 describes only what a reference points at. Its own storage
     // cannot be used as an activation result or a resident frame value.
@@ -197,12 +200,12 @@ fn task_values_use_the_modules_storage_declaration() {
     module.execution.task_activation_demands[0]
         .signature_outcome
         .value_type = referent;
-    assert!(matches!(
-        decode_module(&encode_raw(&module).unwrap()),
-        Err(CodecError::MalformedStructuralFoundation(
-            "task activation value has no storage declaration"
-        ))
-    ));
+    assert_raw_decode_err(
+        &module,
+        CodecError::MalformedStructuralFoundation(
+            "task activation value has no storage declaration",
+        ),
+    );
     let demand = &mut module.execution.task_activation_demands[0];
     demand.signature_outcome.value_type = reference;
     demand.frames[0].states[0]
@@ -211,22 +214,20 @@ fn task_values_use_the_modules_storage_declaration() {
             value_type: referent,
             normalized_identity: TerminalIdentityIndex(1),
         });
-    assert!(matches!(
-        decode_module(&encode_raw(&module).unwrap()),
-        Err(CodecError::MalformedStructuralFoundation(
-            "task activation value has no storage declaration"
-        ))
-    ));
+    assert_raw_decode_err(
+        &module,
+        CodecError::MalformedStructuralFoundation(
+            "task activation value has no storage declaration",
+        ),
+    );
 }
 
 #[test]
 fn reference_transport_round_trip_preserves_both_roles_without_storage() {
     for descriptor in [false, true] {
         let module = reference_module(descriptor);
-        let bytes = encode_module(&module).unwrap();
+        let bytes = assert_module_round_trip(&module);
         let decoded = decode_module(&bytes).unwrap();
-        assert_eq!(decoded, module);
-        assert_eq!(encode_module(&decoded).unwrap(), bytes);
         let referent = StructuralTypeId::new(1).unwrap();
         assert_eq!(
             decoded.foreign_reference_descriptor(referent),
@@ -240,48 +241,25 @@ fn reference_transport_round_trip_preserves_both_roles_without_storage() {
 fn reference_transport_cannot_supply_owned_field_storage() {
     for descriptor in [false, true] {
         let mut module = reference_module(descriptor);
-        module.layouts.native_layouts.insert(
-            StructuralTypeId::new(3).unwrap(),
-            TerminalIdentityIndex(3),
-            TerminalIdentityIndex::ABSENT,
-            TerminalIdentityIndex::ABSENT,
-            [terminal_psi::NativeLayoutFieldIdentity {
-                field: StructuralFieldId::new(1).unwrap(),
-                declaration_identity: TerminalIdentityIndex(4),
-            }],
-            [],
+        let field = plain_structural_field(
+            1,
+            4,
+            StructuralFieldType::Structural(StructuralTypeId::new(1).unwrap()),
         );
-        module
-            .types
-            .structural_types
-            .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                requires: Vec::new(),
-                id: StructuralTypeId::new(3).unwrap(),
-                identity: TerminalIdentityIndex(3),
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-                no_code_affine_cleanup: false,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                scalar_restriction: None,
-                shape: StructuralTypeShape::Record {
-                    storage: StructuralRecordStorage::Packed,
-                    fields: vec![StructuralFieldDeclaration {
-                        declaration_identity: Default::default(),
-                        inline_carrier: None,
-                        id: StructuralFieldId::new(1).unwrap(),
-                        identity: TerminalIdentityIndex(4),
-                        relevance: BindingRelevance::Relevant,
-                        field_type: StructuralFieldType::Structural(
-                            StructuralTypeId::new(1).unwrap(),
-                        ),
-                        storage: None,
-                    }],
-                },
-            });
+        let mut record = plain_structural_type(
+            3,
+            3,
+            StructuralTypeShape::Record {
+                storage: StructuralRecordStorage::Packed,
+                fields: vec![field],
+            },
+        );
+        record.multiplicity = StructuralMultiplicity::Affine;
+        let StructuralTypeShape::Record { fields, .. } = &record.shape else {
+            panic!("record")
+        };
+        insert_record_native_layout(&mut module, record.id, record.identity, fields);
+        module.types.structural_types.push(record);
         let bytes = encode_module(&module).unwrap();
         let error = decode_module(&bytes).expect_err("transport supplied owned storage");
         assert!(
@@ -293,12 +271,10 @@ fn reference_transport_cannot_supply_owned_field_storage() {
 
 #[test]
 fn reference_transport_rejects_the_pre_role_wire_format() {
-    let mut bytes = encode_module(&reference_module(false)).unwrap();
-    bytes[8..10].copy_from_slice(&223_u16.to_le_bytes());
-    assert!(matches!(
-        decode_module(&bytes),
-        Err(CodecError::UnsupportedFormatMarker(223))
-    ));
+    super::entry_tests::assert_unsupported_format_marker(
+        &encode_module(&reference_module(false)).unwrap(),
+        223,
+    );
 }
 
 fn inline_carrier_module(byte_field: bool) -> TerminalModule {
@@ -316,55 +292,24 @@ fn inline_carrier_module(byte_field: bool) -> TerminalModule {
             StructuralFieldType::Scalar(semantic_vocabulary::ScalarType::Boolean),
         )
     };
-    let carrier = StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        id: StructuralTypeId::new(1).unwrap(),
-        identity: TerminalIdentityIndex(1),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        no_code_affine_cleanup: true,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        shape,
-    };
+    let mut carrier = plain_structural_type(1, 1, shape);
+    carrier.no_code_affine_cleanup = true;
     let mut duplicate = carrier.clone();
     duplicate.id = StructuralTypeId::new(2).unwrap();
     duplicate.identity = TerminalIdentityIndex(2);
+    let mut field = plain_structural_field(1, 4, field_type);
+    field.inline_carrier = Some(carrier.id);
     let mut record = carrier.clone();
     record.id = StructuralTypeId::new(3).unwrap();
     record.identity = TerminalIdentityIndex(3);
     record.shape = StructuralTypeShape::Record {
         storage: StructuralRecordStorage::Packed,
-        fields: vec![StructuralFieldDeclaration {
-            declaration_identity: Default::default(),
-            id: StructuralFieldId::new(1).unwrap(),
-            identity: TerminalIdentityIndex(4),
-            relevance: BindingRelevance::Relevant,
-            storage: None,
-            inline_carrier: Some(carrier.id),
-            field_type,
-        }],
+        fields: vec![field],
     };
     let StructuralTypeShape::Record { fields, .. } = &record.shape else {
         panic!("record")
     };
-    module.layouts.native_layouts.insert(
-        record.id,
-        record.identity,
-        TerminalIdentityIndex::ABSENT,
-        TerminalIdentityIndex::ABSENT,
-        fields
-            .iter()
-            .map(|field| terminal_psi::NativeLayoutFieldIdentity {
-                field: field.id,
-                declaration_identity: field.identity,
-            }),
-        [],
-    );
+    insert_record_native_layout(&mut module, record.id, record.identity, fields);
     module.types.structural_types = vec![carrier, duplicate, record];
     module
 }
@@ -372,11 +317,7 @@ fn inline_carrier_module(byte_field: bool) -> TerminalModule {
 #[test]
 fn inline_carrier_round_trip_retains_exact_scalar_and_byte_identities() {
     for byte_field in [false, true] {
-        let module = inline_carrier_module(byte_field);
-        let bytes = encode_module(&module).unwrap();
-        let decoded = decode_module(&bytes).unwrap();
-        assert_eq!(decoded, module);
-        assert_eq!(encode_module(&decoded).unwrap(), bytes);
+        assert_module_round_trip(&inline_carrier_module(byte_field));
     }
 }
 
@@ -402,31 +343,29 @@ fn inline_carrier_ingress_rejects_missing_incompatible_and_identity_only_types()
                         foreign_descriptor: true,
                         abstract_opaque: false,
                     });
-                let mut reference = module.types.structural_types[0].clone();
-                reference.id = StructuralTypeId::new(5).unwrap();
-                reference.identity = TerminalIdentityIndex(5);
-                reference.no_code_affine_cleanup = false;
+                let mut reference = plain_structural_type(
+                    5,
+                    5,
+                    StructuralTypeShape::Reference {
+                        referent: StructuralTypeId::new(4).unwrap(),
+                        access: StructuralAccess::SharedBorrow,
+                    },
+                );
                 reference.descriptor_cleanup = true;
-                reference.shape = StructuralTypeShape::Reference {
-                    referent: StructuralTypeId::new(4).unwrap(),
-                    access: StructuralAccess::SharedBorrow,
-                };
                 module.types.structural_types.push(reference);
             }
-            let error =
-                decode_module(&super::module_wire::encode_raw(&module).unwrap()).unwrap_err();
-            assert!(error.to_string().contains("inline field"), "{error}");
+            raw_decode_err_contains(&module, "inline field");
         }
     }
 }
 
 #[test]
 fn opaque_storage_roles_round_trip_and_reject_redirected_carriers() {
-    use application_identity::opaque_representations::OpaqueRepresentationApplicationOrigin;
-    use application_identity::opaque_representations::OpaqueRepresentationCopyDisposition;
-    use application_identity::opaque_representations::OpaqueRepresentationLifecycleDisposition;
-    use application_identity::opaque_representations::SelectedOpaqueApplication;
-    use application_identity::opaque_representations::selected_application_commitment;
+    use application_identity::opaque_representations::{
+        OpaqueRepresentationApplicationOrigin, OpaqueRepresentationCopyDisposition,
+        OpaqueRepresentationLifecycleDisposition, SelectedOpaqueApplication,
+        selected_application_commitment,
+    };
     let mut module = inline_carrier_module(false);
     module.identities = identity_table(5);
     let mut carrier = module.types.structural_types[2].clone();
@@ -436,19 +375,7 @@ fn opaque_storage_roles_round_trip_and_reject_redirected_carriers() {
         panic!("record")
     };
     fields[0].id = StructuralFieldId::new(2).unwrap();
-    module.layouts.native_layouts.insert(
-        carrier.id,
-        TerminalIdentityIndex(3),
-        TerminalIdentityIndex::ABSENT,
-        TerminalIdentityIndex::ABSENT,
-        fields
-            .iter()
-            .map(|field| terminal_psi::NativeLayoutFieldIdentity {
-                field: field.id,
-                declaration_identity: field.identity,
-            }),
-        [],
-    );
+    insert_record_native_layout(&mut module, carrier.id, TerminalIdentityIndex(3), fields);
     module.types.structural_types.push(carrier);
     let identity_encoding = b"opaque storage correspondence codec control".to_vec();
     let (application_report_fingerprint, conformance_application_commitment) =
@@ -483,28 +410,19 @@ fn opaque_storage_roles_round_trip_and_reject_redirected_carriers() {
                 ),
             },
         });
-    let bytes = encode_module(&module).unwrap();
-    assert_eq!(decode_module(&bytes).unwrap(), module);
+    assert_module_round_trip(&module);
     let mut redirected = module.clone();
     let mut noncopy = module.clone();
-    noncopy.types.structural_types[0].multiplicity = terminal_psi::StructuralMultiplicity::Affine;
-    let error = decode_module(&super::module_wire::encode_raw(&noncopy).unwrap()).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("cannot supply its inert lifecycle or copy disposition"),
-        "{error}"
+    noncopy.types.structural_types[0].multiplicity = StructuralMultiplicity::Affine;
+    raw_decode_err_contains(
+        &noncopy,
+        "cannot supply its inert lifecycle or copy disposition",
     );
     let mut nominal_mismatch = module.clone();
-    nominal_mismatch.types.structural_types[2].multiplicity =
-        terminal_psi::StructuralMultiplicity::Affine;
-    let error =
-        decode_module(&super::module_wire::encode_raw(&nominal_mismatch).unwrap()).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("copy disposition differs from nominal multiplicity"),
-        "{error}"
+    nominal_mismatch.types.structural_types[2].multiplicity = StructuralMultiplicity::Affine;
+    raw_decode_err_contains(
+        &nominal_mismatch,
+        "copy disposition differs from nominal multiplicity",
     );
     let saved = redirected.take_opaque_storage_shapes().unwrap();
     let field = [terminal_psi::StructuralPathSegment::Field(
@@ -530,11 +448,11 @@ fn opaque_storage_roles_round_trip_and_reject_redirected_carriers() {
     for (identity, guest_can_construct) in [(4, true), (3, false)] {
         use semantic_vocabulary::{MachineId, OperationId, PlaceId, StructuralPlaceKind};
         use terminal_psi::{
-            Operation, OperationKind, OperationResult, StructuralMultiplicity,
-            StructuralOperationResult, StructuralPlaceDeclaration,
+            Operation, OperationKind, OperationResult, StructuralOperationResult,
+            StructuralPlaceDeclaration,
         };
         let mut guest = module.clone();
-        let mut machine = super::entry_tests::unit_machine(MachineId::new(1).unwrap());
+        let mut machine = unit_machine(MachineId::new(1).unwrap());
         let producer = OperationId::new(1).unwrap();
         let place = PlaceId::new(1).unwrap();
         let structural_type = StructuralTypeId::new(identity).unwrap();
@@ -560,66 +478,39 @@ fn opaque_storage_roles_round_trip_and_reject_redirected_carriers() {
             OperationKind::EstablishZeroedStructural {},
         ));
         guest.machines.push(machine);
-        let readback = decode_module(&super::module_wire::encode_raw(&guest).unwrap());
         if guest_can_construct {
-            assert_eq!(readback.unwrap(), guest);
+            assert_eq!(
+                decode_module(&super::module_wire::encode_raw(&guest).unwrap()).unwrap(),
+                guest
+            );
         } else {
-            let error = readback.unwrap_err();
-            assert!(
-                error
-                    .to_string()
-                    .contains("zero provisioning cannot establish routed scalar field membership"),
-                "{error}"
+            raw_decode_err_contains(
+                &guest,
+                "zero provisioning cannot establish routed scalar field membership",
             );
         }
     }
     redirected.types.opaque_representations[0].carrier = StructuralTypeId::new(2).unwrap();
-    let error = decode_module(&super::module_wire::encode_raw(&redirected).unwrap()).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("substituted its exact storage identity"),
-        "{error}"
-    );
+    raw_decode_err_contains(&redirected, "substituted its exact storage identity");
     redirected.types.opaque_representations[0].carrier_storage_identity = TerminalIdentityIndex(2);
-    let error = decode_module(&super::module_wire::encode_raw(&redirected).unwrap()).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("selected carrier storage contract"),
-        "{error}"
-    );
+    raw_decode_err_contains(&redirected, "selected carrier storage contract");
     let mut changed_native = module;
     changed_native.layouts.native_layouts = terminal_psi::NativeLayoutCatalog::default();
-    for declaration in changed_native
+    let records: Vec<_> = changed_native
         .types
         .structural_types
         .iter()
         .filter(|row| row.is_record_shape())
-    {
-        changed_native.layouts.native_layouts.insert(
-            declaration.id,
-            declaration.identity,
-            TerminalIdentityIndex::ABSENT,
-            TerminalIdentityIndex::ABSENT,
-            declaration
-                .shape
-                .record_fields()
-                .unwrap()
-                .iter()
-                .map(|field| terminal_psi::NativeLayoutFieldIdentity {
-                    field: field.id,
-                    declaration_identity: field.identity,
-                }),
-            [],
-        );
+        .map(|declaration| {
+            (
+                declaration.id,
+                declaration.identity,
+                declaration.shape.record_fields().unwrap().to_vec(),
+            )
+        })
+        .collect();
+    for (id, identity, fields) in records {
+        insert_record_native_layout(&mut changed_native, id, identity, &fields);
     }
-    let error =
-        decode_module(&super::module_wire::encode_raw(&changed_native).unwrap()).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("selected native layout provenance"),
-        "{error}"
-    );
+    raw_decode_err_contains(&changed_native, "selected native layout provenance");
 }

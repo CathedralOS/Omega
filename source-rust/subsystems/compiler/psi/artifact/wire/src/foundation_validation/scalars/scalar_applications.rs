@@ -290,27 +290,7 @@ pub(crate) fn validate(
 }
 
 fn contains_sorted_pending<T: Copy + Ord>(values: &[T], target: T) -> bool {
-    let Some(&first) = values.first() else {
-        return false;
-    };
-    if target < first {
-        return false;
-    }
-    if target == first {
-        return true;
-    }
-    let last_index = values.len() - 1;
-    let last = values[last_index];
-    if target > last {
-        return false;
-    }
-    if target == last {
-        return true;
-    }
-    if last_index <= 1 {
-        return false;
-    }
-    values[1..last_index].binary_search(&target).is_ok()
+    crate::sorted_lookup::contains_sorted(values, &target)
 }
 
 fn validate_operator_association(
@@ -327,37 +307,22 @@ fn validate_operator_association(
         return malformed("proof scope operator differs from its emitted requirement");
     }
     let demands = &module.interfaces.boundary_application_demands;
-    let Some(first_demand) = demands.first() else {
+    if demands.is_empty() {
         return Ok(());
-    };
+    }
     let demands_sorted = demands
         .windows(2)
         .all(|pair| pair[0].terminal_operation() < pair[1].terminal_operation());
-    let first_op = first_demand.terminal_operation();
-    let last_index = demands.len() - 1;
-    let last_demand = &demands[last_index];
-    let last_op = last_demand.terminal_operation();
     for operation in module.operations() {
         if !matches!(operation.kind, terminal_psi::OperationKind::BoundaryCall { boundary: called, .. } if called == boundary.id)
         {
             continue;
         }
         let demand = if demands_sorted {
-            let op_id = operation.id;
-            if op_id < first_op || op_id > last_op {
-                None
-            } else if op_id == first_op {
-                Some(first_demand)
-            } else if op_id == last_op {
-                Some(last_demand)
-            } else if last_index <= 1 {
-                None
-            } else {
-                demands[1..last_index]
-                    .binary_search_by_key(&op_id, |demand| demand.terminal_operation())
-                    .ok()
-                    .map(|offset| &demands[1 + offset])
-            }
+            crate::sorted_lookup::find_index_by_key(demands, &operation.id, |demand| {
+                demand.terminal_operation()
+            })
+            .map(|index| &demands[index])
         } else {
             demands
                 .iter()
@@ -400,7 +365,9 @@ fn validate_subject(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::semantic_module::entry_tests::{identity_table, unit_machine};
+    use crate::semantic_module::entry_tests::{
+        identity_table, plain_boundary_machine, plain_value, u64_type, unit_machine,
+    };
     use semantic_vocabulary::MachineId;
     use terminal_psi::{
         ProofCallableAssociation, ProofDeclarationId, ProofScopeDeclaration, TerminalIdentityIndex,
@@ -414,12 +381,45 @@ mod tests {
         )
     }
 
+    fn register_scoped_machine(
+        module: &mut TerminalModule,
+        declaration_id: u32,
+        machine_id: MachineId,
+        specialization_seed: Option<u8>,
+    ) -> &mut terminal_psi::TerminalMachine {
+        let mut body = unit_machine(machine_id);
+        let declaration = body.declaration.as_mut().unwrap();
+        declaration.semantic_declaration = TerminalIdentityIndex(3);
+        declaration.callable = TerminalIdentityIndex(4);
+        declaration.result_type = TerminalIdentityIndex(5);
+        if let Some(seed) = specialization_seed {
+            declaration.specialization = Some(terminal_psi::CheckedMachineSpecialization {
+                template_entry: declaration.state.clone(),
+                template: declaration.machine.clone(),
+                template_callable: declaration.callable,
+                template_semantic_declaration: declaration.semantic_declaration,
+                commitment: [seed; 32],
+                capture: None,
+            });
+        }
+        let scope = &mut module.scalars.scalar_applications.proof_scope;
+        scope
+            .declarations
+            .insert(ProofScopeDeclaration::Callable(declaration.clone()));
+        scope.callables.insert(ProofCallableAssociation::Callable {
+            declaration: ProofDeclarationId(declaration_id),
+            callable: TargetMachineCallable::Machine(machine_id),
+        });
+        module.machines.push(body);
+        module.machines.last_mut().unwrap()
+    }
+
     #[test]
     fn ground_layout_call_replays_its_exact_pending_condition() {
         use semantic_vocabulary::{
-            IntegerType, IntegerValue, ObligationId, OperationId, Proposition, ScalarTerm, ValueId,
+            IntegerType, IntegerValue, ObligationId, OperationId, Proposition, ScalarTerm,
         };
-        use terminal_psi::{Operation, OperationKind, OperationResult, ValueDeclaration};
+        use terminal_psi::{Operation, OperationKind, OperationResult};
 
         let caller = MachineId::new(1).unwrap();
         let callee = MachineId::new(2).unwrap();
@@ -427,36 +427,13 @@ mod tests {
         let mut module = TerminalModule::for_entry(caller);
         module.identities = identity_table(5);
         for (position, id) in [(1, caller), (2, callee)] {
-            let mut body = unit_machine(id);
-            let declaration = body.declaration.as_mut().unwrap();
-            declaration.semantic_declaration = TerminalIdentityIndex(3);
-            declaration.callable = TerminalIdentityIndex(4);
-            declaration.result_type = TerminalIdentityIndex(5);
-            module
-                .scalars
-                .scalar_applications
-                .proof_scope
-                .declarations
-                .insert(ProofScopeDeclaration::Callable(declaration.clone()));
-            module
-                .scalars
-                .scalar_applications
-                .proof_scope
-                .callables
-                .insert(ProofCallableAssociation::Callable {
-                    declaration: ProofDeclarationId(position),
-                    callable: TargetMachineCallable::Machine(id),
-                });
-            module.machines.push(body);
+            register_scoped_machine(&mut module, position, id, None);
         }
         let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
         let scalar_type = ScalarType::Integer(integer);
         let mut body = unit_machine(evaluator);
-        body.contract.result = terminal_psi::TerminalMachineResult::Scalar(ValueDeclaration {
-            id: ValueId::new(1).unwrap(),
-            scalar_type,
-            qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
-        });
+        body.contract.result =
+            terminal_psi::TerminalMachineResult::Scalar(plain_value(1, scalar_type));
         module.machines.push(body);
         let application = module
             .scalars
@@ -526,33 +503,17 @@ mod tests {
 
     #[test]
     fn ground_target_arithmetic_replays_its_exact_range() {
-        use semantic_vocabulary::{IntegerType, IntegerValue, ObligationId, OperationId, ValueId};
-        use terminal_psi::{Operation, OperationKind, OperationResult, ValueDeclaration};
+        use semantic_vocabulary::{IntegerValue, ObligationId, OperationId};
+        use terminal_psi::{Operation, OperationKind, OperationResult};
 
         let caller = MachineId::new(1).unwrap();
         let evaluator = MachineId::new(2).unwrap();
         let mut module = TerminalModule::for_entry(caller);
         module.identities = identity_table(5);
-        let mut body = unit_machine(caller);
-        let declaration = body.declaration.as_mut().unwrap();
-        declaration.semantic_declaration = TerminalIdentityIndex(3);
-        declaration.callable = TerminalIdentityIndex(4);
-        declaration.result_type = TerminalIdentityIndex(5);
         let owner = ProofDeclarationId(1);
-        let scope = &mut module.scalars.scalar_applications.proof_scope;
-        scope
-            .declarations
-            .insert(ProofScopeDeclaration::Callable(declaration.clone()));
-        scope.callables.insert(ProofCallableAssociation::Callable {
-            declaration: owner,
-            callable: TargetMachineCallable::Machine(caller),
-        });
-        let scalar_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-        let value = |raw| ValueDeclaration {
-            id: ValueId::new(raw).unwrap(),
-            scalar_type,
-            qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
-        };
+        register_scoped_machine(&mut module, owner.0, caller, None);
+        let scalar_type = u64_type();
+        let value = |raw| plain_value(raw, scalar_type);
         let mut evaluation = unit_machine(evaluator);
         evaluation.contract.result = terminal_psi::TerminalMachineResult::Scalar(value(1));
         let application = module
@@ -570,7 +531,7 @@ mod tests {
                 kind,
             )
         };
-        body.blocks[0].operations = vec![
+        module.machines[0].blocks[0].operations = vec![
             operation(1, OperationKind::ReadScalarApplication { application }),
             operation(
                 2,
@@ -588,7 +549,7 @@ mod tests {
             ),
         ]
         .into();
-        module.machines.extend([body, evaluation]);
+        module.machines.push(evaluation);
         let refusal = |module: &TerminalModule| {
             assert!(matches!(
                 validate(module),
@@ -640,35 +601,7 @@ mod tests {
         let mut module = TerminalModule::for_entry(first);
         module.identities = identity_table(10);
         for (position, machine) in [(1, first), (2, second)] {
-            let mut body = unit_machine(machine);
-            let declaration = body.declaration.as_mut().unwrap();
-            declaration.semantic_declaration = TerminalIdentityIndex(3);
-            declaration.callable = TerminalIdentityIndex(4);
-            declaration.result_type = TerminalIdentityIndex(5);
-            declaration.specialization = Some(terminal_psi::CheckedMachineSpecialization {
-                template_entry: declaration.state.clone(),
-                template: declaration.machine.clone(),
-                template_callable: declaration.callable,
-                template_semantic_declaration: declaration.semantic_declaration,
-                commitment: [position as u8; 32],
-                capture: None,
-            });
-            module
-                .scalars
-                .scalar_applications
-                .proof_scope
-                .declarations
-                .insert(ProofScopeDeclaration::Callable(declaration.clone()));
-            module
-                .scalars
-                .scalar_applications
-                .proof_scope
-                .callables
-                .insert(ProofCallableAssociation::Callable {
-                    declaration: ProofDeclarationId(position),
-                    callable: TargetMachineCallable::Machine(machine),
-                });
-            module.machines.push(body);
+            register_scoped_machine(&mut module, position, machine, Some(position as u8));
         }
         validate(&module).unwrap();
         module
@@ -699,40 +632,9 @@ mod tests {
         let other_owner =
             terminal_psi::NominalDeclarationIdentity::new(identities.intern("other::choose"));
         module.identities = identities.build();
-        let boundary = terminal_psi::BoundaryMachineDeclaration {
-            id: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
-            declaration: None,
-            numeric_intrinsic: None,
-            role: terminal_psi::BoundaryDeclarationRole::Callable,
-            kind: terminal_psi::BoundaryRequirementKind::Operator,
-            completion: terminal_psi::BoundaryCompletion::NormalReturn,
-            unconditional_termination: false,
-            identity: overload,
-            owner: owner.clone(),
-            attachment: None,
-            parameter_order: Vec::new(),
-            scalar_parameters: Vec::new(),
-            crash_routes: Vec::new(),
-            structural_parameters: Vec::new(),
-            result: terminal_psi::BoundaryMachineResult::Unit,
-            requires: Vec::new(),
-            membership_requires: Vec::new(),
-            membership_ensures: Vec::new(),
-            normal_qualifications: Vec::new(),
-            scalar_domain_requirements: Vec::new(),
-            scalar_requires: Vec::new(),
-            scalar_ensures: Vec::new(),
-            result_reference_regions: Vec::new(),
-            result_lifetimes: None,
-            reference_outputs: Vec::new(),
-            program_local_root_introductions: Vec::new(),
-            content_guarantees: Vec::new(),
-            fixed_service_reach: Vec::new(),
-            service_reach_is_installation_bound: false,
-            owning_service: None,
-            published_synchronous_entries: Vec::new(),
-            published_service_ceiling: Vec::new(),
-        };
+        let mut boundary = plain_boundary_machine(1, overload.0);
+        boundary.kind = terminal_psi::BoundaryRequirementKind::Operator;
+        boundary.owner = owner.clone();
         module.interfaces.boundary_machines.push(boundary);
         let description = |owner, overload: &str| {
             ProofScopeDeclaration::Operator(

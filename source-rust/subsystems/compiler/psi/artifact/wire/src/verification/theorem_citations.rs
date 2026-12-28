@@ -182,6 +182,33 @@ fn theorem_citation_actual_with_context(
     }
 }
 
+fn verify_forwarded_formal_implication(
+    module: &TerminalModule,
+    owner: &terminal_psi::TerminalMachine,
+    carriers: &CarrierLookup<'_>,
+    source_position: u32,
+    derivations: &[terminal_psi::ProofEvidenceEnvelope],
+    expected_key: &[u8],
+    missing_carrier_error: &'static str,
+) -> Result<(), &'static str> {
+    if !derivations.is_empty() {
+        return Err("forwarded theorem acquired an unrelated derivation");
+    }
+    terminal_semantics::theorems::parameter(module, owner.id, source_position)?;
+    let source = owner
+        .contract
+        .erased_proof_formals
+        .get(source_position as usize)
+        .ok_or("forwarded theorem has no exact invocation formal")?;
+    let source_carrier = carriers
+        .find(source.type_identity)
+        .ok_or(missing_carrier_error)?;
+    if source_carrier.carrier_key != expected_key {
+        return Err("forwarded theorem has another complete implication");
+    }
+    Ok(())
+}
+
 fn validate_forwarded_theorem(
     module: &TerminalModule,
     citation: &TheoremCitation,
@@ -190,23 +217,15 @@ fn validate_forwarded_theorem(
     position: u32,
     expected_key: &[u8],
 ) -> Result<(), &'static str> {
-    if !citation.derivations.is_empty() {
-        return Err("forwarded theorem acquired an unrelated derivation");
-    }
-    terminal_semantics::theorems::parameter(module, context.owner.id, position)?;
-    let source = context
-        .owner
-        .contract
-        .erased_proof_formals
-        .get(position as usize)
-        .ok_or("forwarded theorem has no exact invocation formal")?;
-    let source_carrier = carriers
-        .find(source.type_identity)
-        .ok_or("forwarded theorem lost its mathematical type")?;
-    if source_carrier.carrier_key != expected_key {
-        return Err("forwarded theorem has another complete implication");
-    }
-    Ok(())
+    verify_forwarded_formal_implication(
+        module,
+        context.owner,
+        carriers,
+        position,
+        &citation.derivations,
+        expected_key,
+        "forwarded theorem lost its mathematical type",
+    )
 }
 
 /// Explicitly verify each carried derivation against its source and complete
@@ -248,81 +267,17 @@ pub fn find_logical_callee<'a>(
     logical_callees: &[&'a terminal_psi::TerminalMachine],
     callee: semantic_vocabulary::MachineId,
 ) -> Option<&'a terminal_psi::TerminalMachine> {
-    let first = *logical_callees.first()?;
-    if callee <= first.id {
-        return (callee == first.id).then_some(first);
-    }
-    let last_index = logical_callees.len() - 1;
-    let last = logical_callees[last_index];
-    if callee >= last.id {
-        return (callee == last.id).then_some(last);
-    }
-    if last_index <= 1 {
-        return None;
-    }
-    if let Some(slot) = callee
-        .get()
-        .checked_sub(1)
-        .and_then(|slot| usize::try_from(slot).ok())
-        && let Some(&candidate) = logical_callees.get(slot)
-        && candidate.id == callee
-    {
-        return Some(candidate);
-    }
-    if let Some(offset) = callee
-        .get()
-        .checked_sub(first.id.get())
-        .and_then(|slot| usize::try_from(slot).ok())
-        && let Some(&candidate) = logical_callees.get(offset)
-        && candidate.id == callee
-    {
-        return Some(candidate);
-    }
-    logical_callees[1..last_index]
-        .binary_search_by_key(&callee, |machine| machine.id)
-        .ok()
-        .map(|index| logical_callees[1 + index])
+    crate::sorted_lookup::find_dense_index_by_key(
+        logical_callees,
+        callee,
+        |machine| machine.id,
+        semantic_vocabulary::MachineId::get,
+    )
+    .map(|index| logical_callees[index])
 }
 
 fn equal_range_by_key<T, K: Ord>(rows: &[T], target: K, key: impl Fn(&T) -> K) -> &[T] {
-    let Some(first) = rows.first() else {
-        return &[];
-    };
-    let first_key = key(first);
-    if target < first_key {
-        return &[];
-    }
-    let last_index = rows.len() - 1;
-    let last_key = key(&rows[last_index]);
-    if target > last_key {
-        return &[];
-    }
-    if target == first_key {
-        if target == last_key {
-            return rows;
-        }
-        if key(&rows[1]) != target {
-            return &rows[..1];
-        }
-        let count = 2 + rows[2..last_index].partition_point(|row| key(row) == target);
-        return &rows[..count];
-    }
-    if last_index <= 1 {
-        return if target == last_key { &rows[1..2] } else { &[] };
-    }
-    let start = 1 + rows[1..last_index].partition_point(|row| key(row) < target);
-    if target == last_key {
-        return &rows[start..];
-    }
-    let tail = &rows[start..];
-    if key(&tail[0]) != target {
-        return &[];
-    }
-    if key(&tail[1]) != target {
-        return &tail[..1];
-    }
-    let count = 2 + tail[2..tail.len() - 1].partition_point(|row| key(row) == target);
-    &tail[..count]
+    crate::sorted_lookup::equal_range_by_key(rows, target, key)
 }
 
 fn citations_for_site(
@@ -631,40 +586,13 @@ fn find_scalar_declaration(
     semantic_vocabulary::ScalarType,
     semantic_vocabulary::BlockId,
 )> {
-    let &first = declarations.first()?;
-    if value <= first.0 {
-        return (value == first.0).then_some(first);
-    }
-    let last_index = declarations.len() - 1;
-    let last = declarations[last_index];
-    if value >= last.0 {
-        return (value == last.0).then_some(last);
-    }
-    if last_index <= 1 {
-        return None;
-    }
-    if let Some(slot) = value
-        .get()
-        .checked_sub(1)
-        .and_then(|slot| usize::try_from(slot).ok())
-        && let Some(&candidate) = declarations.get(slot)
-        && candidate.0 == value
-    {
-        return Some(candidate);
-    }
-    if let Some(offset) = value
-        .get()
-        .checked_sub(first.0.get())
-        .and_then(|slot| usize::try_from(slot).ok())
-        && let Some(&candidate) = declarations.get(offset)
-        && candidate.0 == value
-    {
-        return Some(candidate);
-    }
-    declarations[1..last_index]
-        .binary_search_by_key(&value, |(id, ..)| *id)
-        .ok()
-        .map(|index| declarations[1 + index])
+    crate::sorted_lookup::find_dense_index_by_key(
+        declarations,
+        value,
+        |(id, ..)| *id,
+        |id| id.get(),
+    )
+    .map(|index| declarations[index])
 }
 
 /// Logical operands are absent from executable opcodes, so their received IDs
@@ -796,21 +724,15 @@ fn validate_instantiation(
         &cited_machine.contract.erased_proof_formals[position as usize],
     )?;
     match supply.source {
-        TheoremSource::Formal(source) => {
-            if !supply.derivations.is_empty() {
-                return Err("forwarded theorem acquired an unrelated derivation");
-            }
-            terminal_semantics::theorems::parameter(module, owner.id, source)?;
-            let formal = owner
-                .contract
-                .erased_proof_formals
-                .get(source as usize)
-                .ok_or("forwarded theorem has no exact invocation formal")?;
-            if carrier_key(carriers, formal)? != key {
-                return Err("forwarded theorem has another complete implication");
-            }
-            Ok(())
-        }
+        TheoremSource::Formal(source) => verify_forwarded_formal_implication(
+            module,
+            owner,
+            carriers,
+            source,
+            &supply.derivations,
+            key,
+            "theorem formal has no mathematical carrier",
+        ),
         TheoremSource::Named(inner) => {
             if inner == cited {
                 return Err("an instantiated theorem cannot supply its own proof formal");
@@ -940,20 +862,15 @@ fn validate_application_supplies(
     {
         let key = implication_key(module, expected)?;
         match supply.source {
-            TheoremSource::Formal(source) => {
-                if !supply.derivations.is_empty() {
-                    return Err("forwarded theorem acquired an unrelated derivation");
-                }
-                terminal_semantics::theorems::parameter(module, owner.id, source)?;
-                let formal = owner
-                    .contract
-                    .erased_proof_formals
-                    .get(source as usize)
-                    .ok_or("forwarded theorem has no exact invocation formal")?;
-                if carrier_key(carriers, formal)? != key.as_slice() {
-                    return Err("forwarded theorem has another complete implication");
-                }
-            }
+            TheoremSource::Formal(source) => verify_forwarded_formal_implication(
+                module,
+                owner,
+                carriers,
+                source,
+                &supply.derivations,
+                &key,
+                "theorem formal has no mathematical carrier",
+            )?,
             TheoremSource::Named(_) => check(expected, &key, supply)?,
         }
     }

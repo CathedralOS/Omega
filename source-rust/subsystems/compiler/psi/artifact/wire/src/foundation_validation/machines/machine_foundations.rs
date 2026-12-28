@@ -213,6 +213,70 @@ fn validate_machine_operations(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn validate_machine_with_views(
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    machine: &TerminalMachine,
+    scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
+    op_claims: &std::cell::OnceCell<Vec<semantic_vocabulary::ClaimId>>,
+    canonical_ids: bool,
+    transfer_query_count: usize,
+    transfer: Option<(
+        &terminal_semantics::DescriptorRows<'_>,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
+    )>,
+    shared_views: Option<(
+        &terminal_semantics::DescriptorRows<'_>,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
+    )>,
+    needs_view_analysis: bool,
+    reference_memberships: &terminal_semantics::ReferenceResultMemberships<'_, '_>,
+) -> Result<(), CodecError> {
+    if let Some((_, views_analysis)) = shared_views {
+        validate_machine_operations(
+            analyses,
+            machine,
+            scalar_index,
+            op_claims,
+            canonical_ids,
+            transfer_query_count,
+            transfer,
+            Some(views_analysis),
+            reference_memberships,
+        )?;
+        if needs_view_analysis {
+            views_analysis.release_storage_snapshots_if_over(65_536);
+        }
+        Ok(())
+    } else {
+        let owned_views_rows = needs_view_analysis.then(|| {
+            analyses
+                .descriptor_closure(
+                    terminal_semantics::descriptor_results::DescriptorSlotKind::Views,
+                    [machine.id],
+                )
+                .unwrap_or(terminal_semantics::DescriptorRows::Owned(Vec::new()))
+        });
+        let mut owned_views_analysis = owned_views_rows.as_ref().map(|rows| {
+            analyses.analysis(
+                terminal_semantics::descriptor_results::DescriptorSlotKind::Views,
+                rows,
+            )
+        });
+        validate_machine_operations(
+            analyses,
+            machine,
+            scalar_index,
+            op_claims,
+            canonical_ids,
+            transfer_query_count,
+            transfer,
+            owned_views_analysis.as_mut(),
+            reference_memberships,
+        )
+    }
+}
+
 pub(crate) fn validate_machine(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
@@ -274,133 +338,53 @@ pub(crate) fn validate_machine(
     validate_loan_completions(analyses, machine)?;
     let needs_transfer_analysis = transfer_query_count > 0;
     let needs_view_analysis = machine_needs_view_membership_analysis(machine);
-    match (shared_transfer, shared_views) {
-        (Some((t_rows, t_analysis)), Some((_, v_analysis))) => {
-            validate_machine_operations(
-                analyses,
-                machine,
-                &scalar_index,
-                &op_claims,
-                canonical_ids,
-                transfer_query_count,
-                Some((t_rows, &mut *t_analysis)),
-                Some(&mut *v_analysis),
-                reference_memberships,
-            )?;
-            if needs_transfer_analysis {
-                t_analysis.release_storage_snapshots_if_over(65_536);
-            }
-            if needs_view_analysis {
-                v_analysis.release_storage_snapshots_if_over(65_536);
-            }
+    if let Some((transfer_rows, transfer_analysis)) = shared_transfer {
+        validate_machine_with_views(
+            analyses,
+            machine,
+            &scalar_index,
+            &op_claims,
+            canonical_ids,
+            transfer_query_count,
+            Some((transfer_rows, transfer_analysis)),
+            shared_views,
+            needs_view_analysis,
+            reference_memberships,
+        )?;
+        if needs_transfer_analysis {
+            transfer_analysis.release_storage_snapshots_if_over(65_536);
         }
-        (Some((t_rows, t_analysis)), None) => {
-            let owned_v_rows = needs_view_analysis.then(|| {
-                analyses
-                    .descriptor_closure(
-                        terminal_semantics::descriptor_results::DescriptorSlotKind::Views,
-                        [machine.id],
-                    )
-                    .unwrap_or(terminal_semantics::DescriptorRows::Owned(Vec::new()))
-            });
-            let mut owned_v_analysis = owned_v_rows.as_ref().map(|rows| {
-                analyses.analysis(
-                    terminal_semantics::descriptor_results::DescriptorSlotKind::Views,
-                    rows,
-                )
-            });
-            validate_machine_operations(
-                analyses,
-                machine,
-                &scalar_index,
-                &op_claims,
-                canonical_ids,
-                transfer_query_count,
-                Some((t_rows, &mut *t_analysis)),
-                owned_v_analysis.as_mut(),
-                reference_memberships,
-            )?;
-            if needs_transfer_analysis {
-                t_analysis.release_storage_snapshots_if_over(65_536);
-            }
-        }
-        (None, Some((_, v_analysis))) => {
-            let owned_t_rows = if needs_transfer_analysis {
+    } else {
+        let owned_transfer_rows = needs_transfer_analysis
+            .then(|| {
                 analyses
                     .descriptor_closure(
                         terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
                         [machine.id],
                     )
                     .ok()
-            } else {
-                None
-            };
-            let mut owned_t_analysis = owned_t_rows.as_ref().map(|rows| {
-                analyses.analysis(
-                    terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-                    rows,
-                )
-            });
-            let transfer = owned_t_rows.as_ref().zip(owned_t_analysis.as_mut());
-            validate_machine_operations(
-                analyses,
-                machine,
-                &scalar_index,
-                &op_claims,
-                canonical_ids,
-                transfer_query_count,
-                transfer,
-                Some(&mut *v_analysis),
-                reference_memberships,
-            )?;
-            if needs_view_analysis {
-                v_analysis.release_storage_snapshots_if_over(65_536);
-            }
-        }
-        (None, None) => {
-            let owned_t_rows = if needs_transfer_analysis {
-                analyses
-                    .descriptor_closure(
-                        terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-                        [machine.id],
-                    )
-                    .ok()
-            } else {
-                None
-            };
-            let mut owned_t_analysis = owned_t_rows.as_ref().map(|rows| {
-                analyses.analysis(
-                    terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-                    rows,
-                )
-            });
-            let owned_v_rows = needs_view_analysis.then(|| {
-                analyses
-                    .descriptor_closure(
-                        terminal_semantics::descriptor_results::DescriptorSlotKind::Views,
-                        [machine.id],
-                    )
-                    .unwrap_or(terminal_semantics::DescriptorRows::Owned(Vec::new()))
-            });
-            let mut owned_v_analysis = owned_v_rows.as_ref().map(|rows| {
-                analyses.analysis(
-                    terminal_semantics::descriptor_results::DescriptorSlotKind::Views,
-                    rows,
-                )
-            });
-            let transfer = owned_t_rows.as_ref().zip(owned_t_analysis.as_mut());
-            validate_machine_operations(
-                analyses,
-                machine,
-                &scalar_index,
-                &op_claims,
-                canonical_ids,
-                transfer_query_count,
-                transfer,
-                owned_v_analysis.as_mut(),
-                reference_memberships,
-            )?;
-        }
+            })
+            .flatten();
+        let mut owned_transfer_analysis = owned_transfer_rows.as_ref().map(|rows| {
+            analyses.analysis(
+                terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                rows,
+            )
+        });
+        validate_machine_with_views(
+            analyses,
+            machine,
+            &scalar_index,
+            &op_claims,
+            canonical_ids,
+            transfer_query_count,
+            owned_transfer_rows
+                .as_ref()
+                .zip(owned_transfer_analysis.as_mut()),
+            shared_views,
+            needs_view_analysis,
+            reference_memberships,
+        )?;
     }
     for invocation in machine.module_invocations() {
         super::super::call_foundations::validate_module_invocation_entry(
@@ -844,21 +828,16 @@ fn validate_partial_affine_discard_actions(
         let TerminalAffineCleanupAction::DiscardResidual(discard) = action else {
             continue;
         };
-        let root_type =
-            if let Some(parameter) = machine.signature_structural_parameter(discard.place) {
-                if !matches!(
-                    parameter.multiplicity,
-                    StructuralMultiplicity::Affine | StructuralMultiplicity::Linear
-                ) || parameter.access != StructuralAccess::Owned
-                {
-                    return malformed("affine region cleanup does not name an owned custody root");
-                }
-                Some(parameter.structural_type)
-            } else if is_owned_cleanup_operation_result(machine, discard.place, canonical_ids) {
-                structural_place_type(machine, discard.place)
-            } else {
-                let block_parameter = machine.structural_place(discard.place).and_then(
-                    |declaration| match declaration.kind {
+        let parameter = machine.signature_structural_parameter(discard.place);
+        let root_type = if parameter.is_none()
+            && is_owned_cleanup_operation_result(machine, discard.place, canonical_ids)
+        {
+            structural_place_type(machine, discard.place)
+        } else {
+            let parameter = parameter.or_else(|| {
+                machine
+                    .structural_place(discard.place)
+                    .and_then(|declaration| match declaration.kind {
                         StructuralPlaceKind::BlockParameter { block, position } => machine
                             .block(&block)?
                             .structural_parameters
@@ -872,20 +851,20 @@ fn validate_partial_affine_discard_actions(
                         | StructuralPlaceKind::ByteSequenceLiteral { .. }
                         | StructuralPlaceKind::ProviderAttachment { .. }
                         | StructuralPlaceKind::TrivialAffineLocal { .. } => None,
-                    },
-                );
-                let Some(parameter) = block_parameter else {
-                    return malformed("affine region cleanup does not name an owned custody root");
-                };
-                if !matches!(
-                    parameter.multiplicity,
-                    StructuralMultiplicity::Affine | StructuralMultiplicity::Linear
-                ) || parameter.access != StructuralAccess::Owned
-                {
-                    return malformed("affine region cleanup does not name an owned custody root");
-                }
-                Some(parameter.structural_type)
+                    })
+            });
+            let Some(parameter) = parameter else {
+                return malformed("affine region cleanup does not name an owned custody root");
             };
+            if !matches!(
+                parameter.multiplicity,
+                StructuralMultiplicity::Affine | StructuralMultiplicity::Linear
+            ) || parameter.access != StructuralAccess::Owned
+            {
+                return malformed("affine region cleanup does not name an owned custody root");
+            }
+            Some(parameter.structural_type)
+        };
         if actions.iter().any(|candidate| {
             matches!(candidate, TerminalAffineCleanupAction::DiscardRoot(place) if *place == discard.place)
         }) {
@@ -967,68 +946,47 @@ fn validate_partial_affine_discards(
 #[cfg(test)]
 mod normal_return_shape_tests {
     use super::*;
+    use crate::semantic_module::entry_tests::{
+        plain_structural_parameter, plain_structural_type, plain_value, u32_type, unit_machine,
+    };
     use semantic_vocabulary::{
-        EdgeId, IntegerSign, IntegerType, MachineId, PlaceId, Proposition, ScalarType,
-        StructuralTypeId, ValueId,
+        EdgeId, MachineId, PlaceId, Proposition, ScalarType, StructuralTypeId, ValueId,
     };
     use terminal_psi::{
-        StructuralParameterDeclaration, StructuralPlaceDeclaration, StructuralRecordStorage,
-        StructuralResultDeclaration, StructuralTypeDeclaration, TerminalIdentityIndex,
-        TerminalMachineResult, ValueDeclaration,
+        StructuralPlaceDeclaration, StructuralRecordStorage, StructuralResultDeclaration,
+        StructuralTypeDeclaration, TerminalMachineResult,
     };
     use terminal_semantics::inhabitation::{Inhabitation, TerminalContracts};
 
-    fn scalar(raw: u64, scalar_type: ScalarType) -> ValueDeclaration {
-        ValueDeclaration {
-            id: ValueId::new(raw).unwrap(),
-            scalar_type,
-            qualifications: Default::default(),
-        }
-    }
-
     fn record(raw: u64, empty: bool) -> StructuralTypeDeclaration {
-        StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            id: StructuralTypeId::new(raw).unwrap(),
-            identity: TerminalIdentityIndex::ABSENT,
-            quotient_carrier: None,
-            owns_linear_claim: false,
-            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape: StructuralTypeShape::Record {
+        let mut declaration = plain_structural_type(
+            raw,
+            0,
+            StructuralTypeShape::Record {
                 fields: Vec::new(),
                 storage: StructuralRecordStorage::Packed,
             },
-            scalar_restriction: None,
-            requires: if empty {
-                vec![Proposition::Falsehood]
-            } else {
-                Vec::new()
-            },
+        );
+        if empty {
+            declaration.requires.push(Proposition::Falsehood);
         }
+        declaration
     }
 
     fn machine() -> TerminalMachine {
-        crate::semantic_module::entry_tests::unit_machine(MachineId::new(1).unwrap())
+        unit_machine(MachineId::new(1).unwrap())
     }
 
     fn return_record(machine: &mut TerminalMachine, structural_type: StructuralTypeId) {
         let place = PlaceId::new(1).unwrap();
         machine
             .structural_parameters
-            .push(StructuralParameterDeclaration {
+            .push(plain_structural_parameter(
                 place,
-                position: 0,
+                0,
                 structural_type,
-                access: StructuralAccess::Owned,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-            });
+                StructuralAccess::Owned,
+            ));
         machine.structural_places.push(StructuralPlaceDeclaration {
             id: place,
             kind: StructuralPlaceKind::Parameter { position: 0 },
@@ -1057,9 +1015,9 @@ mod normal_return_shape_tests {
         let query = Inhabitation::prepare(&TerminalContracts::new([])).unwrap();
         let mut machine = machine();
         validate_normal_return_shapes(&machine, &query).unwrap();
-        machine.result = TerminalMachineResult::Scalar(scalar(2, ScalarType::Boolean));
+        machine.result = TerminalMachineResult::Scalar(plain_value(2, ScalarType::Boolean));
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
-        machine.parameters.push(scalar(1, ScalarType::Boolean));
+        machine.parameters.push(plain_value(1, ScalarType::Boolean));
         machine.blocks[0].terminator = Terminator::Return {
             edge: EdgeId::new(1).unwrap(),
             value: ValueId::new(1).unwrap(),
@@ -1068,19 +1026,16 @@ mod normal_return_shape_tests {
         validate_normal_return_shapes(&machine, &query).unwrap();
         machine.result = TerminalMachineResult::Unit;
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
-        machine.result = TerminalMachineResult::Scalar(scalar(
-            2,
-            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap()),
-        ));
+        machine.result = TerminalMachineResult::Scalar(plain_value(2, u32_type()));
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
         machine.parameters.clear();
-        machine.result = TerminalMachineResult::Scalar(scalar(1, ScalarType::Boolean));
+        machine.result = TerminalMachineResult::Scalar(plain_value(1, ScalarType::Boolean));
         // Neither the result placeholder nor an erased proof input is an
         // executable scalar, even when its identity and type agree.
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
         machine
             .erased_scalar_formals
-            .push(scalar(1, ScalarType::Boolean));
+            .push(plain_value(1, ScalarType::Boolean));
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
     }
 
@@ -1092,7 +1047,7 @@ mod normal_return_shape_tests {
         return_record(&mut machine, types[0].id);
         for result in [
             TerminalMachineResult::Unit,
-            TerminalMachineResult::Scalar(scalar(1, ScalarType::Boolean)),
+            TerminalMachineResult::Scalar(plain_value(1, ScalarType::Boolean)),
             structural_result(types[1].id),
         ] {
             machine.result = result;
@@ -1101,7 +1056,7 @@ mod normal_return_shape_tests {
         machine.structural_parameters[0].access = StructuralAccess::SharedBorrow;
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
         machine.structural_parameters[0].access = StructuralAccess::Owned;
-        machine.result = TerminalMachineResult::Scalar(scalar(1, ScalarType::Boolean));
+        machine.result = TerminalMachineResult::Scalar(plain_value(1, ScalarType::Boolean));
         machine.structural_parameters[0].structural_type = types[1].id;
         // An unrelated empty declaration grants no authority to return
         // this inhabited record under a scalar result header.
@@ -1139,18 +1094,14 @@ mod normal_return_shape_tests {
             },
         )];
         let mut machine = machine();
-        machine
-            .structural_parameters
-            .push(StructuralParameterDeclaration {
-                place: shared_place,
-                position: 0,
-                structural_type: record_type.id,
-                multiplicity: StructuralMultiplicity::Affine,
-                access: StructuralAccess::SharedBorrow,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-            });
+        let mut parameter = plain_structural_parameter(
+            shared_place,
+            0,
+            record_type.id,
+            StructuralAccess::SharedBorrow,
+        );
+        parameter.multiplicity = StructuralMultiplicity::Affine;
+        machine.structural_parameters.push(parameter);
         let analyses = terminal_semantics::ModuleAnalyses::new(&module).unwrap();
         for terminator in [
             Terminator::ReturnUnit {

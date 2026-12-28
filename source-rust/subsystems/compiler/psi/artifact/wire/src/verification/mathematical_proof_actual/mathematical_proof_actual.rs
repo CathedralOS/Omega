@@ -137,42 +137,13 @@ fn prepare_mathematical_proof_actual(
 }
 
 pub(crate) fn grant_contains(granted: &[u32], sorted: bool, id: u32) -> bool {
-    let Some(&first) = granted.first() else {
-        return false;
-    };
     if sorted {
-        if id <= first {
-            return id == first;
-        }
-        let last_index = granted.len() - 1;
-        let last = granted[last_index];
-        if id >= last {
-            return id == last;
-        }
-        if last_index <= 1 {
-            return false;
-        }
-        if usize::try_from(id)
-            .ok()
-            .is_some_and(|slot| granted.get(slot) == Some(&id))
-        {
-            return true;
-        }
-        if usize::try_from(id - first)
-            .ok()
-            .is_some_and(|slot| granted.get(slot) == Some(&id))
-        {
-            return true;
-        }
-        granted[1..last_index].binary_search(&id).is_ok()
+        crate::sorted_lookup::contains_dense_sorted(granted, id, u64::from)
     } else {
-        if usize::try_from(id)
+        usize::try_from(id)
             .ok()
             .is_some_and(|slot| granted.get(slot) == Some(&id))
-        {
-            return true;
-        }
-        granted.contains(&id)
+            || granted.contains(&id)
     }
 }
 
@@ -207,7 +178,7 @@ pub(crate) fn index_carriers_by_id(
         .iter()
         .map(|row| (row.type_identity, row))
         .collect();
-    if rows.len() > 1 && !rows.is_sorted_by(|a, b| a.0 <= b.0) {
+    if rows.len() > 1 && !rows.is_sorted_by(|left, right| left.0 <= right.0) {
         rows.sort_unstable_by_key(|&(id, _)| id);
     }
     rows
@@ -220,28 +191,13 @@ pub(crate) fn find_carrier_by_id<'a>(
     )],
     id: terminal_psi::TerminalIdentityIndex,
 ) -> Option<&'a terminal_psi::TerminalMathematicalCarrier> {
-    let &(first_id, first_row) = index.first()?;
-    if id <= first_id {
-        return (id == first_id).then_some(first_row);
-    }
-    let last_index = index.len() - 1;
-    let (last_id, last_row) = index[last_index];
-    if id >= last_id {
-        return (id == last_id).then_some(last_row);
-    }
-    if last_index <= 1 {
-        return None;
-    }
-    let offset = (id.0 - first_id.0) as usize;
-    if let Some(&(candidate_id, candidate_row)) = index.get(offset)
-        && candidate_id == id
-    {
-        return Some(candidate_row);
-    }
-    index[1..last_index]
-        .binary_search_by_key(&id, |&(key, _)| key)
-        .ok()
-        .map(|slot| index[1 + slot].1)
+    crate::sorted_lookup::find_dense_index_by_key(
+        index,
+        id,
+        |&(entry_id, _)| entry_id,
+        |entry_id| u64::from(entry_id.0),
+    )
+    .map(|slot| index[slot].1)
 }
 
 pub(crate) fn index_carriers_by_text(
@@ -253,7 +209,7 @@ pub(crate) fn index_carriers_by_text(
         .iter()
         .filter_map(|row| Some((module.identities.text(row.type_identity)?, row)))
         .collect();
-    if rows.len() > 1 && !rows.is_sorted_by(|a, b| a.0 <= b.0) {
+    if rows.len() > 1 && !rows.is_sorted_by(|left, right| left.0 <= right.0) {
         rows.sort_unstable_by_key(|&(text, _)| text);
     }
     rows
@@ -263,26 +219,26 @@ pub(crate) fn find_carrier_by_text<'a>(
     index: &[(&str, &'a terminal_psi::TerminalMathematicalCarrier)],
     identity: &str,
 ) -> Option<&'a terminal_psi::TerminalMathematicalCarrier> {
-    let &(first_key, first_row) = index.first()?;
-    match identity.cmp(first_key) {
-        std::cmp::Ordering::Less => return None,
-        std::cmp::Ordering::Equal => return Some(first_row),
-        std::cmp::Ordering::Greater => {}
+    crate::sorted_lookup::find_index_by_key(index, &identity, |&(key, _)| key)
+        .map(|slot| index[slot].1)
+}
+
+fn verify_expected_carrier<'a>(
+    expected: &'a terminal_psi::TerminalModule,
+    actual_carriers_by_text: &[(&str, &terminal_psi::TerminalMathematicalCarrier)],
+    formal: &terminal_psi::ErasedProofFormal,
+    expected_carrier: &terminal_psi::TerminalMathematicalCarrier,
+) -> Result<&'a str, MathematicalProofActualError> {
+    let identity = expected
+        .identities
+        .text(formal.type_identity)
+        .ok_or(MathematicalProofActualError::SourceCarrierMismatch)?;
+    let actual_carrier = find_carrier_by_text(actual_carriers_by_text, identity)
+        .ok_or(MathematicalProofActualError::KernelCarrierMismatch)?;
+    if actual_carrier.carrier_key != expected_carrier.carrier_key {
+        return Err(MathematicalProofActualError::KernelCarrierMismatch);
     }
-    let last_index = index.len() - 1;
-    let (last_key, last_row) = index[last_index];
-    match identity.cmp(last_key) {
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Equal => return Some(last_row),
-        std::cmp::Ordering::Less => {}
-    }
-    if last_index <= 1 {
-        return None;
-    }
-    index[1..last_index]
-        .binary_search_by_key(&identity, |&(key, _)| key)
-        .ok()
-        .map(|slot| index[1 + slot].1)
+    Ok(identity)
 }
 
 /// Ordinal grants authorize declarations in the trusted proof's complete
@@ -424,15 +380,12 @@ pub fn verify_module_mathematical_actuals(
             let carrier = find_carrier_by_id(&expected_carriers_by_id, formal.type_identity);
             match (term, carrier) {
                 (ProofTerm::Mathematical { .. }, Some(carrier)) => {
-                    let identity = expected
-                        .identities
-                        .text(formal.type_identity)
-                        .ok_or(Error::SourceCarrierMismatch)?;
-                    let actual_carrier = find_carrier_by_text(&actual_carriers_by_text, identity)
-                        .ok_or(Error::KernelCarrierMismatch)?;
-                    if actual_carrier.carrier_key != carrier.carrier_key {
-                        return Err(Error::KernelCarrierMismatch);
-                    }
+                    let identity = verify_expected_carrier(
+                        expected,
+                        &actual_carriers_by_text,
+                        formal,
+                        carrier,
+                    )?;
                     let source_carrier;
                     let grant_carrier = if matches!(
                         formal.source,
@@ -466,11 +419,12 @@ pub fn verify_module_mathematical_actuals(
                     if type_identity.as_ref() != identity {
                         return Err(Error::SourceCarrierMismatch);
                     }
-                    let actual_carrier = find_carrier_by_text(&actual_carriers_by_text, identity)
-                        .ok_or(Error::KernelCarrierMismatch)?;
-                    if actual_carrier.carrier_key != carrier.carrier_key {
-                        return Err(Error::KernelCarrierMismatch);
-                    }
+                    let _ = verify_expected_carrier(
+                        expected,
+                        &actual_carriers_by_text,
+                        formal,
+                        carrier,
+                    )?;
                     let (caller, trusted_caller) = match formal_scope {
                         semantic_vocabulary::ProofFormalScope::Block => (
                             &actual.block.erased_proof_formals,
@@ -521,11 +475,12 @@ pub fn verify_module_mathematical_actuals(
                     if module.identities.text(source.type_identity) != Some(identity) {
                         return Err(Error::SourceCarrierMismatch);
                     }
-                    let actual_carrier = find_carrier_by_text(&actual_carriers_by_text, identity)
-                        .ok_or(Error::KernelCarrierMismatch)?;
-                    if actual_carrier.carrier_key != carrier.carrier_key {
-                        return Err(Error::KernelCarrierMismatch);
-                    }
+                    let _ = verify_expected_carrier(
+                        expected,
+                        &actual_carriers_by_text,
+                        formal,
+                        carrier,
+                    )?;
                     let _authorized = grants(carrier)?;
                 }
                 (_, Some(_)) => return Err(Error::NotMathematical),

@@ -226,20 +226,6 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
 }
 
 fn lookup_frame_may_suspend<K: Copy + Ord>(frames: &[(K, bool)], target: K) -> Option<bool> {
-    let (&(first_key, first_flag), rest) = frames.split_first()?;
-    match target.cmp(&first_key) {
-        std::cmp::Ordering::Less => return None,
-        std::cmp::Ordering::Equal => return Some(first_flag),
-        std::cmp::Ordering::Greater => {}
-    }
-    let (&(last_key, last_flag), middle) = rest.split_last()?;
-    match target.cmp(&last_key) {
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Equal => return Some(last_flag),
-        std::cmp::Ordering::Less => {}
-    }
-    middle
-        .binary_search_by_key(&target, |&(id, _)| id)
-        .ok()
-        .map(|offset| middle[offset].1)
+    crate::sorted_lookup::find_index_by_key(frames, &target, |&(frame_id, _)| frame_id)
+        .map(|index| frames[index].1)
 }

@@ -7,8 +7,9 @@
 // tables; per-operation call-site validation lives in `foundation_validation::calls`.
 
 use super::super::{
-    has_structural_type, require_known_services, validate_service_parent_graph,
-    validate_structural_parameters, validate_structural_qualifications,
+    has_nonempty_identity, has_structural_type, require_known_services,
+    validate_service_parent_graph, validate_structural_parameters,
+    validate_structural_qualifications,
 };
 
 use super::super::super::wire::strictly_increasing;
@@ -56,16 +57,8 @@ pub(crate) fn validate_domains(
             return malformed("structural domain issuer routes must be canonical and unique");
         }
         for route in domain.establishment_routes.as_deref().unwrap_or_default() {
-            let declaration = route.declaration().identity();
-            let callable = route.identity();
-            if !module
-                .identities
-                .text(declaration)
-                .is_some_and(|text| !text.is_empty())
-                || !module
-                    .identities
-                    .text(callable)
-                    .is_some_and(|text| !text.is_empty())
+            if !has_nonempty_identity(module, route.declaration().identity())
+                || !has_nonempty_identity(module, route.identity())
             {
                 return malformed(
                     "structural domain issuer declaration and callable identities must be present",
@@ -140,11 +133,7 @@ pub(crate) fn validate_boundary_machine(
         .map_err(CodecError::MalformedStructuralFoundation)?;
     terminal_semantics::closed_conformances::validate_boundary_callable(module, boundary)
         .map_err(CodecError::MalformedStructuralFoundation)?;
-    if !module
-        .identities
-        .text(boundary.owner.identity())
-        .is_some_and(|text| !text.is_empty())
-    {
+    if !has_nonempty_identity(module, boundary.owner.identity()) {
         return malformed("boundary schema owner identity must be present");
     }
     if boundary.kind != terminal_psi::BoundaryRequirementKind::Machine
@@ -185,43 +174,42 @@ pub(crate) fn validate_boundary_machine(
     if !boundary.has_valid_parameter_order() {
         return malformed("boundary parameter order does not cover its lanes exactly");
     }
-    for requirement in &boundary.requires {
-        let Some(parameter) = boundary
-            .structural_parameters
-            .get(requirement.argument_index as usize)
-        else {
-            return malformed("boundary requirement has an unknown argument index");
-        };
-        let Some(domain) = module.structural_domain(requirement.domain) else {
-            return malformed("boundary requirement references an unknown domain");
-        };
-        if qualification_path_carrier(
-            analyses.types(),
-            parameter.structural_type,
-            &requirement.path,
-        ) != Some(domain.carrier)
-        {
-            return malformed("boundary requirement domain has the wrong path carrier");
-        }
-    }
-    for guarantee in &boundary.normal_qualifications {
-        let Some(parameter) = boundary
-            .structural_parameters
-            .get(guarantee.argument_index as usize)
-        else {
-            return malformed("boundary normal guarantee has unknown parameter");
-        };
-        let Some(domain) = module.structural_domain(guarantee.domain) else {
-            return malformed("boundary normal guarantee has unknown domain");
-        };
-        if parameter.access != terminal_psi::StructuralAccess::MutableBorrow
-            || qualification_path_carrier(
-                analyses.types(),
-                parameter.structural_type,
-                &guarantee.path,
-            ) != Some(domain.carrier)
-        {
-            return malformed("boundary normal guarantee has the wrong mutable path carrier");
+    for (rows, require_mutable, missing_param, missing_domain, bad_carrier) in [
+        (
+            boundary.requires.as_slice(),
+            false,
+            "boundary requirement has an unknown argument index",
+            "boundary requirement references an unknown domain",
+            "boundary requirement domain has the wrong path carrier",
+        ),
+        (
+            boundary.normal_qualifications.as_slice(),
+            true,
+            "boundary normal guarantee has unknown parameter",
+            "boundary normal guarantee has unknown domain",
+            "boundary normal guarantee has the wrong mutable path carrier",
+        ),
+    ] {
+        for row in rows {
+            let Some(parameter) = boundary
+                .structural_parameters
+                .get(row.argument_index as usize)
+            else {
+                return malformed(missing_param);
+            };
+            let Some(domain) = module.structural_domain(row.domain) else {
+                return malformed(missing_domain);
+            };
+            if (require_mutable
+                && parameter.access != terminal_psi::StructuralAccess::MutableBorrow)
+                || qualification_path_carrier(
+                    analyses.types(),
+                    parameter.structural_type,
+                    &row.path,
+                ) != Some(domain.carrier)
+            {
+                return malformed(bad_carrier);
+            }
         }
     }
     require_known_services(module, &boundary.published_service_ceiling)?;
@@ -297,38 +285,21 @@ pub(crate) fn validate_provider_candidate(
         {
             return malformed("provider regions have no receiving application");
         }
-    } else if !module
-        .identities
-        .text(candidate.declaration_application)
-        .is_some_and(|text| !text.is_empty())
-        || !module
-            .identities
-            .text(candidate.receiving_application)
-            .is_some_and(|text| !text.is_empty())
-        || candidate.receiving_region_arguments.iter().any(|region| {
-            !module
-                .identities
-                .text(*region)
-                .is_some_and(|text| !text.is_empty())
-        })
+    } else if !has_nonempty_identity(module, candidate.declaration_application)
+        || !has_nonempty_identity(module, candidate.receiving_application)
+        || candidate
+            .receiving_region_arguments
+            .iter()
+            .any(|region| !has_nonempty_identity(module, *region))
     {
         return malformed("provider receiving application references an empty identity");
     }
     if candidate.requirement_identity.is_absent()
-        || !module
-            .identities
-            .text(candidate.source_requirement_identity)
-            .is_some_and(|text| !text.is_empty())
-        || !module
-            .identities
-            .text(candidate.source_candidate_identity)
-            .is_some_and(|text| !text.is_empty())
+        || !has_nonempty_identity(module, candidate.source_requirement_identity)
+        || !has_nonempty_identity(module, candidate.source_candidate_identity)
         || candidate.provider_identity.is_absent()
         || candidate.candidate_identity.is_absent()
-        || !module
-            .identities
-            .text(candidate.provider_declaration.identity())
-            .is_some_and(|text| !text.is_empty())
+        || !has_nonempty_identity(module, candidate.provider_declaration.identity())
     {
         return malformed("provider candidate identities must be nonempty");
     }

@@ -4,8 +4,8 @@
 use super::super::super::wire::strictly_increasing;
 use super::super::{
     StructuralArgumentPresentation, callee_exact_payloadless_return, has_service,
-    validate_claim_actions, validate_structural_arguments, validate_structural_path_in,
-    validate_structural_qualifications,
+    machine_scalar_type, validate_claim_actions, validate_structural_arguments,
+    validate_structural_path_in, validate_structural_qualifications,
 };
 use crate::codec_error::{CodecError, malformed};
 use semantic_vocabulary::{ClaimId, IntegerValue, ScalarTerm, ScalarType, ValueId};
@@ -932,21 +932,13 @@ pub(crate) fn validate_register_access(
         (Some(carrier), Some(result)) => matches_carrier(result.scalar_type, carrier),
         _ => false,
     };
-    let scalar_type = |value| {
-        terminal_semantics::ValueTypes::value_type(scalar_index, value).or_else(|| {
-            machine
-                .result
-                .scalar_ref()
-                .filter(|result| result.id == value)
-                .map(|result| result.scalar_type)
-        })
-    };
     if !result_matches
         || event
             .inputs()
             .zip(signature.input_carriers())
             .any(|(value, carrier)| {
-                !scalar_type(*value).is_some_and(|scalar| matches_carrier(scalar, *carrier))
+                !machine_scalar_type(machine, scalar_index, *value)
+                    .is_some_and(|scalar| matches_carrier(scalar, *carrier))
             })
     {
         return malformed("register access disagrees with its exact scalar signature");
@@ -1311,6 +1303,9 @@ mod no_normal_result_tests {
 
     #[test]
     fn an_empty_result_excludes_completion_despite_a_physical_structural_return() {
+        use crate::semantic_module::entry_tests::{
+            plain_structural_parameter, plain_structural_type, unit_machine,
+        };
         use semantic_vocabulary::{PlaceId, StructuralTypeId};
 
         let mut module = TerminalModule::declarations();
@@ -1319,39 +1314,27 @@ mod no_normal_result_tests {
             .types
             .structural_types
             .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                id: structural_type,
-                identity: TerminalIdentityIndex::ABSENT,
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                no_code_affine_cleanup: false,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                shape: StructuralTypeShape::Record {
-                    fields: Vec::new(),
-                    storage: StructuralRecordStorage::Packed,
-                },
-                scalar_restriction: None,
                 requires: vec![Proposition::Falsehood],
+                ..plain_structural_type(
+                    1,
+                    TerminalIdentityIndex::ABSENT.0,
+                    StructuralTypeShape::Record {
+                        fields: Vec::new(),
+                        storage: StructuralRecordStorage::Packed,
+                    },
+                )
             });
-        let parameter = StructuralParameterDeclaration {
-            place: PlaceId::new(1).unwrap(),
-            position: 0,
+        let parameter = plain_structural_parameter(
+            PlaceId::new(1).unwrap(),
+            0,
             structural_type,
-            access: StructuralAccess::Owned,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-        };
+            StructuralAccess::Owned,
+        );
         let input = StructuralPlaceDeclaration {
             id: parameter.place,
             kind: StructuralPlaceKind::Parameter { position: 0 },
         };
-        let mut callee =
-            crate::semantic_module::entry_tests::unit_machine(MachineId::new(1).unwrap());
+        let mut callee = unit_machine(MachineId::new(1).unwrap());
         callee
             .parameter_order
             .push(BoundaryParameterKind::Structural);
@@ -1377,8 +1360,7 @@ mod no_normal_result_tests {
         };
         let callee_id = callee.id;
         module.machines.push(callee);
-        let mut caller =
-            crate::semantic_module::entry_tests::unit_machine(MachineId::new(2).unwrap());
+        let mut caller = unit_machine(MachineId::new(2).unwrap());
         caller
             .parameter_order
             .push(BoundaryParameterKind::Structural);

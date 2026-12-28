@@ -5,7 +5,7 @@ use super::super::super::super::CodecError;
 use super::super::super::super::wire::{Reader, Writer, bounded_count};
 use super::super::super::super::wire_fields::{
     Custody, Field, Flag, Index, List, MachineDeclaration, Optional, ProviderPackage, ResultField,
-    Strings, Text, U32, wire_record,
+    Strings, Text, U32, u32_newtypes, wire_record,
 };
 use super::super::boundary_application_wire::{decode_requirement, encode_requirement};
 use crate::term_table::{decode_rows, encode_rows};
@@ -23,16 +23,7 @@ use terminal_psi::{
     ProofDeclarationId, ProofScopeDeclaration,
 };
 
-struct DeclId;
-impl Field<ProofDeclarationId> for DeclId {
-    fn write(writer: &mut Writer, value: &ProofDeclarationId) -> Result<(), CodecError> {
-        writer.u32(value.0);
-        Ok(())
-    }
-    fn read(reader: &mut Reader<'_>) -> Result<ProofDeclarationId, CodecError> {
-        Ok(ProofDeclarationId(reader.u32()?))
-    }
-}
+u32_newtypes! { DeclId: ProofDeclarationId; }
 
 struct UsizeCount;
 impl Field<usize> for UsizeCount {
@@ -119,13 +110,13 @@ fn references(
     writer.counted("proof scope references", entries, DeclId::write)
 }
 
-fn read_references(
+fn decode_arena_span<T: Default>(
     reader: &mut Reader<'_>,
-    rows: &mut Arena<ProofDeclarationId>,
-) -> Result<HandleSpan<ProofDeclarationId>, CodecError> {
-    // Each `ProofDeclarationId` occupies 4 bytes; fast-path empty spans without
-    // allocating an intermediate `Vec`.
-    let count = bounded_count(reader, 4)?;
+    rows: &mut Arena<T>,
+    min_item_bytes: usize,
+    mut decode_item: impl FnMut(&mut Reader<'_>) -> Result<T, CodecError>,
+) -> Result<HandleSpan<T>, CodecError> {
+    let count = bounded_count(reader, min_item_bytes)?;
     if count == 0 {
         return Ok(HandleSpan::default());
     }
@@ -134,9 +125,16 @@ fn read_references(
         .try_reserve_exact(count)
         .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
     for _ in 0..count {
-        entries.push(DeclId::read(reader)?);
+        entries.push(decode_item(reader)?);
     }
     Ok(rows.insert_many(entries))
+}
+
+fn read_references(
+    reader: &mut Reader<'_>,
+    rows: &mut Arena<ProofDeclarationId>,
+) -> Result<HandleSpan<ProofDeclarationId>, CodecError> {
+    decode_arena_span(reader, rows, 4, DeclId::read)
 }
 
 #[cfg(test)]
@@ -462,19 +460,8 @@ pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ProofApplicationScope, C
     }
     for _ in 0..component_count {
         let members = read_references(reader, &mut result.recursive_members)?;
-        let call_count = bounded_count(reader, 12)?;
-        let calls = if call_count == 0 {
-            HandleSpan::default()
-        } else {
-            let mut decoded_calls = Vec::new();
-            decoded_calls
-                .try_reserve_exact(call_count)
-                .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
-            for _ in 0..call_count {
-                decoded_calls.push(RecursiveCall::read(reader)?);
-            }
-            result.recursive_calls.insert_many(decoded_calls)
-        };
+        let calls =
+            decode_arena_span(reader, &mut result.recursive_calls, 12, RecursiveCall::read)?;
         result
             .recursive_components
             .insert(ProofCheckedRecursiveComponent { members, calls });

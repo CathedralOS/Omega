@@ -2,8 +2,10 @@
 // postfix `IntegerBoundStep` stacks, nested predicates, and completion conditions.
 
 use super::super::super::super::CodecError;
-use super::super::super::super::wire::{Reader, Writer};
-use super::super::super::super::wire_fields::{Field, Id, List, Scalar, U64, wire_enum};
+use super::super::super::super::wire::{Reader, Writer, bounded_count};
+use super::super::super::super::wire_fields::{
+    Field, Id, List, Scalar, U64, u32_newtypes, wire_enum,
+};
 use bignum::BigInt;
 use numerics::integer_bounds::IntegerBoundStep;
 use semantic_vocabulary::ScalarConditionRole;
@@ -12,15 +14,8 @@ use terminal_psi::{
     ScalarRangeCondition, ScalarRangeObservation, ScalarRangeRequirement,
 };
 
-struct DeclId;
-impl Field<ProofDeclarationId> for DeclId {
-    fn write(writer: &mut Writer, value: &ProofDeclarationId) -> Result<(), CodecError> {
-        writer.u32(value.0);
-        Ok(())
-    }
-    fn read(reader: &mut Reader<'_>) -> Result<ProofDeclarationId, CodecError> {
-        Ok(ProofDeclarationId(reader.u32()?))
-    }
+u32_newtypes! {
+    DeclId: ProofDeclarationId;
 }
 
 // Sign-magnitude encoding for `BigInt`; `from_canonical_words` rejects negative zero and
@@ -67,6 +62,33 @@ wire_enum! {
         1 => Fixed { minimum: BigIntField, maximum: BigIntField },
         2 => AddressModel,
     }
+    Observation: ScalarRangeObservation, "ScalarRangeObservation" {
+        1 => Literal(value: BigIntField),
+        2 => Application(application: Id),
+        3 => EntryResult { application: Id, machine: Id, result: Id, scalar_type: Scalar },
+        ; refuse ScalarRangeObservation::Missing => CodecError::MalformedStructuralFoundation(
+            "scalar condition contains an absent observation",
+        )
+    }
+}
+
+type BoundStepValue = IntegerBoundStep<ScalarRangeObservation>;
+wire_enum! {
+    BoundStep: BoundStepValue, "IntegerBoundStep" {
+        1 => Bounds { low: BigIntField, high: BigIntField },
+        2 => Observation(observation: Observation),
+        3 => Add,
+        4 => Subtract,
+        5 => Multiply,
+        6 => Union,
+        7 => Interval,
+        8 => Intersect,
+        9 => Equal,
+        10 => LessThan,
+        ; refuse BoundStepValue::Missing => CodecError::MalformedStructuralFoundation(
+            "scalar condition contains an absent step",
+        )
+    }
 }
 
 #[cfg(test)]
@@ -83,47 +105,13 @@ pub(crate) fn encode_observation(
     writer: &mut Writer,
     observation: &ScalarRangeObservation,
 ) -> Result<(), CodecError> {
-    match observation {
-        ScalarRangeObservation::Missing => Err(CodecError::MalformedStructuralFoundation(
-            "scalar condition contains an absent observation",
-        )),
-        ScalarRangeObservation::Literal(value) => {
-            writer.u8(1);
-            BigIntField::write(writer, value)
-        }
-        ScalarRangeObservation::Application(application) => {
-            writer.u8(2);
-            Id::write(writer, application)
-        }
-        ScalarRangeObservation::EntryResult {
-            application,
-            machine,
-            result,
-            scalar_type,
-        } => {
-            writer.u8(3);
-            Id::write(writer, application)?;
-            Id::write(writer, machine)?;
-            Id::write(writer, result)?;
-            Scalar::write(writer, scalar_type)
-        }
-    }
+    Observation::write(writer, observation)
 }
 
 pub(crate) fn decode_observation(
     reader: &mut Reader<'_>,
 ) -> Result<ScalarRangeObservation, CodecError> {
-    Ok(match reader.u8()? {
-        1 => ScalarRangeObservation::Literal(BigIntField::read(reader)?),
-        2 => ScalarRangeObservation::Application(Id::read(reader)?),
-        3 => ScalarRangeObservation::EntryResult {
-            application: Id::read(reader)?,
-            machine: Id::read(reader)?,
-            result: Id::read(reader)?,
-            scalar_type: Scalar::read(reader)?,
-        },
-        tag => return Err(CodecError::InvalidTag("ScalarRangeObservation", tag)),
-    })
+    Observation::read(reader)
 }
 
 pub(crate) fn encode(writer: &mut Writer, conditions: &ScalarConditions) -> Result<(), CodecError> {
@@ -146,33 +134,7 @@ pub(crate) fn encode(writer: &mut Writer, conditions: &ScalarConditions) -> Resu
         let steps = conditions
             .steps(condition)
             .map_err(CodecError::MalformedStructuralFoundation)?;
-        writer.len("scalar bound steps", steps.len())?;
-        for step in steps {
-            match step {
-                IntegerBoundStep::Missing => {
-                    return Err(CodecError::MalformedStructuralFoundation(
-                        "scalar condition contains an absent step",
-                    ));
-                }
-                IntegerBoundStep::Bounds { low, high } => {
-                    writer.u8(1);
-                    BigIntField::write(writer, low)?;
-                    BigIntField::write(writer, high)?;
-                }
-                IntegerBoundStep::Observation(obs) => {
-                    writer.u8(2);
-                    encode_observation(writer, obs)?;
-                }
-                IntegerBoundStep::Add => writer.u8(3),
-                IntegerBoundStep::Subtract => writer.u8(4),
-                IntegerBoundStep::Multiply => writer.u8(5),
-                IntegerBoundStep::Union => writer.u8(6),
-                IntegerBoundStep::Interval => writer.u8(7),
-                IntegerBoundStep::Intersect => writer.u8(8),
-                IntegerBoundStep::Equal => writer.u8(9),
-                IntegerBoundStep::LessThan => writer.u8(10),
-            }
-        }
+        writer.counted("scalar bound steps", steps, BoundStep::write)?;
     }
     super::super::scalar_predicate_wire::encode(writer, conditions)?;
     writer.len(
@@ -197,48 +159,17 @@ pub(crate) fn encode(writer: &mut Writer, conditions: &ScalarConditions) -> Resu
 
 pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ScalarConditions, CodecError> {
     let mut conditions = ScalarConditions::default();
-    let range_count = usize::try_from(reader.count()?).map_err(|_| CodecError::UnexpectedEnd)?;
-    if range_count > reader.remaining() {
-        return Err(CodecError::UnexpectedEnd);
-    }
-    for _ in 0..range_count {
+    for _ in 0..bounded_count(reader, 1)? {
         let subject = Subject::read(reader)?;
         let role = Role::read(reader)?;
         let requirement = RangeReq::read(reader)?;
-        let step_count = usize::try_from(reader.count()?).map_err(|_| CodecError::UnexpectedEnd)?;
-        if step_count > reader.remaining() {
-            return Err(CodecError::UnexpectedEnd);
-        }
-        let mut steps = Vec::with_capacity(step_count);
-        for _ in 0..step_count {
-            steps.push(match reader.u8()? {
-                1 => IntegerBoundStep::Bounds {
-                    low: BigIntField::read(reader)?,
-                    high: BigIntField::read(reader)?,
-                },
-                2 => IntegerBoundStep::Observation(decode_observation(reader)?),
-                3 => IntegerBoundStep::Add,
-                4 => IntegerBoundStep::Subtract,
-                5 => IntegerBoundStep::Multiply,
-                6 => IntegerBoundStep::Union,
-                7 => IntegerBoundStep::Interval,
-                8 => IntegerBoundStep::Intersect,
-                9 => IntegerBoundStep::Equal,
-                10 => IntegerBoundStep::LessThan,
-                tag => return Err(CodecError::InvalidTag("IntegerBoundStep", tag)),
-            });
-        }
+        let steps = List::<BoundStep>::read(reader)?;
         conditions
             .retain_range(subject, role, requirement, steps)
             .map_err(CodecError::MalformedStructuralFoundation)?;
     }
     super::super::scalar_predicate_wire::decode(reader, &mut conditions)?;
-    let completion_count =
-        usize::try_from(reader.count()?).map_err(|_| CodecError::UnexpectedEnd)?;
-    if completion_count > reader.remaining() {
-        return Err(CodecError::UnexpectedEnd);
-    }
-    for _ in 0..completion_count {
+    for _ in 0..bounded_count(reader, 1)? {
         let subject = Subject::read(reader)?;
         let application = Id::read(reader)?;
         conditions.retain_completion(subject, application);

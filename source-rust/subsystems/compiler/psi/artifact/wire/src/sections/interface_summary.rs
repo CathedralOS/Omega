@@ -897,60 +897,53 @@ pub fn decode_interface_summary_within(
         identities.push(text.into());
     }
 
-    let declaration_count = bounded_count(&mut reader, PUBLIC_DECL_WIRE_BYTES)?;
-    let mut public_decls = Vec::with_capacity(declaration_count);
-    for _ in 0..declaration_count {
-        let decl_id = reader.u64()?;
-        let kind = decode_public_decl_kind(&mut reader)?;
-        let name_index = reader.u32()?;
-        let flags = reader.u32()?;
-        let first_member = reader.u32()?;
-        let member_count = reader.u32()?;
-        let declaration_abi_hash = reader.u64()?;
-        public_decls.push(PublicDeclSummary {
-            decl_id,
-            kind,
-            name_index,
-            flags,
-            first_member,
-            member_count,
-            abi_hash: declaration_abi_hash,
-        });
+    fn decode_fixed_table<T>(
+        reader: &mut Reader<'_>,
+        wire_bytes: usize,
+        mut decode_row: impl FnMut(&mut Reader<'_>) -> Result<T, InterfaceSummaryError>,
+    ) -> Result<Vec<T>, InterfaceSummaryError> {
+        let count = bounded_count(reader, wire_bytes)?;
+        let mut rows = Vec::with_capacity(count);
+        for _ in 0..count {
+            rows.push(decode_row(reader)?);
+        }
+        Ok(rows)
     }
 
-    let type_count = bounded_count(&mut reader, PUBLIC_TYPE_WIRE_BYTES)?;
-    let mut public_types = Vec::with_capacity(type_count);
-    for _ in 0..type_count {
-        let type_id = reader.u64()?;
-        let kind = decode_public_type_kind(&mut reader)?;
-        let flags = reader.u8()?;
-        let bit_width = reader.u16()?;
-        let name_index = reader.u32()?;
-        let byte_size = reader.u32()?;
-        let align = reader.u32()?;
-        public_types.push(PublicTypeSummary {
-            type_id,
-            kind,
-            flags,
-            bit_width,
-            name_index,
-            byte_size,
-            align,
-        });
-    }
+    let public_decls = decode_fixed_table(&mut reader, PUBLIC_DECL_WIRE_BYTES, |reader| {
+        Ok(PublicDeclSummary {
+            decl_id: reader.u64()?,
+            kind: decode_public_decl_kind(reader)?,
+            name_index: reader.u32()?,
+            flags: reader.u32()?,
+            first_member: reader.u32()?,
+            member_count: reader.u32()?,
+            abi_hash: reader.u64()?,
+        })
+    })?;
 
-    let field_count = bounded_count(&mut reader, PUBLIC_FIELD_WIRE_BYTES)?;
-    let mut public_fields = Vec::with_capacity(field_count);
-    for _ in 0..field_count {
-        public_fields.push(PublicFieldSummary {
+    let public_types = decode_fixed_table(&mut reader, PUBLIC_TYPE_WIRE_BYTES, |reader| {
+        Ok(PublicTypeSummary {
+            type_id: reader.u64()?,
+            kind: decode_public_type_kind(reader)?,
+            flags: reader.u8()?,
+            bit_width: reader.u16()?,
+            name_index: reader.u32()?,
+            byte_size: reader.u32()?,
+            align: reader.u32()?,
+        })
+    })?;
+
+    let public_fields = decode_fixed_table(&mut reader, PUBLIC_FIELD_WIRE_BYTES, |reader| {
+        Ok(PublicFieldSummary {
             field_id: reader.u64()?,
             name_index: reader.u32()?,
             type_id: reader.u64()?,
             byte_offset: reader.u32()?,
             byte_size: reader.u32()?,
             flags: reader.u32()?,
-        });
-    }
+        })
+    })?;
 
     let machine_count = bounded_count(&mut reader, MACHINE_SUMMARY_WIRE_BYTES)?;
     let mut machine_summaries = Vec::with_capacity(machine_count);
@@ -1581,20 +1574,37 @@ fn encode_raw_summary(summary: &InterfaceSummarySection) -> Result<Vec<u8>, Inte
         writer.string("interface summary identity", entry)?;
     }
 
-    writer.len("public declarations", summary.public_decls.len())?;
-    for declaration in &summary.public_decls {
-        writer.bytes(&declaration_bytes(declaration));
+    fn write_fixed_table<T, const N: usize>(
+        writer: &mut Writer,
+        label: &'static str,
+        rows: &[T],
+        encode_row: impl Fn(&T) -> [u8; N],
+    ) -> Result<(), InterfaceSummaryError> {
+        writer.len(label, rows.len())?;
+        for row in rows {
+            writer.bytes(&encode_row(row));
+        }
+        Ok(())
     }
 
-    writer.len("public types", summary.public_types.len())?;
-    for value_type in &summary.public_types {
-        writer.bytes(&type_bytes(value_type));
-    }
-
-    writer.len("public fields", summary.public_fields.len())?;
-    for field in &summary.public_fields {
-        writer.bytes(&field_bytes(field));
-    }
+    write_fixed_table(
+        &mut writer,
+        "public declarations",
+        &summary.public_decls,
+        declaration_bytes,
+    )?;
+    write_fixed_table(
+        &mut writer,
+        "public types",
+        &summary.public_types,
+        type_bytes,
+    )?;
+    write_fixed_table(
+        &mut writer,
+        "public fields",
+        &summary.public_fields,
+        field_bytes,
+    )?;
 
     writer.len("machine summaries", summary.machine_summaries.len())?;
     for (machine, digest) in summary

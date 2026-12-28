@@ -1,6 +1,8 @@
 // Tests wire round-trips and receiving-side validation for `GlobalDescriptorTable` load/store operands and service ceilings.
 
-use super::entry_tests::{identity_table, unit_machine};
+use super::entry_tests::{
+    identity_table, plain_structural_parameter, plain_structural_type, unit_machine,
+};
 use crate::{decode_module, encode_module};
 use semantic_vocabulary::{
     MachineId, OperationId, PlaceId, ServiceId, StructuralPlaceKind, StructuralTypeId,
@@ -22,22 +24,17 @@ fn descriptor_module(operation: GlobalDescriptorTableOperation) -> TerminalModul
         .types
         .structural_types
         .push(StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            requires: Vec::new(),
-            id: carrier,
-            identity: TerminalIdentityIndex(3),
-            quotient_carrier: None,
-            owns_linear_claim: false,
-            multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+            multiplicity: StructuralMultiplicity::Affine,
             no_code_affine_cleanup: true,
             descriptor_cleanup: true,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
-                capacity: 10,
-                access: Some(StructuralAccess::MutableBorrow),
-            }),
+            ..plain_structural_type(
+                1,
+                3,
+                StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
+                    capacity: 10,
+                    access: Some(StructuralAccess::MutableBorrow),
+                }),
+            )
         });
     let place = PlaceId::new(1).unwrap();
     let mut machine = unit_machine(machine_id);
@@ -45,18 +42,10 @@ fn descriptor_module(operation: GlobalDescriptorTableOperation) -> TerminalModul
     machine
         .parameter_order
         .push(BoundaryParameterKind::Structural);
-    machine
-        .structural_parameters
-        .push(StructuralParameterDeclaration {
-            place,
-            position: 0,
-            structural_type: carrier,
-            multiplicity: StructuralMultiplicity::Affine,
-            access: StructuralAccess::MutableBorrow,
-            qualifications: vec![],
-            projected_qualifications: vec![],
-            additional_input_qualifications: Vec::new(),
-        });
+    let mut parameter =
+        plain_structural_parameter(place, 0, carrier, StructuralAccess::MutableBorrow);
+    parameter.multiplicity = StructuralMultiplicity::Affine;
+    machine.structural_parameters.push(parameter);
     machine.structural_places.push(StructuralPlaceDeclaration {
         id: place,
         kind: StructuralPlaceKind::Parameter { position: 0 },

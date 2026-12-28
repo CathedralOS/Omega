@@ -678,41 +678,9 @@ fn find_by_key_from<T, K: Copy + Ord>(
     target: K,
     key: impl Fn(&T) -> K,
 ) -> Option<usize> {
-    let tail = items.get(start..)?;
-    let (first, rest) = tail.split_first()?;
-    match key(first).cmp(&target) {
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Equal => return Some(start),
-        std::cmp::Ordering::Less => {}
-    }
-    let (last, middle) = rest.split_last()?;
-    match key(last).cmp(&target) {
-        std::cmp::Ordering::Less => return None,
-        std::cmp::Ordering::Equal => return Some(items.len() - 1),
-        std::cmp::Ordering::Greater => {}
-    }
-    middle
-        .binary_search_by_key(&target, key)
-        .ok()
-        .map(|offset| start + 1 + offset)
+    crate::sorted_lookup::find_index_by_key_from(items, start, &target, key)
 }
 
 fn contains_sorted_key<T: Copy + Ord>(values: &[T], target: T) -> bool {
-    let Some((&first, rest)) = values.split_first() else {
-        return false;
-    };
-    match target.cmp(&first) {
-        std::cmp::Ordering::Less => return false,
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Greater => {}
-    }
-    let Some((&last, middle)) = rest.split_last() else {
-        return false;
-    };
-    match target.cmp(&last) {
-        std::cmp::Ordering::Greater => return false,
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Less => {}
-    }
-    middle.binary_search(&target).is_ok()
+    crate::sorted_lookup::contains_sorted(values, &target)
 }

@@ -687,25 +687,41 @@ impl<T> TermTableScratch<T> {
     }
 }
 
+#[cold]
+#[inline(never)]
+pub(crate) fn reject_three_node_pair_handles(
+    reader: &mut Reader<'_>,
+    label: &'static str,
+) -> CodecError {
+    let first_handle = match reader.u32() {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    if first_handle != 0 {
+        return if first_handle >= 2 {
+            CodecError::TermTableForwardReference(label)
+        } else {
+            CodecError::NonCanonicalTermTable(label)
+        };
+    }
+    let second_handle = match reader.u32() {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    if second_handle >= 2 {
+        CodecError::TermTableForwardReference(label)
+    } else {
+        CodecError::NonCanonicalTermTable(label)
+    }
+}
+
 /// Decodes a table that must hold exactly one root using caller-owned reusable scratch.
+#[inline]
 pub fn decode_term_table_in<E: TermEncoding>(
     reader: &mut Reader<'_>,
     scratch: &mut TermTableScratch<E::Term>,
 ) -> Result<E::Term, CodecError> {
-    let count = bounded_count(reader, 1)?;
-    if count == 0 {
-        return Err(CodecError::NonCanonicalTermTable(E::LABEL));
-    }
-    if count == 1 {
-        let mut children = TableChildren {
-            pending_rows: None,
-            pending_terms: None,
-            row: 0,
-            label: E::LABEL,
-        };
-        return E::read_row(reader, &mut children);
-    }
-    decode_term_table_in_with_count::<E>(reader, count, scratch)
+    decode_term_table_with_scratch(reader, E::LABEL, scratch, E::read_row)
 }
 
 /// Decodes a multi-row table whose row count has already been read and checked (`count > 1`).
@@ -715,33 +731,7 @@ pub fn decode_term_table_in_with_count<E: TermEncoding>(
     count: usize,
     scratch: &mut TermTableScratch<E::Term>,
 ) -> Result<E::Term, CodecError> {
-    let count_u32 = u32::try_from(count).map_err(|_| CodecError::CollectionTooLong(E::LABEL))?;
-    scratch.clear();
-    let extra = count.min(256);
-    if scratch.pending_terms.capacity() < extra {
-        scratch.pending_terms.reserve(extra);
-    }
-    if scratch.pending_rows.capacity() < extra {
-        scratch.pending_rows.reserve(extra);
-    }
-    for row in 0..count_u32 {
-        let mut children = TableChildren {
-            pending_rows: Some(&mut scratch.pending_rows),
-            pending_terms: Some(&mut scratch.pending_terms),
-            row,
-            label: E::LABEL,
-        };
-        let term = E::read_row(reader, &mut children)?;
-        scratch.pending_rows.push(row);
-        scratch.pending_terms.push(term);
-    }
-    match (
-        scratch.pending_terms.pop(),
-        scratch.pending_terms.is_empty(),
-    ) {
-        (Some(root), true) => Ok(root),
-        _ => Err(CodecError::NonCanonicalTermTable(E::LABEL)),
-    }
+    decode_term_table_with_count_and_scratch(reader, count, E::LABEL, scratch, E::read_row)
 }
 
 /// Decodes a table that must hold exactly one root using reusable caller-owned scratch
@@ -885,41 +875,8 @@ pub fn decode_term_table_arc_with_root_flag_and_scratch<T>(
 
 /// Decodes a table that must hold exactly one root.
 pub fn decode_term_table<E: TermEncoding>(reader: &mut Reader<'_>) -> Result<E::Term, CodecError> {
-    let count = bounded_count(reader, 1)?;
-    if count == 0 {
-        return Err(CodecError::NonCanonicalTermTable(E::LABEL));
-    }
-    if count == 1 {
-        let mut children = TableChildren {
-            pending_rows: None,
-            pending_terms: None,
-            row: 0,
-            label: E::LABEL,
-        };
-        return E::read_row(reader, &mut children);
-    }
     let mut scratch = TermTableScratch::new();
-    let extra = count.min(32);
-    scratch.pending_terms.reserve(extra);
-    for row in 0..count {
-        let row = u32::try_from(row).map_err(|_| CodecError::CollectionTooLong(E::LABEL))?;
-        let mut children = TableChildren {
-            pending_rows: Some(&mut scratch.pending_rows),
-            pending_terms: Some(&mut scratch.pending_terms),
-            row,
-            label: E::LABEL,
-        };
-        let term = E::read_row(reader, &mut children)?;
-        scratch.pending_rows.push(row);
-        scratch.pending_terms.push(term);
-    }
-    match (
-        scratch.pending_terms.pop(),
-        scratch.pending_terms.is_empty(),
-    ) {
-        (Some(root), true) => Ok(root),
-        _ => Err(CodecError::NonCanonicalTermTable(E::LABEL)),
-    }
+    decode_term_table_in::<E>(reader, &mut scratch)
 }
 
 #[cfg(test)]

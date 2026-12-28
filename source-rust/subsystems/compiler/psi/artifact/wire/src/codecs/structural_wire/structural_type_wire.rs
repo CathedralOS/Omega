@@ -504,34 +504,45 @@ pub(crate) fn decode_authored_field_storage(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::semantic_module::entry_tests::{
+        plain_structural_case, plain_structural_field, plain_structural_type,
+    };
     use semantic_vocabulary::{
         AuthoredFieldStorage, AuthoredRecordStorage, IntegerSign, IntegerType, ScalarType,
-        StructuralFieldId, StructuralTypeId,
+        StructuralTypeId,
     };
-    use terminal_psi::{BindingRelevance, StructuralFieldDeclaration, StructuralFieldType};
+    use terminal_psi::StructuralFieldType;
+
+    fn plain_record(storage: StructuralRecordStorage) -> StructuralTypeDeclaration {
+        plain_structural_type(
+            1,
+            1,
+            StructuralTypeShape::Record {
+                storage,
+                fields: Vec::new(),
+            },
+        )
+    }
 
     fn invariant_record(storage: StructuralRecordStorage) -> StructuralTypeDeclaration {
         StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
             requires: vec![
                 semantic_vocabulary::Proposition::Truth,
                 semantic_vocabulary::Proposition::Falsehood,
             ],
-            quotient_carrier: None,
-            owns_linear_claim: false,
             no_code_affine_cleanup: true,
-            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            id: StructuralTypeId::new(1).unwrap(),
-            identity: TerminalIdentityIndex(1),
-            shape: StructuralTypeShape::Record {
-                storage,
-                fields: Vec::new(),
-            },
+            ..plain_record(storage)
         }
+    }
+
+    fn round_trip_type(declaration: &StructuralTypeDeclaration) -> Vec<u8> {
+        let mut writer = Writer::default();
+        encode_structural_type(&mut writer, declaration).unwrap();
+        let bytes = writer.finish();
+        let mut reader = Reader::new(&bytes);
+        assert_eq!(decode_structural_type(&mut reader).unwrap(), *declaration);
+        assert_eq!(reader.remaining(), 0);
+        bytes
     }
 
     fn shape_offset(bytes: &[u8]) -> usize {
@@ -571,12 +582,7 @@ mod tests {
                         .collect(),
                 }
             });
-            let mut writer = Writer::default();
-            encode_structural_type(&mut writer, &declaration).unwrap();
-            let bytes = writer.finish();
-            let mut reader = Reader::new(&bytes);
-            assert_eq!(decode_structural_type(&mut reader).unwrap(), declaration);
-            assert_eq!(reader.remaining(), 0);
+            let bytes = round_trip_type(&declaration);
             assert!(!encodings.contains(&bytes));
             encodings.push(bytes);
         }
@@ -598,57 +604,33 @@ mod tests {
             StructuralRecordStorage::Accessor(geometry),
         ] {
             let declaration = invariant_record(storage);
-            let mut writer = Writer::default();
-            encode_structural_type(&mut writer, &declaration).unwrap();
-            let wrapped = writer.finish();
+            let wrapped = round_trip_type(&declaration);
             let offset = shape_offset(&wrapped);
             assert_eq!(wrapped[offset], RECORD_WITH_REQUIRES);
-            let mut reader = Reader::new(&wrapped);
-            assert_eq!(decode_structural_type(&mut reader).unwrap(), declaration);
-            assert_eq!(reader.remaining(), 0);
 
             let mut plain = declaration;
             plain.requires.clear();
-            let mut writer = Writer::default();
-            encode_structural_type(&mut writer, &plain).unwrap();
-            let ordinary = writer.finish();
+            let ordinary = round_trip_type(&plain);
             assert_eq!(wrapped[..offset], ordinary[..offset]);
             assert_eq!(wrapped[offset + 1..ordinary.len() + 1], ordinary[offset..]);
         }
 
         let mut sum = invariant_record(StructuralRecordStorage::Packed);
         sum.declaration_identity = TerminalIdentityIndex(17);
-        sum.shape = StructuralTypeShape::Sum {
-            cases: vec![terminal_psi::StructuralCaseDeclaration {
-                declaration_identity: TerminalIdentityIndex(18),
-                id: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
-                identity: TerminalIdentityIndex(2),
-                fields: vec![StructuralFieldDeclaration {
-                    declaration_identity: TerminalIdentityIndex(19),
-                    inline_carrier: None,
-                    id: StructuralFieldId::new(1).unwrap(),
-                    identity: TerminalIdentityIndex(3),
-                    relevance: BindingRelevance::Relevant,
-                    field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
-                    storage: None,
-                }],
-            }],
-        };
-        let mut writer = Writer::default();
-        encode_structural_type(&mut writer, &sum).unwrap();
-        let bytes = writer.finish();
+        let mut field =
+            plain_structural_field(1, 3, StructuralFieldType::Scalar(ScalarType::Boolean));
+        field.declaration_identity = TerminalIdentityIndex(19);
+        let mut case = plain_structural_case(1, 2, vec![field]);
+        case.declaration_identity = TerminalIdentityIndex(18);
+        sum.shape = StructuralTypeShape::Sum { cases: vec![case] };
+        let bytes = round_trip_type(&sum);
         assert_eq!(bytes[shape_offset(&bytes)], SUM_WITH_REQUIRES);
-        let mut reader = Reader::new(&bytes);
-        assert_eq!(decode_structural_type(&mut reader).unwrap(), sum);
-        assert_eq!(reader.remaining(), 0);
     }
 
     #[test]
     fn record_requires_refuse_nonrecords_empty_clauses_and_truncation() {
         let declaration = invariant_record(StructuralRecordStorage::Packed);
-        let mut writer = Writer::default();
-        encode_structural_type(&mut writer, &declaration).unwrap();
-        let bytes = writer.finish();
+        let bytes = round_trip_type(&declaration);
         let offset = shape_offset(&bytes);
         for tag in [RECORD_WITH_REQUIRES, SUM_WITH_REQUIRES, 2, 6, 19] {
             let mut wrong = bytes.clone();
@@ -665,9 +647,7 @@ mod tests {
         }
         let mut plain = declaration;
         plain.requires.clear();
-        let mut writer = Writer::default();
-        encode_structural_type(&mut writer, &plain).unwrap();
-        let mut empty = writer.finish();
+        let mut empty = round_trip_type(&plain);
         empty.insert(offset, RECORD_WITH_REQUIRES);
         let mut writer = Writer::default();
         writer.len("test empty clauses", 0).unwrap();
@@ -689,29 +669,11 @@ mod tests {
             terminal_psi::StructuralMultiplicity::Linear,
         ] {
             let declaration = StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                requires: Vec::new(),
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                no_code_affine_cleanup: false,
                 descriptor_cleanup: true,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
                 multiplicity,
-                scalar_restriction: None,
-                id: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
-                identity: terminal_psi::TerminalIdentityIndex(1),
-                shape: StructuralTypeShape::Record {
-                    fields: Vec::new(),
-                    storage: terminal_psi::StructuralRecordStorage::Packed,
-                },
+                ..plain_record(StructuralRecordStorage::Packed)
             };
-            let mut writer = Writer::default();
-            encode_structural_type(&mut writer, &declaration).unwrap();
-            let bytes = writer.finish();
-            let mut reader = Reader::new(&bytes);
-            assert_eq!(decode_structural_type(&mut reader).unwrap(), declaration);
-            assert_eq!(reader.remaining(), 0);
+            let bytes = round_trip_type(&declaration);
             assert!(!encodings.contains(&bytes));
             let position = shape_offset(&bytes) - 2;
             for tag in [0, 4, 255] {
@@ -735,29 +697,11 @@ mod tests {
         let mut encodings = Vec::new();
         for owns_linear_claim in [false, true] {
             let declaration = StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                requires: Vec::new(),
-                quotient_carrier: None,
                 owns_linear_claim,
-                no_code_affine_cleanup: false,
                 multiplicity: terminal_psi::StructuralMultiplicity::Linear,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                scalar_restriction: None,
-                id: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
-                identity: terminal_psi::TerminalIdentityIndex(1),
-                shape: StructuralTypeShape::Record {
-                    fields: Vec::new(),
-                    storage: terminal_psi::StructuralRecordStorage::Packed,
-                },
+                ..plain_record(StructuralRecordStorage::Packed)
             };
-            let mut writer = Writer::default();
-            encode_structural_type(&mut writer, &declaration).unwrap();
-            let bytes = writer.finish();
-            let mut reader = Reader::new(&bytes);
-            assert_eq!(decode_structural_type(&mut reader).unwrap(), declaration);
-            assert_eq!(reader.remaining(), 0);
+            let bytes = round_trip_type(&declaration);
             assert!(!encodings.contains(&bytes));
             encodings.push(bytes);
         }
@@ -777,49 +721,34 @@ mod tests {
     fn authored_record_geometry_round_trips_without_widening_its_scalar() {
         let stored =
             ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 8).expect("signed byte"));
+        let mut field = plain_structural_field(
+            1,
+            16,
+            StructuralFieldType::Scalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Signed, 64).expect("logical integer"),
+            )),
+        );
+        field.storage = Some(AuthoredFieldStorage::Scalar {
+            byte_offset: 0,
+            stored_scalar: Some(stored),
+        });
         let declaration = StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            requires: Vec::new(),
-            quotient_carrier: None,
-            owns_linear_claim: false,
             no_code_affine_cleanup: true,
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,
             descriptor_cleanup: true,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            id: StructuralTypeId::new(1).expect("record identity"),
-            identity: terminal_psi::TerminalIdentityIndex(15),
-            shape: StructuralTypeShape::Record {
-                storage: StructuralRecordStorage::Authored(AuthoredRecordStorage {
-                    byte_size: 1,
-                    byte_alignment: 1,
-                }),
-                fields: vec![StructuralFieldDeclaration {
-                    declaration_identity: Default::default(),
-                    inline_carrier: None,
-                    id: StructuralFieldId::new(1).expect("field identity"),
-                    identity: terminal_psi::TerminalIdentityIndex(16),
-                    relevance: BindingRelevance::Relevant,
-                    field_type: StructuralFieldType::Scalar(ScalarType::Integer(
-                        IntegerType::new(IntegerSign::Signed, 64).expect("logical integer"),
-                    )),
-                    storage: Some(AuthoredFieldStorage::Scalar {
-                        byte_offset: 0,
-                        stored_scalar: Some(stored),
+            ..plain_structural_type(
+                1,
+                15,
+                StructuralTypeShape::Record {
+                    storage: StructuralRecordStorage::Authored(AuthoredRecordStorage {
+                        byte_size: 1,
+                        byte_alignment: 1,
                     }),
-                }],
-            },
+                    fields: vec![field],
+                },
+            )
         };
-        let mut writer = Writer::default();
-        encode_structural_type(&mut writer, &declaration).expect("encode record");
-        let bytes = writer.finish();
-        let mut reader = Reader::new(&bytes);
-        assert_eq!(
-            decode_structural_type(&mut reader).expect("decode record"),
-            declaration
-        );
-        assert_eq!(reader.remaining(), 0);
+        round_trip_type(&declaration);
     }
 
     #[test]

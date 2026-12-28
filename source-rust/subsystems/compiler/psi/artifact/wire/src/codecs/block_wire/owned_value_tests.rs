@@ -2,12 +2,24 @@
 // native borrows, and empty-elimination terminators.
 
 use super::{Reader, Writer, decode_operation, encode_operation};
+use crate::semantic_module::entry_tests::plain_structural_result;
 use semantic_vocabulary::{ClaimId, OperationId, PlaceId, StructuralDomainId, StructuralTypeId};
 use terminal_psi::{
     Operation, OperationKind, OperationResult, StructuralAccess, StructuralArgument,
     StructuralMultiplicity, StructuralOperationResult, StructuralPathQualification,
     StructuralPathSegment, StructuralResultClaimBinding, TerminalIdentityIndex,
 };
+
+fn round_trip_kind(expected_tag: u8, kind: OperationKind) -> Vec<u8> {
+    let mut writer = Writer::default();
+    super::encode_operation_kind(&mut writer, kind.clone()).unwrap();
+    let bytes = writer.finish();
+    assert_eq!(bytes[0], expected_tag);
+    let mut reader = Reader::new(&bytes);
+    assert_eq!(super::decode_operation_kind(&mut reader).unwrap(), kind);
+    assert_eq!(reader.remaining(), 0);
+    bytes
+}
 
 #[test]
 fn mutable_omission_wire_round_trips_record_and_case_field_occupancy() {
@@ -48,17 +60,8 @@ fn mutable_omission_wire_round_trips_record_and_case_field_occupancy() {
             },
         ),
     ] {
-        let mut writer = Writer::default();
-        super::encode_operation_kind(&mut writer, operation.clone()).unwrap();
-        let bytes = writer.finish();
-        assert_eq!(bytes[0], tag);
+        let bytes = round_trip_kind(tag, operation);
         assert_eq!(bytes.last(), Some(&3));
-        let mut reader = Reader::new(&bytes);
-        assert_eq!(
-            super::decode_operation_kind(&mut reader).unwrap(),
-            operation
-        );
-        assert_eq!(reader.remaining(), 0);
     }
 }
 
@@ -87,16 +90,7 @@ fn native_borrow_wire_preserves_address_or_projected_shared_descriptor() {
         ),
         (146, OperationKind::UpgradeMutability { source: descriptor }),
     ] {
-        let mut writer = Writer::default();
-        super::encode_operation_kind(&mut writer, operation.clone()).unwrap();
-        let bytes = writer.finish();
-        assert_eq!(bytes[0], tag);
-        let mut reader = Reader::new(&bytes);
-        assert_eq!(
-            super::decode_operation_kind(&mut reader).unwrap(),
-            operation
-        );
-        assert_eq!(reader.remaining(), 0);
+        round_trip_kind(tag, operation);
     }
 }
 
@@ -149,8 +143,7 @@ fn placed_reference_wire_preserves_owner_roles_and_backing_kind() {
         granted: StructuralDomainId::new(9).unwrap(),
         resident: StructuralDomainId::new(10).unwrap(),
     };
-    let mut encodings = Vec::new();
-    for roles in [
+    let encodings: Vec<_> = [
         None,
         Some(resident),
         Some(terminal_psi::ResidentReferenceSource {
@@ -158,20 +151,18 @@ fn placed_reference_wire_preserves_owner_roles_and_backing_kind() {
             length: resident.base,
             ..resident
         }),
-    ] {
-        let kind = OperationKind::EstablishAccessReference {
-            source: source.clone(),
-            resident: roles,
-        };
-        let mut writer = Writer::default();
-        super::encode_operation_kind(&mut writer, kind.clone()).unwrap();
-        let bytes = writer.finish();
-        assert_eq!(bytes[0], 120);
-        let mut reader = Reader::new(&bytes);
-        assert_eq!(super::decode_operation_kind(&mut reader).unwrap(), kind);
-        assert_eq!(reader.remaining(), 0);
-        encodings.push(bytes);
-    }
+    ]
+    .into_iter()
+    .map(|roles| {
+        round_trip_kind(
+            120,
+            OperationKind::EstablishAccessReference {
+                source: source.clone(),
+                resident: roles,
+            },
+        )
+    })
+    .collect();
     assert_ne!(encodings[0], encodings[1]);
     assert_ne!(encodings[1], encodings[2]);
 }
@@ -188,16 +179,12 @@ fn consuming_decomposition_has_its_own_tag_and_exact_subject() {
             path,
             access: StructuralAccess::Owned,
         };
-        let kind = OperationKind::DecomposeStructuralValue {
-            subject: subject.clone(),
-        };
-        let mut writer = Writer::default();
-        super::encode_operation_kind(&mut writer, kind.clone()).unwrap();
-        let bytes = writer.finish();
-        assert_eq!(bytes[0], 140);
-        let mut reader = Reader::new(&bytes);
-        assert_eq!(super::decode_operation_kind(&mut reader).unwrap(), kind);
-        assert_eq!(reader.remaining(), 0);
+        let bytes = round_trip_kind(
+            140,
+            OperationKind::DecomposeStructuralValue {
+                subject: subject.clone(),
+            },
+        );
         let mut moved = Writer::default();
         super::encode_operation_kind(
             &mut moved,
@@ -213,35 +200,29 @@ fn consuming_decomposition_has_its_own_tag_and_exact_subject() {
 #[test]
 fn owned_value_wire_preserves_projected_source_and_claim_identity() {
     let path = vec![StructuralPathSegment::Field(TerminalIdentityIndex(4))];
-    let operation = Operation {
-        id: OperationId::new(9).unwrap(),
-        static_reach_binding: None,
-        required_contract: None,
-        suspension_crossing: None,
-        kind: OperationKind::MoveStructuralValue {
-            source: StructuralArgument {
-                place: PlaceId::new(2).unwrap(),
-                path,
-                access: StructuralAccess::Owned,
-            },
-        },
-        result: OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-            place: PlaceId::new(3).unwrap(),
-            structural_type: StructuralTypeId::new(1).unwrap(),
+    let operation = Operation::unsuspended(
+        OperationId::new(9).unwrap(),
+        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             multiplicity: StructuralMultiplicity::Linear,
             qualifications: vec![StructuralDomainId::new(5).unwrap()],
             projected_qualifications: vec![StructuralPathQualification {
                 path: [StructuralPathSegment::Field(TerminalIdentityIndex(6))].into(),
                 domain: StructuralDomainId::new(7).unwrap(),
             }],
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
             claims: vec![StructuralResultClaimBinding {
                 claim: ClaimId::new(8).unwrap(),
                 path: [].into(),
             }],
+            ..plain_structural_result(PlaceId::new(3).unwrap(), StructuralTypeId::new(1).unwrap())
         })),
-    };
+        OperationKind::MoveStructuralValue {
+            source: StructuralArgument {
+                place: PlaceId::new(2).unwrap(),
+                path,
+                access: StructuralAccess::Owned,
+            },
+        },
+    );
     let mut writer = Writer::default();
     encode_operation(&mut writer, &operation).unwrap();
     let bytes = writer.finish();

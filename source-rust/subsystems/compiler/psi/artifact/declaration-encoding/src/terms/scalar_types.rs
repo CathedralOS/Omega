@@ -129,26 +129,35 @@ pub fn encode_integer_value(writer: &mut Writer, value: IntegerValue) {
 }
 
 #[inline(always)]
+pub(crate) fn decode_fixed_integer_type_bytes(
+    sign_byte: u8,
+    low_byte: u8,
+    high_byte: u8,
+) -> Option<IntegerType> {
+    let sign = match sign_byte {
+        1 => IntegerSign::Signed,
+        2 => IntegerSign::Unsigned,
+        _ => return None,
+    };
+    let bits = u16::from_le_bytes([low_byte, high_byte]);
+    if (1..=128).contains(&bits) {
+        IntegerType::new(sign, bits).ok()
+    } else {
+        None
+    }
+}
+
+#[inline(always)]
 pub fn decode_scalar_type(reader: &mut Reader<'_>) -> Result<ScalarType, CodecError> {
     if let Some(chunk) = reader.peek_chunk::<4>()
         && chunk[0] == 2
-        && (chunk[1] == 1 || chunk[1] == 2)
+        && let Some(integer) = decode_fixed_integer_type_bytes(chunk[1], chunk[2], chunk[3])
     {
-        let bits = u16::from_le_bytes([chunk[2], chunk[3]]);
-        if (1..=128).contains(&bits) {
-            let sign = if chunk[1] == 1 {
-                IntegerSign::Signed
-            } else {
-                IntegerSign::Unsigned
-            };
-            if let Ok(integer) = IntegerType::new(sign, bits) {
-                reader.skip(4);
-                if reader.tracks_integer_types() {
-                    record_tracked_integer_type(reader, integer)?;
-                }
-                return Ok(ScalarType::Integer(integer));
-            }
+        reader.skip(4);
+        if reader.tracks_integer_types() {
+            record_tracked_integer_type(reader, integer)?;
         }
+        return Ok(ScalarType::Integer(integer));
     }
     Ok(match reader.u8()? {
         1 => ScalarType::Boolean,
@@ -180,23 +189,13 @@ pub fn decode_ieee_float_value(reader: &mut Reader<'_>) -> Result<IeeeFloatValue
 #[inline(always)]
 pub fn decode_integer_type(reader: &mut Reader<'_>) -> Result<IntegerType, CodecError> {
     if let Some(chunk) = reader.peek_chunk::<3>()
-        && (chunk[0] == 1 || chunk[0] == 2)
+        && let Some(integer) = decode_fixed_integer_type_bytes(chunk[0], chunk[1], chunk[2])
     {
-        let bits = u16::from_le_bytes([chunk[1], chunk[2]]);
-        if (1..=128).contains(&bits) {
-            let sign = if chunk[0] == 1 {
-                IntegerSign::Signed
-            } else {
-                IntegerSign::Unsigned
-            };
-            if let Ok(integer) = IntegerType::new(sign, bits) {
-                reader.skip(3);
-                if reader.tracks_integer_types() {
-                    record_tracked_integer_type(reader, integer)?;
-                }
-                return Ok(integer);
-            }
+        reader.skip(3);
+        if reader.tracks_integer_types() {
+            record_tracked_integer_type(reader, integer)?;
         }
+        return Ok(integer);
     }
     let tag = reader.u8()?;
     let integer = match tag {

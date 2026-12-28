@@ -115,6 +115,46 @@ pub(crate) fn has_entry_claims(machine: &TerminalMachine, place: PlaceId) -> boo
             .any(|claim| claim.input.root == place)
 }
 
+pub(crate) fn machine_scalar_type(
+    machine: &TerminalMachine,
+    scalar_index: &terminal_semantics::MachineScalarIndex<'_>,
+    value_id: semantic_vocabulary::ValueId,
+) -> Option<ScalarType> {
+    terminal_semantics::ValueTypes::value_type(scalar_index, value_id).or_else(|| {
+        machine
+            .result
+            .scalar_ref()
+            .filter(|result| result.id == value_id)
+            .map(|result| result.scalar_type)
+    })
+}
+
+pub(crate) fn has_nonempty_identity(module: &TerminalModule, index: TerminalIdentityIndex) -> bool {
+    module
+        .identities
+        .text(index)
+        .is_some_and(|text| !text.is_empty())
+}
+
+pub(crate) fn find_structural_producer_result(
+    machine: &TerminalMachine,
+    place: PlaceId,
+    canonical_ids: bool,
+) -> Option<&terminal_psi::StructuralOperationResult> {
+    machine
+        .producing_operation(place)
+        .and_then(|(producer, _)| producer.result.structural())
+        .filter(|result| result.place == place)
+        .or_else(|| {
+            (!canonical_ids).then(|| {
+                machine
+                    .operations()
+                    .filter_map(|producer| producer.result.structural())
+                    .find(|result| result.place == place)
+            })?
+        })
+}
+
 pub(crate) fn is_fixed_u64(scalar: Option<ScalarType>) -> bool {
     matches!(
         scalar,
@@ -489,6 +529,12 @@ pub(crate) fn validate_structural_foundation(
     }
     terminal_semantics::references::validate_provider_reference_outputs_in(analyses)
         .map_err(CodecError::MalformedStructuralFoundation)?;
+    let has_nonempty_identity = |identity| {
+        module
+            .identities
+            .text(identity)
+            .is_some_and(|text| !text.is_empty())
+    };
     for row in &module.interfaces.provider_instance_requirements {
         if std::iter::once(row.template)
             .chain(
@@ -496,26 +542,15 @@ pub(crate) fn validate_structural_foundation(
                     .iter()
                     .map(|instance| instance.requirement_identity),
             )
-            .any(|identity| {
-                !module
-                    .identities
-                    .text(identity)
-                    .is_some_and(|text| !text.is_empty())
-            })
+            .any(|identity| !has_nonempty_identity(identity))
         {
             return malformed(
                 "provider instance requirement has an empty or unknown callable identity",
             );
         }
         if let Some(owner) = &row.selecting_declaration {
-            if !module
-                .identities
-                .text(owner.identity())
-                .is_some_and(|text| !text.is_empty())
-                || !module
-                    .identities
-                    .text(row.source_candidate_identity)
-                    .is_some_and(|text| !text.is_empty())
+            if !has_nonempty_identity(owner.identity())
+                || !has_nonempty_identity(row.source_candidate_identity)
             {
                 return malformed(
                     "provider instance obligation lost its choosing declaration or realization template",
@@ -528,11 +563,7 @@ pub(crate) fn validate_structural_foundation(
         }
         for instance in &row.required_instances {
             if row.selecting_declaration.is_some() {
-                if !module
-                    .identities
-                    .text(instance.candidate_identity)
-                    .is_some_and(|text| !text.is_empty())
-                {
+                if !has_nonempty_identity(instance.candidate_identity) {
                     return malformed(
                         "checked provider obligation lost its closed realization identity",
                     );
@@ -543,20 +574,12 @@ pub(crate) fn validate_structural_foundation(
                 );
             }
             if (!instance.receiving_application.is_absent()
-                && (!module
-                    .identities
-                    .text(instance.declaration_application)
-                    .is_some_and(|text| !text.is_empty())
-                    || !module
-                        .identities
-                        .text(instance.receiving_application)
-                        .is_some_and(|text| !text.is_empty())))
-                || instance.receiving_region_arguments.iter().any(|identity| {
-                    !module
-                        .identities
-                        .text(*identity)
-                        .is_some_and(|text| !text.is_empty())
-                })
+                && (!has_nonempty_identity(instance.declaration_application)
+                    || !has_nonempty_identity(instance.receiving_application)))
+                || instance
+                    .receiving_region_arguments
+                    .iter()
+                    .any(|&identity| !has_nonempty_identity(identity))
                 || (instance.receiving_application.is_absent()
                     && (!instance.declaration_application.is_absent()
                         || !instance.receiving_region_arguments.is_empty()))
@@ -612,13 +635,7 @@ pub(crate) fn validate_structural_foundation(
     } else {
         None
     };
-    let workers = std::thread::available_parallelism()
-        .map_err(|_| {
-            CodecError::MalformedStructuralFoundation("machine validation worker count unavailable")
-        })?
-        .get()
-        .min(8);
-    if module.machines.len() < 128 || workers <= 1 {
+    let validate_lane = |assigned: &mut dyn Iterator<Item = (usize, &TerminalMachine)>| {
         let mut shared_transfer_analysis = shared_transfer_rows.as_ref().map(|rows| {
             analyses.analysis(
                 terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
@@ -633,19 +650,14 @@ pub(crate) fn validate_structural_foundation(
         });
         let reference_memberships =
             terminal_semantics::ReferenceResultMemberships::new_in(analyses);
-        for (slot, machine) in module.machines.iter().enumerate() {
-            let shared_transfer = match (
-                shared_transfer_rows.as_ref(),
-                shared_transfer_analysis.as_mut(),
-            ) {
-                (Some(rows), Some(analysis)) => Some((rows, analysis)),
-                _ => None,
-            };
-            let shared_views = match (shared_views_rows.as_ref(), shared_views_analysis.as_mut()) {
-                (Some(rows), Some(analysis)) => Some((rows, analysis)),
-                _ => None,
-            };
-            machine_foundations::validate_machine(
+        for (slot, machine) in assigned {
+            let shared_transfer = shared_transfer_rows
+                .as_ref()
+                .zip(shared_transfer_analysis.as_mut());
+            let shared_views = shared_views_rows
+                .as_ref()
+                .zip(shared_views_analysis.as_mut());
+            if let Err(error) = machine_foundations::validate_machine(
                 analyses,
                 machine,
                 &inhabitation,
@@ -653,15 +665,27 @@ pub(crate) fn validate_structural_foundation(
                 shared_transfer,
                 shared_views,
                 &reference_memberships,
-            )?;
+            ) {
+                return Some((slot, error));
+            }
+        }
+        None
+    };
+    let workers = std::thread::available_parallelism()
+        .map_err(|_| {
+            CodecError::MalformedStructuralFoundation("machine validation worker count unavailable")
+        })?
+        .get()
+        .min(8);
+    if module.machines.len() < 128 || workers <= 1 {
+        if let Some((_, error)) = validate_lane(&mut module.machines.iter().enumerate()) {
+            return Err(error);
         }
     } else {
         // Independent machine bodies share the frozen analyses. Stripe adjacent
         // machines across workers to distribute large bodies, but always return
         // the earliest refusal in wire order, regardless of completion order.
-        let shared_transfer_rows_ref = shared_transfer_rows.as_ref();
-        let shared_views_rows_ref = shared_views_rows.as_ref();
-        let transfer_counts_ref = &transfer_query_counts;
+        let validate_lane = &validate_lane;
         std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(workers);
             for lane in 0..workers {
@@ -671,53 +695,9 @@ pub(crate) fn validate_structural_foundation(
                     .enumerate()
                     .skip(lane)
                     .step_by(workers);
-                let inhabitation = &inhabitation;
                 handles.push(
                     std::thread::Builder::new()
-                        .spawn_scoped(scope, move || {
-                            let mut shared_transfer_analysis =
-                                shared_transfer_rows_ref.map(|rows| {
-                                    analyses.analysis(
-                                        terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-                                        rows,
-                                    )
-                                });
-                            let mut shared_views_analysis = shared_views_rows_ref.map(|rows| {
-                                analyses.analysis(
-                                    terminal_semantics::descriptor_results::DescriptorSlotKind::Views,
-                                    rows,
-                                )
-                            });
-                            let reference_memberships =
-                                terminal_semantics::ReferenceResultMemberships::new_in(analyses);
-                            assigned.find_map(|(slot, machine)| {
-                                let shared_transfer = match (
-                                    shared_transfer_rows_ref,
-                                    shared_transfer_analysis.as_mut(),
-                                ) {
-                                    (Some(rows), Some(analysis)) => Some((rows, analysis)),
-                                    _ => None,
-                                };
-                                let shared_views = match (
-                                    shared_views_rows_ref,
-                                    shared_views_analysis.as_mut(),
-                                ) {
-                                    (Some(rows), Some(analysis)) => Some((rows, analysis)),
-                                    _ => None,
-                                };
-                                machine_foundations::validate_machine(
-                                    analyses,
-                                    machine,
-                                    inhabitation,
-                                    transfer_counts_ref[slot],
-                                    shared_transfer,
-                                    shared_views,
-                                    &reference_memberships,
-                                )
-                                .err()
-                                .map(|error| (slot, error))
-                            })
-                        })
+                        .spawn_scoped(scope, move || validate_lane(&mut assigned))
                         .map_err(|_| {
                             CodecError::MalformedStructuralFoundation(
                                 "cannot start machine validation worker",
@@ -751,59 +731,22 @@ pub(crate) fn validate_structural_foundation(
     Ok(())
 }
 
-// Fast-path the sorted endpoints before binary-searching the interior slice so out-of-range
-// probes and single-element tables skip the search loop.
 fn contains_sorted_value<T: Copy + Ord>(values: &[T], target: T) -> bool {
-    let Some(&first) = values.first() else {
-        return false;
-    };
-    if target < first {
-        return false;
-    }
-    if target == first {
-        return true;
-    }
-    let last_index = values.len() - 1;
-    let last = values[last_index];
-    if target > last {
-        return false;
-    }
-    if target == last {
-        return true;
-    }
-    if last_index <= 1 {
-        return false;
-    }
-    values[1..last_index].binary_search(&target).is_ok()
+    crate::sorted_lookup::contains_sorted(values, &target)
 }
 
 fn validate_boundary_application_operations(module: &TerminalModule) -> Result<(), CodecError> {
     let demands = &module.interfaces.boundary_application_demands;
-    let Some(first_demand) = demands.first() else {
+    if demands.is_empty() {
         return Ok(());
-    };
-    let first_op = first_demand.terminal_operation();
-    let last_index = demands.len() - 1;
-    let last_op = demands[last_index].terminal_operation();
+    }
     let mut found = vec![false; demands.len()];
     for operation in module.operations() {
-        let op_id = operation.id;
-        if op_id < first_op || op_id > last_op {
-            continue;
-        }
-        let ordinal = if op_id == first_op {
-            Some(0)
-        } else if op_id == last_op {
-            Some(last_index)
-        } else if last_index <= 1 {
-            None
-        } else {
-            demands[1..last_index]
-                .binary_search_by_key(&op_id, |demand| demand.terminal_operation())
-                .ok()
-                .map(|offset| 1 + offset)
-        };
-        if let Some(ordinal) = ordinal {
+        if let Some(ordinal) =
+            crate::sorted_lookup::find_index_by_key(demands, &operation.id, |demand| {
+                demand.terminal_operation()
+            })
+        {
             if found[ordinal] {
                 return malformed("boundary application names a repeated operation");
             }
@@ -847,37 +790,23 @@ fn validate_callback_registrars(module: &TerminalModule) -> Result<(), CodecErro
         }
         registrars.dedup();
     }
-    let first_registrar = registrars[0];
-    let last_index = registrars.len() - 1;
-    let last_registrar = registrars[last_index];
+    let first_machine = registrars[0].0;
+    let last_machine = registrars[registrars.len() - 1].0;
     let mut matched = vec![false; registrars.len()];
     let mut remaining = registrars.len();
     'machines: for machine in &module.machines {
-        if machine.id < first_registrar.0 || machine.id > last_registrar.0 {
+        if machine.id < first_machine || machine.id > last_machine {
             continue;
         }
         for operation in machine.operations() {
             if !matches!(operation.kind, OperationKind::BoundaryCall { .. }) {
                 continue;
             }
-            let key = (machine.id, operation.id);
-            if key < first_registrar || key > last_registrar {
-                continue;
-            }
-            let index = if key == first_registrar {
-                Some(0)
-            } else if key == last_registrar {
-                Some(last_index)
-            } else if last_index <= 1 {
-                None
-            } else {
-                registrars[1..last_index]
-                    .binary_search(&key)
-                    .ok()
-                    .map(|offset| 1 + offset)
-            };
-            if let Some(index) = index
-                && !matched[index]
+            if let Some(index) = crate::sorted_lookup::find_index_by_key(
+                &registrars,
+                &(machine.id, operation.id),
+                |&entry| entry,
+            ) && !matched[index]
             {
                 matched[index] = true;
                 remaining -= 1;
@@ -953,24 +882,15 @@ fn validate_structural_type_graph(
 #[test]
 fn shared_storage_graph_preserves_codec_cycle_rejection() {
     let id = StructuralTypeId::new(29).unwrap();
-    let declaration = terminal_psi::StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        id,
-        identity: terminal_psi::TerminalIdentityIndex(1),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: false,
-        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        shape: StructuralTypeShape::FixedArray {
+    let mut declaration = crate::semantic_module::entry_tests::plain_structural_type(
+        29,
+        1,
+        StructuralTypeShape::FixedArray {
             element: id,
             length: terminal_psi::ArrayExtent::Literal(1),
         },
-    };
+    );
+    declaration.multiplicity = terminal_psi::StructuralMultiplicity::Affine;
     assert_eq!(
         validate_structural_type_graph(&[declaration]),
         Err(CodecError::MalformedStructuralFoundation(
@@ -979,26 +899,8 @@ fn shared_storage_graph_preserves_codec_cycle_rejection() {
     );
 }
 
-// Service IDs are usually dense and 1-based, so probe `id - 1` in O(1) before falling back
-// to endpoint checks and binary search for sparse ID tables.
 fn find_service_slot(service_ids: &[ServiceId], id: ServiceId) -> usize {
-    if let Some(slot) = id
-        .get()
-        .checked_sub(1)
-        .and_then(|slot| usize::try_from(slot).ok())
-        && service_ids.get(slot) == Some(&id)
-    {
-        return slot;
-    }
-    if service_ids.first() == Some(&id) {
-        return 0;
-    }
-    let last_index = service_ids.len() - 1;
-    if service_ids[last_index] == id {
-        return last_index;
-    }
-    1 + service_ids[1..last_index]
-        .binary_search(&id)
+    crate::sorted_lookup::find_dense_index_by_key(service_ids, id, |&entry| entry, ServiceId::get)
         .expect("service parent targets were validated before graph traversal")
 }
 

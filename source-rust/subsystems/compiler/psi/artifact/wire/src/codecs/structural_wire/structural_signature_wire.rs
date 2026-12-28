@@ -359,6 +359,16 @@ pub(crate) fn decode_optional_structural_access(
 mod execution_tag_tests {
     use super::*;
 
+    fn assert_execution_bytes(value: CheckedBoundaryExecution, expected: &[u8]) {
+        let mut writer = Writer::default();
+        Execution::write(&mut writer, &value).unwrap();
+        let bytes = writer.finish();
+        assert_eq!(bytes, expected);
+        let mut reader = Reader::new(&bytes);
+        assert_eq!(Execution::read(&mut reader).unwrap(), value);
+        assert_eq!(reader.remaining(), 0);
+    }
+
     #[test]
     fn release_relocation_and_interrupt_terminal_tags_do_not_alias() {
         for (value, tag) in [
@@ -372,13 +382,7 @@ mod execution_tag_tests {
             (CheckedBoundaryExecution::AlphaConsoleReadByte, 19),
             (CheckedBoundaryExecution::AlphaConsoleWriteByte, 20),
         ] {
-            let mut writer = Writer::default();
-            Execution::write(&mut writer, &value).unwrap();
-            let bytes = writer.finish();
-            assert_eq!(bytes, [tag]);
-            let mut reader = Reader::new(&bytes);
-            assert_eq!(Execution::read(&mut reader).unwrap(), value);
-            assert_eq!(reader.remaining(), 0);
+            assert_execution_bytes(value, &[tag]);
         }
         for retired_tag in [1_u8, 2, 4, 5, 14, 15, 16, 18] {
             assert!(
@@ -386,79 +390,31 @@ mod execution_tag_tests {
                 "retired execution tag {retired_tag} must fail closed"
             );
         }
-        for (value, expected) in [
-            (
-                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::Initialize),
-                [21_u8, 0],
-            ),
-            (
-                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::InitializePinned),
-                [21_u8, 1],
-            ),
-            (
-                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::MoveOut),
-                [21_u8, 2],
-            ),
-            (
-                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::DestroyTake),
-                [21_u8, 3],
-            ),
-            (
-                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowShared),
-                [21_u8, 4],
-            ),
-            (
-                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowMut),
-                [21_u8, 5],
-            ),
-            (
-                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowPinnedMut),
-                [21_u8, 6],
-            ),
-            (
-                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::PinnedAsRef),
-                [21_u8, 7],
-            ),
-            (
-                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::StackBackingOpen),
-                [21_u8, 8],
-            ),
-            (
-                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::StackBackingClose),
-                [21_u8, 9],
-            ),
-            (
-                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowSlice),
-                [21_u8, 10],
-            ),
-            (
-                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowSliceMut),
-                [21_u8, 11],
-            ),
-            (
-                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::AdoptZeroed),
-                [21_u8, 12],
-            ),
-            (
-                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::ZeroInitialize),
-                [21_u8, 13],
-            ),
-            (
-                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::RetirePlain),
-                [21_u8, 14],
-            ),
-            (
-                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::Relocate),
-                [21_u8, 15],
-            ),
-        ] {
-            let mut writer = Writer::default();
-            Execution::write(&mut writer, &value).unwrap();
-            let bytes = writer.finish();
-            assert_eq!(bytes, expected);
-            let mut reader = Reader::new(&bytes);
-            assert_eq!(Execution::read(&mut reader).unwrap(), value);
-            assert_eq!(reader.remaining(), 0);
+        for (tag, operation) in [
+            CoreResidentOperation::Initialize,
+            CoreResidentOperation::InitializePinned,
+            CoreResidentOperation::MoveOut,
+            CoreResidentOperation::DestroyTake,
+            CoreResidentOperation::BorrowShared,
+            CoreResidentOperation::BorrowMut,
+            CoreResidentOperation::BorrowPinnedMut,
+            CoreResidentOperation::PinnedAsRef,
+            CoreResidentOperation::StackBackingOpen,
+            CoreResidentOperation::StackBackingClose,
+            CoreResidentOperation::BorrowSlice,
+            CoreResidentOperation::BorrowSliceMut,
+            CoreResidentOperation::AdoptZeroed,
+            CoreResidentOperation::ZeroInitialize,
+            CoreResidentOperation::RetirePlain,
+            CoreResidentOperation::Relocate,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_execution_bytes(
+                CheckedBoundaryExecution::CoreResident(operation),
+                &[21_u8, tag as u8],
+            );
         }
         let field_mut = CheckedBoundaryExecution::CoreResidentPinnedFieldMut {
             owner: semantic_vocabulary::StructuralTypeId::new(7).expect("7"),
@@ -467,25 +423,23 @@ mod execution_tag_tests {
         let mut writer = Writer::default();
         Execution::write(&mut writer, &field_mut).unwrap();
         let field_bytes = writer.finish();
-        let mut reader = Reader::new(&field_bytes);
-        assert_eq!(Execution::read(&mut reader).unwrap(), field_mut);
-        assert_eq!(reader.remaining(), 0);
-        assert!(Execution::read(&mut Reader::new(&[])).is_err());
-        assert!(Execution::read(&mut Reader::new(&[21])).is_err());
-        assert!(Execution::read(&mut Reader::new(&[21, 16])).is_err());
-        assert!(Execution::read(&mut Reader::new(&[22])).is_err());
+        assert_execution_bytes(field_mut, &field_bytes);
         for (tag, operation) in CoreEachOperation::ALL.into_iter().enumerate() {
-            let value = CheckedBoundaryExecution::CoreEach(operation);
-            let mut writer = Writer::default();
-            Execution::write(&mut writer, &value).unwrap();
-            let bytes = writer.finish();
-            assert_eq!(bytes, [23_u8, tag as u8]);
-            let mut reader = Reader::new(&bytes);
-            assert_eq!(Execution::read(&mut reader).unwrap(), value);
-            assert_eq!(reader.remaining(), 0);
+            assert_execution_bytes(
+                CheckedBoundaryExecution::CoreEach(operation),
+                &[23_u8, tag as u8],
+            );
         }
-        assert!(Execution::read(&mut Reader::new(&[23])).is_err());
-        assert!(Execution::read(&mut Reader::new(&[23, 25])).is_err());
-        assert!(Execution::read(&mut Reader::new(&[255])).is_err());
+        for invalid in [
+            &[][..],
+            &[21][..],
+            &[21, 16][..],
+            &[22][..],
+            &[23][..],
+            &[23, 25][..],
+            &[255][..],
+        ] {
+            assert!(Execution::read(&mut Reader::new(invalid)).is_err());
+        }
     }
 }

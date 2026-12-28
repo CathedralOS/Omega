@@ -31,29 +31,9 @@ fn required(
     field: StructuralFieldId,
 ) -> Result<&[ScalarDomainId], CodecError> {
     let field_rows = &module.types.scalar_qualifications.fields;
-    let Some(first) = field_rows.first() else {
-        return Ok(&[]);
-    };
-    if first.field == field {
-        return domains(module, first.value_type.qualifications);
-    }
-    if field_rows.len() == 1 {
-        return Ok(&[]);
-    }
-    let last_index = field_rows.len() - 1;
-    let last = &field_rows[last_index];
-    if last.field == field {
-        return domains(module, last.value_type.qualifications);
-    }
     let found = if field_rows.is_sorted_by_key(|row| row.field) {
-        if field < first.field || field > last.field || last_index <= 1 {
-            None
-        } else {
-            field_rows[1..last_index]
-                .binary_search_by_key(&field, |row| row.field)
-                .ok()
-                .map(|offset| &field_rows[1 + offset])
-        }
+        crate::sorted_lookup::find_index_by_key(field_rows, &field, |row| row.field)
+            .map(|index| &field_rows[index])
     } else {
         field_rows.iter().find(|row| row.field == field)
     };

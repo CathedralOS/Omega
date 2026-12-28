@@ -1,27 +1,48 @@
 // Tests for companion `PSIOEVD\0` round-trips, per-machine seal projection, dormant-seal validation, and exact operation/block site ownership.
 
+use super::tests::assumption_seal;
 use super::*;
+use crate::semantic_module::entry_tests::{
+    plain_structural_parameter, plain_structural_type, plain_value, u8_type, u32_type, u64_type,
+    unit_machine,
+};
 use semantic_vocabulary::{
-    ContractId, EvidenceIdentity, IntegerSign, IntegerType, IntegerValue, ScalarType, ValueId,
+    ContractId, IntegerSign, IntegerType, IntegerValue, PlaceId, ScalarType, StructuralTypeId,
+    ValueId,
 };
 use terminal_psi::{
-    Operation, OperationKind, OperationResult, ProofNode, ProofRule, TerminalModule,
-    ValueDeclaration,
+    Operation, OperationKind, OperationResult, ProofNode, ProofRule, StructuralMultiplicity,
+    StructuralOperationResult, TerminalModule, ValueDeclaration,
 };
 
 fn machine_id(value: u64) -> MachineId {
     MachineId::new(value).unwrap()
 }
 
+fn plain_structural_op_result(
+    place: PlaceId,
+    structural_type: StructuralTypeId,
+) -> OperationResult {
+    OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+        place,
+        structural_type,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        qualifications: vec![],
+        projected_qualifications: vec![],
+        additional_input_qualifications: vec![],
+        qualification_establishments: vec![],
+        claims: vec![],
+    }))
+}
+
 fn module_and_seals() -> (TerminalModule, EvidenceSeals) {
-    module_and_seals_for(
-        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap()),
-        |left, right, obligation| OperationKind::ExactIntegerAdd {
+    module_and_seals_for(u32_type(), |left, right, obligation| {
+        OperationKind::ExactIntegerAdd {
             left,
             right,
             obligation,
-        },
-    )
+        }
+    })
 }
 
 fn module_and_seals_for(
@@ -29,18 +50,14 @@ fn module_and_seals_for(
     kind: impl Fn(ValueId, ValueId, ObligationId) -> OperationKind,
 ) -> (TerminalModule, EvidenceSeals) {
     let mut module = TerminalModule::for_entry(machine_id(1));
-    let scalar_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    let scalar_type = u32_type();
     let mut seals = Vec::new();
     for number in 1..=2 {
         let machine = machine_id(number);
-        let mut body = crate::semantic_module::entry_tests::unit_machine(machine);
+        let mut body = unit_machine(machine);
         body.declaration = None;
         body.contract.id = ContractId::new(number).unwrap();
-        let value = |offset| ValueDeclaration {
-            id: ValueId::new(number * 10 + offset).unwrap(),
-            scalar_type,
-            qualifications: Default::default(),
-        };
+        let value = |offset| plain_value(number * 10 + offset, scalar_type);
         let operation = |offset| OperationId::new(number * 10 + offset).unwrap();
         body.blocks[0].operations = vec![
             Operation::unsuspended(
@@ -82,24 +99,7 @@ fn module_and_seals_for(
             .unwrap();
         // Correspondence tests borrow the exact goal as an assumption.
         // No proof search or kernel replay belongs to this API.
-        seals.push(
-            ObligationEvidenceSeal::seal(
-                machine,
-                obligation,
-                &goal,
-                std::slice::from_ref(&goal),
-                &[],
-                &ProofEvidenceEnvelope {
-                    identity: EvidenceIdentity::new(number).unwrap(),
-                    proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
-                    proof: ProofNode {
-                        conclusion: goal.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    },
-                },
-            )
-            .unwrap(),
-        );
+        seals.push(assumption_seal(machine, obligation, number, &goal));
         module.machines.push(body);
     }
     let evidence = EvidenceSeals::for_module(&module, seals).unwrap();
@@ -108,7 +108,7 @@ fn module_and_seals_for(
 
 #[test]
 fn exact_shift_seals_require_the_shift_site_and_original_count() {
-    let count_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let count_type = u8_type();
     for shift_left in [true, false] {
         let (mut module, evidence) =
             module_and_seals_for(count_type, |value, count, obligation| {
@@ -151,11 +151,7 @@ fn exact_shift_seals_require_the_shift_site_and_original_count() {
             2,
             Operation::unsuspended(
                 OperationId::new(14).unwrap(),
-                OperationResult::Scalar(ValueDeclaration {
-                    id: replacement,
-                    scalar_type: count_type,
-                    qualifications: Default::default(),
-                }),
+                OperationResult::Scalar(plain_value(14, count_type)),
                 OperationKind::IntegerConstant {
                     value: IntegerValue::Unsigned(3),
                 },
@@ -276,22 +272,22 @@ fn saved_operation_evidence_reopens_float_and_width_proof_evidence_rules() {
 
 fn mutate_rows(bytes: &[u8], mutate: impl FnOnce(&mut [u8])) -> Vec<u8> {
     let count = u32::from_le_bytes(bytes[44..48].try_into().unwrap()) as usize;
-    let fp_end = 48 + count * 32;
+    let fingerprint_end = 48 + count * 32;
     let mut account = crate::LoadAccount::open(Default::default(), bytes.len()).unwrap();
-    let mut reader = crate::Reader::new(&bytes[fp_end..]);
+    let mut reader = crate::Reader::new(&bytes[fingerprint_end..]);
     let mut rows = crate::packed::read(&mut reader, &mut account)
         .unwrap()
         .to_vec();
     assert_eq!(reader.remaining(), 0);
     mutate(&mut rows);
-    let mut writer = crate::Writer::with_bytes(bytes[..fp_end].to_vec());
+    let mut writer = crate::Writer::with_bytes(bytes[..fingerprint_end].to_vec());
     crate::packed::write(&mut writer, &rows).unwrap();
     writer.finish()
 }
 
 #[test]
 fn saved_operation_evidence_refuses_truncation_headers_counts_and_corrupt_fingerprints() {
-    let (_, evidence) = module_and_seals();
+    let (_, mut evidence) = module_and_seals();
     let bytes = encode_operation_evidence(&evidence).unwrap();
     for end in 0..bytes.len() {
         assert!(
@@ -299,37 +295,39 @@ fn saved_operation_evidence_refuses_truncation_headers_counts_and_corrupt_finger
             "accepted {end} bytes"
         );
     }
-    let mut changed = bytes.clone();
-    changed[0] ^= 1;
-    assert_eq!(
-        decode_operation_evidence(&changed),
-        Err(CodecError::InvalidMagic)
-    );
-    let mut changed = bytes.clone();
-    changed[8..10].copy_from_slice(&0_u16.to_le_bytes());
-    assert_eq!(
-        decode_operation_evidence(&changed),
-        Err(CodecError::UnsupportedFormatMarker(0))
-    );
-    let mut changed = bytes.clone();
-    changed[10..12].copy_from_slice(&0_u16.to_le_bytes());
-    assert_eq!(
-        decode_operation_evidence(&changed),
-        Err(CodecError::UnsupportedVocabularyMarker(0))
-    );
-    let mut changed = bytes.clone();
-    changed[44..48].copy_from_slice(&u32::MAX.to_le_bytes());
-    assert_eq!(
-        decode_operation_evidence(&changed),
-        Err(CodecError::UnexpectedEnd)
-    );
-    // Retired format marker 2 must be rejected cleanly (no dual formats).
-    let mut retired = bytes.clone();
-    retired[8..10].copy_from_slice(&2_u16.to_le_bytes());
-    assert_eq!(
-        decode_operation_evidence(&retired),
-        Err(CodecError::UnsupportedFormatMarker(2))
-    );
+    let header_cases: [(fn(&mut Vec<u8>), CodecError); 7] = [
+        (|buf| buf[0] ^= 1, CodecError::InvalidMagic),
+        (
+            |buf| buf[8..10].copy_from_slice(&0_u16.to_le_bytes()),
+            CodecError::UnsupportedFormatMarker(0),
+        ),
+        (
+            |buf| buf[10..12].copy_from_slice(&0_u16.to_le_bytes()),
+            CodecError::UnsupportedVocabularyMarker(0),
+        ),
+        (
+            |buf| buf[44..48].copy_from_slice(&u32::MAX.to_le_bytes()),
+            CodecError::UnexpectedEnd,
+        ),
+        // Retired format marker 2 must be rejected cleanly (no dual formats).
+        (
+            |buf| buf[8..10].copy_from_slice(&2_u16.to_le_bytes()),
+            CodecError::UnsupportedFormatMarker(2),
+        ),
+        // Flipping any bit in the raw SHA-256 fingerprint fails closed.
+        (
+            |buf| buf[48] ^= 1,
+            CodecError::MalformedMathematicalProofEvidence(
+                "operation evidence seal fingerprint mismatch",
+            ),
+        ),
+        (|buf| buf.push(0), CodecError::TrailingBytes(1)),
+    ];
+    for (mutate, expected) in header_cases {
+        let mut changed = bytes.clone();
+        mutate(&mut changed);
+        assert_eq!(decode_operation_evidence(&changed), Err(expected));
+    }
     // Zeroing the machine ID right after the proposition pool fails closed.
     let changed = mutate_rows(&bytes, |rows| {
         let mut reader = crate::Reader::new(rows);
@@ -353,28 +351,12 @@ fn saved_operation_evidence_refuses_truncation_headers_counts_and_corrupt_finger
         decode_operation_evidence(&changed),
         Err(CodecError::ZeroIdentity("operation evidence machine"))
     );
-    // Flipping any bit in the raw SHA-256 fingerprint fails closed.
-    let mut bad_fp = bytes.clone();
-    bad_fp[48] ^= 1;
-    assert_eq!(
-        decode_operation_evidence(&bad_fp),
-        Err(CodecError::MalformedMathematicalProofEvidence(
-            "operation evidence seal fingerprint mismatch"
-        ))
-    );
     // Flipping any trailing byte inside the packed body fails closed.
-    let mut bad_packed = bytes.clone();
+    let mut bad_packed = bytes;
     *bad_packed.last_mut().unwrap() ^= 1;
     assert!(decode_operation_evidence(&bad_packed).is_err());
-    let mut changed = evidence;
-    changed.seals[0].fingerprint[0] ^= 1;
-    assert!(encode_operation_evidence(&changed).is_err());
-    let mut changed = bytes;
-    changed.push(0);
-    assert_eq!(
-        decode_operation_evidence(&changed),
-        Err(CodecError::TrailingBytes(1))
-    );
+    evidence.seals[0].fingerprint[0] ^= 1;
+    assert!(encode_operation_evidence(&evidence).is_err());
 }
 
 #[test]
@@ -400,9 +382,7 @@ fn saved_operation_evidence_refuses_noncanonical_proof_evidence_children() {
     let bytes = encode_operation_evidence(&evidence).unwrap();
     // Tampering oracle bitstream bytes (setting non-zero tail pad bits or
     // corrupting oracle choices) inside the packed body must fail closed.
-    let tampered = mutate_rows(&bytes, |rows| {
-        *rows.last_mut().unwrap() ^= 0xff;
-    });
+    let tampered = mutate_rows(&bytes, |rows| *rows.last_mut().unwrap() ^= 0xff);
     assert!(
         decode_operation_evidence(&tampered).is_err(),
         "corrupted oracle bitstream must fail closed"
@@ -441,36 +421,20 @@ fn saved_operation_evidence_does_not_supply_module_or_goal_authority() {
 
 #[test]
 fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
-    use semantic_vocabulary::{PlaceId, StructuralTypeId};
-    use terminal_psi::{
-        StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralOperationResult,
-    };
+    use terminal_psi::{StructuralAccess, StructuralArgument};
     let mut module = TerminalModule::for_entry(machine_id(1));
-    let mut body = crate::semantic_module::entry_tests::unit_machine(machine_id(1));
-    let count = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let mut body = unit_machine(machine_id(1));
+    let count = u64_type();
     let value = |raw| ValueId::new(raw).unwrap();
-    let operation = |raw| OperationId::new(raw).unwrap();
-    body.parameters = (1..=3)
-        .map(|raw| ValueDeclaration {
-            id: value(raw),
-            scalar_type: count,
-            qualifications: Default::default(),
-        })
-        .collect();
+    body.parameters = (1..=3).map(|raw| plain_value(raw, count)).collect();
     body.blocks[0].operations = vec![
         Operation::unsuspended(
-            operation(1),
-            OperationResult::Scalar(ValueDeclaration {
-                id: value(4),
-                scalar_type: ScalarType::Integer(
-                    IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
-                ),
-                qualifications: Default::default(),
-            }),
+            OperationId::new(1).unwrap(),
+            OperationResult::Scalar(plain_value(4, u8_type())),
             OperationKind::ByteSequenceRead {
-                source: terminal_psi::StructuralArgument::whole(
+                source: StructuralArgument::whole(
                     PlaceId::new(1).unwrap(),
-                    terminal_psi::StructuralAccess::SharedBorrow,
+                    StructuralAccess::SharedBorrow,
                 ),
                 index: value(1),
                 length: value(3),
@@ -478,23 +442,13 @@ fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
             },
         ),
         Operation::unsuspended(
-            operation(2),
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                place: PlaceId::new(2).unwrap(),
-                structural_type: StructuralTypeId::new(1).unwrap(),
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: vec![],
-                projected_qualifications: vec![],
-                additional_input_qualifications: vec![],
-                qualification_establishments: vec![],
-                claims: vec![],
-            })),
+            OperationId::new(2).unwrap(),
+            plain_structural_op_result(PlaceId::new(2).unwrap(), StructuralTypeId::new(1).unwrap()),
             OperationKind::ByteSequenceSubslice {
-                source: StructuralArgument {
-                    place: PlaceId::new(1).unwrap(),
-                    path: vec![],
-                    access: StructuralAccess::SharedBorrow,
-                },
+                source: StructuralArgument::whole(
+                    PlaceId::new(1).unwrap(),
+                    StructuralAccess::SharedBorrow,
+                ),
                 start: value(1),
                 end: value(2),
                 length: value(3),
@@ -520,22 +474,7 @@ fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
                 .proposition
                 .clone()
                 .unwrap();
-            ObligationEvidenceSeal::seal(
-                machine_id(1),
-                obligation,
-                &goal,
-                std::slice::from_ref(&goal),
-                &[],
-                &ProofEvidenceEnvelope {
-                    identity: EvidenceIdentity::new(raw).unwrap(),
-                    proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
-                    proof: ProofNode {
-                        conclusion: goal.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    },
-                },
-            )
-            .unwrap()
+            assumption_seal(machine_id(1), obligation, raw, &goal)
         })
         .collect::<Vec<_>>();
     module.machines.push(body);
@@ -558,16 +497,15 @@ fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
 
 #[test]
 fn operations_and_terminators_own_each_nested_array_bound() {
-    use semantic_vocabulary::{PlaceId, ScalarTerm, StructuralPlaceKind, StructuralTypeId};
+    use semantic_vocabulary::{ScalarTerm, StructuralPlaceKind};
     use terminal_psi::{
-        ArrayExtent, StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration,
-        StructuralPathSegment, StructuralPlaceDeclaration, StructuralTypeDeclaration,
-        StructuralTypeShape, TerminalIdentityIndex,
+        ArrayExtent, StructuralAccess, StructuralPathSegment, StructuralPlaceDeclaration,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
     };
 
     let machine = machine_id(1);
     let mut module = TerminalModule::for_entry(machine);
-    let mut body = crate::semantic_module::entry_tests::unit_machine(machine);
+    let mut body = unit_machine(machine);
     let unsigned = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let signed = IntegerType::new(IntegerSign::Signed, 32).unwrap();
     let structural_type_id = |raw| StructuralTypeId::new(raw).unwrap();
@@ -575,12 +513,10 @@ fn operations_and_terminators_own_each_nested_array_bound() {
     let obligation = |raw| ObligationId::new(raw).unwrap();
     let root_place_id = PlaceId::new(1).unwrap();
     let operation = OperationId::new(1).unwrap();
-    let scalar = |id, integer| ValueDeclaration {
-        id: value(id),
-        scalar_type: ScalarType::Integer(integer),
-        qualifications: Default::default(),
-    };
-    body.parameters = vec![scalar(1, unsigned), scalar(2, signed)];
+    body.parameters = vec![
+        plain_value(1, ScalarType::Integer(unsigned)),
+        plain_value(2, ScalarType::Integer(signed)),
+    ];
     module.types.structural_types = [
         StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(unsigned)),
         StructuralTypeShape::FixedArray {
@@ -595,19 +531,8 @@ fn operations_and_terminators_own_each_nested_array_bound() {
     .into_iter()
     .enumerate()
     .map(|(position, shape)| StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        id: structural_type_id(position as u64 + 1),
-        identity: TerminalIdentityIndex::ABSENT,
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-        no_code_affine_cleanup: false,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        requires: vec![],
-        shape,
+        multiplicity: StructuralMultiplicity::Affine,
+        ..plain_structural_type(position as u64 + 1, TerminalIdentityIndex::ABSENT.0, shape)
     })
     .collect();
     body.structural_places.push(StructuralPlaceDeclaration {
@@ -619,19 +544,15 @@ fn operations_and_terminators_own_each_nested_array_bound() {
     });
     body.blocks[0]
         .structural_parameters
-        .push(StructuralParameterDeclaration {
-            place: root_place_id,
-            position: 0,
-            structural_type: structural_type_id(3),
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            access: StructuralAccess::Owned,
-            qualifications: vec![],
-            projected_qualifications: vec![],
-            additional_input_qualifications: vec![],
-        });
+        .push(plain_structural_parameter(
+            root_place_id,
+            0,
+            structural_type_id(3),
+            StructuralAccess::Owned,
+        ));
     body.blocks[0].operations.push(Operation::unsuspended(
         operation,
-        OperationResult::Scalar(scalar(3, unsigned)),
+        OperationResult::Scalar(plain_value(3, ScalarType::Integer(unsigned))),
         OperationKind::PrimitiveScalarRead {
             source: root_place_id,
             path: [1, 2]
@@ -665,24 +586,7 @@ fn operations_and_terminators_own_each_nested_array_bound() {
     ]
     .into_iter()
     .zip(1..)
-    .map(|(goal, id)| {
-        ObligationEvidenceSeal::seal(
-            machine,
-            obligation(id),
-            &goal,
-            std::slice::from_ref(&goal),
-            &[],
-            &ProofEvidenceEnvelope {
-                identity: EvidenceIdentity::new(id).unwrap(),
-                proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
-                proof: ProofNode {
-                    conclusion: goal.clone(),
-                    rule: ProofRule::Assumption { index: 0 },
-                },
-            },
-        )
-        .unwrap()
-    })
+    .map(|(goal, id)| assumption_seal(machine, obligation(id), id, &goal))
     .collect::<Vec<_>>();
     let validator = EvidenceSealValidator::new(&module, &seals);
     assert!(validator.validate_all().is_ok());
@@ -736,9 +640,7 @@ fn operations_and_terminators_own_each_nested_array_bound() {
             .collect(),
     };
     for raw in [2, 3] {
-        let mut arm = crate::semantic_module::entry_tests::unit_machine(machine)
-            .blocks
-            .remove(0);
+        let mut arm = unit_machine(machine).blocks.remove(0);
         arm.id = semantic_vocabulary::BlockId::new(raw).unwrap();
         arm.terminator = terminal_psi::Terminator::ReturnUnit {
             edge: semantic_vocabulary::EdgeId::new(raw + 1).unwrap(),
@@ -779,7 +681,7 @@ fn operations_and_terminators_own_each_nested_array_bound() {
         EvidenceSealValidator::new(&changed_extent, &seals).validate_all(),
         Err(EvidenceSealValidationError::SealMismatch { .. })
     ));
-    let mut changed_selector = dispatch.clone();
+    let mut changed_selector = dispatch;
     let terminal_psi::Terminator::StructuralCase { path, .. } =
         &mut changed_selector.machines[0].blocks[0].terminator
     else {
@@ -1010,13 +912,10 @@ fn receiving_a_seal_for_a_different_actual_operation_is_refused() {
 
 #[test]
 fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
-    use semantic_vocabulary::{BoundedIntegerType, PlaceId, StructuralTypeId};
-    use terminal_psi::{
-        StructuralFieldType, StructuralMultiplicity, StructuralOperationResult,
-        StructuralTypeDeclaration, StructuralTypeShape,
-    };
+    use semantic_vocabulary::BoundedIntegerType;
+    use terminal_psi::{StructuralFieldType, StructuralTypeDeclaration, StructuralTypeShape};
     let mut module = TerminalModule::for_entry(machine_id(1));
-    let mut body = crate::semantic_module::entry_tests::unit_machine(machine_id(1));
+    let mut body = unit_machine(machine_id(1));
     let integer = IntegerType::new(IntegerSign::Signed, 32).unwrap();
     let scalar = ScalarType::Integer(integer);
     let bounded = StructuralTypeId::new(1).unwrap();
@@ -1026,69 +925,43 @@ fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
         IntegerValue::Signed(1_000_000),
     )
     .unwrap();
-    let structural_types = vec![StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: false,
-        multiplicity: StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
+    module.types.structural_types = vec![StructuralTypeDeclaration {
         scalar_restriction: Some(StructuralFieldType::BoundedInteger(std::sync::Arc::new(
             bounds,
         ))),
-        id: bounded,
-        identity: terminal_psi::TerminalIdentityIndex(1),
-        shape: StructuralTypeShape::PrimitiveScalar(scalar),
+        ..plain_structural_type(1, 1, StructuralTypeShape::PrimitiveScalar(scalar))
     }];
-    let value = |raw| ValueId::new(raw).unwrap();
-    let operation = |raw| OperationId::new(raw).unwrap();
+    let value = ValueId::new(1).unwrap();
     let place = PlaceId::new(1).unwrap();
     let obligation = ObligationId::new(1).unwrap();
     body.blocks[0].operations = vec![
         Operation::unsuspended(
-            operation(1),
-            OperationResult::Scalar(ValueDeclaration {
-                id: value(1),
-                scalar_type: scalar,
-                qualifications: Default::default(),
-            }),
+            OperationId::new(1).unwrap(),
+            OperationResult::Scalar(plain_value(1, scalar)),
             OperationKind::IntegerConstant {
                 value: IntegerValue::Signed(1),
             },
         ),
         Operation::unsuspended(
-            operation(2),
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                place,
-                structural_type: bounded,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: vec![],
-                projected_qualifications: vec![],
-                additional_input_qualifications: vec![],
-                qualification_establishments: vec![],
-                claims: vec![],
-            })),
+            OperationId::new(2).unwrap(),
+            plain_structural_op_result(place, bounded),
             OperationKind::EstablishPrimitiveLocal {
-                value: value(1),
+                value,
                 range_obligation: None,
             },
         ),
         Operation::unsuspended(
-            operation(3),
+            OperationId::new(3).unwrap(),
             OperationResult::Unit,
             OperationKind::WriteOnlyPrimitiveStore {
                 destination: place,
                 path: vec![],
-                value: value(1),
+                value,
                 range_obligation: Some(obligation),
             },
         ),
     ]
     .into();
-    module.types.structural_types = structural_types;
     let goals = MachineEvidenceGoals::new(
         &body,
         &module,
@@ -1098,32 +971,17 @@ fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
     // The checker states the same goal from the same declaration.
     let expected = terminal_semantics::scalar_field_requirement(
         &StructuralFieldType::BoundedInteger(std::sync::Arc::new(bounds)),
-        value(1),
+        value,
     )
     .unwrap();
     let goal = goals.obligation(obligation).unwrap();
     assert_eq!(
         goal.site,
-        ExecutionSite::Operation(operation(3)),
+        ExecutionSite::Operation(OperationId::new(3).unwrap()),
         "the store owns its range obligation"
     );
     assert_eq!(goal.proposition.as_ref(), Some(&expected));
-    let seal = ObligationEvidenceSeal::seal(
-        machine_id(1),
-        obligation,
-        &expected,
-        std::slice::from_ref(&expected),
-        &[],
-        &ProofEvidenceEnvelope {
-            identity: EvidenceIdentity::new(1).unwrap(),
-            proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
-            proof: ProofNode {
-                conclusion: expected.clone(),
-                rule: ProofRule::Assumption { index: 0 },
-            },
-        },
-    )
-    .unwrap();
+    let seal = assumption_seal(machine_id(1), obligation, 1, &expected);
     module.machines.push(body);
     assert!(
         EvidenceSealValidator::new(&module, std::slice::from_ref(&seal))

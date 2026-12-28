@@ -227,10 +227,73 @@ pub fn verify_identity_formations(
 mod tests {
     use super::*;
     use crate::{decode_module, encode_mathematical_proof_evidence, encode_module};
-    use mathematical_kernel::{Declaration, Level, MathematicalProofEvidence, Sort, TermArena};
+    use mathematical_kernel::{
+        Declaration, Level, MathematicalProofEvidence, Sort, TermArena, TermHandle,
+    };
     use terminal_psi::{
         TerminalIdentityFormation, TerminalIdentityFormations, TerminalIdentityTableBuilder,
     };
+
+    fn encode_evidence(
+        arena: &TermArena,
+        signature: Vec<Declaration>,
+        term: TermHandle,
+        expected: TermHandle,
+    ) -> Vec<u8> {
+        encode_mathematical_proof_evidence(
+            arena,
+            &MathematicalProofEvidence {
+                signature,
+                level_arity: 0,
+                context: Vec::new(),
+                term,
+                expected,
+            },
+        )
+        .unwrap()
+    }
+
+    fn build_formation_fixture(
+        arena: &TermArena,
+        prefix: Vec<Declaration>,
+        body_type: TermHandle,
+        body: TermHandle,
+        witness_term: TermHandle,
+        witness_type: TermHandle,
+    ) -> (TerminalModule, ExpectedIdentityFormations) {
+        let declaration = u32::try_from(prefix.len()).unwrap();
+        let mut full_signature = prefix.clone();
+        full_signature.push(Declaration::definition(0, body_type, body));
+        let proof_evidence = encode_evidence(arena, full_signature, witness_term, witness_type);
+        let shared_signature = encode_evidence(arena, prefix, witness_term, witness_type);
+        let judgment = encode_evidence(arena, Vec::new(), body, body_type);
+        let mut names = TerminalIdentityTableBuilder::default();
+        let source_owner = names.intern("sample::Owner");
+        let source_carrier = names.intern("sample::Carrier");
+        let mut module = TerminalModule::declarations();
+        module.identities = names.build();
+        module.types.identity_formations = TerminalIdentityFormations {
+            rows: vec![TerminalIdentityFormation {
+                source_owner,
+                source_carrier,
+                subject_carriers: Vec::new(),
+                subject_origins: Vec::new(),
+                declaration,
+            }],
+            proof_evidence,
+        };
+        let expected = ExpectedIdentityFormations {
+            signature: shared_signature,
+            rows: vec![ExpectedIdentityFormation {
+                source_owner: "sample::Owner".into(),
+                source_carrier: "sample::Carrier".into(),
+                subject_carriers: Vec::new(),
+                subject_origins: Vec::new(),
+                judgment,
+            }],
+        };
+        (module, expected)
+    }
 
     /// One closed Id-formation row whose declaration body is `body : ty`,
     /// together with the roots a source-bound receiver would supply.
@@ -250,65 +313,7 @@ mod tests {
         } else {
             zero
         };
-        let proof_evidence = encode_mathematical_proof_evidence(
-            &arena,
-            &MathematicalProofEvidence {
-                signature: vec![Declaration::definition(0, universe, body)],
-                level_arity: 0,
-                context: Vec::new(),
-                term: zero,
-                expected: two,
-            },
-        )
-        .unwrap();
-        let signature = encode_mathematical_proof_evidence(
-            &arena,
-            &MathematicalProofEvidence {
-                signature: Vec::new(),
-                level_arity: 0,
-                context: Vec::new(),
-                term: zero,
-                expected: two,
-            },
-        )
-        .unwrap();
-        let judgment = encode_mathematical_proof_evidence(
-            &arena,
-            &MathematicalProofEvidence {
-                signature: Vec::new(),
-                level_arity: 0,
-                context: Vec::new(),
-                term: body,
-                expected: universe,
-            },
-        )
-        .unwrap();
-        let mut names = TerminalIdentityTableBuilder::default();
-        let source_owner = names.intern("sample::Owner");
-        let source_carrier = names.intern("sample::Carrier");
-        let mut module = TerminalModule::declarations();
-        module.identities = names.build();
-        module.types.identity_formations = TerminalIdentityFormations {
-            rows: vec![TerminalIdentityFormation {
-                source_owner,
-                source_carrier,
-                subject_carriers: Vec::new(),
-                subject_origins: Vec::new(),
-                declaration: 0,
-            }],
-            proof_evidence,
-        };
-        let expected = ExpectedIdentityFormations {
-            signature,
-            rows: vec![ExpectedIdentityFormation {
-                source_owner: "sample::Owner".into(),
-                source_carrier: "sample::Carrier".into(),
-                subject_carriers: Vec::new(),
-                subject_origins: Vec::new(),
-                judgment,
-            }],
-        };
-        (module, expected)
+        build_formation_fixture(&arena, Vec::new(), universe, body, zero, two)
     }
 
     #[test]
@@ -406,68 +411,8 @@ mod tests {
             Declaration::constructor(0, 0, 0, unit),
             Declaration::recursor(1, 0, rec_type),
         ];
-        let mut full_signature = prefix.clone();
-        full_signature.push(Declaration::definition(0, type0, iota_body));
-
-        let proof_evidence = encode_mathematical_proof_evidence(
-            &arena,
-            &MathematicalProofEvidence {
-                signature: full_signature,
-                level_arity: 0,
-                context: Vec::new(),
-                term: zero,
-                expected: two,
-            },
-        )
-        .unwrap();
-        let shared_signature = encode_mathematical_proof_evidence(
-            &arena,
-            &MathematicalProofEvidence {
-                signature: prefix,
-                level_arity: 0,
-                context: Vec::new(),
-                term: zero,
-                expected: two,
-            },
-        )
-        .unwrap();
-        let judgment = encode_mathematical_proof_evidence(
-            &arena,
-            &MathematicalProofEvidence {
-                signature: Vec::new(),
-                level_arity: 0,
-                context: Vec::new(),
-                term: iota_body,
-                expected: type0,
-            },
-        )
-        .unwrap();
-
-        let mut names = TerminalIdentityTableBuilder::default();
-        let source_owner = names.intern("sample::Owner");
-        let source_carrier = names.intern("sample::Carrier");
-        let mut module = TerminalModule::declarations();
-        module.identities = names.build();
-        module.types.identity_formations = TerminalIdentityFormations {
-            rows: vec![TerminalIdentityFormation {
-                source_owner,
-                source_carrier,
-                subject_carriers: Vec::new(),
-                subject_origins: Vec::new(),
-                declaration: 3,
-            }],
-            proof_evidence,
-        };
-        let expected = ExpectedIdentityFormations {
-            signature: shared_signature,
-            rows: vec![ExpectedIdentityFormation {
-                source_owner: "sample::Owner".into(),
-                source_carrier: "sample::Carrier".into(),
-                subject_carriers: Vec::new(),
-                subject_origins: Vec::new(),
-                judgment,
-            }],
-        };
+        let (module, expected) =
+            build_formation_fixture(&arena, prefix, type0, iota_body, zero, two);
         let decoded = decode_module(&encode_module(&module).unwrap()).unwrap();
         verify_identity_formations(&decoded, &expected, &mut Budget::default())
             .expect("checked signature must preserve recursor iota reduction to Term::Id");

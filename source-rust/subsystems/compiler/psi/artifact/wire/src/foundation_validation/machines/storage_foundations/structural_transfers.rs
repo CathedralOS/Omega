@@ -227,9 +227,12 @@ pub(crate) fn validate_structural_leaf_copy(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::semantic_module::entry_tests::{
+        plain_structural_domain, plain_structural_field, plain_structural_parameter,
+        plain_structural_result, plain_structural_type, plain_value, unit_machine,
+    };
     use semantic_vocabulary::{
-        DomainSemanticId, MachineId, OperationId, PlaceId, StructuralDomainId, StructuralPlaceKind,
-        StructuralTypeId,
+        MachineId, OperationId, PlaceId, StructuralDomainId, StructuralPlaceKind, StructuralTypeId,
     };
     use terminal_psi::{
         BoundaryParameterKind, StructuralDomainDeclaration, StructuralOperationResult,
@@ -248,42 +251,26 @@ mod tests {
             .types
             .structural_types
             .push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                id: carrier,
-                identity: TerminalIdentityIndex::ABSENT,
-                quotient_carrier: None,
-                owns_linear_claim: false,
                 multiplicity: StructuralMultiplicity::Affine,
                 no_code_affine_cleanup: true,
                 descriptor_cleanup: true,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                shape: StructuralTypeShape::Record {
-                    fields: Vec::new(),
-                    storage: StructuralRecordStorage::Packed,
-                },
-                scalar_restriction: None,
-                requires: Vec::new(),
+                ..plain_structural_type(
+                    1,
+                    TerminalIdentityIndex::ABSENT.0,
+                    StructuralTypeShape::Record {
+                        fields: Vec::new(),
+                        storage: StructuralRecordStorage::Packed,
+                    },
+                )
             });
         module
             .types
             .structural_domains
             .push(StructuralDomainDeclaration {
-                required_memberships: Some(Vec::new()),
-                complete_predicate_theory: false,
-                predicate: None,
-                id: routed,
-                semantic_domain: DomainSemanticId::new(1).unwrap(),
-                identity: Default::default(),
-                subject_identity: Default::default(),
-                carrier,
-                content_projection: None,
-                byte_predicate: None,
                 establishment_routes: Some(Vec::new()),
-                access_policy: None,
+                ..plain_structural_domain(1, 1, 0, carrier)
             });
-        let mut machine =
-            crate::semantic_module::entry_tests::unit_machine(MachineId::new(1).unwrap());
+        let mut machine = unit_machine(MachineId::new(1).unwrap());
         let (source, moved) = (PlaceId::new(1).unwrap(), PlaceId::new(2).unwrap());
         let operation = OperationId::new(1).unwrap();
         machine.structural_places.extend([
@@ -302,14 +289,9 @@ mod tests {
         machine
             .structural_parameters
             .push(StructuralParameterDeclaration {
-                place: source,
-                position: 0,
-                structural_type: carrier,
                 multiplicity: StructuralMultiplicity::Affine,
-                access: StructuralAccess::Owned,
                 qualifications: held,
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                ..plain_structural_parameter(source, 0, carrier, StructuralAccess::Owned)
             });
         machine
             .parameter_order
@@ -317,14 +299,9 @@ mod tests {
         machine.blocks[0].operations.push(Operation::unsuspended(
             operation,
             OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                place: moved,
-                structural_type: carrier,
                 multiplicity: StructuralMultiplicity::Affine,
                 qualifications: vec![routed],
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                ..plain_structural_result(moved, carrier)
             })),
             OperationKind::MoveStructuralValue {
                 source: terminal_psi::StructuralArgument::whole(source, StructuralAccess::Owned),
@@ -362,12 +339,8 @@ mod tests {
 
     #[test]
     fn inline_scalar_store_retires_a_whole_owner_grant() {
-        use semantic_vocabulary::{
-            ScalarQualificationSetId, ScalarType, StructuralFieldId, ValueId,
-        };
-        use terminal_psi::{
-            BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, ValueDeclaration,
-        };
+        use semantic_vocabulary::{ScalarType, StructuralFieldId, ValueId};
+        use terminal_psi::StructuralFieldType;
         let mut module = routed_move(vec![StructuralDomainId::new(1).unwrap()]);
         let StructuralTypeShape::Record { fields, .. } =
             &mut module.types.structural_types[0].shape
@@ -375,22 +348,14 @@ mod tests {
             unreachable!()
         };
         let field = StructuralFieldId::new(1).unwrap();
-        fields.push(StructuralFieldDeclaration {
-            id: field,
-            declaration_identity: Default::default(),
-            identity: TerminalIdentityIndex(1),
-            relevance: BindingRelevance::Relevant,
-            field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
-            inline_carrier: None,
-            storage: None,
-        });
+        fields.push(plain_structural_field(
+            1,
+            1,
+            StructuralFieldType::Scalar(ScalarType::Boolean),
+        ));
         let machine = &mut module.machines[0];
         let value = ValueId::new(1).unwrap();
-        machine.parameters.push(ValueDeclaration {
-            id: value,
-            scalar_type: ScalarType::Boolean,
-            qualifications: ScalarQualificationSetId::ZERO,
-        });
+        machine.parameters.push(plain_value(1, ScalarType::Boolean));
         machine.parameter_order.push(BoundaryParameterKind::Scalar);
         assert_eq!(validated_move(&module), Ok(()));
         module.machines[0].blocks[0].operations.insert(

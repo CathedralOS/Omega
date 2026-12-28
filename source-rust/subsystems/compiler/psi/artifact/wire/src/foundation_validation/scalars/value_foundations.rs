@@ -934,12 +934,22 @@ pub(crate) fn validate_native_code_layout(
 #[cfg(test)]
 mod packed_integer_tests {
     use super::*;
-    use crate::semantic_module::entry_tests::unit_machine;
+    use crate::semantic_module::entry_tests::{
+        plain_structural_case, plain_structural_field, plain_structural_parameter,
+        plain_structural_result, plain_structural_type, u64_type, unit_machine,
+    };
     use semantic_vocabulary::{
         IntegerSign, IntegerType, MachineId, OperationId, PackedIntegerBinaryOperation, PlaceId,
         ScalarType, StructuralTypeId,
     };
-    use terminal_psi::{ArrayExtent, StructuralParameterDeclaration, StructuralTypeDeclaration};
+    use terminal_psi::{ArrayExtent, StructuralTypeDeclaration};
+
+    fn plain_no_cleanup_type(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            no_code_affine_cleanup: true,
+            ..plain_structural_type(id, 0, shape)
+        }
+    }
 
     #[test]
     fn packed_integer_admission_requires_eight_plain_lanes_and_two_readable_operands() {
@@ -950,38 +960,19 @@ mod packed_integer_tests {
         let packed = PackedIntegerBinaryOperation::WrappingAddI16x8;
         let integer = IntegerType::new(IntegerSign::Signed, 16).unwrap();
         let mut module = TerminalModule::declarations();
-        for (id, shape) in [
-            (
-                lane,
+        module.types.structural_types.extend([
+            plain_no_cleanup_type(
+                1,
                 StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer)),
             ),
-            (
-                array,
+            plain_no_cleanup_type(
+                2,
                 StructuralTypeShape::FixedArray {
                     element: lane,
                     length: ArrayExtent::Literal(8),
                 },
             ),
-        ] {
-            module
-                .types
-                .structural_types
-                .push(StructuralTypeDeclaration {
-                    id,
-                    shape,
-                    declaration_identity: Default::default(),
-                    identity: Default::default(),
-                    quotient_carrier: None,
-                    owns_linear_claim: false,
-                    multiplicity: StructuralMultiplicity::Unrestricted,
-                    no_code_affine_cleanup: true,
-                    descriptor_cleanup: false,
-                    has_erased_lifetimes: false,
-                    nominal_cleanup: None,
-                    scalar_restriction: None,
-                    requires: Vec::new(),
-                });
-        }
+        ]);
         let mut machine = unit_machine(MachineId::new(1).unwrap());
         for (position, place) in [(0, places[0]), (1, places[1])] {
             machine.structural_places.push(StructuralPlaceDeclaration {
@@ -990,16 +981,12 @@ mod packed_integer_tests {
             });
             machine
                 .structural_parameters
-                .push(StructuralParameterDeclaration {
-                    position,
+                .push(plain_structural_parameter(
                     place,
-                    structural_type: array,
-                    access: StructuralAccess::SharedBorrow,
-                    multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: vec![],
-                    projected_qualifications: vec![],
-                    additional_input_qualifications: vec![],
-                });
+                    position,
+                    array,
+                    StructuralAccess::SharedBorrow,
+                ));
         }
         machine.structural_places.push(StructuralPlaceDeclaration {
             id: places[2],
@@ -1010,27 +997,17 @@ mod packed_integer_tests {
         });
         let left = StructuralArgument::whole(places[0], StructuralAccess::SharedBorrow);
         let right = StructuralArgument::whole(places[1], StructuralAccess::SharedBorrow);
-        let mut operation = Operation {
-            id: producer,
-            static_reach_binding: None,
-            required_contract: None,
-            suspension_crossing: None,
-            kind: OperationKind::PackedIntegerBinary {
+        let mut operation = Operation::unsuspended(
+            producer,
+            OperationResult::Structural(std::sync::Arc::new(plain_structural_result(
+                places[2], array,
+            ))),
+            OperationKind::PackedIntegerBinary {
                 operation: packed,
                 left: left.clone(),
                 right: right.clone(),
             },
-            result: OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                place: places[2],
-                structural_type: array,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: vec![],
-                projected_qualifications: vec![],
-                additional_input_qualifications: vec![],
-                qualification_establishments: vec![],
-                claims: vec![],
-            })),
-        };
+        );
         let check = |module: &TerminalModule, body: &TerminalMachine, op: &Operation| {
             let analyses = ModuleAnalyses::new(module).unwrap();
             validate_packed_integer(&analyses, body, op)
@@ -1056,18 +1033,21 @@ mod packed_integer_tests {
         assert!(check(&module, &machine, &operation).is_err());
         let byte_lane = StructuralTypeId::new(3).unwrap();
         let byte_array = StructuralTypeId::new(4).unwrap();
-        let mut byte = module.types.structural_types[0].clone();
-        byte.id = byte_lane;
-        byte.shape = StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
-        ));
-        let mut bytes = module.types.structural_types[1].clone();
-        bytes.id = byte_array;
-        bytes.shape = StructuralTypeShape::FixedArray {
-            element: byte_lane,
-            length: ArrayExtent::Literal(8),
-        };
-        module.types.structural_types.extend([byte, bytes]);
+        module.types.structural_types.extend([
+            plain_no_cleanup_type(
+                3,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+                )),
+            ),
+            plain_no_cleanup_type(
+                4,
+                StructuralTypeShape::FixedArray {
+                    element: byte_lane,
+                    length: ArrayExtent::Literal(8),
+                },
+            ),
+        ]);
         machine.structural_parameters[0].structural_type = byte_array;
         check(&module, &machine, &operation).unwrap();
         let Some(result) = operation.result.structural_mut() else {
@@ -1081,63 +1061,36 @@ mod packed_integer_tests {
 
     #[test]
     fn establish_scalar_case_admits_only_inactive_sibling_case_projected_qualifications() {
-        use semantic_vocabulary::{StructuralCaseId, StructuralDomainId, StructuralFieldId};
+        use semantic_vocabulary::{StructuralCaseId, StructuralDomainId};
         use terminal_psi::{
-            BindingRelevance, StructuralCaseDeclaration, StructuralFieldDeclaration,
             StructuralFieldType, StructuralPathQualification, StructuralPathSegment,
         };
 
         let sum_id = StructuralTypeId::new(1).unwrap();
         let active_case = StructuralCaseId::new(2).unwrap();
         let inactive_case = StructuralCaseId::new(1).unwrap();
-        let field_id = StructuralFieldId::new(1).unwrap();
         let domain_id = StructuralDomainId::new(1).unwrap();
         let result_place = PlaceId::new(1).unwrap();
         let producer = OperationId::new(1).unwrap();
-        let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
         let mut module = TerminalModule::declarations();
-        module
-            .types
-            .structural_types
-            .push(StructuralTypeDeclaration {
-                id: sum_id,
-                shape: StructuralTypeShape::Sum {
-                    cases: vec![
-                        StructuralCaseDeclaration {
-                            id: inactive_case,
-                            declaration_identity: Default::default(),
-                            identity: Default::default(),
-                            fields: vec![StructuralFieldDeclaration {
-                                id: field_id,
-                                declaration_identity: Default::default(),
-                                identity: Default::default(),
-                                relevance: BindingRelevance::Relevant,
-                                field_type: StructuralFieldType::Scalar(u64_scalar),
-                                inline_carrier: None,
-                                storage: None,
-                            }],
-                        },
-                        StructuralCaseDeclaration {
-                            id: active_case,
-                            declaration_identity: Default::default(),
-                            identity: Default::default(),
-                            fields: Vec::new(),
-                        },
-                    ],
-                },
-                declaration_identity: Default::default(),
-                identity: Default::default(),
-                quotient_carrier: None,
-                owns_linear_claim: false,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                no_code_affine_cleanup: true,
-                descriptor_cleanup: false,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                scalar_restriction: None,
-                requires: Vec::new(),
-            });
+        module.types.structural_types.push(plain_no_cleanup_type(
+            1,
+            StructuralTypeShape::Sum {
+                cases: vec![
+                    plain_structural_case(
+                        1,
+                        0,
+                        vec![plain_structural_field(
+                            1,
+                            0,
+                            StructuralFieldType::Scalar(u64_type()),
+                        )],
+                    ),
+                    plain_structural_case(2, 0, Vec::new()),
+                ],
+            },
+        ));
 
         let mut machine = unit_machine(MachineId::new(1).unwrap());
         machine.structural_places.push(StructuralPlaceDeclaration {
@@ -1148,25 +1101,19 @@ mod packed_integer_tests {
             },
         });
         let make_op = |projected: Vec<StructuralPathQualification>,
-                       multiplicity: StructuralMultiplicity| Operation {
-            id: producer,
-            static_reach_binding: None,
-            required_contract: None,
-            suspension_crossing: None,
-            kind: OperationKind::EstablishScalarCase {
-                result_case: active_case,
-                fields: Vec::new(),
-            },
-            result: OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                place: result_place,
-                structural_type: sum_id,
-                multiplicity,
-                qualifications: Vec::new(),
-                projected_qualifications: projected,
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
-            })),
+                       multiplicity: StructuralMultiplicity| {
+            Operation::unsuspended(
+                producer,
+                OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+                    multiplicity,
+                    projected_qualifications: projected,
+                    ..plain_structural_result(result_place, sum_id)
+                })),
+                OperationKind::EstablishScalarCase {
+                    result_case: active_case,
+                    fields: Vec::new(),
+                },
+            )
         };
 
         // Positive: projected qualification beneath an inactive sibling case is admitted.
@@ -1189,46 +1136,36 @@ mod packed_integer_tests {
         )
         .unwrap();
 
-        // Negative twin 1: projected qualification on the active case is refused.
-        let active_proj = StructuralPathQualification {
-            path: [
-                StructuralPathSegment::Case(active_case),
-                StructuralPathSegment::Field(field_identity),
-            ]
-            .into(),
-            domain: domain_id,
-        };
-        assert!(
-            validate_establish_scalar_case(
-                &module,
-                &machine,
-                &make_op(vec![active_proj], StructuralMultiplicity::Unrestricted),
-            )
-            .is_err()
-        );
-
-        // Negative twin 2: non-case projected qualification is refused.
-        let non_case_proj = StructuralPathQualification {
-            path: [StructuralPathSegment::Field(field_identity)].into(),
-            domain: domain_id,
-        };
-        assert!(
-            validate_establish_scalar_case(
-                &module,
-                &machine,
-                &make_op(vec![non_case_proj], StructuralMultiplicity::Unrestricted),
-            )
-            .is_err()
-        );
-
-        // Negative twin 3: linear multiplicity is still refused.
-        assert!(
-            validate_establish_scalar_case(
-                &module,
-                &machine,
-                &make_op(vec![inactive_proj], StructuralMultiplicity::Linear),
-            )
-            .is_err()
-        );
+        // Negative twins: active case, non-case path, or linear multiplicity are refused.
+        for (projected, multiplicity) in [
+            (
+                StructuralPathQualification {
+                    path: [
+                        StructuralPathSegment::Case(active_case),
+                        StructuralPathSegment::Field(field_identity),
+                    ]
+                    .into(),
+                    domain: domain_id,
+                },
+                StructuralMultiplicity::Unrestricted,
+            ),
+            (
+                StructuralPathQualification {
+                    path: [StructuralPathSegment::Field(field_identity)].into(),
+                    domain: domain_id,
+                },
+                StructuralMultiplicity::Unrestricted,
+            ),
+            (inactive_proj, StructuralMultiplicity::Linear),
+        ] {
+            assert!(
+                validate_establish_scalar_case(
+                    &module,
+                    &machine,
+                    &make_op(vec![projected], multiplicity),
+                )
+                .is_err()
+            );
+        }
     }
 }

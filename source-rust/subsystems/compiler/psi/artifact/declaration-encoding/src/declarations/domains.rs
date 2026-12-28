@@ -1,6 +1,6 @@
 // Encodes and decodes `StructuralDomainDeclaration`, `ServiceDeclaration`,
 // `InstallationReachDependency`, and `StructuralDomainAccessPlan` records.
-use crate::access::views::{Atomics, Exposure, ExternalReadKind};
+use crate::access::views::{Atomics, BoundaryReachField, Exposure, ExternalReadKind};
 use access_vocabulary::ObservationDemand;
 
 use crate::CodecError;
@@ -53,7 +53,8 @@ type Caller = (
     schema_reflection::CallableDescription,
     StructuralEstablishmentRoute,
 );
-type Observation = Option<(ObservationDemand, access_vocabulary::AccessExposure)>;
+type CallerRuleList = List<(DomainRegion, List<DomainCaller>)>;
+type ObservationRuleList = List<(DomainRegion, DomainObservation)>;
 
 wire_enum! {
     Demand: ObservationDemand, "domain observation family" {
@@ -94,99 +95,34 @@ impl Field<Caller> for DomainCaller {
         Ok(((required, bytes), Route::read(reader)?))
     }
 }
-struct DomainObservation;
-impl Field<Observation> for DomainObservation {
-    fn write(writer: &mut Writer, value: &Observation) -> Result<(), CodecError> {
-        writer.boolean(value.is_some());
-        if let Some((demand, exposure)) = value {
-            Demand::write(writer, demand)?;
-            Exposure::write(writer, exposure)?;
-        }
-        Ok(())
-    }
-    fn read(reader: &mut Reader<'_>) -> Result<Observation, CodecError> {
-        if !reader.boolean()? {
-            return Ok(None);
-        }
-        Ok(Some((Demand::read(reader)?, Exposure::read(reader)?)))
-    }
-}
+type DomainObservation = Optional<(Demand, Exposure)>;
+
 struct DomainAccess;
 impl Field<Policy> for DomainAccess {
     fn write(writer: &mut Writer, value: &Policy) -> Result<(), CodecError> {
         <crate::fields::Bytes as Field<_>>::write(writer, &value.schema.runtime_image())?;
         <Optional<List<DomainCaller>> as Field<_>>::write(writer, &value.issuance)?;
-        for rows in [&value.readers, &value.writers] {
-            writer.len("domain caller rules", rows.len())?;
-            for (region, callers) in rows {
-                DomainRegion::write(writer, region)?;
-                <List<DomainCaller> as Field<_>>::write(writer, callers)?;
-            }
-        }
+        CallerRuleList::write(writer, &value.readers)?;
+        CallerRuleList::write(writer, &value.writers)?;
         <List<List<DomainCaller>> as Field<_>>::write(writer, &value.consumers)?;
         <Optional<DomainCaller> as Field<_>>::write(writer, &value.auto_cleanup)?;
-        writer.len("domain observations", value.observations.len())?;
-        for (region, observation) in &value.observations {
-            DomainRegion::write(writer, region)?;
-            DomainObservation::write(writer, observation)?;
-        }
-        writer.len("domain reach", value.reach.services().len())?;
-        writer.reserve(value.reach.services().len().saturating_mul(8));
-        for service in value.reach.services() {
-            writer.u64(service.normalized_identity());
-        }
-        Ok(())
+        ObservationRuleList::write(writer, &value.observations)?;
+        BoundaryReachField::write(writer, &value.reach)
     }
     fn read(reader: &mut Reader<'_>) -> Result<Policy, CodecError> {
         let image_len = crate::wire::bounded_count(reader, 1)?;
         let image = reader.take(image_len)?;
         let schema = schema_reflection::SemanticSchemaGraph::from_runtime_image(image)
             .map_err(|error| CodecError::AccessPlan(error.into()))?;
-        let issuance = <Optional<List<DomainCaller>> as Field<_>>::read(reader)?;
-        let mut rules = || {
-            crate::wire::decode_counted(reader, |reader| {
-                Ok((
-                    DomainRegion::read(reader)?,
-                    <List<DomainCaller> as Field<_>>::read(reader)?,
-                ))
-            })
-        };
-        let readers = rules()?;
-        let writers = rules()?;
-        let consumers = <List<List<DomainCaller>> as Field<_>>::read(reader)?;
-        let auto_cleanup = <Optional<DomainCaller> as Field<_>>::read(reader)?;
-        let observations = crate::wire::decode_counted(reader, |reader| {
-            Ok((
-                DomainRegion::read(reader)?,
-                DomainObservation::read(reader)?,
-            ))
-        })?;
-        let service_count = crate::wire::bounded_count(reader, 8)?;
-        let mut services = Vec::new();
-        if service_count > 0 {
-            let raw_bytes = reader.take(service_count * 8)?;
-            services
-                .try_reserve_exact(service_count)
-                .map_err(|_| CodecError::CollectionTooLong("domain reach"))?;
-            for chunk in raw_bytes.as_chunks::<8>().0 {
-                let raw_identity = u64::from_le_bytes(*chunk);
-                services.push(
-                    access_vocabulary::BoundaryServiceReachId::from_normalized_identity(
-                        raw_identity,
-                    )
-                    .map_err(|error| CodecError::AccessPlan(error.to_string().into()))?,
-                );
-            }
-        }
         Ok(access_admission::AccessPlan {
             schema,
-            issuance,
-            readers,
-            writers,
-            consumers,
-            auto_cleanup,
-            observations,
-            reach: access_vocabulary::BoundaryReach::from_services(services),
+            issuance: <Optional<List<DomainCaller>> as Field<_>>::read(reader)?,
+            readers: CallerRuleList::read(reader)?,
+            writers: CallerRuleList::read(reader)?,
+            consumers: <List<List<DomainCaller>> as Field<_>>::read(reader)?,
+            auto_cleanup: <Optional<DomainCaller> as Field<_>>::read(reader)?,
+            observations: ObservationRuleList::read(reader)?,
+            reach: BoundaryReachField::read(reader)?,
         })
     }
 }

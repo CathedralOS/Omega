@@ -595,28 +595,53 @@ impl StreamingFormat330Encoder {
         Ok(())
     }
 
+    fn encode_machine_batch(
+        machines: &[terminal_psi::TerminalMachine],
+    ) -> Result<
+        (
+            (Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes),
+            (Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes),
+            (Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes),
+        ),
+        CodecError,
+    > {
+        let mut local = Tables::default();
+        for machine in machines {
+            crate::machine_wire::write_machine_row(&mut local, machine)?;
+        }
+        let [_, _, _, machines_part, blocks_part, operations_part] =
+            local.map(Writer::finish_with_integer_types);
+        Ok((machines_part, blocks_part, operations_part))
+    }
+
+    fn append_encoded_batch(
+        &mut self,
+        batch: (
+            (Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes),
+            (Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes),
+            (Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes),
+        ),
+    ) {
+        let (
+            (machines_bytes, machines_types),
+            (blocks_bytes, blocks_types),
+            (operations_bytes, operations_types),
+        ) = batch;
+        self.append_encoded_chunk(
+            &machines_bytes,
+            machines_types,
+            &blocks_bytes,
+            blocks_types,
+            &operations_bytes,
+            operations_types,
+        );
+    }
+
     pub fn push_machine(
         &mut self,
         machine: &terminal_psi::TerminalMachine,
     ) -> Result<(), CodecError> {
-        if self.emitted_machines >= self.expected_machines {
-            return Err(CodecError::NonCanonicalEncoding);
-        }
-        let mut local = Tables::default();
-        crate::machine_wire::write_machine_row(&mut local, machine)?;
-        let [_, _, _, machines_part, blocks_part, operations_part] =
-            local.map(Writer::finish_with_integer_types);
-        self.append_encoded_chunk(
-            &machines_part.0,
-            machines_part.1,
-            &blocks_part.0,
-            blocks_part.1,
-            &operations_part.0,
-            operations_part.1,
-        );
-        self.emitted_machines += 1;
-        self.maybe_flush_full_pages();
-        Ok(())
+        self.push_machines_slice(std::slice::from_ref(machine))
     }
 
     /// Encode a bounded slice of machines in parallel chunks and immediately
@@ -630,50 +655,16 @@ impl StreamingFormat330Encoder {
             return Err(CodecError::NonCanonicalEncoding);
         }
         if machines.len() <= CHUNK {
-            let mut local = Tables::default();
-            for machine in machines {
-                crate::machine_wire::write_machine_row(&mut local, machine)?;
+            let batch = Self::encode_machine_batch(machines)?;
+            self.append_encoded_batch(batch);
+        } else {
+            let chunks = terminal_semantics::ordered_work::map_batches(
+                machines.chunks(CHUNK).collect(),
+                Self::encode_machine_batch,
+            );
+            for chunk in chunks {
+                self.append_encoded_batch(chunk?);
             }
-            let [_, _, _, machines_part, blocks_part, operations_part] =
-                local.map(Writer::finish_with_integer_types);
-            self.append_encoded_chunk(
-                &machines_part.0,
-                machines_part.1,
-                &blocks_part.0,
-                blocks_part.1,
-                &operations_part.0,
-                operations_part.1,
-            );
-            self.emitted_machines += machines.len();
-            self.maybe_flush_full_pages();
-            return Ok(());
-        }
-        let chunks = terminal_semantics::ordered_work::map_batches(
-            machines.chunks(CHUNK).collect(),
-            |chunk| {
-                let mut local = Tables::default();
-                for machine in chunk {
-                    crate::machine_wire::write_machine_row(&mut local, machine)?;
-                }
-                let [_, _, _, machines_part, blocks_part, operations_part] =
-                    local.map(Writer::finish_with_integer_types);
-                Ok::<_, CodecError>((machines_part, blocks_part, operations_part))
-            },
-        );
-        for chunk in chunks {
-            let (
-                (machines_bytes, machines_types),
-                (blocks_bytes, blocks_types),
-                (operations_bytes, operations_types),
-            ) = chunk?;
-            self.append_encoded_chunk(
-                &machines_bytes,
-                machines_types,
-                &blocks_bytes,
-                blocks_types,
-                &operations_bytes,
-                operations_types,
-            );
         }
         self.emitted_machines += machines.len();
         self.maybe_flush_full_pages();
@@ -690,53 +681,22 @@ impl StreamingFormat330Encoder {
         if self.emitted_machines + machine_count > self.expected_machines {
             return Err(CodecError::NonCanonicalEncoding);
         }
+        let encode_and_drop = |chunk: Vec<terminal_psi::TerminalMachine>| {
+            let batch = Self::encode_machine_batch(&chunk)?;
+            drop(chunk);
+            Ok::<_, CodecError>(batch)
+        };
         if machine_chunks.len() <= 1 {
             for chunk in machine_chunks {
-                let mut local = Tables::default();
-                for machine in &chunk {
-                    crate::machine_wire::write_machine_row(&mut local, machine)?;
-                }
-                drop(chunk);
-                let [_, _, _, machines_part, blocks_part, operations_part] =
-                    local.map(Writer::finish_with_integer_types);
-                self.append_encoded_chunk(
-                    &machines_part.0,
-                    machines_part.1,
-                    &blocks_part.0,
-                    blocks_part.1,
-                    &operations_part.0,
-                    operations_part.1,
-                );
+                let batch = encode_and_drop(chunk)?;
+                self.append_encoded_batch(batch);
             }
-            self.emitted_machines += machine_count;
-            self.maybe_flush_full_pages();
-            return Ok(());
-        }
-        let encoded_chunks =
-            terminal_semantics::ordered_work::map_batches(machine_chunks, |chunk| {
-                let mut local = Tables::default();
-                for machine in &chunk {
-                    crate::machine_wire::write_machine_row(&mut local, machine)?;
-                }
-                drop(chunk);
-                let [_, _, _, machines_part, blocks_part, operations_part] =
-                    local.map(Writer::finish_with_integer_types);
-                Ok::<_, CodecError>((machines_part, blocks_part, operations_part))
-            });
-        for encoded in encoded_chunks {
-            let (
-                (machines_bytes, machines_types),
-                (blocks_bytes, blocks_types),
-                (operations_bytes, operations_types),
-            ) = encoded?;
-            self.append_encoded_chunk(
-                &machines_bytes,
-                machines_types,
-                &blocks_bytes,
-                blocks_types,
-                &operations_bytes,
-                operations_types,
-            );
+        } else {
+            let encoded_chunks =
+                terminal_semantics::ordered_work::map_batches(machine_chunks, encode_and_drop);
+            for encoded in encoded_chunks {
+                self.append_encoded_batch(encoded?);
+            }
         }
         self.emitted_machines += machine_count;
         self.maybe_flush_full_pages();

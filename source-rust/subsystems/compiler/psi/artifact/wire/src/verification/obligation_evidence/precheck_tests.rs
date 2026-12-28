@@ -1,18 +1,19 @@
+use super::tests::assumption_seal;
 use super::*;
-use semantic_vocabulary::{
-    ContractId, EvidenceIdentity, IntegerSign, IntegerType, IntegerValue, ScalarType, ValueId,
+use crate::semantic_module::entry_tests::{
+    i64_type, plain_value, u32_type, u64_type, unit_machine,
 };
+use semantic_vocabulary::{ContractId, EvidenceIdentity, IntegerValue, ScalarTerm, ValueId};
 use terminal_psi::{
     Operation, OperationKind, OperationResult, ProofNode, ProofRule, TerminalModule,
-    ValueDeclaration,
 };
 
 #[test]
 fn parallel_intact_precheck_matches_on_demand_validation_for_valid_and_tampered_seals() {
     let machine = MachineId::new(1).unwrap();
     let mut module = TerminalModule::for_entry(machine);
-    let scalar_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
-    let mut body = crate::semantic_module::entry_tests::unit_machine(machine);
+    let scalar_type = u32_type();
+    let mut body = unit_machine(machine);
     body.declaration = None;
     body.contract.id = ContractId::new(1).unwrap();
     let mut operations = Vec::new();
@@ -20,49 +21,37 @@ fn parallel_intact_precheck_matches_on_demand_validation_for_valid_and_tampered_
     let mut next_operation_id = 1_u64;
     let mut obligations = Vec::new();
     for obligation_index in 1..=20_u64 {
-        let left_operand = ValueDeclaration {
-            id: ValueId::new(next_value_id).unwrap(),
-            scalar_type,
-            qualifications: Default::default(),
-        };
-        next_value_id += 1;
-        let right_operand = ValueDeclaration {
-            id: ValueId::new(next_value_id).unwrap(),
-            scalar_type,
-            qualifications: Default::default(),
-        };
-        next_value_id += 1;
-        let addition_result = ValueDeclaration {
-            id: ValueId::new(next_value_id).unwrap(),
-            scalar_type,
-            qualifications: Default::default(),
-        };
-        next_value_id += 1;
+        let left_operand = plain_value(next_value_id, scalar_type);
+        let right_operand = plain_value(next_value_id + 1, scalar_type);
+        let addition_result = plain_value(next_value_id + 2, scalar_type);
+        next_value_id += 3;
         let obligation_id = ObligationId::new(obligation_index).unwrap();
         let addition_operation_id = OperationId::new(next_operation_id + 2).unwrap();
-        operations.push(Operation::unsuspended(
-            OperationId::new(next_operation_id).unwrap(),
-            OperationResult::Scalar(left_operand),
-            OperationKind::IntegerConstant {
-                value: IntegerValue::Unsigned(obligation_index.into()),
-            },
-        ));
-        operations.push(Operation::unsuspended(
-            OperationId::new(next_operation_id + 1).unwrap(),
-            OperationResult::Scalar(right_operand),
-            OperationKind::IntegerConstant {
-                value: IntegerValue::Unsigned(1),
-            },
-        ));
-        operations.push(Operation::unsuspended(
-            addition_operation_id,
-            OperationResult::Scalar(addition_result),
-            OperationKind::ExactIntegerAdd {
-                left: left_operand.id,
-                right: right_operand.id,
-                obligation: obligation_id,
-            },
-        ));
+        operations.extend([
+            Operation::unsuspended(
+                OperationId::new(next_operation_id).unwrap(),
+                OperationResult::Scalar(left_operand),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(obligation_index.into()),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(next_operation_id + 1).unwrap(),
+                OperationResult::Scalar(right_operand),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(1),
+                },
+            ),
+            Operation::unsuspended(
+                addition_operation_id,
+                OperationResult::Scalar(addition_result),
+                OperationKind::ExactIntegerAdd {
+                    left: left_operand.id,
+                    right: right_operand.id,
+                    obligation: obligation_id,
+                },
+            ),
+        ]);
         next_operation_id += 3;
         obligations.push((addition_operation_id, obligation_id));
     }
@@ -73,33 +62,18 @@ fn parallel_intact_precheck_matches_on_demand_validation_for_valid_and_tampered_
         &std::sync::OnceLock::new(),
         WantedObligations::All,
     );
-    let mut seals = Vec::new();
-    for &(_, obligation_id) in &obligations {
-        let goal = goals
-            .obligation(obligation_id)
-            .unwrap()
-            .proposition
-            .clone()
-            .unwrap();
-        seals.push(
-            ObligationEvidenceSeal::seal(
-                machine,
-                obligation_id,
-                &goal,
-                std::slice::from_ref(&goal),
-                &[],
-                &ProofEvidenceEnvelope {
-                    identity: EvidenceIdentity::new(obligation_id.get()).unwrap(),
-                    proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
-                    proof: ProofNode {
-                        conclusion: goal.clone(),
-                        rule: ProofRule::Assumption { index: 0 },
-                    },
-                },
-            )
-            .unwrap(),
-        );
-    }
+    let mut seals: Vec<_> = obligations
+        .iter()
+        .map(|&(_, obligation_id)| {
+            let goal = goals
+                .obligation(obligation_id)
+                .unwrap()
+                .proposition
+                .clone()
+                .unwrap();
+            assumption_seal(machine, obligation_id, obligation_id.get(), &goal)
+        })
+        .collect();
     module.machines.push(body);
 
     let mut prechecked = EvidenceSealValidator::new(&module, &seals);
@@ -111,15 +85,14 @@ fn parallel_intact_precheck_matches_on_demand_validation_for_valid_and_tampered_
         Ok(())
     );
     for (obligation_index, &(operation_id, obligation_id)) in obligations.iter().enumerate() {
-        let actual_fingerprint = prechecked
-            .fingerprint(
-                machine,
-                ExecutionSite::Operation(operation_id),
-                obligation_id,
-            )
-            .unwrap();
         assert_eq!(
-            actual_fingerprint,
+            prechecked
+                .fingerprint(
+                    machine,
+                    ExecutionSite::Operation(operation_id),
+                    obligation_id,
+                )
+                .unwrap(),
             Some((obligation_index, seals[obligation_index].fingerprint))
         );
     }
@@ -164,19 +137,14 @@ fn parallel_intact_precheck_matches_on_demand_validation_for_valid_and_tampered_
     dup_sorted.push(seals.last().unwrap().clone());
     let dup_validator = EvidenceSealValidator::new(&module, &dup_sorted);
     assert!(dup_validator.order.is_empty());
-    assert_eq!(
-        dup_validator.validate_all(),
-        Err(EvidenceSealValidationError::DuplicateSeal {
-            machine,
-            obligation: obligations.last().unwrap().1,
-        })
-    );
+    let dup_err = Err(EvidenceSealValidationError::DuplicateSeal {
+        machine,
+        obligation: obligations.last().unwrap().1,
+    });
+    assert_eq!(dup_validator.validate_all(), dup_err);
     assert_eq!(
         EvidenceSealValidator::validate_all_seals(&module, &dup_sorted, false),
-        Err(EvidenceSealValidationError::DuplicateSeal {
-            machine,
-            obligation: obligations.last().unwrap().1,
-        })
+        dup_err
     );
 
     // Tampering with one seal's fingerprint must still fail with SealMismatch
@@ -209,29 +177,22 @@ fn parallel_intact_precheck_matches_on_demand_validation_for_valid_and_tampered_
 
 #[test]
 fn weighted_encoding_matches_serial_and_copy_on_write_isolates_mutations() {
-    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarTerm, ScalarType, ValueId};
-    use terminal_psi::{ProofNode, ProofRule};
-
     let machine = MachineId::new(1).unwrap();
+    let assumption_type = i64_type();
     let make_seal = |seal_index: u64, assumption_count: usize| -> ObligationEvidenceSeal {
-        let obligation_id = ObligationId::new(seal_index + 1).unwrap();
-        let assumption_type =
-            ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
-        let mut assumptions = Vec::with_capacity(assumption_count);
-        for assumption_index in 0..assumption_count {
-            let assumption_value = ScalarTerm::Value {
-                id: ValueId::new(assumption_index as u64 + 1).unwrap(),
-                scalar_type: assumption_type,
-            };
-            assumptions.push(Proposition::Equal(
-                assumption_value.clone(),
-                assumption_value,
-            ));
-        }
+        let assumptions: Vec<_> = (0..assumption_count)
+            .map(|assumption_index| {
+                let value = ScalarTerm::Value {
+                    id: ValueId::new(assumption_index as u64 + 1).unwrap(),
+                    scalar_type: assumption_type,
+                };
+                Proposition::Equal(value.clone(), value)
+            })
+            .collect();
         let goal = assumptions.first().cloned().unwrap_or(Proposition::Truth);
         ObligationEvidenceSeal::seal(
             machine,
-            obligation_id,
+            ObligationId::new(seal_index + 1).unwrap(),
             &goal,
             &assumptions,
             &[],
@@ -248,13 +209,10 @@ fn weighted_encoding_matches_serial_and_copy_on_write_isolates_mutations() {
     };
 
     // Skewed workload: 20 small seals + 8 heavy seals with 40 assumptions each.
-    let mut seals = Vec::new();
-    for seal_index in 0..20u64 {
-        seals.push(make_seal(seal_index, 1));
-    }
-    for seal_index in 20..28u64 {
-        seals.push(make_seal(seal_index, 40));
-    }
+    let seals: Vec<_> = (0..20u64)
+        .map(|index| make_seal(index, 1))
+        .chain((20..28u64).map(|index| make_seal(index, 40)))
+        .collect();
     let module = TerminalModule::for_entry(machine);
     let evidence = EvidenceSeals::for_module(&module, seals).unwrap();
 
@@ -267,21 +225,16 @@ fn weighted_encoding_matches_serial_and_copy_on_write_isolates_mutations() {
 
     // Weighted parallel encoding matches serial encoding byte-for-byte.
     let serial_bytes = encode_operation_evidence(&evidence).unwrap();
-    let decoded = decode_operation_evidence(&serial_bytes).unwrap();
-    assert_eq!(decoded, evidence);
+    assert_eq!(decode_operation_evidence(&serial_bytes).unwrap(), evidence);
 
     // Negative twin in parallel: tampering one heavy seal rejects encoding.
-    let mut tampered = evidence.clone();
+    let mut tampered = evidence;
     tampered.seals[25].fingerprint[31] ^= 0x80;
-    let tampered_result = encode_operation_evidence(&tampered);
-    assert!(tampered_result.is_err());
+    assert!(encode_operation_evidence(&tampered).is_err());
 }
 
 #[test]
 fn stage06_obligation_evidence_digest_is_deterministic_non_zero_and_sensitive() {
-    use semantic_vocabulary::EvidenceIdentity;
-    use terminal_psi::{ProofNode, ProofRule};
-
     let machine = MachineId::new(1).unwrap();
     let obligation_one = ObligationId::new(1).unwrap();
     let obligation_two = ObligationId::new(2).unwrap();
@@ -319,61 +272,38 @@ fn stage06_obligation_evidence_digest_is_deterministic_non_zero_and_sensitive() 
     assert_ne!(digest_one, digest_two);
 
     // Domain-separated from ObligationEvidenceSeal fingerprint.
-    let seal = ObligationEvidenceSeal::seal(
-        machine,
-        obligation_one,
-        &Proposition::Truth,
-        &[Proposition::Truth],
-        &[],
-        &proof_one,
-    )
-    .unwrap();
+    let seal = assumption_seal(machine, obligation_one, 1, &Proposition::Truth);
     assert_ne!(digest_one, seal.fingerprint);
 }
 
 #[test]
 fn streaming_validate_all_seals_detects_duplicate_unowned_mismatch_and_identity() {
-    use semantic_vocabulary::{
-        EvidenceIdentity, IntegerSign, IntegerType, IntegerValue, ScalarTerm, ScalarType, ValueId,
-    };
-    use terminal_psi::{
-        Operation, OperationKind, OperationResult, ProofNode, ProofRule, TerminalModule,
-        ValueDeclaration,
-    };
-
-    let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let scalar_type = u64_type();
     let machine_id = MachineId::new(1).unwrap();
-    let left = ValueId::new(1).unwrap();
-    let right = ValueId::new(2).unwrap();
-    let sum = ValueId::new(3).unwrap();
+    let [left, right, sum] = [1, 2, 3].map(|raw| ValueId::new(raw).unwrap());
     let obligation = ObligationId::new(10).unwrap();
     let other_obligation = ObligationId::new(11).unwrap();
 
-    let make_val = |id| ValueDeclaration {
-        id,
-        scalar_type: u64_type,
-        qualifications: Default::default(),
-    };
-    let mut machine = crate::semantic_module::entry_tests::unit_machine(machine_id);
+    let mut machine = unit_machine(machine_id);
     machine.declaration = None;
     machine.blocks[0].operations = vec![
         Operation::unsuspended(
             OperationId::new(1).unwrap(),
-            OperationResult::Scalar(make_val(left)),
+            OperationResult::Scalar(plain_value(1, scalar_type)),
             OperationKind::IntegerConstant {
                 value: IntegerValue::Unsigned(1),
             },
         ),
         Operation::unsuspended(
             OperationId::new(2).unwrap(),
-            OperationResult::Scalar(make_val(right)),
+            OperationResult::Scalar(plain_value(2, scalar_type)),
             OperationKind::IntegerConstant {
                 value: IntegerValue::Unsigned(2),
             },
         ),
         Operation::unsuspended(
             OperationId::new(3).unwrap(),
-            OperationResult::Scalar(make_val(sum)),
+            OperationResult::Scalar(plain_value(3, scalar_type)),
             OperationKind::ExactIntegerAdd {
                 left,
                 right,
@@ -386,9 +316,9 @@ fn streaming_validate_all_seals_detects_duplicate_unowned_mismatch_and_identity(
     module.machines.push(machine);
 
     let types = terminal_semantics::SortedValueTypes::new(vec![
-        (left, u64_type),
-        (right, u64_type),
-        (sum, u64_type),
+        (left, scalar_type),
+        (right, scalar_type),
+        (sum, scalar_type),
     ])
     .unwrap();
     let (expected_obligation, expected_goal) = terminal_semantics::operation_safety_goal(
@@ -399,26 +329,7 @@ fn streaming_validate_all_seals_detects_duplicate_unowned_mismatch_and_identity(
     .unwrap();
     assert_eq!(expected_obligation, obligation);
 
-    let make_seal = |obl: ObligationId, goal: Proposition| {
-        ObligationEvidenceSeal::seal(
-            machine_id,
-            obl,
-            &goal,
-            std::slice::from_ref(&goal),
-            &[],
-            &ProofEvidenceEnvelope {
-                identity: EvidenceIdentity::new(1).unwrap(),
-                proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
-                proof: ProofNode {
-                    conclusion: goal.clone(),
-                    rule: ProofRule::Assumption { index: 0 },
-                },
-            },
-        )
-        .unwrap()
-    };
-
-    let valid_seal = make_seal(obligation, expected_goal.clone());
+    let valid_seal = assumption_seal(machine_id, obligation, 1, &expected_goal);
     let evidence =
         std::sync::Arc::new(EvidenceSeals::for_module(&module, vec![valid_seal.clone()]).unwrap());
     let mut encoded_bytes = Vec::new();
@@ -441,7 +352,7 @@ fn streaming_validate_all_seals_detects_duplicate_unowned_mismatch_and_identity(
     );
 
     // Unowned seal fails closed.
-    let unowned = make_seal(other_obligation, Proposition::Truth);
+    let unowned = assumption_seal(machine_id, other_obligation, 1, &Proposition::Truth);
     assert_eq!(
         EvidenceSealValidator::validate_all_seals(&module, &[unowned], true),
         Err(EvidenceSealValidationError::UnownedSeal {
@@ -452,11 +363,7 @@ fn streaming_validate_all_seals_detects_duplicate_unowned_mismatch_and_identity(
 
     // Duplicate seal fails closed.
     assert_eq!(
-        EvidenceSealValidator::validate_all_seals(
-            &module,
-            &[valid_seal.clone(), valid_seal.clone()],
-            true,
-        ),
+        EvidenceSealValidator::validate_all_seals(&module, &[valid_seal.clone(), valid_seal], true,),
         Err(EvidenceSealValidationError::DuplicateSeal {
             machine: machine_id,
             obligation,
@@ -464,16 +371,18 @@ fn streaming_validate_all_seals_detects_duplicate_unowned_mismatch_and_identity(
     );
 
     // Goal mismatch fails closed.
-    let wrong_goal = make_seal(
+    let wrong_goal = assumption_seal(
+        machine_id,
         obligation,
-        Proposition::Equal(
+        1,
+        &Proposition::Equal(
             ScalarTerm::Value {
                 id: left,
-                scalar_type: u64_type,
+                scalar_type,
             },
             ScalarTerm::Value {
                 id: right,
-                scalar_type: u64_type,
+                scalar_type,
             },
         ),
     );

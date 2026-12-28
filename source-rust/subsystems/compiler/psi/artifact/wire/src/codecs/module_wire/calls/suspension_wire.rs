@@ -439,6 +439,35 @@ mod tests {
         TerminalSuspensionStorage, TerminalSuspensionValueType, suspension_frontier_commitment,
     };
 
+    fn identity_table_64() -> terminal_psi::TerminalIdentityTable {
+        terminal_psi::TerminalIdentityTable::from(
+            (0..64)
+                .map(|identity_index| format!("identity-{identity_index}"))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    fn encode_plan(plan: &TerminalSuspensionCallPlan) -> Vec<u8> {
+        let mut writer = Writer::default();
+        encode_suspension_call_plan(&mut writer, plan).expect("encode suspension plan");
+        writer.finish()
+    }
+
+    fn round_trip_plan(plan: &TerminalSuspensionCallPlan) -> Vec<u8> {
+        let bytes = encode_plan(plan);
+        let mut reader = Reader::new(&bytes);
+        assert_eq!(
+            decode_suspension_call_plan(&mut reader).expect("decode suspension plan"),
+            *plan
+        );
+        assert_eq!(reader.remaining(), 0);
+        bytes
+    }
+
+    fn assert_plan_rejected(plan: &TerminalSuspensionCallPlan) {
+        assert!(decode_suspension_call_plan(&mut Reader::new(&encode_plan(plan))).is_err());
+    }
+
     #[test]
     fn suspension_paths_encode_only_live_segments_in_slot_order() {
         use StructuralPathSegment::{AllElements, FixedIndex, Referent};
@@ -490,9 +519,8 @@ mod tests {
             assert_eq!(bytes[0], 5);
         }
         for retired in [3, 4] {
-            let bytes = [retired];
             assert!(matches!(
-                CallTarget::read(&mut Reader::new(&bytes)),
+                CallTarget::read(&mut Reader::new(&[retired])),
                 Err(CodecError::InvalidTag("TerminalSuspensionCallTarget", tag)) if tag == retired
             ));
         }
@@ -546,21 +574,12 @@ mod tests {
         expected.push(1); // View-free value
         expected.extend([0; 20]); // Five empty loan tables
 
-        let mut writer = Writer::default();
-        encode_suspension_call_plan(&mut writer, &plan).unwrap();
-        assert_eq!(writer.finish(), expected);
-        let mut reader = Reader::new(&expected);
-        assert_eq!(decode_suspension_call_plan(&mut reader).unwrap(), plan);
-        assert_eq!(reader.remaining(), 0);
+        assert_eq!(round_trip_plan(&plan), expected);
     }
 
     #[test]
     fn suspension_storage_access_survives_wire_and_changes_identity() {
-        let table = terminal_psi::TerminalIdentityTable::from(
-            (0..64)
-                .map(|identity_index| format!("identity-{identity_index}"))
-                .collect::<Vec<_>>(),
-        );
+        let table = identity_table_64();
         let mut encodings = Vec::new();
         let mut commitments = Vec::new();
         for access in [
@@ -605,35 +624,21 @@ mod tests {
                 }],
                 loans: terminal_psi::TerminalSuspensionLoans::default(),
             };
-            let mut writer = Writer::default();
-            encode_suspension_call_plan(&mut writer, &plan).expect("encode frontier");
-            let encoded = writer.finish();
-            let mut reader = Reader::new(&encoded);
-            let decoded = decode_suspension_call_plan(&mut reader).expect("decode frontier");
-            assert_eq!(decoded, plan);
-            assert_eq!(reader.remaining(), 0);
-
+            let encoded = round_trip_plan(&plan);
             let mut retained_values = Vec::new();
-            decoded.live_values[0]
+            plan.live_values[0]
                 .place
                 .visit_value_ids(|value| retained_values.push(value));
             assert_eq!(retained_values, vec![selector]);
             let mut repeated = plan.clone();
             repeated.live_values.push(repeated.live_values[0].clone());
             repeated.live_value_count = 2;
-            let mut writer = Writer::default();
-            encode_suspension_call_plan(&mut writer, &repeated).expect("encode repeated storage");
-            let bytes = writer.finish();
-            assert_eq!(
-                decode_suspension_call_plan(&mut Reader::new(&bytes))
-                    .expect("decode repeated storage"),
-                repeated
-            );
+            round_trip_plan(&repeated);
             assert_ne!(
                 suspension_frontier_commitment(&table, &repeated),
                 suspension_frontier_commitment(&table, &plan)
             );
-            let commitment = suspension_frontier_commitment(&table, &decoded);
+            let commitment = suspension_frontier_commitment(&table, &plan);
             assert!(!encodings.contains(&encoded));
             assert!(!commitments.contains(&commitment));
             encodings.push(encoded);
@@ -664,16 +669,12 @@ mod tests {
 
     #[test]
     fn suspension_loan_graph_round_trips_capture_and_dependency_identity() {
-        let table = terminal_psi::TerminalIdentityTable::from(
-            (0..64)
-                .map(|identity_index| format!("identity-{identity_index}"))
-                .collect::<Vec<_>>(),
-        );
         use arena::HandleSpan;
         use terminal_psi::{
             TerminalSuspensionLoan, TerminalSuspensionLoanBacking, TerminalSuspensionLoanCapture,
             TerminalSuspensionLoanResource, TerminalSuspensionLoans, TerminalSuspensionValueLoans,
         };
+        let table = identity_table_64();
         let selector = ValueId::new(17).expect("selector");
         let mut loans = TerminalSuspensionLoans::default();
         let path = loans
@@ -714,11 +715,10 @@ mod tests {
             target: TerminalSuspensionCallTarget::Machine(MachineId::new(3).expect("machine")),
             live_value_count: 1,
             live_values: vec![TerminalSuspensionLiveValue {
-                place: TerminalSuspensionPlace::Structural(StructuralArgument {
-                    place: PlaceId::new(7).expect("backing"),
-                    access: StructuralAccess::Owned,
-                    path: vec![],
-                }),
+                place: TerminalSuspensionPlace::Structural(StructuralArgument::whole(
+                    PlaceId::new(7).expect("backing"),
+                    StructuralAccess::Owned,
+                )),
                 value_type: TerminalSuspensionValueType::Structural(
                     StructuralTypeId::new(8).expect("type"),
                 ),
@@ -729,23 +729,16 @@ mod tests {
             }],
             loans,
         };
-        let mut writer = Writer::default();
-        encode_suspension_call_plan(&mut writer, &plan).expect("encode graph");
-        let bytes = writer.finish();
-        let mut reader = Reader::new(&bytes);
-        let decoded = decode_suspension_call_plan(&mut reader).expect("decode graph");
-        assert_eq!(decoded, plan);
-        assert_eq!(reader.remaining(), 0);
+        round_trip_plan(&plan);
         let mut selectors = Vec::new();
-        decoded.visit_value_ids(|value| selectors.push(value));
+        plan.visit_value_ids(|value| selectors.push(value));
         assert_eq!(selectors, vec![selector]);
         let mut output_plan = plan.clone();
         let call = OperationId::new(11).expect("completed helper call");
-        let argument = StructuralArgument {
-            place: PlaceId::new(12).expect("original evaluated output argument"),
-            path: vec![],
-            access: StructuralAccess::MutableBorrow,
-        };
+        let argument = StructuralArgument::whole(
+            PlaceId::new(12).expect("original evaluated output argument"),
+            StructuralAccess::MutableBorrow,
+        );
         let input = output_plan
             .loans
             .occurrences
@@ -790,27 +783,14 @@ mod tests {
         output_plan.live_values[0].loans = TerminalSuspensionValueLoans::Retained {
             links: output_links,
         };
-        let encode = |plan: &TerminalSuspensionCallPlan| {
-            let mut writer = Writer::default();
-            encode_suspension_call_plan(&mut writer, plan).expect("encode completed output graph");
-            writer.finish()
-        };
-        assert_eq!(
-            decode_suspension_call_plan(&mut Reader::new(&encode(&output_plan)))
-                .expect("decode completed output graph"),
-            output_plan
-        );
+        round_trip_plan(&output_plan);
         let mut ordinary_plan = output_plan.clone();
         let ordinary_suppliers = ordinary_plan.loans.supplier_links.insert_many([parent]);
         let mut ordinary_input = ordinary_plan.loans.occurrences.get(input).clone();
         ordinary_input.resource = TerminalSuspensionLoanResource::DescriptorTransfer;
         ordinary_input.suppliers = ordinary_suppliers;
         let ordinary_input = ordinary_plan.loans.occurrences.insert(ordinary_input);
-        assert_eq!(
-            decode_suspension_call_plan(&mut Reader::new(&encode(&ordinary_plan)))
-                .expect("decode retained ordinary call input"),
-            ordinary_plan
-        );
+        round_trip_plan(&ordinary_plan);
         for kind in [
             TerminalSuspensionLoanResource::DirectRoot,
             TerminalSuspensionLoanResource::Reborrow,
@@ -822,16 +802,12 @@ mod tests {
             if kind == TerminalSuspensionLoanResource::Reborrow {
                 input.parent = parent;
             }
-            assert_eq!(
-                decode_suspension_call_plan(&mut Reader::new(&encode(&plan)))
-                    .expect("decode original incoming call input"),
-                plan
-            );
+            round_trip_plan(&plan);
             plan.loans
                 .occurrences
                 .get_mut(ordinary_input)
                 .active_at_call = true;
-            assert!(decode_suspension_call_plan(&mut Reader::new(&encode(&plan))).is_err());
+            assert_plan_rejected(&plan);
         }
         let mut wrong_capture = ordinary_plan.clone();
         wrong_capture
@@ -839,21 +815,21 @@ mod tests {
             .occurrences
             .get_mut(ordinary_input)
             .capture = TerminalSuspensionLoanCapture::DescriptorTransfer;
-        assert!(decode_suspension_call_plan(&mut Reader::new(&encode(&wrong_capture))).is_err());
+        assert_plan_rejected(&wrong_capture);
         ordinary_plan
             .loans
             .occurrences
             .get_mut(ordinary_input)
             .suppliers = HandleSpan::empty();
-        assert!(decode_suspension_call_plan(&mut Reader::new(&encode(&ordinary_plan))).is_err());
+        assert_plan_rejected(&ordinary_plan);
         let output_commitment = suspension_frontier_commitment(&table, &output_plan);
         for nonphysical in [input, debt] {
             let mut invalid = output_plan.clone();
             *invalid.loans.value_links.get_mut(output_links.start()) = nonphysical;
-            assert!(decode_suspension_call_plan(&mut Reader::new(&encode(&invalid))).is_err());
+            assert_plan_rejected(&invalid);
             let mut invalid = output_plan.clone();
             invalid.loans.occurrences.get_mut(child).parent = nonphysical;
-            assert!(decode_suspension_call_plan(&mut Reader::new(&encode(&invalid))).is_err());
+            assert_plan_rejected(&invalid);
         }
         let mut changed_input = output_plan.clone();
         let TerminalSuspensionLoanCapture::CallInput { stored, .. } =
@@ -868,7 +844,7 @@ mod tests {
         );
         let mut absent_input = output_plan.clone();
         *absent_input.loans.input_links.get_mut(inputs.start()) = parent;
-        assert!(decode_suspension_call_plan(&mut Reader::new(&encode(&absent_input))).is_err());
+        assert_plan_rejected(&absent_input);
         let commitment = suspension_frontier_commitment(&table, &plan);
         let mut changed = plan.clone();
         changed.loans.occurrences.get_mut(child).suppliers = Default::default();
@@ -879,14 +855,10 @@ mod tests {
         changed = plan.clone();
         changed.loans.occurrences.get_mut(child).suppliers =
             HandleSpan::from_parts(suppliers.start(), suppliers.count() + 1);
-        let mut writer = Writer::default();
-        encode_suspension_call_plan(&mut writer, &changed).expect("encode invalid supplier span");
-        assert!(decode_suspension_call_plan(&mut Reader::new(&writer.finish())).is_err());
+        assert_plan_rejected(&changed);
         changed = plan.clone();
         *changed.loans.supplier_links.get_mut(suppliers.start()) = Default::default();
-        let mut writer = Writer::default();
-        encode_suspension_call_plan(&mut writer, &changed).expect("encode absent supplier");
-        assert!(decode_suspension_call_plan(&mut Reader::new(&writer.finish())).is_err());
+        assert_plan_rejected(&changed);
         changed = plan.clone();
         changed.loans.occurrences.get_mut(parent).capture =
             TerminalSuspensionLoanCapture::Reference {
@@ -899,11 +871,10 @@ mod tests {
         assert_ne!(suspension_frontier_commitment(&table, &changed), commitment);
         let mut ingress = plan.clone();
         ingress.live_values[0].storage = TerminalSuspensionStorage::Parameter;
-        let argument = StructuralArgument {
-            place: PlaceId::new(7).expect("ingress place"),
-            path: Vec::new(),
-            access: StructuralAccess::MutableBorrow,
-        };
+        let argument = StructuralArgument::whole(
+            PlaceId::new(7).expect("ingress place"),
+            StructuralAccess::MutableBorrow,
+        );
         ingress.live_values[0].place = TerminalSuspensionPlace::Structural(argument.clone());
         *ingress.loans.occurrences.get_mut(child) = TerminalSuspensionLoan {
             capture: TerminalSuspensionLoanCapture::RetainedValue {
@@ -916,24 +887,14 @@ mod tests {
             active_at_call: true,
             ..Default::default()
         };
-        let mut writer = Writer::default();
-        encode_suspension_call_plan(&mut writer, &ingress).expect("encode ingress capture");
-        assert_eq!(
-            decode_suspension_call_plan(&mut Reader::new(&writer.finish()))
-                .expect("decode ingress capture"),
-            ingress
-        );
+        round_trip_plan(&ingress);
         assert_ne!(suspension_frontier_commitment(&table, &ingress), commitment);
         ingress.live_values[0].storage = TerminalSuspensionStorage::CallArgument;
-        let mut writer = Writer::default();
-        encode_suspension_call_plan(&mut writer, &ingress).expect("encode wrong ingress role");
-        assert!(decode_suspension_call_plan(&mut Reader::new(&writer.finish())).is_err());
+        assert_plan_rejected(&ingress);
         ingress.live_values[0].storage = TerminalSuspensionStorage::Parameter;
         ingress.loans.occurrences.get_mut(child).backing =
             TerminalSuspensionLoanBacking::RetainedOwner { live_value: 0 };
-        let mut writer = Writer::default();
-        encode_suspension_call_plan(&mut writer, &ingress).expect("encode descriptor as owner");
-        assert!(decode_suspension_call_plan(&mut Reader::new(&writer.finish())).is_err());
+        assert_plan_rejected(&ingress);
 
         changed = plan;
         changed.live_values[0].storage = TerminalSuspensionStorage::CallArgument;
@@ -942,11 +903,7 @@ mod tests {
                 live_value: 0,
                 path: HandleSpan::empty(),
             };
-        let mut writer = Writer::default();
-        encode_suspension_call_plan(&mut writer, &changed).expect("encode actual capture");
-        let decoded = decode_suspension_call_plan(&mut Reader::new(&writer.finish()))
-            .expect("decode actual capture");
-        assert_eq!(decoded, changed);
+        round_trip_plan(&changed);
         let actual_commitment = suspension_frontier_commitment(&table, &changed);
         changed.loans.occurrences.get_mut(child).capture =
             TerminalSuspensionLoanCapture::RetainedValue {
@@ -957,9 +914,7 @@ mod tests {
             suspension_frontier_commitment(&table, &changed),
             actual_commitment
         );
-        let mut writer = Writer::default();
-        encode_suspension_call_plan(&mut writer, &changed).expect("encode absent actual");
-        assert!(decode_suspension_call_plan(&mut Reader::new(&writer.finish())).is_err());
+        assert_plan_rejected(&changed);
         changed.loans.occurrences.get_mut(child).capture =
             TerminalSuspensionLoanCapture::RetainedValue {
                 live_value: 0,
@@ -970,15 +925,10 @@ mod tests {
             actual_commitment
         );
         changed.live_values[0].storage = TerminalSuspensionStorage::Local;
-        let mut writer = Writer::default();
-        encode_suspension_call_plan(&mut writer, &changed).expect("encode wrong storage role");
-        assert!(decode_suspension_call_plan(&mut Reader::new(&writer.finish())).is_err());
+        assert_plan_rejected(&changed);
         changed.live_values[0].loans = TerminalSuspensionValueLoans::Retained {
             links: HandleSpan::from_parts(links.start(), links.count() + 1),
         };
-        let mut writer = Writer::default();
-        encode_suspension_call_plan(&mut writer, &changed)
-            .expect("encode invalid foreign coordinates");
-        assert!(decode_suspension_call_plan(&mut Reader::new(&writer.finish())).is_err());
+        assert_plan_rejected(&changed);
     }
 }
