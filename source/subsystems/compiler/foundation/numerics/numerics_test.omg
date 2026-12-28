@@ -247,6 +247,36 @@ public machine test_integer_policy_bridge(
     require_true(!digest_eq(float_projection_contract_identity.commitment, float_projection_contract_identity_2.commitment));
 }
 
+machine fill_deep_push_add_steps(
+    destination: @mutable [|integer_bounds|::IntegerBoundStep],
+    push_depth: u64,
+    step_index: u64
+)
+    requires push_depth > 0u64 && push_depth <= 1000000u64 && destination.length == push_depth * 2u64 - 1u64 && step_index <= destination.length
+    terminates by destination.length - step_index
+{
+    match step_index < destination.length {
+        true -> {
+            destination[step_index] = match step_index < push_depth {
+                true -> |integer_bounds|::IntegerBoundStep {
+                        kind: |integer_bounds|::STEP_BOUNDS,
+                        low: 1i64,
+                        high: 2i64,
+                        obs_index: 0u32
+                    },
+                false -> |integer_bounds|::IntegerBoundStep {
+                        kind: |integer_bounds|::STEP_ADD,
+                        low: 0i64,
+                        high: 0i64,
+                        obs_index: 0u32
+                    }
+            };
+            fill_deep_push_add_steps(destination, push_depth, step_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
 public machine test_integer_bounds_and_scalar_predicates(
     buffers: @mutable NumericsTestBufs
 )
@@ -345,6 +375,38 @@ public machine test_integer_bounds_and_scalar_predicates(
         @mutable st_high[..]
     );
     require_true(r2_slice.status == |integer_bounds|::BOUNDS_OK && r2_slice.low == 1i64 && r2_slice.high == 1i64);
+
+    // Positive + negative twins proving integer-bounds evaluation grows past the
+    // retired 64-slot stack cap (inline 256-slot fast path + unbounded caller scratch).
+    mutable deep_steps_100: [|integer_bounds|::IntegerBoundStep; 199];
+    fill_deep_push_add_steps(@mutable deep_steps_100[..], 100u64, 0u64);
+    let inline_deep_result: |integer_bounds|::BoundsEvalResult = |integer_bounds|::evaluate_integer_bounds(@deep_steps_100[..], @obs_p[..], @obs_v[..]);
+    require_true(inline_deep_result.status == |integer_bounds|::BOUNDS_OK && inline_deep_result.low == 100i64 && inline_deep_result.high == 200i64);
+
+    mutable deep_steps_300: [|integer_bounds|::IntegerBoundStep; 599];
+    fill_deep_push_add_steps(@mutable deep_steps_300[..], 300u64, 0u64);
+    mutable wide_low: [i64; 300];
+    mutable wide_high: [i64; 300];
+    let wide_result: |integer_bounds|::BoundsEvalResult = |integer_bounds|::evaluate_integer_bounds_with_scratch(
+        @deep_steps_300[..],
+        @obs_p[..],
+        @obs_v[..],
+        @mutable wide_low[..],
+        @mutable wide_high[..]
+    );
+    require_true(wide_result.status == |integer_bounds|::BOUNDS_OK && wide_result.low == 300i64 && wide_result.high == 600i64);
+
+    // Negative twin: undersized caller scratch and inline fast path past 256 fail closed.
+    let short_scratch_result: |integer_bounds|::BoundsEvalResult = |integer_bounds|::evaluate_integer_bounds_with_scratch(
+        @deep_steps_300[..],
+        @obs_p[..],
+        @obs_v[..],
+        @mutable wide_low[0u64..299u64],
+        @mutable wide_high[0u64..299u64]
+    );
+    require_true(short_scratch_result.status == |integer_bounds|::BOUNDS_ERR_OVERFLOW);
+    let inline_overflow_result: |integer_bounds|::BoundsEvalResult = |integer_bounds|::evaluate_integer_bounds(@deep_steps_300[..], @obs_p[..], @obs_v[..]);
+    require_true(inline_overflow_result.status == |integer_bounds|::BOUNDS_ERR_OVERFLOW);
 
     // Scalar predicate short-circuit: `false && <missing leaf>` succeeds as `false` without reading leaf 0.
     let nodes: [|scalar_predicates|::PredicateNode; 3] = [

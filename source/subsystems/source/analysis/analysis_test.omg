@@ -987,6 +987,27 @@ public machine test_padding_skips_impossible_interior()
     require_true(evidence[4].name.offset == 13 && evidence[4].offset == 24 && orders[2] == 1 && orders[3] == 3);
 }
 
+machine fill_wide_alternating_fields(
+    destination: @mutable [|ordering|::Placement],
+    index: u64
+)
+    requires destination.length == 20u64 && index <= 20u64
+    terminates by 20u64 - index
+{
+    match index < 20u64 {
+        true -> {
+            let is_wide: bool8 = (index % 2u64) == 1u64;
+            let bytes: u32 = match is_wide {
+                true -> 8u32,
+                false -> 1u32
+            };
+            destination[index] = make_placement(index + 1u64, index as u32, 0u32, bytes, bytes);
+            fill_wide_alternating_fields(destination, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
 // Mirrors `layout/tests.rs` + `layout/constraints.omg`.
 public machine test_layout_ordering_constraints_and_standalone_padding()
     satisfies SourceAnalysisTests::run
@@ -1018,6 +1039,32 @@ public machine test_layout_ordering_constraints_and_standalone_padding()
     let choice_sizes: [u32; 5] = [1u32, 2u32, 3u32, 4u32, 8u32];
     let choice_alignments: [u32; 5] = [1u32, 2u32, 4u32, 4u32, 8u32];
     require_true(sweep_all_four_field_shapes(0u64, 625u64, @choice_sizes[..], @choice_alignments[..], @mutable scratch.dp_work[..]));
+
+    // 2b. Positive + negative twin for >12 fields (20 alternating 1-byte and 8-byte fields):
+    // falls back cleanly from exact subset DP to descending-alignment ordering with zero hard cap.
+    mutable wide_fields: [|ordering|::Placement; 20];
+    fill_wide_alternating_fields(@mutable wide_fields[..], 0u64);
+    mutable wide_order: [u32; 20];
+    let wide_candidate: |ordering|::CandidateOutcome = |ordering|::candidate_ordering(
+        @wide_fields[..],
+        20u64,
+        8u32,
+        96u32,
+        @mutable wide_order[..],
+        @mutable scratch.dp_work[..],
+        0u64
+    );
+    require_true(wide_candidate.ok && wide_candidate.size == 96u32 && wide_order[0u64] == 1u32 && wide_order[10u64] == 0u32);
+    let invalid_wide_candidate: |ordering|::CandidateOutcome = |ordering|::candidate_ordering(
+        @wide_fields[..],
+        20u64,
+        0u32,
+        96u32,
+        @mutable wide_order[..],
+        @mutable scratch.dp_work[..],
+        0u64
+    );
+    require_true(!invalid_wide_candidate.ok);
 
     // 3. Mirrors `layout/tests.rs::standalone_psi_preserves_the_field_identity_and_respects_fixed_storage`.
     mutable text_pool: [u8; 256];

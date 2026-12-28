@@ -11,7 +11,6 @@ use {wire}/codec_bytes.omg;
 public const RECOVERY_DIR_NAME_LENGTH: u64 = 23u64;
 public const MANIFEST_NAME_LENGTH: u64 = 12u64;
 public const BACKUP_NAME_LENGTH: u64 = 18u64;
-public const MAX_BACKUP_INDEX: u64 = 999999u64;
 
 public const TXN_OK: u8 = 0u8;
 public const TXN_ERR_PENDING_JOURNAL: u8 = 1u8;
@@ -183,7 +182,48 @@ machine ascii_decimal_digit(
     (48u64 + (value % 10u64)) as u8
 }
 
-// Formats `backup_NNNNNN.orig` into `output[write_offset..write_offset + 18]`.
+machine count_backup_digits(
+    value: u64,
+    digits: u64
+) -> u64
+    requires digits <= 20u64
+    ensures result >= 6u64 && result <= 20u64
+    reaches none
+    terminates by value
+{
+    let outcome: u64 = match value == 0u64 || digits >= 20u64 {
+        true ->
+            match digits < 6u64 {
+                true -> 6u64,
+                false -> digits
+            },
+        false -> count_backup_digits(value / 10u64, digits + 1u64)
+    };
+    outcome
+}
+
+machine write_backup_digits_backward(
+    output: @mutable [u8],
+    end_offset: u64,
+    remaining_digits: u64,
+    value: u64
+)
+    requires remaining_digits <= end_offset && end_offset <= output.length
+    reaches none
+    terminates by remaining_digits
+{
+    match remaining_digits == 0u64 {
+        true -> {},
+        false -> {
+            let slot: u64 = end_offset - 1u64;
+            output[slot] = ascii_decimal_digit(value);
+            write_backup_digits_backward(output, slot, remaining_digits - 1u64, value / 10u64)
+        }
+    };
+}
+
+// Formats `backup_NNNNNN.orig` (with at least 6 zero-padded digits, growing cleanly
+// for any `u64` index >= 1,000,000) into `output[write_offset..]`.
 public machine format_backup_name(
     backup_index: u64,
     output: @mutable [u8],
@@ -191,36 +231,32 @@ public machine format_backup_name(
 ) -> ManifestWriteResult
     reaches none
 {
-    let outcome: ManifestWriteResult = match backup_index > MAX_BACKUP_INDEX {
-        true -> ManifestWriteResult {
-                status: TXN_ERR_BACKUP_INDEX_RANGE,
-                next_offset: write_offset
-            },
-        _ -> {
-            match output.length >= BACKUP_NAME_LENGTH && write_offset <= output.length - BACKUP_NAME_LENGTH {
+    let digit_count: u64 = count_backup_digits(backup_index, 0u64);
+    let outcome: ManifestWriteResult = match output.length >= 7u64 && write_offset <= output.length - 7u64 {
+        false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
+        true -> {
+            let prefix_end: u64 = write_offset + 7u64;
+            match digit_count <= output.length && prefix_end <= output.length - digit_count {
                 false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
                 true -> {
-                    output[write_offset] = BACKUP_PREFIX[0u64];
-                    output[write_offset + 1u64] = BACKUP_PREFIX[1u64];
-                    output[write_offset + 2u64] = BACKUP_PREFIX[2u64];
-                    output[write_offset + 3u64] = BACKUP_PREFIX[3u64];
-                    output[write_offset + 4u64] = BACKUP_PREFIX[4u64];
-                    output[write_offset + 5u64] = BACKUP_PREFIX[5u64];
-                    output[write_offset + 6u64] = BACKUP_PREFIX[6u64];
-                    output[write_offset + 7u64] = ascii_decimal_digit(backup_index / 100000u64);
-                    output[write_offset + 8u64] = ascii_decimal_digit(backup_index / 10000u64);
-                    output[write_offset + 9u64] = ascii_decimal_digit(backup_index / 1000u64);
-                    output[write_offset + 10u64] = ascii_decimal_digit(backup_index / 100u64);
-                    output[write_offset + 11u64] = ascii_decimal_digit(backup_index / 10u64);
-                    output[write_offset + 12u64] = ascii_decimal_digit(backup_index);
-                    output[write_offset + 13u64] = BACKUP_SUFFIX[0u64];
-                    output[write_offset + 14u64] = BACKUP_SUFFIX[1u64];
-                    output[write_offset + 15u64] = BACKUP_SUFFIX[2u64];
-                    output[write_offset + 16u64] = BACKUP_SUFFIX[3u64];
-                    output[write_offset + 17u64] = BACKUP_SUFFIX[4u64];
-                    ManifestWriteResult {
-                        status: TXN_OK,
-                        next_offset: write_offset + BACKUP_NAME_LENGTH
+                    let digits_end: u64 = prefix_end + digit_count;
+                    match output.length >= 5u64 && digits_end <= output.length - 5u64 {
+                        false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
+                        true -> {
+                            output[write_offset] = BACKUP_PREFIX[0u64];
+                            output[write_offset + 1u64] = BACKUP_PREFIX[1u64];
+                            output[write_offset + 2u64] = BACKUP_PREFIX[2u64];
+                            output[write_offset + 3u64] = BACKUP_PREFIX[3u64];
+                            output[write_offset + 4u64] = BACKUP_PREFIX[4u64];
+                            output[write_offset + 5u64] = BACKUP_PREFIX[5u64];
+                            output[write_offset + 6u64] = BACKUP_PREFIX[6u64];
+                            write_backup_digits_backward(output, digits_end, digit_count, backup_index);
+                            let suffix_written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output, digits_end, @BACKUP_SUFFIX[..]);
+                            match suffix_written.ok {
+                                false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
+                                true -> ManifestWriteResult { status: TXN_OK, next_offset: suffix_written.next_pos }
+                            }
+                        }
                     }
                 }
             }
@@ -229,7 +265,7 @@ public machine format_backup_name(
     outcome
 }
 
-// Appends one `backup_NNNNNN.orig\t<target_path>\n` line to `output`.
+// Appends one `backup_<index>.orig\t<target_path>\n` line to `output`.
 public machine append_manifest_entry(
     backup_index: u64,
     target_path: @[u8],
@@ -242,36 +278,25 @@ public machine append_manifest_entry(
     let outcome: ManifestWriteResult = match path_status != TXN_OK {
         true -> ManifestWriteResult { status: path_status, next_offset: write_offset },
         _ -> {
-            match backup_index > MAX_BACKUP_INDEX {
-                true -> ManifestWriteResult {
-                        status: TXN_ERR_BACKUP_INDEX_RANGE,
-                        next_offset: write_offset
-                    },
-                _ -> {
-                    match output.length >= 20u64 && write_offset <= output.length - 20u64 {
-                        false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
-                        true -> {
-                            let tab_offset: u64 = write_offset + BACKUP_NAME_LENGTH;
+            let digit_count: u64 = count_backup_digits(backup_index, 0u64);
+            match write_offset <= output.length && 14u64 <= output.length - write_offset && digit_count <= (output.length - write_offset) - 14u64
+                    && target_path.length <= ((output.length - write_offset) - 14u64) - digit_count {
+                false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
+                true -> {
+                    let name_result: ManifestWriteResult = format_backup_name(backup_index, output, write_offset);
+                    match name_result.status != TXN_OK || name_result.next_offset >= output.length {
+                        true -> name_result,
+                        _ -> {
+                            let tab_offset: u64 = name_result.next_offset;
                             let target_offset: u64 = tab_offset + 1u64;
-                            match target_path.length < output.length && target_offset < output.length - target_path.length {
+                            output[tab_offset] = 9u8;
+                            let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output, target_offset, target_path);
+                            let newline_offset: u64 = written.next_pos;
+                            match written.ok && newline_offset < output.length {
                                 false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
                                 true -> {
-                                    let name_result: ManifestWriteResult = format_backup_name(backup_index, output, write_offset);
-                                    match name_result.status != TXN_OK {
-                                        true -> name_result,
-                                        _ -> {
-                                            output[tab_offset] = 9u8;
-                                            let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output, target_offset, target_path);
-                                            let newline_offset: u64 = written.next_pos;
-                                            match written.ok && newline_offset < output.length {
-                                                false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
-                                                true -> {
-                                                    output[newline_offset] = 10u8;
-                                                    ManifestWriteResult { status: TXN_OK, next_offset: newline_offset + 1u64 }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    output[newline_offset] = 10u8;
+                                    ManifestWriteResult { status: TXN_OK, next_offset: newline_offset + 1u64 }
                                 }
                             }
                         }
@@ -485,9 +510,9 @@ public machine transaction_finish_staging(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match
-    state.phase != PHASE_STAGING_BACKUPS {
-        true -> TXN_ERR_INVALID_PHASE, _ -> {
+    let outcome: u8 = match state.phase != PHASE_STAGING_BACKUPS {
+        true -> TXN_ERR_INVALID_PHASE,
+        _ -> {
             match state.journal_exists && manifest_synced && state.total_files > 0u64 && staged_count == state.total_files {
                 false -> {
                     state.phase = PHASE_IDLE;
@@ -501,8 +526,7 @@ public machine transaction_finish_staging(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -513,9 +537,10 @@ public machine transaction_apply_write_step(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match
-    state.phase != PHASE_APPLYING_WRITES || !state.journal_exists || state.total_files == 0u64 || state.staged_backups != state.total_files || state.applied_writes >= state.total_files {
-        true -> TXN_ERR_INVALID_PHASE, _ -> {
+    let outcome: u8 = match state.phase != PHASE_APPLYING_WRITES || !state.journal_exists || state.total_files == 0u64 || state.staged_backups != state.total_files
+            || state.applied_writes >= state.total_files {
+        true -> TXN_ERR_INVALID_PHASE,
+        _ -> {
             match write_succeeded {
                 true -> {
                     let next_applied: u64 = state.applied_writes + 1u64;
@@ -546,7 +571,6 @@ public machine transaction_apply_write_step(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }

@@ -26,6 +26,10 @@ public data BuildProvidersTestBufs {
     receipt_a: |evaluated_bindings|::EvaluatedBindingReceipt;
     receipt_b: |evaluated_bindings|::EvaluatedBindingReceipt;
     enc: |digest_encoder|::DomainDigestEncoder;
+    plan_text: [u8; 4096];
+    plan_text_used: u64;
+    plan_lifetimes: [u32; 256];
+    plan_lifetimes_used: u64;
 }
 
 public trait BuildProvidersTests {
@@ -44,34 +48,87 @@ public machine with_build_providers_bufs<const Test: BuildProvidersTestFn>()
     Test(@mutable bufs);
 }
 
-machine short_text(
+machine reset_plan_pools(
+    buffers: @mutable BuildProvidersTestBufs
+) {
+    buffers.plan_text_used = 0u64;
+    buffers.plan_lifetimes_used = 0u64;
+}
+
+machine push_plan_text(
+    buffers: @mutable BuildProvidersTestBufs,
     text: @[u8]
-) -> |plans|::ShortText
+) -> |plans|::TextSpan
     crashes? Trap
 {
-    mutable out: |plans|::ShortText;
-    require_true(|plans|::try_make_short_text(text, @mutable out));
-    out
+    let start: u64 = buffers.plan_text_used;
+    require_true(start <= buffers.plan_text.length && text.length <= buffers.plan_text.length - start);
+    copy_text(@mutable buffers.plan_text[..], start, text, 0u64);
+    buffers.plan_text_used = start + text.length;
+    |plans|::TextSpan { start: start, len: text.length }
+
+    machine copy_text(
+        destination: @mutable [u8],
+        start: u64,
+        source: @[u8],
+        index: u64
+    )
+        requires start <= destination.length && source.length <= destination.length - start && index <= source.length
+        terminates by source.length - index
+    {
+        match index < source.length {
+            true -> {
+                destination[start + index] = source[index];
+                copy_text(destination, start, source, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine push_plan_lifetimes(
+    buffers: @mutable BuildProvidersTestBufs,
+    parts: @[u32]
+) -> |plans|::LifetimeSpan
+    crashes? Trap
+{
+    let start: u64 = buffers.plan_lifetimes_used;
+    require_true(start <= buffers.plan_lifetimes.length && parts.length <= buffers.plan_lifetimes.length - start);
+    copy_parts(@mutable buffers.plan_lifetimes[..], start, parts, 0u64);
+    buffers.plan_lifetimes_used = start + parts.length;
+    |plans|::LifetimeSpan { start: start, len: parts.length }
+
+    machine copy_parts(
+        destination: @mutable [u32],
+        start: u64,
+        source: @[u32],
+        index: u64
+    )
+        requires start <= destination.length && source.length <= destination.length - start && index <= source.length
+        terminates by source.length - index
+    {
+        match index < source.length {
+            true -> {
+                destination[start + index] = source[index];
+                copy_parts(destination, start, source, index + 1u64)
+            },
+            false -> {}
+        };
+    }
 }
 
 machine require_true(
     ok: bool8
 )
     crashes? Trap
+    ensures ok
 {
-    transition ok {
-        true -> pass(),
-        _ -> fail()
-    }
-
-    machine pass() {
-    }
-
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
-    }
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
 }
 
 machine fill32(
@@ -500,12 +557,12 @@ public machine test_service_schema_calling_applications_and_binding_digests(
         ..
     };
     |service_schemas|::provider_plan_encoder_init(@mutable buffers.enc);
-    require_true(|plans|::encode_provider_binding(@mutable buffers.enc, "", @provider_binding_record));
+    require_true(|plans|::encode_provider_binding(@mutable buffers.enc, "", "", @provider_binding_record));
     let d_sys60: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
 
     provider_binding_record.number_or_slot = 61i64;
     |service_schemas|::provider_plan_encoder_init(@mutable buffers.enc);
-    require_true(|plans|::encode_provider_binding(@mutable buffers.enc, "", @provider_binding_record));
+    require_true(|plans|::encode_provider_binding(@mutable buffers.enc, "", "", @provider_binding_record));
     let d_sys61: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
     require_true(!|acceptance|::digest32_eq(@d_sys60[..], @d_sys61[..]));
 
@@ -516,17 +573,17 @@ public machine test_service_schema_calling_applications_and_binding_digests(
         ..
     };
     |service_schemas|::provider_plan_encoder_init(@mutable buffers.enc);
-    require_true(|plans|::encode_provider_binding(@mutable buffers.enc, "exit", @intr));
+    require_true(|plans|::encode_provider_binding(@mutable buffers.enc, "", "exit", @intr));
     let d_intr_a: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
 
     intr.receipt_digest = fill32(9u8);
     |service_schemas|::provider_plan_encoder_init(@mutable buffers.enc);
-    require_true(|plans|::encode_provider_binding(@mutable buffers.enc, "exit", @intr));
+    require_true(|plans|::encode_provider_binding(@mutable buffers.enc, "", "exit", @intr));
     let d_intr_b: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
     require_true(|acceptance|::digest32_eq(@d_intr_a[..], @d_intr_b[..]));
 
     intr.kind = 99u8;
-    require_true(!|plans|::encode_provider_binding(@mutable buffers.enc, "exit", @intr));
+    require_true(!|plans|::encode_provider_binding(@mutable buffers.enc, "", "exit", @intr));
     let after_refusal: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
     require_true(|acceptance|::digest32_eq(@d_intr_b[..], @after_refusal[..]));
 }
@@ -767,29 +824,60 @@ public machine test_retained_provider_identity(
     let expected: [u8; 32] = [
         125, 119, 84, 222, 215, 12, 199, 111, 200, 225, 21, 151, 134, 109, 11, 118, 155, 183, 117, 165, 233, 28, 129, 229, 216, 225, 31, 165, 155, 228, 132, 104
     ];
+    reset_plan_pools(buffers);
     mutable header: |plans|::ProviderPlanHeader = |plans|::ProviderPlanHeader {
-        name: short_text("selected-provider"),
-        provider_type: short_text("Provider"),
-        provider_application: short_text("Provider<opaque>"),
-        target: short_text("linux_x86_64"),
-        trait_name: short_text("Boundary"),
+        name: push_plan_text(buffers, "selected-provider"),
+        provider_type: push_plan_text(buffers, "Provider"),
+        provider_application: push_plan_text(buffers, "Provider<opaque>"),
+        target: push_plan_text(buffers, "linux_x86_64"),
+        trait_name: push_plan_text(buffers, "Boundary"),
         schema_digest: [
             223, 58, 44, 170, 4, 167, 23, 185, 177, 187, 120, 45, 222, 170, 4, 255, 230, 103, 60, 23, 244, 233, 132, 146, 236, 196, 133, 63, 241, 61, 215, 128
         ],
         ..
     };
-    let requirement: |plans|::ShortText = short_text("Boundary::consume(opaque)");
-    let rows: [|plans|::ProviderPlanRowRecord; 1] = [|plans|::ProviderPlanRowRecord { method: short_text("consume"), requirement_identity: requirement, declared_requirement_identity: requirement, binding_target: short_text("Provider::consume(opaque)"), binding: |plans|::ProviderBindingRecord { kind: |service_schemas|::BIND_CHECKED_ADAPTER,.. },.. }];
+    let requirement: |plans|::TextSpan = push_plan_text(buffers, "Boundary::consume(opaque)");
+    let rows: [|plans|::ProviderPlanRowRecord; 1] = [|plans|::ProviderPlanRowRecord { method: push_plan_text(buffers, "consume"), requirement_identity: requirement, declared_requirement_identity: requirement, binding_target: push_plan_text(buffers, "Provider::consume(opaque)"), binding: |plans|::ProviderBindingRecord { kind: |service_schemas|::BIND_CHECKED_ADAPTER,.. },.. }];
+    let other_app: |plans|::TextSpan = push_plan_text(buffers, "Provider<other>");
     mutable order: [u64; 1];
     mutable digest: [u8; 32];
-    require_true(|plans|::provider_plan_identity(@header, tables, @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest));
+    let text_len: u64 = buffers.plan_text_used;
+    require_true(text_len <= buffers.plan_text.length);
+    require_true(|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        tables,
+        @rows[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable digest
+    ));
     require_true(|acceptance|::digest32_eq(@digest[..], @expected[..]));
     require_true(|plans|::report_key(@digest) == 8054420579863000957u64);
-    header.provider_application = short_text("Provider<other>");
-    require_true(|plans|::provider_plan_identity(@header, tables, @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest));
+    header.provider_application = other_app;
+    require_true(|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        tables,
+        @rows[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable digest
+    ));
     require_true(|plans|::report_key(@digest) != 8054420579863000957u64);
     header.schema_digest[0] = 0;
-    require_true(!|plans|::provider_plan_identity(@header, tables, @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest));
+    require_true(!|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        tables,
+        @rows[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable digest
+    ));
     require_true(|acceptance|::digest32_is_zero(@digest[..]));
 }
 
@@ -814,6 +902,7 @@ public machine test_provider_plan_digests_report_fingerprint_and_selection_order
     satisfies BuildProvidersTests::run
     crashes? Trap
 {
+    reset_plan_pools(buffers);
     let name_posix: [u8; 8] = "posix.fs";
     let name_beta: [u8; 4] = "beta";
     let ptype: [u8; 7] = "PosixFs";
@@ -828,80 +917,129 @@ public machine test_provider_plan_digests_report_fingerprint_and_selection_order
     let package_d: [u8; 32] = fill32(26u8);
     let schema_d: [u8; 32] = empty_schema(@trait_fs[..], @mutable buffers.enc);
 
+    let open_parts: [u32; 2] = [0u32, 1u32];
     mutable row_open: |plans|::ProviderPlanRowRecord;
-    row_open.method = short_text(@m_open[..]);
-    row_open.requirement_identity = short_text(@open_requirement[..]);
-    row_open.declared_requirement_identity = short_text(@open_requirement[..]);
+    row_open.method = push_plan_text(buffers, @m_open[..]);
+    row_open.requirement_identity = push_plan_text(buffers, @open_requirement[..]);
+    row_open.declared_requirement_identity = row_open.requirement_identity;
     row_open.has_calling_signature = false;
     row_open.calling_signature = 0u64;
-    row_open.lifetime_partition[0u64] = 0u32;
-    row_open.lifetime_partition[1u64] = 1u32;
-    row_open.lifetime_partition_len = 2u64;
+    row_open.lifetime_partition = push_plan_lifetimes(buffers, @open_parts[..]);
     row_open.admitted_same_stack_bytes = 4096u64;
     row_open.binding.kind = |service_schemas|::BIND_SYSCALL;
     row_open.binding.number_or_slot = 5i64;
 
     mutable row_close: |plans|::ProviderPlanRowRecord;
-    row_close.method = short_text(@m_close[..]);
-    row_close.requirement_identity = short_text(@close_requirement[..]);
-    row_close.declared_requirement_identity = short_text(@close_requirement[..]);
+    row_close.method = push_plan_text(buffers, @m_close[..]);
+    row_close.requirement_identity = push_plan_text(buffers, @close_requirement[..]);
+    row_close.declared_requirement_identity = row_close.requirement_identity;
     row_close.has_calling_signature = false;
     row_close.calling_signature = 0u64;
-    row_close.lifetime_partition_len = 0u64;
+    row_close.lifetime_partition = |plans|::empty_lifetime_span();
     row_close.admitted_same_stack_bytes = 0u64;
     row_close.binding.kind = |service_schemas|::BIND_CHECKED_ADAPTER;
-    row_close.binding_target = short_text(@adapter_name[..]);
+    row_close.binding_target = push_plan_text(buffers, @adapter_name[..]);
     row_close.binding.package_identity = |plans|::some_digest32(package_d);
 
     mutable header: |plans|::ProviderPlanHeader;
-    header.name = short_text(@name_posix[..]);
-    header.provider_type = short_text(@ptype[..]);
-    header.provider_application = short_text(@papp[..]);
+    header.name = push_plan_text(buffers, @name_posix[..]);
+    header.provider_type = push_plan_text(buffers, @ptype[..]);
+    header.provider_application = push_plan_text(buffers, @papp[..]);
     header.provider_type_package_identity = |plans|::some_digest32(package_d);
     header.has_provider_declaration = false;
-    header.target = short_text(@target_arm[..]);
-    header.trait_name = short_text(@trait_fs[..]);
+    header.target = push_plan_text(buffers, @target_arm[..]);
+    header.trait_name = push_plan_text(buffers, @trait_fs[..]);
     header.trait_package_identity = |plans|::none_digest32();
     header.schema_digest = schema_d;
     header.origin_package_identity = |plans|::some_digest32(package_d);
     mutable other: |plans|::ProviderPlanHeader = header;
+    let beta_span: |plans|::TextSpan = push_plan_text(buffers, @name_beta[..]);
+    let target_x64_span: |plans|::TextSpan = push_plan_text(buffers, @TARGET_X64_NAME[..]);
+    let text_len: u64 = buffers.plan_text_used;
+    let life_len: u64 = buffers.plan_lifetimes_used;
+    require_true(text_len <= buffers.plan_text.length && life_len <= buffers.plan_lifetimes.length);
     let forward: [|plans|::ProviderPlanRowRecord; 2] = [row_open, row_close];
     let reverse: [|plans|::ProviderPlanRowRecord; 2] = [row_close, row_open];
     mutable order: [u64; 2];
     mutable d_fwd: [u8; 32];
     mutable d_rev: [u8; 32];
-    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @forward[..], @mutable order[..], @mutable buffers.enc, @mutable d_fwd));
-    require_true(|plans|::provider_plan_identity(@other, @EMPTY_TABLES[..], @reverse[..], @mutable order[..], @mutable buffers.enc, @mutable d_rev));
+    require_true(|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..life_len],
+        @header,
+        @EMPTY_TABLES[..],
+        @forward[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable d_fwd
+    ));
+    require_true(|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..life_len],
+        @other,
+        @EMPTY_TABLES[..],
+        @reverse[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable d_rev
+    ));
     require_true(|acceptance|::digest32_eq(@d_fwd[..], @d_rev[..]) && !|acceptance|::digest32_is_zero(@d_fwd[..]));
     let fp_fwd: u64 = |plans|::report_key(@d_fwd);
     require_true(fp_fwd == |plans|::report_key(@d_rev) && fp_fwd != 0u64);
-    require_true(|plans|::same_selected_provider(@header, @other));
+    require_true(|plans|::same_selected_provider(@buffers.plan_text[0u64..text_len], @header, @other));
 
-    other.name = short_text(@name_beta[..]);
+    other.name = beta_span;
     mutable d_mut: [u8; 32];
-    require_true(|plans|::provider_plan_identity(@other, @EMPTY_TABLES[..], @reverse[..], @mutable order[..], @mutable buffers.enc, @mutable d_mut));
+    require_true(|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..life_len],
+        @other,
+        @EMPTY_TABLES[..],
+        @reverse[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable d_mut
+    ));
     let fp_mut: u64 = |plans|::report_key(@d_mut);
     require_true(!|acceptance|::digest32_eq(@d_fwd[..], @d_mut[..]) && fp_fwd != fp_mut);
-    require_true(|plans|::selection_order_with_fingerprints(@other, fp_mut, @header, fp_fwd) == |plans|::CMP_LESS);
-    require_true(|plans|::selection_order_with_fingerprints(@header, fp_fwd, @other, fp_mut) == |plans|::CMP_GREATER);
+    require_true(|plans|::selection_order_with_fingerprints(@buffers.plan_text[0u64..text_len], @other, fp_mut, @header, fp_fwd) == |plans|::CMP_LESS);
+    require_true(|plans|::selection_order_with_fingerprints(@buffers.plan_text[0u64..text_len], @header, fp_fwd, @other, fp_mut) == |plans|::CMP_GREATER);
 
     // 3. Full Import locator variant distinction (PE by name vs ELF versioned).
     mutable imp_a: |plans|::ProviderBindingRecord;
     imp_a.kind = |service_schemas|::BIND_IMPORT;
     imp_a.locator_kind = |plans|::LOCATOR_PE_BY_NAME;
-    imp_a.locator_first = short_text(@m_open[..]);
-    imp_a.locator_second = short_text(@m_close[..]);
+    imp_a.locator_first = row_open.method;
+    imp_a.locator_second = row_close.method;
     imp_a.receipt_digest = fill32(7u8);
 
     mutable imp_b: |plans|::ProviderBindingRecord = imp_a;
     imp_b.locator_kind = |plans|::LOCATOR_ELF_VERSIONED;
 
     mutable imports: [|plans|::ProviderPlanRowRecord; 1] = [row_open];
-    imports[0].binding_target = short_text(@TARGET_X64_NAME[..]);
+    imports[0].binding_target = target_x64_span;
     imports[0].binding = imp_a;
-    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @imports[..], @mutable order[..], @mutable buffers.enc, @mutable d_fwd));
+    require_true(|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..life_len],
+        @header,
+        @EMPTY_TABLES[..],
+        @imports[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable d_fwd
+    ));
     imports[0].binding = imp_b;
-    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @imports[..], @mutable order[..], @mutable buffers.enc, @mutable d_rev));
+    require_true(|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..life_len],
+        @header,
+        @EMPTY_TABLES[..],
+        @imports[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable d_rev
+    ));
     require_true(!|acceptance|::digest32_eq(@d_fwd[..], @d_rev[..]));
 }
 
@@ -1340,6 +1478,7 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
 
     // 2. The plan includes FunctionField selector_digest
     // and receipt_digest so mutations change the fingerprint.
+    reset_plan_pools(buffers);
     let name_ff: [u8; 7] = "ff.plan";
     let ptype: [u8; 6] = "FfHost";
     let papp: [u8; 9] = "FfHost::h";
@@ -1350,106 +1489,283 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
     let schema_d: [u8; 32] = empty_schema(@trait_n[..], @mutable buffers.enc);
 
     mutable ff_row: |plans|::ProviderPlanRowRecord;
-    ff_row.method = short_text(@m_call[..]);
-    ff_row.requirement_identity = short_text(@call_requirement[..]);
-    ff_row.declared_requirement_identity = short_text(@call_requirement[..]);
+    ff_row.method = push_plan_text(buffers, @m_call[..]);
+    ff_row.requirement_identity = push_plan_text(buffers, @call_requirement[..]);
+    ff_row.declared_requirement_identity = ff_row.requirement_identity;
     ff_row.has_calling_signature = false;
     ff_row.calling_signature = 0u64;
-    ff_row.lifetime_partition_len = 0u64;
+    ff_row.lifetime_partition = |plans|::empty_lifetime_span();
     ff_row.admitted_same_stack_bytes = 0u64;
     ff_row.binding.kind = |service_schemas|::BIND_FUNCTION_FIELD;
-    ff_row.binding_target = short_text(@TARGET_X64_NAME[..]);
+    ff_row.binding_target = push_plan_text(buffers, @TARGET_X64_NAME[..]);
     ff_row.binding.selector_digest = fill32(31u8);
     ff_row.binding.receipt_digest = fill32(41u8);
 
     mutable header: |plans|::ProviderPlanHeader;
-    header.name = short_text(@name_ff[..]);
-    header.provider_type = short_text(@ptype[..]);
-    header.provider_application = short_text(@papp[..]);
+    header.name = push_plan_text(buffers, @name_ff[..]);
+    header.provider_type = push_plan_text(buffers, @ptype[..]);
+    header.provider_application = push_plan_text(buffers, @papp[..]);
     header.provider_type_package_identity = |plans|::some_digest32(package_d);
     header.has_provider_declaration = false;
-    header.target = short_text(@TARGET_X64_NAME[..]);
-    header.trait_name = short_text(@trait_n[..]);
+    header.target = ff_row.binding_target;
+    header.trait_name = push_plan_text(buffers, @trait_n[..]);
     header.trait_package_identity = |plans|::none_digest32();
     header.schema_digest = schema_d;
     header.origin_package_identity = |plans|::some_digest32(package_d);
+    let text_len: u64 = buffers.plan_text_used;
+    require_true(text_len <= buffers.plan_text.length);
     mutable rows: [|plans|::ProviderPlanRowRecord; 1] = [ff_row];
     mutable order: [u64; 1];
     mutable digest_out: [u8; 32];
 
-    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    require_true(|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        @EMPTY_TABLES[..],
+        @rows[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable digest_out
+    ));
     let fp_base: u64 = |plans|::report_key(@digest_out);
     rows[0u64].binding.selector_digest = fill32(32u8);
-    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    require_true(|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        @EMPTY_TABLES[..],
+        @rows[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable digest_out
+    ));
     let fp_sel_mut: u64 = |plans|::report_key(@digest_out);
     require_true(fp_base != fp_sel_mut);
 
     rows[0u64].binding.selector_digest = fill32(31u8);
     rows[0u64].binding.receipt_digest = fill32(42u8);
-    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    require_true(|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        @EMPTY_TABLES[..],
+        @rows[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable digest_out
+    ));
     let fp_rcpt_mut: u64 = |plans|::report_key(@digest_out);
     require_true(fp_base != fp_rcpt_mut);
 
     // 3. A changed or truncated contract must fail before producing a key.
     mutable changed: [u8; 16] = EMPTY_TABLES;
     changed[0] = 1;
-    require_true(!|plans|::provider_plan_identity(@header, @changed[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    require_true(!|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        @changed[..],
+        @rows[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable digest_out
+    ));
     require_true(|acceptance|::digest32_is_zero(@digest_out[..]));
-    require_true(!|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..15], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    require_true(!|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        @EMPTY_TABLES[..15],
+        @rows[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable digest_out
+    ));
 
-    // Oversized ShortText length.
-    let saved_name_length: u64 = header.name.len;
-    header.name.len = |plans|::MAX_SHORT_TEXT + 1u64;
-    require_true(!|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    // Out-of-bounds header text span fails closed.
+    let saved_name: |plans|::TextSpan = header.name;
+    header.name = |plans|::TextSpan { start: text_len, len: 1u64 };
+    require_true(!|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        @EMPTY_TABLES[..],
+        @rows[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable digest_out
+    ));
     require_true(|acceptance|::digest32_is_zero(@digest_out[..]));
-    header.name.len = saved_name_length;
+    header.name = saved_name;
 
-    // Oversized lifetime_partition_len.
-    rows[0u64].lifetime_partition_len = |plans|::MAX_LIFETIME_PARTS + 1u64;
-    require_true(!|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    // Out-of-bounds lifetime_partition span fails closed.
+    rows[0u64].lifetime_partition = |plans|::LifetimeSpan { start: 0u64, len: 1u64 };
+    require_true(!|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        @EMPTY_TABLES[..],
+        @rows[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable digest_out
+    ));
     require_true(|acceptance|::digest32_is_zero(@digest_out[..]));
-    rows[0u64].lifetime_partition_len = 0u64;
+    rows[0u64].lifetime_partition = |plans|::empty_lifetime_span();
 
     // Unknown binding kind discriminant.
     rows[0u64].binding.kind = 99u8;
-    require_true(!|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    require_true(!|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        @EMPTY_TABLES[..],
+        @rows[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable digest_out
+    ));
     require_true(|acceptance|::digest32_is_zero(@digest_out[..]));
 
     // Import with unknown locator kind discriminant.
     rows[0u64].binding.kind = |service_schemas|::BIND_IMPORT;
     rows[0u64].binding.locator_kind = |plans|::LOCATOR_WASM_IMPORT + 1u8;
-    require_true(!|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    require_true(!|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        @EMPTY_TABLES[..],
+        @rows[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable digest_out
+    ));
     require_true(|acceptance|::digest32_is_zero(@digest_out[..]));
 
     // Valid Import locator succeeds for both checked identity digest and checked report fingerprint.
     rows[0u64].binding.locator_kind = |plans|::LOCATOR_WASM_IMPORT;
-    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable buffers.enc, @mutable digest_out));
+    require_true(|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        @EMPTY_TABLES[..],
+        @rows[..],
+        @mutable order[..],
+        @mutable buffers.enc,
+        @mutable digest_out
+    ));
     require_true(!|acceptance|::digest32_is_zero(@digest_out[..]));
 
     require_true(|plans|::report_key(@digest_out) != 0u64);
 
-    // 4. `try_make_short_text` rejects >64-byte inputs atomically; `cmp_short_text`,
-    // `same_selected_provider`, and `cmp_plan_row_canonical` fail closed on oversized lengths.
-    mutable ok_src: [u8; 64];
-    mutable over_src: [u8; 65];
-    mutable st_out: |plans|::ShortText = short_text(@name_ff[..]);
-    require_true(!|plans|::try_make_short_text(@over_src[..], @mutable st_out));
-    require_true(st_out.len == 7u64);
-    require_true(|plans|::try_make_short_text(@ok_src[..], @mutable st_out));
-    require_true(st_out.len == 64u64);
-
-    mutable bad_st: |plans|::ShortText = st_out;
-    bad_st.len = |plans|::MAX_SHORT_TEXT + 1u64;
-    require_true(|plans|::cmp_short_text(@bad_st, @bad_st) == |plans|::CMP_INVALID);
-    require_true(|plans|::cmp_short_text(@bad_st, @st_out) == |plans|::CMP_INVALID);
-    require_true(|plans|::same_selected_provider(@header, @header));
-    header.provider_type.len = |plans|::MAX_SHORT_TEXT + 1u64;
-    require_true(!|plans|::same_selected_provider(@header, @header));
-    header.provider_type.len = 6u64;
+    // 4. `cmp_text_span`, `same_selected_provider`, and `cmp_plan_row_canonical` fail closed
+    // on out-of-bounds spans while accepting arbitrary lengths past the retired 64B / 8-part caps.
+    let bad_span: |plans|::TextSpan = |plans|::TextSpan { start: 0u64, len: text_len + 1u64 };
+    require_true(|plans|::cmp_text_span(@buffers.plan_text[0u64..text_len], bad_span, bad_span) == |plans|::CMP_INVALID);
+    require_true(|plans|::cmp_text_span(@buffers.plan_text[0u64..text_len], bad_span, header.name) == |plans|::CMP_INVALID);
+    require_true(|plans|::same_selected_provider(@buffers.plan_text[0u64..text_len], @header, @header));
+    let saved_provider_type: |plans|::TextSpan = header.provider_type;
+    header.provider_type = bad_span;
+    require_true(!|plans|::same_selected_provider(@buffers.plan_text[0u64..text_len], @header, @header));
+    header.provider_type = saved_provider_type;
 
     mutable bad_row: |plans|::ProviderPlanRowRecord = ff_row;
-    bad_row.lifetime_partition_len = |plans|::MAX_LIFETIME_PARTS + 1u64;
-    require_true(|plans|::cmp_plan_row_canonical(@bad_row, @bad_row) == |plans|::CMP_INVALID);
+    bad_row.lifetime_partition = |plans|::LifetimeSpan { start: 0u64, len: 1u64 };
+    require_true(|plans|::cmp_plan_row_canonical(@buffers.plan_text[0u64..text_len], @buffers.plan_lifetimes[0u64..0u64], @bad_row, @bad_row) == |plans|::CMP_INVALID);
+
+    // Positive twin: >64-byte plan/method/locator text (128 bytes) and >8 lifetime parts (16 parts)
+    // sort, compare, and hash deterministically without any short-text or 8-part cap.
+    mutable long_bytes_a: [u8; 128];
+    mutable long_bytes_b: [u8; 128];
+    fill_long_128(@mutable long_bytes_a[..], 97u8, 0u64);
+    fill_long_128(@mutable long_bytes_b[..], 98u8, 0u64);
+    let long_a_span: |plans|::TextSpan = push_plan_text(buffers, @long_bytes_a[..]);
+    let long_b_span: |plans|::TextSpan = push_plan_text(buffers, @long_bytes_b[..]);
+    let wide_lifetimes_a: [u32; 16] = [
+        0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32, 11u32, 12u32, 13u32, 14u32, 15u32
+    ];
+    let wide_lifetimes_b: [u32; 16] = [
+        0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32, 11u32, 12u32, 13u32, 14u32, 16u32
+    ];
+    let wide_lp_a: |plans|::LifetimeSpan = push_plan_lifetimes(buffers, @wide_lifetimes_a[..]);
+    let wide_lp_b: |plans|::LifetimeSpan = push_plan_lifetimes(buffers, @wide_lifetimes_b[..]);
+    let wide_text_len: u64 = buffers.plan_text_used;
+    let wide_life_len: u64 = buffers.plan_lifetimes_used;
+    require_true(wide_text_len <= buffers.plan_text.length && wide_life_len <= buffers.plan_lifetimes.length);
+
+    mutable wide_header: |plans|::ProviderPlanHeader = header;
+    wide_header.name = long_a_span;
+    wide_header.provider_type = long_b_span;
+    wide_header.provider_application = long_a_span;
+    wide_header.target = long_b_span;
+    wide_header.trait_name = long_a_span;
+    wide_header.schema_digest = empty_schema(@long_bytes_a[..], @mutable buffers.enc);
+
+    mutable wide_row_a: |plans|::ProviderPlanRowRecord = ff_row;
+    wide_row_a.method = long_a_span;
+    wide_row_a.requirement_identity = long_a_span;
+    wide_row_a.declared_requirement_identity = long_a_span;
+    wide_row_a.lifetime_partition = wide_lp_a;
+    wide_row_a.binding_target = long_b_span;
+    wide_row_a.binding.kind = |service_schemas|::BIND_IMPORT;
+    wide_row_a.binding.locator_kind = |plans|::LOCATOR_ELF_VERSIONED;
+    wide_row_a.binding.locator_first = long_a_span;
+    wide_row_a.binding.locator_second = long_b_span;
+    wide_row_a.binding.locator_third = long_a_span;
+
+    mutable wide_row_b: |plans|::ProviderPlanRowRecord = wide_row_a;
+    wide_row_b.lifetime_partition = wide_lp_b;
+
+    let wide_fwd: [|plans|::ProviderPlanRowRecord; 2] = [wide_row_a, wide_row_b];
+    let wide_rev: [|plans|::ProviderPlanRowRecord; 2] = [wide_row_b, wide_row_a];
+    mutable wide_order: [u64; 2];
+    mutable wide_digest_fwd: [u8; 32];
+    mutable wide_digest_rev: [u8; 32];
+    require_true(|plans|::cmp_plan_row_canonical(
+        @buffers.plan_text[0u64..wide_text_len],
+        @buffers.plan_lifetimes[0u64..wide_life_len],
+        @wide_row_a,
+        @wide_row_b
+    ) == |plans|::CMP_LESS);
+    require_true(|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..wide_text_len],
+        @buffers.plan_lifetimes[0u64..wide_life_len],
+        @wide_header,
+        @EMPTY_TABLES[..],
+        @wide_fwd[..],
+        @mutable wide_order[..],
+        @mutable buffers.enc,
+        @mutable wide_digest_fwd
+    ));
+    require_true(|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..wide_text_len],
+        @buffers.plan_lifetimes[0u64..wide_life_len],
+        @wide_header,
+        @EMPTY_TABLES[..],
+        @wide_rev[..],
+        @mutable wide_order[..],
+        @mutable buffers.enc,
+        @mutable wide_digest_rev
+    ));
+    require_true(|acceptance|::digest32_eq(@wide_digest_fwd[..], @wide_digest_rev[..]) && !|acceptance|::digest32_is_zero(@wide_digest_fwd[..]));
+
+    machine fill_long_128(
+        destination: @mutable [u8],
+        byte: u8,
+        index: u64
+    )
+        requires destination.length == 128u64 && index <= 128u64
+        terminates by 128u64 - index
+    {
+        match index < 128u64 {
+            true -> {
+                destination[index] = byte;
+                fill_long_128(destination, byte, index + 1u64)
+            },
+            false -> {}
+        };
+    }
 
     machine check_bad_kinds(
         methods: @[|selections|::SchemaMethodSummary],
@@ -1570,44 +1886,40 @@ machine fill_unbounded_calling_apps(
 }
 
 machine fill_unbounded_plan_rows(
+    buffers: @mutable BuildProvidersTestBufs,
     rows_fwd: @mutable [|plans|::ProviderPlanRowRecord],
     rows_rev: @mutable [|plans|::ProviderPlanRowRecord],
     index: u64
 )
     requires rows_fwd.length == 24u64 && rows_rev.length == 24u64 && index <= 24u64
+    crashes? Trap
     terminates by 24u64 - index
 {
     match index < 24u64 {
         true -> {
-            mutable method_st: |plans|::ShortText = |plans|::empty_short_text();
-            method_st.bytes[0u64] = 109u8; // 'm'
-            method_st.bytes[1u64] = (65u64 + index) as u8;
-            method_st.len = 2u64;
-            mutable requirement_text: |plans|::ShortText = |plans|::empty_short_text();
-            requirement_text.bytes[0u64] = 114u8; // 'r'
-            requirement_text.bytes[1u64] = (65u64 + index) as u8;
-            requirement_text.len = 2u64;
+            let method_bytes: [u8; 2] = [109u8, (65u64 + index) as u8];
+            let req_bytes: [u8; 2] = [114u8, (65u64 + index) as u8];
+            let method_span: |plans|::TextSpan = push_plan_text(buffers, @method_bytes[..]);
+            let req_span: |plans|::TextSpan = push_plan_text(buffers, @req_bytes[..]);
             let binding: |plans|::ProviderBindingRecord = |plans|::ProviderBindingRecord {
                 kind: |service_schemas|::BIND_SYSCALL,
                 number_or_slot: (1000u64 + index) as i64,
                 ..
             };
-            mutable lp: [u32; 8];
             let row: |plans|::ProviderPlanRowRecord = |plans|::ProviderPlanRowRecord {
-                method: method_st,
-                requirement_identity: requirement_text,
-                declared_requirement_identity: requirement_text,
+                method: method_span,
+                requirement_identity: req_span,
+                declared_requirement_identity: req_span,
                 has_calling_signature: false,
                 calling_signature: 0u64,
-                lifetime_partition: lp,
-                lifetime_partition_len: 0u64,
+                lifetime_partition: |plans|::empty_lifetime_span(),
                 admitted_same_stack_bytes: 0u64,
-                binding_target: |plans|::empty_short_text(),
+                binding_target: |plans|::empty_text_span(),
                 binding: binding
             };
             rows_fwd[index] = row;
             rows_rev[23u64 - index] = row;
-            fill_unbounded_plan_rows(rows_fwd, rows_rev, index + 1u64)
+            fill_unbounded_plan_rows(buffers, rows_fwd, rows_rev, index + 1u64)
         },
         _ -> {}
     };
@@ -1640,47 +1952,95 @@ public machine test_unbounded_service_schemas_and_provider_plan_slices(
     require_true(!|service_schemas|::schema_calling_matches_slice(@apps_fwd[..], 147u32, @apps_rev[..], 147u32, |service_schemas|::AGREE_EXACT_APPLICATION));
 
     // 2. All 24 rows contribute to the digest in canonical order.
+    reset_plan_pools(buffers);
     let schema_digest: [u8; 32] = empty_schema("Sys", @mutable buffers.enc);
     let header: |plans|::ProviderPlanHeader = |plans|::ProviderPlanHeader {
-        name: short_text("plan24"),
-        provider_type: short_text("SysProv"),
-        provider_application: short_text("SysProv"),
+        name: push_plan_text(buffers, "plan24"),
+        provider_type: push_plan_text(buffers, "SysProv"),
+        provider_application: push_plan_text(buffers, "SysProv"),
         provider_type_package_identity: |plans|::none_digest32(),
         has_provider_declaration: false,
-        provider_declaration: |plans|::empty_short_text(),
-        target: short_text("linux_x86_64"),
-        trait_name: short_text("Sys"),
+        provider_declaration: |plans|::empty_text_span(),
+        target: push_plan_text(buffers, "linux_x86_64"),
+        trait_name: push_plan_text(buffers, "Sys"),
         trait_package_identity: |plans|::none_digest32(),
         schema_digest: schema_digest,
         origin_package_identity: |plans|::none_digest32()
     };
     mutable rows_fwd: [|plans|::ProviderPlanRowRecord; 24];
     mutable rows_rev: [|plans|::ProviderPlanRowRecord; 24];
-    fill_unbounded_plan_rows(@mutable rows_fwd[..], @mutable rows_rev[..], 0u64);
+    fill_unbounded_plan_rows(buffers, @mutable rows_fwd[..], @mutable rows_rev[..], 0u64);
+    let text_len: u64 = buffers.plan_text_used;
+    require_true(text_len <= buffers.plan_text.length);
 
     mutable scratch24: [u64; 24];
     mutable d_fwd: [u8; 32];
     mutable d_rev: [u8; 32];
-    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_fwd[..], @mutable scratch24[..], @mutable buffers.enc, @mutable d_fwd));
-    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_rev[..], @mutable scratch24[..], @mutable buffers.enc, @mutable d_rev));
+    require_true(|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        @EMPTY_TABLES[..],
+        @rows_fwd[..],
+        @mutable scratch24[..],
+        @mutable buffers.enc,
+        @mutable d_fwd
+    ));
+    require_true(|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        @EMPTY_TABLES[..],
+        @rows_rev[..],
+        @mutable scratch24[..],
+        @mutable buffers.enc,
+        @mutable d_rev
+    ));
     require_true(|acceptance|::digest32_eq(@d_fwd[..], @d_rev[..]));
     let fp_fwd: u64 = |plans|::report_key(@d_fwd);
     require_true(fp_fwd == |plans|::report_key(@d_rev) && fp_fwd != 0u64);
     // The final row contributes to both identities.
     rows_fwd[23u64].binding.number_or_slot = 9999i64;
     mutable d_mut: [u8; 32];
-    require_true(|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_fwd[..], @mutable scratch24[..], @mutable buffers.enc, @mutable d_mut));
+    require_true(|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        @EMPTY_TABLES[..],
+        @rows_fwd[..],
+        @mutable scratch24[..],
+        @mutable buffers.enc,
+        @mutable d_mut
+    ));
     require_true(!|acceptance|::digest32_eq(@d_fwd[..], @d_mut[..]) && |plans|::report_key(@d_mut) != fp_fwd);
 
     // Negative twin 1: undersized order_scratch (16 < 24) fails closed and zeroes outputs.
     mutable short_scratch: [u64; 16];
-    require_true(!|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_fwd[..], @mutable short_scratch[..], @mutable buffers.enc, @mutable d_mut));
+    require_true(!|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        @EMPTY_TABLES[..],
+        @rows_fwd[..],
+        @mutable short_scratch[..],
+        @mutable buffers.enc,
+        @mutable d_mut
+    ));
     require_true(|acceptance|::digest32_is_zero(@d_mut[..]));
     require_true(|plans|::report_key(@d_mut) == 0u64);
 
     // Negative twin 2: unknown binding discriminant on row 23 fails closed.
     rows_fwd[23u64].binding.kind = 99u8;
-    require_true(!|plans|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_fwd[..], @mutable scratch24[..], @mutable buffers.enc, @mutable d_mut));
+    require_true(!|plans|::provider_plan_identity(
+        @buffers.plan_text[0u64..text_len],
+        @buffers.plan_lifetimes[0u64..0u64],
+        @header,
+        @EMPTY_TABLES[..],
+        @rows_fwd[..],
+        @mutable scratch24[..],
+        @mutable buffers.enc,
+        @mutable d_mut
+    ));
 }
 
 machine fill_unbounded_acceptance_inputs(
@@ -2413,16 +2773,16 @@ public machine test_service_schemas_indexed_and_binding_targets(
     };
     mutable enc: |digest_encoder|::DomainDigestEncoder;
     |service_schemas|::provider_plan_encoder_init(@mutable enc);
-    require_true(|plans|::encode_provider_binding(@mutable enc, @long_text[..], @binding));
+    require_true(|plans|::encode_provider_binding(@mutable enc, "", @long_text[..], @binding));
     let full: [u8; 32] = |digest_encoder|::dde_finish(@enc);
     long_text[95] = 0u8;
     |service_schemas|::provider_plan_encoder_init(@mutable enc);
-    require_true(|plans|::encode_provider_binding(@mutable enc, @long_text[..], @binding));
+    require_true(|plans|::encode_provider_binding(@mutable enc, "", @long_text[..], @binding));
     let changed: [u8; 32] = |digest_encoder|::dde_finish(@enc);
     require_true(!|acceptance|::digest32_eq(@full[..], @changed[..]));
     binding.kind = |service_schemas|::BIND_IMPORT;
     binding.locator_kind = |plans|::LOCATOR_WASM_IMPORT + 1u8;
-    require_true(!|plans|::encode_provider_binding(@mutable enc, @long_text[..], @binding));
+    require_true(!|plans|::encode_provider_binding(@mutable enc, "", @long_text[..], @binding));
 }
 
 public machine test_selection_matches_schema_with_trait_key(

@@ -66,6 +66,20 @@ public machine test_compile_failure_and_observation_equivalence()
         false -> fail()
     };
 
+    // Positive + saturation twins: receipt accounting grows past legacy 1,048,576 cap and saturates at u64::MAX.
+    let large_receipts: |compile_failure|::CompileFailureSummary = |compile_failure|::failure_from_source_completion(1u64, 1500000u64);
+    let merged_large: |compile_failure|::CompileFailureSummary = |compile_failure|::with_source_completion_accounting(large_receipts, 2500000u64);
+    match merged_large.kind == |compile_failure|::FAILURE_SOURCE_COMPLETION && merged_large.receipt_count == 4000000u64 {
+        true -> {},
+        false -> fail()
+    };
+    let near_max: |compile_failure|::CompileFailureSummary = |compile_failure|::failure_from_consent_required(9u64, 1u64, 18446744073709551610u64);
+    let saturated_max: |compile_failure|::CompileFailureSummary = |compile_failure|::with_source_completion_accounting(near_max, 100u64);
+    match saturated_max.kind == |compile_failure|::FAILURE_CONSENT_REQUIRED && saturated_max.receipt_count == 18446744073709551615u64 {
+        true -> {},
+        false -> fail()
+    };
+
     mutable rows: [|compile_failure|::DiagnosticRow; 2] = [
         |compile_failure|::DiagnosticRow { code: 1u64, has_build_context: false, build_context_id: 0u64 },
         |compile_failure|::DiagnosticRow { code: 2u64, has_build_context: true, build_context_id: 99u64 }

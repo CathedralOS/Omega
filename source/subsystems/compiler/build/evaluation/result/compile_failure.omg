@@ -6,8 +6,6 @@ public const FAILURE_DIAGNOSTICS: u8 = 0u8;
 public const FAILURE_SOURCE_COMPLETION: u8 = 1u8;
 public const FAILURE_CONSENT_REQUIRED: u8 = 2u8;
 
-public const MAX_RECEIPTS: u64 = 1048576u64;
-
 public data DiagnosticRow [copy] {
     code: u64;
     has_build_context: bool8;
@@ -81,17 +79,7 @@ machine saturating_add_receipts(
     left: u64,
     right: u64
 ) -> u64 {
-    let outcome: u64 = match left >= MAX_RECEIPTS {
-        true -> MAX_RECEIPTS,
-        false -> {
-            let remaining: u64 = MAX_RECEIPTS - left;
-            match right > remaining {
-                true -> MAX_RECEIPTS,
-                false -> left + right
-            }
-        }
-    };
-    outcome
+    left +| right
 }
 
 // Retain work already spent without changing a pending consent request into a

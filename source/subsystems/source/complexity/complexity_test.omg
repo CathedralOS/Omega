@@ -3,6 +3,7 @@ use work_algebra.omg;
 use lengths_and_summaries.omg;
 use inputs_and_estimate.omg;
 use paths.omg;
+use pooled_paths.omg;
 use report.omg;
 use helper_selection.omg;
 use complexity.omg as complexity_entry;
@@ -485,8 +486,12 @@ public machine test_lengths_fuel_and_summary_table()
     );
     require_true(remove_second.status == |work_algebra|::STATUS_OK && remove_second.count == 0u64);
 
-    // 2. Direct-mapped summary table (`summaries.rs`): remember, hit, wide/long skip, collision eviction.
+    // 2. Direct-mapped summary table (`summaries.rs`): remember, hit, wide/long skip, collision eviction,
+    // plus unbounded >8-param & >1024-slot pool growth.
     mutable table: [|lengths_and_summaries|::SummaryRecord; 16];
+    mutable summary_args_pool: [|lengths_and_summaries|::SummaryArg; 64];
+    mutable summary_lengths_pool: [|lengths_and_summaries|::SummaryLength; 64];
+    mutable pool_state: |lengths_and_summaries|::SummaryPoolState;
     let context_primary: |lengths_and_summaries|::SummaryContext = |lengths_and_summaries|::SummaryContext { machine_id: 3u64, depth: 1u64, .. };
     let context_colliding: |lengths_and_summaries|::SummaryContext = |lengths_and_summaries|::SummaryContext { machine_id: 19u64, depth: 1u64, .. };
     let arg_bounded: [|lengths_and_summaries|::SummaryArg; 1] = [|lengths_and_summaries|::SummaryArg { present: true, bound: |work_algebra|::bound_input(32u64, 99u64, true, 100u64),.. }];
@@ -497,6 +502,9 @@ public machine test_lengths_fuel_and_summary_table()
     // Long symbolic input (> 8 storage steps) is skipped without failing.
     require_true(!|lengths_and_summaries|::summary_remember(
         @mutable table[..],
+        @mutable summary_args_pool[..],
+        @mutable summary_lengths_pool[..],
+        @mutable pool_state,
         context_primary,
         @argument_too_long[..],
         1u64,
@@ -508,6 +516,9 @@ public machine test_lengths_fuel_and_summary_table()
     // Bounded input is remembered and retrieved on exact match.
     require_true(|lengths_and_summaries|::summary_remember(
         @mutable table[..],
+        @mutable summary_args_pool[..],
+        @mutable summary_lengths_pool[..],
+        @mutable pool_state,
         context_primary,
         @arg_bounded[..],
         1u64,
@@ -518,6 +529,8 @@ public machine test_lengths_fuel_and_summary_table()
     ));
     let hit_primary: |lengths_and_summaries|::SummaryLookup = |lengths_and_summaries|::summary_get(
         @table[..],
+        @summary_args_pool[..],
+        @summary_lengths_pool[..],
         context_primary,
         @arg_bounded[..],
         1u64,
@@ -529,6 +542,9 @@ public machine test_lengths_fuel_and_summary_table()
     // Collision on slot 3 evicts context_primary cleanly.
     require_true(|lengths_and_summaries|::summary_remember(
         @mutable table[..],
+        @mutable summary_args_pool[..],
+        @mutable summary_lengths_pool[..],
+        @mutable pool_state,
         context_colliding,
         @arg_bounded[..],
         1u64,
@@ -537,9 +553,20 @@ public machine test_lengths_fuel_and_summary_table()
         |work_algebra|::channels_charge(7u64),
         false
     ));
-    require_true(!|lengths_and_summaries|::summary_get(@table[..], context_primary, @arg_bounded[..], 1u64, @summary_lengths[..], 1u64).hit);
+    require_true(!|lengths_and_summaries|::summary_get(
+        @table[..],
+        @summary_args_pool[..],
+        @summary_lengths_pool[..],
+        context_primary,
+        @arg_bounded[..],
+        1u64,
+        @summary_lengths[..],
+        1u64
+    ).hit);
     let hit_colliding: |lengths_and_summaries|::SummaryLookup = |lengths_and_summaries|::summary_get(
         @table[..],
+        @summary_args_pool[..],
+        @summary_lengths_pool[..],
         context_colliding,
         @arg_bounded[..],
         1u64,
@@ -547,6 +574,84 @@ public machine test_lengths_fuel_and_summary_table()
         1u64
     );
     require_true(hit_colliding.hit && !hit_colliding.traversed && hit_colliding.channels.normal.bound.offset == 7u64);
+
+    // Positive + negative twins past retired SUMMARY_MAX_PARAMS (8) and SUMMARY_SLOT_MODULUS (1024):
+    // 12 scalar args + 12 view lengths remember/hit cleanly; slot modulus uses full table_length (> 1024);
+    // undersized arg/length pool fails closed with false.
+    require_true(|lengths_and_summaries|::summary_context_slot(|lengths_and_summaries|::SummaryContext { machine_id: 1100u64, depth: 0u64,.. }, 1200u64) == 1100u64);
+    mutable wide_args_12: [|lengths_and_summaries|::SummaryArg; 12];
+    mutable wide_lengths_12: [|lengths_and_summaries|::SummaryLength; 12];
+    fill_wide_summary_inputs(@mutable wide_args_12[..], @mutable wide_lengths_12[..], 0u64);
+    let wide_context: |lengths_and_summaries|::SummaryContext = |lengths_and_summaries|::SummaryContext { machine_id: 5u64, depth: 2u64, .. };
+    require_true(|lengths_and_summaries|::summary_remember(
+        @mutable table[..],
+        @mutable summary_args_pool[..],
+        @mutable summary_lengths_pool[..],
+        @mutable pool_state,
+        wide_context,
+        @wide_args_12[..],
+        12u64,
+        @wide_lengths_12[..],
+        12u64,
+        |work_algebra|::channels_charge(99u64),
+        true
+    ));
+    let wide_hit: |lengths_and_summaries|::SummaryLookup = |lengths_and_summaries|::summary_get(
+        @table[..],
+        @summary_args_pool[..],
+        @summary_lengths_pool[..],
+        wide_context,
+        @wide_args_12[..],
+        12u64,
+        @wide_lengths_12[..],
+        12u64
+    );
+    require_true(wide_hit.hit && wide_hit.traversed && wide_hit.channels.normal.bound.offset == 99u64);
+    // Mutating the 12th arg (past old 8-arg cap) produces a miss.
+    wide_args_12[11u64] = make_units_summary_arg(777u64);
+    require_true(!|lengths_and_summaries|::summary_get(
+        @table[..],
+        @summary_args_pool[..],
+        @summary_lengths_pool[..],
+        wide_context,
+        @wide_args_12[..],
+        12u64,
+        @wide_lengths_12[..],
+        12u64
+    ).hit);
+    // Negative twin: undersized args_pool fails closed with false.
+    mutable tiny_pool_state: |lengths_and_summaries|::SummaryPoolState;
+    require_true(!|lengths_and_summaries|::summary_remember(
+        @mutable table[..],
+        @mutable summary_args_pool[0u64..8u64],
+        @mutable summary_lengths_pool[..],
+        @mutable tiny_pool_state,
+        wide_context,
+        @wide_args_12[..],
+        12u64,
+        @wide_lengths_12[..],
+        12u64,
+        |work_algebra|::channels_charge(99u64),
+        false
+    ));
+
+    machine fill_wide_summary_inputs(
+        args_out: @mutable [|lengths_and_summaries|::SummaryArg],
+        lengths_out: @mutable [|lengths_and_summaries|::SummaryLength],
+        index: u64
+    )
+        requires args_out.length == 12u64 && lengths_out.length == 12u64 && index <= 12u64
+        terminates by 12u64 - index
+    {
+        match index == 12u64 {
+            true -> {},
+            false -> {
+                args_out[index] = make_units_summary_arg(10u64 + index);
+                lengths_out[index] = |lengths_and_summaries|::SummaryLength { present: true, length: 100u64 + index };
+                fill_wide_summary_inputs(args_out, lengths_out, index + 1u64)
+            }
+        };
+    }
 }
 
 public machine test_inputs_traversals_and_triangular_estimate()
@@ -2025,4 +2130,477 @@ public machine test_review_fail_closed_and_render_atomicity_hardening()
     let lengths: [u64; 1] = [names.length];
     assert_report_render_atomicity(@valid_numeric, names, @starts[..], @lengths[..], 90u8, true);
     assert_report_render_atomicity(@no_entry_report, names, @starts[..], @lengths[..], 170u8, false);
+}
+
+// Positive + negative twin tests for `pooled_paths.omg` proving growth past all
+// retired complexity walker ceilings:
+// - 40 fact slots (`value_id = 39`, > 32 legacy MAX_FACT_SLOTS)
+// - 12 view/header lengths (> 8 legacy MAX_LENGTH_ENTRIES)
+// - 24 acyclic blocks with high block IDs 1001..1024 (> 16 legacy MAX_FRAME_BLOCKS)
+// - 12 scalar + 12 view call arguments (> 8 legacy MAX_CALL_ARGS / SUMMARY_MAX_PARAMS)
+// - 20 header params + 20 header ops (> 16 legacy param_window / op_window)
+public machine test_pooled_paths_grows_past_all_legacy_frame_caps()
+    satisfies SourceComplexityTests::run
+    crashes? Trap
+{
+    let empty_cleanups: [|paths|::CleanupAction; 0] = [];
+    let empty_cycles: [u64; 0] = [];
+    let empty_init_args: [|lengths_and_summaries|::SummaryArg; 0] = [];
+    let empty_init_lengths: [|lengths_and_summaries|::SummaryLength; 0] = [];
+    let walk_config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 40u64, max_steps: 4000u64 };
+
+    // 1. Caller invokes callee with 12 scalar args (stored in value IDs 28..39 > 32),
+    // 12 structural view args (> 8), and calls it twice so the second call hits the
+    // 12-arg / 12-length pooled summary cache.
+    // Callee has 24 blocks with block IDs 1001..1024 (diamond at 1001 -> 1002/1003 -> 1004..1024),
+    // exercising suffix caching at block_id > 16 and non-1-based block IDs.
+    // Caller work: 12 length-set ops (1u each) + 12 const ops (1u each) + 2 call ops (1u each) + 1u return = 27u.
+    // Callee work: B1001(1u term) + max(B1002=2u, B1003=5u) + B1004..B1024 (21 blocks * 1u) = 27u per call.
+    // Total expected = 27 + 2 * 27 = 81u.
+    mutable caller_ops: [|paths|::PathOperation; 26];
+    mutable call_scalar_args: [u64; 12];
+    mutable call_view_args: [|paths|::StructuralViewArg; 12];
+    mutable callee_header_params: [|inputs_and_estimate|::HeaderParam; 12];
+    mutable callee_struct_params: [|paths|::StructuralParam; 12];
+    fill_wide_call_setup(
+        @mutable caller_ops[..],
+        @mutable call_scalar_args[..],
+        @mutable call_view_args[..],
+        @mutable callee_header_params[..],
+        @mutable callee_struct_params[..],
+        0u64
+    );
+    caller_ops[24u64] = |paths|::PathOperation {
+        block_op: blank_block_op(),
+        work_units: 1u64,
+        call_kind: |paths|::CALL_MODULE,
+        callee_machine_id: 2u64,
+        call_args_start: 0u64,
+        call_args_count: 12u64,
+        call_views_start: 0u64,
+        call_views_count: 12u64,
+        ..
+    };
+    caller_ops[25u64] = caller_ops[24u64];
+
+    mutable blocks: [|paths|::PathBlock; 25];
+    mutable edges: [|paths|::PathEdge; 24];
+    // Block 0: caller entry (machine 1)
+    blocks[0u64] = make_block(1u64, 0u64, 26u64, |paths|::TERM_RETURN, 1u64, 0u64, 0u64);
+    // Blocks 1..25: callee (machine 2), block IDs 1001..1024
+    fill_callee_24_block_diamond(@mutable blocks[..], @mutable edges[..], 0u64);
+    blocks[1u64].params_start = 0u64;
+    blocks[1u64].params_count = 12u64;
+    blocks[1u64].structural_params_start = 0u64;
+    blocks[1u64].structural_params_count = 12u64;
+
+    let machines: [|paths|::PathMachine; 2] = [
+        make_machine(1u64, 1u64, 0u64, 1u64, 0u64, 0u64),
+        make_machine(2u64, 1001u64, 1u64, 24u64, 0u64, 0u64)
+    ];
+
+    mutable summary_table: [|lengths_and_summaries|::SummaryRecord; 16];
+    mutable summary_args_pool: [|lengths_and_summaries|::SummaryArg; 64];
+    mutable summary_lengths_pool: [|lengths_and_summaries|::SummaryLength; 64];
+    mutable summary_pool_state: |lengths_and_summaries|::SummaryPoolState;
+    mutable call_frames: [|pooled_paths|::PooledCallFrame; 8];
+    mutable walk_frames: [|pooled_paths|::PooledWalkFrame; 32];
+    mutable walk_facts: [|inputs_and_estimate|::NumberFact; 1280];
+    mutable walk_lengths: [|lengths_and_summaries|::SlotLengthEntry; 512];
+    mutable call_header_lengths: [|lengths_and_summaries|::SlotLengthEntry; 128];
+    mutable call_suffixes: [|paths|::SuffixSlot; 64];
+    mutable call_summary_args: [|lengths_and_summaries|::SummaryArg; 64];
+    mutable call_summary_lengths: [|lengths_and_summaries|::SummaryLength; 64];
+    mutable active_loops: [|paths|::LoopEntry; 8];
+    let pool_config: |pooled_paths|::WalkPoolConfig = |pooled_paths|::WalkPoolConfig { facts_stride: 40u64, lengths_stride: 16u64 };
+
+    let wide_walk: |paths|::WalkOutcome = |pooled_paths|::analyze_machine_paths_pooled(
+        @machines[..],
+        2u64,
+        @blocks[..],
+        @callee_header_params[..],
+        @callee_struct_params[..],
+        @caller_ops[..],
+        @edges[..],
+        @call_scalar_args[..],
+        @call_view_args[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        1u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lengths[..],
+        0u64,
+        @mutable summary_table[..],
+        @mutable summary_args_pool[..],
+        @mutable summary_lengths_pool[..],
+        @mutable summary_pool_state,
+        walk_config,
+        pool_config,
+        |work_algebra|::FuelState { remaining: 50000u64 },
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable walk_facts[..],
+        @mutable walk_lengths[..],
+        @mutable call_header_lengths[..],
+        @mutable call_suffixes[..],
+        @mutable call_summary_args[..],
+        @mutable call_summary_lengths[..],
+        @mutable active_loops[..]
+    );
+    expect_walk_maximum(wide_walk, 81u64);
+    // Verify the 12-arg / 12-length summary was actually stored in the flat summary pools.
+    require_true(summary_pool_state.args_used == 12u64 && summary_pool_state.lengths_used == 12u64);
+
+    // Negative twin 1: facts_stride = 32 (< 40 needed for value_id 39) fails closed with STATUS_LIMIT.
+    mutable fresh_summary_table: [|lengths_and_summaries|::SummaryRecord; 16];
+    mutable fresh_pool_state: |lengths_and_summaries|::SummaryPoolState;
+    let short_facts: |paths|::WalkOutcome = |pooled_paths|::analyze_machine_paths_pooled(
+        @machines[..],
+        2u64,
+        @blocks[..],
+        @callee_header_params[..],
+        @callee_struct_params[..],
+        @caller_ops[..],
+        @edges[..],
+        @call_scalar_args[..],
+        @call_view_args[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        1u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lengths[..],
+        0u64,
+        @mutable fresh_summary_table[..],
+        @mutable summary_args_pool[..],
+        @mutable summary_lengths_pool[..],
+        @mutable fresh_pool_state,
+        walk_config,
+        |pooled_paths|::WalkPoolConfig { facts_stride: 32u64, lengths_stride: 16u64 },
+        |work_algebra|::FuelState { remaining: 50000u64 },
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable walk_facts[..],
+        @mutable walk_lengths[..],
+        @mutable call_header_lengths[..],
+        @mutable call_suffixes[..],
+        @mutable call_summary_args[..],
+        @mutable call_summary_lengths[..],
+        @mutable active_loops[..]
+    );
+    require_true(short_facts.status == |work_algebra|::STATUS_LIMIT);
+
+    // Negative twin 2: undersized call_suffixes (16 < 25 total blocks) fails closed with TABLE_ERR_CAPACITY.
+    let short_suffixes: |paths|::WalkOutcome = |pooled_paths|::analyze_machine_paths_pooled(
+        @machines[..],
+        2u64,
+        @blocks[..],
+        @callee_header_params[..],
+        @callee_struct_params[..],
+        @caller_ops[..],
+        @edges[..],
+        @call_scalar_args[..],
+        @call_view_args[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        1u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lengths[..],
+        0u64,
+        @mutable fresh_summary_table[..],
+        @mutable summary_args_pool[..],
+        @mutable summary_lengths_pool[..],
+        @mutable fresh_pool_state,
+        walk_config,
+        pool_config,
+        |work_algebra|::FuelState { remaining: 50000u64 },
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable walk_facts[..],
+        @mutable walk_lengths[..],
+        @mutable call_header_lengths[..],
+        @mutable call_suffixes[0u64..16u64],
+        @mutable call_summary_args[..],
+        @mutable call_summary_lengths[..],
+        @mutable active_loops[..]
+    );
+    require_true(short_suffixes.status == |lengths_and_summaries|::TABLE_ERR_CAPACITY);
+
+    // Negative twin 3: undersized call_summary_args (8 < 12) fails closed with TABLE_ERR_CAPACITY.
+    let short_call_args: |paths|::WalkOutcome = |pooled_paths|::analyze_machine_paths_pooled(
+        @machines[..],
+        2u64,
+        @blocks[..],
+        @callee_header_params[..],
+        @callee_struct_params[..],
+        @caller_ops[..],
+        @edges[..],
+        @call_scalar_args[..],
+        @call_view_args[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        1u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lengths[..],
+        0u64,
+        @mutable fresh_summary_table[..],
+        @mutable summary_args_pool[..],
+        @mutable summary_lengths_pool[..],
+        @mutable fresh_pool_state,
+        walk_config,
+        pool_config,
+        |work_algebra|::FuelState { remaining: 50000u64 },
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable walk_facts[..],
+        @mutable walk_lengths[..],
+        @mutable call_header_lengths[..],
+        @mutable call_suffixes[..],
+        @mutable call_summary_args[0u64..8u64],
+        @mutable call_summary_lengths[..],
+        @mutable active_loops[..]
+    );
+    require_true(short_call_args.status == |lengths_and_summaries|::TABLE_ERR_CAPACITY);
+
+    // 2. Loop header with 20 header params and 20 simple header ops (> 16 retired param_window/op_window cap):
+    // Countdown on param 19 (value_id = 20, initial bound = 4):
+    // Header: 20 ops (1u each) + 1u cond term = 21u.
+    // Body: 2 ops (1u + 1u) + 1u jump term = 3u.
+    // Exit: 1u return.
+    // Total = 4 * (21 + 3) + (21 + 1) = 96 + 22 = 118u.
+    mutable loop_params: [|inputs_and_estimate|::HeaderParam; 20];
+    mutable loop_ops: [|paths|::PathOperation; 22];
+    mutable loop_backedge_args: [u64; 20];
+    mutable loop_init_args: [|lengths_and_summaries|::SummaryArg; 20];
+    fill_wide_loop_20(@mutable loop_params[..], @mutable loop_ops[..], @mutable loop_backedge_args[..], @mutable loop_init_args[..], 0u64);
+    let wide_loop_edges: [|paths|::PathEdge; 3] = [
+        make_edge(1u64, 2u64, true),
+        make_edge(2u64, 3u64, false),
+        |paths|::PathEdge {
+            edge_id: 3u64,
+            target_block_id: 1u64,
+            is_true_branch: true,
+            scalar_args_start: 0u64,
+            scalar_args_count: 20u64,
+            ..
+        }
+    ];
+    let wide_loop_blocks: [|paths|::PathBlock; 3] = [
+        |paths|::PathBlock {
+            block_id: 1u64,
+            params_start: 0u64,
+            params_count: 20u64,
+            ops_start: 0u64,
+            ops_count: 20u64,
+            terminator_kind: |paths|::TERM_CONDITIONAL,
+            terminator_work_units: 1u64,
+            condition_value_id: 40u64,
+            edges_start: 0u64,
+            edges_count: 2u64,
+            ..
+        },
+        make_block(2u64, 20u64, 2u64, |paths|::TERM_JUMP, 1u64, 2u64, 1u64),
+        make_block(3u64, 0u64, 0u64, |paths|::TERM_RETURN, 1u64, 0u64, 0u64)
+    ];
+    let wide_loop_cycle: [u64; 2] = [1u64, 2u64];
+    let wide_loop_machines: [|paths|::PathMachine; 1] = [make_machine(9u64, 1u64, 0u64, 3u64, 0u64, 2u64)];
+    mutable loop_facts: [|inputs_and_estimate|::NumberFact; 384];
+    let wide_loop_outcome: |paths|::WalkOutcome = |pooled_paths|::analyze_machine_paths_pooled(
+        @wide_loop_machines[..],
+        1u64,
+        @wide_loop_blocks[..],
+        @loop_params[..],
+        @callee_struct_params[0u64..0u64],
+        @loop_ops[..],
+        @wide_loop_edges[..],
+        @loop_backedge_args[..],
+        @call_view_args[0u64..0u64],
+        @empty_cleanups[..],
+        @wide_loop_cycle[..],
+        9u64,
+        @loop_init_args[..],
+        20u64,
+        @empty_init_lengths[..],
+        0u64,
+        @mutable fresh_summary_table[..],
+        @mutable summary_args_pool[..],
+        @mutable summary_lengths_pool[..],
+        @mutable fresh_pool_state,
+        walk_config,
+        |pooled_paths|::WalkPoolConfig { facts_stride: 48u64, lengths_stride: 4u64 },
+        |work_algebra|::FuelState { remaining: 50000u64 },
+        @mutable call_frames[..],
+        @mutable walk_frames[0u64..8u64],
+        @mutable loop_facts[..],
+        @mutable walk_lengths[..],
+        @mutable call_header_lengths[..],
+        @mutable call_suffixes[..],
+        @mutable call_summary_args[..],
+        @mutable call_summary_lengths[..],
+        @mutable active_loops[..]
+    );
+    expect_walk_maximum(wide_loop_outcome, 118u64);
+
+    // 3. Report entrypoint `complexity_analyze_complexity_program_pooled` matches the 81u result.
+    mutable helpers_out: [|report|::PartialHelperEntry; 4];
+    let pooled_report: |report|::ComplexityReport = |complexity_entry|::complexity_analyze_complexity_program_pooled(
+        @machines[..],
+        2u64,
+        @blocks[..],
+        @callee_header_params[..],
+        @callee_struct_params[..],
+        @caller_ops[..],
+        @edges[..],
+        @call_scalar_args[..],
+        @call_view_args[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        true,
+        0u64,
+        1u64,
+        false,
+        0u64,
+        true,
+        50000u64,
+        walk_config,
+        pool_config,
+        @mutable fresh_summary_table[..],
+        @mutable summary_args_pool[..],
+        @mutable summary_lengths_pool[..],
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable walk_facts[..],
+        @mutable walk_lengths[..],
+        @mutable call_header_lengths[..],
+        @mutable call_suffixes[..],
+        @mutable call_summary_args[..],
+        @mutable call_summary_lengths[..],
+        @mutable active_loops[..],
+        @mutable helpers_out[..]
+    );
+    require_true(pooled_report.status == |work_algebra|::STATUS_OK && pooled_report.bound.has_maximum && pooled_report.bound.maximum == 81u64);
+
+    machine fill_wide_call_setup(
+        ops: @mutable [|paths|::PathOperation],
+        scalar_args: @mutable [u64],
+        view_args: @mutable [|paths|::StructuralViewArg],
+        header_params: @mutable [|inputs_and_estimate|::HeaderParam],
+        struct_params: @mutable [|paths|::StructuralParam],
+        index: u64
+    )
+        requires ops.length == 26u64 && scalar_args.length == 12u64 && view_args.length == 12u64
+        requires header_params.length == 12u64 && struct_params.length == 12u64 && index <= 12u64
+        terminates by 12u64 - index
+    {
+        match index == 12u64 {
+            true -> {},
+            false -> {
+                let slot_id: u64 = 100u64 + index;
+                let value_id: u64 = 28u64 + index;
+                ops[index] = |paths|::PathOperation {
+                    block_op: blank_block_op(),
+                    work_units: 1u64,
+                    sets_length: true,
+                    length_slot_id: slot_id,
+                    length_has_value: true,
+                    length_value: 50u64 + index,
+                    ..
+                };
+                ops[12u64 + index] = simple_path_op(make_int_const_op(index + 1u64, value_id, 10u64 + index), 1u64, true);
+                scalar_args[index] = value_id;
+                view_args[index] = |paths|::StructuralViewArg {
+                    slot_id: slot_id,
+                    path_empty: true,
+                    access: |lengths_and_summaries|::ACCESS_SHARED_BORROW
+                };
+                header_params[index] = |inputs_and_estimate|::HeaderParam { value_id: value_id, is_unsigned: true };
+                struct_params[index] = |paths|::StructuralParam { slot_id: slot_id };
+                fill_wide_call_setup(ops, scalar_args, view_args, header_params, struct_params, index + 1u64)
+            }
+        };
+    }
+
+    machine fill_callee_24_block_diamond(
+        blocks: @mutable [|paths|::PathBlock],
+        edges: @mutable [|paths|::PathEdge],
+        offset: u64
+    )
+        requires
+        blocks.length == 25u64 && edges.length == 24u64 && offset <= 24u64
+        terminates by 24u64 - offset
+    {
+        match offset == 24u64 {
+            true -> {},
+            false -> {
+                let block_id: u64 = 1001u64 + offset;
+                let block_slot: u64 = 1u64 + offset;
+                match {
+                    offset == 0u64 -> {
+                        edges[0u64] = make_edge(1u64, 1002u64, true);
+                        edges[1u64] = make_edge(2u64, 1003u64, false);
+                        blocks[block_slot] = make_block(block_id, 0u64, 0u64, |paths|::TERM_CONDITIONAL, 1u64, 0u64, 2u64);
+                    },
+                    offset == 1u64 -> {
+                        edges[2u64] = make_edge(3u64, 1004u64, true);
+                        blocks[block_slot] = make_block(block_id, 0u64, 0u64, |paths|::TERM_JUMP, 2u64, 2u64, 1u64);
+                    },
+                    offset == 2u64 -> {
+                        edges[3u64] = make_edge(4u64, 1004u64, true);
+                        blocks[block_slot] = make_block(block_id, 0u64, 0u64, |paths|::TERM_JUMP, 5u64, 3u64, 1u64);
+                    },
+                    offset == 23u64 -> {
+                        blocks[block_slot] = make_block(block_id, 0u64, 0u64, |paths|::TERM_RETURN, 1u64, 0u64, 0u64);
+                    },
+                    _ -> {
+                        let edge_slot: u64 = offset + 1u64;
+                        edges[edge_slot] = make_edge(edge_slot + 1u64, block_id + 1u64, true);
+                        blocks[block_slot] = make_block(block_id, 0u64, 0u64, |paths|::TERM_JUMP, 1u64, edge_slot, 1u64);
+                    }
+                };
+                fill_callee_24_block_diamond(blocks, edges, offset + 1u64)
+            }
+        };
+    }
+
+    machine fill_wide_loop_20(
+        params: @mutable [|inputs_and_estimate|::HeaderParam],
+        ops: @mutable [|paths|::PathOperation],
+        backedge_args: @mutable [u64],
+        init_args: @mutable [|lengths_and_summaries|::SummaryArg],
+        index: u64
+    )
+        requires params.length == 20u64 && ops.length == 22u64 && backedge_args.length == 20u64 && init_args.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index
+    {
+        match index == 20u64 {
+            true -> {
+                // Body ops: v41 = 1, v42 = v20 - v41.
+                ops[20u64] = simple_path_op(make_int_const_op(21u64, 41u64, 1u64), 1u64, true);
+                ops[21u64] = simple_path_op(make_binary_op(22u64, |inputs_and_estimate|::OP_EXACT_SUB, true, 42u64, 20u64, 41u64), 1u64, true);
+            },
+            false -> {
+                let param_val: u64 = index + 1u64;
+                params[index] = |inputs_and_estimate|::HeaderParam { value_id: param_val, is_unsigned: true };
+                backedge_args[index] = match index == 19u64 {
+                    true -> 42u64,
+                    false -> param_val
+                };
+                init_args[index] = make_units_summary_arg(
+                    match index == 19u64 {
+                        true -> 4u64,
+                        false -> 10u64 + index
+                    }
+                );
+                ops[index] = match {
+                    index == 18u64 -> simple_path_op(make_int_const_op(19u64, 39u64, 0u64), 1u64, true),
+                    index == 19u64 -> simple_path_op(make_binary_op(20u64, |inputs_and_estimate|::OP_INT_LT, false, 40u64, 39u64, 20u64), 1u64, true),
+                    _ -> simple_path_op(make_int_const_op(index + 1u64, 21u64 + index, index), 1u64, true)
+                };
+                fill_wide_loop_20(params, ops, backedge_args, init_args, index + 1u64)
+            }
+        };
+    }
 }

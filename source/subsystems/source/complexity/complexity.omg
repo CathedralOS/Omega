@@ -11,6 +11,7 @@
 use inputs_and_estimate.omg;
 use lengths_and_summaries.omg;
 use paths.omg;
+use pooled_paths.omg;
 use helper_selection.omg as helpers;
 use report.omg;
 use work_algebra.omg;
@@ -143,6 +144,80 @@ public machine complexity_analyze_complexity_program_slices(
         summary_table,
         call_frames,
         walk_frames,
+        active_loops,
+        partial_helpers_out
+    )
+}
+
+public machine complexity_analyze_complexity_program_pooled(
+    machines: @[|paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|paths|::PathBlock],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[|paths|::StructuralParam],
+    operations: @[|paths|::PathOperation],
+    edges: @[|paths|::PathEdge],
+    scalar_arguments: @[u64],
+    view_arguments: @[|paths|::StructuralViewArg],
+    cleanup_actions: @[|paths|::CleanupAction],
+    cycle_blocks: @[u64],
+    has_entry: bool8,
+    entry_machine_index: u64,
+    entry_machine_id: u64,
+    has_budget: bool8,
+    budget: u64,
+    has_analysis_limit: bool8,
+    analysis_limit: u64,
+    config: |paths|::WalkConfig,
+    pool_config: |pooled_paths|::WalkPoolConfig,
+    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
+    summary_args_pool: @mutable [|lengths_and_summaries|::SummaryArg],
+    summary_lengths_pool: @mutable [|lengths_and_summaries|::SummaryLength],
+    call_frames: @mutable [|pooled_paths|::PooledCallFrame],
+    walk_frames: @mutable [|pooled_paths|::PooledWalkFrame],
+    walk_facts: @mutable [|inputs_and_estimate|::NumberFact],
+    walk_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_header_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_suffixes: @mutable [|paths|::SuffixSlot],
+    call_summary_args: @mutable [|lengths_and_summaries|::SummaryArg],
+    call_summary_lengths: @mutable [|lengths_and_summaries|::SummaryLength],
+    active_loops: @mutable [|paths|::LoopEntry],
+    partial_helpers_out: @mutable [|report|::PartialHelperEntry]
+) -> |report|::ComplexityReport
+    requires machine_count <= machines.length
+{
+    |report|::analyze_complexity_program_pooled(
+        machines,
+        machine_count,
+        blocks,
+        header_parameters,
+        structural_parameters,
+        operations,
+        edges,
+        scalar_arguments,
+        view_arguments,
+        cleanup_actions,
+        cycle_blocks,
+        has_entry,
+        entry_machine_index,
+        entry_machine_id,
+        has_budget,
+        budget,
+        has_analysis_limit,
+        analysis_limit,
+        config,
+        pool_config,
+        summary_table,
+        summary_args_pool,
+        summary_lengths_pool,
+        call_frames,
+        walk_frames,
+        walk_facts,
+        walk_lengths,
+        call_header_lengths,
+        call_suffixes,
+        call_summary_args,
+        call_summary_lengths,
         active_loops,
         partial_helpers_out
     )

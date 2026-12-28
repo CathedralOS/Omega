@@ -1,0 +1,2346 @@
+// Unbounded caller-pool complexity path walker over checked Terminal Psi CFG.
+// Eliminates all fixed per-frame arrays (`facts`, `lengths`, `header_lengths`,
+// `suffixes`, `summary_args`, `summary_lengths`, and `param_window`/`op_window`):
+// every per-frame slot lives in caller-owned flat slices sized to the active
+// module with zero `system` dependency (`reaches none`).
+
+use work_algebra.omg;
+use lengths_and_summaries.omg;
+use inputs_and_estimate.omg;
+use paths.omg;
+
+const PHASE_ENTER_BLOCK: u8 = 0u8;
+const PHASE_RUN_OPERATIONS: u8 = 1u8;
+const PHASE_AFTER_OP_CALL: u8 = 2u8;
+const PHASE_TERMINATOR: u8 = 3u8;
+const PHASE_RETURN_CLEANUP: u8 = 4u8;
+const PHASE_AFTER_RETURN_CLEANUP_CALL: u8 = 5u8;
+const PHASE_AFTER_INVOKE_NO_NORMAL: u8 = 6u8;
+const PHASE_SUCCESSOR_LOOP: u8 = 7u8;
+const PHASE_SUCCESSOR_CLEANUP: u8 = 8u8;
+const PHASE_AFTER_SUCCESSOR_CLEANUP_CALL: u8 = 9u8;
+const PHASE_AFTER_SUCCESSOR_WALK: u8 = 10u8;
+const PHASE_FINISH_BLOCK: u8 = 11u8;
+
+public data WalkPoolConfig [copy] {
+    facts_stride: u64;
+    lengths_stride: u64;
+}
+
+public data PooledCallFrame [copy] {
+    machine_index: u64;
+    machine_id: u64;
+    has_header: bool8;
+    header_block_id: u64;
+    traversal: |inputs_and_estimate|::TraversalSpec;
+    header_lengths_start: u64;
+    header_length_count: u64;
+    suffixes_start: u64;
+    suffix_count: u64;
+    summary_context: |lengths_and_summaries|::SummaryContext;
+    summary_args_start: u64;
+    summary_arg_count: u64;
+    summary_lengths_start: u64;
+    summary_length_count: u64;
+    initial_serial: u64;
+}
+
+public data PooledWalkFrame [copy] {
+    phase: u8;
+    call_frame_index: u64;
+    block_index: u64;
+    block_id: u64;
+    depth: u64;
+    repeat: bool8;
+    starts_cycle: bool8;
+    initial_serial: u64;
+    is_invocation_root: bool8;
+    facts_start: u64;
+    lengths_start: u64;
+    length_count: u64;
+    paths: |work_algebra|::WorkChannels;
+    alternatives: |work_algebra|::WorkChannels;
+    edge_path: |work_algebra|::WorkChannels;
+    op_cursor: u64;
+    edge_cursor: u64;
+    cleanup_cursor: u64;
+    cleanup_start: u64;
+    cleanup_count: u64;
+    edge_continuing: bool8;
+    edge_pushed_loop: bool8;
+    pending_cleanup_note: bool8;
+}
+
+machine empty_pooled_call_frame(
+) -> PooledCallFrame {
+    PooledCallFrame { traversal: |inputs_and_estimate|::traversal_none(), .. }
+}
+
+machine empty_pooled_walk_frame(
+) -> PooledWalkFrame {
+    PooledWalkFrame {
+        paths: |work_algebra|::channels_empty(),
+        alternatives: |work_algebra|::channels_empty(),
+        edge_path: |work_algebra|::channels_empty(),
+        ..
+    }
+}
+
+machine pooled_stack_contains_machine(
+    call_frames: @[PooledCallFrame],
+    frame_index: u64,
+    active_count: u64,
+    target_machine_id: u64
+) -> bool8
+    requires active_count <= call_frames.length
+    requires frame_index <= active_count
+    terminates by active_count - frame_index
+{
+    transition {
+        frame_index == active_count -> false,
+        call_frames[frame_index].machine_id == target_machine_id -> true,
+        _ -> pooled_stack_contains_machine(call_frames, frame_index + 1u64, active_count, target_machine_id)
+    }
+}
+
+machine clear_facts_range(
+    facts: @mutable [|inputs_and_estimate|::NumberFact],
+    start: u64,
+    offset: u64,
+    count: u64
+)
+    requires start <= facts.length
+    requires count <= facts.length - start
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> {},
+        false -> {
+            facts[start + offset] = |inputs_and_estimate|::fact_absent();
+            clear_facts_range(facts, start, offset + 1u64, count)
+        }
+    };
+}
+
+machine copy_facts_range(
+    facts: @mutable [|inputs_and_estimate|::NumberFact],
+    src_start: u64,
+    dst_start: u64,
+    offset: u64,
+    count: u64
+)
+    requires src_start <= facts.length
+    requires count <= facts.length - src_start
+    requires dst_start <= facts.length
+    requires count <= facts.length - dst_start
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> {},
+        false -> {
+            facts[dst_start + offset] = facts[src_start + offset];
+            copy_facts_range(facts, src_start, dst_start, offset + 1u64, count)
+        }
+    };
+}
+
+machine copy_lengths_range(
+    lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    src_start: u64,
+    dst_start: u64,
+    offset: u64,
+    count: u64
+)
+    requires src_start <= lengths.length
+    requires count <= lengths.length - src_start
+    requires dst_start <= lengths.length
+    requires count <= lengths.length - dst_start
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> {},
+        false -> {
+            lengths[dst_start + offset] = lengths[src_start + offset];
+            copy_lengths_range(lengths, src_start, dst_start, offset + 1u64, count)
+        }
+    };
+}
+
+machine clear_suffixes_range(
+    suffixes: @mutable [|paths|::SuffixSlot],
+    start: u64,
+    offset: u64,
+    count: u64
+)
+    requires start <= suffixes.length
+    requires count <= suffixes.length - start
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> {},
+        false -> {
+            suffixes[start + offset].occupied = false;
+            clear_suffixes_range(suffixes, start, offset + 1u64, count)
+        }
+    };
+}
+
+machine pooled_prepare_invocation(
+    machines: @[|paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|paths|::PathBlock],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[|paths|::StructuralParam],
+    target_machine_id: u64,
+    argument_count: u64,
+    length_argument_count: u64,
+    next_depth: u64,
+    depth_limit: u64,
+    active_loops: @[|paths|::LoopEntry],
+    summary_table: @[|lengths_and_summaries|::SummaryRecord],
+    summary_args_pool: @[|lengths_and_summaries|::SummaryArg],
+    summary_lengths_pool: @[|lengths_and_summaries|::SummaryLength],
+    pool_config: WalkPoolConfig,
+    call_frames: @mutable [PooledCallFrame],
+    walk_frames: @mutable [PooledWalkFrame],
+    walk_facts: @mutable [|inputs_and_estimate|::NumberFact],
+    walk_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_header_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_suffixes: @mutable [|paths|::SuffixSlot],
+    call_summary_args: @[|lengths_and_summaries|::SummaryArg],
+    call_summary_lengths: @[|lengths_and_summaries|::SummaryLength],
+    state: @mutable |paths|::WalkerState
+)
+    requires machine_count <= machines.length
+    requires state.call_args_top <= call_summary_args.length
+    requires argument_count <= call_summary_args.length - state.call_args_top
+    requires state.call_lengths_top <= call_summary_lengths.length
+    requires length_argument_count <= call_summary_lengths.length - state.call_lengths_top
+    requires state.active_loop_count <= active_loops.length
+    requires state.call_depth <= call_frames.length
+    requires state.walk_depth <= walk_frames.length
+{
+    match {
+        next_depth > depth_limit -> |paths|::walker_fail(state, |paths|::STATUS_DEPTH),
+        pooled_stack_contains_machine(@call_frames[..], 0u64, state.call_depth, target_machine_id) ->
+            |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+        _ -> {
+            let has_enclosing: bool8 = state.active_loop_count > 0u64;
+            let enclosing_serial: u64 = match has_enclosing {
+                true -> active_loops[state.active_loop_count - 1u64].serial,
+                false -> 0u64
+            };
+            let context: |lengths_and_summaries|::SummaryContext = |lengths_and_summaries|::SummaryContext {
+                machine_id: target_machine_id,
+                depth: next_depth,
+                has_enclosing: has_enclosing,
+                enclosing_serial: enclosing_serial
+            };
+            let args_base: u64 = state.call_args_top;
+            let lengths_base: u64 = state.call_lengths_top;
+            let cached: |lengths_and_summaries|::SummaryLookup = |lengths_and_summaries|::summary_get(
+                summary_table,
+                summary_args_pool,
+                summary_lengths_pool,
+                context,
+                @call_summary_args[args_base..args_base + argument_count],
+                argument_count,
+                @call_summary_lengths[lengths_base..lengths_base + length_argument_count],
+                length_argument_count
+            );
+            match cached.hit {
+                true -> {
+                    match |paths|::walker_pay_fuel(state, 1u64) {
+                        true -> {
+                            match cached.traversed {
+                                true -> {
+                                    state.serial = state.serial +% 1u64;
+                                },
+                                false -> {}
+                            };
+                            state.has_child_result = true;
+                            state.child_channels = cached.channels;
+                        },
+                        false -> {}
+                    };
+                },
+                false ->
+                    pooled_push_uncached_invocation(
+                        machines,
+                        machine_count,
+                        blocks,
+                        header_parameters,
+                        structural_parameters,
+                        target_machine_id,
+                        context,
+                        argument_count,
+                        length_argument_count,
+                        next_depth,
+                        pool_config,
+                        call_frames,
+                        walk_frames,
+                        walk_facts,
+                        walk_lengths,
+                        call_header_lengths,
+                        call_suffixes,
+                        call_summary_args,
+                        call_summary_lengths,
+                        state
+                    )
+            }
+        }
+    };
+}
+
+machine pooled_push_uncached_invocation(
+    machines: @[|paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|paths|::PathBlock],
+    header_params: @[|inputs_and_estimate|::HeaderParam],
+    structural_params: @[|paths|::StructuralParam],
+    target_machine_id: u64,
+    context: |lengths_and_summaries|::SummaryContext,
+    arg_count: u64,
+    length_arg_count: u64,
+    next_depth: u64,
+    pool_config: WalkPoolConfig,
+    call_frames: @mutable [PooledCallFrame],
+    walk_frames: @mutable [PooledWalkFrame],
+    walk_facts: @mutable [|inputs_and_estimate|::NumberFact],
+    walk_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_header_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_suffixes: @mutable [|paths|::SuffixSlot],
+    call_summary_args: @[|lengths_and_summaries|::SummaryArg],
+    call_summary_lengths: @[|lengths_and_summaries|::SummaryLength],
+    state: @mutable |paths|::WalkerState
+)
+    requires machine_count <= machines.length
+    requires state.call_args_top <= call_summary_args.length
+    requires arg_count <= call_summary_args.length - state.call_args_top
+    requires state.call_lengths_top <= call_summary_lengths.length
+    requires length_arg_count <= call_summary_lengths.length - state.call_lengths_top
+    requires state.call_depth <= call_frames.length
+    requires state.walk_depth <= walk_frames.length
+{
+    let facts_stride: u64 = pool_config.facts_stride;
+    let lengths_stride: u64 = pool_config.lengths_stride;
+    let walk_slot: u64 = state.walk_depth;
+    let call_slot: u64 = state.call_depth;
+    let facts_start: u64 = walk_slot *| facts_stride;
+    let lengths_start: u64 = walk_slot *| lengths_stride;
+    let header_lengths_start: u64 = call_slot *| lengths_stride;
+    let args_start: u64 = state.call_args_top;
+    let lens_start: u64 = state.call_lengths_top;
+    let suffix_start: u64 = state.suffix_top;
+    match call_slot < call_frames.length && walk_slot < walk_frames.length && facts_start <= walk_facts.length && facts_stride <= walk_facts.length - facts_start
+            && lengths_start <= walk_lengths.length && lengths_stride <= walk_lengths.length - lengths_start && header_lengths_start <= call_header_lengths.length
+            && lengths_stride <= call_header_lengths.length - header_lengths_start {
+        false -> |paths|::walker_fail(state, |lengths_and_summaries|::TABLE_ERR_CAPACITY),
+        true -> {
+            let found_machine: |paths|::FindOutcome = |paths|::find_machine_index(machines, 0u64, machine_count, target_machine_id);
+            match found_machine.found && found_machine.index < machine_count {
+                false -> |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                true -> {
+                    let callee_machine: |paths|::PathMachine = machines[found_machine.index];
+                    let m_blocks_start: u64 = callee_machine.blocks_start;
+                    let m_blocks_count: u64 = callee_machine.blocks_count;
+                    match m_blocks_start <= blocks.length && m_blocks_count <= blocks.length - m_blocks_start {
+                        false -> |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                        true ->
+                            match suffix_start <= call_suffixes.length && m_blocks_count <= call_suffixes.length - suffix_start {
+                                false -> |paths|::walker_fail(state, |lengths_and_summaries|::TABLE_ERR_CAPACITY),
+                                true -> {
+                                    let saved_fuel: |work_algebra|::FuelState = state.fuel;
+                                    let paid_blocks: |work_algebra|::FuelOutcome = |work_algebra|::fuel_pay(saved_fuel, m_blocks_count);
+                                    let blocks_end: u64 = m_blocks_start + m_blocks_count;
+                                    let paid_structure: |work_algebra|::FuelOutcome = match paid_blocks.status == |work_algebra|::STATUS_OK {
+                                        true -> |paths|::charge_machine_structure_fuel(blocks, m_blocks_start, blocks_end, paid_blocks.fuel),
+                                        false -> paid_blocks
+                                    };
+                                    match paid_structure.status != |work_algebra|::STATUS_OK {
+                                        true -> |paths|::walker_fail(state, paid_structure.status),
+                                        false -> {
+                                            state.fuel = paid_structure.fuel;
+                                            let found_entry: |paths|::FindOutcome = |paths|::find_block_index(
+                                                blocks,
+                                                m_blocks_start,
+                                                blocks_end,
+                                                callee_machine.entry_block_id
+                                            );
+                                            match found_entry.found && found_entry.index < blocks.length {
+                                                false -> |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                                                true -> {
+                                                    let entry_block: |paths|::PathBlock = blocks[found_entry.index];
+                                                    match entry_block.params_start <= header_params.length && entry_block.params_count <= header_params.length - entry_block.params_start
+                                                            && entry_block.structural_params_start <= structural_params.length && entry_block.structural_params_count <= structural_params.length - entry_block.structural_params_start
+                                                            && facts_stride <= walk_facts.length && facts_start <= walk_facts.length - facts_stride
+                                                            && lengths_stride <= walk_lengths.length && lengths_start <= walk_lengths.length - lengths_stride
+                                                            && args_start <= call_summary_args.length && arg_count <= call_summary_args.length - args_start
+                                                            && lens_start <= call_summary_lengths.length && length_arg_count <= call_summary_lengths.length - lens_start {
+                                                        false -> |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                                                        true -> {
+                                                            let facts_end: u64 = facts_start +| facts_stride;
+                                                            let lengths_end: u64 = lengths_start +| lengths_stride;
+                                                            let args_end: u64 = args_start + arg_count;
+                                                            let lens_end: u64 = lens_start + length_arg_count;
+                                                            match facts_start <= facts_end && facts_end <= walk_facts.length && facts_end - facts_start == facts_stride
+                                                                    && lengths_start <= lengths_end && lengths_end <= walk_lengths.length && lengths_end - lengths_start == lengths_stride {
+                                                                false -> |paths|::walker_fail(state, |lengths_and_summaries|::TABLE_ERR_CAPACITY),
+                                                                true -> {
+                                                                    clear_facts_range(walk_facts, facts_start, 0u64, facts_stride);
+                                                                    let args_slice: @[|lengths_and_summaries|::SummaryArg] = @call_summary_args[args_start..args_end];
+                                                                    let lens_slice: @[|lengths_and_summaries|::SummaryLength] = @call_summary_lengths[lens_start..lens_end];
+                                                                    let callee_lengths_slice: @mutable [|lengths_and_summaries|::SlotLengthEntry] = @mutable walk_lengths[lengths_start..lengths_end];
+                                                                    match arg_count <= args_slice.length && length_arg_count <= lens_slice.length
+                                                                            && 0u64 <= callee_lengths_slice.length {
+                                                                        false -> |paths|::walker_fail(state, |lengths_and_summaries|::TABLE_ERR_CAPACITY),
+                                                                        true -> {
+                                                                            |paths|::bind_invocation_scalar_params(
+                                                                                header_params,
+                                                                                entry_block.params_start,
+                                                                                0u64,
+                                                                                entry_block.params_count,
+                                                                                args_slice,
+                                                                                arg_count,
+                                                                                @mutable walk_facts[facts_start..facts_end],
+                                                                                state
+                                                                            );
+                                                                            let bound_length_count: u64 = |paths|::bind_invocation_view_lengths(
+                                                                                structural_params,
+                                                                                entry_block.structural_params_start,
+                                                                                0u64,
+                                                                                entry_block.structural_params_count,
+                                                                                lens_slice,
+                                                                                length_arg_count,
+                                                                                callee_lengths_slice,
+                                                                                0u64,
+                                                                                state
+                                                                            );
+                                                                            match state.failed {
+                                                                                true -> {},
+                                                                                false -> {
+                                                                                    clear_suffixes_range(call_suffixes, suffix_start, 0u64, m_blocks_count);
+                                                                                    mutable stored_call_frame: PooledCallFrame = empty_pooled_call_frame();
+                                                                                    stored_call_frame.machine_index = found_machine.index;
+                                                                                    stored_call_frame.machine_id = target_machine_id;
+                                                                                    stored_call_frame.header_lengths_start = header_lengths_start;
+                                                                                    stored_call_frame.header_length_count = 0u64;
+                                                                                    stored_call_frame.suffixes_start = suffix_start;
+                                                                                    stored_call_frame.suffix_count = m_blocks_count;
+                                                                                    stored_call_frame.summary_context = context;
+                                                                                    stored_call_frame.summary_args_start = args_start;
+                                                                                    stored_call_frame.summary_arg_count = arg_count;
+                                                                                    stored_call_frame.summary_lengths_start = lens_start;
+                                                                                    stored_call_frame.summary_length_count = length_arg_count;
+                                                                                    stored_call_frame.initial_serial = state.serial;
+                                                                                    call_frames[call_slot] = stored_call_frame;
+
+                                                                                    mutable entry_frame: PooledWalkFrame = empty_pooled_walk_frame();
+                                                                                    entry_frame.call_frame_index = call_slot;
+                                                                                    entry_frame.block_index = found_entry.index;
+                                                                                    entry_frame.block_id = callee_machine.entry_block_id;
+                                                                                    entry_frame.depth = next_depth;
+                                                                                    entry_frame.is_invocation_root = true;
+                                                                                    entry_frame.facts_start = facts_start;
+                                                                                    entry_frame.lengths_start = lengths_start;
+                                                                                    entry_frame.length_count = bound_length_count;
+                                                                                    walk_frames[walk_slot] = entry_frame;
+
+                                                                                    state.call_depth = call_slot + 1u64;
+                                                                                    state.walk_depth = walk_slot + 1u64;
+                                                                                    state.suffix_top = suffix_start + m_blocks_count;
+                                                                                    state.call_args_top = args_end;
+                                                                                    state.call_lengths_top = lens_end;
+                                                                                    |paths|::walker_clear_child(state);
+                                                                                }
+                                                                            };
+                                                                        }
+                                                                    };
+                                                                }
+                                                            };
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+}
+
+machine pooled_pop_walk_frame(
+    frame: PooledWalkFrame,
+    call_frame: PooledCallFrame,
+    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
+    summary_args_pool: @mutable [|lengths_and_summaries|::SummaryArg],
+    summary_lengths_pool: @mutable [|lengths_and_summaries|::SummaryLength],
+    summary_pool_state: @mutable |lengths_and_summaries|::SummaryPoolState,
+    call_summary_args: @[|lengths_and_summaries|::SummaryArg],
+    call_summary_lengths: @[|lengths_and_summaries|::SummaryLength],
+    top_index: u64,
+    result_channels: |work_algebra|::WorkChannels,
+    remember_summary: bool8,
+    state: @mutable |paths|::WalkerState
+) {
+    match frame.is_invocation_root && state.call_depth > 0u64 {
+        true -> {
+            match remember_summary && call_frame.summary_args_start <= call_summary_args.length && call_frame.summary_arg_count <= call_summary_args.length - call_frame.summary_args_start
+                    && call_frame.summary_lengths_start <= call_summary_lengths.length && call_frame.summary_length_count <= call_summary_lengths.length - call_frame.summary_lengths_start {
+                true -> {
+                    let traversed: bool8 = state.serial != call_frame.initial_serial;
+                    _ = |lengths_and_summaries|::summary_remember(
+                        summary_table,
+                        summary_args_pool,
+                        summary_lengths_pool,
+                        summary_pool_state,
+                        call_frame.summary_context,
+                        @call_summary_args[call_frame.summary_args_start..call_frame.summary_args_start + call_frame.summary_arg_count],
+                        call_frame.summary_arg_count,
+                        @call_summary_lengths[call_frame.summary_lengths_start..call_frame.summary_lengths_start + call_frame.summary_length_count],
+                        call_frame.summary_length_count,
+                        result_channels,
+                        traversed
+                    );
+                },
+                false -> {}
+            };
+            state.call_depth = state.call_depth - 1u64;
+            state.suffix_top = call_frame.suffixes_start;
+            state.call_args_top = call_frame.summary_args_start;
+            state.call_lengths_top = call_frame.summary_lengths_start;
+        },
+        false -> {}
+    };
+    state.walk_depth = top_index;
+    state.has_child_result = true;
+    state.child_channels = result_channels;
+}
+
+machine pooled_step_enter_block(
+    frame_in: PooledWalkFrame,
+    call_frame_in: PooledCallFrame,
+    current_machine: |paths|::PathMachine,
+    current_block: |paths|::PathBlock,
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[|paths|::StructuralParam],
+    operations: @[|paths|::PathOperation],
+    cycle_blocks: @[u64],
+    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
+    summary_args_pool: @mutable [|lengths_and_summaries|::SummaryArg],
+    summary_lengths_pool: @mutable [|lengths_and_summaries|::SummaryLength],
+    summary_pool_state: @mutable |lengths_and_summaries|::SummaryPoolState,
+    depth_limit: u64,
+    pool_config: WalkPoolConfig,
+    call_frames: @mutable [PooledCallFrame],
+    call_index: u64,
+    walk_frames: @mutable [PooledWalkFrame],
+    top_index: u64,
+    walk_facts: @mutable [|inputs_and_estimate|::NumberFact],
+    walk_lengths: @[|lengths_and_summaries|::SlotLengthEntry],
+    call_header_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_suffixes: @[|paths|::SuffixSlot],
+    call_summary_args: @[|lengths_and_summaries|::SummaryArg],
+    call_summary_lengths: @[|lengths_and_summaries|::SummaryLength],
+    state: @mutable |paths|::WalkerState
+)
+    requires call_index < call_frames.length
+    requires top_index < walk_frames.length
+    requires frame_in.facts_start <= walk_facts.length && pool_config.facts_stride <= walk_facts.length - frame_in.facts_start
+    requires frame_in.lengths_start <= walk_lengths.length && pool_config.lengths_stride <= walk_lengths.length - frame_in.lengths_start
+    requires frame_in.length_count <= pool_config.lengths_stride
+    requires call_frame_in.header_lengths_start <= call_header_lengths.length
+    requires pool_config.lengths_stride <= call_header_lengths.length - call_frame_in.header_lengths_start
+    requires call_frame_in.header_length_count <= pool_config.lengths_stride
+    requires call_frame_in.suffixes_start <= call_suffixes.length
+    requires call_frame_in.suffix_count <= call_suffixes.length - call_frame_in.suffixes_start
+{
+    mutable frame: PooledWalkFrame = frame_in;
+    mutable call_frame: PooledCallFrame = call_frame_in;
+    let facts_end: u64 = frame.facts_start + pool_config.facts_stride;
+    let lengths_end: u64 = frame.lengths_start + pool_config.lengths_stride;
+    let hdr_end: u64 = call_frame.header_lengths_start + pool_config.lengths_stride;
+    let has_local_block: bool8 = frame.block_index >= current_machine.blocks_start && (frame.block_index - current_machine.blocks_start) < call_frame.suffix_count;
+    let local_suffix_slot: u64 = match has_local_block {
+        true -> {
+            let local_offset: u64 = frame.block_index - current_machine.blocks_start;
+            call_frame.suffixes_start +| local_offset
+        },
+        false -> 0u64
+    };
+    match {
+        frame.depth > depth_limit -> |paths|::walker_fail(state, |paths|::STATUS_DEPTH),
+        !|paths|::walker_pay_fuel(state, 1u64) -> {},
+        call_frame.has_header && call_frame.header_block_id == frame.block_id -> {
+            match {
+                !call_frame.traversal.found || !frame.repeat -> |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                current_block.params_start > header_parameters.length || current_block.params_count > header_parameters.length - current_block.params_start ->
+                    |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                _ -> {
+                    let transfer_status: u8 = |inputs_and_estimate|::check_traversal_transfer(
+                        call_frame.traversal,
+                        @header_parameters[current_block.params_start..current_block.params_start + current_block.params_count],
+                        current_block.params_count,
+                        @walk_facts[frame.facts_start..facts_end]
+                    );
+                    let header_status: u8 = match transfer_status != |work_algebra|::STATUS_OK {
+                        true -> transfer_status,
+                        false ->
+                            |lengths_and_summaries|::lengths_check_header(
+                                @walk_lengths[frame.lengths_start..lengths_end],
+                                frame.length_count,
+                                @call_header_lengths[call_frame.header_lengths_start..hdr_end],
+                                call_frame.header_length_count
+                            )
+                    };
+                    match header_status != |work_algebra|::STATUS_OK {
+                        true -> |paths|::walker_fail(state, header_status),
+                        false ->
+                            pooled_pop_walk_frame(
+                                frame,
+                                call_frame,
+                                summary_table,
+                                summary_args_pool,
+                                summary_lengths_pool,
+                                summary_pool_state,
+                                call_summary_args,
+                                call_summary_lengths,
+                                top_index,
+                                |work_algebra|::channels_back(0u64),
+                                false,
+                                state
+                            )
+                    }
+                }
+            }
+        },
+        has_local_block && local_suffix_slot < call_suffixes.length && call_suffixes[local_suffix_slot].occupied ->
+            pooled_pop_walk_frame(
+                frame,
+                call_frame,
+                summary_table,
+                summary_args_pool,
+                summary_lengths_pool,
+                summary_pool_state,
+                call_summary_args,
+                call_summary_lengths,
+                top_index,
+                call_suffixes[local_suffix_slot].channels,
+                true,
+                state
+            ),
+        _ -> {
+            let cycle_fuel_cost: u64 = match !call_frame.has_header {
+                true -> current_machine.cycle_count,
+                false -> 0u64
+            };
+            match {
+                !|paths|::walker_pay_fuel(state, cycle_fuel_cost) -> {},
+                current_machine.cycle_start > cycle_blocks.length || current_machine.cycle_count > cycle_blocks.length - current_machine.cycle_start ->
+                    |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                current_block.ops_start > operations.length || current_block.ops_count > operations.length - current_block.ops_start ->
+                    |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                current_block.params_start > header_parameters.length || current_block.params_count > header_parameters.length - current_block.params_start ->
+                    |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                current_block.structural_params_start > structural_parameters.length || current_block.structural_params_count > structural_parameters.length - current_block.structural_params_start ->
+                    |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                _ -> {
+                    let cycle_end: u64 = current_machine.cycle_start + current_machine.cycle_count;
+                    let starts_cycle: bool8 = !call_frame.has_header && |paths|::slice_contains_block(
+                        cycle_blocks,
+                        current_machine.cycle_start,
+                        cycle_end,
+                        frame.block_id
+                    );
+                    let ops_end: u64 = current_block.ops_start + current_block.ops_count;
+                    match starts_cycle && !|paths|::block_is_simple_header(operations, current_block.ops_start, ops_end) {
+                        true -> |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                        false -> {
+                            match starts_cycle {
+                                true -> {
+                                    call_frame.has_header = true;
+                                    call_frame.header_block_id = frame.block_id;
+                                    let struct_end: u64 = current_block.structural_params_start + current_block.structural_params_count;
+                                    call_frame.header_length_count = |paths|::collect_header_lengths(
+                                        structural_parameters,
+                                        current_block.structural_params_start,
+                                        struct_end,
+                                        @walk_lengths[frame.lengths_start..lengths_end],
+                                        frame.length_count,
+                                        @mutable call_header_lengths[call_frame.header_lengths_start..hdr_end],
+                                        0u64
+                                    );
+                                    let params_end: u64 = current_block.params_start + current_block.params_count;
+                                    |paths|::mark_header_parameters(
+                                        header_parameters,
+                                        current_block.params_start,
+                                        params_end,
+                                        current_machine.machine_id,
+                                        @mutable walk_facts[frame.facts_start..facts_end],
+                                        state
+                                    );
+                                },
+                                false -> {}
+                            };
+                            match state.failed {
+                                true -> {},
+                                false -> {
+                                    call_frames[call_index] = call_frame;
+                                    frame.starts_cycle = starts_cycle;
+                                    frame.initial_serial = state.serial;
+                                    frame.paths = |work_algebra|::channels_charge(0u64);
+                                    frame.op_cursor = 0u64;
+                                    frame.phase = PHASE_RUN_OPERATIONS;
+                                    walk_frames[top_index] = frame;
+                                    |paths|::walker_clear_child(state);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+}
+
+machine pooled_step_invoke_module_call(
+    frame_in: PooledWalkFrame,
+    callee_machine_id: u64,
+    arguments_start: u64,
+    arguments_count: u64,
+    views_start: u64,
+    views_count: u64,
+    next_phase: u8,
+    mark_cleanup_note: bool8,
+    machines: @[|paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|paths|::PathBlock],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[|paths|::StructuralParam],
+    scalar_arguments: @[u64],
+    view_arguments: @[|paths|::StructuralViewArg],
+    summary_table: @[|lengths_and_summaries|::SummaryRecord],
+    summary_args_pool: @[|lengths_and_summaries|::SummaryArg],
+    summary_lengths_pool: @[|lengths_and_summaries|::SummaryLength],
+    depth_limit: u64,
+    pool_config: WalkPoolConfig,
+    call_frames: @mutable [PooledCallFrame],
+    walk_frames: @mutable [PooledWalkFrame],
+    top_index: u64,
+    walk_facts: @mutable [|inputs_and_estimate|::NumberFact],
+    walk_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_header_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_suffixes: @mutable [|paths|::SuffixSlot],
+    call_summary_args: @mutable [|lengths_and_summaries|::SummaryArg],
+    call_summary_lengths: @mutable [|lengths_and_summaries|::SummaryLength],
+    active_loops: @[|paths|::LoopEntry],
+    state: @mutable |paths|::WalkerState
+)
+    requires machine_count <= machines.length
+    requires top_index < walk_frames.length
+    requires frame_in.facts_start <= walk_facts.length && pool_config.facts_stride <= walk_facts.length - frame_in.facts_start
+    requires frame_in.lengths_start <= walk_lengths.length && pool_config.lengths_stride <= walk_lengths.length - frame_in.lengths_start
+    requires frame_in.length_count <= pool_config.lengths_stride
+    requires state.call_depth <= call_frames.length
+    requires state.walk_depth <= walk_frames.length
+    requires state.active_loop_count <= active_loops.length
+{
+    mutable frame: PooledWalkFrame = frame_in;
+    let saved_fuel: |work_algebra|::FuelState = state.fuel;
+    let paid_args: |work_algebra|::FuelOutcome = |work_algebra|::fuel_pay(saved_fuel, 1u64 +% arguments_count);
+    let paid_all: |work_algebra|::FuelOutcome = match paid_args.status == |work_algebra|::STATUS_OK {
+        true -> |work_algebra|::fuel_pay(paid_args.fuel, views_count),
+        false -> paid_args
+    };
+    match {
+        paid_all.status != |work_algebra|::STATUS_OK -> |paths|::walker_fail(state, paid_all.status),
+        arguments_start > scalar_arguments.length || arguments_count > scalar_arguments.length - arguments_start -> {
+            state.fuel = paid_all.fuel;
+            |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED);
+        },
+        views_start > view_arguments.length || views_count > view_arguments.length - views_start -> {
+            state.fuel = paid_all.fuel;
+            |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED);
+        },
+        state.call_args_top > call_summary_args.length || arguments_count > call_summary_args.length - state.call_args_top -> {
+            state.fuel = paid_all.fuel;
+            |paths|::walker_fail(state, |lengths_and_summaries|::TABLE_ERR_CAPACITY);
+        },
+        state.call_lengths_top > call_summary_lengths.length || views_count > call_summary_lengths.length - state.call_lengths_top -> {
+            state.fuel = paid_all.fuel;
+            |paths|::walker_fail(state, |lengths_and_summaries|::TABLE_ERR_CAPACITY);
+        },
+        _ -> {
+            state.fuel = paid_all.fuel;
+            let args_base: u64 = state.call_args_top;
+            let views_base: u64 = state.call_lengths_top;
+            let facts_end: u64 = frame.facts_start + pool_config.facts_stride;
+            let lengths_end: u64 = frame.lengths_start + pool_config.lengths_stride;
+            |paths|::collect_call_summary_args(
+                scalar_arguments,
+                arguments_start,
+                0u64,
+                arguments_count,
+                @walk_facts[frame.facts_start..facts_end],
+                @mutable call_summary_args[args_base..args_base + arguments_count]
+            );
+            |paths|::collect_call_summary_lengths(
+                view_arguments,
+                views_start,
+                0u64,
+                views_count,
+                @walk_lengths[frame.lengths_start..lengths_end],
+                frame.length_count,
+                @mutable call_summary_lengths[views_base..views_base + views_count]
+            );
+            match mark_cleanup_note {
+                true -> {
+                    frame.pending_cleanup_note = true;
+                },
+                false -> {}
+            };
+            frame.phase = next_phase;
+            walk_frames[top_index] = frame;
+            pooled_prepare_invocation(
+                machines,
+                machine_count,
+                blocks,
+                header_parameters,
+                structural_parameters,
+                callee_machine_id,
+                arguments_count,
+                views_count,
+                frame.depth +% 1u64,
+                depth_limit,
+                active_loops,
+                summary_table,
+                summary_args_pool,
+                summary_lengths_pool,
+                pool_config,
+                call_frames,
+                walk_frames,
+                walk_facts,
+                walk_lengths,
+                call_header_lengths,
+                call_suffixes,
+                @call_summary_args[..],
+                @call_summary_lengths[..],
+                state
+            );
+        }
+    };
+}
+
+machine pooled_observe_operation_results(
+    frame_in: PooledWalkFrame,
+    call_frame: PooledCallFrame,
+    operation: |paths|::PathOperation,
+    is_post_call: bool8,
+    pool_config: WalkPoolConfig,
+    walk_frames: @mutable [PooledWalkFrame],
+    top_index: u64,
+    walk_facts: @mutable [|inputs_and_estimate|::NumberFact],
+    walk_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    state: @mutable |paths|::WalkerState
+)
+    requires top_index < walk_frames.length
+    requires frame_in.facts_start <= walk_facts.length && pool_config.facts_stride <= walk_facts.length - frame_in.facts_start
+    requires frame_in.lengths_start <= walk_lengths.length && pool_config.lengths_stride <= walk_lengths.length - frame_in.lengths_start
+    requires frame_in.length_count <= pool_config.lengths_stride
+{
+    mutable frame: PooledWalkFrame = frame_in;
+    let facts_end: u64 = frame.facts_start + pool_config.facts_stride;
+    let lengths_end: u64 = frame.lengths_start + pool_config.lengths_stride;
+    match operation.sets_length {
+        true -> {
+            let observed_len: |lengths_and_summaries|::LengthsMutOutcome = |lengths_and_summaries|::lengths_set(
+                @mutable walk_lengths[frame.lengths_start..lengths_end],
+                frame.length_count,
+                operation.length_slot_id,
+                operation.length_has_value,
+                operation.length_value,
+                state.fuel
+            );
+            state.fuel = observed_len.fuel;
+            match observed_len.status != |work_algebra|::STATUS_OK || observed_len.count > pool_config.lengths_stride {
+                true -> |paths|::walker_fail(state, observed_len.status),
+                false -> {
+                    frame.length_count = observed_len.count;
+                }
+            };
+        },
+        false -> {}
+    };
+    match !state.failed && operation.has_scalar_result && frame.length_count <= pool_config.lengths_stride {
+        true -> {
+            let known: |inputs_and_estimate|::NumberFact = match is_post_call || (frame.starts_cycle && operation.block_op.kind == |inputs_and_estimate|::OP_EXACT_SUB) {
+                true -> |inputs_and_estimate|::fact_absent(),
+                false ->
+                    |inputs_and_estimate|::facts_observe_op(
+                        @walk_facts[frame.facts_start..facts_end],
+                        operation.block_op,
+                        @walk_lengths[frame.lengths_start..lengths_end],
+                        frame.length_count,
+                        call_frame.traversal
+                    )
+            };
+            let observed_fact: |inputs_and_estimate|::FactSetOutcome = |inputs_and_estimate|::facts_set(
+                @mutable walk_facts[frame.facts_start..facts_end],
+                operation.block_op.result_id,
+                known,
+                state.fuel
+            );
+            state.fuel = observed_fact.fuel;
+            match observed_fact.status != |work_algebra|::STATUS_OK {
+                true -> |paths|::walker_fail(state, observed_fact.status),
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    match state.failed {
+        true -> {},
+        false -> {
+            frame.op_cursor = frame.op_cursor +% 1u64;
+            match is_post_call {
+                true -> {
+                    frame.phase = PHASE_RUN_OPERATIONS;
+                },
+                false -> {}
+            };
+            walk_frames[top_index] = frame;
+            |paths|::walker_clear_child(state);
+        }
+    };
+}
+
+machine pooled_step_run_operations(
+    frame_in: PooledWalkFrame,
+    call_frame_in: PooledCallFrame,
+    current_machine: |paths|::PathMachine,
+    current_block: |paths|::PathBlock,
+    machines: @[|paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|paths|::PathBlock],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[|paths|::StructuralParam],
+    operations: @[|paths|::PathOperation],
+    scalar_arguments: @[u64],
+    view_arguments: @[|paths|::StructuralViewArg],
+    summary_table: @[|lengths_and_summaries|::SummaryRecord],
+    summary_args_pool: @[|lengths_and_summaries|::SummaryArg],
+    summary_lengths_pool: @[|lengths_and_summaries|::SummaryLength],
+    depth_limit: u64,
+    pool_config: WalkPoolConfig,
+    call_frames: @mutable [PooledCallFrame],
+    call_index: u64,
+    walk_frames: @mutable [PooledWalkFrame],
+    top_index: u64,
+    walk_facts: @mutable [|inputs_and_estimate|::NumberFact],
+    walk_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_header_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_suffixes: @mutable [|paths|::SuffixSlot],
+    call_summary_args: @mutable [|lengths_and_summaries|::SummaryArg],
+    call_summary_lengths: @mutable [|lengths_and_summaries|::SummaryLength],
+    active_loops: @[|paths|::LoopEntry],
+    state: @mutable |paths|::WalkerState
+)
+    requires machine_count <= machines.length
+    requires call_index < call_frames.length
+    requires top_index < walk_frames.length
+    requires frame_in.facts_start <= walk_facts.length && pool_config.facts_stride <= walk_facts.length - frame_in.facts_start
+    requires frame_in.lengths_start <= walk_lengths.length && pool_config.lengths_stride <= walk_lengths.length - frame_in.lengths_start
+    requires frame_in.length_count <= pool_config.lengths_stride
+    requires state.call_depth <= call_frames.length
+    requires state.walk_depth <= walk_frames.length
+    requires state.active_loop_count <= active_loops.length
+{
+    mutable frame: PooledWalkFrame = frame_in;
+    mutable call_frame: PooledCallFrame = call_frame_in;
+    let facts_end: u64 = frame.facts_start + pool_config.facts_stride;
+    match {
+        frame.op_cursor >= current_block.ops_count -> {
+            match !frame.starts_cycle {
+                true -> {
+                    frame.phase = PHASE_TERMINATOR;
+                    walk_frames[top_index] = frame;
+                    |paths|::walker_clear_child(state);
+                },
+                false -> {
+                    state.serial = state.serial +% 1u64;
+                    match {
+                        current_block.params_start > header_parameters.length || current_block.params_count > header_parameters.length - current_block.params_start ->
+                            |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                        current_block.ops_start > operations.length || current_block.ops_count > operations.length - current_block.ops_start ->
+                            |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                        _ -> {
+                            let ops_end: u64 = current_block.ops_start + current_block.ops_count;
+                            let guard_found: |paths|::FindOutcome = |paths|::find_path_guard_op(
+                                operations,
+                                current_block.ops_start,
+                                ops_end,
+                                current_block.condition_value_id
+                            );
+                            let traversal: |inputs_and_estimate|::TraversalSpec = match guard_found.found && guard_found.index < operations.length {
+                                true ->
+                                    |inputs_and_estimate|::recognize_traversal_guard(
+                                        @header_parameters[current_block.params_start..current_block.params_start + current_block.params_count],
+                                        current_block.params_count,
+                                        operations[guard_found.index].block_op,
+                                        @walk_facts[frame.facts_start..facts_end],
+                                        state.serial
+                                    ),
+                                false -> |inputs_and_estimate|::traversal_none()
+                            };
+                            match traversal.found {
+                                false -> |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                                true -> {
+                                    match traversal.step == 1i8 {
+                                        true -> {
+                                            let unresolved_counter: |inputs_and_estimate|::NumberFact = |inputs_and_estimate|::NumberFact {
+                                                present: true,
+                                                bound: |work_algebra|::bound_input(
+                                                    16u64,
+                                                    (current_machine.machine_id *% 1000003u64) ^ traversal.counter,
+                                                    false,
+                                                    0u64
+                                                ),
+                                                has_transfer: true,
+                                                transfer_origin: traversal.counter,
+                                                transfer_step: 0i8,
+                                                ..
+                                            };
+                                            let updated: |inputs_and_estimate|::FactSetOutcome = |inputs_and_estimate|::facts_set(
+                                                @mutable walk_facts[frame.facts_start..facts_end],
+                                                traversal.counter,
+                                                unresolved_counter,
+                                                state.fuel
+                                            );
+                                            state.fuel = updated.fuel;
+                                            match updated.status != |work_algebra|::STATUS_OK {
+                                                true -> |paths|::walker_fail(state, updated.status),
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    match state.failed {
+                                        true -> {},
+                                        false -> {
+                                            call_frame.traversal = traversal;
+                                            call_frames[call_index] = call_frame;
+                                            frame.phase = PHASE_TERMINATOR;
+                                            walk_frames[top_index] = frame;
+                                            |paths|::walker_clear_child(state);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        current_block.ops_start > operations.length || frame.op_cursor >= operations.length - current_block.ops_start ->
+            |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+        !|paths|::walker_pay_fuel(state, 1u64) -> {},
+        _ -> {
+            let operation: |paths|::PathOperation = operations[current_block.ops_start + frame.op_cursor];
+            let charged: |work_algebra|::ChannelsOutcome = |work_algebra|::channels_then(frame.paths, |work_algebra|::channels_charge(operation.work_units));
+            match charged.status != |work_algebra|::STATUS_OK {
+                true -> |paths|::walker_fail(state, charged.status),
+                false -> {
+                    frame.paths = charged.channels;
+                    match {
+                        operation.call_kind == |paths|::CALL_BOUNDARY_BLOCKING -> |paths|::walker_fail(state, |work_algebra|::STATUS_EXTERNAL),
+                        operation.call_kind == |paths|::CALL_BOUNDARY_PURE -> |paths|::walker_fail(state, |work_algebra|::STATUS_MISSING_SUMMARY),
+                        operation.call_kind == |paths|::CALL_INDIRECT -> |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                        operation.call_kind == |paths|::CALL_MODULE ->
+                            pooled_step_invoke_module_call(
+                                frame,
+                                operation.callee_machine_id,
+                                operation.call_args_start,
+                                operation.call_args_count,
+                                operation.call_views_start,
+                                operation.call_views_count,
+                                PHASE_AFTER_OP_CALL,
+                                false,
+                                machines,
+                                machine_count,
+                                blocks,
+                                header_parameters,
+                                structural_parameters,
+                                scalar_arguments,
+                                view_arguments,
+                                summary_table,
+                                summary_args_pool,
+                                summary_lengths_pool,
+                                depth_limit,
+                                pool_config,
+                                call_frames,
+                                walk_frames,
+                                top_index,
+                                walk_facts,
+                                walk_lengths,
+                                call_header_lengths,
+                                call_suffixes,
+                                call_summary_args,
+                                call_summary_lengths,
+                                active_loops,
+                                state
+                            ),
+                        operation.call_kind == |paths|::CALL_NONE ->
+                            pooled_observe_operation_results(
+                                frame,
+                                call_frame,
+                                operation,
+                                false,
+                                pool_config,
+                                walk_frames,
+                                top_index,
+                                walk_facts,
+                                walk_lengths,
+                                state
+                            ),
+                        _ -> |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED)
+                    }
+                }
+            }
+        }
+    };
+}
+
+machine pooled_step_push_successor_walk(
+    frame_in: PooledWalkFrame,
+    call_frame: PooledCallFrame,
+    current_machine: |paths|::PathMachine,
+    current_block: |paths|::PathBlock,
+    blocks: @[|paths|::PathBlock],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[|paths|::StructuralParam],
+    edges: @[|paths|::PathEdge],
+    scalar_arguments: @[u64],
+    view_arguments: @[|paths|::StructuralViewArg],
+    pool_config: WalkPoolConfig,
+    call_index: u64,
+    walk_frames: @mutable [PooledWalkFrame],
+    top_index: u64,
+    walk_facts: @mutable [|inputs_and_estimate|::NumberFact],
+    walk_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    state: @mutable |paths|::WalkerState
+)
+    requires top_index < walk_frames.length
+    requires frame_in.facts_start <= walk_facts.length && pool_config.facts_stride <= walk_facts.length - frame_in.facts_start
+    requires frame_in.lengths_start <= walk_lengths.length && pool_config.lengths_stride <= walk_lengths.length - frame_in.lengths_start
+    requires frame_in.length_count <= pool_config.lengths_stride
+    requires state.walk_depth <= walk_frames.length
+{
+    mutable frame: PooledWalkFrame = frame_in;
+    let facts_stride: u64 = pool_config.facts_stride;
+    let lengths_stride: u64 = pool_config.lengths_stride;
+    let child_slot: u64 = state.walk_depth;
+    let child_facts_start: u64 = child_slot *| facts_stride;
+    let child_lengths_start: u64 = child_slot *| lengths_stride;
+    match {
+        child_slot >= walk_frames.length -> |paths|::walker_fail(state, |lengths_and_summaries|::TABLE_ERR_CAPACITY),
+        child_facts_start > walk_facts.length || facts_stride > walk_facts.length - child_facts_start ->
+            |paths|::walker_fail(state, |lengths_and_summaries|::TABLE_ERR_CAPACITY),
+        child_lengths_start > walk_lengths.length || lengths_stride > walk_lengths.length - child_lengths_start ->
+            |paths|::walker_fail(state, |lengths_and_summaries|::TABLE_ERR_CAPACITY),
+        current_block.edges_start > edges.length || frame.edge_cursor >= edges.length - current_block.edges_start ->
+            |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+        _ -> {
+            let edge: |paths|::PathEdge = edges[current_block.edges_start + frame.edge_cursor];
+            let fork_cost: u64 = |paths|::count_active_facts(@walk_facts[frame.facts_start..frame.facts_start + facts_stride], 0u64, 0u64) +% frame.length_count;
+            match {
+                !|paths|::walker_pay_fuel(state, fork_cost) -> {},
+                current_machine.blocks_start > blocks.length || current_machine.blocks_count > blocks.length - current_machine.blocks_start ->
+                    |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                _ -> {
+                    let blocks_end: u64 = current_machine.blocks_start + current_machine.blocks_count;
+                    let found_destination: |paths|::FindOutcome = |paths|::find_block_index(
+                        blocks,
+                        current_machine.blocks_start,
+                        blocks_end,
+                        edge.target_block_id
+                    );
+                    match {
+                        !found_destination.found || found_destination.index >= blocks.length -> |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                        _ -> {
+                            let dest_block: |paths|::PathBlock = blocks[found_destination.index];
+                            let saved_fuel: |work_algebra|::FuelState = state.fuel;
+                            let paid_views: |work_algebra|::FuelOutcome = |work_algebra|::fuel_pay(saved_fuel, edge.view_args_count);
+                            let paid_bind: |work_algebra|::FuelOutcome = match paid_views.status == |work_algebra|::STATUS_OK {
+                                true -> |work_algebra|::fuel_pay(paid_views.fuel, dest_block.params_count),
+                                false -> paid_views
+                            };
+                            match {
+                                paid_bind.status != |work_algebra|::STATUS_OK -> |paths|::walker_fail(state, paid_bind.status),
+                                dest_block.params_start <= header_parameters.length && dest_block.params_count <= header_parameters.length - dest_block.params_start && dest_block.structural_params_start <= structural_parameters.length && dest_block.structural_params_count <= structural_parameters.length - dest_block.structural_params_start && edge.scalar_args_start <= scalar_arguments.length && edge.scalar_args_count <= scalar_arguments.length - edge.scalar_args_start && edge.view_args_start <= view_arguments.length && edge.view_args_count <= view_arguments.length - edge.view_args_start -> {
+                                    state.fuel = paid_bind.fuel;
+                                    copy_facts_range(walk_facts, frame.facts_start, child_facts_start, 0u64, facts_stride);
+                                    let copied_length_count: u64 = match frame.length_count <= walk_lengths.length - frame.lengths_start && frame.length_count <= walk_lengths.length - child_lengths_start {
+                                        true -> {
+                                            copy_lengths_range(walk_lengths, frame.lengths_start, child_lengths_start, 0u64, frame.length_count);
+                                            frame.length_count
+                                        },
+                                        false -> 0u64
+                                    };
+                                    let is_header: bool8 = call_frame.has_header && call_frame.header_block_id == frame.block_id;
+                                    let refine_step_one: bool8 = is_header && frame.edge_continuing && call_frame.traversal.found && call_frame.traversal.step == 1i8;
+                                    match refine_step_one {
+                                        true -> {
+                                            let child_facts_end: u64 = child_facts_start +| facts_stride;
+                                            match child_facts_start <= child_facts_end && child_facts_end <= walk_facts.length && child_facts_end - child_facts_start == facts_stride {
+                                                true -> {
+                                                    let reduced_index: |inputs_and_estimate|::NumberFact = |inputs_and_estimate|::NumberFact {
+                                                        present: true,
+                                                        bound: |work_algebra|::bound_reduced(call_frame.traversal.count),
+                                                        has_transfer: true,
+                                                        transfer_origin: call_frame.traversal.counter,
+                                                        transfer_step: 0i8,
+                                                        ..
+                                                    };
+                                                    let refined: |inputs_and_estimate|::FactSetOutcome = |inputs_and_estimate|::facts_set(
+                                                        @mutable walk_facts[child_facts_start..child_facts_end],
+                                                        call_frame.traversal.counter,
+                                                        reduced_index,
+                                                        state.fuel
+                                                    );
+                                                    state.fuel = refined.fuel;
+                                                    match refined.status != |work_algebra|::STATUS_OK {
+                                                        true -> |paths|::walker_fail(state, refined.status),
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> |paths|::walker_fail(state, |lengths_and_summaries|::TABLE_ERR_CAPACITY)
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    // Parent slice (`frame.*`) and child slice (`child_*`) are disjoint because
+                                    // `top_index < child_slot` implies `frame.facts_start + facts_stride <= child_facts_start`.
+                                    let next_length_count: u64 = bind_pooled_successor_views(
+                                        structural_parameters,
+                                        dest_block.structural_params_start,
+                                        0u64,
+                                        dest_block.structural_params_count,
+                                        view_arguments,
+                                        edge.view_args_start,
+                                        edge.view_args_count,
+                                        walk_lengths,
+                                        frame.lengths_start,
+                                        copied_length_count,
+                                        child_lengths_start,
+                                        lengths_stride,
+                                        copied_length_count,
+                                        state
+                                    );
+                                    bind_pooled_successor_scalars(
+                                        header_parameters,
+                                        dest_block.params_start,
+                                        0u64,
+                                        dest_block.params_count,
+                                        scalar_arguments,
+                                        edge.scalar_args_start,
+                                        edge.scalar_args_count,
+                                        walk_facts,
+                                        frame.facts_start,
+                                        child_facts_start,
+                                        facts_stride,
+                                        refine_step_one,
+                                        call_frame.traversal,
+                                        state
+                                    );
+                                    match state.failed {
+                                        true -> {},
+                                        false -> {
+                                            frame.phase = PHASE_AFTER_SUCCESSOR_WALK;
+                                            walk_frames[top_index] = frame;
+                                            mutable child_frame: PooledWalkFrame = empty_pooled_walk_frame();
+                                            child_frame.call_frame_index = call_index;
+                                            child_frame.block_index = found_destination.index;
+                                            child_frame.block_id = edge.target_block_id;
+                                            child_frame.depth = frame.depth +% 1u64;
+                                            child_frame.repeat = frame.edge_continuing;
+                                            child_frame.facts_start = child_facts_start;
+                                            child_frame.lengths_start = child_lengths_start;
+                                            child_frame.length_count = next_length_count;
+                                            walk_frames[child_slot] = child_frame;
+                                            state.walk_depth = child_slot + 1u64;
+                                            |paths|::walker_clear_child(state);
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    state.fuel = paid_bind.fuel;
+                                    |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+}
+
+machine bind_pooled_successor_scalars(
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    parameters_start: u64,
+    offset: u64,
+    parameter_count: u64,
+    edge_scalar_arguments: @[u64],
+    arguments_start: u64,
+    arguments_count: u64,
+    walk_facts: @mutable [|inputs_and_estimate|::NumberFact],
+    src_start: u64,
+    dst_start: u64,
+    stride: u64,
+    refine_step_one: bool8,
+    traversal: |inputs_and_estimate|::TraversalSpec,
+    state: @mutable |paths|::WalkerState
+)
+    requires parameters_start <= header_parameters.length
+    requires parameter_count <= header_parameters.length - parameters_start
+    requires arguments_start <= edge_scalar_arguments.length
+    requires arguments_count <= edge_scalar_arguments.length - arguments_start
+    requires src_start <= walk_facts.length && stride <= walk_facts.length - src_start
+    requires dst_start <= walk_facts.length && stride <= walk_facts.length - dst_start
+    requires offset <= parameter_count
+    terminates by parameter_count - offset
+{
+    match offset == parameter_count || state.failed {
+        true -> {},
+        false -> {
+            let raw_fact: |inputs_and_estimate|::NumberFact = match offset < arguments_count {
+                true -> |inputs_and_estimate|::facts_get(@walk_facts[src_start..src_start + stride], edge_scalar_arguments[arguments_start + offset]),
+                false -> |inputs_and_estimate|::fact_absent()
+            };
+            let refined_fact: |inputs_and_estimate|::NumberFact = match raw_fact.present && refine_step_one && raw_fact.has_transfer && raw_fact.transfer_origin == traversal.counter
+                    && raw_fact.transfer_step == 0i8 {
+                true ->
+                    |inputs_and_estimate|::NumberFact {
+                        present: true,
+                        bound: |work_algebra|::bound_reduced(traversal.count),
+                        has_literal: raw_fact.has_literal,
+                        literal: raw_fact.literal,
+                        has_transfer: raw_fact.has_transfer,
+                        transfer_origin: raw_fact.transfer_origin,
+                        transfer_step: raw_fact.transfer_step,
+                        has_successor: raw_fact.has_successor,
+                        successor_serial: raw_fact.successor_serial
+                    },
+                false -> raw_fact
+            };
+            let stored: |inputs_and_estimate|::FactSetOutcome = |inputs_and_estimate|::facts_set(
+                @mutable walk_facts[dst_start..dst_start + stride],
+                header_parameters[parameters_start + offset].value_id,
+                refined_fact,
+                state.fuel
+            );
+            state.fuel = stored.fuel;
+            match stored.status != |work_algebra|::STATUS_OK {
+                true -> |paths|::walker_fail(state, stored.status),
+                false ->
+                    bind_pooled_successor_scalars(
+                        header_parameters,
+                        parameters_start,
+                        offset + 1u64,
+                        parameter_count,
+                        edge_scalar_arguments,
+                        arguments_start,
+                        arguments_count,
+                        walk_facts,
+                        src_start,
+                        dst_start,
+                        stride,
+                        refine_step_one,
+                        traversal,
+                        state
+                    )
+            }
+        }
+    };
+}
+
+machine bind_pooled_successor_views(
+    structural_parameters: @[|paths|::StructuralParam],
+    parameters_start: u64,
+    offset: u64,
+    parameter_count: u64,
+    view_arguments: @[|paths|::StructuralViewArg],
+    views_start: u64,
+    views_count: u64,
+    walk_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    src_start: u64,
+    src_length_count: u64,
+    dst_start: u64,
+    stride: u64,
+    current_count: u64,
+    state: @mutable |paths|::WalkerState
+) -> u64
+    requires parameters_start <= structural_parameters.length
+    requires parameter_count <= structural_parameters.length - parameters_start
+    requires views_start <= view_arguments.length
+    requires views_count <= view_arguments.length - views_start
+    requires src_start <= walk_lengths.length && stride <= walk_lengths.length - src_start
+    requires dst_start <= walk_lengths.length && stride <= walk_lengths.length - dst_start
+    requires src_length_count <= stride
+    requires current_count <= stride
+    requires offset <= parameter_count
+    ensures result <= stride
+    terminates by parameter_count - offset
+{
+    let outcome: u64 = match offset == parameter_count || state.failed {
+        true -> current_count,
+        false -> {
+            let lookup: |lengths_and_summaries|::LengthLookup = match offset < views_count {
+                true -> {
+                    let view_arg: |paths|::StructuralViewArg = view_arguments[views_start + offset];
+                    |lengths_and_summaries|::lengths_argument(
+                        @walk_lengths[src_start..src_start + stride],
+                        src_length_count,
+                        view_arg.slot_id,
+                        view_arg.path_empty,
+                        view_arg.access
+                    )
+                },
+                false -> |lengths_and_summaries|::LengthLookup { .. }
+            };
+            let updated: |lengths_and_summaries|::LengthsMutOutcome = |lengths_and_summaries|::lengths_set(
+                @mutable walk_lengths[dst_start..dst_start + stride],
+                current_count,
+                structural_parameters[parameters_start + offset].slot_id,
+                lookup.found,
+                lookup.length,
+                state.fuel
+            );
+            state.fuel = updated.fuel;
+            match updated.status != |work_algebra|::STATUS_OK || updated.count > stride {
+                true -> {
+                    |paths|::walker_fail(state, updated.status);
+                    current_count
+                },
+                false ->
+                    bind_pooled_successor_views(
+                        structural_parameters,
+                        parameters_start,
+                        offset + 1u64,
+                        parameter_count,
+                        view_arguments,
+                        views_start,
+                        views_count,
+                        walk_lengths,
+                        src_start,
+                        src_length_count,
+                        dst_start,
+                        stride,
+                        updated.count,
+                        state
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine pooled_step_cleanup(
+    frame_in: PooledWalkFrame,
+    call_frame: PooledCallFrame,
+    current_machine: |paths|::PathMachine,
+    current_block: |paths|::PathBlock,
+    machines: @[|paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|paths|::PathBlock],
+    header_params: @[|inputs_and_estimate|::HeaderParam],
+    structural_params: @[|paths|::StructuralParam],
+    edges: @[|paths|::PathEdge],
+    scalar_args: @[u64],
+    view_args: @[|paths|::StructuralViewArg],
+    cleanup_actions: @[|paths|::CleanupAction],
+    summary_table: @[|lengths_and_summaries|::SummaryRecord],
+    summary_args_pool: @[|lengths_and_summaries|::SummaryArg],
+    summary_lengths_pool: @[|lengths_and_summaries|::SummaryLength],
+    depth_limit: u64,
+    pool_config: WalkPoolConfig,
+    call_frames: @mutable [PooledCallFrame],
+    call_index: u64,
+    walk_frames: @mutable [PooledWalkFrame],
+    top_index: u64,
+    walk_facts: @mutable [|inputs_and_estimate|::NumberFact],
+    walk_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_header_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_suffixes: @mutable [|paths|::SuffixSlot],
+    call_summary_args: @mutable [|lengths_and_summaries|::SummaryArg],
+    call_summary_lengths: @mutable [|lengths_and_summaries|::SummaryLength],
+    active_loops: @[|paths|::LoopEntry],
+    state: @mutable |paths|::WalkerState
+)
+    requires machine_count <= machines.length
+    requires top_index < walk_frames.length
+    requires frame_in.facts_start <= walk_facts.length && pool_config.facts_stride <= walk_facts.length - frame_in.facts_start
+    requires frame_in.lengths_start <= walk_lengths.length && pool_config.lengths_stride <= walk_lengths.length - frame_in.lengths_start
+    requires frame_in.length_count <= pool_config.lengths_stride
+    requires state.call_depth <= call_frames.length
+    requires state.walk_depth <= walk_frames.length
+    requires state.active_loop_count <= active_loops.length
+{
+    mutable frame: PooledWalkFrame = frame_in;
+    let is_return_cleanup: bool8 = frame.phase == PHASE_RETURN_CLEANUP || frame.phase == PHASE_AFTER_RETURN_CLEANUP_CALL;
+    let is_after_call: bool8 = frame.phase == PHASE_AFTER_RETURN_CLEANUP_CALL || frame.phase == PHASE_AFTER_SUCCESSOR_CLEANUP_CALL;
+    match is_after_call {
+        true -> {
+            match frame.pending_cleanup_note {
+                true -> {
+                    state.cleanup_call_notes = state.cleanup_call_notes +% 1u64;
+                },
+                false -> {}
+            };
+            let merged_cleanup: |work_algebra|::ChannelsOutcome = |work_algebra|::channels_then(frame.edge_path, state.child_channels);
+            match merged_cleanup.status != |work_algebra|::STATUS_OK {
+                true -> |paths|::walker_fail(state, merged_cleanup.status),
+                false -> {
+                    frame.edge_path = merged_cleanup.channels;
+                    frame.cleanup_cursor = frame.cleanup_cursor +% 1u64;
+                }
+            };
+        },
+        false -> {}
+    };
+    frame.pending_cleanup_note = false;
+    match {
+        state.failed -> {},
+        frame.cleanup_cursor < frame.cleanup_count && frame.edge_path.normal.present -> {
+            match {
+                frame.cleanup_start > cleanup_actions.length || frame.cleanup_cursor >= cleanup_actions.length - frame.cleanup_start ->
+                    |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                !|paths|::walker_pay_fuel(state, 1u64) -> {},
+                _ -> {
+                    let action: |paths|::CleanupAction = cleanup_actions[frame.cleanup_start + frame.cleanup_cursor];
+                    match action.has_callee {
+                        false -> {
+                            frame.cleanup_cursor = frame.cleanup_cursor +% 1u64;
+                            frame.phase = match is_return_cleanup {
+                                true -> PHASE_RETURN_CLEANUP,
+                                false -> PHASE_SUCCESSOR_CLEANUP
+                            };
+                            walk_frames[top_index] = frame;
+                            |paths|::walker_clear_child(state);
+                        },
+                        true -> {
+                            let next_phase: u8 = match is_return_cleanup {
+                                true -> PHASE_AFTER_RETURN_CLEANUP_CALL,
+                                false -> PHASE_AFTER_SUCCESSOR_CLEANUP_CALL
+                            };
+                            pooled_step_invoke_module_call(
+                                frame,
+                                action.callee_machine_id,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                next_phase,
+                                true,
+                                machines,
+                                machine_count,
+                                blocks,
+                                header_params,
+                                structural_params,
+                                scalar_args,
+                                view_args,
+                                summary_table,
+                                summary_args_pool,
+                                summary_lengths_pool,
+                                depth_limit,
+                                pool_config,
+                                call_frames,
+                                walk_frames,
+                                top_index,
+                                walk_facts,
+                                walk_lengths,
+                                call_header_lengths,
+                                call_suffixes,
+                                call_summary_args,
+                                call_summary_lengths,
+                                active_loops,
+                                state
+                            );
+                        }
+                    }
+                }
+            }
+        },
+        is_return_cleanup -> {
+            let combined: |work_algebra|::ChannelsOutcome = |work_algebra|::channels_then(frame.paths, frame.edge_path);
+            match combined.status != |work_algebra|::STATUS_OK {
+                true -> |paths|::walker_fail(state, combined.status),
+                false -> {
+                    frame.paths = combined.channels;
+                    frame.phase = PHASE_FINISH_BLOCK;
+                    walk_frames[top_index] = frame;
+                    |paths|::walker_clear_child(state);
+                }
+            }
+        },
+        !frame.edge_path.normal.present -> {
+            let next_alternatives: |work_algebra|::ChannelsOutcome = |work_algebra|::channels_choice(frame.alternatives, frame.edge_path);
+            match next_alternatives.status != |work_algebra|::STATUS_OK {
+                true -> |paths|::walker_fail(state, next_alternatives.status),
+                false -> {
+                    match frame.edge_pushed_loop && state.active_loop_count > 0u64 {
+                        true -> {
+                            state.active_loop_count = state.active_loop_count - 1u64;
+                        },
+                        false -> {}
+                    };
+                    frame.alternatives = next_alternatives.channels;
+                    frame.edge_cursor = frame.edge_cursor +% 1u64;
+                    frame.phase = PHASE_SUCCESSOR_LOOP;
+                    walk_frames[top_index] = frame;
+                    |paths|::walker_clear_child(state);
+                }
+            }
+        },
+        _ ->
+            pooled_step_push_successor_walk(
+                frame,
+                call_frame,
+                current_machine,
+                current_block,
+                blocks,
+                header_params,
+                structural_params,
+                edges,
+                scalar_args,
+                view_args,
+                pool_config,
+                call_index,
+                walk_frames,
+                top_index,
+                walk_facts,
+                walk_lengths,
+                state
+            )
+    };
+}
+
+machine pooled_step_successor_loop(
+    frame_in: PooledWalkFrame,
+    call_frame: PooledCallFrame,
+    current_block: |paths|::PathBlock,
+    edges: @[|paths|::PathEdge],
+    walk_frames: @mutable [PooledWalkFrame],
+    top_index: u64,
+    active_loops: @mutable [|paths|::LoopEntry],
+    state: @mutable |paths|::WalkerState
+)
+    requires top_index < walk_frames.length
+    requires state.active_loop_count <= active_loops.length
+{
+    mutable frame: PooledWalkFrame = frame_in;
+    match {
+        frame.edge_cursor >= current_block.edges_count -> {
+            let combined: |work_algebra|::ChannelsOutcome = |work_algebra|::channels_then(frame.paths, frame.alternatives);
+            match combined.status != |work_algebra|::STATUS_OK {
+                true -> |paths|::walker_fail(state, combined.status),
+                false -> {
+                    frame.paths = combined.channels;
+                    frame.phase = PHASE_FINISH_BLOCK;
+                    walk_frames[top_index] = frame;
+                    |paths|::walker_clear_child(state);
+                }
+            }
+        },
+        current_block.edges_start > edges.length || frame.edge_cursor >= edges.length - current_block.edges_start ->
+            |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+        !|paths|::walker_pay_fuel(state, 1u64) -> {},
+        _ -> {
+            let edge: |paths|::PathEdge = edges[current_block.edges_start + frame.edge_cursor];
+            let is_header: bool8 = call_frame.has_header && call_frame.header_block_id == frame.block_id;
+            let is_header_cond: bool8 = is_header && call_frame.traversal.found && current_block.terminator_kind == |paths|::TERM_CONDITIONAL;
+            let continuing: bool8 = match is_header_cond {
+                true -> edge.is_true_branch == call_frame.traversal.repeat_on_true,
+                false -> frame.repeat
+            };
+            let skip_zero_trip: bool8 = is_header_cond && continuing && call_frame.traversal.count.has_maximum && call_frame.traversal.count.maximum == 0u64;
+            let should_push_loop: bool8 = is_header_cond && continuing;
+            match {
+                skip_zero_trip -> {
+                    frame.edge_cursor = frame.edge_cursor +% 1u64;
+                    walk_frames[top_index] = frame;
+                    |paths|::walker_clear_child(state);
+                },
+                should_push_loop && state.active_loop_count >= active_loops.length -> |paths|::walker_fail(state, |lengths_and_summaries|::TABLE_ERR_CAPACITY),
+                _ -> {
+                    match should_push_loop {
+                        true -> {
+                            active_loops[state.active_loop_count] = |paths|::LoopEntry {
+                                serial: call_frame.traversal.serial,
+                                count: call_frame.traversal.count
+                            };
+                            state.active_loop_count = state.active_loop_count + 1u64;
+                        },
+                        false -> {}
+                    };
+                    frame.edge_continuing = continuing;
+                    frame.edge_pushed_loop = should_push_loop;
+                    frame.edge_path = |work_algebra|::channels_charge(0u64);
+                    frame.cleanup_start = edge.cleanup_start;
+                    frame.cleanup_count = edge.cleanup_count;
+                    frame.cleanup_cursor = 0u64;
+                    frame.phase = PHASE_SUCCESSOR_CLEANUP;
+                    walk_frames[top_index] = frame;
+                    |paths|::walker_clear_child(state);
+                }
+            }
+        }
+    };
+}
+
+machine pooled_dispatch_walker_step(
+    frame_in: PooledWalkFrame,
+    call_frame_in: PooledCallFrame,
+    current_machine: |paths|::PathMachine,
+    current_block: |paths|::PathBlock,
+    machines: @[|paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|paths|::PathBlock],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[|paths|::StructuralParam],
+    operations: @[|paths|::PathOperation],
+    edges: @[|paths|::PathEdge],
+    scalar_arguments: @[u64],
+    view_arguments: @[|paths|::StructuralViewArg],
+    cleanup_actions: @[|paths|::CleanupAction],
+    cycle_blocks: @[u64],
+    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
+    summary_args_pool: @mutable [|lengths_and_summaries|::SummaryArg],
+    summary_lengths_pool: @mutable [|lengths_and_summaries|::SummaryLength],
+    summary_pool_state: @mutable |lengths_and_summaries|::SummaryPoolState,
+    depth_limit: u64,
+    pool_config: WalkPoolConfig,
+    call_frames: @mutable [PooledCallFrame],
+    call_index: u64,
+    walk_frames: @mutable [PooledWalkFrame],
+    top_index: u64,
+    walk_facts: @mutable [|inputs_and_estimate|::NumberFact],
+    walk_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_header_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_suffixes: @mutable [|paths|::SuffixSlot],
+    call_summary_args: @mutable [|lengths_and_summaries|::SummaryArg],
+    call_summary_lengths: @mutable [|lengths_and_summaries|::SummaryLength],
+    active_loops: @mutable [|paths|::LoopEntry],
+    state: @mutable |paths|::WalkerState
+)
+    requires machine_count <= machines.length
+    requires call_index < call_frames.length
+    requires top_index < walk_frames.length
+    requires frame_in.facts_start <= walk_facts.length && pool_config.facts_stride <= walk_facts.length - frame_in.facts_start
+    requires frame_in.lengths_start <= walk_lengths.length && pool_config.lengths_stride <= walk_lengths.length - frame_in.lengths_start
+    requires frame_in.length_count <= pool_config.lengths_stride
+    requires call_frame_in.header_lengths_start <= call_header_lengths.length
+    requires pool_config.lengths_stride <= call_header_lengths.length - call_frame_in.header_lengths_start
+    requires call_frame_in.header_length_count <= pool_config.lengths_stride
+    requires call_frame_in.suffixes_start <= call_suffixes.length
+    requires call_frame_in.suffix_count <= call_suffixes.length - call_frame_in.suffixes_start
+    requires state.call_depth <= call_frames.length
+    requires state.walk_depth <= walk_frames.length
+    requires state.active_loop_count <= active_loops.length
+{
+    mutable frame: PooledWalkFrame = frame_in;
+    mutable call_frame: PooledCallFrame = call_frame_in;
+    match {
+        frame.phase == PHASE_ENTER_BLOCK ->
+            pooled_step_enter_block(
+                frame,
+                call_frame,
+                current_machine,
+                current_block,
+                header_parameters,
+                structural_parameters,
+                operations,
+                cycle_blocks,
+                summary_table,
+                summary_args_pool,
+                summary_lengths_pool,
+                summary_pool_state,
+                depth_limit,
+                pool_config,
+                call_frames,
+                call_index,
+                walk_frames,
+                top_index,
+                walk_facts,
+                @walk_lengths[..],
+                call_header_lengths,
+                @call_suffixes[..],
+                @call_summary_args[..],
+                @call_summary_lengths[..],
+                state
+            ),
+        frame.phase == PHASE_RUN_OPERATIONS ->
+            pooled_step_run_operations(
+                frame,
+                call_frame,
+                current_machine,
+                current_block,
+                machines,
+                machine_count,
+                blocks,
+                header_parameters,
+                structural_parameters,
+                operations,
+                scalar_arguments,
+                view_arguments,
+                @summary_table[..],
+                @summary_args_pool[..],
+                @summary_lengths_pool[..],
+                depth_limit,
+                pool_config,
+                call_frames,
+                call_index,
+                walk_frames,
+                top_index,
+                walk_facts,
+                walk_lengths,
+                call_header_lengths,
+                call_suffixes,
+                call_summary_args,
+                call_summary_lengths,
+                @active_loops[..],
+                state
+            ),
+        frame.phase == PHASE_AFTER_OP_CALL -> {
+            let combined: |work_algebra|::ChannelsOutcome = |work_algebra|::channels_then(frame.paths, state.child_channels);
+            match {
+                combined.status != |work_algebra|::STATUS_OK -> |paths|::walker_fail(state, combined.status),
+                !combined.channels.normal.present ->
+                    pooled_pop_walk_frame(
+                        frame,
+                        call_frame,
+                        summary_table,
+                        summary_args_pool,
+                        summary_lengths_pool,
+                        summary_pool_state,
+                        @call_summary_args[..],
+                        @call_summary_lengths[..],
+                        top_index,
+                        combined.channels,
+                        true,
+                        state
+                    ),
+                current_block.ops_start > operations.length || frame.op_cursor >= operations.length - current_block.ops_start ->
+                    |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                _ -> {
+                    frame.paths = combined.channels;
+                    pooled_observe_operation_results(
+                        frame,
+                        call_frame,
+                        operations[current_block.ops_start + frame.op_cursor],
+                        true,
+                        pool_config,
+                        walk_frames,
+                        top_index,
+                        walk_facts,
+                        walk_lengths,
+                        state
+                    );
+                }
+            }
+        },
+        frame.phase == PHASE_TERMINATOR -> {
+            let charged_term: |work_algebra|::ChannelsOutcome = |work_algebra|::channels_then(
+                frame.paths,
+                |work_algebra|::channels_charge(current_block.terminator_work_units)
+            );
+            match charged_term.status != |work_algebra|::STATUS_OK {
+                true -> |paths|::walker_fail(state, charged_term.status),
+                false -> {
+                    frame.paths = charged_term.channels;
+                    match {
+                        current_block.terminator_kind == |paths|::TERM_EXTERNAL_COMPLETION ->
+                            |paths|::walker_fail(state, |work_algebra|::STATUS_MISSING_SUMMARY),
+                        current_block.terminator_kind == |paths|::TERM_STOP -> {
+                            let stopped: |work_algebra|::ChannelsOutcome = |work_algebra|::channels_then(frame.paths, |work_algebra|::channels_stopped(0u64));
+                            match stopped.status != |work_algebra|::STATUS_OK {
+                                true -> |paths|::walker_fail(state, stopped.status),
+                                false -> {
+                                    frame.paths = stopped.channels;
+                                    frame.phase = PHASE_FINISH_BLOCK;
+                                    walk_frames[top_index] = frame;
+                                    |paths|::walker_clear_child(state);
+                                }
+                            }
+                        },
+                        current_block.terminator_kind == |paths|::TERM_RETURN -> {
+                            frame.edge_path = |work_algebra|::channels_charge(0u64);
+                            frame.cleanup_start = current_block.return_cleanup_start;
+                            frame.cleanup_count = current_block.return_cleanup_count;
+                            frame.cleanup_cursor = 0u64;
+                            frame.phase = PHASE_RETURN_CLEANUP;
+                            walk_frames[top_index] = frame;
+                            |paths|::walker_clear_child(state);
+                        },
+                        current_block.terminator_kind == |paths|::TERM_INVOKE_NO_NORMAL ->
+                            pooled_step_invoke_module_call(
+                                frame,
+                                current_block.invoke_callee_id,
+                                current_block.invoke_args_start,
+                                current_block.invoke_args_count,
+                                current_block.invoke_views_start,
+                                current_block.invoke_views_count,
+                                PHASE_AFTER_INVOKE_NO_NORMAL,
+                                false,
+                                machines,
+                                machine_count,
+                                blocks,
+                                header_parameters,
+                                structural_parameters,
+                                scalar_arguments,
+                                view_arguments,
+                                @summary_table[..],
+                                @summary_args_pool[..],
+                                @summary_lengths_pool[..],
+                                depth_limit,
+                                pool_config,
+                                call_frames,
+                                walk_frames,
+                                top_index,
+                                walk_facts,
+                                walk_lengths,
+                                call_header_lengths,
+                                call_suffixes,
+                                call_summary_args,
+                                call_summary_lengths,
+                                @active_loops[..],
+                                state
+                            ),
+                        current_block.terminator_kind == |paths|::TERM_JUMP || current_block.terminator_kind == |paths|::TERM_CONDITIONAL || current_block.terminator_kind == |paths|::TERM_STRUCTURAL_CASE -> {
+                            frame.alternatives = |work_algebra|::channels_empty();
+                            frame.edge_cursor = 0u64;
+                            frame.phase = PHASE_SUCCESSOR_LOOP;
+                            walk_frames[top_index] = frame;
+                            |paths|::walker_clear_child(state);
+                        },
+                        _ -> |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED)
+                    }
+                }
+            }
+        },
+        frame.phase == PHASE_RETURN_CLEANUP || frame.phase == PHASE_AFTER_RETURN_CLEANUP_CALL || frame.phase == PHASE_SUCCESSOR_CLEANUP || frame.phase == PHASE_AFTER_SUCCESSOR_CLEANUP_CALL ->
+            pooled_step_cleanup(
+                frame,
+                call_frame,
+                current_machine,
+                current_block,
+                machines,
+                machine_count,
+                blocks,
+                header_parameters,
+                structural_parameters,
+                edges,
+                scalar_arguments,
+                view_arguments,
+                cleanup_actions,
+                @summary_table[..],
+                @summary_args_pool[..],
+                @summary_lengths_pool[..],
+                depth_limit,
+                pool_config,
+                call_frames,
+                call_index,
+                walk_frames,
+                top_index,
+                walk_facts,
+                walk_lengths,
+                call_header_lengths,
+                call_suffixes,
+                call_summary_args,
+                call_summary_lengths,
+                @active_loops[..],
+                state
+            ),
+        frame.phase == PHASE_AFTER_INVOKE_NO_NORMAL -> {
+            let total: |work_algebra|::BoundOutcome = |work_algebra|::channels_total(state.child_channels);
+            match total.status != |work_algebra|::STATUS_OK {
+                true -> |paths|::walker_fail(state, total.status),
+                false -> {
+                    let stopped_call: |work_algebra|::WorkChannels = |work_algebra|::WorkChannels {
+                        normal: |work_algebra|::opt_none(),
+                        stopped: |work_algebra|::opt_some(total.bound),
+                        back: |work_algebra|::opt_none()
+                    };
+                    let combined: |work_algebra|::ChannelsOutcome = |work_algebra|::channels_then(frame.paths, stopped_call);
+                    match combined.status != |work_algebra|::STATUS_OK {
+                        true -> |paths|::walker_fail(state, combined.status),
+                        false -> {
+                            frame.paths = combined.channels;
+                            frame.phase = PHASE_FINISH_BLOCK;
+                            walk_frames[top_index] = frame;
+                            |paths|::walker_clear_child(state);
+                        }
+                    }
+                }
+            }
+        },
+        frame.phase == PHASE_SUCCESSOR_LOOP -> pooled_step_successor_loop(frame, call_frame, current_block, edges, walk_frames, top_index, active_loops, state),
+        frame.phase == PHASE_AFTER_SUCCESSOR_WALK -> {
+            let sequenced: |work_algebra|::ChannelsOutcome = |work_algebra|::channels_then(frame.edge_path, state.child_channels);
+            let next_alternatives: |work_algebra|::ChannelsOutcome = match sequenced.status == |work_algebra|::STATUS_OK {
+                true -> |work_algebra|::channels_choice(frame.alternatives, sequenced.channels),
+                false -> sequenced
+            };
+            match next_alternatives.status != |work_algebra|::STATUS_OK {
+                true -> |paths|::walker_fail(state, next_alternatives.status),
+                false -> {
+                    match frame.edge_pushed_loop && state.active_loop_count > 0u64 {
+                        true -> {
+                            state.active_loop_count = state.active_loop_count - 1u64;
+                        },
+                        false -> {}
+                    };
+                    frame.alternatives = next_alternatives.channels;
+                    frame.edge_cursor = frame.edge_cursor +% 1u64;
+                    frame.phase = PHASE_SUCCESSOR_LOOP;
+                    walk_frames[top_index] = frame;
+                    |paths|::walker_clear_child(state);
+                }
+            }
+        },
+        frame.phase == PHASE_FINISH_BLOCK -> {
+            let finished: |work_algebra|::ChannelsOutcome = match frame.starts_cycle {
+                true -> {
+                    let active_traversal: |inputs_and_estimate|::TraversalSpec = call_frame.traversal;
+                    call_frame.has_header = false;
+                    call_frame.header_block_id = 0u64;
+                    call_frame.traversal = |inputs_and_estimate|::traversal_none();
+                    match !active_traversal.found {
+                        true -> |work_algebra|::ChannelsOutcome {
+                                status: |work_algebra|::STATUS_UNSUPPORTED,
+                                channels: |work_algebra|::channels_empty()
+                            },
+                        false -> |work_algebra|::channels_finish(frame.paths, active_traversal.count)
+                    }
+                },
+                false -> |work_algebra|::ChannelsOutcome { status: |work_algebra|::STATUS_OK, channels: frame.paths }
+            };
+            match finished.status != |work_algebra|::STATUS_OK {
+                true -> |paths|::walker_fail(state, finished.status),
+                false -> {
+                    match current_machine.cycle_count == 0u64 && state.serial == frame.initial_serial && frame.block_index >= current_machine.blocks_start
+                            && (frame.block_index - current_machine.blocks_start) < call_frame.suffix_count {
+                        true -> {
+                            let local_slot: u64 = call_frame.suffixes_start +| (frame.block_index - current_machine.blocks_start);
+                            match local_slot < call_suffixes.length {
+                                true -> {
+                                    call_suffixes[local_slot] = |paths|::SuffixSlot { occupied: true, channels: finished.channels };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    call_frames[call_index] = call_frame;
+                    pooled_pop_walk_frame(
+                        frame,
+                        call_frame,
+                        summary_table,
+                        summary_args_pool,
+                        summary_lengths_pool,
+                        summary_pool_state,
+                        @call_summary_args[..],
+                        @call_summary_lengths[..],
+                        top_index,
+                        finished.channels,
+                        true,
+                        state
+                    );
+                }
+            }
+        },
+        _ -> |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED)
+    };
+}
+
+machine pooled_run_walker_steps(
+    machines: @[|paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|paths|::PathBlock],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[|paths|::StructuralParam],
+    operations: @[|paths|::PathOperation],
+    edges: @[|paths|::PathEdge],
+    scalar_arguments: @[u64],
+    view_arguments: @[|paths|::StructuralViewArg],
+    cleanup_actions: @[|paths|::CleanupAction],
+    cycle_blocks: @[u64],
+    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
+    summary_args_pool: @mutable [|lengths_and_summaries|::SummaryArg],
+    summary_lengths_pool: @mutable [|lengths_and_summaries|::SummaryLength],
+    summary_pool_state: @mutable |lengths_and_summaries|::SummaryPoolState,
+    depth_limit: u64,
+    pool_config: WalkPoolConfig,
+    call_frames: @mutable [PooledCallFrame],
+    walk_frames: @mutable [PooledWalkFrame],
+    walk_facts: @mutable [|inputs_and_estimate|::NumberFact],
+    walk_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_header_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_suffixes: @mutable [|paths|::SuffixSlot],
+    call_summary_args: @mutable [|lengths_and_summaries|::SummaryArg],
+    call_summary_lengths: @mutable [|lengths_and_summaries|::SummaryLength],
+    active_loops: @mutable [|paths|::LoopEntry],
+    state: @mutable |paths|::WalkerState,
+    remaining_steps: u64
+)
+    requires machine_count <= machines.length
+    requires state.call_depth <= call_frames.length
+    requires state.walk_depth <= walk_frames.length
+    requires state.active_loop_count <= active_loops.length
+    terminates by remaining_steps
+{
+    match {
+        state.failed || state.walk_depth == 0u64 -> {},
+        remaining_steps == 0u64 -> |paths|::walker_fail(state, |work_algebra|::STATUS_LIMIT),
+        _ -> {
+            let top_index: u64 = state.walk_depth - 1u64;
+            let frame: PooledWalkFrame = walk_frames[top_index];
+            let call_index: u64 = frame.call_frame_index;
+            match {
+                call_index >= state.call_depth || frame.block_index >= blocks.length -> |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                _ -> {
+                    let call_frame: PooledCallFrame = call_frames[call_index];
+                    let machine_idx: u64 = call_frame.machine_index;
+                    let block_idx: u64 = frame.block_index;
+                    match machine_idx < machine_count && machine_idx < machines.length && block_idx < blocks.length {
+                        false -> |paths|::walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                        true ->
+                            match frame.facts_start <= walk_facts.length && pool_config.facts_stride <= walk_facts.length - frame.facts_start
+                                    && frame.lengths_start <= walk_lengths.length && pool_config.lengths_stride <= walk_lengths.length - frame.lengths_start
+                                    && frame.length_count <= pool_config.lengths_stride && call_frame.header_lengths_start <= call_header_lengths.length
+                                    && pool_config.lengths_stride <= call_header_lengths.length - call_frame.header_lengths_start && call_frame.header_length_count <= pool_config.lengths_stride
+                                    && call_frame.suffixes_start <= call_suffixes.length && call_frame.suffix_count <= call_suffixes.length - call_frame.suffixes_start {
+                                false -> |paths|::walker_fail(state, |lengths_and_summaries|::TABLE_ERR_CAPACITY),
+                                true -> {
+                                    pooled_dispatch_walker_step(
+                                        frame,
+                                        call_frame,
+                                        machines[machine_idx],
+                                        blocks[block_idx],
+                                        machines,
+                                        machine_count,
+                                        blocks,
+                                        header_parameters,
+                                        structural_parameters,
+                                        operations,
+                                        edges,
+                                        scalar_arguments,
+                                        view_arguments,
+                                        cleanup_actions,
+                                        cycle_blocks,
+                                        summary_table,
+                                        summary_args_pool,
+                                        summary_lengths_pool,
+                                        summary_pool_state,
+                                        depth_limit,
+                                        pool_config,
+                                        call_frames,
+                                        call_index,
+                                        walk_frames,
+                                        top_index,
+                                        walk_facts,
+                                        walk_lengths,
+                                        call_header_lengths,
+                                        call_suffixes,
+                                        call_summary_args,
+                                        call_summary_lengths,
+                                        active_loops,
+                                        state
+                                    );
+                                    match state.failed {
+                                        true -> {},
+                                        false ->
+                                            match state.call_depth <= call_frames.length && state.walk_depth <= walk_frames.length && state.active_loop_count <= active_loops.length {
+                                                false -> |paths|::walker_fail(state, |lengths_and_summaries|::TABLE_ERR_CAPACITY),
+                                                true ->
+                                                    pooled_run_walker_steps(
+                                                        machines,
+                                                        machine_count,
+                                                        blocks,
+                                                        header_parameters,
+                                                        structural_parameters,
+                                                        operations,
+                                                        edges,
+                                                        scalar_arguments,
+                                                        view_arguments,
+                                                        cleanup_actions,
+                                                        cycle_blocks,
+                                                        summary_table,
+                                                        summary_args_pool,
+                                                        summary_lengths_pool,
+                                                        summary_pool_state,
+                                                        depth_limit,
+                                                        pool_config,
+                                                        call_frames,
+                                                        walk_frames,
+                                                        walk_facts,
+                                                        walk_lengths,
+                                                        call_header_lengths,
+                                                        call_suffixes,
+                                                        call_summary_args,
+                                                        call_summary_lengths,
+                                                        active_loops,
+                                                        state,
+                                                        remaining_steps - 1u64
+                                                    )
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+}
+
+// Fully unbounded caller-pool complexity path walker with zero fixed per-frame
+// arrays (`facts`, `lengths`, `header_lengths`, `suffixes`, `summary_args`,
+// `summary_lengths`, `params`, or `ops`).
+public machine analyze_machine_paths_pooled(
+    machines: @[|paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|paths|::PathBlock],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[|paths|::StructuralParam],
+    operations: @[|paths|::PathOperation],
+    edges: @[|paths|::PathEdge],
+    scalar_arguments: @[u64],
+    view_arguments: @[|paths|::StructuralViewArg],
+    cleanup_actions: @[|paths|::CleanupAction],
+    cycle_blocks: @[u64],
+    entry_machine_id: u64,
+    initial_arguments: @[|lengths_and_summaries|::SummaryArg],
+    initial_argument_count: u64,
+    initial_lengths: @[|lengths_and_summaries|::SummaryLength],
+    initial_length_count: u64,
+    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
+    summary_args_pool: @mutable [|lengths_and_summaries|::SummaryArg],
+    summary_lengths_pool: @mutable [|lengths_and_summaries|::SummaryLength],
+    summary_pool_state: @mutable |lengths_and_summaries|::SummaryPoolState,
+    config: |paths|::WalkConfig,
+    pool_config: WalkPoolConfig,
+    initial_fuel: |work_algebra|::FuelState,
+    call_frames: @mutable [PooledCallFrame],
+    walk_frames: @mutable [PooledWalkFrame],
+    walk_facts: @mutable [|inputs_and_estimate|::NumberFact],
+    walk_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_header_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry],
+    call_suffixes: @mutable [|paths|::SuffixSlot],
+    call_summary_args: @mutable [|lengths_and_summaries|::SummaryArg],
+    call_summary_lengths: @mutable [|lengths_and_summaries|::SummaryLength],
+    active_loops: @mutable [|paths|::LoopEntry]
+) -> |paths|::WalkOutcome
+    requires machine_count <= machines.length
+    requires initial_argument_count <= initial_arguments.length
+    requires initial_length_count <= initial_lengths.length
+{
+    mutable state: |paths|::WalkerState = |paths|::WalkerState {
+        status: |work_algebra|::STATUS_OK,
+        fuel: initial_fuel,
+        child_channels: |work_algebra|::channels_empty(),
+        ..
+    };
+    match initial_argument_count > call_summary_args.length || initial_length_count > call_summary_lengths.length {
+        true -> |paths|::walker_fail(@mutable state, |lengths_and_summaries|::TABLE_ERR_CAPACITY),
+        false -> {
+            |paths|::copy_summary_args_into(@mutable call_summary_args[0u64..initial_argument_count], initial_arguments, 0u64, initial_argument_count);
+            |paths|::copy_summary_lengths_into(@mutable call_summary_lengths[0u64..initial_length_count], initial_lengths, 0u64, initial_length_count);
+            pooled_prepare_invocation(
+                machines,
+                machine_count,
+                blocks,
+                header_parameters,
+                structural_parameters,
+                entry_machine_id,
+                initial_argument_count,
+                initial_length_count,
+                0u64,
+                config.depth_limit,
+                @active_loops[..],
+                @summary_table[..],
+                @summary_args_pool[..],
+                @summary_lengths_pool[..],
+                pool_config,
+                call_frames,
+                walk_frames,
+                walk_facts,
+                walk_lengths,
+                call_header_lengths,
+                call_suffixes,
+                @call_summary_args[..],
+                @call_summary_lengths[..],
+                @mutable state
+            );
+        }
+    };
+    match state.failed || state.has_child_result {
+        true -> {},
+        false ->
+            match state.call_depth <= call_frames.length && state.walk_depth <= walk_frames.length && state.active_loop_count <= active_loops.length {
+                false -> |paths|::walker_fail(@mutable state, |lengths_and_summaries|::TABLE_ERR_CAPACITY),
+                true ->
+                    pooled_run_walker_steps(
+                        machines,
+                        machine_count,
+                        blocks,
+                        header_parameters,
+                        structural_parameters,
+                        operations,
+                        edges,
+                        scalar_arguments,
+                        view_arguments,
+                        cleanup_actions,
+                        cycle_blocks,
+                        summary_table,
+                        summary_args_pool,
+                        summary_lengths_pool,
+                        summary_pool_state,
+                        config.depth_limit,
+                        pool_config,
+                        call_frames,
+                        walk_frames,
+                        walk_facts,
+                        walk_lengths,
+                        call_header_lengths,
+                        call_suffixes,
+                        call_summary_args,
+                        call_summary_lengths,
+                        active_loops,
+                        @mutable state,
+                        config.max_steps
+                    )
+            }
+    };
+    |paths|::WalkOutcome {
+        status: match state.failed {
+            true -> state.status,
+            false -> |work_algebra|::STATUS_OK
+        },
+        channels: match state.failed {
+            true -> |work_algebra|::channels_empty(),
+            false -> state.child_channels
+        },
+        fuel: state.fuel,
+        serial: state.serial,
+        cleanup_call_notes: state.cleanup_call_notes
+    }
+}

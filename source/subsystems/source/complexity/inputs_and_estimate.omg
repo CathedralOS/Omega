@@ -442,6 +442,71 @@ machine find_guard_op(
     outcome
 }
 
+// Mirrors `inputs.rs::Traversal::recognize` given an already-located guard operation.
+public machine recognize_traversal_guard(
+    parameters: @[HeaderParam],
+    parameter_count: u64,
+    guard: BlockOp,
+    facts: @[NumberFact],
+    serial: u64
+) -> TraversalSpec
+    requires parameter_count <= parameters.length
+{
+    let form1: bool8 = guard.kind == OP_INT_LT && facts_is_literal(facts, guard.left_id, 0u64) && is_unsigned_param(
+        parameters,
+        0u64,
+        parameter_count,
+        guard.right_id
+    );
+    let form2: bool8 = guard.kind == OP_INT_EQ && facts_is_literal(facts, guard.right_id, 0u64) && is_unsigned_param(
+        parameters,
+        0u64,
+        parameter_count,
+        guard.left_id
+    );
+    let form3: bool8 = guard.kind == OP_INT_EQ && facts_is_literal(facts, guard.left_id, 0u64) && is_unsigned_param(
+        parameters,
+        0u64,
+        parameter_count,
+        guard.right_id
+    );
+    let form4: bool8 = guard.kind == OP_INT_LT && !form1 && is_unsigned_param(parameters, 0u64, parameter_count, guard.left_id) && guard.left_id != guard.right_id;
+    let outcome: TraversalSpec = match !form1 && !form2 && !form3 && !form4 {
+        true -> traversal_none(),
+        false -> {
+            let counter: u64 = match form1 || form3 {
+                true -> guard.right_id,
+                _ -> guard.left_id
+            };
+            let extent: u64 = match form1 || form3 || form4 {
+                true -> guard.right_id,
+                _ -> guard.left_id
+            };
+            let step: i8 = match form4 {
+                true -> 1i8,
+                _ -> -1i8
+            };
+            let repeat_on_true: bool8 = form1 || form4;
+            let limit_fact: NumberFact = facts_get(facts, extent);
+            match !limit_fact.present {
+                true -> traversal_none(),
+                false ->
+                    TraversalSpec {
+                        found: true,
+                        serial: serial,
+                        counter: counter,
+                        step: step,
+                        count: limit_fact.bound,
+                        has_parent: limit_fact.has_successor,
+                        parent_serial: limit_fact.successor_serial,
+                        repeat_on_true: repeat_on_true
+                    }
+            }
+        }
+    };
+    outcome
+}
+
 // Mirrors `inputs.rs::Traversal::recognize`.
 public machine recognize_traversal(
     parameters: @[HeaderParam],
@@ -456,65 +521,10 @@ public machine recognize_traversal(
     requires op_count <= operations.length
 {
     let guard_index: u64 = find_guard_op(operations, 0u64, op_count, cond_id);
-    let outcome: TraversalSpec = match guard_index >= op_count {
+    transition guard_index >= op_count {
         true -> traversal_none(),
-        false -> {
-            let guard: BlockOp = operations[guard_index];
-            let form1: bool8 = guard.kind == OP_INT_LT && facts_is_literal(facts, guard.left_id, 0u64) && is_unsigned_param(
-                parameters,
-                0u64,
-                parameter_count,
-                guard.right_id
-            );
-            let form2: bool8 = guard.kind == OP_INT_EQ && facts_is_literal(facts, guard.right_id, 0u64) && is_unsigned_param(
-                parameters,
-                0u64,
-                parameter_count,
-                guard.left_id
-            );
-            let form3: bool8 = guard.kind == OP_INT_EQ && facts_is_literal(facts, guard.left_id, 0u64) && is_unsigned_param(
-                parameters,
-                0u64,
-                parameter_count,
-                guard.right_id
-            );
-            let form4: bool8 = guard.kind == OP_INT_LT && !form1 && is_unsigned_param(parameters, 0u64, parameter_count, guard.left_id) && guard.left_id != guard.right_id;
-            match !form1 && !form2 && !form3 && !form4 {
-                true -> traversal_none(),
-                false -> {
-                    let counter: u64 = match form1 || form3 {
-                        true -> guard.right_id,
-                        _ -> guard.left_id
-                    };
-                    let extent: u64 = match form1 || form3 || form4 {
-                        true -> guard.right_id,
-                        _ -> guard.left_id
-                    };
-                    let step: i8 = match form4 {
-                        true -> 1i8,
-                        _ -> -1i8
-                    };
-                    let repeat_on_true: bool8 = form1 || form4;
-                    let limit_fact: NumberFact = facts_get(facts, extent);
-                    match !limit_fact.present {
-                        true -> traversal_none(),
-                        false ->
-                            TraversalSpec {
-                                found: true,
-                                serial: serial,
-                                counter: counter,
-                                step: step,
-                                count: limit_fact.bound,
-                                has_parent: limit_fact.has_successor,
-                                parent_serial: limit_fact.successor_serial,
-                                repeat_on_true: repeat_on_true
-                            }
-                    }
-                }
-            }
-        }
-    };
-    outcome
+        false -> recognize_traversal_guard(parameters, parameter_count, operations[guard_index], facts, serial)
+    }
 }
 
 machine check_transfer_step(
