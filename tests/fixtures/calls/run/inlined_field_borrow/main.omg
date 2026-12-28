@@ -1,0 +1,34 @@
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+data Counter {
+    samples: [u32 in |numeric_policy|::Wrapping; 2];
+    total: u32;
+}
+
+machine advance(
+    total: @mutable u32,
+    remaining: u32
+)
+    terminates by remaining
+{
+    $total = $total +% 1;
+    transition {
+        remaining == 0 -> {},
+        _ -> advance(total, remaining - 1)
+    }
+}
+
+public machine start()
+    terminates?
+    crashes? Trap
+{
+    mutable counter: Counter;
+    counter.samples[0] = 17;
+    advance(@mutable counter.total, 2);
+    match counter.total == 3 && counter.samples[0] == 17 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
