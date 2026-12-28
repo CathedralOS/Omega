@@ -582,7 +582,7 @@ public machine constant_input_bound(
     outcome
 }
 
-// A difference guard and the upper bound must refer to the same entry
+// The guard and the upper bound must refer to the same entry
 // snapshot. Export only its numeric range, never a current field identity.
 public machine entry_field_range(
     program: @|lowered_program|::LoweredProgram,
@@ -602,11 +602,20 @@ public machine entry_field_range(
             let start: u64 = caller.param_start as u64;
             let outer: u32 = subject.field & 65535u32;
             let inner: u32 = subject.field >> 16u32;
+            let input_type: u32 = input.type_id as u32;
+            let root: u32 = |types|::reference_carrier(@facts.pool, input_type);
+            let field_type: u32 = match {
+                !input.is_param || input.is_mutable || local <= start || local - start >(caller.param_count as u64) -> 0u32,
+                |types|::type_kind(@facts.pool, input_type) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, input_type) != |types|::REF_ACCESS_SHARED ->
+                    0u32,
+                inner == 0u32 -> record_member_type(program, facts, root, outer),
+                outer != 0u32 -> nested_count_type(program, facts, root, subject.field, outer, inner),
+                _ -> 0u32
+            };
+            // Widening leaves the field's original maximum intact.
             let bound: |checks|::Interval = match {
-                !input.is_param || input.is_mutable || local <= start || local - start >(caller.param_count as u64) -> |checks|::Interval { .. },
-                inner == 0u32 && u64_field(program, facts, subject.local, outer) -> parameter_field_range(program, owner, subject.local, outer, 0u32),
-                inner != 0u32 && outer != 0u32 && nested_count_field(program, facts, input.type_id as u32, subject.field, outer, inner) ->
-                    parameter_field_range(program, owner, subject.local, outer, inner),
+                field_type == |types|::TYPE_U64 -> parameter_field_range(program, owner, subject.local, outer, inner),
+                unsigned_cursor(field_type) -> |bounds|::carrier(|types|::type_data_b(@facts.pool, field_type), false),
                 _ -> |checks|::Interval { .. }
             };
             match bound.known {
@@ -619,23 +628,18 @@ public machine entry_field_range(
 
     // A packed pair must identify exactly two declarations. Reject an
     // ambiguous selector if the whole word could name a direct field.
-    machine nested_count_field(
+    machine nested_count_type(
         program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
-        input_type: u32,
+        root: u32,
         selector: u32,
         outer: u32,
         inner: u32
-    ) -> bool8 {
-        let root: u32 = |types|::reference_carrier(@facts.pool, input_type);
-        let outcome: bool8 = match |types|::type_kind(@facts.pool, input_type) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, input_type) != |types|::REF_ACCESS_SHARED {
-            true -> false,
-            false ->
-                match |lowered_program|::record_for(program, |types|::type_data_a(@facts.pool, root)) {
-                    |lowered_program|::SourceRecord::Fields { count,.. } ->
-                        selector > count && record_member_type(program, facts, record_member_type(program, facts, root, outer), inner) == |types|::TYPE_U64,
-                    _ -> false
-                }
+    ) -> u32 {
+        let outcome: u32 = match |lowered_program|::record_for(program, |types|::type_data_a(@facts.pool, root)) {
+            |lowered_program|::SourceRecord::Fields { count,.. } if selector > count ->
+                record_member_type(program, facts, record_member_type(program, facts, root, outer), inner),
+            _ -> 0u32
         };
         outcome
     }

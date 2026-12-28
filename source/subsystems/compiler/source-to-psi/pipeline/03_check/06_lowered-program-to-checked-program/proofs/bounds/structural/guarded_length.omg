@@ -11,7 +11,7 @@ use proofs/bounds/structural/record_limits.omg;
 use proofs/bounds/structural/projection_bounds.omg as projection;
 use engine/check_workspace.omg as workspace;
 
-data Call [copy] {
+public data Call [copy] {
     id: u32;
     owner: u64;
     first_parameter: u32;
@@ -24,7 +24,7 @@ data Evidence [copy] {
     covers: bool8;
 }
 
-machine resolve(
+public machine resolve(
     program: @|lowered|::LoweredProgram,
     value: u32
 ) -> Call {
@@ -62,7 +62,7 @@ machine resolve(
     outcome
 }
 
-machine argument(
+public machine argument(
     program: @|lowered|::LoweredProgram,
     call: Call,
     parameter: u32
@@ -108,7 +108,7 @@ machine place(
     outcome
 }
 
-machine same_place(
+public machine same_place(
     program: @|lowered|::LoweredProgram,
     first: u32,
     second: u32

@@ -372,25 +372,30 @@ machine guard_edge_upper(
 // Branches refer to SSA values, while entry guards name stable parameter
 // projections. Keep the SSA identity for history checks. A guard can reach
 // a subject with no read in this block, which has value zero.
+// Reaching the same endpoint with a strict inequality is stronger.
+// Preserve that path even when a weak path was visited first.
 data Endpoint [copy] {
+    strict: bool8;
     value: u32;
     subject: |lowered_program|::GuardSubject;
 }
 
 machine endpoint(
     program: @|lowered_program|::LoweredProgram,
-    value: u32
+    value: u32,
+    strict: bool8
 ) -> Endpoint {
     let subject: |lowered_program|::GuardSubject = match program.guard_count > 0u64 && count(program, value) {
         true -> field_or_param_subject(program, @program.types, value),
         false -> |lowered_program|::GuardSubject { .. }
     };
-    Endpoint { value: value, subject: subject }
+    Endpoint { value: value, subject: subject, strict: strict }
 }
 
 machine contains_subject(
     values: @[Endpoint],
     candidate: |lowered_program|::GuardSubject,
+    strict: bool8,
     slot: u64
 ) -> bool8
     requires slot <= values.length
@@ -398,8 +403,8 @@ machine contains_subject(
 {
     let outcome: bool8 = match {
         slot == values.length -> false,
-        same_guard_subject(values[slot].subject, candidate) -> true,
-        _ -> contains_subject(values, candidate, slot + 1u64)
+        (!strict || values[slot].strict) && same_guard_subject(values[slot].subject, candidate) -> true,
+        _ -> contains_subject(values, candidate, strict, slot + 1u64)
     };
     outcome
 }
@@ -408,6 +413,7 @@ machine extend_guards(
     program: @|lowered_program|::LoweredProgram,
     machine_idx: u32,
     subject: |lowered_program|::GuardSubject,
+    strict: bool8,
     pending: @mutable |dynamic_buffer|::DynamicBuffer<Endpoint>
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
@@ -417,12 +423,13 @@ machine extend_guards(
         true -> |lowered_program|::first_guard_for_machine(program, machine_idx),
         false -> program.guard_count
     };
-    machine_idx == 0u32 || subject.local == 0u32 || scan(program, machine_idx, subject, pending, indexed, first, program.guard_count)
+    machine_idx == 0u32 || subject.local == 0u32 || scan(program, machine_idx, subject, strict, pending, indexed, first, program.guard_count)
 
     machine scan(
         program: @|lowered_program|::LoweredProgram,
         machine_idx: u32,
         subject: |lowered_program|::GuardSubject,
+        strict: bool8,
         pending: @mutable |dynamic_buffer|::DynamicBuffer<Endpoint>,
         indexed: bool8,
         slot: u64,
@@ -435,16 +442,22 @@ machine extend_guards(
             slot == 0u64 -> true,
             remaining == 0u64 || slot > program.guard_count || slot > program.guards.length -> false,
             _ -> {
-                let upper: |lowered_program|::GuardSubject = guard_edge_upper(|lowered_program|::guards_at(program, slot - 1u64), machine_idx, subject);
+                let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1u64);
+                let upper: |lowered_program|::GuardSubject = guard_edge_upper(guard, machine_idx, subject);
+                let stronger: bool8 = match guard.predicate {
+                    |lowered_program|::ScalarGuard::SubConstUpper { delta,.. } -> strict || delta > 0u64,
+                    |lowered_program|::ScalarGuard::LengthBound { strict as below,.. } -> strict || below,
+                    _ -> strict
+                };
                 let next: u64 = match indexed {
                     true -> |lowered_program|::next_guard_for_machine(program, slot),
                     false -> slot - 1u64
                 };
-                match upper.local == 0u32 || contains_subject(|dynamic_buffer|::as_slice::<Endpoint>(pending), upper, 0u64) || |dynamic_buffer|::push_in_place::<Endpoint>(
+                match upper.local == 0u32 || contains_subject(|dynamic_buffer|::as_slice::<Endpoint>(pending), upper, stronger, 0u64) || |dynamic_buffer|::push_in_place::<Endpoint>(
                         pending,
-                        Endpoint { subject: upper, .. }
+                        Endpoint { subject: upper, strict: stronger, .. }
                     ) {
-                    true -> scan(program, machine_idx, subject, pending, indexed, next, remaining - 1u64),
+                    true -> scan(program, machine_idx, subject, strict, pending, indexed, next, remaining - 1u64),
                     false -> false
                 }
             }
@@ -490,7 +503,7 @@ machine guard_subject_le(
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match |dynamic_buffer|::push_in_place::<Endpoint>(pending, Endpoint { subject: lhs,.. }) {
-            true -> search(program, machine_idx, rhs, pending, 0u64, program.guard_count +| 1u64),
+            true -> search(program, machine_idx, rhs, pending, 0u64, (program.guard_count *| 2u64) +| 1u64),
             false -> false
         };
         outcome
@@ -514,7 +527,7 @@ machine guard_subject_le(
                 let subject: |lowered_program|::GuardSubject = values[cursor].subject;
                 match {
                     same_guard_subject(subject, rhs) -> true,
-                    !extend_guards(program, machine_idx, subject, pending) -> false,
+                    !extend_guards(program, machine_idx, subject, false, pending) -> false,
                     _ -> search(program, machine_idx, rhs, pending, cursor + 1u64, remaining - 1u64)
                 }
             }
@@ -531,7 +544,7 @@ machine matches_count(
 ) -> bool8 {
     let outcome: bool8 = match node.value != 0u32 {
         true -> same_count(program, history, node.value, value),
-        false -> same_guard_subject(node.subject, endpoint(program, value).subject)
+        false -> same_guard_subject(node.subject, endpoint(program, value, false).subject)
     };
     outcome
 }
@@ -541,6 +554,7 @@ machine contains_value(
     history: @|projection|::History,
     values: @[Endpoint],
     candidate: u32,
+    strict: bool8,
     slot: u64
 ) -> bool8
     requires slot <= values.length
@@ -548,8 +562,9 @@ machine contains_value(
 {
     let outcome: bool8 = match {
         slot == values.length -> false,
-        values[slot].value == candidate || (values[slot].value != 0u32 && same_count(program, history, candidate, values[slot].value)) -> true,
-        _ -> contains_value(program, history, values, candidate, slot + 1u64)
+        (!strict || values[slot].strict) && (values[slot].value == candidate || (values[slot].value != 0u32 && same_count(program, history, candidate, values[slot].value))) ->
+            true,
+        _ -> contains_value(program, history, values, candidate, strict, slot + 1u64)
     };
     outcome
 }
@@ -579,9 +594,10 @@ machine extend(
                 !order.less && (order.greater || order.equal) && matches_count(program, history, value, right) -> left,
                 _ -> 0u32
             };
-            match next == 0u32 || contains_value(program, history, |dynamic_buffer|::as_slice::<Endpoint>(pending), next, 0u64) || |dynamic_buffer|::push_in_place::<Endpoint>(
+            let strict: bool8 = value.strict || !order.equal;
+            match next == 0u32 || contains_value(program, history, |dynamic_buffer|::as_slice::<Endpoint>(pending), next, strict, 0u64) || |dynamic_buffer|::push_in_place::<Endpoint>(
                     pending,
-                    endpoint(program, next)
+                    endpoint(program, next, strict)
                 ) {
                 true -> extend(program, history, value, conditions, pending, slot + 1u64),
                 false -> false
@@ -616,8 +632,8 @@ machine visit(
                 _ -> same_count(program, history, value.value, high.value)
             };
             match {
-                matched -> true,
-                value.subject.local != 0u32 && !extend_guards(program, machine_idx, value.subject, pending) -> false,
+                matched && (!high.strict || value.strict) -> true,
+                value.subject.local != 0u32 && !extend_guards(program, machine_idx, value.subject, value.strict, pending) -> false,
                 !extend(program, history, value, conditions, pending, 0u64) -> false,
                 _ -> visit(program, history, machine_idx, high, high_is_collection, conditions, pending, cursor + 1u64, remaining - 1u64)
             }
@@ -635,6 +651,7 @@ machine prove_order(
     low: u32,
     high: u32,
     high_is_collection: bool8,
+    strict: bool8,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet,
@@ -648,15 +665,16 @@ machine prove_order(
         true ->
             Endpoint {
                 value: high,
+                strict: strict,
                 subject: collection_length_subject(program, @program.types, high, |bounds|::stable_collection_local(program, @program.types, high))
             },
-        false -> endpoint(program, high)
+        false -> endpoint(program, high, strict)
     };
     let limit: u64 = branches.length +| (instructions * 2u64);
     let outcome: bool8 = match {
         !collect_branches(branches, positive, negative, conditions, 0u64) -> false,
         !expand_conditions(program, conditions, 0u64, limit) -> false,
-        !|dynamic_buffer|::push_in_place::<Endpoint>(pending, endpoint(program, low)) -> false,
+        !|dynamic_buffer|::push_in_place::<Endpoint>(pending, endpoint(program, low, false)) -> false,
         _ ->
             visit(
                 program,
@@ -667,8 +685,8 @@ machine prove_order(
                 |dynamic_buffer|::as_slice::<Condition>(conditions),
                 pending,
                 0u64,
-                // Each branch enqueues an instruction, each guard at most one subject.
-                instructions +| program.guard_count
+                // Each endpoint is visited at most once per strength.
+                (instructions +| program.guard_count) *| 2u64
             )
     };
     outcome
@@ -681,6 +699,23 @@ machine at_most(
     low: u32,
     high: u32,
     high_is_collection: bool8,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    ordered(program, history, machine_idx, low, high, high_is_collection, false, branches, positive, negative)
+}
+
+machine ordered(
+    program: @|lowered_program|::LoweredProgram,
+    history: @|projection|::History,
+    machine_idx: u32,
+    low: u32,
+    high: u32,
+    high_is_collection: bool8,
+    strict: bool8,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
@@ -708,6 +743,7 @@ machine at_most(
                                 low,
                                 high,
                                 high_is_collection,
+                                strict,
                                 branches,
                                 positive,
                                 negative,

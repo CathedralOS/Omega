@@ -533,7 +533,9 @@ public machine test_linear_relation_fixed_array_twins()
 machine saved_window(
     program: @mutable |lpir|::LoweredProgram,
     same_count: bool8,
-    same_bytes: bool8
+    same_bytes: bool8,
+    read_element: bool8,
+    strict: bool8
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -573,7 +575,11 @@ machine saved_window(
     _ = |lpir|::append_inst(program, entry, |lpir|::OP_STORE_LOCAL, count_type, limit, used, 0);
     let checked_count: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_LOAD_LOCAL, count_type, saved, 0, 0);
     let checked_limit: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_LOAD_LOCAL, count_type, limit, 0, 0);
-    let beyond_limit: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_GT, flag, checked_count, checked_limit, 0);
+    let comparison: u8 = match strict {
+        true -> |lpir|::OP_GE,
+        false -> |lpir|::OP_GT
+    };
+    let beyond_limit: u32 = |lpir|::append_inst(program, entry, comparison, flag, checked_count, checked_limit, 0);
     let second_limit: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_LOAD_LOCAL, count_type, limit, 0, 0);
     let length: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_COLLECTION_LENGTH, count_type, source, 0, 0);
     let beyond_source: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_GT, flag, second_limit, length, 0);
@@ -591,6 +597,12 @@ machine saved_window(
         true -> source,
         false -> alternate
     };
+    match read_element {
+        true -> {
+            _ = |lpir|::append_inst(program, accept, |lpir|::OP_INDEX_READ, |lowered_types|::TYPE_U8, receiver, stop, 0);
+        },
+        false -> {}
+    };
     let prefix: u32 = |lpir|::append_inst(program, accept, |lpir|::OP_COLLECTION_WINDOW, view, receiver, 0, stop as u64);
     let size: u32 = |lpir|::append_inst(program, accept, |lpir|::OP_COLLECTION_LENGTH, count_type, prefix, 0, 0);
     |lpir|::set_block_terminator(program, accept, |lpir|::TERM_RETURN, size, 0, 0, 0);
@@ -603,11 +615,19 @@ public machine saved_window_twins()
     crashes? Trap
 {
     mutable program: |lpir|::LoweredProgram = make_program();
-    saved_window(@mutable program, true, true);
+    saved_window(@mutable program, true, true, false, false);
     expect_admitted(@program);
-    saved_window(@mutable program, false, true);
+    saved_window(@mutable program, false, true, false, false);
     expect_refused(@program, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    saved_window(@mutable program, true, false);
+    saved_window(@mutable program, true, false, false, false);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    // count < used <= bytes.length admits an element. Replacing < with
+    // <= still admits the window, including one ending at bytes.length.
+    saved_window(@mutable program, true, true, true, true);
+    expect_admitted(@program);
+    saved_window(@mutable program, true, true, true, false);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    saved_window(@mutable program, true, false, true, true);
     expect_refused(@program, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |lpir|::lowered_program_release(move program);
 }

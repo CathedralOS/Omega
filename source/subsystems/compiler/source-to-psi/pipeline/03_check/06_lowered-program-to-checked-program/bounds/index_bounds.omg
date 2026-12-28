@@ -4,9 +4,11 @@ use proofs/bounds/arithmetic/difference_bounds.omg as difference;
 use bounds/embed_equations.omg as embed;
 use bounds/scalar_facts.omg;
 use proofs/bounds/ordering/parameter_order.omg as order_proof;
+use proofs/bounds/ordering/projection_order.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use proofs/bounds/structural/record_index.omg;
 use proofs/bounds/structural/guarded_length.omg;
+use proofs/bounds/structural/measured_length.omg;
 use proofs/bounds/structural/record_limits.omg;
 use proofs/bounds/structural/collection_bounds.omg;
 use proofs/bounds/structural/projection_bounds.omg;
@@ -2496,7 +2498,14 @@ machine check_index_bounds(
                         canonical_index,
                         length
                     )));
-                    let guarded: bool8 = direct_guarded || minuend_fit || field_col_guard || (!direct_in_bounds && width == 1u64 && |compound_proof|::prove(
+                    let guarded: bool8 = direct_guarded || minuend_fit || field_col_guard || (!direct_in_bounds && width == 1u64 && (strict_length_chain(
+                        program,
+                        workspace,
+                        machine_idx,
+                        block_local_slot,
+                        canonical_index,
+                        collection_val
+                    ) || |compound_proof|::prove(
                         program,
                         facts,
                         verdict,
@@ -2511,7 +2520,7 @@ machine check_index_bounds(
                             right_length: true,
                             ..
                         }
-                    ));
+                    )));
                     match {
                         !in_bounds && !guarded -> {
                             let first: bool8 = |cverdict|::is_ok(verdict);
@@ -9527,7 +9536,7 @@ machine shard2_ssa_transitive_below_len(
 ) -> bool8
     requires block < |check_workspace|::MAX_MACHINE_BLOCKS
 {
-    scan_len_bound_branches(program, facts, workspace, block, collection, index, receiver, 0u64) || (
+    scan_len_bound_branches(program, facts, workspace, verdict, block, collection, index, receiver, 0u64) || (
         receiver != 0u32 && program.guard_count > 0u64 && scan_length_bound_guards(
             program,
             workspace,
@@ -9614,6 +9623,7 @@ machine shard2_ssa_transitive_below_len(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         block: u64,
         collection: u32,
         index: u32,
@@ -9635,12 +9645,12 @@ machine shard2_ssa_transitive_below_len(
                     true -> {
                         mutable atoms: Shard2ConjunctAtoms;
                         shard2_unpack_conjuncts(program, right, positive_dominates, @mutable atoms);
-                        check_len_atoms(program, facts, workspace, block, @atoms, positive_dominates, collection, index, receiver, 0u64)
+                        check_len_atoms(program, facts, workspace, verdict, block, @atoms, positive_dominates, collection, index, receiver, 0u64)
                     }
                 };
                 match branch_matches {
                     true -> true,
-                    false -> scan_len_bound_branches(program, facts, workspace, block, collection, index, receiver, slot + 1u64)
+                    false -> scan_len_bound_branches(program, facts, workspace, verdict, block, collection, index, receiver, slot + 1u64)
                 }
             }
         };
@@ -9651,6 +9661,7 @@ machine shard2_ssa_transitive_below_len(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         block: u64,
         atoms: @Shard2ConjunctAtoms,
         yes: bool8,
@@ -9682,10 +9693,22 @@ machine shard2_ssa_transitive_below_len(
                     rev_lt && is_col_len(program, facts, workspace, lv, collection, receiver) -> true,
                     _ -> false
                 };
-                let match_found: bool8 = mid != 0u32 && dominates_cmp(program, workspace, block, index, mid, strict_length, 0u64);
+                let match_found: bool8 = (mid != 0u32 && dominates_cmp(program, workspace, block, index, mid, strict_length, 0u64)) || ((fwd_lt || fwd_le)
+                    && |measured_length|::covers_index(program, facts, @workspace.history, verdict, collection, index, lv, return_value, fwd_lt))
+                    || ((rev_lt || rev_le) && |measured_length|::covers_index(
+                    program,
+                    facts,
+                    @workspace.history,
+                    verdict,
+                    collection,
+                    index,
+                    return_value,
+                    lv,
+                    rev_lt
+                ));
                 match match_found {
                     true -> true,
-                    false -> check_len_atoms(program, facts, workspace, block, atoms, yes, collection, index, receiver, entry_index + 1u64)
+                    false -> check_len_atoms(program, facts, workspace, verdict, block, atoms, yes, collection, index, receiver, entry_index + 1u64)
                 }
             }
         };
@@ -10512,4 +10535,29 @@ public machine call_result_length_from_guarded_ensures(
         false -> |cverdict|::Interval { .. },
         true -> |guarded_length|::minimum_length(program, facts, verdict, workspace, current, callee, callee_slot, inst, inst_id)
     }
+}
+
+machine strict_length_chain(
+    program: @|lowered_program|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block: u64,
+    index: u32,
+    collection: u32
+) -> bool8
+    requires block < |check_workspace|::MAX_MACHINE_BLOCKS
+{
+    let current: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
+    |projection_order|::ordered(
+        program,
+        @workspace.history,
+        machine_idx,
+        index,
+        collection,
+        true,
+        true,
+        |check_workspace|::branches_slice(workspace),
+        @current.positive,
+        @current.negative
+    )
 }
