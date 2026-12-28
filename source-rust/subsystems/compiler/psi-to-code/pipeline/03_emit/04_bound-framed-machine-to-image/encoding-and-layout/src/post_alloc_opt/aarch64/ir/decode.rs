@@ -50,6 +50,7 @@ pub(crate) enum MemAccess {
     None,
     Load(MemLoc),
     Store(MemLoc),
+    ReadModifyWrite(MemLoc),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -17,6 +17,7 @@ public data ScheduleEntry [copy] {
     cycles_per_issue_quarter_cycles: u16;
     uops: u8;
     execution_port_mask: ExecutionPortMask;
+    secondary_port_mask: ExecutionPortMask;
 }
 
 public data PortPressure [copy] {
@@ -169,7 +170,8 @@ public machine schedule_entry_zero(
         latency_cycles: 0u16,
         cycles_per_issue_quarter_cycles: 0u16,
         uops: 0u8,
-        execution_port_mask: port_mask_empty()
+        execution_port_mask: port_mask_empty(),
+        secondary_port_mask: port_mask_empty()
     }
 }
 
@@ -185,7 +187,41 @@ public machine schedule_entry_new(
         latency_cycles: latency_cycles,
         cycles_per_issue_quarter_cycles: cycles_per_issue_quarter_cycles,
         uops: uops,
-        execution_port_mask: execution_port_mask
+        execution_port_mask: execution_port_mask,
+        secondary_port_mask: port_mask_empty()
+    }
+}
+
+public machine schedule_entry_fused(
+    latency_cycles: u16,
+    cycles_per_issue_quarter_cycles: u16,
+    uops: u8,
+    execution_port_mask: ExecutionPortMask,
+    secondary_port_mask: ExecutionPortMask
+) -> ScheduleEntry
+    reaches none
+{
+    ScheduleEntry {
+        latency_cycles: latency_cycles,
+        cycles_per_issue_quarter_cycles: cycles_per_issue_quarter_cycles,
+        uops: uops,
+        execution_port_mask: execution_port_mask,
+        secondary_port_mask: secondary_port_mask
+    }
+}
+
+public machine schedule_entry_with_secondary_port(
+    entry: ScheduleEntry,
+    secondary_port_mask: ExecutionPortMask
+) -> ScheduleEntry
+    reaches none
+{
+    ScheduleEntry {
+        latency_cycles: entry.latency_cycles,
+        cycles_per_issue_quarter_cycles: entry.cycles_per_issue_quarter_cycles,
+        uops: entry.uops,
+        execution_port_mask: entry.execution_port_mask,
+        secondary_port_mask: secondary_port_mask
     }
 }
 
@@ -200,9 +236,10 @@ public machine schedule_entry_op_cost(
     }
 }
 
-// Per-port pressure contribution in Q12 (twelfths of a cycle).
-// For 3-port and 6-port masks computes exact `uops * 12 / eligible_ports`;
-// for other counts derives from `cycles_per_issue_quarter_cycles * 3`.
+// Per-port pressure contribution in Q12 (twelfths of a cycle) for the primary pipe.
+// Dual-pipe micro-fused entries assign one micro-op across `execution_port_mask`
+// (`ceil(12 / eligible_ports)`); single-pipe entries match the legacy 3/6-port
+// and Q4*3 rules.
 public machine schedule_entry_per_port_twelfth_cycles(
     entry: ScheduleEntry
 ) -> u32
@@ -212,10 +249,40 @@ public machine schedule_entry_per_port_twelfth_cycles(
     let outcome: u32 = match eligible_ports == 0u32 || (entry.uops == 0u8 && entry.cycles_per_issue_quarter_cycles == 0u16) {
         true -> 0u32,
         false ->
-            match eligible_ports == 3u32 || eligible_ports == 6u32 {
-                true -> sat_mul_u32(entry.uops as u32, 12u32) / eligible_ports,
-                false -> sat_mul_u32(entry.cycles_per_issue_quarter_cycles as u32, 3u32)
+            match !port_mask_is_empty(entry.secondary_port_mask) {
+                true -> div_ceil_u32(12u32, eligible_ports),
+                false ->
+                    match eligible_ports == 3u32 || eligible_ports == 6u32 {
+                        true -> sat_mul_u32(entry.uops as u32, 12u32) / eligible_ports,
+                        false -> sat_mul_u32(entry.cycles_per_issue_quarter_cycles as u32, 3u32)
+                    }
             }
+    };
+    outcome
+}
+
+// Per-port pressure contribution in Q12 (twelfths of a cycle) for `secondary_port_mask`.
+public machine schedule_entry_secondary_per_port_twelfth_cycles(
+    entry: ScheduleEntry
+) -> u32
+    reaches none
+{
+    let secondary_ports: u32 = port_mask_port_count(entry.secondary_port_mask);
+    let outcome: u32 = match secondary_ports == 0u32 || (entry.uops == 0u8 && entry.cycles_per_issue_quarter_cycles == 0u16) {
+        true -> 0u32,
+        false -> {
+            let base: u32 = div_ceil_u32(12u32, secondary_ports);
+            match secondary_ports == 1u32 && entry.cycles_per_issue_quarter_cycles > 4u16 {
+                true -> {
+                    let throughput_twelfths: u32 = sat_mul_u32(entry.cycles_per_issue_quarter_cycles as u32, 3u32);
+                    match throughput_twelfths > base {
+                        true -> throughput_twelfths,
+                        false -> base
+                    }
+                },
+                false -> base
+            }
+        }
     };
     outcome
 }
@@ -244,10 +311,15 @@ public machine port_pressure_add_entry_repeated(
         false -> {
             let uop_delta: u32 = sat_mul_u32(entry.uops as u32, count);
             pressure.total_uops = sat_add_u32(pressure.total_uops, uop_delta);
-            let delta: u32 = sat_mul_u32(schedule_entry_per_port_twelfth_cycles(entry), count);
-            match delta == 0u32 {
+            let primary_delta: u32 = sat_mul_u32(schedule_entry_per_port_twelfth_cycles(entry), count);
+            match primary_delta == 0u32 {
                 true -> {},
-                false -> apply_add(pressure, entry.execution_port_mask.bits, delta, 0u64)
+                false -> apply_add(pressure, entry.execution_port_mask.bits, primary_delta, 0u64)
+            };
+            let secondary_delta: u32 = sat_mul_u32(schedule_entry_secondary_per_port_twelfth_cycles(entry), count);
+            match secondary_delta == 0u32 {
+                true -> {},
+                false -> apply_add(pressure, entry.secondary_port_mask.bits, secondary_delta, 0u64)
             }
         }
     };
@@ -298,7 +370,8 @@ public machine port_pressure_add_entry_with_throughput(
         latency_cycles: entry.latency_cycles,
         cycles_per_issue_quarter_cycles: cycles_per_issue_quarter_cycles,
         uops: entry.uops,
-        execution_port_mask: entry.execution_port_mask
+        execution_port_mask: entry.execution_port_mask,
+        secondary_port_mask: entry.secondary_port_mask
     };
     port_pressure_add_entry(pressure, adjusted);
 }
@@ -310,10 +383,15 @@ public machine port_pressure_sub_entry(
     reaches none
 {
     pressure.total_uops = sat_sub_u32(pressure.total_uops, entry.uops as u32);
-    let delta: u32 = schedule_entry_per_port_twelfth_cycles(entry);
-    transition delta == 0u32 {
+    let primary_delta: u32 = schedule_entry_per_port_twelfth_cycles(entry);
+    match primary_delta == 0u32 {
         true -> {},
-        false -> apply_sub(pressure, entry.execution_port_mask.bits, delta, 0u64)
+        false -> apply_sub(pressure, entry.execution_port_mask.bits, primary_delta, 0u64)
+    };
+    let secondary_delta: u32 = schedule_entry_secondary_per_port_twelfth_cycles(entry);
+    transition secondary_delta == 0u32 {
+        true -> {},
+        false -> apply_sub(pressure, entry.secondary_port_mask.bits, secondary_delta, 0u64)
     }
 
     machine apply_sub(
@@ -501,6 +579,46 @@ public machine port_pressure_min_for_mask_twelfth_cycles(
         };
         outcome
     }
+}
+
+public machine port_pressure_max_for_entry_twelfth_cycles(
+    pressure: @PortPressure,
+    entry: ScheduleEntry
+) -> u32
+    reaches none
+{
+    let primary: u32 = port_pressure_max_for_mask_twelfth_cycles(pressure, entry.execution_port_mask);
+    let outcome: u32 = match port_mask_is_empty(entry.secondary_port_mask) {
+        true -> primary,
+        false -> {
+            let secondary: u32 = port_pressure_max_for_mask_twelfth_cycles(pressure, entry.secondary_port_mask);
+            match secondary > primary {
+                true -> secondary,
+                false -> primary
+            }
+        }
+    };
+    outcome
+}
+
+public machine port_pressure_min_for_entry_twelfth_cycles(
+    pressure: @PortPressure,
+    entry: ScheduleEntry
+) -> u32
+    reaches none
+{
+    let primary: u32 = port_pressure_min_for_mask_twelfth_cycles(pressure, entry.execution_port_mask);
+    let outcome: u32 = match port_mask_is_empty(entry.secondary_port_mask) {
+        true -> primary,
+        false -> {
+            let secondary: u32 = port_pressure_min_for_mask_twelfth_cycles(pressure, entry.secondary_port_mask);
+            match secondary > primary {
+                true -> secondary,
+                false -> primary
+            }
+        }
+    };
+    outcome
 }
 
 // Bottleneck issue time in quarter-cycles:

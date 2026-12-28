@@ -1,9 +1,13 @@
 // Conservative x86-64 instruction decoder for post-allocation latency list
 // scheduling and liveness; recognizes hot-loop GPR ALU, `mov`, `lea`, `imul`,
-// shift, and base+disp load/store forms with exact `RFLAGS` tracking and treats
-// everything else as `DecodedInsn::BARRIER`.
+// shift, base+disp load/store/RMW, and VEX (`0xC5`/`0xC4`) SIMD forms with
+// exact `RFLAGS` and XMM/YMM tracking, failing closed to `DecodedInsn::BARRIER`
+// on unknown opcodes, RIP-relative addressing, and EVEX opmasks.
 
-use crate::post_alloc_opt::aarch64::decode::{DecodedInsn, MemAccess, MemLoc, REG_FLAGS, RegMask};
+use crate::post_alloc_opt::aarch64::decode::{
+    DecodedInsn, MemAccess, MemLoc, REG_FLAGS, RegMask, simd_reg,
+};
+use crate::post_alloc_opt::x86::peephole::{MemAddr, VexPrefix};
 use selected_instruction_analyses::simd_cost::MicroarchModel;
 use selected_instructions::InstructionSchedulingClass;
 
@@ -184,10 +188,13 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
     if bytes.is_empty() {
         return DecodedInsn::BARRIER;
     }
+    if matches!(bytes[0], 0xc4 | 0xc5) {
+        return decode_vex_x86_64(bytes, model);
+    }
     let mut index = 0;
     let mut rex = 0_u8;
     // Only accept optional 0x66 (operand-size) followed by optional single REX.
-    // Reject LOCK (0xf0), REP (0xf2/0xf3), segment overrides, and VEX/EVEX as barriers.
+    // Reject LOCK (0xf0), REP (0xf2/0xf3), segment overrides, and EVEX (0x62) as barriers.
     let has_66 = bytes[index] == 0x66;
     if has_66 {
         index += 1;
@@ -291,7 +298,7 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                     x86_gpr(reg) | reads,
                     x86_gpr(reg) | REG_FLAGS,
                     MemAccess::Load(loc),
-                    InstructionSchedulingClass::ScalarLoad,
+                    InstructionSchedulingClass::ScalarMulMem,
                     model,
                 ),
             };
@@ -536,11 +543,17 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                         x86_gpr(reg) | REG_FLAGS
                     },
                     MemAccess::Load(loc),
-                    InstructionSchedulingClass::ScalarLoad,
+                    InstructionSchedulingClass::ScalarAluMem,
                     model,
                 )
             }
-            RmOperand::Mem { .. } => DecodedInsn::BARRIER,
+            RmOperand::Mem { reads, loc } => DecodedInsn::memory_classed(
+                reads | x86_gpr(reg),
+                REG_FLAGS,
+                MemAccess::ReadModifyWrite(loc),
+                InstructionSchedulingClass::ScalarRmwMem,
+                model,
+            ),
         };
     }
 
@@ -583,7 +596,7 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
         );
     }
 
-    // Only CMP and TEST can read memory here without writing it.
+    // Immediate ALU (`0x81`/`0x83`), shift (`0xc1`), and `test` (`0xf7 /0`).
     if matches!(opcode, 0x81 | 0x83 | 0xc1 | 0xf7) {
         let immediate_length = if matches!(opcode, 0x81 | 0xf7) { 4 } else { 1 };
         let size = if rex & 8 != 0 { 8 } else { 4 };
@@ -605,13 +618,25 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                     reads,
                     REG_FLAGS,
                     MemAccess::Load(loc),
-                    InstructionSchedulingClass::ScalarLoad,
+                    InstructionSchedulingClass::ScalarAluMem,
                     model,
                 ),
             };
         }
-        let RmOperand::Reg(rm_reg) = rm else {
-            return DecodedInsn::BARRIER;
+        let rm_reg = match rm {
+            RmOperand::Reg(register) => register,
+            RmOperand::Mem { reads, loc }
+                if matches!(opcode, 0x81 | 0x83) && matches!(subop, 0 | 1 | 4 | 5 | 6) =>
+            {
+                return DecodedInsn::memory_classed(
+                    reads,
+                    REG_FLAGS,
+                    MemAccess::ReadModifyWrite(loc),
+                    InstructionSchedulingClass::ScalarRmwMem,
+                    model,
+                );
+            }
+            RmOperand::Mem { .. } => return DecodedInsn::BARRIER,
         };
         if opcode == 0xc1 && !matches!(subop, 4 | 5 | 7) {
             return DecodedInsn::BARRIER;
@@ -658,13 +683,815 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                 reads,
                 x86_gpr(reg) | REG_FLAGS,
                 MemAccess::Load(loc),
-                InstructionSchedulingClass::ScalarLoad,
+                InstructionSchedulingClass::ScalarMulMem,
                 model,
             ),
         };
     }
 
     DecodedInsn::BARRIER
+}
+
+fn mem_addr_to_loc(address: &MemAddr, access_size: u8) -> (RegMask, MemLoc) {
+    let reads = RegMask::from(address.gpr_reads());
+    let base_only = if let Some(sib) = address.sib {
+        let base_low = sib & 7;
+        let index_register = ((sib >> 3) & 7) | (address.rex_x << 3);
+        if (address.mod_bits == 0 && base_low == 5) || index_register != 4 {
+            None
+        } else {
+            Some(base_low | (address.rex_b << 3))
+        }
+    } else {
+        Some(address.rm_low | (address.rex_b << 3))
+    };
+    let loc = match base_only {
+        Some(base) => {
+            let offset = match address.disp_len {
+                0 => 0_i64,
+                1 => i64::from(address.disp[0] as i8),
+                4 => i64::from(i32::from_le_bytes(address.disp)),
+                _ => return (reads, MemLoc::Unknown),
+            };
+            MemLoc::BaseOffset {
+                base,
+                offset,
+                size: access_size,
+            }
+        }
+        None => MemLoc::Unknown,
+    };
+    (reads, loc)
+}
+
+/// Decode a VEX (`0xC5`/`0xC4`) SIMD instruction into exact `simd_reg` (`32..=47`)
+/// and GPR address masks, `MemAccess`, and `InstructionSchedulingClass` (including
+/// split-port load+op memory-operand classes). Fails closed to `DecodedInsn::BARRIER`
+/// on EVEX, `vzeroupper`, RIP-relative memory operands, or unknown opcodes.
+fn decode_vex_x86_64(bytes: &[u8], model: &MicroarchModel) -> DecodedInsn {
+    let Some(vex) = VexPrefix::parse(bytes) else {
+        return DecodedInsn::BARRIER;
+    };
+    if vex.evex {
+        return DecodedInsn::BARRIER;
+    }
+    let Some(&modrm) = bytes.get(vex.modrm_idx) else {
+        return DecodedInsn::BARRIER;
+    };
+    let is_reg = (modrm >> 6) == 3;
+    let register = ((modrm >> 3) & 7) | (vex.r << 3);
+    let rm_register = if is_reg { vex.rm_register(modrm) } else { 0 };
+    let vec_bytes = vex.vector_bytes();
+
+    let reg_len_ok = |expected_imm: usize| vex.modrm_idx + 1 + expected_imm == bytes.len();
+    let parse_mem = |access_size: u8, expected_imm: usize| -> Option<(RegMask, MemLoc)> {
+        let (_, address, end) = MemAddr::parse(bytes, vex.modrm_idx, vex.x, vex.b)?;
+        if end + expected_imm != bytes.len() {
+            return None;
+        }
+        Some(mem_addr_to_loc(&address, access_size))
+    };
+
+    // Helper for 2-operand unary VEX ops (`vvvv == 0`): reads `rm` (vec or mem), writes `reg`.
+    let decode_unary = |access_size: u8,
+                        expected_imm: usize,
+                        reg_class: InstructionSchedulingClass,
+                        mem_class: InstructionSchedulingClass|
+     -> DecodedInsn {
+        if vex.vvvv != 0 {
+            return DecodedInsn::BARRIER;
+        }
+        if is_reg {
+            if !reg_len_ok(expected_imm) {
+                return DecodedInsn::BARRIER;
+            }
+            DecodedInsn::pure_classed(
+                simd_reg(u32::from(rm_register)),
+                simd_reg(u32::from(register)),
+                reg_class,
+                model,
+            )
+        } else {
+            let Some((mem_reads, loc)) = parse_mem(access_size, expected_imm) else {
+                return DecodedInsn::BARRIER;
+            };
+            DecodedInsn::memory_classed(
+                mem_reads,
+                simd_reg(u32::from(register)),
+                MemAccess::Load(loc),
+                mem_class,
+                model,
+            )
+        }
+    };
+
+    // Helper for 3-operand VEX ops: reads `vvvv` and `rm` (vec or mem), writes `reg`.
+    let decode_binary = |access_size: u8,
+                         expected_imm: usize,
+                         reg_class: InstructionSchedulingClass,
+                         mem_class: InstructionSchedulingClass|
+     -> DecodedInsn {
+        if is_reg {
+            if !reg_len_ok(expected_imm) {
+                return DecodedInsn::BARRIER;
+            }
+            DecodedInsn::pure_classed(
+                simd_reg(u32::from(vex.vvvv)) | simd_reg(u32::from(rm_register)),
+                simd_reg(u32::from(register)),
+                reg_class,
+                model,
+            )
+        } else {
+            let Some((mem_reads, loc)) = parse_mem(access_size, expected_imm) else {
+                return DecodedInsn::BARRIER;
+            };
+            DecodedInsn::memory_classed(
+                simd_reg(u32::from(vex.vvvv)) | mem_reads,
+                simd_reg(u32::from(register)),
+                MemAccess::Load(loc),
+                mem_class,
+                model,
+            )
+        }
+    };
+
+    // Packed FMA (`vfmadd*`/`vfmsub*`/`vfnmadd*`/`vfnmsub*` ps/pd): reads `reg`, `vvvv`, and `rm`.
+    if vex.packed_fma() {
+        let base_reads = simd_reg(u32::from(register)) | simd_reg(u32::from(vex.vvvv));
+        return if is_reg {
+            if !reg_len_ok(0) {
+                return DecodedInsn::BARRIER;
+            }
+            DecodedInsn::pure_classed(
+                base_reads | simd_reg(u32::from(rm_register)),
+                simd_reg(u32::from(register)),
+                InstructionSchedulingClass::VecFpFma,
+                model,
+            )
+        } else {
+            let Some((mem_reads, loc)) = parse_mem(vec_bytes, 0) else {
+                return DecodedInsn::BARRIER;
+            };
+            DecodedInsn::memory_classed(
+                base_reads | mem_reads,
+                simd_reg(u32::from(register)),
+                MemAccess::Load(loc),
+                InstructionSchedulingClass::VecFpFmaMem,
+                model,
+            )
+        };
+    }
+
+    match vex.map {
+        1 => match vex.opcode {
+            // Full-vector loads/copies (`vmovups/upd/aps/apd/dqa/dqu`) and scalar `vmovss`/`vmovsd`.
+            0x10 | 0x28 if matches!(vex.pp, 0 | 1) => {
+                if vex.vvvv != 0 {
+                    return DecodedInsn::BARRIER;
+                }
+                decode_unary(
+                    vec_bytes,
+                    0,
+                    InstructionSchedulingClass::VecCopy,
+                    InstructionSchedulingClass::VecLoad,
+                )
+            }
+            0x6f if matches!(vex.pp, 1 | 2) => decode_unary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecCopy,
+                InstructionSchedulingClass::VecLoad,
+            ),
+            0x10 if matches!(vex.pp, 2 | 3) => {
+                let scalar_size = if vex.pp == 2 { 4 } else { 8 };
+                if is_reg {
+                    if !reg_len_ok(0) {
+                        return DecodedInsn::BARRIER;
+                    }
+                    DecodedInsn::pure_classed(
+                        simd_reg(u32::from(vex.vvvv)) | simd_reg(u32::from(rm_register)),
+                        simd_reg(u32::from(register)),
+                        InstructionSchedulingClass::VecShuffleInLane,
+                        model,
+                    )
+                } else if vex.vvvv == 0 {
+                    let Some((mem_reads, loc)) = parse_mem(scalar_size, 0) else {
+                        return DecodedInsn::BARRIER;
+                    };
+                    DecodedInsn::memory_classed(
+                        mem_reads,
+                        simd_reg(u32::from(register)),
+                        MemAccess::Load(loc),
+                        InstructionSchedulingClass::VecLoad,
+                        model,
+                    )
+                } else {
+                    DecodedInsn::BARRIER
+                }
+            }
+            // Full-vector stores/copies (`vmovups/upd/aps/apd/dqa/dqu/ntdq`) and scalar `vmovss`/`vmovsd` stores.
+            0x11 | 0x29 if matches!(vex.pp, 0 | 1) => {
+                if vex.vvvv != 0 {
+                    return DecodedInsn::BARRIER;
+                }
+                if is_reg {
+                    if !reg_len_ok(0) {
+                        return DecodedInsn::BARRIER;
+                    }
+                    DecodedInsn::pure_classed(
+                        simd_reg(u32::from(register)),
+                        simd_reg(u32::from(rm_register)),
+                        InstructionSchedulingClass::VecCopy,
+                        model,
+                    )
+                } else {
+                    let Some((mem_reads, loc)) = parse_mem(vec_bytes, 0) else {
+                        return DecodedInsn::BARRIER;
+                    };
+                    DecodedInsn::memory_classed(
+                        simd_reg(u32::from(register)) | mem_reads,
+                        0,
+                        MemAccess::Store(loc),
+                        InstructionSchedulingClass::VecStore,
+                        model,
+                    )
+                }
+            }
+            0x7f if matches!(vex.pp, 1 | 2) => {
+                if vex.vvvv != 0 {
+                    return DecodedInsn::BARRIER;
+                }
+                if is_reg {
+                    if !reg_len_ok(0) {
+                        return DecodedInsn::BARRIER;
+                    }
+                    DecodedInsn::pure_classed(
+                        simd_reg(u32::from(register)),
+                        simd_reg(u32::from(rm_register)),
+                        InstructionSchedulingClass::VecCopy,
+                        model,
+                    )
+                } else {
+                    let Some((mem_reads, loc)) = parse_mem(vec_bytes, 0) else {
+                        return DecodedInsn::BARRIER;
+                    };
+                    DecodedInsn::memory_classed(
+                        simd_reg(u32::from(register)) | mem_reads,
+                        0,
+                        MemAccess::Store(loc),
+                        InstructionSchedulingClass::VecStore,
+                        model,
+                    )
+                }
+            }
+            0xe7 if vex.pp == 1 && !is_reg && vex.vvvv == 0 => {
+                let Some((mem_reads, loc)) = parse_mem(vec_bytes, 0) else {
+                    return DecodedInsn::BARRIER;
+                };
+                DecodedInsn::memory_classed(
+                    simd_reg(u32::from(register)) | mem_reads,
+                    0,
+                    MemAccess::Store(loc),
+                    InstructionSchedulingClass::VecStore,
+                    model,
+                )
+            }
+            0x11 if matches!(vex.pp, 2 | 3) => {
+                let scalar_size = if vex.pp == 2 { 4 } else { 8 };
+                if is_reg {
+                    if !reg_len_ok(0) {
+                        return DecodedInsn::BARRIER;
+                    }
+                    DecodedInsn::pure_classed(
+                        simd_reg(u32::from(vex.vvvv)) | simd_reg(u32::from(register)),
+                        simd_reg(u32::from(rm_register)),
+                        InstructionSchedulingClass::VecShuffleInLane,
+                        model,
+                    )
+                } else if vex.vvvv == 0 {
+                    let Some((mem_reads, loc)) = parse_mem(scalar_size, 0) else {
+                        return DecodedInsn::BARRIER;
+                    };
+                    DecodedInsn::memory_classed(
+                        simd_reg(u32::from(register)) | mem_reads,
+                        0,
+                        MemAccess::Store(loc),
+                        InstructionSchedulingClass::VecStore,
+                        model,
+                    )
+                } else {
+                    DecodedInsn::BARRIER
+                }
+            }
+            // Half-vector loads (`vmovlps/lpd/hps/hpd`) merge 8 bytes from memory with `vvvv`.
+            0x12 | 0x16 if matches!(vex.pp, 0 | 1) && !is_reg => {
+                let Some((mem_reads, loc)) = parse_mem(8, 0) else {
+                    return DecodedInsn::BARRIER;
+                };
+                DecodedInsn::memory_classed(
+                    simd_reg(u32::from(vex.vvvv)) | mem_reads,
+                    simd_reg(u32::from(register)),
+                    MemAccess::Load(loc),
+                    InstructionSchedulingClass::VecShuffleInLaneMem,
+                    model,
+                )
+            }
+            // Half-vector stores (`vmovlps/lpd/hps/hpd`).
+            0x13 | 0x17 if matches!(vex.pp, 0 | 1) && !is_reg && vex.vvvv == 0 => {
+                let Some((mem_reads, loc)) = parse_mem(8, 0) else {
+                    return DecodedInsn::BARRIER;
+                };
+                DecodedInsn::memory_classed(
+                    simd_reg(u32::from(register)) | mem_reads,
+                    0,
+                    MemAccess::Store(loc),
+                    InstructionSchedulingClass::VecStore,
+                    model,
+                )
+            }
+            // `vmovd`/`vmovq` GPR/mem -> XMM (`map 1, pp=1, 0x6e`).
+            0x6e if vex.pp == 1 && vex.vvvv == 0 => {
+                if is_reg {
+                    if !reg_len_ok(0) {
+                        return DecodedInsn::BARRIER;
+                    }
+                    DecodedInsn::pure_classed(
+                        x86_gpr(rm_register),
+                        simd_reg(u32::from(register)),
+                        InstructionSchedulingClass::VecGprTransfer,
+                        model,
+                    )
+                } else {
+                    let size = if vex.w != 0 { 8 } else { 4 };
+                    let Some((mem_reads, loc)) = parse_mem(size, 0) else {
+                        return DecodedInsn::BARRIER;
+                    };
+                    DecodedInsn::memory_classed(
+                        mem_reads,
+                        simd_reg(u32::from(register)),
+                        MemAccess::Load(loc),
+                        InstructionSchedulingClass::VecLoad,
+                        model,
+                    )
+                }
+            }
+            // `vmovd`/`vmovq` XMM -> GPR/mem (`map 1, pp=1, 0x7e`) and `vmovq` XMM/m64 -> XMM (`pp=2, 0x7e`).
+            0x7e if vex.pp == 1 && vex.vvvv == 0 => {
+                if is_reg {
+                    if !reg_len_ok(0) {
+                        return DecodedInsn::BARRIER;
+                    }
+                    DecodedInsn::pure_classed(
+                        simd_reg(u32::from(register)),
+                        x86_gpr(rm_register),
+                        InstructionSchedulingClass::VecGprTransfer,
+                        model,
+                    )
+                } else {
+                    let size = if vex.w != 0 { 8 } else { 4 };
+                    let Some((mem_reads, loc)) = parse_mem(size, 0) else {
+                        return DecodedInsn::BARRIER;
+                    };
+                    DecodedInsn::memory_classed(
+                        simd_reg(u32::from(register)) | mem_reads,
+                        0,
+                        MemAccess::Store(loc),
+                        InstructionSchedulingClass::VecStore,
+                        model,
+                    )
+                }
+            }
+            0x7e if vex.pp == 2 && vex.vvvv == 0 => decode_unary(
+                8,
+                0,
+                InstructionSchedulingClass::VecCopy,
+                InstructionSchedulingClass::VecLoad,
+            ),
+            // `vmovq` XMM -> XMM/m64 (`map 1, pp=1, 0xd6`).
+            0xd6 if vex.pp == 1 && vex.vvvv == 0 => {
+                if is_reg {
+                    if !reg_len_ok(0) {
+                        return DecodedInsn::BARRIER;
+                    }
+                    DecodedInsn::pure_classed(
+                        simd_reg(u32::from(register)),
+                        simd_reg(u32::from(rm_register)),
+                        InstructionSchedulingClass::VecCopy,
+                        model,
+                    )
+                } else {
+                    let Some((mem_reads, loc)) = parse_mem(8, 0) else {
+                        return DecodedInsn::BARRIER;
+                    };
+                    DecodedInsn::memory_classed(
+                        simd_reg(u32::from(register)) | mem_reads,
+                        0,
+                        MemAccess::Store(loc),
+                        InstructionSchedulingClass::VecStore,
+                        model,
+                    )
+                }
+            }
+            // `vpmovmskb r32/r64, xmm/ymm`.
+            0xd7 if vex.pp == 1 && is_reg && vex.vvvv == 0 && reg_len_ok(0) => {
+                DecodedInsn::pure_classed(
+                    simd_reg(u32::from(rm_register)),
+                    x86_gpr(register),
+                    InstructionSchedulingClass::VecGprTransfer,
+                    model,
+                )
+            }
+            // Bitwise FP logic (`vandps/pd`, `vandnps/pd`, `vorps/pd`, `vxorps/pd`).
+            0x57 if matches!(vex.pp, 0 | 1)
+                && is_reg
+                && vex.vvvv == rm_register
+                && reg_len_ok(0) =>
+            {
+                DecodedInsn::pure_classed(
+                    0,
+                    simd_reg(u32::from(register)),
+                    InstructionSchedulingClass::VecZero,
+                    model,
+                )
+            }
+            0x54..=0x57 if matches!(vex.pp, 0 | 1) => decode_binary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecIntAlu,
+                InstructionSchedulingClass::VecIntAluMem,
+            ),
+            // Floating-point arithmetic (`vadd/vmul/vsub/vmin/vdiv/vmax ps/pd/ss/sd`).
+            0x58 | 0x5c | 0x5d | 0x5f => {
+                let (access_size, reg_class, mem_class) = match vex.pp {
+                    0 => (
+                        vec_bytes,
+                        InstructionSchedulingClass::VecF32Alu,
+                        InstructionSchedulingClass::VecF32AluMem,
+                    ),
+                    1 => (
+                        vec_bytes,
+                        InstructionSchedulingClass::VecF64Alu,
+                        InstructionSchedulingClass::VecF64AluMem,
+                    ),
+                    2 => (
+                        4,
+                        InstructionSchedulingClass::VecF32Alu,
+                        InstructionSchedulingClass::VecF32AluMem,
+                    ),
+                    _ => (
+                        8,
+                        InstructionSchedulingClass::VecF64Alu,
+                        InstructionSchedulingClass::VecF64AluMem,
+                    ),
+                };
+                decode_binary(access_size, 0, reg_class, mem_class)
+            }
+            0x59 => {
+                let (access_size, reg_class, mem_class) = match vex.pp {
+                    0 => (
+                        vec_bytes,
+                        InstructionSchedulingClass::VecF32Mul,
+                        InstructionSchedulingClass::VecF32MulMem,
+                    ),
+                    1 => (
+                        vec_bytes,
+                        InstructionSchedulingClass::VecF64Mul,
+                        InstructionSchedulingClass::VecF64MulMem,
+                    ),
+                    2 => (
+                        4,
+                        InstructionSchedulingClass::VecF32Mul,
+                        InstructionSchedulingClass::VecF32MulMem,
+                    ),
+                    _ => (
+                        8,
+                        InstructionSchedulingClass::VecF64Mul,
+                        InstructionSchedulingClass::VecF64MulMem,
+                    ),
+                };
+                decode_binary(access_size, 0, reg_class, mem_class)
+            }
+            0x5e => {
+                let access_size = match vex.pp {
+                    2 => 4,
+                    3 => 8,
+                    _ => vec_bytes,
+                };
+                decode_binary(
+                    access_size,
+                    0,
+                    InstructionSchedulingClass::VecFpDiv,
+                    InstructionSchedulingClass::VecFpDivMem,
+                )
+            }
+            // Floating-point / integer conversions (`vcvt*`).
+            0x5a => match vex.pp {
+                0 => decode_unary(
+                    vec_bytes / 2,
+                    0,
+                    InstructionSchedulingClass::VecConvert,
+                    InstructionSchedulingClass::VecConvertMem,
+                ),
+                1 => decode_unary(
+                    vec_bytes,
+                    0,
+                    InstructionSchedulingClass::VecConvert,
+                    InstructionSchedulingClass::VecConvertMem,
+                ),
+                2 => decode_binary(
+                    4,
+                    0,
+                    InstructionSchedulingClass::VecConvert,
+                    InstructionSchedulingClass::VecConvertMem,
+                ),
+                _ => decode_binary(
+                    8,
+                    0,
+                    InstructionSchedulingClass::VecConvert,
+                    InstructionSchedulingClass::VecConvertMem,
+                ),
+            },
+            0x5b if matches!(vex.pp, 0..=2) => decode_unary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecConvert,
+                InstructionSchedulingClass::VecConvertMem,
+            ),
+            0xe6 if matches!(vex.pp, 1..=3) => {
+                let access_size = if vex.pp == 2 {
+                    vec_bytes / 2
+                } else {
+                    vec_bytes
+                };
+                decode_unary(
+                    access_size,
+                    0,
+                    InstructionSchedulingClass::VecConvert,
+                    InstructionSchedulingClass::VecConvertMem,
+                )
+            }
+            // In-lane immediate shuffles (`vpshufd`/`vpshuflw`/`vpshufhw`).
+            0x70 if matches!(vex.pp, 1..=3) => decode_unary(
+                vec_bytes,
+                1,
+                InstructionSchedulingClass::VecShuffleInLane,
+                InstructionSchedulingClass::VecShuffleInLaneMem,
+            ),
+            // Immediate packed integer shifts (`vpsll*/vpsrl*/vpsra*/vpslldq/vpsrldq`).
+            0x71..=0x73 if vex.pp == 1 && is_reg && reg_len_ok(1) => {
+                let subop = (modrm >> 3) & 7;
+                let valid_subop = match vex.opcode {
+                    0x71 | 0x72 => matches!(subop, 2 | 4 | 6),
+                    0x73 => matches!(subop, 2 | 3 | 6 | 7),
+                    _ => false,
+                };
+                if !valid_subop {
+                    return DecodedInsn::BARRIER;
+                }
+                DecodedInsn::pure_classed(
+                    simd_reg(u32::from(rm_register)),
+                    simd_reg(u32::from(vex.vvvv)),
+                    InstructionSchedulingClass::VecShift,
+                    model,
+                )
+            }
+            // `vshufps`/`vshufpd`.
+            0xc6 if matches!(vex.pp, 0 | 1) => decode_binary(
+                vec_bytes,
+                1,
+                InstructionSchedulingClass::VecShuffleInLane,
+                InstructionSchedulingClass::VecShuffleInLaneMem,
+            ),
+            // `vpxor` zero-idiom (`vpxor reg, src, src`).
+            0xef if vex.pp == 1 && is_reg && vex.vvvv == rm_register && reg_len_ok(0) => {
+                DecodedInsn::pure_classed(
+                    0,
+                    simd_reg(u32::from(register)),
+                    InstructionSchedulingClass::VecZero,
+                    model,
+                )
+            }
+            // Packed integer unpack (`vpunpck*`).
+            0x60..=0x62 | 0x68..=0x6a | 0x6c | 0x6d if vex.pp == 1 => decode_binary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecShuffleInLane,
+                InstructionSchedulingClass::VecShuffleInLaneMem,
+            ),
+            // Packed integer narrow/pack (`vpacksswb`, `vpackuswb`, `vpackssdw`).
+            0x63 | 0x67 | 0x6b if vex.pp == 1 => decode_binary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecNarrow,
+                InstructionSchedulingClass::VecNarrowMem,
+            ),
+            // Packed integer saturating add/sub (`vpaddsb/sw/usb/usw`, `vpsubsb/sw/usb/usw`).
+            0xd8 | 0xd9 | 0xdc | 0xdd | 0xe8 | 0xe9 | 0xec | 0xed if vex.pp == 1 => decode_binary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecSatAlu,
+                InstructionSchedulingClass::VecSatAluMem,
+            ),
+            // Packed 16-bit integer multiply and `vpmuludq`.
+            0xd5 | 0xe4 | 0xe5 | 0xf4 if vex.pp == 1 => decode_binary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecMulI16,
+                InstructionSchedulingClass::VecMulI16Mem,
+            ),
+            // `vpmaddwd`.
+            0xf5 if vex.pp == 1 => decode_binary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecMlaI16,
+                InstructionSchedulingClass::VecMlaI16Mem,
+            ),
+            // General packed integer ALU / compare / bitwise / min / max / avg / sad.
+            0x64..=0x66
+            | 0x74..=0x76
+            | 0xd4
+            | 0xda
+            | 0xdb
+            | 0xde
+            | 0xdf
+            | 0xe0
+            | 0xe3
+            | 0xea
+            | 0xeb
+            | 0xee
+            | 0xef
+            | 0xf6
+            | 0xf8..=0xfe
+                if vex.pp == 1 =>
+            {
+                decode_binary(
+                    vec_bytes,
+                    0,
+                    InstructionSchedulingClass::VecIntAlu,
+                    InstructionSchedulingClass::VecIntAluMem,
+                )
+            }
+            _ => DecodedInsn::BARRIER,
+        },
+        2 if vex.pp == 1 => match vex.opcode {
+            // `vpshufb`.
+            0x00 => decode_binary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecShuffleInLane,
+                InstructionSchedulingClass::VecShuffleInLaneMem,
+            ),
+            // `vpmaddubsw`.
+            0x04 => decode_binary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecMlaI16,
+                InstructionSchedulingClass::VecMlaI16Mem,
+            ),
+            // `vpmulhrsw`.
+            0x0b => decode_binary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecMulI16,
+                InstructionSchedulingClass::VecMulI16Mem,
+            ),
+            // Cross-lane permutes (`vpermps`, `vpermd`).
+            0x16 | 0x36 => decode_binary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecPermuteCrossLane,
+                InstructionSchedulingClass::VecPermuteCrossLaneMem,
+            ),
+            // Broadcasts (`vbroadcastss/sd/f128`, `vpbroadcastb/w/d/q/i128`).
+            0x18 | 0x19 | 0x58 | 0x59 | 0x78 | 0x79 => {
+                let access_size = match vex.opcode {
+                    0x78 => 1,
+                    0x79 => 2,
+                    0x18 | 0x58 => 4,
+                    _ => 8,
+                };
+                decode_unary(
+                    access_size,
+                    0,
+                    InstructionSchedulingClass::VecShuffleInLane,
+                    InstructionSchedulingClass::VecBroadcastMem,
+                )
+            }
+            0x1a | 0x5a if !is_reg => decode_unary(
+                16,
+                0,
+                InstructionSchedulingClass::VecShuffleInLane,
+                InstructionSchedulingClass::VecBroadcastMem,
+            ),
+            // Packed integer abs (`vpabsb/w/d`).
+            0x1c..=0x1e => decode_unary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecIntAlu,
+                InstructionSchedulingClass::VecIntAluMem,
+            ),
+            // Widening sign/zero extensions (`vpmovsx*`/`vpmovzx*`) with exact sub-vector memory width.
+            0x20..=0x25 | 0x30..=0x35 => {
+                let access_size = match vex.opcode & 0x0f {
+                    0x0 | 0x3 | 0x5 => vec_bytes / 2,
+                    0x1 | 0x4 => vec_bytes / 4,
+                    _ => vec_bytes / 8,
+                };
+                decode_unary(
+                    access_size,
+                    0,
+                    InstructionSchedulingClass::VecWiden,
+                    InstructionSchedulingClass::VecWidenMem,
+                )
+            }
+            // `vpackusdw`.
+            0x2b => decode_binary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecNarrow,
+                InstructionSchedulingClass::VecNarrowMem,
+            ),
+            // `vpmulld`.
+            0x40 => decode_binary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecMulI32,
+                InstructionSchedulingClass::VecMulI32Mem,
+            ),
+            // Variable shifts (`vpsrlvd/q`, `vpsravd`, `vpsllvd/q`).
+            0x45..=0x47 => decode_binary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecShift,
+                InstructionSchedulingClass::VecShiftMem,
+            ),
+            // Packed integer compare / min / max (`vpcmpeqq`, `vpcmpgtq`, `vpmin*`, `vpmax*`).
+            0x29 | 0x37..=0x3f => decode_binary(
+                vec_bytes,
+                0,
+                InstructionSchedulingClass::VecIntAlu,
+                InstructionSchedulingClass::VecIntAluMem,
+            ),
+            _ => DecodedInsn::BARRIER,
+        },
+        3 if vex.pp == 1 => match vex.opcode {
+            // `vpermq`/`vpermpd`.
+            0x00 | 0x01 => decode_unary(
+                vec_bytes,
+                1,
+                InstructionSchedulingClass::VecPermuteCrossLane,
+                InstructionSchedulingClass::VecPermuteCrossLaneMem,
+            ),
+            // `vperm2i128`.
+            0x46 => decode_binary(
+                vec_bytes,
+                1,
+                InstructionSchedulingClass::VecPermuteCrossLane,
+                InstructionSchedulingClass::VecPermuteCrossLaneMem,
+            ),
+            // `vpblendd`, `vpblendw`, `vpalignr`.
+            0x02 | 0x0e | 0x0f => decode_binary(
+                vec_bytes,
+                1,
+                InstructionSchedulingClass::VecShuffleInLane,
+                InstructionSchedulingClass::VecShuffleInLaneMem,
+            ),
+            // `vinsertf128`/`vinserti128` (memory operand is always 16 bytes).
+            0x18 | 0x38 => decode_binary(
+                16,
+                1,
+                InstructionSchedulingClass::VecLaneInsertReg,
+                InstructionSchedulingClass::VecLaneInsertMem,
+            ),
+            // `vextractf128`/`vextracti128` (memory operand is always 16 bytes).
+            0x19 | 0x39 if vex.vvvv == 0 => {
+                if is_reg {
+                    if !reg_len_ok(1) {
+                        return DecodedInsn::BARRIER;
+                    }
+                    DecodedInsn::pure_classed(
+                        simd_reg(u32::from(register)),
+                        simd_reg(u32::from(rm_register)),
+                        InstructionSchedulingClass::VecLaneExtractReg,
+                        model,
+                    )
+                } else {
+                    let Some((mem_reads, loc)) = parse_mem(16, 1) else {
+                        return DecodedInsn::BARRIER;
+                    };
+                    DecodedInsn::memory_classed(
+                        simd_reg(u32::from(register)) | mem_reads,
+                        0,
+                        MemAccess::Store(loc),
+                        InstructionSchedulingClass::VecLaneExtractMem,
+                        model,
+                    )
+                }
+            }
+            _ => DecodedInsn::BARRIER,
+        },
+        _ => DecodedInsn::BARRIER,
+    }
 }
 
 enum RmOperand {

@@ -133,13 +133,21 @@ pub(super) fn is_vec_dead_from(
     vec_register: u8,
 ) -> bool {
     let bit = 1u32 << vec_register;
+    let simd_bit = 1u128 << (32 + u32::from(vec_register));
     for row in &region[start..] {
         if row.bytes.is_empty() {
             continue;
         }
         let decoded = decode_x86_64(&row.bytes);
         if !decoded.is_barrier {
-            // Pure GPR instruction does not read or write XMM/YMM/ZMM registers.
+            // Decoded instructions may be GPR-only or VEX SIMD (`32..=47`); check
+            // vector read/write masks before skipping.
+            if (decoded.reads & simd_bit) != 0 {
+                return false;
+            }
+            if (decoded.writes & simd_bit) != 0 {
+                return true;
+            }
             continue;
         }
         if let Some((reads, writes)) = decode_vex_vec_use_def(&row.bytes) {

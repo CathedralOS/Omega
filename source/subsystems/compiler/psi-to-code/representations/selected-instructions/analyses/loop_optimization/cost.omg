@@ -371,6 +371,8 @@ public machine loop_simd_profile_x86_64_zen4(
         narrow: raw.narrow,
         widen: raw.widen,
         widen_high: raw.widen_high,
+        vec_load: raw.vec_load,
+        scalar_select: raw.scalar_select,
         loads: 3u32,
         stores: 2u32,
         transfers: 3u32,
@@ -537,6 +539,7 @@ public machine profile_shuffle_schedule_entry(
         reaches none
     {
         let fp12: |port_model|::ExecutionPortMask = mask2(1u8, 2u8);
+        let agu_load: |port_model|::ExecutionPortMask = |port_model|::port_mask_union(mask2(4u8, 5u8), |port_model|::port_mask_single(6u8));
         let agu_store: |port_model|::ExecutionPortMask = mask2(4u8, 5u8);
         let outcome: |port_model|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE {
             true -> |port_model|::schedule_entry_new(1u16, 2u16, 1u8, fp12),
@@ -548,10 +551,10 @@ public machine profile_shuffle_schedule_entry(
                             true -> |port_model|::schedule_entry_new(3u16, 2u16, 1u8, fp12),
                             false ->
                                 match sched_class == SCHED_VEC_LANE_INSERT_MEM {
-                                    true -> |port_model|::schedule_entry_new(7u16, 2u16, 2u8, fp12),
+                                    true -> |port_model|::schedule_entry_fused(7u16, 2u16, 2u8, agu_load, fp12),
                                     false ->
                                         match sched_class == SCHED_VEC_LANE_EXTRACT_MEM {
-                                            true -> |port_model|::schedule_entry_new(3u16, 4u16, 2u8, agu_store),
+                                            true -> |port_model|::schedule_entry_fused(3u16, 4u16, 2u8, fp12, agu_store),
                                             false -> |port_model|::schedule_entry_zero()
                                         }
                                 }
@@ -567,6 +570,7 @@ public machine profile_shuffle_schedule_entry(
         reaches none
     {
         let p5: |port_model|::ExecutionPortMask = |port_model|::port_mask_single(2u8);
+        let p23: |port_model|::ExecutionPortMask = mask2(4u8, 5u8);
         let p4: |port_model|::ExecutionPortMask = |port_model|::port_mask_single(6u8);
         let outcome: |port_model|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE {
             true -> |port_model|::schedule_entry_new(1u16, 4u16, 1u8, p5),
@@ -575,10 +579,10 @@ public machine profile_shuffle_schedule_entry(
                     true -> |port_model|::schedule_entry_new(3u16, 4u16, 1u8, p5),
                     false ->
                         match sched_class == SCHED_VEC_LANE_INSERT_MEM {
-                            true -> |port_model|::schedule_entry_new(7u16, 4u16, 2u8, p5),
+                            true -> |port_model|::schedule_entry_fused(7u16, 4u16, 2u8, p23, p5),
                             false ->
                                 match sched_class == SCHED_VEC_LANE_EXTRACT_MEM {
-                                    true -> |port_model|::schedule_entry_new(3u16, 4u16, 2u8, p4),
+                                    true -> |port_model|::schedule_entry_fused(3u16, 4u16, 2u8, p5, p4),
                                     false -> |port_model|::schedule_entry_zero()
                                 }
                         }
@@ -592,9 +596,16 @@ public machine profile_shuffle_schedule_entry(
     ) -> |port_model|::ScheduleEntry
         reaches none
     {
-        let outcome: |port_model|::ScheduleEntry = match sched_class == SCHED_VEC_LANE_EXTRACT_MEM {
-            true -> |port_model|::schedule_entry_new(3u16, 2u16, 2u8, mask2(8u8, 9u8)),
-            false -> skylake_shuffle_entry(sched_class)
+        let p5: |port_model|::ExecutionPortMask = |port_model|::port_mask_single(2u8);
+        let p_load: |port_model|::ExecutionPortMask = |port_model|::port_mask_union(mask2(5u8, 6u8), |port_model|::port_mask_single(7u8));
+        let p_store: |port_model|::ExecutionPortMask = mask2(8u8, 9u8);
+        let outcome: |port_model|::ScheduleEntry = match sched_class == SCHED_VEC_LANE_INSERT_MEM {
+            true -> |port_model|::schedule_entry_fused(7u16, 4u16, 2u8, p_load, p5),
+            false ->
+                match sched_class == SCHED_VEC_LANE_EXTRACT_MEM {
+                    true -> |port_model|::schedule_entry_fused(3u16, 2u16, 2u8, p5, p_store),
+                    false -> skylake_shuffle_entry(sched_class)
+                }
         };
         outcome
     }
@@ -623,6 +634,7 @@ public machine profile_shuffle_schedule_entry(
     {
         let v_all: |port_model|::ExecutionPortMask = mask4(0u8, 1u8, 2u8, 3u8);
         let v01: |port_model|::ExecutionPortMask = mask2(0u8, 1u8);
+        let ld_all: |port_model|::ExecutionPortMask = |port_model|::port_mask_union(mask2(4u8, 5u8), |port_model|::port_mask_single(6u8));
         let st_all: |port_model|::ExecutionPortMask = mask2(7u8, 8u8);
         let outcome: |port_model|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE || sched_class == SCHED_VEC_LANE_INSERT_REG
                 || sched_class == SCHED_VEC_LANE_EXTRACT_REG {
@@ -632,10 +644,10 @@ public machine profile_shuffle_schedule_entry(
                     true -> |port_model|::schedule_entry_new(2u16, 2u16, 1u8, v01),
                     false ->
                         match sched_class == SCHED_VEC_LANE_INSERT_MEM {
-                            true -> |port_model|::schedule_entry_new(4u16, 2u16, 2u8, v01),
+                            true -> |port_model|::schedule_entry_fused(4u16, 2u16, 2u8, ld_all, v01),
                             false ->
                                 match sched_class == SCHED_VEC_LANE_EXTRACT_MEM {
-                                    true -> |port_model|::schedule_entry_new(2u16, 2u16, 2u8, st_all),
+                                    true -> |port_model|::schedule_entry_fused(2u16, 2u16, 2u8, v01, st_all),
                                     false -> |port_model|::schedule_entry_zero()
                                 }
                         }
@@ -650,16 +662,17 @@ public machine profile_shuffle_schedule_entry(
         reaches none
     {
         let v01: |port_model|::ExecutionPortMask = mask2(0u8, 1u8);
+        let ls_load: |port_model|::ExecutionPortMask = |port_model|::port_mask_union(mask2(4u8, 5u8), |port_model|::port_mask_single(6u8));
         let ls_store: |port_model|::ExecutionPortMask = mask2(4u8, 5u8);
         let outcome: |port_model|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE || sched_class == SCHED_VEC_PERMUTE_CROSS_LANE
                 || sched_class == SCHED_VEC_LANE_INSERT_REG || sched_class == SCHED_VEC_LANE_EXTRACT_REG {
             true -> |port_model|::schedule_entry_new(2u16, 2u16, 1u8, v01),
             false ->
                 match sched_class == SCHED_VEC_LANE_INSERT_MEM {
-                    true -> |port_model|::schedule_entry_new(5u16, 2u16, 2u8, v01),
+                    true -> |port_model|::schedule_entry_fused(5u16, 2u16, 2u8, ls_load, v01),
                     false ->
                         match sched_class == SCHED_VEC_LANE_EXTRACT_MEM {
-                            true -> |port_model|::schedule_entry_new(3u16, 2u16, 2u8, ls_store),
+                            true -> |port_model|::schedule_entry_fused(3u16, 2u16, 2u8, v01, ls_store),
                             false -> |port_model|::schedule_entry_zero()
                         }
                 }
@@ -673,6 +686,8 @@ public machine profile_shuffle_schedule_entry(
         reaches none
     {
         let p0: |port_model|::ExecutionPortMask = |port_model|::port_mask_single(0u8);
+        let ld_all: |port_model|::ExecutionPortMask = |port_model|::port_mask_union(mask2(4u8, 5u8), |port_model|::port_mask_single(6u8));
+        let p7: |port_model|::ExecutionPortMask = |port_model|::port_mask_single(7u8);
         let outcome: |port_model|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE {
             true -> |port_model|::schedule_entry_new(2u16, 4u16, 1u8, p0),
             false ->
@@ -680,10 +695,10 @@ public machine profile_shuffle_schedule_entry(
                     true -> |port_model|::schedule_entry_new(3u16, 4u16, 1u8, p0),
                     false ->
                         match sched_class == SCHED_VEC_LANE_INSERT_MEM {
-                            true -> |port_model|::schedule_entry_new(6u16, 4u16, 2u8, p0),
+                            true -> |port_model|::schedule_entry_fused(6u16, 4u16, 2u8, ld_all, p0),
                             false ->
                                 match sched_class == SCHED_VEC_LANE_EXTRACT_MEM {
-                                    true -> |port_model|::schedule_entry_new(3u16, 4u16, 2u8, p0),
+                                    true -> |port_model|::schedule_entry_fused(3u16, 4u16, 2u8, p0, p7),
                                     false -> |port_model|::schedule_entry_zero()
                                 }
                         }

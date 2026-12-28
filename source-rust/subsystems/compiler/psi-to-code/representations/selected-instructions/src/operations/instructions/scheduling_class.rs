@@ -117,10 +117,52 @@ pub enum InstructionSchedulingClass {
     Branch,
     /// Call / barrier / atomic / bulk memory / trap / privileged / pseudo-op.
     CallOrBarrier,
+    /// Folded scalar memory-operand ALU / compare / test (`add/sub/and/or/xor/cmp/test r, [mem]`, `cmp/test [mem], imm`).
+    ScalarAluMem,
+    /// Folded scalar memory-operand multiply (`imul r, [mem]`, `imul r, [mem], imm`).
+    ScalarMulMem,
+    /// Scalar read-modify-write memory ALU (`add/sub/and/or/xor [mem], r/imm`).
+    ScalarRmwMem,
+    /// Folded vector integer ALU / compare / abs / min / max / avg with memory operand.
+    VecIntAluMem,
+    /// Folded vector saturating integer add / sub with memory operand.
+    VecSatAluMem,
+    /// Folded vector integer shift with memory operand.
+    VecShiftMem,
+    /// Folded vector 16-bit integer multiply with memory operand.
+    VecMulI16Mem,
+    /// Folded vector 32-bit integer multiply with memory operand.
+    VecMulI32Mem,
+    /// Folded vector 16-bit integer multiply-add with memory operand (`vpmaddwd`, `vpmaddubsw`).
+    VecMlaI16Mem,
+    /// Folded vector 32-bit floating-point ALU with memory operand.
+    VecF32AluMem,
+    /// Folded vector 64-bit floating-point ALU with memory operand.
+    VecF64AluMem,
+    /// Folded vector 32-bit floating-point multiply with memory operand.
+    VecF32MulMem,
+    /// Folded vector 64-bit floating-point multiply with memory operand.
+    VecF64MulMem,
+    /// Folded vector floating-point FMA with memory operand.
+    VecFpFmaMem,
+    /// Folded vector floating-point divide with memory operand.
+    VecFpDivMem,
+    /// Folded vector floating-point / integer conversion with memory operand.
+    VecConvertMem,
+    /// Folded vector narrowing / pack with memory operand.
+    VecNarrowMem,
+    /// Folded vector widening (`vpmovzx*`, `vpmovsx*`) with memory operand.
+    VecWidenMem,
+    /// Folded vector in-lane shuffle / unpack / align / blend with memory operand.
+    VecShuffleInLaneMem,
+    /// Folded vector cross-128-bit-lane permute with memory operand.
+    VecPermuteCrossLaneMem,
+    /// Folded vector broadcast from memory (`vbroadcast*`, `vpbroadcast*`).
+    VecBroadcastMem,
 }
 
 impl InstructionSchedulingClass {
-    pub const COUNT: usize = 50;
+    pub const COUNT: usize = 71;
 
     pub const ALL: [Self; Self::COUNT] = [
         Self::ZeroIdiom,
@@ -173,6 +215,27 @@ impl InstructionSchedulingClass {
         Self::VecStore,
         Self::Branch,
         Self::CallOrBarrier,
+        Self::ScalarAluMem,
+        Self::ScalarMulMem,
+        Self::ScalarRmwMem,
+        Self::VecIntAluMem,
+        Self::VecSatAluMem,
+        Self::VecShiftMem,
+        Self::VecMulI16Mem,
+        Self::VecMulI32Mem,
+        Self::VecMlaI16Mem,
+        Self::VecF32AluMem,
+        Self::VecF64AluMem,
+        Self::VecF32MulMem,
+        Self::VecF64MulMem,
+        Self::VecFpFmaMem,
+        Self::VecFpDivMem,
+        Self::VecConvertMem,
+        Self::VecNarrowMem,
+        Self::VecWidenMem,
+        Self::VecShuffleInLaneMem,
+        Self::VecPermuteCrossLaneMem,
+        Self::VecBroadcastMem,
     ];
 
     #[inline]

@@ -722,7 +722,7 @@ fn calibrated_cost_tables_match_aarch64_m4_and_x86_64_zen4_specs() {
     assert_eq!(x86.table.alu.latency, 1);
     assert_eq!(x86.table.lea_3op.latency, 1);
     assert_eq!(x86.table.mul.latency, 3);
-    assert_eq!(x86.table.select.latency, 2);
+    assert_eq!(x86.table.select.latency, 1);
     let simd = x86.table.simd;
     assert_eq!(
         simd.mla_i16.latency,

@@ -531,7 +531,7 @@ fn fold_redundant_zero_stores(words: &mut [Option<u32>]) -> bool {
             if decoded.is_barrier || (decoded.writes & base_mask) != 0 {
                 break;
             }
-            if let MemAccess::Store(other_loc) = decoded.mem
+            if let MemAccess::Store(other_loc) | MemAccess::ReadModifyWrite(other_loc) = decoded.mem
                 && may_alias_loc(other_loc, loc1)
             {
                 break;
@@ -894,7 +894,8 @@ pub(in crate::post_alloc_opt) fn fold_store_to_load(words: &mut [Option<u32>]) -
                 if let Some(slot) = active {
                     if (decoded.writes & slot.watch_mask) != 0 {
                         *active = None;
-                    } else if let MemAccess::Store(other_loc) = decoded.mem
+                    } else if let MemAccess::Store(other_loc)
+                    | MemAccess::ReadModifyWrite(other_loc) = decoded.mem
                         && may_alias_loc(other_loc, slot.loc)
                     {
                         *active = None;
@@ -1088,6 +1089,7 @@ pub(in crate::post_alloc_opt) fn fold_q_copy_loads(
         let single_store_is_non_escaping_sp = matches!(
             decoded.mem,
             MemAccess::Store(MemLoc::BaseOffset { base, offset, size })
+                | MemAccess::ReadModifyWrite(MemLoc::BaseOffset { base, offset, size })
                 if u32::from(base) == REGISTER && escape.is_range_non_escaping(offset, size)
         );
 
@@ -1101,7 +1103,8 @@ pub(in crate::post_alloc_opt) fn fold_q_copy_loads(
                 let aliases_store = !skip_non_escaping_sp_store
                     && matches!(
                         decoded.mem,
-                        MemAccess::Store(other_loc) if may_alias_loc(other_loc, load_state.src_loc)
+                        MemAccess::Store(other_loc) | MemAccess::ReadModifyWrite(other_loc)
+                            if may_alias_loc(other_loc, load_state.src_loc)
                     );
                 if writes_vreg || writes_base || aliases_store {
                     *entry = None;
@@ -1115,7 +1118,7 @@ pub(in crate::post_alloc_opt) fn fold_q_copy_loads(
                     single_store_is_non_escaping_sp && slot.src_base != REGISTER;
                 let aliases_store = matches!(
                     decoded.mem,
-                    MemAccess::Store(other_loc)
+                    MemAccess::Store(other_loc) | MemAccess::ReadModifyWrite(other_loc)
                         if (!non_escaping_src_disjoint && may_alias_loc(other_loc, slot.src_loc))
                             || may_alias_loc(other_loc, slot.dst_loc)
                 );
@@ -1129,7 +1132,8 @@ pub(in crate::post_alloc_opt) fn fold_q_copy_loads(
                 let writes_watched = (decoded.writes & slot.watch_mask) != 0;
                 let aliases_store = matches!(
                     decoded.mem,
-                    MemAccess::Store(other_loc) if may_alias_loc(other_loc, slot.dst_loc)
+                    MemAccess::Store(other_loc) | MemAccess::ReadModifyWrite(other_loc)
+                        if may_alias_loc(other_loc, slot.dst_loc)
                 );
                 if writes_watched || aliases_store {
                     *entry = None;

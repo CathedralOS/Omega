@@ -335,7 +335,28 @@ fn pure_register_op(kind: Kind) -> bool {
         | InstructionSchedulingClass::VecLoad
         | InstructionSchedulingClass::VecStore
         | InstructionSchedulingClass::Branch
-        | InstructionSchedulingClass::CallOrBarrier => false,
+        | InstructionSchedulingClass::CallOrBarrier
+        | InstructionSchedulingClass::ScalarAluMem
+        | InstructionSchedulingClass::ScalarMulMem
+        | InstructionSchedulingClass::ScalarRmwMem
+        | InstructionSchedulingClass::VecIntAluMem
+        | InstructionSchedulingClass::VecSatAluMem
+        | InstructionSchedulingClass::VecShiftMem
+        | InstructionSchedulingClass::VecMulI16Mem
+        | InstructionSchedulingClass::VecMulI32Mem
+        | InstructionSchedulingClass::VecMlaI16Mem
+        | InstructionSchedulingClass::VecF32AluMem
+        | InstructionSchedulingClass::VecF64AluMem
+        | InstructionSchedulingClass::VecF32MulMem
+        | InstructionSchedulingClass::VecF64MulMem
+        | InstructionSchedulingClass::VecFpFmaMem
+        | InstructionSchedulingClass::VecFpDivMem
+        | InstructionSchedulingClass::VecConvertMem
+        | InstructionSchedulingClass::VecNarrowMem
+        | InstructionSchedulingClass::VecWidenMem
+        | InstructionSchedulingClass::VecShuffleInLaneMem
+        | InstructionSchedulingClass::VecPermuteCrossLaneMem
+        | InstructionSchedulingClass::VecBroadcastMem => false,
     }
 }
 
@@ -810,11 +831,8 @@ fn plan_latency(
                     exceeds_budget,
                     stall,
                     Reverse(height[index]),
-                    issued_pressure.min_port_for_mask_twelfth_cycles(entry.execution_port_mask),
-                    Reverse(
-                        remaining_pressure
-                            .max_port_for_mask_twelfth_cycles(entry.execution_port_mask),
-                    ),
+                    issued_pressure.min_port_for_entry_twelfth_cycles(entry),
+                    Reverse(remaining_pressure.max_port_for_entry_twelfth_cycles(entry)),
                     delta_gpr + delta_vec,
                     index,
                 )
