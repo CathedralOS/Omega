@@ -1,10 +1,11 @@
 use {wire}/codec_bytes.omg;
-use candidates.omg as cand;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
+use candidates.omg;
 use frontier.omg;
 use next_use.omg;
-use runtime_spill_recovery.omg as rsre;
+use runtime_spill_recovery.omg;
+use runtime_spill_recovery_test_support.omg as support;
 use traffic.omg;
 use uses.omg;
 
@@ -21,153 +22,167 @@ public machine run_runtime_spill_recovery_test<const Test: RuntimeSpillRecoveryT
     Test();
 }
 
-machine require_true(
-    condition: bool8
-)
-    crashes? Trap
-{
-    transition condition {
-        true -> ok(),
-        _ -> fail()
-    }
-
-    machine ok() {
-    }
-
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
-    }
-}
-
 public machine test_candidates_loop_weights_and_neighbors()
     satisfies RuntimeSpillRecoveryTests::run
     crashes? Trap
 {
     // Loop depth weights: depth 0 -> 0, depth 1 -> 1, depth 2 -> 8, depth 3 -> 64, clamped at depth 17 -> 2^48.
-    require_true(|cand|::loop_depth_weight(0u32) == 0u64);
-    require_true(|cand|::loop_depth_weight(1u32) == 1u64);
-    require_true(|cand|::loop_depth_weight(2u32) == 8u64);
-    require_true(|cand|::loop_depth_weight(3u32) == 64u64);
-    require_true(|cand|::loop_depth_weight(20u32) == 281474976710656u64);
+    |support|::require_true(|candidates|::loop_depth_weight(0u32) == 0u64);
+    |support|::require_true(|candidates|::loop_depth_weight(1u32) == 1u64);
+    |support|::require_true(|candidates|::loop_depth_weight(2u32) == 8u64);
+    |support|::require_true(|candidates|::loop_depth_weight(3u32) == 64u64);
+    |support|::require_true(|candidates|::loop_depth_weight(20u32) == 281474976710656u64);
 
     // Recovery candidate classification (including 512-bit AVX-512 scratch integer parity).
-    require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_RESULT, |cand|::SCALAR_INTEGER, 64u16, false, false, false, false));
-    require_true(!|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_RESULT, |cand|::SCALAR_INTEGER, 64u16, true, false, false, false));
-    require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_SCRATCH, |cand|::SCALAR_INTEGER, 128u16, false, false, false, false));
-    require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_SCRATCH, |cand|::SCALAR_INTEGER, 512u16, false, false, false, false));
-    require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_SCRATCH, |cand|::SCALAR_FLOAT, 64u16, false, true, false, false));
-    require_true(!|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_SCRATCH, |cand|::SCALAR_FLOAT, 64u16, false, false, false, false));
-    require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_INSTRUCTION_SCRATCH, |cand|::SCALAR_BOOL, 1u16, false, false, true, false));
-    require_true(|cand|::is_zero_relief_range(2u64, 1u64, 0u64, false));
-    require_true(!|cand|::is_zero_relief_range(2u64, 1u64, 1u64, false));
+    |support|::require_true(|candidates|::is_recovery_candidate(
+        |candidates|::ORIGIN_INSTRUCTION_RESULT,
+        |candidates|::SCALAR_INTEGER,
+        64u16,
+        false,
+        false,
+        false,
+        false
+    ));
+    |support|::require_true(!|candidates|::is_recovery_candidate(
+        |candidates|::ORIGIN_INSTRUCTION_RESULT,
+        |candidates|::SCALAR_INTEGER,
+        64u16,
+        true,
+        false,
+        false,
+        false
+    ));
+    |support|::require_true(|candidates|::is_recovery_candidate(
+        |candidates|::ORIGIN_INSTRUCTION_SCRATCH,
+        |candidates|::SCALAR_INTEGER,
+        128u16,
+        false,
+        false,
+        false,
+        false
+    ));
+    |support|::require_true(|candidates|::is_recovery_candidate(
+        |candidates|::ORIGIN_INSTRUCTION_SCRATCH,
+        |candidates|::SCALAR_INTEGER,
+        512u16,
+        false,
+        false,
+        false,
+        false
+    ));
+    |support|::require_true(|candidates|::is_recovery_candidate(
+        |candidates|::ORIGIN_INSTRUCTION_SCRATCH,
+        |candidates|::SCALAR_FLOAT,
+        64u16,
+        false,
+        true,
+        false,
+        false
+    ));
+    |support|::require_true(!|candidates|::is_recovery_candidate(
+        |candidates|::ORIGIN_INSTRUCTION_SCRATCH,
+        |candidates|::SCALAR_FLOAT,
+        64u16,
+        false,
+        false,
+        false,
+        false
+    ));
+    |support|::require_true(|candidates|::is_recovery_candidate(
+        |candidates|::ORIGIN_INSTRUCTION_SCRATCH,
+        |candidates|::SCALAR_BOOL,
+        1u16,
+        false,
+        false,
+        true,
+        false
+    ));
+    |support|::require_true(|candidates|::is_zero_relief_range(2u64, 1u64, 0u64, false));
+    |support|::require_true(!|candidates|::is_zero_relief_range(2u64, 1u64, 1u64, false));
 
     // Conditional cold-call depth discounting:
     // Loop over {B1 (header, call), B2 (cold side-branch, call), B3 (latch -> B1)}.
     // B1 dominates latch B3 -> keeps depth 1; B2 does NOT dominate latch B3 -> discounted to 0.
-    let dom_tin: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
-    let dom_tout: [u32; 4] = [4u32, 4u32, 3u32, 4u32];
-    let has_call: [bool8; 4] = [false, true, true, false];
-    let latches: [u32; 1] = [3u32];
+    let dominator_enter: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+    let dominator_exit: [u32; 4] = [4u32, 4u32, 3u32, 4u32];
+    let block_has_call: [bool8; 4] = [false, true, true, false];
+    let loop_latches: [u32; 1] = [3u32];
     mutable loop_depths: [u32; 4] = [0u32, 1u32, 1u32, 1u32];
-    |cand|::discount_conditional_cold_call_depths_euler(4u64, @has_call[..], @latches[..], 1u64, @dom_tin[..], @dom_tout[..], @mutable loop_depths[..]);
-    require_true(loop_depths[0u64] == 0u32 && loop_depths[1u64] == 1u32 && loop_depths[2u64] == 0u32 && loop_depths[3u64] == 1u32);
+    |candidates|::discount_conditional_cold_call_depths_euler(
+        4u64,
+        @block_has_call[..],
+        @loop_latches[..],
+        1u64,
+        @dominator_enter[..],
+        @dominator_exit[..],
+        @mutable loop_depths[..]
+    );
+    |support|::require_true(loop_depths[0u64] == 0u32 && loop_depths[1u64] == 1u32 && loop_depths[2u64] == 0u32 && loop_depths[3u64] == 1u32);
 
     // Loop use scoring across two nested loop domains + edge transfer uses.
-    let domains: [|cand|::LoopDomain; 2] = [
-        |cand|::LoopDomain { start: 10u32, end: 20u32, weight: 8u64 },
-        |cand|::LoopDomain { start: 30u32, end: 40u32, weight: 64u64 }
+    let loop_domains: [|candidates|::LoopDomain; 2] = [
+        |candidates|::LoopDomain { start: 10u32, end: 20u32, weight: 8u64 },
+        |candidates|::LoopDomain { start: 30u32, end: 40u32, weight: 64u64 }
     ];
-    let occs: [|cand|::RegOccurrence; 4] = [
-        |cand|::RegOccurrence { point: 5u32, access: |cand|::ACCESS_DEF },
-        |cand|::RegOccurrence { point: 12u32, access: |cand|::ACCESS_USE },
-        |cand|::RegOccurrence { point: 35u32, access: |cand|::ACCESS_USE_DEF },
-        |cand|::RegOccurrence { point: 50u32, access: |cand|::ACCESS_USE }
+    let occurrences: [|candidates|::RegOccurrence; 4] = [
+        |candidates|::RegOccurrence { point: 5u32, access: |candidates|::ACCESS_DEF },
+        |candidates|::RegOccurrence { point: 12u32, access: |candidates|::ACCESS_USE },
+        |candidates|::RegOccurrence { point: 35u32, access: |candidates|::ACCESS_USE_DEF },
+        |candidates|::RegOccurrence { point: 50u32, access: |candidates|::ACCESS_USE }
     ];
     // 10 (transfer) + 8 (point 12 Use) + 128 (point 35 UseDef) = 146.
-    require_true(|cand|::score_loop_uses(@domains[..], 2u64, @occs[..], 4u64, 10u64) == 146u64);
+    |support|::require_true(|candidates|::score_loop_uses(@loop_domains[..], 2u64, @occurrences[..], 4u64, 10u64) == 146u64);
 
     // Indexed bitmap & on-demand sorted neighbor collection.
     let bitmap: [u64; 1] = [5u64];
-    require_true(|cand|::is_indexed_reg(@bitmap[..], true, 0u32));
-    require_true(!|cand|::is_indexed_reg(@bitmap[..], true, 1u32));
-    require_true(|cand|::is_indexed_reg(@bitmap[..], true, 2u32));
-    let pairs: [|cand|::InterferencePair; 4] = [
-        |cand|::InterferencePair { lower: 1u32, higher: 9u32 },
-        |cand|::InterferencePair { lower: 0u32, higher: 1u32 },
-        |cand|::InterferencePair { lower: 1u32, higher: 4u32 },
-        |cand|::InterferencePair { lower: 2u32, higher: 7u32 }
+    |support|::require_true(|candidates|::is_indexed_reg(@bitmap[..], true, 0u32));
+    |support|::require_true(!|candidates|::is_indexed_reg(@bitmap[..], true, 1u32));
+    |support|::require_true(|candidates|::is_indexed_reg(@bitmap[..], true, 2u32));
+    let interference_pairs: [|candidates|::InterferencePair; 4] = [
+        |candidates|::InterferencePair { lower: 1u32, higher: 9u32 },
+        |candidates|::InterferencePair { lower: 0u32, higher: 1u32 },
+        |candidates|::InterferencePair { lower: 1u32, higher: 4u32 },
+        |candidates|::InterferencePair { lower: 2u32, higher: 7u32 }
     ];
     mutable neighbors: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let n_res: |codec_bytes|::OptU64 = |cand|::collect_sorted_neighbors(@pairs[..], 4u64, 1u32, @mutable neighbors[..]);
-    require_true(n_res.some && n_res.value == 3u64);
-    require_true(neighbors[0u64] == 0u32 && neighbors[1u64] == 4u32 && neighbors[2u64] == 9u32);
+    let neighbor_result: |codec_bytes|::OptU64 = |candidates|::collect_sorted_neighbors(@interference_pairs[..], 4u64, 1u32, @mutable neighbors[..]);
+    |support|::require_true(neighbor_result.some && neighbor_result.value == 3u64);
+    |support|::require_true(neighbors[0u64] == 0u32 && neighbors[1u64] == 4u32 && neighbors[2u64] == 9u32);
 }
 
 public machine test_spill_widths_and_established_stores()
     satisfies RuntimeSpillRecoveryTests::run
     crashes? Trap
 {
-    require_true(|uses|::classify_spill_width(|cand|::SCALAR_INTEGER, 64u16) == |uses|::SPILL_WIDTH_WORD);
-    require_true(|uses|::classify_spill_width(|cand|::SCALAR_INTEGER, 128u16) == |uses|::SPILL_WIDTH_PACKED128);
-    require_true(|uses|::classify_spill_width(|cand|::SCALAR_INTEGER, 256u16) == |uses|::SPILL_WIDTH_PACKED256);
-    require_true(|uses|::classify_spill_width(|cand|::SCALAR_INTEGER, 512u16) == |uses|::SPILL_WIDTH_PACKED512);
-    require_true(|uses|::classify_spill_width(|cand|::SCALAR_INTEGER, 1024u16) == |uses|::SPILL_WIDTH_NONE);
-    require_true(|uses|::classify_spill_width(|cand|::SCALAR_FLOAT, 64u16) == |uses|::SPILL_WIDTH_WORD);
+    |support|::require_true(|uses|::classify_spill_width(|candidates|::SCALAR_INTEGER, 64u16) == |uses|::SPILL_WIDTH_WORD);
+    |support|::require_true(|uses|::classify_spill_width(|candidates|::SCALAR_INTEGER, 128u16) == |uses|::SPILL_WIDTH_PACKED128);
+    |support|::require_true(|uses|::classify_spill_width(|candidates|::SCALAR_INTEGER, 256u16) == |uses|::SPILL_WIDTH_PACKED256);
+    |support|::require_true(|uses|::classify_spill_width(|candidates|::SCALAR_INTEGER, 512u16) == |uses|::SPILL_WIDTH_PACKED512);
+    |support|::require_true(|uses|::classify_spill_width(|candidates|::SCALAR_INTEGER, 1024u16) == |uses|::SPILL_WIDTH_NONE);
+    |support|::require_true(|uses|::classify_spill_width(|candidates|::SCALAR_FLOAT, 64u16) == |uses|::SPILL_WIDTH_WORD);
 
     // Definition inst 10 establishes (op=3, place=7). Writes matching (3, 7) are inst 40 and inst 15 (duplicate 40 deduped).
     let accesses: [|uses|::MemoryAccessRow; 5] = [
-        |uses|::MemoryAccessRow {
-            instruction_id: 10u32,
-            has_operation_origin: true,
-            operation_id: 3u32,
-            place_id: 7u32,
-            role: |uses|::ROLE_ADDRESS_LOCAL
-        },
-        |uses|::MemoryAccessRow {
-            instruction_id: 40u32,
-            has_operation_origin: true,
-            operation_id: 3u32,
-            place_id: 7u32,
-            role: |uses|::ROLE_WRITE_PLACE
-        },
-        |uses|::MemoryAccessRow {
-            instruction_id: 25u32,
-            has_operation_origin: true,
-            operation_id: 3u32,
-            place_id: 8u32,
-            role: |uses|::ROLE_WRITE_PLACE
-        },
-        |uses|::MemoryAccessRow {
-            instruction_id: 15u32,
-            has_operation_origin: true,
-            operation_id: 3u32,
-            place_id: 7u32,
-            role: |uses|::ROLE_WRITE_PLACE
-        },
-        |uses|::MemoryAccessRow {
-            instruction_id: 40u32,
-            has_operation_origin: true,
-            operation_id: 3u32,
-            place_id: 7u32,
-            role: |uses|::ROLE_WRITE_PLACE
-        }
+        |support|::memory_access_row(10u32, 3u32, 7u32, |uses|::ROLE_ADDRESS_LOCAL),
+        |support|::memory_access_row(40u32, 3u32, 7u32, |uses|::ROLE_WRITE_PLACE),
+        |support|::memory_access_row(25u32, 3u32, 8u32, |uses|::ROLE_WRITE_PLACE),
+        |support|::memory_access_row(15u32, 3u32, 7u32, |uses|::ROLE_WRITE_PLACE),
+        |support|::memory_access_row(40u32, 3u32, 7u32, |uses|::ROLE_WRITE_PLACE)
     ];
     mutable stores: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    mutable est_scratch: [|uses|::OpPlace; 8];
-    let s_res: |codec_bytes|::OptU64 = |uses|::collect_established_stores_with_scratch(
+    mutable established_scratch: [|uses|::OpPlace; 8];
+    let store_result: |codec_bytes|::OptU64 = |uses|::collect_established_stores_with_scratch(
         @accesses[..],
         5u64,
         10u32,
         @mutable stores[..],
-        @mutable est_scratch[..]
+        @mutable established_scratch[..]
     );
-    require_true(s_res.some && s_res.value == 2u64);
-    require_true(stores[0u64] == 15u32 && stores[1u64] == 40u32);
-    require_true(|uses|::contains_u32(@stores[..], 2u64, 15u32));
-    require_true(|uses|::contains_u32(@stores[..], 2u64, 40u32));
-    require_true(!|uses|::contains_u32(@stores[..], 2u64, 25u32));
+    |support|::require_true(store_result.some && store_result.value == 2u64);
+    |support|::require_true(stores[0u64] == 15u32 && stores[1u64] == 40u32);
+    |support|::require_true(|uses|::contains_u32(@stores[..], 2u64, 15u32));
+    |support|::require_true(|uses|::contains_u32(@stores[..], 2u64, 40u32));
+    |support|::require_true(!|uses|::contains_u32(@stores[..], 2u64, 25u32));
 }
 
 public machine test_next_use_pressure_site_and_dijkstra_distances()
@@ -175,156 +190,149 @@ public machine test_next_use_pressure_site_and_dijkstra_distances()
     crashes? Trap
 {
     // 1. Exact 1:1 mirror of Rust `back_edge_reaches_an_earlier_read_but_a_redefinition_kills_that_path`.
-    let doms1: [|next_use|::BlockPointDomain; 1] = [|next_use|::BlockPointDomain { block_id: 0u32, start: 0u32, end: 20u32 }];
-    let site1: |next_use|::PressureSite = |next_use|::PressureSite {
+    let single_domains: [|next_use|::BlockPointDomain; 1] = [|next_use|::BlockPointDomain { block_id: 0u32, start: 0u32, end: 20u32 }];
+    let single_site: |next_use|::PressureSite = |next_use|::PressureSite {
         found: true,
         block_id: 0u32,
         block_start: 0u32,
         block_end: 20u32,
         point: 12u32
     };
-    let frags1: [|next_use|::LiveRangeFragment; 1] = [|next_use|::LiveRangeFragment { block_id: 0u32, start: 0u32, end: 20u32 }];
-    let conns1: [|next_use|::EdgeConnector; 1] = [|next_use|::EdgeConnector { source: 0u32, target: 0u32 }];
-    let no_exits: [|next_use|::LoopExitEdge; 0] = [];
+    let single_fragments: [|next_use|::LiveRangeFragment; 1] = [|next_use|::LiveRangeFragment { block_id: 0u32, start: 0u32, end: 20u32 }];
+    let back_edge_connectors: [|next_use|::EdgeConnector; 1] = [|next_use|::EdgeConnector { source: 0u32, target: 0u32 }];
     let no_transfers: [|next_use|::EdgeTransfer; 0] = [];
-    mutable entries1: [|next_use|::DistanceEntry; 1] = [|next_use|::DistanceEntry { visited: false, settled: false, exits: 0u32, steps: 0u64 }];
+    mutable single_entries: [|next_use|::DistanceEntry; 1] = [|next_use|::DistanceEntry { .. }];
 
     // Earlier read at point 3 reached via back edge: (20 - 12) + 3 = 11.
-    let occs_a: [|cand|::RegOccurrence; 1] = [|cand|::RegOccurrence { point: 3u32, access: |cand|::ACCESS_USE }];
-    let d_a: |next_use|::NextUseDistance = |next_use|::next_use_distance(
-        site1,
+    let earlier_use_occurrences: [|candidates|::RegOccurrence; 1] = [|candidates|::RegOccurrence { point: 3u32, access: |candidates|::ACCESS_USE }];
+    let back_edge_distance: |next_use|::NextUseDistance = |support|::next_use_distance_simple(
+        single_site,
         1u32,
-        @doms1[..],
-        @no_exits[..],
-        @no_transfers[..],
-        @frags1[..],
-        @occs_a[..],
-        @conns1[..],
-        @mutable entries1[..]
+        @single_domains[..],
+        @single_fragments[..],
+        @earlier_use_occurrences[..],
+        @back_edge_connectors[..],
+        @mutable single_entries[..]
     );
-    require_true(d_a.live_at_site && d_a.exits == 0u32 && d_a.steps == 11u64);
+    |support|::require_true(back_edge_distance.live_at_site && back_edge_distance.exits == 0u32 && back_edge_distance.steps == 11u64);
 
     // Same-block_id UseDef at point 16: distance = 16 - 12 = 4 (zero-scratch fast path).
-    let occs_b: [|cand|::RegOccurrence; 2] = [
-        |cand|::RegOccurrence { point: 3u32, access: |cand|::ACCESS_USE },
-        |cand|::RegOccurrence { point: 16u32, access: |cand|::ACCESS_USE_DEF }
+    let usedef_occurrences: [|candidates|::RegOccurrence; 2] = [
+        |candidates|::RegOccurrence { point: 3u32, access: |candidates|::ACCESS_USE },
+        |candidates|::RegOccurrence { point: 16u32, access: |candidates|::ACCESS_USE_DEF }
     ];
-    let d_b: |next_use|::NextUseDistance = |next_use|::next_use_distance(
-        site1,
+    let usedef_distance: |next_use|::NextUseDistance = |support|::next_use_distance_simple(
+        single_site,
         1u32,
-        @doms1[..],
-        @no_exits[..],
-        @no_transfers[..],
-        @frags1[..],
-        @occs_b[..],
-        @conns1[..],
-        @mutable entries1[..]
+        @single_domains[..],
+        @single_fragments[..],
+        @usedef_occurrences[..],
+        @back_edge_connectors[..],
+        @mutable single_entries[..]
     );
-    require_true(d_b.live_at_site && d_b.exits == 0u32 && d_b.steps == 4u64);
+    |support|::require_true(usedef_distance.live_at_site && usedef_distance.exits == 0u32 && usedef_distance.steps == 4u64);
 
     // Same-block_id pure Def at point 16 kills path -> (U32_MAX, U64_MAX).
-    let occs_c: [|cand|::RegOccurrence; 2] = [
-        |cand|::RegOccurrence { point: 3u32, access: |cand|::ACCESS_USE },
-        |cand|::RegOccurrence { point: 16u32, access: |cand|::ACCESS_DEF }
+    let killing_def_occurrences: [|candidates|::RegOccurrence; 2] = [
+        |candidates|::RegOccurrence { point: 3u32, access: |candidates|::ACCESS_USE },
+        |candidates|::RegOccurrence { point: 16u32, access: |candidates|::ACCESS_DEF }
     ];
-    let d_c: |next_use|::NextUseDistance = |next_use|::next_use_distance(
-        site1,
+    let killed_distance: |next_use|::NextUseDistance = |support|::next_use_distance_simple(
+        single_site,
         1u32,
-        @doms1[..],
-        @no_exits[..],
-        @no_transfers[..],
-        @frags1[..],
-        @occs_c[..],
-        @conns1[..],
-        @mutable entries1[..]
+        @single_domains[..],
+        @single_fragments[..],
+        @killing_def_occurrences[..],
+        @back_edge_connectors[..],
+        @mutable single_entries[..]
     );
-    require_true(d_c.live_at_site && d_c.exits == |next_use|::U32_MAX_COST && d_c.steps == |next_use|::U64_MAX_COST);
+    |support|::require_true(killed_distance.live_at_site && killed_distance.exits == |next_use|::U32_MAX_COST && killed_distance.steps == |next_use|::U64_MAX_COST);
 
     // 2. PressureSite::at_definition chooses deepest loop def, tie-breaking by earliest point.
-    let doms3: [|next_use|::BlockPointDomain; 3] = [
+    let three_block_domains: [|next_use|::BlockPointDomain; 3] = [
         |next_use|::BlockPointDomain { block_id: 0u32, start: 0u32, end: 10u32 },
         |next_use|::BlockPointDomain { block_id: 1u32, start: 10u32, end: 20u32 },
         |next_use|::BlockPointDomain { block_id: 2u32, start: 20u32, end: 30u32 }
     ];
-    let depths3: [u32; 3] = [0u32, 2u32, 2u32];
-    let definition_occs: [|cand|::RegOccurrence; 4] = [
-        |cand|::RegOccurrence { point: 2u32, access: |cand|::ACCESS_DEF },
-        |cand|::RegOccurrence { point: 25u32, access: |cand|::ACCESS_DEF },
-        |cand|::RegOccurrence { point: 14u32, access: |cand|::ACCESS_USE_DEF },
-        |cand|::RegOccurrence { point: 12u32, access: |cand|::ACCESS_USE }
+    let three_block_depths: [u32; 3] = [0u32, 2u32, 2u32];
+    let definition_occurrences: [|candidates|::RegOccurrence; 4] = [
+        |candidates|::RegOccurrence { point: 2u32, access: |candidates|::ACCESS_DEF },
+        |candidates|::RegOccurrence { point: 25u32, access: |candidates|::ACCESS_DEF },
+        |candidates|::RegOccurrence { point: 14u32, access: |candidates|::ACCESS_USE_DEF },
+        |candidates|::RegOccurrence { point: 12u32, access: |candidates|::ACCESS_USE }
     ];
-    let site3: |next_use|::PressureSite = |next_use|::pressure_site_at_definition(@doms3[..], @depths3[..], @definition_occs[..]);
-    require_true(site3.found && site3.block_id == 1u32 && site3.point == 14u32);
+    let chosen_site: |next_use|::PressureSite = |next_use|::pressure_site_at_definition(
+        @three_block_domains[..],
+        @three_block_depths[..],
+        @definition_occurrences[..]
+    );
+    |support|::require_true(chosen_site.found && chosen_site.block_id == 1u32 && chosen_site.point == 14u32);
 
     // 3. Multi-block_id Dijkstra prefers fewer loop exits over fewer steps, and honors edge transfers.
-    let frags3: [|next_use|::LiveRangeFragment; 1] = [|next_use|::LiveRangeFragment { block_id: 1u32, start: 10u32, end: 20u32 }];
-    let exits3: [|next_use|::LoopExitEdge; 1] = [|next_use|::LoopExitEdge { source: 1u32, target: 0u32, exits: 1u32 }];
-    let conns3: [|next_use|::EdgeConnector; 2] = [
+    let block1_fragments: [|next_use|::LiveRangeFragment; 1] = [|next_use|::LiveRangeFragment { block_id: 1u32, start: 10u32, end: 20u32 }];
+    let loop_exits: [|next_use|::LoopExitEdge; 1] = [|next_use|::LoopExitEdge { source: 1u32, target: 0u32, exits: 1u32 }];
+    let three_block_connectors: [|next_use|::EdgeConnector; 2] = [
         |next_use|::EdgeConnector { source: 1u32, target: 0u32 },
         |next_use|::EdgeConnector { source: 1u32, target: 2u32 }
     ];
-    let occs3: [|cand|::RegOccurrence; 2] = [
+    let branch_occurrences: [|candidates|::RegOccurrence; 2] = [
         // Block 0 (exits=1): read at point 1 -> (1, 6 + 1 = 7)
-        |cand|::RegOccurrence { point: 1u32, access: |cand|::ACCESS_USE },
+        |candidates|::RegOccurrence { point: 1u32, access: |candidates|::ACCESS_USE },
         // Block 2 (exits=0): read at point 29 -> (0, 6 + 9 = 15) <-- WINS because 0 exits < 1 exit
-        |cand|::RegOccurrence { point: 29u32, access: |cand|::ACCESS_USE }
+        |candidates|::RegOccurrence { point: 29u32, access: |candidates|::ACCESS_USE }
     ];
-    mutable entries3: [|next_use|::DistanceEntry; 3] = [
-        |next_use|::DistanceEntry { visited: false, settled: false, exits: 0u32, steps: 0u64 },
-        |next_use|::DistanceEntry { visited: false, settled: false, exits: 0u32, steps: 0u64 },
-        |next_use|::DistanceEntry { visited: false, settled: false, exits: 0u32, steps: 0u64 }
-    ];
-    let d3: |next_use|::NextUseDistance = |next_use|::next_use_distance(
-        site3,
+    mutable three_block_entries: [|next_use|::DistanceEntry; 3];
+    let fewer_exits_distance: |next_use|::NextUseDistance = |next_use|::next_use_distance(
+        chosen_site,
         7u32,
-        @doms3[..],
-        @exits3[..],
+        @three_block_domains[..],
+        @loop_exits[..],
         @no_transfers[..],
-        @frags3[..],
-        @occs3[..],
-        @conns3[..],
-        @mutable entries3[..]
+        @block1_fragments[..],
+        @branch_occurrences[..],
+        @three_block_connectors[..],
+        @mutable three_block_entries[..]
     );
-    require_true(d3.live_at_site && d3.exits == 0u32 && d3.steps == 15u64);
+    |support|::require_true(fewer_exits_distance.live_at_site && fewer_exits_distance.exits == 0u32 && fewer_exits_distance.steps == 15u64);
 
     // Edge transfer on (1 -> 2) with 0 exits wins at end of block_id 1: (0, 20 - 14 = 6).
-    let transfers3: [|next_use|::EdgeTransfer; 1] = [|next_use|::EdgeTransfer { source: 1u32, target: 2u32, argument: 7u32 }];
-    let d3_xfer: |next_use|::NextUseDistance = |next_use|::next_use_distance(
-        site3,
+    let edge_transfers: [|next_use|::EdgeTransfer; 1] = [|next_use|::EdgeTransfer { source: 1u32, target: 2u32, argument: 7u32 }];
+    let transfer_distance: |next_use|::NextUseDistance = |next_use|::next_use_distance(
+        chosen_site,
         7u32,
-        @doms3[..],
-        @exits3[..],
-        @transfers3[..],
-        @frags3[..],
-        @occs3[..],
-        @conns3[..],
-        @mutable entries3[..]
+        @three_block_domains[..],
+        @loop_exits[..],
+        @edge_transfers[..],
+        @block1_fragments[..],
+        @branch_occurrences[..],
+        @three_block_connectors[..],
+        @mutable three_block_entries[..]
     );
-    require_true(d3_xfer.live_at_site && d3_xfer.exits == 0u32 && d3_xfer.steps == 6u64);
+    |support|::require_true(transfer_distance.live_at_site && transfer_distance.exits == 0u32 && transfer_distance.steps == 6u64);
 
     // Non-live fragment at site returns live_at_site = false.
-    let fragments_other: [|next_use|::LiveRangeFragment; 1] = [|next_use|::LiveRangeFragment { block_id: 0u32, start: 0u32, end: 10u32 }];
-    let d_miss: |next_use|::NextUseDistance = |next_use|::next_use_distance(
-        site3,
+    let other_block_fragments: [|next_use|::LiveRangeFragment; 1] = [|next_use|::LiveRangeFragment { block_id: 0u32, start: 0u32, end: 10u32 }];
+    let non_live_distance: |next_use|::NextUseDistance = |next_use|::next_use_distance(
+        chosen_site,
         7u32,
-        @doms3[..],
-        @exits3[..],
+        @three_block_domains[..],
+        @loop_exits[..],
         @no_transfers[..],
-        @fragments_other[..],
-        @occs3[..],
-        @conns3[..],
-        @mutable entries3[..]
+        @other_block_fragments[..],
+        @branch_occurrences[..],
+        @three_block_connectors[..],
+        @mutable three_block_entries[..]
     );
-    require_true(!d_miss.live_at_site);
+    |support|::require_true(!non_live_distance.live_at_site);
 
     // range_for_index direct & fallback lookup.
     let register_ids: [u32; 3] = [0u32, 5u32, 2u32];
-    let r_direct: |codec_bytes|::OptU64 = |next_use|::range_for_index(@register_ids[..], 2u32);
-    let r_scan: |codec_bytes|::OptU64 = |next_use|::range_for_index(@register_ids[..], 5u32);
-    let r_miss: |codec_bytes|::OptU64 = |next_use|::range_for_index(@register_ids[..], 9u32);
-    require_true(r_direct.some && r_direct.value == 2u64);
-    require_true(r_scan.some && r_scan.value == 1u64);
-    require_true(!r_miss.some);
+    let direct_lookup: |codec_bytes|::OptU64 = |next_use|::range_for_index(@register_ids[..], 2u32);
+    let scan_lookup: |codec_bytes|::OptU64 = |next_use|::range_for_index(@register_ids[..], 5u32);
+    let missing_lookup: |codec_bytes|::OptU64 = |next_use|::range_for_index(@register_ids[..], 9u32);
+    |support|::require_true(direct_lookup.some && direct_lookup.value == 2u64);
+    |support|::require_true(scan_lookup.some && scan_lookup.value == 1u64);
+    |support|::require_true(!missing_lookup.some);
 }
 
 public machine test_next_use_multihop_heap_decrease_key_and_unsorted_fallback()
@@ -335,7 +343,7 @@ public machine test_next_use_multihop_heap_decrease_key_and_unsorted_fallback()
     //                                         -> B2 (30..35, len=5)  -> B3 (40..50)
     // B0->B1->B3 reaches B3 at steps=4+20=24; B0->B2->B3 reaches B3 at steps=4+5=9 (triggers heap decrease-key!).
     // Unsorted occurrences in B3: point 48 Use, point 43 Use => min is point 43 -> 9 + (43 - 40) = 12.
-    let doms: [|next_use|::BlockPointDomain; 4] = [
+    let block_domains: [|next_use|::BlockPointDomain; 4] = [
         |next_use|::BlockPointDomain { block_id: 0u32, start: 0u32, end: 10u32 },
         |next_use|::BlockPointDomain { block_id: 1u32, start: 10u32, end: 30u32 },
         |next_use|::BlockPointDomain { block_id: 2u32, start: 30u32, end: 35u32 },
@@ -349,7 +357,7 @@ public machine test_next_use_multihop_heap_decrease_key_and_unsorted_fallback()
         point: 6u32
     };
     let fragments: [|next_use|::LiveRangeFragment; 1] = [|next_use|::LiveRangeFragment { block_id: 0u32, start: 0u32, end: 10u32 }];
-    let conns: [|next_use|::EdgeConnector; 4] = [
+    let connectors: [|next_use|::EdgeConnector; 4] = [
         |next_use|::EdgeConnector { source: 0u32, target: 1u32 },
         |next_use|::EdgeConnector { source: 0u32, target: 2u32 },
         |next_use|::EdgeConnector { source: 1u32, target: 3u32 },
@@ -360,389 +368,207 @@ public machine test_next_use_multihop_heap_decrease_key_and_unsorted_fallback()
         |next_use|::LoopExitEdge { source: 2u32, target: 3u32, exits: 0u32 }
     ];
     let no_transfers: [|next_use|::EdgeTransfer; 0] = [];
-    let unsorted_occs: [|cand|::RegOccurrence; 2] = [
-        |cand|::RegOccurrence { point: 48u32, access: |cand|::ACCESS_USE },
-        |cand|::RegOccurrence { point: 43u32, access: |cand|::ACCESS_USE }
+    let unsorted_occurrences: [|candidates|::RegOccurrence; 2] = [
+        |candidates|::RegOccurrence { point: 48u32, access: |candidates|::ACCESS_USE },
+        |candidates|::RegOccurrence { point: 43u32, access: |candidates|::ACCESS_USE }
     ];
-    let zero_entry: |next_use|::DistanceEntry = |next_use|::DistanceEntry { visited: false, settled: false, exits: 0u32, steps: 0u64 };
-    mutable entries: [|next_use|::DistanceEntry; 4] = [zero_entry, zero_entry, zero_entry, zero_entry];
-    let dist_unsorted: |next_use|::NextUseDistance = |next_use|::next_use_distance(
+    mutable entries: [|next_use|::DistanceEntry; 4];
+    let unsorted_distance: |next_use|::NextUseDistance = |next_use|::next_use_distance(
         site,
         3u32,
-        @doms[..],
+        @block_domains[..],
         @exits[..],
         @no_transfers[..],
         @fragments[..],
-        @unsorted_occs[..],
-        @conns[..],
+        @unsorted_occurrences[..],
+        @connectors[..],
         @mutable entries[..]
     );
-    require_true(dist_unsorted.live_at_site && dist_unsorted.exits == 0u32 && dist_unsorted.steps == 12u64);
+    |support|::require_true(unsorted_distance.live_at_site && unsorted_distance.exits == 0u32 && unsorted_distance.steps == 12u64);
 
     // Sorted occurrences with same-point Def+Use tiebreak (Use must win at point 43).
-    let sorted_occs: [|cand|::RegOccurrence; 3] = [
-        |cand|::RegOccurrence { point: 43u32, access: |cand|::ACCESS_DEF },
-        |cand|::RegOccurrence { point: 43u32, access: |cand|::ACCESS_USE },
-        |cand|::RegOccurrence { point: 48u32, access: |cand|::ACCESS_USE }
+    let sorted_occurrences: [|candidates|::RegOccurrence; 3] = [
+        |candidates|::RegOccurrence { point: 43u32, access: |candidates|::ACCESS_DEF },
+        |candidates|::RegOccurrence { point: 43u32, access: |candidates|::ACCESS_USE },
+        |candidates|::RegOccurrence { point: 48u32, access: |candidates|::ACCESS_USE }
     ];
-    let dist_sorted: |next_use|::NextUseDistance = |next_use|::next_use_distance(
+    let sorted_distance: |next_use|::NextUseDistance = |next_use|::next_use_distance(
         site,
         3u32,
-        @doms[..],
+        @block_domains[..],
         @exits[..],
         @no_transfers[..],
         @fragments[..],
-        @sorted_occs[..],
-        @conns[..],
+        @sorted_occurrences[..],
+        @connectors[..],
         @mutable entries[..]
     );
-    require_true(dist_sorted.live_at_site && dist_sorted.exits == 0u32 && dist_sorted.steps == 12u64);
+    |support|::require_true(sorted_distance.live_at_site && sorted_distance.exits == 0u32 && sorted_distance.steps == 12u64);
 }
 
 public machine test_frontier_clique_witness_certify_and_route_choice()
     satisfies RuntimeSpillRecoveryTests::run
     crashes? Trap
 {
+    mutable scratch: |support|::FrontierSmallScratch;
+
     // 1. `obstruction_requires_distinct_pairwise_edges_and_a_shortage`
-    let k3: [u64; 3] = [6u64, 5u64, 3u64];
-    let s01: [u64; 2] = [0u64, 1u64];
-    let s00: [u64; 2] = [0u64, 0u64];
-    let s3: [u64; 1] = [3u64];
-    mutable degs: [u64; 8];
-    mutable ord: [u64; 8];
-    mutable chosen: [u64; 1];
-    mutable candidate: [u64; 8];
-    mutable members: [u64; 8];
-    let length_ok: u64 = |frontier|::find_shortage_clique_bitset(
-        @k3[..],
-        1u64,
-        3u64,
-        @s01[..],
-        2u64,
-        2u64,
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable members[..]
-    );
-    require_true(length_ok == 3u64 && members[0u64] == 0u64 && members[1u64] == 1u64 && members[2u64] == 2u64);
-    require_true(|frontier|::find_shortage_clique_bitset(
-        @k3[..],
-        1u64,
-        3u64,
-        @s01[..],
-        2u64,
-        3u64,
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable members[..]
-    ) == 0u64);
-    require_true(|frontier|::find_shortage_clique_bitset(
-        @k3[..],
-        1u64,
-        3u64,
-        @s00[..],
-        2u64,
-        1u64,
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable members[..]
-    ) == 0u64);
-    require_true(|frontier|::find_shortage_clique_bitset(
-        @k3[..],
-        1u64,
-        3u64,
-        @s3[..],
-        1u64,
-        1u64,
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable members[..]
-    ) == 0u64);
-    let path3: [u64; 3] = [2u64, 5u64, 2u64];
-    let s02: [u64; 2] = [0u64, 2u64];
-    require_true(|frontier|::find_shortage_clique_bitset(
-        @path3[..],
-        1u64,
-        3u64,
-        @s02[..],
-        2u64,
-        1u64,
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable members[..]
-    ) == 0u64);
+    let triangle_graph: [u64; 3] = [6u64, 5u64, 3u64];
+    let pair_seeds_01: [u64; 2] = [0u64, 1u64];
+    let duplicate_seeds_00: [u64; 2] = [0u64, 0u64];
+    let out_of_bounds_seed_3: [u64; 1] = [3u64];
+    let clique_length: u64 = |support|::find_clique_small(@triangle_graph[..], 3u64, @pair_seeds_01[..], 2u64, @mutable scratch);
+    |support|::require_true(clique_length == 3u64 && scratch.members[0u64] == 0u64 && scratch.members[1u64] == 1u64 && scratch.members[2u64] == 2u64);
+    |support|::require_true(|support|::find_clique_small(@triangle_graph[..], 3u64, @pair_seeds_01[..], 3u64, @mutable scratch) == 0u64);
+    |support|::require_true(|support|::find_clique_small(@triangle_graph[..], 3u64, @duplicate_seeds_00[..], 1u64, @mutable scratch) == 0u64);
+    |support|::require_true(|support|::find_clique_small(@triangle_graph[..], 3u64, @out_of_bounds_seed_3[..], 1u64, @mutable scratch) == 0u64);
+    let path_graph: [u64; 3] = [2u64, 5u64, 2u64];
+    let disconnected_pair_02: [u64; 2] = [0u64, 2u64];
+    |support|::require_true(|support|::find_clique_small(@path_graph[..], 3u64, @disconnected_pair_02[..], 1u64, @mutable scratch) == 0u64);
 
     // 2. `unrelated_pending_failure_does_not_poison_a_real_witness`
-    let g4: [u64; 4] = [6u64, 5u64, 3u64, 0u64];
-    let s03: [u64; 2] = [0u64, 3u64];
-    require_true(|frontier|::find_shortage_clique_bitset(
-        @g4[..],
-        1u64,
-        4u64,
-        @s03[..],
-        2u64,
-        2u64,
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable members[..]
-    ) == 0u64);
-    let wit_length: u64 = |frontier|::find_shortage_witness_bitset(
-        @g4[..],
-        1u64,
-        4u64,
-        @s03[..],
-        2u64,
-        2u64,
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable candidate[..],
-        @mutable members[..]
-    );
-    require_true(wit_length == 3u64 && members[0u64] == 0u64 && members[1u64] == 1u64 && members[2u64] == 2u64);
-    require_true(|frontier|::find_shortage_witness_bitset(
-        @g4[..],
-        1u64,
-        4u64,
-        @s3[..],
-        1u64,
-        2u64,
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable candidate[..],
-        @mutable members[..]
-    ) == 0u64);
+    let triangle_plus_isolated: [u64; 4] = [6u64, 5u64, 3u64, 0u64];
+    let split_seeds_03: [u64; 2] = [0u64, 3u64];
+    |support|::require_true(|support|::find_clique_small(@triangle_plus_isolated[..], 4u64, @split_seeds_03[..], 2u64, @mutable scratch) == 0u64);
+    let witness_length: u64 = |support|::find_witness_small(@triangle_plus_isolated[..], 4u64, @split_seeds_03[..], 2u64, @mutable scratch);
+    |support|::require_true(witness_length == 3u64 && scratch.members[0u64] == 0u64 && scratch.members[1u64] == 1u64 && scratch.members[2u64] == 2u64);
+    |support|::require_true(|support|::find_witness_small(@triangle_plus_isolated[..], 4u64, @out_of_bounds_seed_3[..], 2u64, @mutable scratch) == 0u64);
 
     // 3. `certify_shortage_bitset`: 3 pairwise-interfering registers sharing a 2-view palette -> deficit 1,
     //    obstruction picks reg 0, rematerialize prefers cheap-frame reg 2.
     let views: [u32; 2] = [10u32, 11u32];
     let domain_rows: [|frontier|::FrontierDomainRow; 3] = [
-        |frontier|::FrontierDomainRow {
-            register_id: 0u32,
-            views_start: 0u32,
-            views_len: 2u32,
-            has_entry_transitions: false,
-            is_eligible: true,
-            is_cheap_frame: false
-        },
-        |frontier|::FrontierDomainRow {
-            register_id: 1u32,
-            views_start: 0u32,
-            views_len: 2u32,
-            has_entry_transitions: false,
-            is_eligible: true,
-            is_cheap_frame: false
-        },
-        |frontier|::FrontierDomainRow {
-            register_id: 2u32,
-            views_start: 0u32,
-            views_len: 2u32,
-            has_entry_transitions: false,
-            is_eligible: true,
-            is_cheap_frame: true
-        }
+        |support|::frontier_domain_row(0u32, 0u32, 2u32, false),
+        |support|::frontier_domain_row(1u32, 0u32, 2u32, false),
+        |support|::frontier_domain_row(2u32, 0u32, 2u32, true)
     ];
     let edges: [|frontier|::FrontierEdge; 3] = [
-        |frontier|::FrontierEdge { lower: 0u32, higher: 1u32 },
-        |frontier|::FrontierEdge { lower: 0u32, higher: 2u32 },
-        |frontier|::FrontierEdge { lower: 1u32, higher: 2u32 }
+        |support|::frontier_edge(0u32, 1u32),
+        |support|::frontier_edge(0u32, 2u32),
+        |support|::frontier_edge(1u32, 2u32)
     ];
     let failures: [u32; 1] = [0u32];
-    mutable peers_s: [u32; 8];
-    mutable peer_rows_s: [u64; 8];
-    mutable adj_s: [u64; 8];
-    mutable seeds_s: [u64; 8];
-    mutable elig_s: [u64; 1];
-    mutable short_s: [u64; 8];
-    mutable cover_c: [u64; 1];
-    mutable memory_output: [u32; 8];
-    mutable obs_output: [u32; 8];
-    mutable rematerialization_registers: [u32; 8];
-    mutable sim_output: [u32; 8];
-    let cert: |frontier|::ShortageCertificateSummary = |frontier|::certify_shortage_bitset(
+    let certificate: |frontier|::ShortageCertificateSummary = |support|::certify_shortage_small(
         |selections|::opt_selections_empty(),
         @domain_rows[..],
         @views[..],
         @edges[..],
         @failures[..],
-        false,
-        @mutable peers_s[..],
-        @mutable peer_rows_s[..],
-        @mutable adj_s[..],
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable seeds_s[..],
-        @mutable members[..],
-        @mutable candidate[..],
-        @mutable elig_s[..],
-        @mutable short_s[..],
-        @mutable cover_c[..],
-        @mutable memory_output[..],
-        @mutable obs_output[..],
-        @mutable rematerialization_registers[..],
-        @mutable sim_output[..]
+        @mutable scratch
     );
-    require_true(cert.valid && cert.capacity == 2u64 && cert.member_count == 3u64);
-    require_true(cert.obstruction_count == 1u64 && obs_output[0u64] == 0u32);
-    require_true(cert.rematerialize_count == 1u64 && rematerialization_registers[0u64] == 2u32);
+    |support|::require_true(certificate.valid && certificate.capacity == 2u64 && certificate.member_count == 3u64);
+    |support|::require_true(certificate.obstruction_count == 1u64 && scratch.obstruction_registers[0u64] == 0u32);
+    |support|::require_true(certificate.rematerialize_count == 1u64 && scratch.rematerialize_registers[0u64] == 2u32);
 
     // 4. `compare_only_completed_scored_candidates_and_keep_stable_ties` + duplicate-plan skip + failed prediction retry.
-    let sc_8_2: |frontier|::RouteScore = |frontier|::RouteScore { completed: true, bytes: 8u64, instruction_count: 2u64 };
-    let sc_8_1: |frontier|::RouteScore = |frontier|::RouteScore { completed: true, bytes: 8u64, instruction_count: 1u64 };
-    let sc_0_3: |frontier|::RouteScore = |frontier|::RouteScore { completed: true, bytes: 0u64, instruction_count: 3u64 };
-    let sc_none: |frontier|::RouteScore = |frontier|::RouteScore { completed: false, bytes: 0u64, instruction_count: 0u64 };
+    let score_8_2: |frontier|::RouteScore = |support|::route_score(true, 8u64, 2u64);
+    let score_8_1: |frontier|::RouteScore = |support|::route_score(true, 8u64, 1u64);
+    let score_0_3: |frontier|::RouteScore = |support|::route_score(true, 0u64, 3u64);
+    let score_none: |frontier|::RouteScore = |support|::route_score(false, 0u64, 0u64);
 
-    let graph: [u64; 5] = [6u64, 5u64, 27u64, 20u64, 12u64];
+    let bowtie_graph: [u64; 5] = [6u64, 5u64, 27u64, 20u64, 12u64];
     let peers: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 4u32];
     let seeds: [u64; 2] = [0u64, 4u64];
-    let elig31: [u64; 1] = [31u64];
-    let elig27: [u64; 1] = [27u64];
-    let elig3: [u64; 1] = [3u64];
-    mutable covered: |frontier|::ShortageCertificateSummary = cert;
-    covered.simultaneous_count = |frontier|::cover_shortages_bitset(
-        @graph[..],
-        1u64,
-        @peers[..],
-        5u64,
-        @seeds[..],
-        2u64,
-        2u64,
-        @elig31[..],
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable candidate[..],
-        @mutable short_s[..],
-        @mutable cover_c[..],
-        @mutable sim_output[..]
-    );
-    require_true(covered.simultaneous_count == 1u64 && sim_output[0u64] == 2u32);
-    let names: [u8; 1] = [|catalog|::OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE];
-    let selected: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@names[..]).selections;
+    let eligible_all: [u64; 1] = [31u64];
+    let eligible_without_center: [u64; 1] = [27u64];
+    let eligible_left_only: [u64; 1] = [3u64];
+    mutable covered: |frontier|::ShortageCertificateSummary = certificate;
+    covered.simultaneous_count = |support|::cover_shortages_small(@bowtie_graph[..], @peers[..], @seeds[..], 2u64, @eligible_all[..], @mutable scratch);
+    |support|::require_true(covered.simultaneous_count == 1u64 && scratch.simultaneous_registers[0u64] == 2u32);
+    let selection_tags: [u8; 1] = [|catalog|::OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE];
+    let selected: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@selection_tags[..]).selections;
     let winner: |frontier|::RouteChoice = |frontier|::choose_selected_frontier(
         selected,
         covered,
-        @obs_output[..],
-        @rematerialization_registers[..],
-        @sim_output[..],
-        sc_8_2,
-        sc_0_3,
-        sc_0_3,
-        sc_8_1
+        @scratch.obstruction_registers[..],
+        @scratch.rematerialize_registers[..],
+        @scratch.simultaneous_registers[..],
+        score_8_2,
+        score_0_3,
+        score_0_3,
+        score_8_1
     );
-    require_true(winner.attempts == 2u64 && winner.winning_route == |frontier|::ROUTE_SIMULTANEOUS);
+    |support|::require_true(winner.attempts == 2u64 && winner.winning_route == |frontier|::ROUTE_SIMULTANEOUS);
     let inactive: |frontier|::RouteChoice = |frontier|::choose_selected_frontier(
         |selections|::opt_selections_empty(),
         covered,
-        @obs_output[..],
-        @rematerialization_registers[..],
-        @sim_output[..],
-        sc_8_2,
-        sc_0_3,
-        sc_0_3,
-        sc_8_1
+        @scratch.obstruction_registers[..],
+        @scratch.rematerialize_registers[..],
+        @scratch.simultaneous_registers[..],
+        score_8_2,
+        score_0_3,
+        score_0_3,
+        score_8_1
     );
-    require_true(inactive.attempts == 1u64 && inactive.winning_route == |frontier|::ROUTE_ORDINARY);
-    require_true(|frontier|::cover_shortages_bitset(
-        @graph[..],
-        1u64,
-        @peers[..],
-        5u64,
-        @seeds[..],
-        2u64,
-        2u64,
-        @elig27[..],
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable candidate[..],
-        @mutable short_s[..],
-        @mutable cover_c[..],
-        @mutable sim_output[..]
-    ) == 2u64);
-    require_true(|frontier|::cover_shortages_bitset(
-        @graph[..],
-        1u64,
-        @peers[..],
-        5u64,
-        @seeds[..],
-        2u64,
-        2u64,
-        @elig3[..],
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable candidate[..],
-        @mutable short_s[..],
-        @mutable cover_c[..],
-        @mutable sim_output[..]
-    ) == 0u64);
+    |support|::require_true(inactive.attempts == 1u64 && inactive.winning_route == |frontier|::ROUTE_ORDINARY);
+    |support|::require_true(|support|::cover_shortages_small(@bowtie_graph[..], @peers[..], @seeds[..], 2u64, @eligible_without_center[..], @mutable scratch) == 2u64);
+    |support|::require_true(|support|::cover_shortages_small(@bowtie_graph[..], @peers[..], @seeds[..], 2u64, @eligible_left_only[..], @mutable scratch) == 0u64);
 
-    let c_tie: |frontier|::RouteChoice = |frontier|::choose_frontier_route(
+    let choice_tie: |frontier|::RouteChoice = |frontier|::choose_frontier_route(
         |frontier|::MODE_RETAIN,
-        cert,
-        @obs_output[..],
-        @rematerialization_registers[..],
-        sc_8_2,
-        sc_8_2,
-        sc_none
+        certificate,
+        @scratch.obstruction_registers[..],
+        @scratch.rematerialize_registers[..],
+        score_8_2,
+        score_8_2,
+        score_none
     );
-    require_true(c_tie.winning_route == |frontier|::ROUTE_ORDINARY && c_tie.attempts == 3u64);
-    let c_obs: |frontier|::RouteChoice = |frontier|::choose_frontier_route(
+    |support|::require_true(choice_tie.winning_route == |frontier|::ROUTE_ORDINARY && choice_tie.attempts == 3u64);
+    let choice_obstruction: |frontier|::RouteChoice = |frontier|::choose_frontier_route(
         |frontier|::MODE_RETAIN,
-        cert,
-        @obs_output[..],
-        @rematerialization_registers[..],
-        sc_8_2,
-        sc_8_1,
-        sc_none
+        certificate,
+        @scratch.obstruction_registers[..],
+        @scratch.rematerialize_registers[..],
+        score_8_2,
+        score_8_1,
+        score_none
     );
-    require_true(c_obs.winning_route == |frontier|::ROUTE_OBSTRUCTION && c_obs.attempts == 3u64);
-    let c_rem: |frontier|::RouteChoice = |frontier|::choose_frontier_route(
+    |support|::require_true(choice_obstruction.winning_route == |frontier|::ROUTE_OBSTRUCTION && choice_obstruction.attempts == 3u64);
+    let choice_rematerialize: |frontier|::RouteChoice = |frontier|::choose_frontier_route(
         |frontier|::MODE_RETAIN,
-        cert,
-        @obs_output[..],
-        @rematerialization_registers[..],
-        sc_8_2,
-        sc_none,
-        sc_0_3
+        certificate,
+        @scratch.obstruction_registers[..],
+        @scratch.rematerialize_registers[..],
+        score_8_2,
+        score_none,
+        score_0_3
     );
-    require_true(c_rem.winning_route == |frontier|::ROUTE_REMATERIALIZE && c_rem.attempts == 3u64);
-    let c_no_base: |frontier|::RouteChoice = |frontier|::choose_frontier_route(
+    |support|::require_true(choice_rematerialize.winning_route == |frontier|::ROUTE_REMATERIALIZE && choice_rematerialize.attempts == 3u64);
+    let choice_no_baseline: |frontier|::RouteChoice = |frontier|::choose_frontier_route(
         |frontier|::MODE_RETAIN,
-        cert,
-        @obs_output[..],
-        @rematerialization_registers[..],
-        sc_none,
-        sc_0_3,
-        sc_none
+        certificate,
+        @scratch.obstruction_registers[..],
+        @scratch.rematerialize_registers[..],
+        score_none,
+        score_0_3,
+        score_none
     );
-    require_true(c_no_base.winning_route == |frontier|::ROUTE_ORDINARY && c_no_base.attempts == 1u64);
+    |support|::require_true(choice_no_baseline.winning_route == |frontier|::ROUTE_ORDINARY && choice_no_baseline.attempts == 1u64);
 
     // Duplicate plans skip rematerialize under Retain and use obstruction first under Predict, falling back to ordinary on None.
-    mutable dup_rem: [u32; 8] = rematerialization_registers;
-    dup_rem[0u64] = obs_output[0u64];
-    let c_dup: |frontier|::RouteChoice = |frontier|::choose_frontier_route(|frontier|::MODE_RETAIN, cert, @obs_output[..], @dup_rem[..], sc_8_2, sc_8_2, sc_8_2);
-    require_true(c_dup.attempts == 2u64 && c_dup.attempted_routes[0u64] == |frontier|::ROUTE_ORDINARY && c_dup.attempted_routes[1u64] == |frontier|::ROUTE_OBSTRUCTION);
-    let c_pred_fail: |frontier|::RouteChoice = |frontier|::choose_frontier_route(
-        |frontier|::MODE_PREDICT,
-        cert,
-        @obs_output[..],
-        @dup_rem[..],
-        sc_none,
-        sc_none,
-        sc_none
+    mutable duplicate_rematerialize: [u32; 8] = scratch.rematerialize_registers;
+    duplicate_rematerialize[0u64] = scratch.obstruction_registers[0u64];
+    let choice_duplicate: |frontier|::RouteChoice = |frontier|::choose_frontier_route(
+        |frontier|::MODE_RETAIN,
+        certificate,
+        @scratch.obstruction_registers[..],
+        @duplicate_rematerialize[..],
+        score_8_2,
+        score_8_2,
+        score_8_2
     );
-    require_true(c_pred_fail.winning_route == |frontier|::ROUTE_ORDINARY && c_pred_fail.attempts == 2u64 && c_pred_fail.attempted_routes[0u64] == |frontier|::ROUTE_OBSTRUCTION
-        && c_pred_fail.attempted_routes[1u64] == |frontier|::ROUTE_ORDINARY);
+    |support|::require_true(choice_duplicate.attempts == 2u64 && choice_duplicate.attempted_routes[0u64] == |frontier|::ROUTE_ORDINARY && choice_duplicate.attempted_routes[1u64] == |frontier|::ROUTE_OBSTRUCTION);
+    let choice_predict_fail: |frontier|::RouteChoice = |frontier|::choose_frontier_route(
+        |frontier|::MODE_PREDICT,
+        certificate,
+        @scratch.obstruction_registers[..],
+        @duplicate_rematerialize[..],
+        score_none,
+        score_none,
+        score_none
+    );
+    |support|::require_true(choice_predict_fail.winning_route == |frontier|::ROUTE_ORDINARY && choice_predict_fail.attempts == 2u64 && choice_predict_fail.attempted_routes[0u64] == |frontier|::ROUTE_OBSTRUCTION
+        && choice_predict_fail.attempted_routes[1u64] == |frontier|::ROUTE_ORDINARY);
 }
 
 machine pick_min_traffic(
@@ -753,7 +579,7 @@ machine pick_min_traffic(
     let right_total: u64 = right.stores +% right.reloads;
     transition left_total < right_total || (left_total == right_total && left.stores <= right.stores) {
         true -> left,
-        _ -> right
+        false -> right
     }
 }
 
@@ -774,31 +600,31 @@ machine simulate_strategy_4(
 {
     let dirty: u64 = match has_carried && carried_dirty {
         true -> 1u64,
-        _ -> 0u64
+        false -> 0u64
     };
     let outcome: |traffic|::TrafficOptimumResult = match position >= 4u64 {
         true -> |traffic|::TrafficOptimumResult { supported: true, stores: stores +% dirty, reloads: reloads },
-        _ -> {
+        false -> {
             let request: |traffic|::SpillRequest = requests[position];
             let action: u64 = action_code % 3u64;
             let next_code: u64 = action_code / 3u64;
             let hit: bool8 = has_carried && carried_slot == request.slot;
             let read_add: u64 = match !request.writes && !hit {
                 true -> 1u64,
-                _ -> 0u64
+                false -> 0u64
             };
             let evict_add: u64 = match !hit {
                 true -> dirty,
-                _ -> 0u64
+                false -> 0u64
             };
             let operation_dirty: bool8 = request.writes || (hit && dirty != 0u64);
             let operation_write_add: u64 = match operation_dirty {
                 true -> 1u64,
-                _ -> 0u64
+                false -> 0u64
             };
             match action == 0u64 {
                 true -> simulate_strategy_4(requests, next_code, position + 1u64, true, request.slot, operation_dirty, stores +% evict_add, reloads +% read_add),
-                _ ->
+                false ->
                     match action == 1u64 {
                         true ->
                             simulate_strategy_4(
@@ -811,7 +637,7 @@ machine simulate_strategy_4(
                                 stores +% evict_add +% operation_write_add,
                                 reloads +% read_add
                             ),
-                        _ ->
+                        false ->
                             match hit {
                                 true ->
                                     simulate_strategy_4(
@@ -824,7 +650,7 @@ machine simulate_strategy_4(
                                         stores +% operation_write_add,
                                         reloads +% read_add
                                     ),
-                                _ ->
+                                false ->
                                     simulate_strategy_4(
                                         requests,
                                         next_code,
@@ -856,19 +682,17 @@ machine exhaustive_4_loop(
             let candidate: |traffic|::TrafficOptimumResult = simulate_strategy_4(requests, action_code, 0u64, false, 0u32, false, 0u64, 0u64);
             let next_best: |traffic|::TrafficOptimumResult = match !best.supported {
                 true -> candidate,
-                _ -> pick_min_traffic(candidate, best)
+                false -> pick_min_traffic(candidate, best)
             };
             exhaustive_4_loop(requests, action_code + 1u64, next_best)
         },
-        _ -> best
+        false -> best
     };
     outcome
 }
 
 machine verify_all_4_request_patterns_loop(
-    slots: @mutable [u32],
-    current: @mutable [|traffic|::TrafficEntry],
-    next: @mutable [|traffic|::TrafficEntry],
+    scratch: @mutable |support|::TrafficDpScratch,
     pattern: u64
 ) -> bool8
     requires pattern <= 256u64
@@ -876,7 +700,7 @@ machine verify_all_4_request_patterns_loop(
 {
     let outcome: bool8 = match pattern < 256u64 {
         true -> {
-            let reqs: [|traffic|::SpillRequest; 4] = [
+            let requests: [|traffic|::SpillRequest; 4] = [
                 |traffic|::SpillRequest {
                     slot: (pattern & 1u64) as u32,
                     writes: (pattern & 2u64) != 0u64
@@ -894,35 +718,42 @@ machine verify_all_4_request_patterns_loop(
                     writes: ((pattern >> 6u64) & 2u64) != 0u64
                 }
             ];
-            let dp_result: |traffic|::TrafficOptimumResult = |traffic|::minimum_spill_traffic_slice(@reqs[..], 4u64, slots, current, next);
-            let ex_result: |traffic|::TrafficOptimumResult = exhaustive_4_loop(
-                @reqs[..],
+            let dynamic_programming_result: |traffic|::TrafficOptimumResult = |support|::minimum_spill_traffic_test(
+                @requests[..],
+                256u64,
+                513u64,
+                513u64,
+                false,
+                scratch
+            );
+            let exhaustive_result: |traffic|::TrafficOptimumResult = exhaustive_4_loop(
+                @requests[..],
                 0u64,
                 |traffic|::TrafficOptimumResult { supported: false, stores: 0u64, reloads: 0u64 }
             );
-            match dp_result.supported && dp_result.stores == ex_result.stores && dp_result.reloads == ex_result.reloads {
-                true -> verify_all_4_request_patterns_loop(slots, current, next, pattern + 1u64),
-                _ -> false
+            match dynamic_programming_result.supported && dynamic_programming_result.stores == exhaustive_result.stores && dynamic_programming_result.reloads == exhaustive_result.reloads {
+                true -> verify_all_4_request_patterns_loop(scratch, pattern + 1u64),
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     };
     outcome
 }
 
 machine fill_read_requests_loop(
-    reqs: @mutable [|traffic|::SpillRequest],
+    requests: @mutable [|traffic|::SpillRequest],
     index: u64
 )
-    requires index <= reqs.length
-    terminates by reqs.length - index
+    requires index <= requests.length
+    terminates by requests.length - index
 {
-    match index < reqs.length {
+    match index < requests.length {
         true -> {
-            reqs[index] = |traffic|::SpillRequest { slot: 0u32, writes: false };
-            fill_read_requests_loop(reqs, index + 1u64)
+            requests[index] = |traffic|::SpillRequest { slot: 0u32, writes: false };
+            fill_read_requests_loop(requests, index + 1u64)
         },
-        _ -> {}
+        false -> {}
     };
 }
 
@@ -930,165 +761,66 @@ public machine test_traffic_dp_writeback_and_block_measurement()
     satisfies RuntimeSpillRecoveryTests::run
     crashes? Trap
 {
-    mutable slots_256: [u32; 256];
-    mutable cur_513: [|traffic|::TrafficEntry; 513];
-    mutable next_513: [|traffic|::TrafficEntry; 513];
-    mutable win_reqs: [|traffic|::SpillRequest; 16];
+    mutable scratch: |support|::TrafficDpScratch;
 
     // 1. Exhaustive verification of DP against brute-force oracle on all 256 2-slot 4-request traces.
-    require_true(verify_all_4_request_patterns_loop(@mutable slots_256[..], @mutable cur_513[..], @mutable next_513[..], 0u64));
+    |support|::require_true(verify_all_4_request_patterns_loop(@mutable scratch, 0u64));
 
     // 2. Undersized 256-slot scratch rejects 257-request window; 256-request window succeeds (1 reload, 0 stores).
-    mutable big_reqs: [|traffic|::SpillRequest; 257];
-    fill_read_requests_loop(@mutable big_reqs[..], 0u64);
-    let traffic_optimum_result_256: |traffic|::TrafficOptimumResult = |traffic|::minimum_spill_traffic_slice(
-        @big_reqs[0u64..256u64],
+    mutable large_requests: [|traffic|::SpillRequest; 257];
+    fill_read_requests_loop(@mutable large_requests[..], 0u64);
+    let traffic_optimum_result_256: |traffic|::TrafficOptimumResult = |support|::minimum_spill_traffic_test(
+        @large_requests[0u64..256u64],
         256u64,
-        @mutable slots_256[..],
-        @mutable cur_513[..],
-        @mutable next_513[..]
+        513u64,
+        513u64,
+        false,
+        @mutable scratch
     );
-    require_true(traffic_optimum_result_256.supported && traffic_optimum_result_256.stores == 0u64 && traffic_optimum_result_256.reloads == 1u64);
-    let bad257: |traffic|::TrafficOptimumResult = |traffic|::minimum_spill_traffic_slice(
-        @big_reqs[..],
-        257u64,
-        @mutable slots_256[..],
-        @mutable cur_513[..],
-        @mutable next_513[..]
+    |support|::require_true(traffic_optimum_result_256.supported && traffic_optimum_result_256.stores == 0u64 && traffic_optimum_result_256.reloads == 1u64);
+    let oversized_window_result: |traffic|::TrafficOptimumResult = |support|::minimum_spill_traffic_test(
+        @large_requests[..],
+        256u64,
+        513u64,
+        513u64,
+        false,
+        @mutable scratch
     );
-    require_true(!bad257.supported);
+    |support|::require_true(!oversized_window_result.supported);
 
     // 3. `calls_break_carry_and_nonspill_slots_only_contribute_frame_bytes`
-    let block1: [|traffic|::TrafficInstruction; 4] = [
-        |traffic|::TrafficInstruction {
-            kind: |traffic|::TRAFFIC_INST_DIRECT_FRAME,
-            slot: 4u32,
-            writes: true,
-            is_spill_slot: true,
-            is_direct_i64_window: true,
-            byte_offset: 0u64,
-            bytes: 8u64,
-            has_def: false,
-            def_vreg: 0u32,
-            has_use: false,
-            use_vreg: 0u32
-        },
-        |traffic|::TrafficInstruction {
-            kind: |traffic|::TRAFFIC_INST_CALL,
-            slot: 0u32,
-            writes: false,
-            is_spill_slot: false,
-            is_direct_i64_window: false,
-            byte_offset: 0u64,
-            bytes: 0u64,
-            has_def: false,
-            def_vreg: 0u32,
-            has_use: false,
-            use_vreg: 0u32
-        },
-        |traffic|::TrafficInstruction {
-            kind: |traffic|::TRAFFIC_INST_DIRECT_FRAME,
-            slot: 4u32,
-            writes: false,
-            is_spill_slot: true,
-            is_direct_i64_window: true,
-            byte_offset: 0u64,
-            bytes: 8u64,
-            has_def: false,
-            def_vreg: 0u32,
-            has_use: false,
-            use_vreg: 0u32
-        },
-        |traffic|::TrafficInstruction {
-            kind: |traffic|::TRAFFIC_INST_DIRECT_FRAME,
-            slot: 0u32,
-            writes: false,
-            is_spill_slot: false,
-            is_direct_i64_window: false,
-            byte_offset: 0u64,
-            bytes: 4u64,
-            has_def: false,
-            def_vreg: 0u32,
-            has_use: false,
-            use_vreg: 0u32
-        }
+    let call_boundary_block: [|traffic|::TrafficInstruction; 4] = [
+        |support|::direct_spill_instruction(4u32, true),
+        |support|::traffic_call_instruction(),
+        |support|::direct_spill_instruction(4u32, false),
+        |support|::direct_frame_instruction(0u32, false, 4u64)
     ];
-    mutable totals1: |traffic|::TrafficTotals = |traffic|::zero_traffic_totals();
-    |traffic|::measure_block_traffic_slice(
-        @block1[..],
-        4u64,
+    let call_boundary_totals: |traffic|::TrafficTotals = |support|::measure_block_traffic_test(
+        @call_boundary_block[..],
+        256u64,
+        513u64,
+        16u64,
         false,
-        @mutable totals1,
-        @mutable slots_256[..],
-        @mutable cur_513[..],
-        @mutable next_513[..],
-        @mutable win_reqs[..]
+        @mutable scratch
     );
-    require_true(totals1.spill_bytes == 16u64 && totals1.frame_bytes == 20u64 && totals1.windows == 2u64);
-    require_true(totals1.model_stores == 1u64 && totals1.model_reloads == 1u64);
-    require_true(totals1.opt_stores == 1u64 && totals1.opt_reloads == 1u64);
-    let cand1: |traffic|::CandidateBytesResult = |traffic|::candidate_spill_bytes(totals1);
-    require_true(cand1.valid && cand1.bytes == 16u64);
+    |support|::require_true(call_boundary_totals.spill_bytes == 16u64 && call_boundary_totals.frame_bytes == 20u64 && call_boundary_totals.windows == 2u64);
+    |support|::require_true(call_boundary_totals.model_stores == 1u64 && call_boundary_totals.model_reloads == 1u64);
+    |support|::require_true(call_boundary_totals.opt_stores == 1u64 && call_boundary_totals.opt_reloads == 1u64);
+    let candidate_bytes: |traffic|::CandidateBytesResult = |traffic|::candidate_spill_bytes(call_boundary_totals);
+    |support|::require_true(candidate_bytes.valid && candidate_bytes.bytes == 16u64);
 
     // 4. `indirect_spill_requires_matching_address_operand`
-    let address_instruction: |traffic|::TrafficInstruction = |traffic|::TrafficInstruction {
-        kind: |traffic|::TRAFFIC_INST_SPILL_FRAME_ADDR,
-        slot: 3u32,
-        writes: false,
-        is_spill_slot: true,
-        is_direct_i64_window: false,
-        byte_offset: 0u64,
-        bytes: 0u64,
-        has_def: true,
-        def_vreg: 1u32,
-        has_use: false,
-        use_vreg: 0u32
-    };
-    let packed_match: |traffic|::TrafficInstruction = |traffic|::TrafficInstruction {
-        kind: |traffic|::TRAFFIC_INST_INDIRECT_LOAD256,
-        slot: 0u32,
-        writes: false,
-        is_spill_slot: false,
-        is_direct_i64_window: false,
-        byte_offset: 0u64,
-        bytes: 0u64,
-        has_def: false,
-        def_vreg: 0u32,
-        has_use: true,
-        use_vreg: 1u32
-    };
-    let packed_mismatch: |traffic|::TrafficInstruction = |traffic|::TrafficInstruction {
-        kind: |traffic|::TRAFFIC_INST_INDIRECT_LOAD256,
-        slot: 0u32,
-        writes: false,
-        is_spill_slot: false,
-        is_direct_i64_window: false,
-        byte_offset: 0u64,
-        bytes: 0u64,
-        has_def: false,
-        def_vreg: 0u32,
-        has_use: true,
-        use_vreg: 2u32
-    };
-    let block2: [|traffic|::TrafficInstruction; 4] = [
+    let address_instruction: |traffic|::TrafficInstruction = |support|::spill_frame_address_instruction(3u32, 1u32);
+    let indirect_block: [|traffic|::TrafficInstruction; 4] = [
         address_instruction,
-        packed_match,
+        |support|::indirect_load256_instruction(1u32),
         address_instruction,
-        packed_mismatch
+        |support|::indirect_load256_instruction(2u32)
     ];
-    mutable totals2: |traffic|::TrafficTotals = |traffic|::zero_traffic_totals();
-    |traffic|::measure_block_traffic_slice(
-        @block2[..],
-        4u64,
-        false,
-        @mutable totals2,
-        @mutable slots_256[..],
-        @mutable cur_513[..],
-        @mutable next_513[..],
-        @mutable win_reqs[..]
-    );
-    require_true(totals2.unresolved == 1u64 && totals2.spill_bytes == 32u64 && totals2.spill_reloads == 1u64 && totals2.windows == 0u64);
-    require_true(!|traffic|::candidate_spill_bytes(totals2).valid);
+    let indirect_totals: |traffic|::TrafficTotals = |support|::measure_block_traffic_test(@indirect_block[..], 256u64, 513u64, 16u64, false, @mutable scratch);
+    |support|::require_true(indirect_totals.unresolved == 1u64 && indirect_totals.spill_bytes == 32u64 && indirect_totals.spill_reloads == 1u64
+        && indirect_totals.windows == 0u64);
+    |support|::require_true(!|traffic|::candidate_spill_bytes(indirect_totals).valid);
 }
 
 machine fill_establishing_rows_loop(
@@ -1100,16 +832,10 @@ machine fill_establishing_rows_loop(
 {
     match index < rows.length {
         true -> {
-            rows[index] = |uses|::MemoryAccessRow {
-                instruction_id: 10u32,
-                has_operation_origin: true,
-                operation_id: index as u32,
-                place_id: index as u32,
-                role: |uses|::ROLE_ADDRESS_LOCAL
-            };
+            rows[index] = |support|::memory_access_row(10u32, index as u32, index as u32, |uses|::ROLE_ADDRESS_LOCAL);
             fill_establishing_rows_loop(rows, index + 1u64)
         },
-        _ -> {}
+        false -> {}
     };
 }
 
@@ -1121,326 +847,205 @@ public machine test_fail_closed_spill_recovery_capacity_origins_dominance_and_fr
     mutable overflow_rows: [|uses|::MemoryAccessRow; 33];
     fill_establishing_rows_loop(@mutable overflow_rows[..], 0u64);
     mutable overflow_stores: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    mutable est_32: [|uses|::OpPlace; 32];
-    let ok_32: |codec_bytes|::OptU64 = |uses|::collect_established_stores_with_scratch(
+    mutable established_32: [|uses|::OpPlace; 32];
+    let exact_32_result: |codec_bytes|::OptU64 = |uses|::collect_established_stores_with_scratch(
         @overflow_rows[0u64..32u64],
         32u64,
         10u32,
         @mutable overflow_stores[..],
-        @mutable est_32[..]
+        @mutable established_32[..]
     );
-    require_true(ok_32.some && ok_32.value == 0u64);
-    let fail_33: |codec_bytes|::OptU64 = |uses|::collect_established_stores_with_scratch(
+    |support|::require_true(exact_32_result.some && exact_32_result.value == 0u64);
+    let overflow_33_result: |codec_bytes|::OptU64 = |uses|::collect_established_stores_with_scratch(
         @overflow_rows[..],
         33u64,
         10u32,
         @mutable overflow_stores[..],
-        @mutable est_32[..]
+        @mutable established_32[..]
     );
-    require_true(!fail_33.some);
+    |support|::require_true(!overflow_33_result.some);
 
     // 1b. Scratch-backed `collect_established_stores_with_scratch` lifts the 32-pair cap and fails closed on short scratch.
-    mutable big_rows: [|uses|::MemoryAccessRow; 37];
-    fill_establishing_rows_loop(@mutable big_rows[0u64..36u64], 0u64);
-    big_rows[36u64] = |uses|::MemoryAccessRow {
-        instruction_id: 77u32,
-        has_operation_origin: true,
-        operation_id: 35u32,
-        place_id: 35u32,
-        role: |uses|::ROLE_WRITE_PLACE
-    };
-    mutable big_est: [|uses|::OpPlace; 36];
-    let ok_36: |codec_bytes|::OptU64 = |rsre|::spill_recovery_collect_established_stores_with_scratch(
-        @big_rows[..],
+    mutable extended_rows: [|uses|::MemoryAccessRow; 37];
+    fill_establishing_rows_loop(@mutable extended_rows[0u64..36u64], 0u64);
+    extended_rows[36u64] = |support|::memory_access_row(77u32, 35u32, 35u32, |uses|::ROLE_WRITE_PLACE);
+    mutable established_36: [|uses|::OpPlace; 36];
+    let extended_36_result: |codec_bytes|::OptU64 = |runtime_spill_recovery|::spill_recovery_collect_established_stores_with_scratch(
+        @extended_rows[..],
         37u64,
         10u32,
         @mutable overflow_stores[..],
-        @mutable big_est[..]
+        @mutable established_36[..]
     );
-    require_true(ok_36.some && ok_36.value == 1u64 && overflow_stores[0u64] == 77u32);
-    mutable short_est: [|uses|::OpPlace; 35];
-    let fail_short: |codec_bytes|::OptU64 = |rsre|::spill_recovery_collect_established_stores_with_scratch(
-        @big_rows[..],
+    |support|::require_true(extended_36_result.some && extended_36_result.value == 1u64 && overflow_stores[0u64] == 77u32);
+    mutable short_established: [|uses|::OpPlace; 35];
+    let short_scratch_result: |codec_bytes|::OptU64 = |runtime_spill_recovery|::spill_recovery_collect_established_stores_with_scratch(
+        @extended_rows[..],
         37u64,
         10u32,
         @mutable overflow_stores[..],
-        @mutable short_est[..]
+        @mutable short_established[..]
     );
-    require_true(!fail_short.some);
+    |support|::require_true(!short_scratch_result.some);
 
     // 2. Unknown candidate origin is rejected even when is_entry_register is true; valid entry parameter still passes.
-    require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_ENTRY_PARAMETER, |cand|::SCALAR_INTEGER, 64u16, false, false, false, true));
-    require_true(!|cand|::is_recovery_candidate(99u8, |cand|::SCALAR_INTEGER, 64u16, false, false, false, true));
+    |support|::require_true(|candidates|::is_recovery_candidate(
+        |candidates|::ORIGIN_ENTRY_PARAMETER,
+        |candidates|::SCALAR_INTEGER,
+        64u16,
+        false,
+        false,
+        false,
+        true
+    ));
+    |support|::require_true(!|candidates|::is_recovery_candidate(99u8, |candidates|::SCALAR_INTEGER, 64u16, false, false, false, true));
 
     // 3. Self-edges are ignored and repeated interference pairs are deduplicated when collecting neighbors.
-    let dup_pairs: [|cand|::InterferencePair; 4] = [
-        |cand|::InterferencePair { lower: 1u32, higher: 1u32 },
-        |cand|::InterferencePair { lower: 1u32, higher: 4u32 },
-        |cand|::InterferencePair { lower: 4u32, higher: 1u32 },
-        |cand|::InterferencePair { lower: 1u32, higher: 4u32 }
+    let duplicate_pairs: [|candidates|::InterferencePair; 4] = [
+        |candidates|::InterferencePair { lower: 1u32, higher: 1u32 },
+        |candidates|::InterferencePair { lower: 1u32, higher: 4u32 },
+        |candidates|::InterferencePair { lower: 4u32, higher: 1u32 },
+        |candidates|::InterferencePair { lower: 1u32, higher: 4u32 }
     ];
-    mutable dedup_neighbors: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let dn_res: |codec_bytes|::OptU64 = |cand|::collect_sorted_neighbors(@dup_pairs[..], 4u64, 1u32, @mutable dedup_neighbors[..]);
-    require_true(dn_res.some && dn_res.value == 1u64 && dedup_neighbors[0u64] == 4u32);
+    mutable deduplicated_neighbors: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let dedup_result: |codec_bytes|::OptU64 = |candidates|::collect_sorted_neighbors(@duplicate_pairs[..], 4u64, 1u32, @mutable deduplicated_neighbors[..]);
+    |support|::require_true(dedup_result.some && dedup_result.value == 1u64 && deduplicated_neighbors[0u64] == 4u32);
 
     // 4. Malformed Euler intervals or OOB latch leave loop_depths untouched instead of discounting.
-    let bad_dom_tin: [u32; 4] = [1u32, 2u32, 5u32, 4u32];
-    let bad_dom_tout: [u32; 4] = [4u32, 4u32, 3u32, 4u32];
-    let has_call: [bool8; 4] = [false, true, true, false];
-    let latch_ok: [u32; 1] = [3u32];
-    mutable depths_bad_dom: [u32; 4] = [0u32, 1u32, 1u32, 1u32];
-    |cand|::discount_conditional_cold_call_depths_euler(
+    let invalid_dominator_enter: [u32; 4] = [1u32, 2u32, 5u32, 4u32];
+    let invalid_dominator_exit: [u32; 4] = [4u32, 4u32, 3u32, 4u32];
+    let block_has_call: [bool8; 4] = [false, true, true, false];
+    let valid_latch: [u32; 1] = [3u32];
+    mutable depths_invalid_dom: [u32; 4] = [0u32, 1u32, 1u32, 1u32];
+    |candidates|::discount_conditional_cold_call_depths_euler(
         4u64,
-        @has_call[..],
-        @latch_ok[..],
+        @block_has_call[..],
+        @valid_latch[..],
         1u64,
-        @bad_dom_tin[..],
-        @bad_dom_tout[..],
-        @mutable depths_bad_dom[..]
+        @invalid_dominator_enter[..],
+        @invalid_dominator_exit[..],
+        @mutable depths_invalid_dom[..]
     );
-    require_true(depths_bad_dom[2u64] == 1u32);
+    |support|::require_true(depths_invalid_dom[2u64] == 1u32);
 
-    let good_dom_tin: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
-    let good_dom_tout: [u32; 4] = [4u32, 4u32, 3u32, 4u32];
-    let latch_oob: [u32; 1] = [4u32];
+    let valid_dominator_enter: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+    let valid_dominator_exit: [u32; 4] = [4u32, 4u32, 3u32, 4u32];
+    let out_of_bounds_latch: [u32; 1] = [4u32];
     mutable depths_oob_latch: [u32; 4] = [0u32, 1u32, 1u32, 1u32];
-    |cand|::discount_conditional_cold_call_depths_euler(
+    |candidates|::discount_conditional_cold_call_depths_euler(
         4u64,
-        @has_call[..],
-        @latch_oob[..],
+        @block_has_call[..],
+        @out_of_bounds_latch[..],
         1u64,
-        @good_dom_tin[..],
-        @good_dom_tout[..],
+        @valid_dominator_enter[..],
+        @valid_dominator_exit[..],
         @mutable depths_oob_latch[..]
     );
-    require_true(depths_oob_latch[2u64] == 1u32);
+    |support|::require_true(depths_oob_latch[2u64] == 1u32);
 
     // 5. Frontier certification rejects unsorted or out-of-bounds view spans, and invalid certificates or unknown modes fail closed to ordinary.
+    mutable scratch: |support|::FrontierSmallScratch;
     let unsorted_views: [u32; 2] = [11u32, 10u32];
-    let rows_unsorted: [|frontier|::FrontierDomainRow; 3] = [
-        |frontier|::FrontierDomainRow {
-            register_id: 0u32,
-            views_start: 0u32,
-            views_len: 2u32,
-            has_entry_transitions: false,
-            is_eligible: true,
-            is_cheap_frame: false
-        },
-        |frontier|::FrontierDomainRow {
-            register_id: 1u32,
-            views_start: 0u32,
-            views_len: 2u32,
-            has_entry_transitions: false,
-            is_eligible: true,
-            is_cheap_frame: false
-        },
-        |frontier|::FrontierDomainRow {
-            register_id: 2u32,
-            views_start: 0u32,
-            views_len: 2u32,
-            has_entry_transitions: false,
-            is_eligible: true,
-            is_cheap_frame: false
-        }
+    let standard_rows: [|frontier|::FrontierDomainRow; 3] = [
+        |support|::frontier_domain_row(0u32, 0u32, 2u32, false),
+        |support|::frontier_domain_row(1u32, 0u32, 2u32, false),
+        |support|::frontier_domain_row(2u32, 0u32, 2u32, false)
     ];
-    let rows_oob: [|frontier|::FrontierDomainRow; 3] = [
-        |frontier|::FrontierDomainRow {
-            register_id: 0u32,
-            views_start: 1u32,
-            views_len: 2u32,
-            has_entry_transitions: false,
-            is_eligible: true,
-            is_cheap_frame: false
-        },
-        rows_unsorted[1u64],
-        rows_unsorted[2u64]
+    let out_of_bounds_rows: [|frontier|::FrontierDomainRow; 3] = [
+        |support|::frontier_domain_row(0u32, 1u32, 2u32, false),
+        standard_rows[1u64],
+        standard_rows[2u64]
     ];
-    let f_edges: [|frontier|::FrontierEdge; 3] = [
-        |frontier|::FrontierEdge { lower: 0u32, higher: 1u32 },
-        |frontier|::FrontierEdge { lower: 0u32, higher: 2u32 },
-        |frontier|::FrontierEdge { lower: 1u32, higher: 2u32 }
+    let triangle_edges: [|frontier|::FrontierEdge; 3] = [
+        |support|::frontier_edge(0u32, 1u32),
+        |support|::frontier_edge(0u32, 2u32),
+        |support|::frontier_edge(1u32, 2u32)
     ];
-    let f_failures: [u32; 1] = [0u32];
-    mutable peers_s: [u32; 4];
-    mutable peer_rows_s: [u64; 4];
-    mutable adj_s: [u64; 4];
-    mutable degs_s: [u64; 4];
-    mutable ord_s: [u64; 4];
-    mutable chosen_s: [u64; 1];
-    mutable seeds_s: [u64; 4];
-    mutable wit_s: [u64; 4];
-    mutable candidate_s: [u64; 4];
-    mutable elig_s: [u64; 1];
-    mutable short_s: [u64; 4];
-    mutable cover_s: [u64; 1];
-    mutable memory_output: [u32; 4];
-    mutable obs_output: [u32; 4];
-    mutable rematerialization_registers: [u32; 4];
-    mutable sim_output: [u32; 4];
-    let cert_unsorted: |frontier|::ShortageCertificateSummary = |frontier|::certify_shortage_bitset(
+    let failures: [u32; 1] = [0u32];
+    let unsorted_certificate: |frontier|::ShortageCertificateSummary = |support|::certify_shortage_small(
         |selections|::opt_selections_empty(),
-        @rows_unsorted[..],
+        @standard_rows[..],
         @unsorted_views[..],
-        @f_edges[..],
-        @f_failures[..],
-        false,
-        @mutable peers_s[..],
-        @mutable peer_rows_s[..],
-        @mutable adj_s[..],
-        @mutable degs_s[..],
-        @mutable ord_s[..],
-        @mutable chosen_s[..],
-        @mutable seeds_s[..],
-        @mutable wit_s[..],
-        @mutable candidate_s[..],
-        @mutable elig_s[..],
-        @mutable short_s[..],
-        @mutable cover_s[..],
-        @mutable memory_output[..],
-        @mutable obs_output[..],
-        @mutable rematerialization_registers[..],
-        @mutable sim_output[..]
+        @triangle_edges[..],
+        @failures[..],
+        @mutable scratch
     );
-    require_true(!cert_unsorted.valid);
-    let cert_oob: |frontier|::ShortageCertificateSummary = |frontier|::certify_shortage_bitset(
+    |support|::require_true(!unsorted_certificate.valid);
+    let out_of_bounds_certificate: |frontier|::ShortageCertificateSummary = |support|::certify_shortage_small(
         |selections|::opt_selections_empty(),
-        @rows_oob[..],
+        @out_of_bounds_rows[..],
         @unsorted_views[..],
-        @f_edges[..],
-        @f_failures[..],
-        false,
-        @mutable peers_s[..],
-        @mutable peer_rows_s[..],
-        @mutable adj_s[..],
-        @mutable degs_s[..],
-        @mutable ord_s[..],
-        @mutable chosen_s[..],
-        @mutable seeds_s[..],
-        @mutable wit_s[..],
-        @mutable candidate_s[..],
-        @mutable elig_s[..],
-        @mutable short_s[..],
-        @mutable cover_s[..],
-        @mutable memory_output[..],
-        @mutable obs_output[..],
-        @mutable rematerialization_registers[..],
-        @mutable sim_output[..]
+        @triangle_edges[..],
+        @failures[..],
+        @mutable scratch
     );
-    require_true(!cert_oob.valid);
+    |support|::require_true(!out_of_bounds_certificate.valid);
 
-    let sc_ok: |frontier|::RouteScore = |frontier|::RouteScore { completed: true, bytes: 8u64, instruction_count: 1u64 };
-    let route_invalid_cert: |frontier|::RouteChoice = |frontier|::choose_frontier_route(
+    let completed_score: |frontier|::RouteScore = |support|::route_score(true, 8u64, 1u64);
+    let invalid_certificate_route: |frontier|::RouteChoice = |frontier|::choose_frontier_route(
         |frontier|::MODE_OBSTRUCTION,
-        cert_unsorted,
-        @obs_output[..],
-        @rematerialization_registers[..],
-        sc_ok,
-        sc_ok,
-        sc_ok
+        unsorted_certificate,
+        @scratch.obstruction_registers[..],
+        @scratch.rematerialize_registers[..],
+        completed_score,
+        completed_score,
+        completed_score
     );
-    require_true(route_invalid_cert.winning_route == |frontier|::ROUTE_ORDINARY && route_invalid_cert.attempts == 1u64);
+    |support|::require_true(invalid_certificate_route.winning_route == |frontier|::ROUTE_ORDINARY && invalid_certificate_route.attempts == 1u64);
 
     let sorted_views: [u32; 2] = [10u32, 11u32];
-    let valid_cert: |frontier|::ShortageCertificateSummary = |frontier|::certify_shortage_bitset(
+    let valid_certificate: |frontier|::ShortageCertificateSummary = |support|::certify_shortage_small(
         |selections|::opt_selections_empty(),
-        @rows_unsorted[..],
+        @standard_rows[..],
         @sorted_views[..],
-        @f_edges[..],
-        @f_failures[..],
-        false,
-        @mutable peers_s[..],
-        @mutable peer_rows_s[..],
-        @mutable adj_s[..],
-        @mutable degs_s[..],
-        @mutable ord_s[..],
-        @mutable chosen_s[..],
-        @mutable seeds_s[..],
-        @mutable wit_s[..],
-        @mutable candidate_s[..],
-        @mutable elig_s[..],
-        @mutable short_s[..],
-        @mutable cover_s[..],
-        @mutable memory_output[..],
-        @mutable obs_output[..],
-        @mutable rematerialization_registers[..],
-        @mutable sim_output[..]
+        @triangle_edges[..],
+        @failures[..],
+        @mutable scratch
     );
-    require_true(valid_cert.valid);
-    let route_unknown_mode: |frontier|::RouteChoice = |frontier|::choose_frontier_route(
+    |support|::require_true(valid_certificate.valid);
+    let unknown_mode_route: |frontier|::RouteChoice = |frontier|::choose_frontier_route(
         99u8,
-        valid_cert,
-        @obs_output[..],
-        @rematerialization_registers[..],
-        sc_ok,
-        sc_ok,
-        sc_ok
+        valid_certificate,
+        @scratch.obstruction_registers[..],
+        @scratch.rematerialize_registers[..],
+        completed_score,
+        completed_score,
+        completed_score
     );
-    require_true(route_unknown_mode.winning_route == |frontier|::ROUTE_ORDINARY && route_unknown_mode.attempts == 1u64);
+    |support|::require_true(unknown_mode_route.winning_route == |frontier|::ROUTE_ORDINARY && unknown_mode_route.attempts == 1u64);
 
     // 6. empty_certificate_summary initializes simultaneous_count, duplicate domain_rows register_id fails closed,
     //    and self-edges do not inflate peer degrees in certify_shortage_bitset.
-    let empty_c: |frontier|::ShortageCertificateSummary = |frontier|::empty_certificate_summary();
-    require_true(!empty_c.valid && empty_c.simultaneous_count == 0u64);
-    require_true(valid_cert.simultaneous_count == 0u64);
+    let empty_certificate: |frontier|::ShortageCertificateSummary = |frontier|::empty_certificate_summary();
+    |support|::require_true(!empty_certificate.valid && empty_certificate.simultaneous_count == 0u64);
+    |support|::require_true(valid_certificate.simultaneous_count == 0u64);
 
-    let dup_register_rows: [|frontier|::FrontierDomainRow; 3] = [rows_unsorted[0u64], rows_unsorted[0u64], rows_unsorted[2u64]];
-    let cert_dup_register: |frontier|::ShortageCertificateSummary = |frontier|::certify_shortage_bitset(
+    let duplicate_register_rows: [|frontier|::FrontierDomainRow; 3] = [standard_rows[0u64], standard_rows[0u64], standard_rows[2u64]];
+    let duplicate_register_certificate: |frontier|::ShortageCertificateSummary = |support|::certify_shortage_small(
         |selections|::opt_selections_empty(),
-        @dup_register_rows[..],
+        @duplicate_register_rows[..],
         @sorted_views[..],
-        @f_edges[..],
-        @f_failures[..],
-        false,
-        @mutable peers_s[..],
-        @mutable peer_rows_s[..],
-        @mutable adj_s[..],
-        @mutable degs_s[..],
-        @mutable ord_s[..],
-        @mutable chosen_s[..],
-        @mutable seeds_s[..],
-        @mutable wit_s[..],
-        @mutable candidate_s[..],
-        @mutable elig_s[..],
-        @mutable short_s[..],
-        @mutable cover_s[..],
-        @mutable memory_output[..],
-        @mutable obs_output[..],
-        @mutable rematerialization_registers[..],
-        @mutable sim_output[..]
+        @triangle_edges[..],
+        @failures[..],
+        @mutable scratch
     );
-    require_true(!cert_dup_register.valid);
+    |support|::require_true(!duplicate_register_certificate.valid);
 
-    let self_and_k3_edges: [|frontier|::FrontierEdge; 4] = [
-        |frontier|::FrontierEdge { lower: 0u32, higher: 0u32 },
-        |frontier|::FrontierEdge { lower: 0u32, higher: 1u32 },
-        |frontier|::FrontierEdge { lower: 0u32, higher: 2u32 },
-        |frontier|::FrontierEdge { lower: 1u32, higher: 2u32 }
+    let self_and_triangle_edges: [|frontier|::FrontierEdge; 4] = [
+        |support|::frontier_edge(0u32, 0u32),
+        |support|::frontier_edge(0u32, 1u32),
+        |support|::frontier_edge(0u32, 2u32),
+        |support|::frontier_edge(1u32, 2u32)
     ];
-    let cert_self_edge: |frontier|::ShortageCertificateSummary = |frontier|::certify_shortage_bitset(
+    let self_edge_certificate: |frontier|::ShortageCertificateSummary = |support|::certify_shortage_small(
         |selections|::opt_selections_empty(),
-        @rows_unsorted[..],
+        @standard_rows[..],
         @sorted_views[..],
-        @self_and_k3_edges[..],
-        @f_failures[..],
-        false,
-        @mutable peers_s[..],
-        @mutable peer_rows_s[..],
-        @mutable adj_s[..],
-        @mutable degs_s[..],
-        @mutable ord_s[..],
-        @mutable chosen_s[..],
-        @mutable seeds_s[..],
-        @mutable wit_s[..],
-        @mutable candidate_s[..],
-        @mutable elig_s[..],
-        @mutable short_s[..],
-        @mutable cover_s[..],
-        @mutable memory_output[..],
-        @mutable obs_output[..],
-        @mutable rematerialization_registers[..],
-        @mutable sim_output[..]
+        @self_and_triangle_edges[..],
+        @failures[..],
+        @mutable scratch
     );
-    require_true(cert_self_edge.valid && cert_self_edge.member_count == 3u64 && cert_self_edge.obstruction_count == 1u64);
+    |support|::require_true(self_edge_certificate.valid && self_edge_certificate.member_count == 3u64 && self_edge_certificate.obstruction_count == 1u64);
 }
 
 public machine test_wired_all_runtime_spill_recovery_entrypoints()
@@ -1448,54 +1053,29 @@ public machine test_wired_all_runtime_spill_recovery_entrypoints()
     crashes? Trap
 {
     // 1. candidates.omg
-    require_true(|rsre|::spill_recovery_loop_depth_weight(0u32) == 0u64);
-    require_true(|rsre|::spill_recovery_loop_depth_weight(2u32) == 8u64);
+    |support|::require_true(|runtime_spill_recovery|::spill_recovery_loop_depth_weight(0u32) == 0u64);
+    |support|::require_true(|runtime_spill_recovery|::spill_recovery_loop_depth_weight(2u32) == 8u64);
 
     // 2. frontier.omg (positive 3-clique vs fail-closed sufficient capacity)
-    let k3: [u64; 3] = [6u64, 5u64, 3u64];
-    let s01: [u64; 2] = [0u64, 1u64];
-    mutable degs: [u64; 3];
-    mutable ord: [u64; 3];
-    mutable chosen: [u64; 1];
-    mutable members: [u64; 8];
-    let found: u64 = |rsre|::spill_recovery_find_shortage_clique_bitset(
-        @k3[..],
-        1u64,
-        3u64,
-        @s01[..],
-        2u64,
-        2u64,
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable members[..]
-    );
-    require_true(found == 3u64 && members[0u64] == 0u64 && members[1u64] == 1u64 && members[2u64] == 2u64);
-    require_true(|rsre|::spill_recovery_find_shortage_clique_bitset(
-        @k3[..],
-        1u64,
-        3u64,
-        @s01[..],
-        2u64,
-        3u64,
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable members[..]
-    ) == 0u64);
+    mutable scratch: |support|::FrontierSmallScratch;
+    let triangle_graph: [u64; 3] = [6u64, 5u64, 3u64];
+    let pair_seeds_01: [u64; 2] = [0u64, 1u64];
+    let found_members: u64 = |support|::find_clique_facade_small(@triangle_graph[..], 3u64, @pair_seeds_01[..], 2u64, @mutable scratch);
+    |support|::require_true(found_members == 3u64 && scratch.members[0u64] == 0u64 && scratch.members[1u64] == 1u64 && scratch.members[2u64] == 2u64);
+    |support|::require_true(|support|::find_clique_facade_small(@triangle_graph[..], 3u64, @pair_seeds_01[..], 3u64, @mutable scratch) == 0u64);
 
     // 3. next_use.omg
-    require_true(|rsre|::spill_recovery_access_reads(|cand|::ACCESS_USE));
-    require_true(|rsre|::spill_recovery_access_reads(|cand|::ACCESS_USE_DEF));
-    require_true(!|rsre|::spill_recovery_access_reads(|cand|::ACCESS_DEF));
+    |support|::require_true(|runtime_spill_recovery|::spill_recovery_access_reads(|candidates|::ACCESS_USE));
+    |support|::require_true(|runtime_spill_recovery|::spill_recovery_access_reads(|candidates|::ACCESS_USE_DEF));
+    |support|::require_true(!|runtime_spill_recovery|::spill_recovery_access_reads(|candidates|::ACCESS_DEF));
 
     // 4. traffic.omg
-    let totals: |traffic|::TrafficTotals = |rsre|::spill_recovery_zero_traffic_totals();
-    require_true(totals.spill_stores == 0u64 && totals.spill_reloads == 0u64 && totals.spill_bytes == 0u64 && totals.unresolved == 0u64);
+    let totals: |traffic|::TrafficTotals = |runtime_spill_recovery|::spill_recovery_zero_traffic_totals();
+    |support|::require_true(totals.spill_stores == 0u64 && totals.spill_reloads == 0u64 && totals.spill_bytes == 0u64 && totals.unresolved == 0u64);
 
     // 5. uses.omg (positive 64-bit word vs fail-closed oversized 1024-bit scalar)
-    require_true(|rsre|::spill_recovery_classify_spill_width(|cand|::SCALAR_INTEGER, 64u16) == |uses|::SPILL_WIDTH_WORD);
-    require_true(|rsre|::spill_recovery_classify_spill_width(|cand|::SCALAR_INTEGER, 1024u16) == |uses|::SPILL_WIDTH_NONE);
+    |support|::require_true(|runtime_spill_recovery|::spill_recovery_classify_spill_width(|candidates|::SCALAR_INTEGER, 64u16) == |uses|::SPILL_WIDTH_WORD);
+    |support|::require_true(|runtime_spill_recovery|::spill_recovery_classify_spill_width(|candidates|::SCALAR_INTEGER, 1024u16) == |uses|::SPILL_WIDTH_NONE);
 }
 
 public machine test_cold_call_discount_euler_beyond_64_blocks_and_fail_closed()
@@ -1508,192 +1088,224 @@ public machine test_cold_call_discount_euler_beyond_64_blocks_and_fail_closed()
     // 68 -> 70 (loop latch, depth=2, has_call=false, back-edge 70 -> 68)
     // 69 -> 70 (side-branch rejoins latch)
     // 71 (unreachable dead block)
-    mutable dom_tin: [u32; 72];
-    mutable dom_tout: [u32; 72];
-    mutable has_call: [bool8; 72];
-    mutable depths: [u32; 72];
-    mutable succ_offsets: [u32; 73];
-    mutable succ_targets: [u32; 72];
+    mutable dominator_enter: [u32; 72];
+    mutable dominator_exit: [u32; 72];
+    mutable block_has_call: [bool8; 72];
+    mutable loop_depths: [u32; 72];
+    mutable successor_offsets: [u32; 73];
+    mutable successor_targets: [u32; 72];
 
     init_spine(
-        @mutable dom_tin[..],
-        @mutable dom_tout[..],
-        @mutable has_call[..],
-        @mutable depths[..],
-        @mutable succ_offsets[..],
-        @mutable succ_targets[..],
+        @mutable dominator_enter[..],
+        @mutable dominator_exit[..],
+        @mutable block_has_call[..],
+        @mutable loop_depths[..],
+        @mutable successor_offsets[..],
+        @mutable successor_targets[..],
         0u64
     );
 
     // Block 68: header (tin=68, tout=72), edges 68 -> 69, 68 -> 70
-    dom_tin[68u64] = 68u32;
-    dom_tout[68u64] = 72u32;
-    has_call[68u64] = true;
-    depths[68u64] = 2u32;
-    succ_offsets[68u64] = 68u32;
-    succ_targets[68u64] = 69u32;
-    succ_targets[69u64] = 70u32;
+    dominator_enter[68u64] = 68u32;
+    dominator_exit[68u64] = 72u32;
+    block_has_call[68u64] = true;
+    loop_depths[68u64] = 2u32;
+    successor_offsets[68u64] = 68u32;
+    successor_targets[68u64] = 69u32;
+    successor_targets[69u64] = 70u32;
 
     // Block 69: cold-call side-branch (tin=69, tout=69), edge 69 -> 70
-    dom_tin[69u64] = 69u32;
-    dom_tout[69u64] = 69u32;
-    has_call[69u64] = true;
-    depths[69u64] = 2u32;
-    succ_offsets[69u64] = 70u32;
-    succ_targets[70u64] = 70u32;
+    dominator_enter[69u64] = 69u32;
+    dominator_exit[69u64] = 69u32;
+    block_has_call[69u64] = true;
+    loop_depths[69u64] = 2u32;
+    successor_offsets[69u64] = 70u32;
+    successor_targets[70u64] = 70u32;
 
     // Block 70: latch (tin=70, tout=71), back-edge 70 -> 68
-    dom_tin[70u64] = 70u32;
-    dom_tout[70u64] = 71u32;
-    has_call[70u64] = false;
-    depths[70u64] = 2u32;
-    succ_offsets[70u64] = 71u32;
-    succ_targets[71u64] = 68u32;
+    dominator_enter[70u64] = 70u32;
+    dominator_exit[70u64] = 71u32;
+    block_has_call[70u64] = false;
+    loop_depths[70u64] = 2u32;
+    successor_offsets[70u64] = 71u32;
+    successor_targets[71u64] = 68u32;
 
     // Block 71: unreachable, no successors
-    dom_tin[71u64] = |cand|::DOM_UNREACHED;
-    dom_tout[71u64] = |cand|::DOM_UNREACHED;
-    has_call[71u64] = false;
-    depths[71u64] = 0u32;
-    succ_offsets[71u64] = 72u32;
-    succ_offsets[72u64] = 72u32;
+    dominator_enter[71u64] = |candidates|::DOM_UNREACHED;
+    dominator_exit[71u64] = |candidates|::DOM_UNREACHED;
+    block_has_call[71u64] = false;
+    loop_depths[71u64] = 0u32;
+    successor_offsets[71u64] = 72u32;
+    successor_offsets[72u64] = 72u32;
 
     // Positive: collect latches from CSR (> 64 blocks) finds exactly latch 70.
     mutable latches: [u32; 4];
-    let latch_res: |codec_bytes|::OptU64 = |rsre|::spill_recovery_collect_natural_loop_latches_csr(
+    let latch_result: |codec_bytes|::OptU64 = |runtime_spill_recovery|::spill_recovery_collect_natural_loop_latches_csr(
         72u64,
-        @succ_offsets[..],
-        @succ_targets[..],
-        @dom_tin[..],
-        @dom_tout[..],
+        @successor_offsets[..],
+        @successor_targets[..],
+        @dominator_enter[..],
+        @dominator_exit[..],
         @mutable latches[..]
     );
-    require_true(latch_res.some && latch_res.value == 1u64 && latches[0u64] == 70u32);
+    |support|::require_true(latch_result.some && latch_result.value == 1u64 && latches[0u64] == 70u32);
 
     // Positive: discount via entrypoint discounts cold-call block 69 (2 -> 1) and preserves 68 and 70.
-    |rsre|::spill_recovery_discount_conditional_cold_call_depths_euler(
+    |runtime_spill_recovery|::spill_recovery_discount_conditional_cold_call_depths_euler(
         72u64,
-        @has_call[..],
+        @block_has_call[..],
         @latches[..],
-        latch_res.value,
-        @dom_tin[..],
-        @dom_tout[..],
-        @mutable depths[..]
+        latch_result.value,
+        @dominator_enter[..],
+        @dominator_exit[..],
+        @mutable loop_depths[..]
     );
-    require_true(depths[0u64] == 0u32);
-    require_true(depths[68u64] == 2u32);
-    require_true(depths[69u64] == 1u32);
-    require_true(depths[70u64] == 2u32);
+    |support|::require_true(loop_depths[0u64] == 0u32 && loop_depths[68u64] == 2u32 && loop_depths[69u64] == 1u32 && loop_depths[70u64] == 2u32);
 
     // Negative twin 1: zero latches -> fail-closed no-op.
-    depths[69u64] = 2u32;
-    |cand|::discount_conditional_cold_call_depths_euler(72u64, @has_call[..], @latches[..], 0u64, @dom_tin[..], @dom_tout[..], @mutable depths[..]);
-    require_true(depths[69u64] == 2u32);
+    loop_depths[69u64] = 2u32;
+    |candidates|::discount_conditional_cold_call_depths_euler(
+        72u64,
+        @block_has_call[..],
+        @latches[..],
+        0u64,
+        @dominator_enter[..],
+        @dominator_exit[..],
+        @mutable loop_depths[..]
+    );
+    |support|::require_true(loop_depths[69u64] == 2u32);
 
     // Negative twin 2: unreachable latch (block 71) -> fail-closed no-op.
-    let unreached_latch: [u32; 1] = [71u32];
-    |cand|::discount_conditional_cold_call_depths_euler(72u64, @has_call[..], @unreached_latch[..], 1u64, @dom_tin[..], @dom_tout[..], @mutable depths[..]);
-    require_true(depths[69u64] == 2u32);
+    let unreachable_latch: [u32; 1] = [71u32];
+    |candidates|::discount_conditional_cold_call_depths_euler(
+        72u64,
+        @block_has_call[..],
+        @unreachable_latch[..],
+        1u64,
+        @dominator_enter[..],
+        @dominator_exit[..],
+        @mutable loop_depths[..]
+    );
+    |support|::require_true(loop_depths[69u64] == 2u32);
 
     // Negative twin 3: out-of-bounds latch (block 72) -> fail-closed no-op.
-    let oob_latch: [u32; 1] = [72u32];
-    |cand|::discount_conditional_cold_call_depths_euler(72u64, @has_call[..], @oob_latch[..], 1u64, @dom_tin[..], @dom_tout[..], @mutable depths[..]);
-    require_true(depths[69u64] == 2u32);
+    let out_of_bounds_latch: [u32; 1] = [72u32];
+    |candidates|::discount_conditional_cold_call_depths_euler(
+        72u64,
+        @block_has_call[..],
+        @out_of_bounds_latch[..],
+        1u64,
+        @dominator_enter[..],
+        @dominator_exit[..],
+        @mutable loop_depths[..]
+    );
+    |support|::require_true(loop_depths[69u64] == 2u32);
 
     // Negative twin 4: inverted Euler interval (tin > tout) -> both latch collection and discounting fail closed.
-    dom_tin[69u64] = 75u32;
-    let bad_euler_latches: |codec_bytes|::OptU64 = |rsre|::spill_recovery_collect_natural_loop_latches_csr(
+    dominator_enter[69u64] = 75u32;
+    |support|::require_true(!|runtime_spill_recovery|::spill_recovery_collect_natural_loop_latches_csr(
         72u64,
-        @succ_offsets[..],
-        @succ_targets[..],
-        @dom_tin[..],
-        @dom_tout[..],
+        @successor_offsets[..],
+        @successor_targets[..],
+        @dominator_enter[..],
+        @dominator_exit[..],
         @mutable latches[..]
+    ).some);
+    |candidates|::discount_conditional_cold_call_depths_euler(
+        72u64,
+        @block_has_call[..],
+        @latches[..],
+        1u64,
+        @dominator_enter[..],
+        @dominator_exit[..],
+        @mutable loop_depths[..]
     );
-    require_true(!bad_euler_latches.some);
-    |cand|::discount_conditional_cold_call_depths_euler(72u64, @has_call[..], @latches[..], 1u64, @dom_tin[..], @dom_tout[..], @mutable depths[..]);
-    require_true(depths[69u64] == 2u32);
-    dom_tin[69u64] = 69u32;
+    |support|::require_true(loop_depths[69u64] == 2u32);
+    dominator_enter[69u64] = 69u32;
 
     // Negative twin 5: half-set DOM_UNREACHED sentinel -> both fail closed.
-    dom_tout[71u64] = 0u32;
-    let half_sentinel_latches: |codec_bytes|::OptU64 = |cand|::collect_natural_loop_latches_csr(
+    dominator_exit[71u64] = 0u32;
+    |support|::require_true(!|candidates|::collect_natural_loop_latches_csr(
         72u64,
-        @succ_offsets[..],
-        @succ_targets[..],
-        @dom_tin[..],
-        @dom_tout[..],
+        @successor_offsets[..],
+        @successor_targets[..],
+        @dominator_enter[..],
+        @dominator_exit[..],
         @mutable latches[..]
+    ).some);
+    |candidates|::discount_conditional_cold_call_depths_euler(
+        72u64,
+        @block_has_call[..],
+        @latches[..],
+        1u64,
+        @dominator_enter[..],
+        @dominator_exit[..],
+        @mutable loop_depths[..]
     );
-    require_true(!half_sentinel_latches.some);
-    |cand|::discount_conditional_cold_call_depths_euler(72u64, @has_call[..], @latches[..], 1u64, @dom_tin[..], @dom_tout[..], @mutable depths[..]);
-    require_true(depths[69u64] == 2u32);
-    dom_tout[71u64] = |cand|::DOM_UNREACHED;
+    |support|::require_true(loop_depths[69u64] == 2u32);
+    dominator_exit[71u64] = |candidates|::DOM_UNREACHED;
 
     // Negative twin 6: collect_natural_loop_latches_csr rejects zero-capacity output buffer,
     // out-of-bounds successor target, and non-monotonic CSR offsets.
     mutable empty_latches: [u32; 0] = [];
-    let capacity_fail: |codec_bytes|::OptU64 = |rsre|::spill_recovery_collect_natural_loop_latches_csr(
+    |support|::require_true(!|runtime_spill_recovery|::spill_recovery_collect_natural_loop_latches_csr(
         72u64,
-        @succ_offsets[..],
-        @succ_targets[..],
-        @dom_tin[..],
-        @dom_tout[..],
+        @successor_offsets[..],
+        @successor_targets[..],
+        @dominator_enter[..],
+        @dominator_exit[..],
         @mutable empty_latches[..]
-    );
-    require_true(!capacity_fail.some);
+    ).some);
 
-    succ_targets[71u64] = 72u32;
-    let oob_target_fail: |codec_bytes|::OptU64 = |cand|::collect_natural_loop_latches_csr(
+    successor_targets[71u64] = 72u32;
+    |support|::require_true(!|candidates|::collect_natural_loop_latches_csr(
         72u64,
-        @succ_offsets[..],
-        @succ_targets[..],
-        @dom_tin[..],
-        @dom_tout[..],
+        @successor_offsets[..],
+        @successor_targets[..],
+        @dominator_enter[..],
+        @dominator_exit[..],
         @mutable latches[..]
-    );
-    require_true(!oob_target_fail.some);
-    succ_targets[71u64] = 68u32;
+    ).some);
+    successor_targets[71u64] = 68u32;
 
-    succ_offsets[71u64] = 73u32;
-    let bad_offset_fail: |codec_bytes|::OptU64 = |cand|::collect_natural_loop_latches_csr(
+    successor_offsets[71u64] = 73u32;
+    |support|::require_true(!|candidates|::collect_natural_loop_latches_csr(
         72u64,
-        @succ_offsets[..],
-        @succ_targets[..],
-        @dom_tin[..],
-        @dom_tout[..],
+        @successor_offsets[..],
+        @successor_targets[..],
+        @dominator_enter[..],
+        @dominator_exit[..],
         @mutable latches[..]
-    );
-    require_true(!bad_offset_fail.some);
+    ).some);
 
     machine init_spine(
-        dom_tin: @mutable [u32],
-        dom_tout: @mutable [u32],
-        has_call: @mutable [bool8],
-        depths: @mutable [u32],
-        succ_offsets: @mutable [u32],
-        succ_targets: @mutable [u32],
+        dominator_enter: @mutable [u32],
+        dominator_exit: @mutable [u32],
+        block_has_call: @mutable [bool8],
+        loop_depths: @mutable [u32],
+        successor_offsets: @mutable [u32],
+        successor_targets: @mutable [u32],
         index: u64
     )
-        requires dom_tin.length == 72u64
-            && dom_tout.length == 72u64
-            && has_call.length == 72u64
-            && depths.length == 72u64
-            && succ_offsets.length == 73u64
-            && succ_targets.length == 72u64
+        requires dominator_enter.length == 72u64
+            && dominator_exit.length == 72u64
+            && block_has_call.length == 72u64
+            && loop_depths.length == 72u64
+            && successor_offsets.length == 73u64
+            && successor_targets.length == 72u64
             && index <= 68u64
         terminates by 68u64 - index
     {
         match index < 68u64 {
             false -> {},
             true -> {
-                dom_tin[index] = index as u32;
-                dom_tout[index] = (140u64 - index) as u32;
-                has_call[index] = false;
-                depths[index] = 0u32;
-                succ_offsets[index] = index as u32;
-                succ_targets[index] = (index + 1u64) as u32;
-                init_spine(dom_tin, dom_tout, has_call, depths, succ_offsets, succ_targets, index + 1u64)
+                dominator_enter[index] = index as u32;
+                dominator_exit[index] = (140u64 - index) as u32;
+                block_has_call[index] = false;
+                loop_depths[index] = 0u32;
+                successor_offsets[index] = index as u32;
+                successor_targets[index] = (index + 1u64) as u32;
+                init_spine(dominator_enter, dominator_exit, block_has_call, loop_depths, successor_offsets, successor_targets, index + 1u64)
             }
         };
     }
@@ -1709,184 +1321,88 @@ public machine test_frontier_bitset_over_64_peers()
     init_rows(@mutable domain_rows[..], 0u64);
 
     // 4-clique spanning word 0 (peer 10 = reg 110) and word 1 (peers 70, 75, 79 = regs 170, 175, 179).
-    let edges: [|frontier|::FrontierEdge; 6] = [
-        |frontier|::FrontierEdge { lower: 110u32, higher: 170u32 },
-        |frontier|::FrontierEdge { lower: 110u32, higher: 175u32 },
-        |frontier|::FrontierEdge { lower: 110u32, higher: 179u32 },
-        |frontier|::FrontierEdge { lower: 170u32, higher: 175u32 },
-        |frontier|::FrontierEdge { lower: 170u32, higher: 179u32 },
-        |frontier|::FrontierEdge { lower: 175u32, higher: 179u32 }
+    let clique_edges: [|frontier|::FrontierEdge; 6] = [
+        |support|::frontier_edge(110u32, 170u32),
+        |support|::frontier_edge(110u32, 175u32),
+        |support|::frontier_edge(110u32, 179u32),
+        |support|::frontier_edge(170u32, 175u32),
+        |support|::frontier_edge(170u32, 179u32),
+        |support|::frontier_edge(175u32, 179u32)
     ];
 
     // 1. Direct multi-word bitset clique & witness tests across 80 peers (row_words = 2).
-    require_true(|frontier|::frontier_bitset_words(80u64) == 2u64);
-    mutable adj_words: [u64; 160];
-    zero_words(@mutable adj_words[..], 0u64);
-    |frontier|::frontier_bitset_set_edge(@mutable adj_words[..], 2u64, 80u64, 10u64, 70u64);
-    |frontier|::frontier_bitset_set_edge(@mutable adj_words[..], 2u64, 80u64, 10u64, 75u64);
-    |frontier|::frontier_bitset_set_edge(@mutable adj_words[..], 2u64, 80u64, 10u64, 79u64);
-    |frontier|::frontier_bitset_set_edge(@mutable adj_words[..], 2u64, 80u64, 70u64, 75u64);
-    |frontier|::frontier_bitset_set_edge(@mutable adj_words[..], 2u64, 80u64, 70u64, 79u64);
-    |frontier|::frontier_bitset_set_edge(@mutable adj_words[..], 2u64, 80u64, 75u64, 79u64);
-
-    mutable degs: [u64; 80];
-    mutable ord: [u64; 80];
-    mutable chosen: [u64; 2];
-    mutable members_u64: [u64; 80];
-    mutable candidate_u64: [u64; 80];
+    |support|::require_true(|frontier|::frontier_bitset_words(80u64) == 2u64);
+    mutable scratch: |support|::FrontierWideScratch;
+    zero_words(@mutable scratch.adjacency_words[..], 0u64);
+    |frontier|::frontier_bitset_set_edge(@mutable scratch.adjacency_words[..], 2u64, 80u64, 10u64, 70u64);
+    |frontier|::frontier_bitset_set_edge(@mutable scratch.adjacency_words[..], 2u64, 80u64, 10u64, 75u64);
+    |frontier|::frontier_bitset_set_edge(@mutable scratch.adjacency_words[..], 2u64, 80u64, 10u64, 79u64);
+    |frontier|::frontier_bitset_set_edge(@mutable scratch.adjacency_words[..], 2u64, 80u64, 70u64, 75u64);
+    |frontier|::frontier_bitset_set_edge(@mutable scratch.adjacency_words[..], 2u64, 80u64, 70u64, 79u64);
+    |frontier|::frontier_bitset_set_edge(@mutable scratch.adjacency_words[..], 2u64, 80u64, 75u64, 79u64);
 
     let joint_seeds: [u64; 2] = [70u64, 79u64];
-    let clique_length: u64 = |rsre|::spill_recovery_find_shortage_clique_bitset(
-        @adj_words[..],
-        2u64,
-        80u64,
-        @joint_seeds[..],
-        2u64,
-        2u64,
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable members_u64[..]
-    );
-    require_true(clique_length == 4u64 && members_u64[0u64] == 70u64 && members_u64[1u64] == 79u64 && members_u64[2u64] == 10u64 && members_u64[3u64] == 75u64);
+    let clique_length: u64 = |support|::find_clique_facade_wide(80u64, @joint_seeds[..], 2u64, @mutable scratch);
+    |support|::require_true(clique_length == 4u64 && scratch.members[0u64] == 70u64 && scratch.members[1u64] == 79u64 && scratch.members[2u64] == 10u64
+        && scratch.members[3u64] == 75u64);
 
     // Negative twin: capacity == 4 has no shortage (4 is not > 4).
-    let no_shortage: u64 = |rsre|::spill_recovery_find_shortage_clique_bitset(
-        @adj_words[..],
-        2u64,
-        80u64,
-        @joint_seeds[..],
-        2u64,
-        4u64,
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable members_u64[..]
-    );
-    require_true(no_shortage == 0u64);
+    |support|::require_true(|support|::find_clique_facade_wide(80u64, @joint_seeds[..], 4u64, @mutable scratch) == 0u64);
 
     // Witness fallback: disconnected seeds [0, 70] fall back to single-seed search and find 4-clique at peer 70.
     let split_seeds: [u64; 2] = [0u64, 70u64];
-    let wit_length: u64 = |rsre|::spill_recovery_find_shortage_witness_bitset(
-        @adj_words[..],
-        2u64,
-        80u64,
-        @split_seeds[..],
-        2u64,
-        2u64,
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable candidate_u64[..],
-        @mutable members_u64[..]
-    );
-    require_true(wit_length == 4u64 && members_u64[0u64] == 70u64);
+    let witness_length: u64 = |support|::find_witness_facade_wide(80u64, @split_seeds[..], 2u64, @mutable scratch);
+    |support|::require_true(witness_length == 4u64 && scratch.members[0u64] == 70u64);
 
     // 2. Full certify_shortage_bitset over 80 palette peers (> 64 legacy cap).
     let failures: [u32; 2] = [170u32, 179u32];
-    mutable peers_s: [u32; 80];
-    mutable peer_rows_s: [u64; 80];
-    mutable seeds_s: [u64; 2];
-    mutable elig_s: [u64; 2];
-    mutable short_s: [u64; 4];
-    mutable cover_c: [u64; 2];
-    mutable members_output: [u32; 80];
-    mutable obs_output: [u32; 8];
-    mutable remat_output: [u32; 8];
-    mutable sim_output: [u32; 8];
-
-    let cert_ok: |frontier|::ShortageCertificateSummary = |rsre|::spill_recovery_certify_shortage_bitset(
+    let certificate_ok: |frontier|::ShortageCertificateSummary = |support|::certify_shortage_facade_wide(
         |selections|::opt_selections_empty(),
         @domain_rows[..],
         @sorted_views[..],
-        @edges[..],
+        @clique_edges[..],
         @failures[..],
-        false,
-        @mutable peers_s[..],
-        @mutable peer_rows_s[..],
-        @mutable adj_words[..],
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable seeds_s[..],
-        @mutable members_u64[..],
-        @mutable candidate_u64[..],
-        @mutable elig_s[..],
-        @mutable short_s[..],
-        @mutable cover_c[..],
-        @mutable members_output[..],
-        @mutable obs_output[..],
-        @mutable remat_output[..],
-        @mutable sim_output[..]
+        160u64,
+        @mutable scratch
     );
-    require_true(cert_ok.valid && cert_ok.capacity == 2u64 && cert_ok.member_count == 4u64 && cert_ok.obstruction_count == 2u64 && cert_ok.rematerialize_count == 2u64
-        && cert_ok.simultaneous_count == 0u64);
+    |support|::require_true(certificate_ok.valid && certificate_ok.capacity == 2u64 && certificate_ok.member_count == 4u64 && certificate_ok.obstruction_count == 2u64
+        && certificate_ok.rematerialize_count == 2u64 && certificate_ok.simultaneous_count == 0u64);
 
     // Positive over-64-peer OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE:
     // Two 3-cliques (10, 11, 70) and (70, 75, 79) over 80 peers (capacity 2) share peer 70 (reg 170).
     let bowtie_edges: [|frontier|::FrontierEdge; 6] = [
-        |frontier|::FrontierEdge { lower: 110u32, higher: 111u32 },
-        |frontier|::FrontierEdge { lower: 110u32, higher: 170u32 },
-        |frontier|::FrontierEdge { lower: 111u32, higher: 170u32 },
-        |frontier|::FrontierEdge { lower: 170u32, higher: 175u32 },
-        |frontier|::FrontierEdge { lower: 170u32, higher: 179u32 },
-        |frontier|::FrontierEdge { lower: 175u32, higher: 179u32 }
+        |support|::frontier_edge(110u32, 111u32),
+        |support|::frontier_edge(110u32, 170u32),
+        |support|::frontier_edge(111u32, 170u32),
+        |support|::frontier_edge(170u32, 175u32),
+        |support|::frontier_edge(170u32, 179u32),
+        |support|::frontier_edge(175u32, 179u32)
     ];
     let bowtie_failures: [u32; 2] = [110u32, 179u32];
-    let sim_tags: [u8; 1] = [|catalog|::OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE];
-    let sim_sel: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@sim_tags[..]).selections;
-    let cert_sim: |frontier|::ShortageCertificateSummary = |rsre|::spill_recovery_certify_shortage_bitset(
-        sim_sel,
+    let simultaneous_tags: [u8; 1] = [|catalog|::OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE];
+    let simultaneous_selection: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@simultaneous_tags[..]).selections;
+    let certificate_simultaneous: |frontier|::ShortageCertificateSummary = |support|::certify_shortage_facade_wide(
+        simultaneous_selection,
         @domain_rows[..],
         @sorted_views[..],
         @bowtie_edges[..],
         @bowtie_failures[..],
-        false,
-        @mutable peers_s[..],
-        @mutable peer_rows_s[..],
-        @mutable adj_words[..],
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable seeds_s[..],
-        @mutable members_u64[..],
-        @mutable candidate_u64[..],
-        @mutable elig_s[..],
-        @mutable short_s[..],
-        @mutable cover_c[..],
-        @mutable members_output[..],
-        @mutable obs_output[..],
-        @mutable remat_output[..],
-        @mutable sim_output[..]
+        160u64,
+        @mutable scratch
     );
-    require_true(cert_sim.valid && cert_sim.simultaneous_count == 1u64 && sim_output[0u64] == 170u32);
+    |support|::require_true(certificate_simultaneous.valid && certificate_simultaneous.simultaneous_count == 1u64 && scratch.simultaneous_registers[0u64] == 170u32);
 
     // Negative twin: undersized adj_words_scratch (80 words < 80 * 2) fails closed.
-    let cert_small: |frontier|::ShortageCertificateSummary = |rsre|::spill_recovery_certify_shortage_bitset(
+    let certificate_undersized: |frontier|::ShortageCertificateSummary = |support|::certify_shortage_facade_wide(
         |selections|::opt_selections_empty(),
         @domain_rows[..],
         @sorted_views[..],
-        @edges[..],
+        @clique_edges[..],
         @failures[..],
-        false,
-        @mutable peers_s[..],
-        @mutable peer_rows_s[..],
-        @mutable adj_words[0u64..80u64],
-        @mutable degs[..],
-        @mutable ord[..],
-        @mutable chosen[..],
-        @mutable seeds_s[..],
-        @mutable members_u64[..],
-        @mutable candidate_u64[..],
-        @mutable elig_s[..],
-        @mutable short_s[..],
-        @mutable cover_c[..],
-        @mutable members_output[..],
-        @mutable obs_output[..],
-        @mutable remat_output[..],
-        @mutable sim_output[..]
+        80u64,
+        @mutable scratch
     );
-    require_true(!cert_small.valid);
+    |support|::require_true(!certificate_undersized.valid);
 
     machine init_rows(
         rows: @mutable [|frontier|::FrontierDomainRow],
@@ -1898,14 +1414,7 @@ public machine test_frontier_bitset_over_64_peers()
         match index < 80u64 {
             false -> {},
             true -> {
-                rows[index] = |frontier|::FrontierDomainRow {
-                    register_id: (100u64 + index) as u32,
-                    views_start: 0u32,
-                    views_len: 2u32,
-                    has_entry_transitions: false,
-                    is_eligible: true,
-                    is_cheap_frame: index == 75u64 || index == 79u64
-                };
+                rows[index] = |support|::frontier_domain_row((100u64 + index) as u32, 0u32, 2u32, index == 75u64 || index == 79u64);
                 init_rows(rows, index + 1u64)
             }
         };
@@ -1933,58 +1442,55 @@ public machine test_heapsort_compaction_neighbors_and_established_stores()
     crashes? Trap
 {
     // 1. collect_sorted_neighbors: 72 pairs (48 unique reverse-ordered + 24 duplicates) into an exact 48-slot buffer.
-    mutable pairs72: [|cand|::InterferencePair; 72];
-    mutable neighbors48: [u32; 48];
-    mutable neighbors32: [u32; 32];
-    fill_pairs72(@mutable pairs72[..], 0u64);
-    let n_ok: |codec_bytes|::OptU64 = |cand|::collect_sorted_neighbors(@pairs72[..], 72u64, 0u32, @mutable neighbors48[..]);
-    require_true(n_ok.some && n_ok.value == 48u64);
-    verify_neighbors48(@neighbors48[..], 0u64);
+    mutable pairs_72: [|candidates|::InterferencePair; 72];
+    mutable neighbors_48: [u32; 48];
+    mutable neighbors_32: [u32; 32];
+    fill_pairs_72(@mutable pairs_72[..], 0u64);
+    let neighbor_result_ok: |codec_bytes|::OptU64 = |candidates|::collect_sorted_neighbors(@pairs_72[..], 72u64, 0u32, @mutable neighbors_48[..]);
+    |support|::require_true(neighbor_result_ok.some && neighbor_result_ok.value == 48u64);
+    verify_sequence_48(@neighbors_48[..], 101u64, 0u64);
     // Undersized 32-slot buffer fails closed.
-    let n_small: |codec_bytes|::OptU64 = |cand|::collect_sorted_neighbors(@pairs72[..], 72u64, 0u32, @mutable neighbors32[..]);
-    require_true(!n_small.some);
+    |support|::require_true(!|candidates|::collect_sorted_neighbors(@pairs_72[..], 72u64, 0u32, @mutable neighbors_32[..]).some);
 
     // 2. collect_established_stores_with_scratch: 144 accesses (72 address-local with 48 unique + 24 dup,
     //    and 72 matching writes with 48 unique + 24 dup) into exact 48-slot scratch and 48-slot out_stores.
-    mutable accesses144: [|uses|::MemoryAccessRow; 144];
-    mutable est48: [|uses|::OpPlace; 48];
-    mutable est32: [|uses|::OpPlace; 32];
-    mutable stores48: [u32; 48];
-    mutable stores32: [u32; 32];
-    fill_accesses144(@mutable accesses144[..], 0u64);
-    let s_ok: |codec_bytes|::OptU64 = |rsre|::spill_recovery_collect_established_stores_with_scratch(
-        @accesses144[..],
+    mutable accesses_144: [|uses|::MemoryAccessRow; 144];
+    mutable established_48: [|uses|::OpPlace; 48];
+    mutable established_32: [|uses|::OpPlace; 32];
+    mutable stores_48: [u32; 48];
+    mutable stores_32: [u32; 32];
+    fill_accesses_144(@mutable accesses_144[..], 0u64);
+    let store_result_ok: |codec_bytes|::OptU64 = |runtime_spill_recovery|::spill_recovery_collect_established_stores_with_scratch(
+        @accesses_144[..],
         144u64,
         7u32,
-        @mutable stores48[..],
-        @mutable est48[..]
+        @mutable stores_48[..],
+        @mutable established_48[..]
     );
-    require_true(s_ok.some && s_ok.value == 48u64);
-    verify_stores48(@stores48[..], 0u64);
-    require_true(|uses|::contains_u32(@stores48[..], 48u64, 500u32));
-    require_true(|uses|::contains_u32(@stores48[..], 48u64, 547u32));
-    require_true(!|uses|::contains_u32(@stores48[..], 48u64, 999u32));
+    |support|::require_true(store_result_ok.some && store_result_ok.value == 48u64);
+    verify_sequence_48(@stores_48[..], 500u64, 0u64);
+    |support|::require_true(|uses|::contains_u32(@stores_48[..], 48u64, 500u32));
+    |support|::require_true(|uses|::contains_u32(@stores_48[..], 48u64, 547u32));
+    |support|::require_true(!|uses|::contains_u32(@stores_48[..], 48u64, 999u32));
 
     // Undersized scratch (32 < 48) and undersized output (32 < 48) both fail closed.
-    let s_small_est: |codec_bytes|::OptU64 = |rsre|::spill_recovery_collect_established_stores_with_scratch(
-        @accesses144[..],
+    |support|::require_true(!|runtime_spill_recovery|::spill_recovery_collect_established_stores_with_scratch(
+        @accesses_144[..],
         144u64,
         7u32,
-        @mutable stores48[..],
-        @mutable est32[..]
-    );
-    require_true(!s_small_est.some);
-    let s_small_output: |codec_bytes|::OptU64 = |rsre|::spill_recovery_collect_established_stores_with_scratch(
-        @accesses144[..],
+        @mutable stores_48[..],
+        @mutable established_32[..]
+    ).some);
+    |support|::require_true(!|runtime_spill_recovery|::spill_recovery_collect_established_stores_with_scratch(
+        @accesses_144[..],
         144u64,
         7u32,
-        @mutable stores32[..],
-        @mutable est48[..]
-    );
-    require_true(!s_small_output.some);
+        @mutable stores_32[..],
+        @mutable established_48[..]
+    ).some);
 
-    machine fill_pairs72(
-        destination: @mutable [|cand|::InterferencePair],
+    machine fill_pairs_72(
+        destination: @mutable [|candidates|::InterferencePair],
         index: u64
     )
         requires destination.length == 72u64 && index <= 72u64
@@ -1992,35 +1498,36 @@ public machine test_heapsort_compaction_neighbors_and_established_stores()
     {
         match index < 72u64 {
             true -> {
-                let nb: u32 = match index < 48u64 {
+                let neighbor_id: u32 = match index < 48u64 {
                     true -> (148u64 - index) as u32,
                     false -> (101u64 + (index - 48u64)) as u32
                 };
-                destination[index] = |cand|::InterferencePair { lower: 0u32, higher: nb };
-                fill_pairs72(destination, index + 1u64)
+                destination[index] = |candidates|::InterferencePair { lower: 0u32, higher: neighbor_id };
+                fill_pairs_72(destination, index + 1u64)
             },
             false -> {}
         };
     }
 
-    machine verify_neighbors48(
+    machine verify_sequence_48(
         source: @[u32],
+        base_value: u64,
         index: u64
     )
-        requires source.length == 48u64 && index <= 48u64
+        requires source.length == 48u64 && index <= 48u64 && base_value <= 1000000u64
         terminates by 48u64 - index
         crashes? Trap
     {
         match index < 48u64 {
             true -> {
-                require_true(source[index] == ((101u64 + index) as u32));
-                verify_neighbors48(source, index + 1u64)
+                |support|::require_true(source[index] == ((base_value + index) as u32));
+                verify_sequence_48(source, base_value, index + 1u64)
             },
             false -> {}
         };
     }
 
-    machine fill_accesses144(
+    machine fill_accesses_144(
         destination: @mutable [|uses|::MemoryAccessRow],
         index: u64
     )
@@ -2029,53 +1536,24 @@ public machine test_heapsort_compaction_neighbors_and_established_stores()
     {
         match index < 144u64 {
             true -> {
-                match index < 72u64 {
-                    true -> {
-                        let key: u64 = match index < 48u64 {
-                            true -> 47u64 - index,
-                            false -> index - 48u64
-                        };
-                        destination[index] = |uses|::MemoryAccessRow {
-                            instruction_id: 7u32,
-                            role: |uses|::ROLE_ADDRESS_LOCAL,
-                            has_operation_origin: true,
-                            operation_id: (10u64 + (key / 8u64)) as u32,
-                            place_id: (key % 8u64) as u32
-                        };
-                    },
-                    false -> {
-                        let widx: u64 = index - 72u64;
-                        let kind: u64 = match widx < 48u64 {
-                            true -> 47u64 - widx,
-                            false -> widx - 48u64
-                        };
-                        destination[index] = |uses|::MemoryAccessRow {
-                            instruction_id: (500u64 + kind) as u32,
-                            role: |uses|::ROLE_WRITE_PLACE,
-                            has_operation_origin: true,
-                            operation_id: (10u64 + (kind / 8u64)) as u32,
-                            place_id: (kind % 8u64) as u32
-                        };
-                    }
+                let half_index: u64 = match index < 72u64 {
+                    true -> index,
+                    false -> index - 72u64
                 };
-                fill_accesses144(destination, index + 1u64)
-            },
-            false -> {}
-        };
-    }
-
-    machine verify_stores48(
-        source: @[u32],
-        index: u64
-    )
-        requires source.length == 48u64 && index <= 48u64
-        terminates by 48u64 - index
-        crashes? Trap
-    {
-        match index < 48u64 {
-            true -> {
-                require_true(source[index] == ((500u64 + index) as u32));
-                verify_stores48(source, index + 1u64)
+                let key: u64 = match half_index < 48u64 {
+                    true -> 47u64 - half_index,
+                    false -> half_index - 48u64
+                };
+                let instruction_id: u32 = match index < 72u64 {
+                    true -> 7u32,
+                    false -> (500u64 + key) as u32
+                };
+                let role: u8 = match index < 72u64 {
+                    true -> |uses|::ROLE_ADDRESS_LOCAL,
+                    false -> |uses|::ROLE_WRITE_PLACE
+                };
+                destination[index] = |support|::memory_access_row(instruction_id, (10u64 + (key / 8u64)) as u32, (key % 8u64) as u32, role);
+                fill_accesses_144(destination, index + 1u64)
             },
             false -> {}
         };
@@ -2086,104 +1564,48 @@ public machine test_traffic_dp_unbounded_slices()
     satisfies RuntimeSpillRecoveryTests::run
     crashes? Trap
 {
+    mutable scratch: |support|::TrafficDpScratch;
+
     // 1. 260-request (> TRAFFIC_MAX_WINDOW = 256) write-then-read stream over 130 distinct slots
     //    in descending slot order (exercises heapsort > 256 and DP carry-register optimization).
-    mutable reqs_260: [|traffic|::SpillRequest; 260];
-    fill_pairs_260(@mutable reqs_260[..], 0u64);
+    mutable requests_260: [|traffic|::SpillRequest; 260];
+    fill_pairs_260(@mutable requests_260[..], 0u64);
 
-    mutable slots_270: [u32; 270];
-    mutable cur_541: [|traffic|::TrafficEntry; 541];
-    mutable next_541: [|traffic|::TrafficEntry; 541];
-
-    let opt_260: |traffic|::TrafficOptimumResult = |rsre|::spill_recovery_minimum_spill_traffic_slice(
-        @reqs_260[..],
-        260u64,
-        @mutable slots_270[0u64..260u64],
-        @mutable cur_541[0u64..261u64],
-        @mutable next_541[0u64..261u64]
-    );
-    require_true(opt_260.supported && opt_260.stores == 130u64 && opt_260.reloads == 0u64);
+    let optimum_260: |traffic|::TrafficOptimumResult = |support|::minimum_spill_traffic_test(@requests_260[..], 260u64, 261u64, 261u64, true, @mutable scratch);
+    |support|::require_true(optimum_260.supported && optimum_260.stores == 130u64 && optimum_260.reloads == 0u64);
 
     // Fail-closed on undersized caller slices (`slots` 259 < 260, `current` 260 < 261, `next` 260 < 261).
-    let bad_slots: |traffic|::TrafficOptimumResult = |traffic|::minimum_spill_traffic_slice(
-        @reqs_260[..],
-        260u64,
-        @mutable slots_270[0u64..259u64],
-        @mutable cur_541[0u64..261u64],
-        @mutable next_541[0u64..261u64]
-    );
-    require_true(!bad_slots.supported);
-    let bad_current: |traffic|::TrafficOptimumResult = |traffic|::minimum_spill_traffic_slice(
-        @reqs_260[..],
-        260u64,
-        @mutable slots_270[0u64..260u64],
-        @mutable cur_541[0u64..260u64],
-        @mutable next_541[0u64..261u64]
-    );
-    require_true(!bad_current.supported);
-    let bad_next: |traffic|::TrafficOptimumResult = |traffic|::minimum_spill_traffic_slice(
-        @reqs_260[..],
-        260u64,
-        @mutable slots_270[0u64..260u64],
-        @mutable cur_541[0u64..261u64],
-        @mutable next_541[0u64..260u64]
-    );
-    require_true(!bad_next.supported);
+    |support|::require_true(!|support|::minimum_spill_traffic_test(@requests_260[..], 259u64, 261u64, 261u64, false, @mutable scratch).supported);
+    |support|::require_true(!|support|::minimum_spill_traffic_test(@requests_260[..], 260u64, 260u64, 261u64, false, @mutable scratch).supported);
+    |support|::require_true(!|support|::minimum_spill_traffic_test(@requests_260[..], 260u64, 261u64, 260u64, false, @mutable scratch).supported);
 
     // 2. 270 distinct slots (541 states).
-    mutable reqs_270: [|traffic|::SpillRequest; 270];
-    fill_distinct_reads_270(@mutable reqs_270[..], 0u64);
-    let opt_270: |traffic|::TrafficOptimumResult = |traffic|::minimum_spill_traffic_slice(
-        @reqs_270[..],
-        270u64,
-        @mutable slots_270[..],
-        @mutable cur_541[..],
-        @mutable next_541[..]
-    );
-    require_true(opt_270.supported && opt_270.stores == 0u64 && opt_270.reloads == 270u64);
-    let bad_540: |traffic|::TrafficOptimumResult = |traffic|::minimum_spill_traffic_slice(
-        @reqs_270[..],
-        270u64,
-        @mutable slots_270[..],
-        @mutable cur_541[0u64..540u64],
-        @mutable next_541[..]
-    );
-    require_true(!bad_540.supported);
+    mutable requests_270: [|traffic|::SpillRequest; 270];
+    fill_distinct_reads_270(@mutable requests_270[..], 0u64);
+    let optimum_270: |traffic|::TrafficOptimumResult = |support|::minimum_spill_traffic_test(@requests_270[..], 270u64, 541u64, 541u64, false, @mutable scratch);
+    |support|::require_true(optimum_270.supported && optimum_270.stores == 0u64 && optimum_270.reloads == 270u64);
+    |support|::require_true(!|support|::minimum_spill_traffic_test(@requests_270[..], 270u64, 540u64, 541u64, false, @mutable scratch).supported);
 
     // 3. Block-level measurement over 260 direct i64 spill instructions via slice entrypoint.
-    mutable insts_260: [|traffic|::TrafficInstruction; 260];
-    fill_block_insts_260(@mutable insts_260[..], 0u64);
-    mutable win_260: [|traffic|::SpillRequest; 260];
+    mutable instructions_260: [|traffic|::TrafficInstruction; 260];
+    fill_block_instructions_260(@mutable instructions_260[..], 0u64);
 
-    mutable slice_totals: |traffic|::TrafficTotals = |rsre|::spill_recovery_zero_traffic_totals();
-    |rsre|::spill_recovery_measure_block_traffic_slice(
-        @insts_260[..],
-        260u64,
-        false,
-        @mutable slice_totals,
-        @mutable slots_270[0u64..260u64],
-        @mutable cur_541[0u64..261u64],
-        @mutable next_541[0u64..261u64],
-        @mutable win_260[..]
-    );
-    require_true(slice_totals.windows == 1u64 && slice_totals.unsupported == 0u64);
-    require_true(slice_totals.spill_stores == 130u64 && slice_totals.spill_reloads == 130u64 && slice_totals.spill_bytes == 2080u64);
-    require_true(slice_totals.model_stores == 130u64 && slice_totals.model_reloads == 130u64);
-    require_true(slice_totals.opt_stores == 130u64 && slice_totals.opt_reloads == 0u64);
+    let slice_totals: |traffic|::TrafficTotals = |support|::measure_block_traffic_test(@instructions_260[..], 260u64, 261u64, 260u64, true, @mutable scratch);
+    |support|::require_true(slice_totals.windows == 1u64 && slice_totals.unsupported == 0u64);
+    |support|::require_true(slice_totals.spill_stores == 130u64 && slice_totals.spill_reloads == 130u64 && slice_totals.spill_bytes == 2080u64);
+    |support|::require_true(slice_totals.model_stores == 130u64 && slice_totals.model_reloads == 130u64);
+    |support|::require_true(slice_totals.opt_stores == 130u64 && slice_totals.opt_reloads == 0u64);
 
     // Undersized `window_requests` slice (259 < 260) marks the window unsupported.
-    mutable small_win_totals: |traffic|::TrafficTotals = |traffic|::zero_traffic_totals();
-    |traffic|::measure_block_traffic_slice(
-        @insts_260[..],
+    let undersized_window_totals: |traffic|::TrafficTotals = |support|::measure_block_traffic_test(
+        @instructions_260[..],
         260u64,
+        261u64,
+        259u64,
         false,
-        @mutable small_win_totals,
-        @mutable slots_270[0u64..260u64],
-        @mutable cur_541[0u64..261u64],
-        @mutable next_541[0u64..261u64],
-        @mutable win_260[0u64..259u64]
+        @mutable scratch
     );
-    require_true(small_win_totals.windows == 1u64 && small_win_totals.unsupported == 1u64);
+    |support|::require_true(undersized_window_totals.windows == 1u64 && undersized_window_totals.unsupported == 1u64);
 
     machine fill_pairs_260(
         destination: @mutable [|traffic|::SpillRequest],
@@ -2200,7 +1622,7 @@ public machine test_traffic_dp_unbounded_slices()
                 destination[base + 1u64] = |traffic|::SpillRequest { slot: slot, writes: false };
                 fill_pairs_260(destination, key + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 
@@ -2216,11 +1638,11 @@ public machine test_traffic_dp_unbounded_slices()
                 destination[index] = |traffic|::SpillRequest { slot: (269u64 - index) as u32, writes: false };
                 fill_distinct_reads_270(destination, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 
-    machine fill_block_insts_260(
+    machine fill_block_instructions_260(
         destination: @mutable [|traffic|::TrafficInstruction],
         key: u64
     )
@@ -2231,35 +1653,11 @@ public machine test_traffic_dp_unbounded_slices()
             true -> {
                 let slot: u32 = (129u64 - key) as u32;
                 let base: u64 = key + key;
-                destination[base] = |traffic|::TrafficInstruction {
-                    kind: |traffic|::TRAFFIC_INST_DIRECT_FRAME,
-                    slot: slot,
-                    writes: true,
-                    is_spill_slot: true,
-                    is_direct_i64_window: true,
-                    byte_offset: 0u64,
-                    bytes: 8u64,
-                    has_def: false,
-                    def_vreg: 0u32,
-                    has_use: false,
-                    use_vreg: 0u32
-                };
-                destination[base + 1u64] = |traffic|::TrafficInstruction {
-                    kind: |traffic|::TRAFFIC_INST_DIRECT_FRAME,
-                    slot: slot,
-                    writes: false,
-                    is_spill_slot: true,
-                    is_direct_i64_window: true,
-                    byte_offset: 0u64,
-                    bytes: 8u64,
-                    has_def: false,
-                    def_vreg: 0u32,
-                    has_use: false,
-                    use_vreg: 0u32
-                };
-                fill_block_insts_260(destination, key + 1u64)
+                destination[base] = |support|::direct_spill_instruction(slot, true);
+                destination[base + 1u64] = |support|::direct_spill_instruction(slot, false);
+                fill_block_instructions_260(destination, key + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 }

@@ -1,0 +1,475 @@
+// Package-private test fixtures, scratch buffers, and builders for
+// `runtime_spill_recovery_test.omg`.
+
+use {compiler_foundation}/optimization-selections/selections.omg;
+use candidates.omg;
+use frontier.omg;
+use next_use.omg;
+use runtime_spill_recovery.omg;
+use traffic.omg;
+use uses.omg;
+
+data FrontierSmallScratch {
+    peers: [u32; 8];
+    peer_rows: [u64; 8];
+    adjacency: [u64; 8];
+    degrees: [u64; 8];
+    order: [u64; 8];
+    chosen: [u64; 1];
+    seeds: [u64; 8];
+    members: [u64; 8];
+    candidate: [u64; 8];
+    eligible: [u64; 1];
+    shortage: [u64; 8];
+    cover: [u64; 1];
+    member_registers: [u32; 8];
+    obstruction_registers: [u32; 8];
+    rematerialize_registers: [u32; 8];
+    simultaneous_registers: [u32; 8];
+}
+
+data FrontierWideScratch {
+    peers: [u32; 80];
+    peer_rows: [u64; 80];
+    adjacency_words: [u64; 160];
+    degrees: [u64; 80];
+    order: [u64; 80];
+    chosen: [u64; 2];
+    seeds: [u64; 2];
+    members: [u64; 80];
+    candidate: [u64; 80];
+    eligible: [u64; 2];
+    shortage: [u64; 4];
+    cover: [u64; 2];
+    member_registers: [u32; 80];
+    obstruction_registers: [u32; 8];
+    rematerialize_registers: [u32; 8];
+    simultaneous_registers: [u32; 8];
+}
+
+data TrafficDpScratch {
+    slots: [u32; 270];
+    current: [|traffic|::TrafficEntry; 541];
+    next: [|traffic|::TrafficEntry; 541];
+    window_requests: [|traffic|::SpillRequest; 260];
+}
+
+machine require_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine memory_access_row(
+    instruction_id: u32,
+    operation_id: u32,
+    place_id: u32,
+    role: u8
+) -> |uses|::MemoryAccessRow {
+    |uses|::MemoryAccessRow {
+        instruction_id: instruction_id,
+        has_operation_origin: true,
+        operation_id: operation_id,
+        place_id: place_id,
+        role: role
+    }
+}
+
+machine frontier_domain_row(
+    register_id: u32,
+    views_start: u32,
+    views_length: u32,
+    is_cheap_frame: bool8
+) -> |frontier|::FrontierDomainRow {
+    |frontier|::FrontierDomainRow {
+        register_id: register_id,
+        views_start: views_start,
+        views_len: views_length,
+        has_entry_transitions: false,
+        is_eligible: true,
+        is_cheap_frame: is_cheap_frame
+    }
+}
+
+machine frontier_edge(
+    lower: u32,
+    higher: u32
+) -> |frontier|::FrontierEdge {
+    |frontier|::FrontierEdge { lower: lower, higher: higher }
+}
+
+machine route_score(
+    completed: bool8,
+    bytes: u64,
+    instruction_count: u64
+) -> |frontier|::RouteScore {
+    |frontier|::RouteScore {
+        completed: completed,
+        bytes: bytes,
+        instruction_count: instruction_count
+    }
+}
+
+machine find_clique_small(
+    adjacency: @[u64],
+    peer_count: u64,
+    seeds: @[u64],
+    capacity: u64,
+    scratch: @mutable FrontierSmallScratch
+) -> u64 {
+    |frontier|::find_shortage_clique_bitset(
+        adjacency,
+        1u64,
+        peer_count,
+        seeds,
+        seeds.length,
+        capacity,
+        @mutable scratch.degrees[..],
+        @mutable scratch.order[..],
+        @mutable scratch.chosen[..],
+        @mutable scratch.members[..]
+    )
+}
+
+machine find_clique_facade_small(
+    adjacency: @[u64],
+    peer_count: u64,
+    seeds: @[u64],
+    capacity: u64,
+    scratch: @mutable FrontierSmallScratch
+) -> u64 {
+    |runtime_spill_recovery|::spill_recovery_find_shortage_clique_bitset(
+        adjacency,
+        1u64,
+        peer_count,
+        seeds,
+        seeds.length,
+        capacity,
+        @mutable scratch.degrees[..],
+        @mutable scratch.order[..],
+        @mutable scratch.chosen[..],
+        @mutable scratch.members[..]
+    )
+}
+
+machine find_witness_small(
+    adjacency: @[u64],
+    peer_count: u64,
+    seeds: @[u64],
+    capacity: u64,
+    scratch: @mutable FrontierSmallScratch
+) -> u64 {
+    |frontier|::find_shortage_witness_bitset(
+        adjacency,
+        1u64,
+        peer_count,
+        seeds,
+        seeds.length,
+        capacity,
+        @mutable scratch.degrees[..],
+        @mutable scratch.order[..],
+        @mutable scratch.chosen[..],
+        @mutable scratch.candidate[..],
+        @mutable scratch.members[..]
+    )
+}
+
+machine certify_shortage_small(
+    selection_set: |selections|::OptimizationSelections,
+    domain_rows: @[|frontier|::FrontierDomainRow],
+    views: @[u32],
+    edges: @[|frontier|::FrontierEdge],
+    failures: @[u32],
+    scratch: @mutable FrontierSmallScratch
+) -> |frontier|::ShortageCertificateSummary {
+    |frontier|::certify_shortage_bitset(
+        selection_set,
+        domain_rows,
+        views,
+        edges,
+        failures,
+        false,
+        @mutable scratch.peers[..],
+        @mutable scratch.peer_rows[..],
+        @mutable scratch.adjacency[..],
+        @mutable scratch.degrees[..],
+        @mutable scratch.order[..],
+        @mutable scratch.chosen[..],
+        @mutable scratch.seeds[..],
+        @mutable scratch.members[..],
+        @mutable scratch.candidate[..],
+        @mutable scratch.eligible[..],
+        @mutable scratch.shortage[..],
+        @mutable scratch.cover[..],
+        @mutable scratch.member_registers[..],
+        @mutable scratch.obstruction_registers[..],
+        @mutable scratch.rematerialize_registers[..],
+        @mutable scratch.simultaneous_registers[..]
+    )
+}
+
+machine cover_shortages_small(
+    adjacency: @[u64],
+    peers: @[u32],
+    seeds: @[u64],
+    capacity: u64,
+    eligible: @[u64],
+    scratch: @mutable FrontierSmallScratch
+) -> u64 {
+    |frontier|::cover_shortages_bitset(
+        adjacency,
+        1u64,
+        peers,
+        peers.length,
+        seeds,
+        seeds.length,
+        capacity,
+        eligible,
+        @mutable scratch.degrees[..],
+        @mutable scratch.order[..],
+        @mutable scratch.chosen[..],
+        @mutable scratch.candidate[..],
+        @mutable scratch.shortage[..],
+        @mutable scratch.cover[..],
+        @mutable scratch.simultaneous_registers[..]
+    )
+}
+
+machine find_clique_facade_wide(
+    peer_count: u64,
+    seeds: @[u64],
+    capacity: u64,
+    scratch: @mutable FrontierWideScratch
+) -> u64 {
+    |runtime_spill_recovery|::spill_recovery_find_shortage_clique_bitset(
+        @scratch.adjacency_words[..],
+        2u64,
+        peer_count,
+        seeds,
+        seeds.length,
+        capacity,
+        @mutable scratch.degrees[..],
+        @mutable scratch.order[..],
+        @mutable scratch.chosen[..],
+        @mutable scratch.members[..]
+    )
+}
+
+machine find_witness_facade_wide(
+    peer_count: u64,
+    seeds: @[u64],
+    capacity: u64,
+    scratch: @mutable FrontierWideScratch
+) -> u64 {
+    |runtime_spill_recovery|::spill_recovery_find_shortage_witness_bitset(
+        @scratch.adjacency_words[..],
+        2u64,
+        peer_count,
+        seeds,
+        seeds.length,
+        capacity,
+        @mutable scratch.degrees[..],
+        @mutable scratch.order[..],
+        @mutable scratch.chosen[..],
+        @mutable scratch.candidate[..],
+        @mutable scratch.members[..]
+    )
+}
+
+machine certify_shortage_facade_wide(
+    selection_set: |selections|::OptimizationSelections,
+    domain_rows: @[|frontier|::FrontierDomainRow],
+    views: @[u32],
+    edges: @[|frontier|::FrontierEdge],
+    failures: @[u32],
+    adjacency_limit: u64,
+    scratch: @mutable FrontierWideScratch
+) -> |frontier|::ShortageCertificateSummary
+    requires adjacency_limit <= scratch.adjacency_words.length
+{
+    |runtime_spill_recovery|::spill_recovery_certify_shortage_bitset(
+        selection_set,
+        domain_rows,
+        views,
+        edges,
+        failures,
+        false,
+        @mutable scratch.peers[..],
+        @mutable scratch.peer_rows[..],
+        @mutable scratch.adjacency_words[0u64..adjacency_limit],
+        @mutable scratch.degrees[..],
+        @mutable scratch.order[..],
+        @mutable scratch.chosen[..],
+        @mutable scratch.seeds[..],
+        @mutable scratch.members[..],
+        @mutable scratch.candidate[..],
+        @mutable scratch.eligible[..],
+        @mutable scratch.shortage[..],
+        @mutable scratch.cover[..],
+        @mutable scratch.member_registers[..],
+        @mutable scratch.obstruction_registers[..],
+        @mutable scratch.rematerialize_registers[..],
+        @mutable scratch.simultaneous_registers[..]
+    )
+}
+
+machine direct_spill_instruction(
+    slot: u32,
+    writes: bool8
+) -> |traffic|::TrafficInstruction {
+    |traffic|::TrafficInstruction {
+        kind: |traffic|::TRAFFIC_INST_DIRECT_FRAME,
+        slot: slot,
+        writes: writes,
+        is_spill_slot: true,
+        is_direct_i64_window: true,
+        bytes: 8u64,
+        ..
+    }
+}
+
+machine direct_frame_instruction(
+    slot: u32,
+    writes: bool8,
+    byte_count: u64
+) -> |traffic|::TrafficInstruction {
+    |traffic|::TrafficInstruction {
+        kind: |traffic|::TRAFFIC_INST_DIRECT_FRAME,
+        slot: slot,
+        writes: writes,
+        bytes: byte_count,
+        ..
+    }
+}
+
+machine traffic_call_instruction(
+) -> |traffic|::TrafficInstruction {
+    |traffic|::TrafficInstruction { kind: |traffic|::TRAFFIC_INST_CALL, .. }
+}
+
+machine spill_frame_address_instruction(
+    slot: u32,
+    defined_register: u32
+) -> |traffic|::TrafficInstruction {
+    |traffic|::TrafficInstruction {
+        kind: |traffic|::TRAFFIC_INST_SPILL_FRAME_ADDR,
+        slot: slot,
+        is_spill_slot: true,
+        has_def: true,
+        def_vreg: defined_register,
+        ..
+    }
+}
+
+machine indirect_load256_instruction(
+    used_register: u32
+) -> |traffic|::TrafficInstruction {
+    |traffic|::TrafficInstruction {
+        kind: |traffic|::TRAFFIC_INST_INDIRECT_LOAD256,
+        has_use: true,
+        use_vreg: used_register,
+        ..
+    }
+}
+
+machine minimum_spill_traffic_test(
+    requests: @[|traffic|::SpillRequest],
+    slot_limit: u64,
+    current_limit: u64,
+    next_limit: u64,
+    use_facade: bool8,
+    scratch: @mutable TrafficDpScratch
+) -> |traffic|::TrafficOptimumResult
+    requires slot_limit <= scratch.slots.length
+    requires current_limit <= scratch.current.length
+    requires next_limit <= scratch.next.length
+{
+    transition use_facade {
+        true ->
+            |runtime_spill_recovery|::spill_recovery_minimum_spill_traffic_slice(
+                requests,
+                requests.length,
+                @mutable scratch.slots[0u64..slot_limit],
+                @mutable scratch.current[0u64..current_limit],
+                @mutable scratch.next[0u64..next_limit]
+            ),
+        false ->
+            |traffic|::minimum_spill_traffic_slice(
+                requests,
+                requests.length,
+                @mutable scratch.slots[0u64..slot_limit],
+                @mutable scratch.current[0u64..current_limit],
+                @mutable scratch.next[0u64..next_limit]
+            )
+    }
+}
+
+machine measure_block_traffic_test(
+    instructions: @[|traffic|::TrafficInstruction],
+    slot_limit: u64,
+    state_limit: u64,
+    window_limit: u64,
+    use_facade: bool8,
+    scratch: @mutable TrafficDpScratch
+) -> |traffic|::TrafficTotals
+    requires slot_limit <= scratch.slots.length
+    requires state_limit <= scratch.current.length
+    requires state_limit <= scratch.next.length
+    requires window_limit <= scratch.window_requests.length
+{
+    mutable totals: |traffic|::TrafficTotals = match use_facade {
+        true -> |runtime_spill_recovery|::spill_recovery_zero_traffic_totals(),
+        false -> |traffic|::zero_traffic_totals()
+    };
+    match use_facade {
+        true -> {
+            |runtime_spill_recovery|::spill_recovery_measure_block_traffic_slice(
+                instructions,
+                instructions.length,
+                false,
+                @mutable totals,
+                @mutable scratch.slots[0u64..slot_limit],
+                @mutable scratch.current[0u64..state_limit],
+                @mutable scratch.next[0u64..state_limit],
+                @mutable scratch.window_requests[0u64..window_limit]
+            );
+        },
+        false -> {
+            |traffic|::measure_block_traffic_slice(
+                instructions,
+                instructions.length,
+                false,
+                @mutable totals,
+                @mutable scratch.slots[0u64..slot_limit],
+                @mutable scratch.current[0u64..state_limit],
+                @mutable scratch.next[0u64..state_limit],
+                @mutable scratch.window_requests[0u64..window_limit]
+            );
+        }
+    };
+    totals
+}
+
+machine next_use_distance_simple(
+    site: |next_use|::PressureSite,
+    virtual_register: u32,
+    domains: @[|next_use|::BlockPointDomain],
+    fragments: @[|next_use|::LiveRangeFragment],
+    occurrences: @[|candidates|::RegOccurrence],
+    connectors: @[|next_use|::EdgeConnector],
+    entries: @mutable [|next_use|::DistanceEntry]
+) -> |next_use|::NextUseDistance
+    requires domains.length <= entries.length
+{
+    let no_exits: [|next_use|::LoopExitEdge; 0] = [];
+    let no_transfers: [|next_use|::EdgeTransfer; 0] = [];
+    |next_use|::next_use_distance(site, virtual_register, domains, @no_exits[..], @no_transfers[..], fragments, occurrences, connectors, entries)
+}

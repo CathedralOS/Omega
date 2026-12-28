@@ -1,0 +1,502 @@
+// Package-private test fixtures, scratch buffers, and builders for
+// `runtime_spill_uses_test.omg`.
+
+use analysis/call_boundary.omg;
+use analysis/dominance.omg;
+use analysis/unit_effects_and_constraints.omg;
+use runtime_spill_uses.omg;
+use uses/snapshot_and_case_payload.omg;
+use uses/structural_uses.omg;
+use uses/victim_uses.omg;
+
+data DominanceSmallScratch {
+    header: |dominance|::BlockDominanceHeader;
+    enter: [u32; 8];
+    exit: [u32; 8];
+    rank: [u32; 8];
+    postorder: [u32; 8];
+    walk_block: [u32; 8];
+    walk_cursor: [u32; 8];
+    predecessor_offsets: [u32; 9];
+    predecessor_edges: [u32; 16];
+    immediate: [u32; 8];
+    first_child: [u32; 8];
+    next_sibling: [u32; 8];
+    depth: [u32; 8];
+    visited: [bool8; 8];
+    stack: [u64; 8];
+}
+
+data DominanceWideScratch {
+    header: |dominance|::BlockDominanceHeader;
+    enter: [u32; 72];
+    exit: [u32; 72];
+    rank: [u32; 72];
+    postorder: [u32; 72];
+    walk_block: [u32; 72];
+    walk_cursor: [u32; 72];
+    predecessor_offsets: [u32; 73];
+    predecessor_edges: [u32; 144];
+    immediate: [u32; 72];
+    first_child: [u32; 72];
+    next_sibling: [u32; 72];
+}
+
+data UnitEffectsScratch {
+    defers: [|unit_effects_and_constraints|::DeferredDefUpdate; 4];
+    defer_count: u64;
+}
+
+data SpillAccessPlanRequest [copy] {
+    architecture: u8;
+    width: u8;
+    victim_class: u16;
+    victim_is_ieee_float: bool8;
+    carrier_class: u16;
+    has_direct_float_frame: bool8;
+    has_load64_frame: bool8;
+    has_packed_load128_frame: bool8;
+    has_packed_store128_frame: bool8;
+    address_uses_mask: u64;
+    address_clobbers_mask: u64;
+    load_uses_mask: u64;
+    load_clobbers_mask: u64;
+    load_operand_count: u64;
+    store_uses_mask: u64;
+    store_clobbers_mask: u64;
+    store_operand_count: u64;
+    condition_flags_mask: u64;
+}
+
+machine require_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine victim_operand(
+    instruction_index: u64,
+    operand_index: u16,
+    access: u8
+) -> |runtime_spill_uses|::OperandEvent {
+    |runtime_spill_uses|::OperandEvent {
+        inst_idx: instruction_index,
+        operand_idx: operand_index,
+        access: access,
+        matches_victim_class: true,
+        ..
+    }
+}
+
+machine established_store_operand(
+    instruction_index: u64,
+    operand_index: u16
+) -> |runtime_spill_uses|::OperandEvent {
+    |runtime_spill_uses|::OperandEvent {
+        inst_idx: instruction_index,
+        operand_idx: operand_index,
+        access: |runtime_spill_uses|::ACCESS_USE,
+        matches_victim_class: true,
+        is_established_store: true,
+        is_valid_established_store_kind: true,
+        ..
+    }
+}
+
+machine dedicated_tie_use_operand(
+    instruction_index: u64,
+    operand_index: u16
+) -> |runtime_spill_uses|::OperandEvent {
+    |runtime_spill_uses|::OperandEvent {
+        inst_idx: instruction_index,
+        operand_idx: operand_index,
+        access: |runtime_spill_uses|::ACCESS_USE,
+        matches_victim_class: true,
+        has_tied_def_early_clobber_with_co_use: true,
+        ..
+    }
+}
+
+machine block_successors(
+    count: u8,
+    first_successor: u32,
+    second_successor: u32
+) -> |dominance|::DomBlockSuccs {
+    |dominance|::DomBlockSuccs {
+        succ_count: count,
+        succ0: first_successor,
+        succ1: second_successor
+    }
+}
+
+machine build_dominance_small(
+    function_index: u64,
+    blocks: @[|dominance|::DomBlockSuccs],
+    scratch: @mutable DominanceSmallScratch
+) -> u8 {
+    |dominance|::build_block_dominance_with_scratch(
+        function_index,
+        0u64,
+        blocks.length,
+        blocks,
+        @mutable scratch.header,
+        @mutable scratch.enter[..],
+        @mutable scratch.exit[..],
+        @mutable scratch.rank[..],
+        @mutable scratch.postorder[..],
+        @mutable scratch.walk_block[..],
+        @mutable scratch.walk_cursor[..],
+        @mutable scratch.predecessor_offsets[..],
+        @mutable scratch.predecessor_edges[..],
+        @mutable scratch.immediate[..],
+        @mutable scratch.first_child[..],
+        @mutable scratch.next_sibling[..]
+    )
+}
+
+machine build_dominance_wide(
+    function_index: u64,
+    blocks: @[|dominance|::DomBlockSuccs],
+    predecessor_offsets_limit: u64,
+    scratch: @mutable DominanceWideScratch
+) -> u8
+    requires predecessor_offsets_limit <= scratch.predecessor_offsets.length
+{
+    |dominance|::build_block_dominance_with_scratch(
+        function_index,
+        0u64,
+        blocks.length,
+        blocks,
+        @mutable scratch.header,
+        @mutable scratch.enter[..],
+        @mutable scratch.exit[..],
+        @mutable scratch.rank[..],
+        @mutable scratch.postorder[..],
+        @mutable scratch.walk_block[..],
+        @mutable scratch.walk_cursor[..],
+        @mutable scratch.predecessor_offsets[0u64..predecessor_offsets_limit],
+        @mutable scratch.predecessor_edges[..],
+        @mutable scratch.immediate[..],
+        @mutable scratch.first_child[..],
+        @mutable scratch.next_sibling[..]
+    )
+}
+
+machine snapshot_operand(
+    ordinal: u16,
+    virtual_register: u32,
+    access: u8
+) -> |snapshot_and_case_payload|::SpillInstOperand {
+    |snapshot_and_case_payload|::SpillInstOperand {
+        operand_ordinal: ordinal,
+        virtual_register: virtual_register,
+        access: access
+    }
+}
+
+machine snapshot_materialize_u64(
+    instruction_id: u32,
+    immediate: u64,
+    operands_start: u32
+) -> |snapshot_and_case_payload|::SpillBlockInst {
+    |snapshot_and_case_payload|::SpillBlockInst {
+        inst_id: instruction_id,
+        kind: |snapshot_and_case_payload|::SNAP_KIND_MATERIALIZE_I64_UNSIGNED,
+        imm_u64: immediate,
+        operands_start: operands_start,
+        operands_len: 1u32,
+        ..
+    }
+}
+
+machine snapshot_copy_bytes(
+    instruction_id: u32,
+    operands_start: u32
+) -> |snapshot_and_case_payload|::SpillBlockInst {
+    |snapshot_and_case_payload|::SpillBlockInst {
+        inst_id: instruction_id,
+        kind: |snapshot_and_case_payload|::SNAP_KIND_COPY_BYTES,
+        operands_start: operands_start,
+        operands_len: 5u32,
+        ..
+    }
+}
+
+machine snapshot_address_offset(
+    instruction_id: u32,
+    byte_offset: u32,
+    edge_count: u8,
+    edge_id: u64,
+    operands_start: u32
+) -> |snapshot_and_case_payload|::SpillBlockInst {
+    |snapshot_and_case_payload|::SpillBlockInst {
+        inst_id: instruction_id,
+        kind: |snapshot_and_case_payload|::SNAP_KIND_ADDRESS_OFFSET,
+        byte_offset: byte_offset,
+        edge_count: edge_count,
+        edge0: edge_id,
+        operands_start: operands_start,
+        operands_len: 2u32,
+        ..
+    }
+}
+
+machine snapshot_frame_address(
+    instruction_id: u32,
+    constraint_key: u32,
+    slot_id: u32,
+    edge_id: u64,
+    implicit_uses_mask: u64,
+    clobbers_mask: u64,
+    operands_start: u32
+) -> |snapshot_and_case_payload|::SpillBlockInst {
+    |snapshot_and_case_payload|::SpillBlockInst {
+        inst_id: instruction_id,
+        kind: |snapshot_and_case_payload|::SNAP_KIND_FRAME_ADDRESS,
+        constraint_key: constraint_key,
+        slot_id: slot_id,
+        edge_count: 1u8,
+        edge0: edge_id,
+        implicit_uses_mask: implicit_uses_mask,
+        clobbers_mask: clobbers_mask,
+        operands_start: operands_start,
+        operands_len: 1u32,
+        ..
+    }
+}
+
+machine snapshot_load(
+    instruction_id: u32,
+    edge_id: u64,
+    operands_start: u32
+) -> |snapshot_and_case_payload|::SpillBlockInst {
+    |snapshot_and_case_payload|::SpillBlockInst {
+        inst_id: instruction_id,
+        kind: |snapshot_and_case_payload|::SNAP_KIND_LOAD,
+        edge_count: 1u8,
+        edge0: edge_id,
+        operands_start: operands_start,
+        operands_len: 2u32,
+        ..
+    }
+}
+
+machine snapshot_other(
+    instruction_id: u32,
+    edge_count: u8,
+    edge_id: u64,
+    operands_start: u32,
+    operands_length: u32
+) -> |snapshot_and_case_payload|::SpillBlockInst {
+    |snapshot_and_case_payload|::SpillBlockInst {
+        inst_id: instruction_id,
+        kind: |snapshot_and_case_payload|::SNAP_KIND_OTHER,
+        edge_count: edge_count,
+        edge0: edge_id,
+        operands_start: operands_start,
+        operands_len: operands_length,
+        ..
+    }
+}
+
+machine check_snapshot_copy_source(
+    instructions: @[|snapshot_and_case_payload|::SpillBlockInst],
+    operands: @[|snapshot_and_case_payload|::SpillInstOperand],
+    copy_index: u64,
+    target_register: u32,
+    expected_offset: u32,
+    expected_size: u32,
+    work_budget: u64,
+    steps: @mutable u64
+) -> |snapshot_and_case_payload|::SnapshotSourceUseResult {
+    $steps = 0u64;
+    |snapshot_and_case_payload|::snapshot_copy_source_use(
+        instructions,
+        operands,
+        copy_index,
+        target_register,
+        expected_offset,
+        expected_size,
+        steps,
+        work_budget
+    )
+}
+
+machine run_preserve_or_defer(
+    allow_deferral: bool8,
+    blocks: @[|unit_effects_and_constraints|::UnitBlockLiveness],
+    instructions: @[|unit_effects_and_constraints|::UnitInstLiveness],
+    definitions: @[|unit_effects_and_constraints|::UnitDefSpec],
+    uses: @[|unit_effects_and_constraints|::UnitUseSite],
+    scratch: @mutable UnitEffectsScratch
+) -> u8 {
+    |unit_effects_and_constraints|::preserve_or_defer_live_units(
+        allow_deferral,
+        blocks,
+        instructions,
+        definitions,
+        uses,
+        1u64,
+        1u64,
+        @mutable scratch.defers[..],
+        @mutable scratch.defer_count
+    )
+}
+
+machine derive_spill_plan(
+    request: SpillAccessPlanRequest
+) -> |unit_effects_and_constraints|::SpillAccessPlan {
+    |unit_effects_and_constraints|::derive_spill_access_plan(
+        request.architecture,
+        request.width,
+        request.victim_class,
+        request.victim_is_ieee_float,
+        request.carrier_class,
+        request.has_direct_float_frame,
+        request.has_load64_frame,
+        request.has_packed_load128_frame,
+        request.has_packed_store128_frame,
+        request.address_uses_mask,
+        request.address_clobbers_mask,
+        request.load_uses_mask,
+        request.load_clobbers_mask,
+        request.load_operand_count,
+        request.store_uses_mask,
+        request.store_clobbers_mask,
+        request.store_operand_count,
+        request.condition_flags_mask
+    )
+}
+
+machine chunk_load_row(
+    byte_offset: u32,
+    byte_count: u32,
+    instruction_id: u32,
+    instruction_position: u64,
+    instruction_kind: u8
+) -> |structural_uses|::EdgeChunkAccessRow {
+    |structural_uses|::EdgeChunkAccessRow {
+        edge_id: 10u64,
+        slot_id: 2u64,
+        role_matches: true,
+        byte_offset: byte_offset,
+        byte_count: byte_count,
+        inst_id: instruction_id,
+        in_block: true,
+        inst_pos: instruction_position,
+        inst_kind: instruction_kind,
+        inst_byte_offset: byte_offset,
+        op0_is_victim: true,
+        op0_is_use: true,
+        ..
+    }
+}
+
+machine pure_copy_step(
+    definition_position: u64,
+    instruction_id: u32,
+    source_register: u32,
+    destination_register: u32
+) -> |victim_uses|::SelfCopyStepRow {
+    |victim_uses|::SelfCopyStepRow {
+        found_in_block: true,
+        def_pos: definition_position,
+        inst_id: instruction_id,
+        inst_kind: |victim_uses|::INST_COPY_I64,
+        clean_effects_and_prov: true,
+        no_mem_or_call: true,
+        exact_two_ops_pure_copy: true,
+        src_reg: source_register,
+        dst_reg: destination_register,
+        ..
+    }
+}
+
+machine unwrap_local_slot_inst(
+    instruction_id: u32,
+    kind: u8,
+    slot_id: u64,
+    is_use: bool8,
+    is_def: bool8,
+    operand_register: u32
+) -> |victim_uses|::SpillUnwrapInstRow {
+    |victim_uses|::SpillUnwrapInstRow {
+        inst_id: instruction_id,
+        kind: kind,
+        constraint_and_effects_ok: true,
+        no_edges_or_mem_access: true,
+        is_local_spill_slot: true,
+        local_slot_id: slot_id,
+        has_op0: true,
+        op0_is_use: is_use,
+        op0_is_def: is_def,
+        op0_reg: operand_register,
+        operand_count: 1u8,
+        ..
+    }
+}
+
+machine unwrap_indirect_load64(
+    instruction_id: u32,
+    pointer_register: u32,
+    output_register: u32
+) -> |victim_uses|::SpillUnwrapInstRow {
+    |victim_uses|::SpillUnwrapInstRow {
+        inst_id: instruction_id,
+        kind: |victim_uses|::INST_LOAD64,
+        constraint_and_effects_ok: true,
+        no_edges_or_mem_access: true,
+        has_op0: true,
+        op0_is_use: true,
+        op0_reg: pointer_register,
+        has_op1: true,
+        op1_is_def: true,
+        op1_reg: output_register,
+        operand_count: 2u8,
+        ..
+    }
+}
+
+machine query_sunk_spill_block(
+    block_count: u64,
+    feeds_local_spill_store: bool8,
+    reload_blocks: @[u64],
+    block_has_clobber: @[bool8],
+    block_loop_depth: @[u32],
+    no_flags: @[bool8],
+    predecessor_offsets: @[u64],
+    predecessor_targets: @[u64],
+    scratch: @mutable DominanceSmallScratch
+) -> u64 {
+    |call_boundary|::find_single_def_sunk_spill_block(
+        block_count,
+        0u64,
+        true,
+        false,
+        false,
+        false,
+        feeds_local_spill_store,
+        |call_boundary|::CB_NO_BLOCK,
+        reload_blocks,
+        block_has_clobber,
+        block_loop_depth,
+        no_flags,
+        no_flags,
+        @scratch.enter[..],
+        @scratch.exit[..],
+        @scratch.immediate[..],
+        @scratch.depth[..],
+        predecessor_offsets,
+        predecessor_targets,
+        @mutable scratch.visited[..],
+        @mutable scratch.stack[..]
+    )
+}
