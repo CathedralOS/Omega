@@ -2,10 +2,8 @@
 // across System V AMD64 (`linux_x86_64`, `macos_x86_64`) and Microsoft x64.
 
 use register_model::{
-    PreservationStorageCatalog, PreservationStorageCatalogValidationError,
-    PreservationStorageGroup, PreservationStorageGroupId, RegisterViewId,
-    ValidatedPhysicalRegisterModel, ValidatedPreservationStorageCatalog,
-    validate_preservation_storage_catalog,
+    PreservationStorageCatalogValidationError, RegisterViewId, ValidatedPhysicalRegisterModel,
+    ValidatedPreservationStorageCatalog,
 };
 use target::NativeTarget;
 
@@ -16,36 +14,36 @@ use crate::register_model::{
 
 // System V AMD64 preserves 6 GPRs (48 bytes total); each GPR view coalesces its
 // 4 physical sub-register units into one 8-byte, 8-byte-aligned save group.
-const SYSTEM_V_GROUPS: [(&str, RegisterViewId, bool); 6] = [
-    ("rbx", VIEW_RBX, false),
-    ("rbp", VIEW_RBP, false),
-    ("r12", VIEW_R12, false),
-    ("r13", VIEW_R13, false),
-    ("r14", VIEW_R14, false),
-    ("r15", VIEW_R15, false),
+const SYSTEM_V_GROUPS: [(&str, RegisterViewId, u64); 6] = [
+    ("rbx", VIEW_RBX, 8),
+    ("rbp", VIEW_RBP, 8),
+    ("r12", VIEW_R12, 8),
+    ("r13", VIEW_R13, 8),
+    ("r14", VIEW_R14, 8),
+    ("r15", VIEW_R15, 8),
 ];
 
 // Microsoft x64 preserves 8 GPRs (adding `rsi`, `rdi`) plus 10 full 128-bit
 // `xmm6`..`xmm15` registers (224 bytes total; XMM slots are 16-byte aligned).
-const MICROSOFT_X64_GROUPS: [(&str, RegisterViewId, bool); 18] = [
-    ("rbx", VIEW_RBX, false),
-    ("rsi", VIEW_RSI, false),
-    ("rdi", VIEW_RDI, false),
-    ("rbp", VIEW_RBP, false),
-    ("r12", VIEW_R12, false),
-    ("r13", VIEW_R13, false),
-    ("r14", VIEW_R14, false),
-    ("r15", VIEW_R15, false),
-    ("xmm6", RegisterViewId(VIEW_XMM0_BASE + 6), true),
-    ("xmm7", RegisterViewId(VIEW_XMM0_BASE + 7), true),
-    ("xmm8", RegisterViewId(VIEW_XMM0_BASE + 8), true),
-    ("xmm9", RegisterViewId(VIEW_XMM0_BASE + 9), true),
-    ("xmm10", RegisterViewId(VIEW_XMM0_BASE + 10), true),
-    ("xmm11", RegisterViewId(VIEW_XMM0_BASE + 11), true),
-    ("xmm12", RegisterViewId(VIEW_XMM0_BASE + 12), true),
-    ("xmm13", RegisterViewId(VIEW_XMM0_BASE + 13), true),
-    ("xmm14", RegisterViewId(VIEW_XMM0_BASE + 14), true),
-    ("xmm15", RegisterViewId(VIEW_XMM0_BASE + 15), true),
+const MICROSOFT_X64_GROUPS: [(&str, RegisterViewId, u64); 18] = [
+    ("rbx", VIEW_RBX, 8),
+    ("rsi", VIEW_RSI, 8),
+    ("rdi", VIEW_RDI, 8),
+    ("rbp", VIEW_RBP, 8),
+    ("r12", VIEW_R12, 8),
+    ("r13", VIEW_R13, 8),
+    ("r14", VIEW_R14, 8),
+    ("r15", VIEW_R15, 8),
+    ("xmm6", RegisterViewId(VIEW_XMM0_BASE + 6), 16),
+    ("xmm7", RegisterViewId(VIEW_XMM0_BASE + 7), 16),
+    ("xmm8", RegisterViewId(VIEW_XMM0_BASE + 8), 16),
+    ("xmm9", RegisterViewId(VIEW_XMM0_BASE + 9), 16),
+    ("xmm10", RegisterViewId(VIEW_XMM0_BASE + 10), 16),
+    ("xmm11", RegisterViewId(VIEW_XMM0_BASE + 11), 16),
+    ("xmm12", RegisterViewId(VIEW_XMM0_BASE + 12), 16),
+    ("xmm13", RegisterViewId(VIEW_XMM0_BASE + 13), 16),
+    ("xmm14", RegisterViewId(VIEW_XMM0_BASE + 14), 16),
+    ("xmm15", RegisterViewId(VIEW_XMM0_BASE + 15), 16),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,7 +65,7 @@ pub fn x86_64_preservation_storage_catalog(
     if model.identity() != crate::canonical_x86_64_physical_register_model_identity() {
         return Err(X86_64PreservationStorageCatalogError::PhysicalRegisterModelMismatch);
     }
-    let group_specs: &[(&str, RegisterViewId, bool)] =
+    let group_specs: &[(&str, RegisterViewId, u64)] =
         if target == NativeTarget::linux_x64() || target == NativeTarget::macos_x64() {
             &SYSTEM_V_GROUPS
         } else if target == NativeTarget::windows_x64() {
@@ -77,31 +75,8 @@ pub fn x86_64_preservation_storage_catalog(
         };
     let convention = x86_64_preservation_convention_for_target(model, target)
         .ok_or(X86_64PreservationStorageCatalogError::UnsupportedTarget)?;
-    let views = &model.model().views;
-    let mut groups = Vec::with_capacity(group_specs.len());
-    for (index, &(name, view_id, vector)) in group_specs.iter().enumerate() {
-        let view = &views[usize::from(view_id.0)];
-        debug_assert_eq!(view.name.as_ref(), name);
-        groups.push(PreservationStorageGroup {
-            id: PreservationStorageGroupId(
-                u16::try_from(index).expect("x86 preservation group id fits u16"),
-            ),
-            name: std::sync::Arc::clone(&view.name),
-            storage_view: view.id,
-            preserved_units: view.units.clone(),
-            size_bytes: if vector { 16 } else { 8 },
-            alignment_bytes: if vector { 16 } else { 8 },
-        });
-    }
-    validate_preservation_storage_catalog(
-        PreservationStorageCatalog {
-            physical_register_model: model.identity(),
-            convention: convention.name.clone(),
-            groups,
-        },
-        model,
-    )
-    .map_err(X86_64PreservationStorageCatalogError::InvalidCatalog)
+    register_model::build_preservation_storage_catalog(model, convention, group_specs)
+        .map_err(X86_64PreservationStorageCatalogError::InvalidCatalog)
 }
 
 #[cfg(test)]

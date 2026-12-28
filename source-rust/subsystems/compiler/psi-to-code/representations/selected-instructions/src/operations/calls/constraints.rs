@@ -56,6 +56,78 @@ pub fn table_pointer_register_operand(call: &LegalizedNormalizedForeignCall) -> 
     u16::try_from(position).ok()
 }
 
+/// Validates target-neutral table-dispatch preconditions (no callbacks, optional
+/// offset ceiling, no ABI location colliding with target scratch registers, and
+/// a single 8-byte register base operand) and returns its register and byte offset.
+pub fn table_call_base_register(
+    record: &crate::SelectedNormalizedForeignCall,
+    max_byte_offset: Option<u32>,
+    is_scratch: impl Fn(&ValueLocation, bool) -> bool,
+) -> Option<(MachineRegister, u32)> {
+    let (byte_offset, dispatch_only) = record.call.binding.table_dispatch()?;
+    if !record.call.callbacks.is_empty() || max_byte_offset.is_some_and(|limit| byte_offset > limit)
+    {
+        return None;
+    }
+    let plan = &record.call.binding.boundary_entry_plan.call;
+    if plan
+        .parameters
+        .iter()
+        .flat_map(|parameter| &parameter.locations)
+        .any(|location| is_scratch(location, dispatch_only))
+        || plan
+            .result
+            .iter()
+            .flat_map(|result| &result.locations)
+            .any(|location| {
+                matches!(location, ValueLocation::Indirect { .. })
+                    && is_scratch(location, dispatch_only)
+            })
+    {
+        return None;
+    }
+    let operands = record.call.binding.operand_placements();
+    let parameter = operands.get(record.call.binding.table_operand_index()?)?;
+    let [
+        ValueLocation::Register {
+            register,
+            byte_size: 8,
+            value_byte_offset: 0,
+        },
+    ] = parameter.locations.as_slice()
+    else {
+        return None;
+    };
+    Some((*register, byte_offset))
+}
+
+/// Verifies operand views/accesses against the instantiated foreign-call row and
+/// returns the sole alternative's encoded effects when it matches `alternative`.
+pub fn verified_foreign_call_alternative_effects(
+    row: &RegisterInstructionConstraint,
+    views: &[RegisterViewId],
+    accesses: &[RegisterOperandAccess],
+    declaration: &crate::MachineEffectDeclaration,
+    alternative: crate::MachineAlternativeKey,
+) -> Option<crate::MachineEncodedEffects> {
+    if views.len() != row.operands.len()
+        || accesses.len() != row.operands.len()
+        || row
+            .operands
+            .iter()
+            .zip(views.iter().zip(accesses))
+            .any(|(operand, (view, access))| {
+                operand.fixed_view != Some(*view) || operand.access != *access
+            })
+    {
+        return None;
+    }
+    let [form] = &*declaration.alternatives else {
+        return None;
+    };
+    (form.key == alternative).then(|| form.encoded.clone())
+}
+
 pub fn instantiate_foreign_call_constraint(
     call: &LegalizedNormalizedForeignCall,
     base: &RegisterInstructionConstraint,

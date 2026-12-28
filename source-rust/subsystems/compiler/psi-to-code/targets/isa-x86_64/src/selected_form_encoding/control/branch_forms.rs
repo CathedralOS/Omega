@@ -11,58 +11,67 @@ use super::super::{
 struct BranchSpec {
     family: Family,
     kind: Kind,
-    cc: u8, // Low 4-bit x86 condition nibble (`0x70 | cc` for short `jcc`, `0x0f 0x80 | cc` for near).
+    condition_code: u8, // Low 4-bit x86 condition nibble (`0x70 | cc` for short `jcc`, `0x0f 0x80 | cc` for near).
     variants: u32, // 1 when near/short have separate entry points; 2 when variant 0 = near and variant 1 = short.
 }
 
-const NONZERO: BranchSpec = BranchSpec {
-    family: Family::ConditionalBranchNonZero,
-    kind: Kind::ConditionalBranchNonZero,
-    cc: 0x5,
-    variants: 1,
-};
-const ZERO: BranchSpec = BranchSpec {
-    family: Family::ConditionalBranchZero,
-    kind: Kind::ConditionalBranchZero,
-    cc: 0x4,
-    variants: 1,
-};
-const U64_LT: BranchSpec = BranchSpec {
-    family: Family::ConditionalBranchU64LessThan,
-    kind: Kind::ConditionalBranchU64LessThan,
-    cc: 0x2,
-    variants: 2,
-};
-const I64_LT: BranchSpec = BranchSpec {
-    family: Family::ConditionalBranchI64LessThan,
-    kind: Kind::ConditionalBranchI64LessThan,
-    cc: 0xc,
-    variants: 2,
-};
-const U64_GE: BranchSpec = BranchSpec {
-    family: Family::ConditionalBranchU64GreaterOrEqual,
-    kind: Kind::ConditionalBranchU64GreaterOrEqual,
-    cc: 0x3,
-    variants: 2,
-};
-const I64_GE: BranchSpec = BranchSpec {
-    family: Family::ConditionalBranchI64GreaterOrEqual,
-    kind: Kind::ConditionalBranchI64GreaterOrEqual,
-    cc: 0xd,
-    variants: 2,
-};
-const U64_LE: BranchSpec = BranchSpec {
-    family: Family::ConditionalBranchU64LessOrEqual,
-    kind: Kind::ConditionalBranchU64LessOrEqual,
-    cc: 0x6,
-    variants: 2,
-};
-const U64_GT: BranchSpec = BranchSpec {
-    family: Family::ConditionalBranchU64GreaterThan,
-    kind: Kind::ConditionalBranchU64GreaterThan,
-    cc: 0x7,
-    variants: 2,
-};
+const fn branch_spec(family: Family, kind: Kind, condition_code: u8, variants: u32) -> BranchSpec {
+    BranchSpec {
+        family,
+        kind,
+        condition_code,
+        variants,
+    }
+}
+
+const NONZERO: BranchSpec = branch_spec(
+    Family::ConditionalBranchNonZero,
+    Kind::ConditionalBranchNonZero,
+    0x5,
+    1,
+);
+const ZERO: BranchSpec = branch_spec(
+    Family::ConditionalBranchZero,
+    Kind::ConditionalBranchZero,
+    0x4,
+    1,
+);
+const U64_LT: BranchSpec = branch_spec(
+    Family::ConditionalBranchU64LessThan,
+    Kind::ConditionalBranchU64LessThan,
+    0x2,
+    2,
+);
+const I64_LT: BranchSpec = branch_spec(
+    Family::ConditionalBranchI64LessThan,
+    Kind::ConditionalBranchI64LessThan,
+    0xc,
+    2,
+);
+const U64_GE: BranchSpec = branch_spec(
+    Family::ConditionalBranchU64GreaterOrEqual,
+    Kind::ConditionalBranchU64GreaterOrEqual,
+    0x3,
+    2,
+);
+const I64_GE: BranchSpec = branch_spec(
+    Family::ConditionalBranchI64GreaterOrEqual,
+    Kind::ConditionalBranchI64GreaterOrEqual,
+    0xd,
+    2,
+);
+const U64_LE: BranchSpec = branch_spec(
+    Family::ConditionalBranchU64LessOrEqual,
+    Kind::ConditionalBranchU64LessOrEqual,
+    0x6,
+    2,
+);
+const U64_GT: BranchSpec = branch_spec(
+    Family::ConditionalBranchU64GreaterThan,
+    Kind::ConditionalBranchU64GreaterThan,
+    0x7,
+    2,
+);
 
 #[derive(Clone, Copy)]
 enum Width {
@@ -76,7 +85,7 @@ fn request(
     alternative: MachineAlternativeKey,
     spec: BranchSpec,
     width: Width,
-    disp: i64,
+    displacement: i64,
 ) -> Result<([u8; 6], usize), Error> {
     super::super::request_validation::guard_canonical(physical)?;
     if alternative.family != spec.family || alternative.variant >= spec.variants {
@@ -89,12 +98,23 @@ fn request(
     };
     if near {
         let displacement_i32 =
-            i32::try_from(disp).map_err(|_| Error::BranchDisplacementOutsideI32)?;
+            i32::try_from(displacement).map_err(|_| Error::BranchDisplacementOutsideI32)?;
         let [b0, b1, b2, b3] = displacement_i32.to_le_bytes();
-        Ok(([0x0f, 0x80 | spec.cc, b0, b1, b2, b3], 6))
+        Ok(([0x0f, 0x80 | spec.condition_code, b0, b1, b2, b3], 6))
     } else {
-        let displacement_i8 = i8::try_from(disp).map_err(|_| Error::BranchDisplacementOutsideI8)?;
-        Ok(([0x70 | spec.cc, displacement_i8 as u8, 0, 0, 0, 0], 2))
+        let displacement_i8 =
+            i8::try_from(displacement).map_err(|_| Error::BranchDisplacementOutsideI8)?;
+        Ok((
+            [
+                0x70 | spec.condition_code,
+                displacement_i8 as u8,
+                0,
+                0,
+                0,
+                0,
+            ],
+            2,
+        ))
     }
 }
 
@@ -103,11 +123,11 @@ fn encode(
     alternative: MachineAlternativeKey,
     spec: BranchSpec,
     width: Width,
-    disp: i64,
+    displacement: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (buffer, len) = request(physical, alternative, spec, width, disp)?;
+    let (buffer, length) = request(physical, alternative, spec, width, displacement)?;
     Ok(ValidatedX86_64SelectedFormEncoding {
-        bytes: buffer[..len].to_vec(),
+        bytes: buffer[..length].to_vec(),
         footprint: footprint(spec.kind, alternative, &[]),
     })
 }
@@ -117,14 +137,14 @@ fn validate(
     alternative: MachineAlternativeKey,
     spec: BranchSpec,
     width: Width,
-    disp: i64,
+    displacement: i64,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (buffer, len) = request(physical, alternative, spec, width, disp)?;
-    let expected = &buffer[..len];
-    let prefix_len = len - if len == 6 { 4 } else { 1 };
+    let (buffer, length) = request(physical, alternative, spec, width, displacement)?;
+    let expected = &buffer[..length];
+    let prefix_length = length - if length == 6 { 4 } else { 1 };
     // Distinguish opcode/length errors (`MalformedEncoding`) from displacement mismatches (`EncodedFormMismatch`).
-    if bytes.len() != len || bytes[..prefix_len] != expected[..prefix_len] {
+    if bytes.len() != length || bytes[..prefix_length] != expected[..prefix_length] {
         return Err(Error::MalformedEncoding);
     }
     if bytes != expected {
@@ -136,172 +156,38 @@ fn validate(
     })
 }
 
-pub fn encode_x86_64_selected_nonzero_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(physical, alternative, NONZERO, Width::Near, disp)
+macro_rules! define_branch_form_pair {
+    ($(($encode_fn:ident, $validate_fn:ident, $spec:ident, $width:ident)),+ $(,)?) => {
+        $(
+            pub fn $encode_fn(
+                physical: &ValidatedPhysicalRegisterModel,
+                alternative: MachineAlternativeKey,
+                displacement: i64,
+            ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+                encode(physical, alternative, $spec, Width::$width, displacement)
+            }
+
+            pub fn $validate_fn(
+                physical: &ValidatedPhysicalRegisterModel,
+                alternative: MachineAlternativeKey,
+                displacement: i64,
+                bytes: &[u8],
+            ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+                validate(physical, alternative, $spec, Width::$width, displacement, bytes)
+            }
+        )+
+    };
 }
 
-pub fn validate_x86_64_selected_nonzero_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-    bytes: &[u8],
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(physical, alternative, NONZERO, Width::Near, disp, bytes)
-}
-
-pub fn encode_x86_64_selected_short_nonzero_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(physical, alternative, NONZERO, Width::Short, disp)
-}
-
-pub fn validate_x86_64_selected_short_nonzero_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-    bytes: &[u8],
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(physical, alternative, NONZERO, Width::Short, disp, bytes)
-}
-
-pub fn encode_x86_64_selected_zero_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(physical, alternative, ZERO, Width::Near, disp)
-}
-
-pub fn validate_x86_64_selected_zero_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-    bytes: &[u8],
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(physical, alternative, ZERO, Width::Near, disp, bytes)
-}
-
-pub fn encode_x86_64_selected_short_zero_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(physical, alternative, ZERO, Width::Short, disp)
-}
-
-pub fn validate_x86_64_selected_short_zero_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-    bytes: &[u8],
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(physical, alternative, ZERO, Width::Short, disp, bytes)
-}
-
-pub fn encode_x86_64_selected_u64_less_than_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(physical, alternative, U64_LT, Width::Variant, disp)
-}
-
-pub fn validate_x86_64_selected_u64_less_than_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-    bytes: &[u8],
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(physical, alternative, U64_LT, Width::Variant, disp, bytes)
-}
-
-pub fn encode_x86_64_selected_i64_less_than_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(physical, alternative, I64_LT, Width::Variant, disp)
-}
-
-pub fn validate_x86_64_selected_i64_less_than_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-    bytes: &[u8],
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(physical, alternative, I64_LT, Width::Variant, disp, bytes)
-}
-
-pub fn encode_x86_64_selected_u64_greater_or_equal_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(physical, alternative, U64_GE, Width::Variant, disp)
-}
-
-pub fn validate_x86_64_selected_u64_greater_or_equal_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-    bytes: &[u8],
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(physical, alternative, U64_GE, Width::Variant, disp, bytes)
-}
-
-pub fn encode_x86_64_selected_i64_greater_or_equal_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(physical, alternative, I64_GE, Width::Variant, disp)
-}
-
-pub fn validate_x86_64_selected_i64_greater_or_equal_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-    bytes: &[u8],
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(physical, alternative, I64_GE, Width::Variant, disp, bytes)
-}
-
-pub fn encode_x86_64_selected_u64_less_or_equal_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(physical, alternative, U64_LE, Width::Variant, disp)
-}
-
-pub fn validate_x86_64_selected_u64_less_or_equal_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-    bytes: &[u8],
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(physical, alternative, U64_LE, Width::Variant, disp, bytes)
-}
-
-pub fn encode_x86_64_selected_u64_greater_than_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(physical, alternative, U64_GT, Width::Variant, disp)
-}
-
-pub fn validate_x86_64_selected_u64_greater_than_branch_form(
-    physical: &ValidatedPhysicalRegisterModel,
-    alternative: MachineAlternativeKey,
-    disp: i64,
-    bytes: &[u8],
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(physical, alternative, U64_GT, Width::Variant, disp, bytes)
+define_branch_form_pair! {
+    (encode_x86_64_selected_nonzero_branch_form, validate_x86_64_selected_nonzero_branch_form, NONZERO, Near),
+    (encode_x86_64_selected_short_nonzero_branch_form, validate_x86_64_selected_short_nonzero_branch_form, NONZERO, Short),
+    (encode_x86_64_selected_zero_branch_form, validate_x86_64_selected_zero_branch_form, ZERO, Near),
+    (encode_x86_64_selected_short_zero_branch_form, validate_x86_64_selected_short_zero_branch_form, ZERO, Short),
+    (encode_x86_64_selected_u64_less_than_branch_form, validate_x86_64_selected_u64_less_than_branch_form, U64_LT, Variant),
+    (encode_x86_64_selected_i64_less_than_branch_form, validate_x86_64_selected_i64_less_than_branch_form, I64_LT, Variant),
+    (encode_x86_64_selected_u64_greater_or_equal_branch_form, validate_x86_64_selected_u64_greater_or_equal_branch_form, U64_GE, Variant),
+    (encode_x86_64_selected_i64_greater_or_equal_branch_form, validate_x86_64_selected_i64_greater_or_equal_branch_form, I64_GE, Variant),
+    (encode_x86_64_selected_u64_less_or_equal_branch_form, validate_x86_64_selected_u64_less_or_equal_branch_form, U64_LE, Variant),
+    (encode_x86_64_selected_u64_greater_than_branch_form, validate_x86_64_selected_u64_greater_than_branch_form, U64_GT, Variant),
 }

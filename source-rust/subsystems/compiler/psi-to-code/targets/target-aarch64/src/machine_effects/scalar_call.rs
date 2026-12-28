@@ -1,13 +1,7 @@
 // Builds AArch64 machine-effect declarations for internal calls, tail calls, and normalized foreign calls.
 
 use register_model::{PreparedRegisterConstraintCatalog, RegisterConstraintKey};
-use selected_instructions::{
-    MachineAlternative, MachineAlternativeApplicability, MachineAlternativeKey, MachineBarrier,
-    MachineCallEffect, MachineCleanupEffect, MachineEffectDeclaration, MachineEncodedControlEffect,
-    MachineEncodedEffects, MachineEncodedMemoryEffect, MachineEncodedStackEffect,
-    MachineEncodedTrapBehavior, MachineLatencyKnowledge, MachineMemoryEffect, MachineSemanticKind,
-    MachineSizeKnowledge, MachineTrapBehavior,
-};
+use selected_instructions::{MachineEffectDeclaration, MachineEncodedEffects, MachineSemanticKind};
 
 pub(super) fn declaration(
     semantic: MachineSemanticKind,
@@ -24,22 +18,7 @@ pub(super) fn declaration(
         16,
         4,
         (semantic == MachineSemanticKind::NormalizedForeignCall).then_some(20),
-        MachineEncodedEffects {
-            external_operand_reads: row.operand_reads(),
-            external_operand_writes: row.operand_writes(),
-            implicit_state: selected_instructions::ImplicitMachineState::None,
-            implicit_unit_uses: row.implicit_uses.clone(),
-            implicit_unit_defs: row.implicit_defs.clone(),
-            implicit_unit_clobbers: row.clobbers.clone(),
-            memory: MachineEncodedMemoryEffect::NoneV1,
-            stack: MachineEncodedStackEffect::UnchangedV1,
-            trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            control: if semantic == MachineSemanticKind::TailCall {
-                MachineEncodedControlEffect::DirectRelativeTailCallV1
-            } else {
-                MachineEncodedControlEffect::DirectRelativeCallV1
-            },
-        },
+        MachineEncodedEffects::direct_call_v1(row, None, semantic == MachineSemanticKind::TailCall),
     )
 }
 
@@ -52,8 +31,8 @@ pub fn aarch64_normalized_foreign_call_declaration(
         return None;
     }
     let supervisor = record.call.binding.system_call().is_some();
-    let table = if record.call.binding.table_dispatch().is_some() {
-        Some(crate::form_effects::table_call::table_address(record)?)
+    let table_offset = if record.call.binding.table_dispatch().is_some() {
+        Some(crate::form_effects::table_call::table_address(record)?.1)
     } else {
         None
     };
@@ -97,76 +76,20 @@ pub fn aarch64_normalized_foreign_call_declaration(
     let variant = u32::from(register_destinations != 0) | (u32::from(field_destinations != 0) << 1);
     // Supervisor calls (4 MOV/MOVK + SVC) and table calls (2 MOV/MOVK + ADD + LDR + BLR)
     // are fixed at 20 bytes; direct calls are a 4-byte BL plus any callback prefix.
-    let byte_count = if supervisor || table.is_some() {
+    let byte_count = if supervisor || table_offset.is_some() {
         20
     } else {
         4_u16.checked_add(callback_byte_count)?
     };
-    Some(MachineEffectDeclaration {
-        semantic: MachineSemanticKind::NormalizedForeignCall,
-        constraint: row.key,
-        memory: if field_destinations != 0 {
-            MachineMemoryEffect::PrivateCallbackMaterializationV1
-        } else if table.is_some() {
-            MachineMemoryEffect::ReadPointerV1
-        } else {
-            MachineMemoryEffect::NoneV1
-        },
-        trap: if field_destinations != 0 || table.is_some() {
-            MachineTrapBehavior::MayArchitecturalFaultV1
-        } else {
-            MachineTrapBehavior::NeverV1
-        },
-        barrier: MachineBarrier::Call,
-        call: if supervisor {
-            MachineCallEffect::SupervisorNormalReturnV1
-        } else {
-            MachineCallEffect::ExternalNormalReturnV1 {
-                pre_call_stack_alignment: 16,
-            }
-        },
-        cleanup: MachineCleanupEffect::NoneV1,
-        alternatives: std::sync::Arc::from([std::sync::Arc::new(MachineAlternative {
-            key: MachineAlternativeKey {
-                family: selected_instructions::MachineAlternativeFamily::NormalizedForeignCall,
-                variant,
-            },
-            applicability: MachineAlternativeApplicability::Always,
-            size: MachineSizeKnowledge::ExactBytes(byte_count),
-            latency: MachineLatencyKnowledge::StableBaselineUnavailable,
-            encoded: MachineEncodedEffects {
-                external_operand_reads: row.operand_reads(),
-                external_operand_writes: row.operand_writes(),
-                implicit_state: selected_instructions::ImplicitMachineState::None,
-                implicit_unit_uses: row.implicit_uses.clone(),
-                implicit_unit_defs: row.implicit_defs.clone(),
-                implicit_unit_clobbers: row.clobbers.clone(),
-                memory: match table {
-                    Some((_, byte_offset)) => {
-                        use selected_instructions::calls::constraints::table_pointer_register_operand;
-                        let pointer_operand = table_pointer_register_operand(&record.call)?;
-                        MachineEncodedMemoryEffect::ReadTableFieldV1 {
-                            pointer_operand,
-                            byte_offset,
-                        }
-                    }
-                    None if field_destinations != 0 => {
-                        MachineEncodedMemoryEffect::PrivateCallbackMaterializationV1
-                    }
-                    None => MachineEncodedMemoryEffect::NoneV1,
-                },
-                stack: MachineEncodedStackEffect::UnchangedV1,
-                trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-                control: if supervisor {
-                    MachineEncodedControlEffect::SupervisorCallV1
-                } else if table.is_some() {
-                    MachineEncodedControlEffect::IndirectExternalCallV1
-                } else {
-                    MachineEncodedControlEffect::DirectRelativeCallV1
-                },
-            },
-        })]),
-    })
+    MachineEffectDeclaration::normalized_foreign_call(
+        record,
+        row.key,
+        MachineEncodedEffects::direct_call_v1(row, None, false),
+        byte_count,
+        variant,
+        table_offset,
+        field_destinations != 0,
+    )
 }
 
 pub fn normalized_foreign_constraint(

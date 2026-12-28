@@ -150,26 +150,14 @@ pub fn selected_table_call_effects(
         return None;
     }
     let row = crate::machine_effects::normalized_foreign_constraint(record)?;
-    if views.len() != row.operands.len()
-        || accesses.len() != row.operands.len()
-        || row
-            .operands
-            .iter()
-            .zip(views.iter().zip(accesses))
-            .any(|(operand, (view, access))| {
-                operand.fixed_view != Some(*view) || operand.access != *access
-            })
-    {
-        return None;
-    }
     let declaration = crate::aarch64_normalized_foreign_call_declaration(record, &row)?;
-    let [form] = &*declaration.alternatives else {
-        return None;
-    };
-    if form.key != alternative {
-        return None;
-    }
-    Some(form.encoded.clone())
+    selected_instructions::calls::constraints::verified_foreign_call_alternative_effects(
+        &row,
+        views,
+        accesses,
+        &declaration,
+        alternative,
+    )
 }
 
 /// Return the stack slots addressed by the MRS/STR and LDR/MSR sequences.

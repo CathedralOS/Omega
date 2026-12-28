@@ -1,31 +1,19 @@
 // Effect declarations, operand counts, and exact byte sizes for trapping AArch64 integer forms.
 
 use register_model::RegisterConstraintKey;
-use selected_instructions::MachineAlternativeFamily;
-use selected_instructions::MachineBarrier;
-use selected_instructions::MachineEffectDeclaration;
-use selected_instructions::MachineEncodedControlEffect;
-use selected_instructions::MachineEncodedEffects;
-use selected_instructions::MachineEncodedTrapBehavior;
-use selected_instructions::MachineMemoryEffect;
-use selected_instructions::MachineSemanticKind;
-use selected_instructions::MachineSizeKnowledge;
-use selected_instructions::MachineTrapBehavior;
-use selected_instructions::SaturatingCarrier;
-use selected_instructions::TrappingForm;
-use selected_instructions::TrappingOperation;
+use selected_instructions::{
+    MachineEffectDeclaration, MachineEncodedEffects, MachineSizeKnowledge, SaturatingCarrier,
+    TrappingForm, TrappingOperation,
+};
 use semantic_vocabulary::IntegerSign;
 
 pub fn effects(reads: Vec<u16>, writes: Vec<u16>) -> MachineEncodedEffects {
-    MachineEncodedEffects {
-        implicit_unit_clobbers: {
-            let units = crate::form_effects::cached_units();
-            units.slice(units.nzcv_units).to_vec()
-        },
-        trap: MachineEncodedTrapBehavior::TrappingIntegerV1,
-        control: MachineEncodedControlEffect::FallThroughOrTrapV1,
-        ..MachineEncodedEffects::fallthrough_v1(reads, writes)
-    }
+    let units = crate::form_effects::cached_units();
+    MachineEncodedEffects::trapping_integer_v1(
+        reads,
+        writes,
+        units.slice(units.nzcv_units).to_vec(),
+    )
 }
 
 pub fn declaration(
@@ -33,13 +21,9 @@ pub fn declaration(
     constraint: RegisterConstraintKey,
 ) -> MachineEffectDeclaration {
     let sources = form.source_count() as u16;
-    MachineEffectDeclaration::single(
-        MachineSemanticKind::TrappingInteger(form),
+    MachineEffectDeclaration::trapping_integer(
+        form,
         constraint,
-        MachineMemoryEffect::NoneV1,
-        MachineTrapBehavior::TrappingIntegerV1,
-        MachineBarrier::ExternalEffect,
-        MachineAlternativeFamily::TrappingInteger(form),
         MachineSizeKnowledge::ExactBytes(byte_size(form)),
         effects(
             (0..sources).collect(),

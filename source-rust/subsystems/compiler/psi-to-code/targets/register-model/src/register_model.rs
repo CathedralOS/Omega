@@ -55,12 +55,14 @@ mod tests;
 mod unit_list;
 
 pub use constraint_catalog::{
-    ConstraintUnitLists, PreparedRegisterConstraintCatalog, RegisterConstraintCatalog,
-    RegisterConstraintCatalogValidationError, RegisterConstraintFamily, RegisterConstraintId,
-    RegisterConstraintKey, RegisterInstructionConstraint, RegisterOperandAccess,
-    RegisterOperandConstraint, TargetRegisterEnvironmentConstraintKeys, call_constraint_keys,
-    encode_constraint_key, find_register_constraint, find_register_constraint_mut,
-    produce_register_constraint_catalog, validate_register_constraint_catalog, views_with_access,
+    ConstraintCatalogBuilder, ConstraintUnitLists, PreparedRegisterConstraintCatalog,
+    RegisterConstraintCatalog, RegisterConstraintCatalogValidationError, RegisterConstraintFamily,
+    RegisterConstraintId, RegisterConstraintKey, RegisterInstructionConstraint,
+    RegisterOperandAccess, RegisterOperandConstraint, RequiredEnvironmentConstraintKeys,
+    TargetRegisterEnvironmentConstraintKeys, call_constraint_keys, encode_constraint_key,
+    finalize_register_constraints, find_constraint_index_cursor, find_constraint_indices_cursor,
+    find_register_constraint, find_register_constraint_mut, produce_register_constraint_catalog,
+    validate_register_constraint_catalog, views_with_access,
 };
 pub use derived_rows::{
     FloatScalarCallRoster, SystemCallRoster, append_float_scalar_call_constraints,
@@ -75,7 +77,7 @@ pub use preservation_storage::{
     FrameAbiPreservationConvention, PreservationStorageCatalog, PreservationStorageCatalogIdentity,
     PreservationStorageCatalogValidationError, PreservationStorageGroup,
     PreservationStorageGroupId, ValidatedPreservationStorageCatalog,
-    validate_preservation_storage_catalog,
+    build_preservation_storage_catalog, validate_preservation_storage_catalog,
 };
 pub use register_vocabulary::{
     RegisterClass, RegisterClassId, RegisterUnit, RegisterUnitId, RegisterUnitKind, RegisterView,

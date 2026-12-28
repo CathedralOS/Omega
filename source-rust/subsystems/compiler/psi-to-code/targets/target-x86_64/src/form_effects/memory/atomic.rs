@@ -1,12 +1,7 @@
 // Declares machine effects, implicit `rax`/flag clobbers, and retry control
 // flow for x86-64 atomic memory operations.
 
-use selected_instructions::AtomicForm;
-use selected_instructions::AtomicOperation;
-use selected_instructions::MachineEncodedControlEffect;
-use selected_instructions::MachineEncodedEffects;
-use selected_instructions::MachineEncodedMemoryEffect;
-use selected_instructions::MachineEncodedTrapBehavior;
+use selected_instructions::{AtomicForm, AtomicOperation, AtomicWidth, MachineEncodedEffects};
 
 pub const fn writes_rflags(operation: AtomicOperation) -> bool {
     !matches!(operation, AtomicOperation::Load | AtomicOperation::Store)
@@ -21,28 +16,14 @@ pub fn effects(form: AtomicForm) -> MachineEncodedEffects {
         form.operation,
         AtomicOperation::CompareExchange | AtomicOperation::CompareExchangeOnce
     ) || form.operation.is_bitwise_fetch();
-    let mut effects = MachineEncodedEffects {
-        memory: MachineEncodedMemoryEffect::AtomicPointerV1 {
-            pointer_operand: 0,
-            form,
-        },
-        trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        implicit_unit_clobbers: if form.width == selected_instructions::AtomicWidth::Bits128 {
-            cached.slice(cached.wide_compare_exchange_clobbers).to_vec()
-        } else if clobbers_rax {
-            cached.slice(cached.rax_cond_flags).to_vec()
-        } else if writes_rflags(form.operation) {
-            cached.slice(cached.condition_flags).to_vec()
-        } else {
-            Vec::new()
-        },
-        ..MachineEncodedEffects::fallthrough_v1(
-            (0..form.input_count()).collect(),
-            form.output_operands().collect(),
-        )
+    let clobbers = if form.width == AtomicWidth::Bits128 {
+        cached.slice(cached.wide_compare_exchange_clobbers).to_vec()
+    } else if clobbers_rax {
+        cached.slice(cached.rax_cond_flags).to_vec()
+    } else if writes_rflags(form.operation) {
+        cached.slice(cached.condition_flags).to_vec()
+    } else {
+        Vec::new()
     };
-    if form.operation.is_bitwise_fetch() {
-        effects.control = MachineEncodedControlEffect::AtomicRetryUntilCommitV1;
-    }
-    effects
+    MachineEncodedEffects::atomic_access_v1(form, form.operation.is_bitwise_fetch(), clobbers)
 }

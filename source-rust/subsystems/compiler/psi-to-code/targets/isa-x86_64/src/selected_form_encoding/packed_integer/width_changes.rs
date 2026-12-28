@@ -97,24 +97,6 @@ fn unary_instruction_count(unary_op: Unary) -> usize {
     }
 }
 
-fn instructions(unary_op: Unary, source: u8, destination: u8, scratch: u8) -> Vec<Insn> {
-    let mut ops = Vec::with_capacity(unary_instruction_count(unary_op));
-    push_unary_instructions(unary_op, source, destination, scratch, &mut ops);
-    ops
-}
-
-fn pack(family: Family, destination: u8, left: u8, right: u8) -> Insn {
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-    #[allow(clippy::wildcard_enum_match_arm)]
-    match family {
-        Family::PackedPackI32x4PairToI16x8Saturating
-        | Family::PackedPackI32x4PairToI16x8SaturatingReg => {
-            xmm3!(Vpackssdw, destination, left, right)
-        }
-        _ => xmm3!(Vpackuswb, destination, left, right),
-    }
-}
-
 pub(super) fn memory(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
@@ -132,27 +114,6 @@ pub(super) fn memory(
         Kind::PackedRoundingShiftRightArithmeticI32x4 { .. } => {
             Family::PackedRoundingShiftRightArithmeticI32x4
         }
-        Kind::PackedPackI32x4PairToI16x8Saturating
-        | Kind::PackedNarrowPairI16x8ToU8x16Saturating => {
-            let family = if kind == Kind::PackedPackI32x4PairToI16x8Saturating {
-                Family::PackedPackI32x4PairToI16x8Saturating
-            } else {
-                Family::PackedNarrowPairI16x8ToU8x16Saturating
-            };
-            let [left, right, destination] =
-                byte_loop_registers::<3>(physical, alternative, family, operands, 3)?;
-            return Ok(mem_spec(
-                vec![
-                    vmovdqu_load(0, left, 0),
-                    vmovdqu_load(1, right, 0),
-                    pack(family, 0, 0, 1),
-                    vmovdqu_store(destination, 0, 0),
-                ],
-                operands,
-                XMM01,
-                BINARY_MEM,
-            ));
-        }
         _ => return Err(Error::EncodedFormMismatch),
     };
     let [source, destination] =
@@ -160,24 +121,16 @@ pub(super) fn memory(
     let unary_op = unary(family, kind)?;
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
-    let (load, eff) = match kind {
+    let (load, effect) = match kind {
         Kind::PackedWidenI16x4ToI32x4 => (
-            Insn::VmovqLoad {
-                destination_xmm: 0,
-                base: source,
-                disp: 0,
-            },
+            vmovq_load(0, source, 0),
             MemEff::PackedUnary8To16BytesV1 {
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
             },
         ),
         Kind::PackedWidenDupU8x4ToI16x8 => (
-            Insn::VmovdLoad {
-                destination_xmm: 0,
-                base: source,
-                disp: 0,
-            },
+            vmovd_load(0, source, 0),
             MemEff::PackedUnary4To16BytesV1 {
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
@@ -196,11 +149,7 @@ pub(super) fn memory(
     ops.push(load);
     push_unary_instructions(unary_op, 0, 0, 1, &mut ops);
     ops.push(if matches!(unary_op, Unary::Narrow) {
-        Insn::VmovqStore {
-            base: destination,
-            disp: 0,
-            source_xmm: 0,
-        }
+        vmovq_store(destination, 0, 0)
     } else {
         vmovdqu_store(destination, 0, 0)
     });
@@ -212,7 +161,7 @@ pub(super) fn memory(
         } else {
             XMM0
         },
-        eff,
+        effect,
     ))
 }
 
@@ -270,51 +219,16 @@ pub(super) fn register(
                 alternative,
                 Family::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
             )?;
-            let &[left, right, destination] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let ops = round_and_pack(
-                resolve_xmm(physical, left)?,
-                resolve_xmm(physical, right)?,
-                resolve_xmm(physical, destination)?,
-                count,
+            let [left, right, destination] = resolve_xmms::<3>(physical, operands)?;
+            return Ok(
+                pure_spec(round_and_pack(left, right, destination, count), operands, 2)
+                    .with_regs(XMM01),
             );
-            let mut spec = pure_spec(ops, operands, 2);
-            spec.clobbers = XMM01;
-            return Ok(spec);
-        }
-        Kind::PackedPackI32x4PairToI16x8SaturatingReg
-        | Kind::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
-            let family = if kind == Kind::PackedPackI32x4PairToI16x8SaturatingReg {
-                Family::PackedPackI32x4PairToI16x8SaturatingReg
-            } else {
-                Family::PackedNarrowPairI16x8ToU8x16SaturatingReg
-            };
-            check_alt(physical, alternative, family)?;
-            let &[l, r, destination_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            return Ok(pure_spec(
-                vec![pack(
-                    family,
-                    resolve_xmm(physical, destination_id)?,
-                    resolve_xmm(physical, l)?,
-                    resolve_xmm(physical, r)?,
-                )],
-                operands,
-                2,
-            ));
         }
         _ => return Err(Error::EncodedFormMismatch),
     };
     check_alt(physical, alternative, family)?;
-    let &[source_id, destination_id] = operands else {
-        return Err(Error::OperandCountMismatch);
-    };
-    let (source, destination) = (
-        resolve_xmm(physical, source_id)?,
-        resolve_xmm(physical, destination_id)?,
-    );
+    let [source, destination] = resolve_xmms::<2>(physical, operands)?;
     let unary_op = unary(family, kind)?;
     if matches!(unary_op, Unary::Narrow) {
         // Zero `destination` first and pack `(source, destination)` so the upper 64 bits are
@@ -334,15 +248,14 @@ pub(super) fn register(
     }
     // Keep the result allocatable even across overlapping rounded live ranges.
     let scratch = u8::from(destination == 0);
-    let mut spec = pure_spec(
-        instructions(unary_op, source, destination, scratch),
-        operands,
-        1,
-    );
-    if matches!(unary_op, Unary::Round(_)) {
-        spec.clobbers = XMM01;
-    }
-    Ok(spec)
+    let mut ops = Vec::with_capacity(unary_instruction_count(unary_op));
+    push_unary_instructions(unary_op, source, destination, scratch, &mut ops);
+    let spec = pure_spec(ops, operands, 1);
+    Ok(if matches!(unary_op, Unary::Round(_)) {
+        spec.with_regs(XMM01)
+    } else {
+        spec
+    })
 }
 
 pub(super) fn unary_reg_spec(
@@ -351,139 +264,96 @@ pub(super) fn unary_reg_spec(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<PackedSpec, Error> {
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-    #[allow(clippy::wildcard_enum_match_arm)]
-    let family = match kind {
-        Kind::PackedAbsI16x8Reg => Family::PackedAbsI16x8Reg,
-        Kind::PackedAbsI8x16Reg => Family::PackedAbsI8x16Reg,
-        Kind::PackedAbsI32x4Reg => Family::PackedAbsI32x4Reg,
-        Kind::PackedSqrtF32x4Reg => Family::PackedSqrtF32x4Reg,
-        Kind::PackedSqrtF64x2Reg => Family::PackedSqrtF64x2Reg,
-        Kind::PackedConvertI32x4ToF32x4Reg => Family::PackedConvertI32x4ToF32x4Reg,
-        Kind::PackedConvertF16x4ToF32x4Reg => Family::PackedConvertF16x4ToF32x4Reg,
-        Kind::PackedConvertF32x4ToF16x4Reg => Family::PackedConvertF32x4ToF16x4Reg,
-        Kind::PackedShiftRightArithmeticI16x8Reg { count } if count < 16 => {
-            Family::PackedShiftRightArithmeticI16x8Reg
+    enum UnaryKind {
+        Plain(fn(u8, u8) -> Insn),
+        Shift(u8, fn(u8, u8, u8) -> Insn),
+        SseShift(u8, fn(u8, u8) -> Insn),
+    }
+
+    macro_rules! unary_dispatch {
+        (
+            plain: { $($plain_kind:ident => $plain_insn:ident),+ $(,)? },
+            shift: { $($shift_kind:ident ($limit:expr) => $shift_insn:ident),+ $(,)? }
+        ) => {{
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
+            match kind {
+                $(Kind::$plain_kind => (Family::$plain_kind, UnaryKind::Plain(|d, s| xmm2!($plain_insn, d, s))),)+
+                $(Kind::$shift_kind { count } => {
+                    if count >= $limit {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    (Family::$shift_kind, UnaryKind::Shift(count, |d, s, c| xmm2!($shift_insn, d, s, count = c)))
+                })+
+                Kind::PackedVexShiftLeftU32x4Reg { count } if count < 32 => (
+                    Family::PackedShiftLeftU32x4Reg,
+                    UnaryKind::Shift(count, |d, s, c| xmm2!(VpslldImm, d, s, count = c)),
+                ),
+                Kind::PackedVexShiftRightArithmeticI32x4Reg { count } if count < 32 => (
+                    Family::PackedShiftRightArithmeticI32x4Reg,
+                    UnaryKind::Shift(count, |d, s, c| xmm2!(VpsradImm, d, s, count = c)),
+                ),
+                Kind::PackedShiftLeftU32x4Reg { count } if count < 32 => (
+                    Family::PackedShiftLeftU32x4Reg,
+                    UnaryKind::SseShift(count, |xmm, c| Insn::ShiftLeftDoublewords { xmm, count: c }),
+                ),
+                Kind::PackedShiftRightArithmeticI32x4Reg { count } if count < 32 => (
+                    Family::PackedShiftRightArithmeticI32x4Reg,
+                    UnaryKind::SseShift(count, |xmm, c| Insn::ShiftRightArithmeticDoublewords { xmm, count: c }),
+                ),
+                Kind::PackedVexShiftLeftU32x4Reg { .. }
+                | Kind::PackedShiftLeftU32x4Reg { .. }
+                | Kind::PackedVexShiftRightArithmeticI32x4Reg { .. }
+                | Kind::PackedShiftRightArithmeticI32x4Reg { .. } => {
+                    return Err(Error::EncodedFormMismatch);
+                }
+                Kind::PackedShuffleU32x4Reg { control } => (
+                    Family::PackedShuffleU32x4Reg,
+                    UnaryKind::Shift(control, |d, s, c| xmm2!(Vpshufd, d, s, control = c)),
+                ),
+                _ => (
+                    Family::PackedNarrowI16x8ToU8x8SaturatingReg,
+                    UnaryKind::Plain(|d, s| xmm3!(Vpackuswb, d, s, s)),
+                ),
+            }
+        }};
+    }
+
+    let (family, unary_kind) = unary_dispatch! {
+        plain: {
+            PackedAbsI16x8Reg => Vpabsw,
+            PackedAbsI8x16Reg => Vpabsb,
+            PackedAbsI32x4Reg => Vpabsd,
+            PackedSqrtF32x4Reg => Vsqrtps,
+            PackedSqrtF64x2Reg => Vsqrtpd,
+            PackedConvertI32x4ToF32x4Reg => Vcvtdq2ps,
+            PackedConvertF16x4ToF32x4Reg => Vcvtph2ps,
+            PackedConvertF32x4ToF16x4Reg => Vcvtps2ph,
+            PackedWidenU8x8ToI16x8Reg => Vpmovzxbw,
+        },
+        shift: {
+            PackedShiftRightArithmeticI16x8Reg(16) => VpsrawImm,
+            PackedShiftLeftI16x8Reg(16) => VpsllwImm,
+            PackedShiftRightLogicalI16x8Reg(16) => VpsrlwImm,
+            PackedShiftLeftBytesU8x16Reg(16) => VpslldqImm,
+            PackedShiftRightBytesU8x16Reg(16) => VpsrldqImm,
+            PackedShiftRightLogicalU32x4Reg(32) => VpsrldImm,
+            PackedShiftLeftU64x2Reg(64) => VpsllqImm,
+            PackedShiftRightLogicalU64x2Reg(64) => VpsrlqImm,
         }
-        Kind::PackedShiftLeftI16x8Reg { count } if count < 16 => Family::PackedShiftLeftI16x8Reg,
-        Kind::PackedShiftRightLogicalI16x8Reg { count } if count < 16 => {
-            Family::PackedShiftRightLogicalI16x8Reg
-        }
-        Kind::PackedShiftLeftBytesU8x16Reg { count } if count < 16 => {
-            Family::PackedShiftLeftBytesU8x16Reg
-        }
-        Kind::PackedShiftRightBytesU8x16Reg { count } if count < 16 => {
-            Family::PackedShiftRightBytesU8x16Reg
-        }
-        Kind::PackedVexShiftLeftU32x4Reg { count } | Kind::PackedShiftLeftU32x4Reg { count }
-            if count < 32 =>
-        {
-            Family::PackedShiftLeftU32x4Reg
-        }
-        Kind::PackedVexShiftRightArithmeticI32x4Reg { count }
-        | Kind::PackedShiftRightArithmeticI32x4Reg { count }
-            if count < 32 =>
-        {
-            Family::PackedShiftRightArithmeticI32x4Reg
-        }
-        Kind::PackedShiftRightLogicalU32x4Reg { count } if count < 32 => {
-            Family::PackedShiftRightLogicalU32x4Reg
-        }
-        Kind::PackedShiftLeftU64x2Reg { count } if count < 64 => Family::PackedShiftLeftU64x2Reg,
-        Kind::PackedShiftRightLogicalU64x2Reg { count } if count < 64 => {
-            Family::PackedShiftRightLogicalU64x2Reg
-        }
-        Kind::PackedShiftRightArithmeticI16x8Reg { .. }
-        | Kind::PackedShiftLeftI16x8Reg { .. }
-        | Kind::PackedShiftRightLogicalI16x8Reg { .. }
-        | Kind::PackedShiftLeftBytesU8x16Reg { .. }
-        | Kind::PackedShiftRightBytesU8x16Reg { .. }
-        | Kind::PackedVexShiftLeftU32x4Reg { .. }
-        | Kind::PackedShiftLeftU32x4Reg { .. }
-        | Kind::PackedVexShiftRightArithmeticI32x4Reg { .. }
-        | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
-        | Kind::PackedShiftRightLogicalU32x4Reg { .. }
-        | Kind::PackedShiftLeftU64x2Reg { .. }
-        | Kind::PackedShiftRightLogicalU64x2Reg { .. } => return Err(Error::EncodedFormMismatch),
-        Kind::PackedShuffleU32x4Reg { .. } => Family::PackedShuffleU32x4Reg,
-        Kind::PackedWidenU8x8ToI16x8Reg => Family::PackedWidenU8x8ToI16x8Reg,
-        _ => Family::PackedNarrowI16x8ToU8x8SaturatingReg,
     };
     check_alt(physical, alternative, family)?;
-    let &[src_id, dst_id] = operands else {
-        return Err(Error::OperandCountMismatch);
-    };
-    let (source, destination) = (
-        resolve_xmm(physical, src_id)?,
-        resolve_xmm(physical, dst_id)?,
-    );
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-    #[allow(clippy::wildcard_enum_match_arm)]
-    let instruction = match kind {
-        Kind::PackedAbsI16x8Reg => xmm2!(Vpabsw, destination, source),
-        Kind::PackedAbsI8x16Reg => xmm2!(Vpabsb, destination, source),
-        Kind::PackedAbsI32x4Reg => xmm2!(Vpabsd, destination, source),
-        Kind::PackedSqrtF32x4Reg => xmm2!(Vsqrtps, destination, source),
-        Kind::PackedSqrtF64x2Reg => xmm2!(Vsqrtpd, destination, source),
-        Kind::PackedConvertF16x4ToF32x4Reg => xmm2!(Vcvtph2ps, destination, source),
-        Kind::PackedConvertF32x4ToF16x4Reg => xmm2!(Vcvtps2ph, destination, source),
-        Kind::PackedConvertI32x4ToF32x4Reg => xmm2!(Vcvtdq2ps, destination, source),
-        Kind::PackedShiftRightArithmeticI16x8Reg { count } => {
-            xmm2!(VpsrawImm, destination, source, count = count)
-        }
-        Kind::PackedVexShiftLeftU32x4Reg { count } => {
-            xmm2!(VpslldImm, destination, source, count = count)
-        }
-        Kind::PackedVexShiftRightArithmeticI32x4Reg { count } => {
-            xmm2!(VpsradImm, destination, source, count = count)
-        }
-        Kind::PackedShiftLeftU32x4Reg { count } => Insn::ShiftLeftDoublewords {
-            xmm: destination,
-            count,
-        },
-        Kind::PackedShiftRightArithmeticI32x4Reg { count } => {
-            Insn::ShiftRightArithmeticDoublewords {
-                xmm: destination,
-                count,
-            }
-        }
-        Kind::PackedShiftRightLogicalU32x4Reg { count } => {
-            xmm2!(VpsrldImm, destination, source, count = count)
-        }
-        Kind::PackedShiftLeftI16x8Reg { count } => {
-            xmm2!(VpsllwImm, destination, source, count = count)
-        }
-        Kind::PackedShiftRightLogicalI16x8Reg { count } => {
-            xmm2!(VpsrlwImm, destination, source, count = count)
-        }
-        Kind::PackedShiftLeftU64x2Reg { count } => {
-            xmm2!(VpsllqImm, destination, source, count = count)
-        }
-        Kind::PackedShiftRightLogicalU64x2Reg { count } => {
-            xmm2!(VpsrlqImm, destination, source, count = count)
-        }
-        Kind::PackedShiftLeftBytesU8x16Reg { count } => {
-            xmm2!(VpslldqImm, destination, source, count = count)
-        }
-        Kind::PackedShiftRightBytesU8x16Reg { count } => {
-            xmm2!(VpsrldqImm, destination, source, count = count)
-        }
-        Kind::PackedShuffleU32x4Reg { control } => {
-            xmm2!(Vpshufd, destination, source, control = control)
-        }
-        Kind::PackedWidenU8x8ToI16x8Reg => xmm2!(Vpmovzxbw, destination, source),
-        _ => xmm3!(Vpackuswb, destination, source, source),
-    };
-    // SSE immediate shifts overwrite their input. If allocation tied the
-    // last use to the result, the shift is already in place.
-    let instructions = if source != destination
-        && matches!(
-            instruction,
-            Insn::ShiftLeftDoublewords { .. } | Insn::ShiftRightArithmeticDoublewords { .. }
-        ) {
-        vec![xmm2!(CopyPacked, destination, source), instruction]
-    } else {
-        vec![instruction]
+    let [source, destination] = resolve_xmms::<2>(physical, operands)?;
+    let instructions = match unary_kind {
+        UnaryKind::Plain(build) => vec![build(destination, source)],
+        UnaryKind::Shift(immediate, build) => vec![build(destination, source, immediate)],
+        // SSE immediate shifts overwrite their input. If allocation tied the
+        // last use to the result, the shift is already in place.
+        UnaryKind::SseShift(count, build) if source != destination => vec![
+            xmm2!(CopyPacked, destination, source),
+            build(destination, count),
+        ],
+        UnaryKind::SseShift(count, build) => vec![build(destination, count)],
     };
     Ok(pure_spec(instructions, operands, 1))
 }

@@ -547,154 +547,157 @@ mod tests {
     }
 
     /// Minimal AArch64 interpreter executing every instruction emitted by
-    /// `specialize_aarch64_vector_byte_loop` to prove byte-exactness on both
-    /// disjoint and overlapping regions.
-    fn exec_a64(code: &[u8], mem: &mut [u8], regs_init: [u64; 31]) -> [u64; 31] {
-        let mut x = regs_init;
-        let mut q = [0u128; 4];
-        let mut flags_lo = false;
-        let mut flags_ls = false;
-        let mut flags_hs = false;
+    /// `specialize_aarch64_vector_byte_loop` (copy and zero) to prove
+    /// byte-exactness on both disjoint and overlapping regions.
+    fn exec_a64(code: &[u8], memory: &mut [u8], initial_registers: [u64; 31]) -> [u64; 31] {
+        let mut gpr = initial_registers;
+        let mut neon = [0u128; 4];
+        let mut flag_z = false;
+        let mut flag_c = false;
         let words: Vec<u32> = code
             .as_chunks::<4>()
             .0
             .iter()
-            .map(|c| u32::from_le_bytes(*c))
+            .map(|chunk| u32::from_le_bytes(*chunk))
             .collect();
-        let mut pc: i64 = 0;
+        let read_gpr = |index: usize, gpr: &[u64; 31]| if index == 31 { 0 } else { gpr[index] };
+        let read_unsigned = |memory: &[u8], address: usize, width: usize| -> u64 {
+            let mut result = 0u64;
+            for byte_index in 0..width {
+                result |= u64::from(memory[address + byte_index]) << (byte_index * 8);
+            }
+            result
+        };
+        let write_unsigned = |memory: &mut [u8], address: usize, value: u64, width: usize| {
+            for byte_index in 0..width {
+                memory[address + byte_index] = (value >> (byte_index * 8)) as u8;
+            }
+        };
+        let read_quad = |memory: &[u8], address: usize| -> u128 {
+            u128::from_le_bytes(memory[address..address + 16].try_into().unwrap())
+        };
+        let write_quad = |memory: &mut [u8], address: usize, value: u128| {
+            memory[address..address + 16].copy_from_slice(&value.to_le_bytes());
+        };
+        let mut program_counter: i64 = 0;
         let mut steps = 0usize;
-        let read_u = |mem: &[u8], addr: usize, size: usize| -> u64 {
-            let mut out = 0u64;
-            for i in 0..size {
-                out |= u64::from(mem[addr + i]) << (i * 8);
-            }
-            out
-        };
-        let write_u = |mem: &mut [u8], addr: usize, val: u64, size: usize| {
-            for i in 0..size {
-                mem[addr + i] = (val >> (i * 8)) as u8;
-            }
-        };
-        let read_q = |mem: &[u8], addr: usize| -> u128 {
-            u128::from_le_bytes(mem[addr..addr + 16].try_into().unwrap())
-        };
-        let write_q = |mem: &mut [u8], addr: usize, val: u128| {
-            mem[addr..addr + 16].copy_from_slice(&val.to_le_bytes());
-        };
-        while (pc as usize) < words.len() {
+        while (program_counter as usize) < words.len() {
             steps += 1;
             assert!(steps < 10_000, "interpreter loop exceeded budget");
-            let w = words[pc as usize];
-            let rd = (w & 0x1f) as usize;
-            let rn = ((w >> 5) & 0x1f) as usize;
-            let rm = ((w >> 16) & 0x1f) as usize;
-            let rt2 = ((w >> 10) & 0x1f) as usize;
-            let imm7 = sign_extend((w >> 15) & 0x7f, 7);
-            let imm12 = ((w >> 10) & 0xfff) as u64;
-            let simm9 = sign_extend((w >> 12) & 0x1ff, 9);
-            if w & 0xffc0_0000 == 0xad40_0000 {
-                let addr = (x[rn] as i64 + imm7 * 16) as usize;
-                q[rd] = read_q(mem, addr);
-                q[rt2] = read_q(mem, addr + 16);
-            } else if w & 0xffc0_0000 == 0xad00_0000 {
-                let addr = (x[rn] as i64 + imm7 * 16) as usize;
-                write_q(mem, addr, q[rd]);
-                write_q(mem, addr + 16, q[rt2]);
-            } else if w & 0xffc0_0000 == 0x3dc0_0000 {
-                q[rd] = read_q(mem, (x[rn] + imm12 * 16) as usize);
-            } else if w & 0xffc0_0000 == 0x3d80_0000 {
-                write_q(mem, (x[rn] + imm12 * 16) as usize, q[rd]);
-            } else if w & 0xffe0_0c00 == 0x3cc0_0000 {
-                q[rd] = read_q(mem, (x[rn] as i64 + simm9) as usize);
-            } else if w & 0xffe0_0c00 == 0x3c80_0000 {
-                write_q(mem, (x[rn] as i64 + simm9) as usize, q[rd]);
-            } else if w & 0xffc0_0000 == 0xf940_0000 {
-                x[rd] = read_u(mem, (x[rn] + imm12 * 8) as usize, 8);
-            } else if w & 0xffc0_0000 == 0xf900_0000 {
-                write_u(mem, (x[rn] + imm12 * 8) as usize, x[rd], 8);
-            } else if w & 0xffe0_0c00 == 0xf840_0000 {
-                x[rd] = read_u(mem, (x[rn] as i64 + simm9) as usize, 8);
-            } else if w & 0xffe0_0c00 == 0xf800_0000 {
-                write_u(mem, (x[rn] as i64 + simm9) as usize, x[rd], 8);
-            } else if w & 0xffe0_fc00 == 0xf860_6800 {
-                x[rd] = read_u(mem, (x[rn] + x[rm]) as usize, 8);
-            } else if w & 0xffe0_fc00 == 0xf820_6800 {
-                write_u(mem, (x[rn] + x[rm]) as usize, x[rd], 8);
-            } else if w & 0xffc0_0000 == 0xb940_0000 {
-                x[rd] = read_u(mem, (x[rn] + imm12 * 4) as usize, 4);
-            } else if w & 0xffc0_0000 == 0xb900_0000 {
-                write_u(mem, (x[rn] + imm12 * 4) as usize, x[rd], 4);
-            } else if w & 0xffe0_0c00 == 0xb840_0000 {
-                x[rd] = read_u(mem, (x[rn] as i64 + simm9) as usize, 4);
-            } else if w & 0xffe0_0c00 == 0xb800_0000 {
-                write_u(mem, (x[rn] as i64 + simm9) as usize, x[rd], 4);
-            } else if w & 0xffe0_fc00 == 0xb860_6800 {
-                x[rd] = read_u(mem, (x[rn] + x[rm]) as usize, 4);
-            } else if w & 0xffe0_fc00 == 0xb820_6800 {
-                write_u(mem, (x[rn] + x[rm]) as usize, x[rd], 4);
-            } else if w & 0xffc0_0000 == 0x7940_0000 {
-                x[rd] = read_u(mem, (x[rn] + imm12 * 2) as usize, 2);
-            } else if w & 0xffc0_0000 == 0x7900_0000 {
-                write_u(mem, (x[rn] + imm12 * 2) as usize, x[rd], 2);
-            } else if w & 0xffe0_0c00 == 0x7840_0000 {
-                x[rd] = read_u(mem, (x[rn] as i64 + simm9) as usize, 2);
-            } else if w & 0xffe0_0c00 == 0x7800_0000 {
-                write_u(mem, (x[rn] as i64 + simm9) as usize, x[rd], 2);
-            } else if w & 0xffe0_fc00 == 0x7860_6800 {
-                x[rd] = read_u(mem, (x[rn] + x[rm]) as usize, 2);
-            } else if w & 0xffe0_fc00 == 0x7820_6800 {
-                write_u(mem, (x[rn] + x[rm]) as usize, x[rd], 2);
-            } else if w & 0xffc0_0000 == 0x3940_0000 {
-                x[rd] = read_u(mem, (x[rn] + imm12) as usize, 1);
-            } else if w & 0xffc0_0000 == 0x3900_0000 {
-                write_u(mem, (x[rn] + imm12) as usize, x[rd], 1);
-            } else if w & 0xffe0_0c00 == 0x3840_0000 {
-                x[rd] = read_u(mem, (x[rn] as i64 + simm9) as usize, 1);
-            } else if w & 0xffe0_0c00 == 0x3800_0000 {
-                write_u(mem, (x[rn] as i64 + simm9) as usize, x[rd], 1);
-            } else if w & 0xffe0_fc00 == 0x3860_6800 {
-                x[rd] = read_u(mem, (x[rn] + x[rm]) as usize, 1);
-            } else if w & 0xffe0_fc00 == 0x3820_6800 {
-                write_u(mem, (x[rn] + x[rm]) as usize, x[rd], 1);
-            } else if w & 0xffe0_fc00 == 0x8b00_0000 {
-                x[rd] = x[rn].wrapping_add(x[rm]);
-            } else if w & 0xff80_0000 == 0xd280_0000 {
-                x[rd] = u64::from((w >> 5) & 0xffff);
-            } else if w & 0xffc0_0000 == 0x9100_0000 {
-                x[rd] = x[rn].wrapping_add(imm12);
-            } else if w & 0xffc0_0000 == 0xb100_0000 {
-                let (sum, carry) = x[rn].overflowing_add(imm12);
-                x[rd] = sum;
-                flags_hs = carry;
-            } else if w & 0xffc0_0000 == 0xd100_0000 {
-                x[rd] = x[rn].wrapping_sub(imm12);
-            } else if w & 0xffc0_001f == 0xf100_001f {
-                flags_lo = x[rn] < imm12;
-                flags_ls = x[rn] <= imm12;
-                flags_hs = x[rn] >= imm12;
-            } else if w & 0xffe0_fc1f == 0xeb00_001f {
-                flags_lo = x[rn] < x[rm];
-                flags_ls = x[rn] <= x[rm];
-                flags_hs = x[rn] >= x[rm];
-            } else if w & 0xff00_0010 == 0x5400_0000 {
-                let cond = (w & 0xf) as u8;
-                let off = sign_extend((w >> 5) & 0x7ffff, 19);
-                let take = match cond {
-                    enc::LO => flags_lo,
-                    enc::LS => flags_ls,
-                    enc::HS => flags_hs,
-                    _ => panic!("unexpected cond {cond}"),
+            let word = words[program_counter as usize];
+            let destination = (word & 0x1f) as usize;
+            let base = ((word >> 5) & 0x1f) as usize;
+            let index_register = ((word >> 16) & 0x1f) as usize;
+            let second_target = ((word >> 10) & 0x1f) as usize;
+            let imm7 = sign_extend((word >> 15) & 0x7f, 7);
+            let imm12 = ((word >> 10) & 0xfff) as u64;
+            let simm9 = sign_extend((word >> 12) & 0x1ff, 9);
+            if word & 0xffc0_0000 == 0xad40_0000 {
+                let address = (read_gpr(base, &gpr) as i64 + imm7 * 16) as usize;
+                neon[destination] = read_quad(memory, address);
+                neon[second_target] = read_quad(memory, address + 16);
+            } else if word & 0xffc0_0000 == 0xad00_0000 {
+                let address = (read_gpr(base, &gpr) as i64 + imm7 * 16) as usize;
+                write_quad(memory, address, neon[destination]);
+                write_quad(memory, address + 16, neon[second_target]);
+            } else if word & 0xffc0_0000 == 0xa900_0000 {
+                let address = (read_gpr(base, &gpr) as i64 + imm7 * 8) as usize;
+                write_unsigned(memory, address, read_gpr(destination, &gpr), 8);
+                write_unsigned(memory, address + 8, read_gpr(second_target, &gpr), 8);
+            } else if word & 0xffc0_0000 == 0x3dc0_0000 {
+                neon[destination] = read_quad(memory, (read_gpr(base, &gpr) + imm12 * 16) as usize);
+            } else if word & 0xffc0_0000 == 0x3d80_0000 {
+                write_quad(
+                    memory,
+                    (read_gpr(base, &gpr) + imm12 * 16) as usize,
+                    neon[destination],
+                );
+            } else if word & 0xffe0_0c00 == 0x3cc0_0000 {
+                neon[destination] =
+                    read_quad(memory, (read_gpr(base, &gpr) as i64 + simm9) as usize);
+            } else if word & 0xffe0_0c00 == 0x3c80_0000 {
+                write_quad(
+                    memory,
+                    (read_gpr(base, &gpr) as i64 + simm9) as usize,
+                    neon[destination],
+                );
+            } else if word & 0x3fc0_0000 == 0x3940_0000 || word & 0x3fc0_0000 == 0x3900_0000 {
+                let width = 1usize << (word >> 30);
+                let address = (read_gpr(base, &gpr) + imm12 * width as u64) as usize;
+                if word & 0x0040_0000 != 0 {
+                    gpr[destination] = read_unsigned(memory, address, width);
+                } else {
+                    write_unsigned(memory, address, read_gpr(destination, &gpr), width);
+                }
+            } else if word & 0x3fe0_0c00 == 0x3840_0000 || word & 0x3fe0_0c00 == 0x3800_0000 {
+                let width = 1usize << (word >> 30);
+                let address = (read_gpr(base, &gpr) as i64 + simm9) as usize;
+                if word & 0x0040_0000 != 0 {
+                    gpr[destination] = read_unsigned(memory, address, width);
+                } else {
+                    write_unsigned(memory, address, read_gpr(destination, &gpr), width);
+                }
+            } else if word & 0x3fe0_fc00 == 0x3860_6800 || word & 0x3fe0_fc00 == 0x3820_6800 {
+                let width = 1usize << (word >> 30);
+                let address = (read_gpr(base, &gpr) + read_gpr(index_register, &gpr)) as usize;
+                if word & 0x0040_0000 != 0 {
+                    gpr[destination] = read_unsigned(memory, address, width);
+                } else {
+                    write_unsigned(memory, address, read_gpr(destination, &gpr), width);
+                }
+            } else if word & 0xffe0_fc00 == 0x8b00_0000 {
+                gpr[destination] =
+                    read_gpr(base, &gpr).wrapping_add(read_gpr(index_register, &gpr));
+            } else if word & 0xffe0_fc00 == 0xcb00_0000 {
+                gpr[destination] =
+                    read_gpr(base, &gpr).wrapping_sub(read_gpr(index_register, &gpr));
+            } else if word & 0xff80_0000 == 0xd280_0000 {
+                let shift = ((word >> 21) & 3) * 16;
+                if destination < 31 {
+                    gpr[destination] = u64::from((word >> 5) & 0xffff) << shift;
+                }
+            } else if word & 0xffc0_0000 == 0x9100_0000 {
+                gpr[destination] = read_gpr(base, &gpr).wrapping_add(imm12);
+            } else if word & 0xffc0_0000 == 0xb100_0000 {
+                let (sum, carry) = read_gpr(base, &gpr).overflowing_add(imm12);
+                if destination < 31 {
+                    gpr[destination] = sum;
+                }
+                flag_z = sum == 0;
+                flag_c = carry;
+            } else if word & 0xffc0_0000 == 0xd100_0000 {
+                gpr[destination] = read_gpr(base, &gpr).wrapping_sub(imm12);
+            } else if word & 0xffc0_001f == 0xf100_001f {
+                let (difference, borrow) = read_gpr(base, &gpr).overflowing_sub(imm12);
+                flag_z = difference == 0;
+                flag_c = !borrow;
+            } else if word & 0xffe0_fc1f == 0xeb00_001f {
+                let (difference, borrow) =
+                    read_gpr(base, &gpr).overflowing_sub(read_gpr(index_register, &gpr));
+                flag_z = difference == 0;
+                flag_c = !borrow;
+            } else if word & 0xff00_0010 == 0x5400_0000 {
+                let condition = (word & 0xf) as u8;
+                let offset = sign_extend((word >> 5) & 0x7ffff, 19);
+                let taken = match condition {
+                    enc::LO => !flag_c,
+                    enc::LS => !flag_c || flag_z,
+                    enc::HS => flag_c,
+                    enc::HI => flag_c && !flag_z,
+                    enc::EQ => flag_z,
+                    enc::NE => !flag_z,
+                    _ => panic!("unexpected cond {condition}"),
                 };
-                if take {
-                    pc += off;
+                if taken {
+                    program_counter += offset;
                     continue;
                 }
             } else {
-                panic!("unsupported word {w:#010x} at pc={pc}");
+                panic!("unsupported word {word:#010x} at pc={program_counter}");
             }
-            pc += 1;
+            program_counter += 1;
         }
-        x
+        gpr
     }
 
     #[test]
@@ -709,53 +712,53 @@ mod tests {
             constants[1] = Some(size);
             assert_eq!(
                 specialize_aarch64_vector_byte_loop(COPY_KEY, &mut bytes, &constants)
-                    .map(|res| res.changed),
+                    .map(|result| result.changed),
                 Some(true),
                 "size={size}"
             );
             assert!(bytes.len() < 176, "size={size} len={}", bytes.len());
-            if size == 64 {
-                assert_eq!(bytes.len(), 16);
-            } else if size == 72 || size == 80 {
-                assert_eq!(bytes.len(), 24);
-            } else if size == 136 || size == 160 {
-                assert_eq!(bytes.len(), 40);
-            } else if size == 152 {
-                assert_eq!(bytes.len(), 48);
-            } else if size == 208 {
-                assert_eq!(bytes.len(), 56);
-            } else if size == 0 {
-                assert_eq!(bytes.len(), 0);
+            if let Some(expected_len) = match size {
+                0 => Some(0),
+                64 => Some(16),
+                72 | 80 => Some(24),
+                136 | 160 => Some(40),
+                152 => Some(48),
+                208 => Some(56),
+                _ => None,
+            } {
+                assert_eq!(bytes.len(), expected_len);
             }
 
             let source_offset = 64usize;
             let destination_offset = 64usize + size as usize + 64;
             let total = destination_offset + size as usize + 64;
-            let mut mem: Vec<u8> = (0..total).map(|i| ((i * 37 + 13) & 0xff) as u8).collect();
-            let orig = mem.clone();
+            let mut memory: Vec<u8> = (0..total)
+                .map(|byte_index| ((byte_index * 37 + 13) & 0xff) as u8)
+                .collect();
+            let original = memory.clone();
             let mut registers = [0u64; 31];
             registers[2] = source_offset as u64;
             registers[0] = destination_offset as u64;
             registers[1] = size;
             registers[3] = 0xdead_beef;
             registers[4] = 0xcafe_babe;
-            let out_regs = exec_a64(&bytes, &mut mem, registers);
-            assert_eq!(out_regs[0], destination_offset as u64);
-            assert_eq!(out_regs[1], size);
-            assert_eq!(out_regs[2], source_offset as u64);
+            let output_registers = exec_a64(&bytes, &mut memory, registers);
+            assert_eq!(output_registers[0], destination_offset as u64);
+            assert_eq!(output_registers[1], size);
+            assert_eq!(output_registers[2], source_offset as u64);
             assert_eq!(
-                &mem[destination_offset..destination_offset + size as usize],
-                &orig[source_offset..source_offset + size as usize],
+                &memory[destination_offset..destination_offset + size as usize],
+                &original[source_offset..source_offset + size as usize],
                 "mismatch for size={size}"
             );
             assert_eq!(
-                &mem[..destination_offset],
-                &orig[..destination_offset],
+                &memory[..destination_offset],
+                &original[..destination_offset],
                 "prefix clobbered size={size}"
             );
             assert_eq!(
-                &mem[destination_offset + size as usize..],
-                &orig[destination_offset + size as usize..],
+                &memory[destination_offset + size as usize..],
+                &original[destination_offset + size as usize..],
                 "suffix clobbered size={size}"
             );
         }
@@ -773,13 +776,15 @@ mod tests {
                 constants[1] = Some(size);
                 assert_eq!(
                     specialize_aarch64_vector_byte_loop(COPY_KEY, &mut bytes, &constants)
-                        .map(|res| res.changed),
+                        .map(|result| result.changed),
                     Some(true)
                 );
                 let source_offset = 96i64;
                 let destination_offset = source_offset + delta;
-                let mut mem: Vec<u8> = (0..256).map(|i| ((i * 53 + 7) & 0xff) as u8).collect();
-                let mut expected = mem.clone();
+                let mut memory: Vec<u8> = (0..256)
+                    .map(|byte_index| ((byte_index * 53 + 7) & 0xff) as u8)
+                    .collect();
+                let mut expected = memory.clone();
                 let slice: Vec<u8> = expected
                     [source_offset as usize..(source_offset + size as i64) as usize]
                     .to_vec();
@@ -789,8 +794,8 @@ mod tests {
                 registers[2] = source_offset as u64;
                 registers[0] = destination_offset as u64;
                 registers[1] = size;
-                exec_a64(&bytes, &mut mem, registers);
-                assert_eq!(mem, expected, "overlap failed size={size} delta={delta}");
+                exec_a64(&bytes, &mut memory, registers);
+                assert_eq!(memory, expected, "overlap failed size={size} delta={delta}");
             }
         }
     }
@@ -799,168 +804,27 @@ mod tests {
     fn rejects_mutated_canonical_bytes_and_unknown_count() {
         let mut constants = [None; 31];
         constants[1] = Some(64);
-        let mut clean = canonical(2, 0, 1, 3, 4);
-        clean[8] ^= 1;
+        let mut mutated = canonical(2, 0, 1, 3, 4);
+        mutated[8] ^= 1;
         assert_eq!(
-            specialize_aarch64_vector_byte_loop(COPY_KEY, &mut clean, &constants),
+            specialize_aarch64_vector_byte_loop(COPY_KEY, &mut mutated, &constants),
             None
         );
-        let mut clean2 = canonical(2, 0, 1, 3, 4);
+        let mut dynamic_copy = canonical(2, 0, 1, 3, 4);
         assert_eq!(
-            specialize_aarch64_vector_byte_loop(COPY_KEY, &mut clean2, &[None; 31]),
+            specialize_aarch64_vector_byte_loop(COPY_KEY, &mut dynamic_copy, &[None; 31]),
             Some(Aarch64ByteLoopResult {
                 changed: false,
                 clobbered_gpr_mask: (1u32 << 3) | (1u32 << 4),
             })
         );
-        assert_eq!(clean2.len(), 176);
+        assert_eq!(dynamic_copy.len(), 176);
     }
 
     const ZERO_KEY: MachineAlternativeKey = MachineAlternativeKey {
         family: Family::ZeroBytes,
         variant: 0,
     };
-
-    fn run_zero_bytes(
-        words: &[u32],
-        destination_address: usize,
-        count_val: u64,
-        memory: &mut [u8],
-    ) {
-        let mut regs = [0u64; 31];
-        regs[1] = destination_address as u64;
-        regs[2] = count_val;
-        regs[3] = 0xdead_beef;
-        let read_r = |r: usize, regs: &[u64; 31]| if r == 31 { 0 } else { regs[r] };
-        let mut pc = 0usize;
-        let mut flag_n = false;
-        let mut flag_z = false;
-        let mut flag_c = false;
-        let mut flag_v = false;
-        let mut steps = 0usize;
-        while pc < words.len() {
-            steps += 1;
-            assert!(steps < 10_000, "infinite loop at pc={pc}");
-            let w = words[pc];
-            let mut next_pc = pc + 1;
-            if w & 0xff80_0000 == 0xd280_0000 {
-                let rd = (w & 31) as usize;
-                let imm16 = u64::from((w >> 5) & 0xffff);
-                let hw = ((w >> 21) & 3) * 16;
-                if rd < 31 {
-                    regs[rd] = imm16 << hw;
-                }
-            } else if w & 0xffe0_0000 == 0x8b00_0000 {
-                let rd = (w & 31) as usize;
-                let rn = ((w >> 5) & 31) as usize;
-                let rm = ((w >> 16) & 31) as usize;
-                regs[rd] = read_r(rn, &regs).wrapping_add(read_r(rm, &regs));
-            } else if w & 0xffe0_0000 == 0xcb00_0000 {
-                let rd = (w & 31) as usize;
-                let rn = ((w >> 5) & 31) as usize;
-                let rm = ((w >> 16) & 31) as usize;
-                regs[rd] = read_r(rn, &regs).wrapping_sub(read_r(rm, &regs));
-            } else if w & 0xffc0_0000 == 0x9100_0000 {
-                let rd = (w & 31) as usize;
-                let rn = ((w >> 5) & 31) as usize;
-                let immediate = u64::from((w >> 10) & 0xfff);
-                regs[rd] = read_r(rn, &regs).wrapping_add(immediate);
-            } else if w & 0xffc0_0000 == 0xd100_0000 {
-                let rd = (w & 31) as usize;
-                let rn = ((w >> 5) & 31) as usize;
-                let immediate = u64::from((w >> 10) & 0xfff);
-                regs[rd] = read_r(rn, &regs).wrapping_sub(immediate);
-            } else if w & 0xffc0_0000 == 0xb100_0000 {
-                let rd = (w & 31) as usize;
-                let rn = ((w >> 5) & 31) as usize;
-                let immediate = u64::from((w >> 10) & 0xfff);
-                let a = read_r(rn, &regs);
-                let (res, carry) = a.overflowing_add(immediate);
-                if rd < 31 {
-                    regs[rd] = res;
-                }
-                flag_n = (res as i64) < 0;
-                flag_z = res == 0;
-                flag_c = carry;
-                flag_v = false;
-            } else if w & 0xffc0_001f == 0xf100_001f {
-                let rn = ((w >> 5) & 31) as usize;
-                let immediate = u64::from((w >> 10) & 0xfff);
-                let a = read_r(rn, &regs);
-                let (res, borrow) = a.overflowing_sub(immediate);
-                flag_n = (res as i64) < 0;
-                flag_z = res == 0;
-                flag_c = !borrow;
-                flag_v = false;
-            } else if w & 0xffe0_001f == 0xeb00_001f {
-                let rn = ((w >> 5) & 31) as usize;
-                let rm = ((w >> 16) & 31) as usize;
-                let a = read_r(rn, &regs);
-                let b = read_r(rm, &regs);
-                let (res, borrow) = a.overflowing_sub(b);
-                flag_n = (res as i64) < 0;
-                flag_z = res == 0;
-                flag_c = !borrow;
-                flag_v = false;
-            } else if w & 0xff00_0010 == 0x5400_0000 {
-                let cond = (w & 0xf) as u8;
-                let imm19 = sign_extend((w >> 5) & 0x7ffff, 19);
-                let taken = match cond {
-                    enc::HS => flag_c,
-                    enc::LO => !flag_c,
-                    enc::LS => !flag_c || flag_z,
-                    enc::HI => flag_c && !flag_z,
-                    enc::EQ => flag_z,
-                    enc::NE => !flag_z,
-                    _ => panic!("unsupported cond {cond}"),
-                };
-                let _ = (flag_n, flag_v);
-                if taken {
-                    next_pc = (pc as i64 + imm19) as usize;
-                }
-            } else if w & 0xffc0_0000 == 0xa900_0000 {
-                let imm7 = sign_extend((w >> 15) & 0x7f, 7) * 8;
-                let rt1 = (w & 31) as usize;
-                let rt2 = ((w >> 10) & 31) as usize;
-                let rn = ((w >> 5) & 31) as usize;
-                let address = (read_r(rn, &regs) as i64 + imm7) as usize;
-                memory[address..address + 8].copy_from_slice(&read_r(rt1, &regs).to_le_bytes());
-                memory[address + 8..address + 16]
-                    .copy_from_slice(&read_r(rt2, &regs).to_le_bytes());
-            } else if w & 0xffc0_0000 == 0xf900_0000 {
-                let immediate = (((w >> 10) & 0xfff) * 8) as usize;
-                let rt = (w & 31) as usize;
-                let rn = ((w >> 5) & 31) as usize;
-                let address = read_r(rn, &regs) as usize + immediate;
-                memory[address..address + 8].copy_from_slice(&read_r(rt, &regs).to_le_bytes());
-            } else if w & 0xffc0_0000 == 0xb900_0000 {
-                let immediate = (((w >> 10) & 0xfff) * 4) as usize;
-                let rt = (w & 31) as usize;
-                let rn = ((w >> 5) & 31) as usize;
-                let address = read_r(rn, &regs) as usize + immediate;
-                memory[address..address + 4]
-                    .copy_from_slice(&(read_r(rt, &regs) as u32).to_le_bytes());
-            } else if w & 0xffc0_0000 == 0x7900_0000 {
-                let immediate = (((w >> 10) & 0xfff) * 2) as usize;
-                let rt = (w & 31) as usize;
-                let rn = ((w >> 5) & 31) as usize;
-                let address = read_r(rn, &regs) as usize + immediate;
-                memory[address..address + 2]
-                    .copy_from_slice(&(read_r(rt, &regs) as u16).to_le_bytes());
-            } else if w & 0xffc0_0000 == 0x3900_0000 {
-                let immediate = ((w >> 10) & 0xfff) as usize;
-                let rt = (w & 31) as usize;
-                let rn = ((w >> 5) & 31) as usize;
-                let address = read_r(rn, &regs) as usize + immediate;
-                memory[address] = read_r(rt, &regs) as u8;
-            } else {
-                panic!("unsupported instruction word {w:#010x} at pc={pc}");
-            }
-            pc = next_pc;
-        }
-        assert_eq!(regs[1], destination_address as u64);
-        assert_eq!(regs[2], count_val);
-    }
 
     #[test]
     fn zero_bytes_specializes_straight_line_and_tight_loops() {
@@ -974,42 +838,39 @@ mod tests {
             let mut constants = [None; 31];
             constants[2] = Some(length);
             constants[9] = Some(0x1234);
-            let res =
+            let result =
                 specialize_aarch64_vector_byte_loop(ZERO_KEY, &mut bytes, &constants).unwrap();
-            assert!(res.changed, "length={length} should specialize");
-            assert_eq!(res.clobbered_gpr_mask & (1u32 << 9), 0);
+            assert!(result.changed, "length={length} should specialize");
+            assert_eq!(result.clobbered_gpr_mask & (1u32 << 9), 0);
             assert!(bytes.len() < 124, "length={length} len={}", bytes.len());
-            if length <= 256 {
-                assert_eq!(res.clobbered_gpr_mask, 0);
-            } else {
-                assert_eq!(res.clobbered_gpr_mask, 1u32 << 3);
-            }
-            let words: Vec<u32> = bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|c| u32::from_le_bytes(*c))
-                .collect();
-            let mut mem = vec![0xaa_u8; 4200];
+            assert_eq!(
+                result.clobbered_gpr_mask,
+                if length <= 256 { 0 } else { 1u32 << 3 }
+            );
+            let mut memory = vec![0xaa_u8; 4200];
             let base = 16usize;
-            run_zero_bytes(&words, base, length, &mut mem);
+            let mut registers = [0u64; 31];
+            registers[1] = base as u64;
+            registers[2] = length;
+            registers[3] = 0xdead_beef;
+            let output_registers = exec_a64(&bytes, &mut memory, registers);
+            assert_eq!(output_registers[1], base as u64);
+            assert_eq!(output_registers[2], length);
             let mut expected = vec![0xaa_u8; 4200];
-            for slot in &mut expected[base..base + length as usize] {
-                *slot = 0;
-            }
-            assert_eq!(mem, expected, "mismatch for length={length}");
+            expected[base..base + length as usize].fill(0);
+            assert_eq!(memory, expected, "mismatch for length={length}");
         }
         // Dynamic count returns canonical clobber mask without mutating bytes.
-        let mut dyn_bytes = canonical_bytes.clone();
-        let dyn_res =
-            specialize_aarch64_vector_byte_loop(ZERO_KEY, &mut dyn_bytes, &[None; 31]).unwrap();
+        let mut dynamic_bytes = canonical_bytes.clone();
+        let dynamic_result =
+            specialize_aarch64_vector_byte_loop(ZERO_KEY, &mut dynamic_bytes, &[None; 31]).unwrap();
         assert_eq!(
-            dyn_res,
+            dynamic_result,
             Aarch64ByteLoopResult {
                 changed: false,
                 clobbered_gpr_mask: 1u32 << 3,
             }
         );
-        assert_eq!(dyn_bytes, canonical_bytes);
+        assert_eq!(dynamic_bytes, canonical_bytes);
     }
 }

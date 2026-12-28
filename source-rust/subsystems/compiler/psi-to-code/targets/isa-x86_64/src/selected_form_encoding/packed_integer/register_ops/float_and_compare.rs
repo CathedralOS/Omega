@@ -2,7 +2,7 @@ use super::super::super::request_validation::byte_loop_registers as loop_regs;
 use super::super::{
     BINARY_MEM, Error, Family, Fast, FloatLanes, Insn, Kind, MINMAX_LEN, MachineAlternativeKey,
     PackedSpec, RegisterViewId, ValidatedPhysicalRegisterModel, XMM0_TO_3, XMM01, check_alt,
-    fast_shuffle_reg, float_minmax_num_insns, mem_spec, pure_spec, resolve_xmm, vmovdqu_load,
+    fast_shuffle_reg, float_minmax_num_insns, mem_spec, pure_spec, resolve_xmms, vmovdqu_load,
     vmovdqu_store, width_changes,
 };
 use super::{pair_to_xmm01_len, push_pair_to_xmm01};
@@ -20,13 +20,9 @@ pub(super) fn try_spec(
         match kind {
             Kind::PackedNegF32x4Reg => {
                 check_alt(physical, alternative, Family::PackedNegF32x4Reg)?;
-                let &[src_id, dst_id] = operands else {
-                    return Err(Error::OperandCountMismatch);
-                };
-                let source = resolve_xmm(physical, src_id)?;
-                let destination = resolve_xmm(physical, dst_id)?;
-                let scratch = if source == 0 { 1 } else { 0 };
-                let mut spec = pure_spec(
+                let [source, destination] = resolve_xmms::<2>(physical, operands)?;
+                let scratch = u8::from(source == 0);
+                Ok(pure_spec(
                     vec![
                         xmm3!(Vpcmpeqd, scratch, scratch, scratch),
                         xmm2!(VpslldImm, scratch, scratch, count = 31),
@@ -34,21 +30,13 @@ pub(super) fn try_spec(
                     ],
                     operands,
                     1,
-                );
-                spec.clobbers = XMM01;
-                Ok(spec)
+                )
+                .with_regs(XMM01))
             }
             Kind::PackedBitSelectF32x4Reg => {
                 check_alt(physical, alternative, Family::PackedBitSelectF32x4Reg)?;
-                let &[m_id, t_id, f_id, dst_id] = operands else {
-                    return Err(Error::OperandCountMismatch);
-                };
-                let (mask, when_true, when_false, destination) = (
-                    resolve_xmm(physical, m_id)?,
-                    resolve_xmm(physical, t_id)?,
-                    resolve_xmm(physical, f_id)?,
-                    resolve_xmm(physical, dst_id)?,
-                );
+                let [mask, when_true, when_false, destination] =
+                    resolve_xmms::<4>(physical, operands)?;
                 let instructions = if when_true == when_false {
                     vec![xmm2!(VmovapsReg, destination, when_false)]
                 } else if mask != 0 && when_false != 0 {
@@ -71,9 +59,7 @@ pub(super) fn try_spec(
                         xmm3!(Vpor, destination, mask, when_false),
                     ]
                 };
-                let mut spec = pure_spec(instructions, operands, 3);
-                spec.clobbers = XMM01;
-                Ok(spec)
+                Ok(pure_spec(instructions, operands, 3).with_regs(XMM01))
             }
             Kind::PackedFmaF32x4Reg | Kind::PackedFmaF64x2Reg => {
                 let is_f64 = matches!(kind, Kind::PackedFmaF64x2Reg);
@@ -86,15 +72,7 @@ pub(super) fn try_spec(
                         Family::PackedFmaF32x4Reg
                     },
                 )?;
-                let &[a_id, b_id, c_id, dst_id] = operands else {
-                    return Err(Error::OperandCountMismatch);
-                };
-                let (first, second, third, destination) = (
-                    resolve_xmm(physical, a_id)?,
-                    resolve_xmm(physical, b_id)?,
-                    resolve_xmm(physical, c_id)?,
-                    resolve_xmm(physical, dst_id)?,
-                );
+                let [first, second, third, destination] = resolve_xmms::<4>(physical, operands)?;
                 let fma231 = |destination_xmm, a_xmm, b_xmm| {
                     if is_f64 {
                         Insn::Vfmadd231pd {
@@ -142,16 +120,12 @@ pub(super) fn try_spec(
             Kind::PackedShuffleI16x8Reg { lanes } => {
                 let pattern = Fast::from_lanes(lanes).ok_or(Error::EncodedFormMismatch)?;
                 check_alt(physical, alternative, Family::PackedShuffleI16x8Reg)?;
-                let &[lhs_id, rhs_id, dst_id] = operands else {
-                    return Err(Error::OperandCountMismatch);
-                };
-                let instructions = fast_shuffle_reg(
-                    pattern,
-                    resolve_xmm(physical, dst_id)?,
-                    resolve_xmm(physical, lhs_id)?,
-                    resolve_xmm(physical, rhs_id)?,
-                );
-                Ok(pure_spec(instructions, operands, 2))
+                let [left, right, destination] = resolve_xmms::<3>(physical, operands)?;
+                Ok(pure_spec(
+                    fast_shuffle_reg(pattern, destination, left, right),
+                    operands,
+                    2,
+                ))
             }
             Kind::PackedAbsI16x8Reg
             | Kind::PackedAbsI8x16Reg
@@ -184,21 +158,13 @@ pub(super) fn try_spec(
                     alternative,
                     Family::PackedConvertF32x4ToI32x4SaturatingReg,
                 )?;
-                let &[src_id, dst_id] = operands else {
-                    return Err(Error::OperandCountMismatch);
-                };
-                let (source, destination) = (
-                    resolve_xmm(physical, src_id)?,
-                    resolve_xmm(physical, dst_id)?,
-                );
+                let [source, destination] = resolve_xmms::<2>(physical, operands)?;
                 let mut instructions = Vec::with_capacity(if source != 0 { 7 } else { 6 });
                 if source != 0 {
                     instructions.push(xmm2!(VmovapsReg, 0, source));
                 }
                 instructions.extend(width_changes::saturating_f32x4_to_i32x4_insns(destination));
-                let mut spec = pure_spec(instructions, operands, 1);
-                spec.clobbers = XMM0_TO_3;
-                Ok(spec)
+                Ok(pure_spec(instructions, operands, 1).with_regs(XMM0_TO_3))
             }
             Kind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count } => {
                 if count > 8 {
@@ -209,41 +175,30 @@ pub(super) fn try_spec(
                     alternative,
                     Family::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
                 )?;
-                let &[src_id, dst_id] = operands else {
-                    return Err(Error::OperandCountMismatch);
-                };
-                let (source, destination) = (
-                    resolve_xmm(physical, src_id)?,
-                    resolve_xmm(physical, dst_id)?,
-                );
-                let body_len = if count == 0 {
-                    1
-                } else if count == 1 {
-                    7
-                } else {
-                    8
-                };
-                let mut instructions = Vec::with_capacity(usize::from(source != 0) + body_len);
+                let [source, destination] = resolve_xmms::<2>(physical, operands)?;
+                let mut instructions = Vec::with_capacity(9);
                 if source != 0 {
                     instructions.push(xmm2!(VmovapsReg, 0, source));
                 }
                 if count == 0 {
                     instructions.push(xmm3!(Vpackuswb, destination, 0, 0));
                 } else {
-                    instructions.push(xmm3!(Vpxor, 1, 1, 1));
-                    instructions.push(xmm3!(Vpmaxsw, 0, 0, 1));
-                    instructions.push(xmm3!(Vpcmpeqw, 2, 2, 2));
-                    instructions.push(xmm2!(VpsrlwImm, 2, 2, count = 15));
+                    instructions.extend([
+                        xmm3!(Vpxor, 1, 1, 1),
+                        xmm3!(Vpmaxsw, 0, 0, 1),
+                        xmm3!(Vpcmpeqw, 2, 2, 2),
+                        xmm2!(VpsrlwImm, 2, 2, count = 15),
+                    ]);
                     if count > 1 {
                         instructions.push(xmm2!(VpsllwImm, 2, 2, count = count - 1));
                     }
-                    instructions.push(xmm3!(Vpaddw, 0, 0, 2));
-                    instructions.push(xmm2!(VpsrlwImm, 0, 0, count = count));
-                    instructions.push(xmm3!(Vpackuswb, destination, 0, 0));
+                    instructions.extend([
+                        xmm3!(Vpaddw, 0, 0, 2),
+                        xmm2!(VpsrlwImm, 0, 0, count = count),
+                        xmm3!(Vpackuswb, destination, 0, 0),
+                    ]);
                 }
-                let mut spec = pure_spec(instructions, operands, 1);
-                spec.clobbers = XMM0_TO_3;
-                Ok(spec)
+                Ok(pure_spec(instructions, operands, 1).with_regs(XMM0_TO_3))
             }
             _ => {
                 if let Some(result) = try_float_minmax_op(physical, kind, alternative, operands)
@@ -290,20 +245,11 @@ fn try_float_minmax_op(
             return Ok(mem_spec(instructions, operands, XMM0_TO_3, BINARY_MEM));
         }
         check_alt(physical, alternative, family)?;
-        let &[left_id, right_id, destination_id] = operands else {
-            return Err(Error::OperandCountMismatch);
-        };
-        let (left, right, destination) = (
-            resolve_xmm(physical, left_id)?,
-            resolve_xmm(physical, right_id)?,
-            resolve_xmm(physical, destination_id)?,
-        );
+        let [left, right, destination] = resolve_xmms::<3>(physical, operands)?;
         let mut instructions = Vec::with_capacity(pair_to_xmm01_len(left, right) + MINMAX_LEN);
         push_pair_to_xmm01(&mut instructions, left, right);
         instructions.extend(float_minmax_num_insns(is_max, lanes, destination));
-        let mut spec = pure_spec(instructions, operands, 2);
-        spec.clobbers = XMM0_TO_3;
-        Ok(spec)
+        Ok(pure_spec(instructions, operands, 2).with_regs(XMM0_TO_3))
     })())
 }
 
@@ -323,14 +269,7 @@ fn try_u16x8_extra_op(
     };
     Some((|| {
         check_alt(physical, alternative, family)?;
-        let &[left_id, right_id, destination_id] = operands else {
-            return Err(Error::OperandCountMismatch);
-        };
-        let (left, right, destination) = (
-            resolve_xmm(physical, left_id)?,
-            resolve_xmm(physical, right_id)?,
-            resolve_xmm(physical, destination_id)?,
-        );
+        let [left, right, destination] = resolve_xmms::<3>(physical, operands)?;
         let mut instructions = Vec::with_capacity(pair_to_xmm01_len(left, right) + body_len);
         push_pair_to_xmm01(&mut instructions, left, right);
         if family == Family::PackedSubHalvingU16x8Reg {
@@ -359,8 +298,6 @@ fn try_u16x8_extra_op(
                 instructions.extend([xmm3!(Vpcmpeqw, 3, 3, 3), xmm3!(Vpxor, destination, 2, 3)]);
             }
         }
-        let mut spec = pure_spec(instructions, operands, 2);
-        spec.clobbers = XMM0_TO_3;
-        Ok(spec)
+        Ok(pure_spec(instructions, operands, 2).with_regs(XMM0_TO_3))
     })())
 }

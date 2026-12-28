@@ -2,10 +2,8 @@
 // (`x19`..`x29` and low-64-bit `d8`..`d15`) for Linux, macOS, and Windows ARM64.
 
 use register_model::{
-    PreservationStorageCatalog, PreservationStorageCatalogValidationError,
-    PreservationStorageGroup, PreservationStorageGroupId, RegisterViewId,
-    ValidatedPhysicalRegisterModel, ValidatedPreservationStorageCatalog,
-    validate_preservation_storage_catalog,
+    PreservationStorageCatalogValidationError, RegisterViewId, ValidatedPhysicalRegisterModel,
+    ValidatedPreservationStorageCatalog, build_preservation_storage_catalog,
 };
 use target::NativeTarget;
 
@@ -13,26 +11,26 @@ use crate::register_model::{aarch64_preservation_convention_for_target, view_d, 
 
 // AAPCS64, Darwin, and Windows ARM64 all preserve x19..x29 and only the low
 // 64-bit `d8`..`d15` halves of v8..v15 (19 * 8 = 152 bytes total).
-const AARCH64_PRESERVATION_GROUPS: [(&str, RegisterViewId); 19] = [
-    ("x19", view_x(19)),
-    ("x20", view_x(20)),
-    ("x21", view_x(21)),
-    ("x22", view_x(22)),
-    ("x23", view_x(23)),
-    ("x24", view_x(24)),
-    ("x25", view_x(25)),
-    ("x26", view_x(26)),
-    ("x27", view_x(27)),
-    ("x28", view_x(28)),
-    ("x29", view_x(29)),
-    ("d8", view_d(8)),
-    ("d9", view_d(9)),
-    ("d10", view_d(10)),
-    ("d11", view_d(11)),
-    ("d12", view_d(12)),
-    ("d13", view_d(13)),
-    ("d14", view_d(14)),
-    ("d15", view_d(15)),
+const AARCH64_PRESERVATION_GROUPS: [(&str, RegisterViewId, u64); 19] = [
+    ("x19", view_x(19), 8),
+    ("x20", view_x(20), 8),
+    ("x21", view_x(21), 8),
+    ("x22", view_x(22), 8),
+    ("x23", view_x(23), 8),
+    ("x24", view_x(24), 8),
+    ("x25", view_x(25), 8),
+    ("x26", view_x(26), 8),
+    ("x27", view_x(27), 8),
+    ("x28", view_x(28), 8),
+    ("x29", view_x(29), 8),
+    ("d8", view_d(8), 8),
+    ("d9", view_d(9), 8),
+    ("d10", view_d(10), 8),
+    ("d11", view_d(11), 8),
+    ("d12", view_d(12), 8),
+    ("d13", view_d(13), 8),
+    ("d14", view_d(14), 8),
+    ("d15", view_d(15), 8),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,31 +69,8 @@ pub fn aarch64_preservation_storage_catalog(
     }
     let convention = aarch64_preservation_convention_for_target(model, target)
         .ok_or(Aarch64PreservationStorageCatalogError::UnsupportedTarget)?;
-    let views = &model.model().views;
-    let mut groups = Vec::with_capacity(AARCH64_PRESERVATION_GROUPS.len());
-    for (index, &(name, view_id)) in AARCH64_PRESERVATION_GROUPS.iter().enumerate() {
-        let view = &views[usize::from(view_id.0)];
-        debug_assert_eq!(view.name.as_ref(), name);
-        groups.push(PreservationStorageGroup {
-            id: PreservationStorageGroupId(
-                u16::try_from(index).expect("AArch64 preservation group id fits u16"),
-            ),
-            name: std::sync::Arc::clone(&view.name),
-            storage_view: view.id,
-            preserved_units: view.units.clone(),
-            size_bytes: 8,
-            alignment_bytes: 8,
-        });
-    }
-    validate_preservation_storage_catalog(
-        PreservationStorageCatalog {
-            physical_register_model: model.identity(),
-            convention: convention.name.clone(),
-            groups,
-        },
-        model,
-    )
-    .map_err(Aarch64PreservationStorageCatalogError::InvalidCatalog)
+    build_preservation_storage_catalog(model, convention, &AARCH64_PRESERVATION_GROUPS)
+        .map_err(Aarch64PreservationStorageCatalogError::InvalidCatalog)
 }
 
 #[cfg(test)]

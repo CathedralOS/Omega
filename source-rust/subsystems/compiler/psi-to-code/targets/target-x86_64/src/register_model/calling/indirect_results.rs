@@ -7,6 +7,7 @@ use super::{
 };
 use register_model::{
     RegisterConstraintKey, RegisterInstructionConstraint, ValidatedPhysicalRegisterModel,
+    find_constraint_index_cursor,
 };
 pub fn x86_64_indirect_aggregate_call_keys(microsoft: bool) -> Vec<RegisterConstraintKey> {
     let first = if microsoft { 2300 } else { 2200 };
@@ -42,20 +43,11 @@ pub(super) fn append_constraints(
         // Keep the existing hidden-result keys stable.
         let extended = (!microsoft).then(private_unit_keys).into_iter().flatten();
         for input in inputs.into_iter().chain(mixed).chain(extended) {
-            let Some(pos) = constraints[cursor..]
-                .iter()
-                .position(|row| row.key == input)
-                .map(|offset| cursor + offset)
-                .or_else(|| {
-                    constraints[..cursor]
-                        .iter()
-                        .position(|row| row.key == input)
-                })
+            let Some(row_index) = find_constraint_index_cursor(constraints, &mut cursor, input)
             else {
                 return;
             };
-            cursor = pos + 1;
-            let Some(position) = constraints[pos]
+            let Some(position) = constraints[row_index]
                 .operands
                 .iter()
                 .position(|operand| operand.fixed_view == Some(pointer.id))
@@ -65,7 +57,7 @@ pub(super) fn append_constraints(
             let Some(key) = keys.next() else {
                 return;
             };
-            let mut row = constraints[pos].clone();
+            let mut row = constraints[row_index].clone();
             row.key = key;
             // Move the hidden return-pointer operand (`rdi` or `rcx`) after the explicit
             // arguments so operand indices match the lowered call's trailing sret slot.

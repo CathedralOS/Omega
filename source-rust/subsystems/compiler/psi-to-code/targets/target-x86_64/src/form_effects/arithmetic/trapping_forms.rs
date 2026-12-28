@@ -1,12 +1,9 @@
 // Classifies x86-64 trapping integer arithmetic, division, shift, and conversion
 // shapes along with their exact byte counts, register rules, and encoded effects.
 
-use selected_instructions::MachineEncodedControlEffect;
-use selected_instructions::MachineEncodedEffects;
-use selected_instructions::MachineEncodedTrapBehavior;
-use selected_instructions::SaturatingCarrier;
-use selected_instructions::TrappingForm;
-use selected_instructions::TrappingOperation;
+use selected_instructions::{
+    MachineEncodedEffects, SaturatingCarrier, TrappingForm, TrappingOperation,
+};
 use semantic_vocabulary::IntegerSign;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,11 +255,11 @@ impl TrappingShape {
 
     pub fn encoded_effects(self) -> MachineEncodedEffects {
         let (reads, writes) = self.operand_reads_and_writes();
-        let mut encoded = MachineEncodedEffects::fallthrough_v1(reads, writes);
         let cached = super::cached_units();
-        encoded.implicit_unit_clobbers = cached.slice(cached.condition_flags).to_vec();
-        encoded.trap = MachineEncodedTrapBehavior::TrappingIntegerV1;
-        encoded.control = MachineEncodedControlEffect::FallThroughOrTrapV1;
-        encoded
+        MachineEncodedEffects::trapping_integer_v1(
+            reads,
+            writes,
+            cached.slice(cached.condition_flags).to_vec(),
+        )
     }
 }

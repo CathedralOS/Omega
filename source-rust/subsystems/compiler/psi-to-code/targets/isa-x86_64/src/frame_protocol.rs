@@ -82,62 +82,24 @@ pub fn encode_planned_system_v_amd64_frame_protocol(
         }
     }
     for slot in mov_slots {
-        if let Some(xmm) = xmm_register_code(model, slot.view)? {
-            if xmm >= 16 || slot.size_bytes != 16 {
-                return Err(X86_64FrameProtocolError::NonCanonicalSlots);
-            }
-            let offset = i32::try_from(slot.offset_bytes)
-                .map_err(|_| X86_64FrameProtocolError::OffsetOutOfRange)?;
-            if use_vex_xmm_saves {
-                append_vex_xmm_memory_signed(&mut prologue, xmm, 4, offset, false);
-            } else {
-                append_xmm_memory_signed(&mut prologue, xmm, 4, offset, 16, false)?;
-            }
-            record(
-                &mut prologue_steps,
-                &prologue,
-                FrameProtocolEffect::Register {
-                    register: MachineRegister::X86Xmm(xmm),
-                    frame_offset_bytes: offset as u32,
-                },
-            )?;
-        } else {
-            if slot.size_bytes != 8 {
-                return Err(X86_64FrameProtocolError::NonCanonicalSlots);
-            }
-            let code = register_code(model, slot.view)?;
-            append_register_memory(&mut prologue, code, slot.offset_bytes, false)?;
-            record(&mut prologue_steps, &prologue, saved_register(code, slot)?)?;
-        }
+        append_mov_slot(
+            model,
+            &mut prologue,
+            &mut prologue_steps,
+            slot,
+            use_vex_xmm_saves,
+            false,
+        )?;
     }
     for slot in mov_slots.iter().rev() {
-        if let Some(xmm) = xmm_register_code(model, slot.view)? {
-            if xmm >= 16 || slot.size_bytes != 16 {
-                return Err(X86_64FrameProtocolError::NonCanonicalSlots);
-            }
-            let offset = i32::try_from(slot.offset_bytes)
-                .map_err(|_| X86_64FrameProtocolError::OffsetOutOfRange)?;
-            if use_vex_xmm_saves {
-                append_vex_xmm_memory_signed(&mut epilogue, xmm, 4, offset, true);
-            } else {
-                append_xmm_memory_signed(&mut epilogue, xmm, 4, offset, 16, true)?;
-            }
-            record(
-                &mut epilogue_steps,
-                &epilogue,
-                FrameProtocolEffect::Register {
-                    register: MachineRegister::X86Xmm(xmm),
-                    frame_offset_bytes: offset as u32,
-                },
-            )?;
-        } else {
-            if slot.size_bytes != 8 {
-                return Err(X86_64FrameProtocolError::NonCanonicalSlots);
-            }
-            let code = register_code(model, slot.view)?;
-            append_register_memory(&mut epilogue, code, slot.offset_bytes, true)?;
-            record(&mut epilogue_steps, &epilogue, saved_register(code, slot)?)?;
-        }
+        append_mov_slot(
+            model,
+            &mut epilogue,
+            &mut epilogue_steps,
+            slot,
+            use_vex_xmm_saves,
+            true,
+        )?;
     }
     append_stack_adjust(
         &mut epilogue,
@@ -155,6 +117,43 @@ pub fn encode_planned_system_v_amd64_frame_protocol(
         prologue_steps: prologue_steps.into_steps(),
         epilogue_steps: epilogue_steps.into_steps(),
     })
+}
+
+fn append_mov_slot(
+    model: &ValidatedPhysicalRegisterModel,
+    bytes: &mut Vec<u8>,
+    steps: &mut FrameProtocolSteps,
+    slot: &X86_64FrameSlot,
+    use_vex_xmm_saves: bool,
+    is_load: bool,
+) -> Result<(), X86_64FrameProtocolError> {
+    if let Some(xmm) = xmm_register_code(model, slot.view)? {
+        if xmm >= 16 || slot.size_bytes != 16 {
+            return Err(X86_64FrameProtocolError::NonCanonicalSlots);
+        }
+        let offset = i32::try_from(slot.offset_bytes)
+            .map_err(|_| X86_64FrameProtocolError::OffsetOutOfRange)?;
+        if use_vex_xmm_saves {
+            append_vex_xmm_memory_signed(bytes, xmm, 4, offset, is_load);
+        } else {
+            append_xmm_memory_signed(bytes, xmm, 4, offset, 16, is_load)?;
+        }
+        record(
+            steps,
+            bytes,
+            FrameProtocolEffect::Register {
+                register: MachineRegister::X86Xmm(xmm),
+                frame_offset_bytes: offset as u32,
+            },
+        )
+    } else {
+        if slot.size_bytes != 8 {
+            return Err(X86_64FrameProtocolError::NonCanonicalSlots);
+        }
+        let code = register_code(model, slot.view)?;
+        append_register_memory(bytes, code, slot.offset_bytes, is_load)?;
+        record(steps, bytes, saved_register(code, slot)?)
+    }
 }
 
 pub fn encode_system_v_amd64_frame_protocol(
