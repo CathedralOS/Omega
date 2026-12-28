@@ -1,0 +1,21 @@
+data Run [copy] {
+    count: u64;
+}
+
+data Buffer [copy]
+    requires self.length <= self.high_water, self.high_water <= self.run.count
+{
+    run: Run;
+    length: u64;
+    high_water: u64;
+}
+
+machine create(
+    run: Run,
+    length: u64,
+    size: u64
+) -> Buffer
+    requires length <= size, run.count <= size
+{
+    Buffer { run: run, length: length, high_water: size }
+}

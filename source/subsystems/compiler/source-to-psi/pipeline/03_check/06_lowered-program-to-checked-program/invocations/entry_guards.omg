@@ -6898,6 +6898,55 @@ machine value_guard_subject(
     outcome
 }
 
+// A constructor can forward a parameter or a single field of a record
+// parameter. Only use entry facts for immutable values, never for a view
+// whose referent could have changed since entry.
+public machine constructor_arguments_ordered(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    lower_value: u32,
+    upper_value: u32,
+    upper_field: u32,
+    carrier: u32
+) -> bool8 {
+    let lower: |lowered_program|::GuardSubject = value_guard_subject(program, facts, lower_value, false);
+    let upper: |lowered_program|::GuardSubject = match upper_field == 0u32 {
+        true -> value_guard_subject(program, facts, upper_value, false),
+        false -> |lowered_program|::GuardSubject {
+                local: |bounds|::stable_local(program, upper_value),
+                field: upper_field,
+                ..
+            }
+    };
+    carrier != 0u32 && instruction(program, lower_value).type_id == carrier && immutable_parameter(program, facts, lower) && immutable_parameter(
+        program,
+        facts,
+        upper
+    ) && subject_le_direct(program, machine_idx, carrier, lower, upper)
+
+    machine immutable_parameter(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        subject: |lowered_program|::GuardSubject
+    ) -> bool8 {
+        let local_id: u64 = subject.local as u64;
+        let outcome: bool8 = match local_id == 0u64 || local_id > program.locals.length || subject.is_length || subject.field >= 65536u32 {
+            true -> false,
+            false -> {
+                let local_type: u32 = |lowered_program|::locals_at(program, local_id - 1u64).type_id as u32;
+                let kind: u8 = |types|::type_kind(@facts.pool, local_type);
+                let shape: bool8 = match subject.field == 0u32 {
+                    true -> kind == |types|::TY_KIND_INT,
+                    false -> kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE
+                };
+                shape && |lowered_program|::locals_at(program, local_id - 1u64).is_param && !|lowered_program|::locals_at(program, local_id - 1u64).is_mutable
+            }
+        };
+        outcome
+    }
+}
+
 public machine values_ordered_in_guards(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,

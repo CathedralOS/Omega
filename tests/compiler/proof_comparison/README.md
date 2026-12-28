@@ -13,7 +13,7 @@ target/release/omega build --build-dir target/proof-comparison tests/compiler/pr
 target/proof-comparison/proof_comparison ./target/release/omega tests/compiler/proof_comparison/cases/*.omg
 ```
 
-The thirteen controls should exit 0 with four acceptances and nine matching refusals. Check the individual rows too.
+The fifteen controls should exit 0 with five acceptances and ten matching refusals. Check the individual rows too.
 
 | File | Expected from both |
 | --- | --- |
@@ -26,6 +26,8 @@ The thirteen controls should exit 0 with four acceptances and nine matching refu
 | `weaker_sum.omg` | Precondition when the caller admits a sum of 2⁶⁴ |
 | `result_variant.omg` | Accept a single result case through a generic call |
 | `wrong_variant.omg` | Postcondition when the forwarding machine promises the other case |
+| `constructor_order.omg` | Accept the length and capacity supplied by the caller |
+| `reversed_order.omg` | Domain violation when the capacity bound is reversed |
 | `missing_adjacency.omg` | Precondition |
 | `bounds.omg` | Bounds |
 | `overflow.omg` | Arithmetic overflow |

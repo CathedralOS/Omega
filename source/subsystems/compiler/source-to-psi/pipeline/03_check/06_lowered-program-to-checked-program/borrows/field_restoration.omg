@@ -493,7 +493,8 @@ machine establishes_path(
                     let sibling: u32 = argument(program, facts, owner, inst, bound.equal_field -| 1);
                     sibling_relation(bound) && sibling < id && equal_values(program, pool, value, sibling, verdict)
                 },
-                bound.ordered_field != 0 -> ordered_relation_holds(program, pool, workspace, block_local_slot, owner, inst, id, value, bound, verdict),
+                bound.ordered_field != 0 ->
+                    ordered_relation_holds(program, facts, machine_idx, workspace, block_local_slot, owner, inst, id, value, bound, verdict),
                 depth == 1 && bound.multiple != 0 && !unsigned_carrier(pool, |lowered_program|::insts_at(program, operand - 1).type_id as u32) -> false,
                 depth == 1 -> proves(bound, operand, masks, bits, inst_base, verdict),
                 _ ->
@@ -1250,7 +1251,8 @@ machine ordered_branch_proves(
 
 machine ordered_relation_holds(
     program: @|lowered_program|::LoweredProgram,
-    pool: @|types|::TypePool,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
     workspace: @|flow|::MachineCheckWorkspace,
     block_local_slot: u64,
     owner: u32,
@@ -1262,6 +1264,7 @@ machine ordered_relation_holds(
 ) -> bool8 {
     let root_raw: u64 = bound.ordered_field & 65535u64;
     let child_raw: u64 = (bound.ordered_field >> 16u64) & 65535u64;
+    let pool: @|types|::TypePool = @facts.pool;
     let outcome: bool8 = match !ordered_relation(bound) || root_raw == 0u64 || block_local_slot >= |flow|::MAX_MACHINE_BLOCKS {
         true -> false,
         false -> {
@@ -1277,7 +1280,15 @@ machine ordered_relation_holds(
                                 value
                             ) == |branches|::stable_local(program, mid_value)))) || ordered_values(program, pool, value as u64, mid_value as u64, verdict)
                                 || ordered_from_source_record(program, pool, owner, value, mid_value, bound.offsets[0] as u64, root_raw - 1u64, 0u64, false)
-                                || ordered_branch_proves(program, workspace, block_local_slot, value, mid_value, 0u32, 0u64, false, 0u64),
+                                || ordered_branch_proves(program, workspace, block_local_slot, value, mid_value, 0u32, 0u64, false, 0u64) || |guards|::constructor_arguments_ordered(
+                                program,
+                                facts,
+                                machine_idx,
+                                value,
+                                mid_value,
+                                0u32,
+                                |lowered_program|::insts_at(program, mid_slot).type_id as u32
+                            ),
                         false -> {
                             let child_offset: u64 = child_raw -| 1u64;
                             let mid_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, mid_slot);
@@ -1328,6 +1339,7 @@ machine ordered_relation_holds(
                                 child_offset,
                                 true
                             ) || ordered_branch_proves(program, workspace, block_local_slot, value, 0u32, mid_value, child_offset, true, 0u64)
+                                || |guards|::constructor_arguments_ordered(program, facts, machine_idx, value, mid_value, child_raw as u32, child_type)
                         }
                     }
                 }
