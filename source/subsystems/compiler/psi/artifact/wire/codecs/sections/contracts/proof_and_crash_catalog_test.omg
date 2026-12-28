@@ -8,77 +8,10 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as fields;
 
+use codecs/sections/section_catalog_test_support.omg as support;
 public trait ProofAndCrashCatalogTests {
     machine run()
         crashes? Trap;
-}
-
-machine require_true(
-    condition: bool8
-)
-    ensures condition
-    crashes? Trap
-{
-    match condition {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    };
-}
-
-machine write_repeated_byte_loop(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8],
-    fill_byte: u8,
-    written_index: u64,
-    byte_count: u64
-) -> bool8
-    requires written_index <= byte_count
-    terminates by byte_count - written_index
-{
-    let outcome: bool8 = match written_index == byte_count {
-        true -> true,
-        false ->
-            match |wire|::write_u8(writer, buffer, fill_byte) == |codec|::CODEC_OK {
-                true -> write_repeated_byte_loop(writer, buffer, fill_byte, written_index + 1u64, byte_count),
-                false -> false
-            }
-    };
-    outcome
-}
-
-machine write_zero_bytes(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8],
-    written_index: u64,
-    byte_count: u64
-)
-    requires written_index <= byte_count
-    crashes? Trap
-{
-    require_true(write_repeated_byte_loop(writer, buffer, 0u8, written_index, byte_count));
-}
-
-machine write_digest_bytes(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8],
-    fill_byte: u8
-)
-    crashes? Trap
-{
-    require_true(write_repeated_byte_loop(writer, buffer, fill_byte, 0u64, 32u64));
-}
-
-machine write_truth_proposition(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8]
-)
-    crashes? Trap
-{
-    // Postorder proposition table: 1 row, tag 1 = Truth.
-    require_true(|wire|::write_u32(writer, buffer, 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(writer, buffer, 1u8) == |codec|::CODEC_OK);
 }
 
 machine write_atom_proposition(
@@ -89,9 +22,9 @@ machine write_atom_proposition(
     crashes? Trap
 {
     // Postorder proposition table: 1 row, tag 3 = Atom(id).
-    require_true(|wire|::write_u32(writer, buffer, 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(writer, buffer, 3u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(writer, buffer, proposition_id) == |codec|::CODEC_OK);
+    |support|::put_u32(writer, buffer, 1u32);
+    |support|::put_u8(writer, buffer, 3u8);
+    |support|::put_id(writer, buffer, proposition_id);
 }
 
 // ============================================================================
@@ -111,41 +44,42 @@ public machine test_empty_fast_paths_and_combined_empty_stream()
     mutable crash_rows: [|catalog|::OperationCrashContractRow; 1];
 
     let floats: |catalog|::FloatMeaningCatalogResult = |catalog|::decode_float_meaning_catalogs(@bytes[0..10], 2u64);
-    require_true(floats.status == |codec|::CODEC_OK && floats.projection_count == 0u64 && floats.equality_count == 0u64 && floats.next_offset == 10u64);
+    |support|::require_true(floats.status == |codec|::CODEC_OK && floats.projection_count == 0u64 && floats.equality_count == 0u64 && floats.next_offset == 10u64);
 
     mutable predicates: u64 = 18;
     let proofs: |catalog|::ProofDeclarationsAndEvidenceResult = |catalog|::decode_proof_declarations_and_evidence(@bytes[0..22], 2u64, @mutable predicates);
-    require_true(proofs.status == |codec|::CODEC_OK && proofs.proposition_declaration_count == 0u64 && proofs.scalar_predicate_count == 0u64);
-    require_true(proofs.proposition_application_count == 0u64 && proofs.evidence_term_count == 0u64 && proofs.evidence_contract_lane_count == 0u64
+    |support|::require_true(proofs.status == |codec|::CODEC_OK && proofs.proposition_declaration_count == 0u64 && proofs.scalar_predicate_count == 0u64);
+    |support|::require_true(proofs.proposition_application_count == 0u64 && proofs.evidence_term_count == 0u64 && proofs.evidence_contract_lane_count == 0u64
         && proofs.next_offset == 18 && predicates == 22);
 
     let output_calls: |catalog|::ProofOutputCallsResult = |catalog|::decode_proof_output_calls(@bytes[0..6], 2u64);
-    require_true(output_calls.status == |codec|::CODEC_OK && output_calls.call_count == 0u64 && output_calls.next_offset == 6u64);
+    |support|::require_true(output_calls.status == |codec|::CODEC_OK && output_calls.call_count == 0u64 && output_calls.next_offset == 6u64);
 
     let recursive: |catalog|::ProofRecursiveComponentsResult = |catalog|::decode_proof_recursive_components(@bytes[0..6], 2u64);
-    require_true(recursive.status == |codec|::CODEC_OK && recursive.component_count == 0u64 && recursive.next_offset == 6u64);
+    |support|::require_true(recursive.status == |codec|::CODEC_OK && recursive.component_count == 0u64 && recursive.next_offset == 6u64);
 
     let conformance: |catalog|::ClosedConformanceCatalogResult = |catalog|::decode_closed_conformance_catalog(
         @bytes[0..6],
         2u64,
         @mutable conformance_rows[0..0]
     );
-    require_true(conformance.status == |codec|::CODEC_OK && conformance.application_count == 0u64 && conformance.next_offset == 6u64);
+    |support|::require_true(conformance.status == |codec|::CODEC_OK && conformance.application_count == 0u64 && conformance.next_offset == 6u64);
 
     let suspension: |catalog|::SuspensionCatalogsResult = |catalog|::decode_suspension_catalogs(@bytes[0..14], 2u64);
-    require_true(suspension.status == |codec|::CODEC_OK && suspension.declared_plan_count == 0u32 && suspension.call_site_count == 0u64 && suspension.call_plan_count == 0u64
-        && suspension.next_offset == 14u64);
+    |support|::require_true(suspension.status == |codec|::CODEC_OK && suspension.declared_plan_count == 0u32 && suspension.call_site_count == 0u64
+        && suspension.call_plan_count == 0u64 && suspension.next_offset == 14u64);
 
     let invariants: |catalog|::ScalarBlockInvariantsResult = |catalog|::decode_scalar_block_invariants(@bytes[0..6], 2u64, @mutable scratch[..]);
-    require_true(invariants.status == |codec|::CODEC_OK && invariants.invariant_count == 0u64 && invariants.total_arrival_count == 0u64 && invariants.next_offset == 6u64);
+    |support|::require_true(invariants.status == |codec|::CODEC_OK && invariants.invariant_count == 0u64 && invariants.total_arrival_count == 0u64
+        && invariants.next_offset == 6u64);
 
     let crashes: |catalog|::OperationCrashContractsResult = |catalog|::decode_operation_crash_contracts(@bytes[0..6], 2u64, @mutable crash_rows[0..0], true);
-    require_true(crashes.status == |codec|::CODEC_OK && crashes.contract_count == 0u64 && crashes.next_offset == 6u64);
+    |support|::require_true(crashes.status == |codec|::CODEC_OK && crashes.contract_count == 0u64 && crashes.next_offset == 6u64);
 
     mutable proof: u64 = 26;
     let combined: |catalog|::ProofAndCrashCatalogsResult = |catalog|::decode_proof_and_crash_catalogs(@bytes[0..62], 2u64, @mutable proof, @mutable scratch[..]);
-    require_true(combined.status == |codec|::CODEC_OK && combined.next_offset == 26 && proof == 62);
-    require_true(combined.float_meaning_projection_count == 0u64 && combined.closed_conformance_count == 0u64 && combined.operation_crash_contract_count == 0u64);
+    |support|::require_true(combined.status == |codec|::CODEC_OK && combined.next_offset == 26 && proof == 62);
+    |support|::require_true(combined.float_meaning_projection_count == 0u64 && combined.closed_conformance_count == 0u64 && combined.operation_crash_contract_count == 0u64);
 
     // Truncated combined stream restores original offset and zeros all counts.
     proof = 26;
@@ -155,8 +89,8 @@ public machine test_empty_fast_paths_and_combined_empty_stream()
         @mutable proof,
         @mutable scratch[..]
     );
-    require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.next_offset == 2u64);
-    require_true(truncated.float_meaning_projection_count == 0u64 && truncated.operation_crash_contract_count == 0u64);
+    |support|::require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.next_offset == 2u64);
+    |support|::require_true(truncated.float_meaning_projection_count == 0u64 && truncated.operation_crash_contract_count == 0u64);
 }
 
 // ============================================================================
@@ -170,122 +104,117 @@ public machine test_closed_conformance_catalog_rows_and_rejections()
     mutable buffer: [u8; 576];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     // Prefix 1 byte to verify non-zero offset handling.
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 204u8) == |codec|::CODEC_OK);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 204u8);
     // 2 closed conformance applications.
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
 
     // --- Application 0 ---
     let app0_start: u64 = writer.offset;
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32) == |codec|::CODEC_OK);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 10u64);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 3u32);
     // telescope: 2 bindings (Type and Machine)
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_string(@mutable writer, @mutable buffer[..], "T") == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_string(@mutable writer, @mutable buffer[..], "T");
     let parameter_kind_offset: u64 = writer.offset;
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_string(@mutable writer, @mutable buffer[..], "u64") == |codec|::CODEC_OK);
-    require_true(|wire|::write_string(@mutable writer, @mutable buffer[..], "M") == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 4u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_string(@mutable writer, @mutable buffer[..], "step") == |codec|::CODEC_OK);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_string(@mutable writer, @mutable buffer[..], "u64");
+    |support|::put_string(@mutable writer, @mutable buffer[..], "M");
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 4u8);
+    |support|::put_string(@mutable writer, @mutable buffer[..], "step");
     // trait_identity + trait_lifetime_arguments + trait_arguments
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 7u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_string(@mutable writer, @mutable buffer[..], "'a") == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_string(@mutable writer, @mutable buffer[..], "u64") == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 7u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_string(@mutable writer, @mutable buffer[..], "'a");
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_string(@mutable writer, @mutable buffer[..], "u64");
     // realization_callables: 2 entries (Machine -> Scalar(Boolean), Boundary -> Structural(42))
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 11u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 100u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 12u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 101u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 42u64) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 11u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 100u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 12u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 101u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 3u8);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 42u64);
     // schemas: 1 entry (Finite with finite_tuples = Some([[1, 2]]))
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 20u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 21u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 22u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 23u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 24u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 20u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 21u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 22u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 23u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 24u32);
     // definition bytes (2 bytes)
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
     // kind = Finite (2), lifetime_parameter_count = 1, parameter_kinds bytes (1 byte)
     let schema_kind_offset: u64 = writer.offset;
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8) == |codec|::CODEC_OK);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 0u8);
     // finite_tuples: Some([[1, 2]])
     let finite_tuples_flag_offset: u64 = writer.offset;
-    require_true(|wire|::write_bool(@mutable writer, @mutable buffer[..], true) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], true);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
     // static_applications: 1 entry with commitment and 3 ReachArguments (Type, Machine, Conformance)
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 30u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 31u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 32u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 200u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_bool(@mutable writer, @mutable buffer[..], true) == |codec|::CODEC_OK);
-    write_digest_bytes(@mutable writer, @mutable buffer[..], 11u8);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 40u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 41u32) == |codec|::CODEC_OK);
-    write_digest_bytes(@mutable writer, @mutable buffer[..], 22u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 30u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 31u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 32u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 200u64);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], true);
+    |support|::put_filled_digest(@mutable writer, @mutable buffer[..], 11u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 3u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 0u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 40u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 3u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 41u32);
+    |support|::put_filled_digest(@mutable writer, @mutable buffer[..], 22u8);
     let reach_argument_tag_offset: u64 = writer.offset;
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 4u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 42u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 43u32) == |codec|::CODEC_OK);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 4u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 42u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 43u32);
     // rows: 2 entries (one with Some(realization_callable_identity), one with None)
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 50u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 51u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 52u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 53u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 54u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 55u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_bool(@mutable writer, @mutable buffer[..], true) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 56u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 60u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 61u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 62u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 64u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 65u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_bool(@mutable writer, @mutable buffer[..], false) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 50u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 51u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 52u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 53u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 54u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 55u32);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], true);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 56u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 60u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 61u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 62u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 64u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 65u32);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], false);
     // report_fingerprint + 32-byte commitment
-    require_true(|wire|::write_u64(@mutable writer, @mutable buffer[..], 500u64) == |codec|::CODEC_OK);
-    write_digest_bytes(@mutable writer, @mutable buffer[..], 33u8);
+    |support|::put_u64(@mutable writer, @mutable buffer[..], 500u64);
+    |support|::put_filled_digest(@mutable writer, @mutable buffer[..], 33u8);
     let app0_end: u64 = writer.offset;
 
     // --- Application 1 (same owner & declaration, strictly higher fingerprint) ---
     let app1_owner_offset: u64 = writer.offset;
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 9u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 10u64);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 3u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 9u32);
+    |support|::put_zero_u32s(@mutable writer, @mutable buffer[..], 6u64);
     let app1_fingerprint_offset: u64 = writer.offset;
-    require_true(|wire|::write_u64(@mutable writer, @mutable buffer[..], 501u64) == |codec|::CODEC_OK);
-    write_digest_bytes(@mutable writer, @mutable buffer[..], 44u8);
+    |support|::put_u64(@mutable writer, @mutable buffer[..], 501u64);
+    |support|::put_filled_digest(@mutable writer, @mutable buffer[..], 44u8);
     let total_length: u64 = writer.offset;
     match total_length >= 2u64 && total_length <= buffer.length && app1_fingerprint_offset < buffer.length && app1_owner_offset < buffer.length
             && reach_argument_tag_offset < buffer.length && finite_tuples_flag_offset < buffer.length && schema_kind_offset < buffer.length && parameter_kind_offset < buffer.length {
@@ -296,12 +225,12 @@ public machine test_closed_conformance_catalog_rows_and_rejections()
                 1u64,
                 @mutable rows[..]
             );
-            require_true(decoded.status == |codec|::CODEC_OK && decoded.application_count == 2u64 && decoded.next_offset == total_length);
-            require_true(rows[0].start_offset == app0_start && rows[0].end_offset == app0_end);
-            require_true(rows[0].owner == 10u64 && rows[0].declaration_identity == 3u32 && rows[0].trait_identity == 7u32 && rows[0].report_fingerprint == 500u64);
-            require_true(rows[0].realization_callable_count == 2u64 && rows[0].schema_count == 1u64 && rows[0].static_application_count == 1u64
+            |support|::require_true(decoded.status == |codec|::CODEC_OK && decoded.application_count == 2u64 && decoded.next_offset == total_length);
+            |support|::require_true(rows[0].start_offset == app0_start && rows[0].end_offset == app0_end);
+            |support|::require_true(rows[0].owner == 10u64 && rows[0].declaration_identity == 3u32 && rows[0].trait_identity == 7u32 && rows[0].report_fingerprint == 500u64);
+            |support|::require_true(rows[0].realization_callable_count == 2u64 && rows[0].schema_count == 1u64 && rows[0].static_application_count == 1u64
                 && rows[0].row_count == 2u64);
-            require_true(rows[1].start_offset == app0_end && rows[1].end_offset == total_length && rows[1].owner == 10u64 && rows[1].trait_identity == 9u32
+            |support|::require_true(rows[1].start_offset == app0_end && rows[1].end_offset == total_length && rows[1].owner == 10u64 && rows[1].trait_identity == 9u32
                 && rows[1].report_fingerprint == 501u64);
 
             // Output buffer too small refuses cleanly without advancing offset.
@@ -310,7 +239,7 @@ public machine test_closed_conformance_catalog_rows_and_rejections()
                 1u64,
                 @mutable rows[0..1]
             );
-            require_true(too_small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && too_small.application_count == 0u64 && too_small.next_offset == 1u64);
+            |support|::require_true(too_small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && too_small.application_count == 0u64 && too_small.next_offset == 1u64);
 
             // Truncated by 1 byte refuses cleanly.
             let truncated_length: u64 = total_length - 1u64;
@@ -319,26 +248,20 @@ public machine test_closed_conformance_catalog_rows_and_rejections()
                 1u64,
                 @mutable rows[..]
             );
-            require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.application_count == 0u64 && truncated.next_offset == 1u64);
+            |support|::require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.application_count == 0u64 && truncated.next_offset == 1u64);
 
             // Non-increasing fingerprint for same (owner, declaration) fails canonical order.
             let saved_fingerprint_byte: u8 = buffer[app1_fingerprint_offset];
-            match saved_fingerprint_byte >= 1u8 {
-                true -> {
-                    buffer[app1_fingerprint_offset] = saved_fingerprint_byte - 1u8;
-                    let bad_fingerprint_order: |catalog|::ClosedConformanceCatalogResult = |catalog|::decode_closed_conformance_catalog(
-                        @buffer[0..total_length],
-                        1u64,
-                        @mutable rows[..]
-                    );
-                    require_true(bad_fingerprint_order.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && bad_fingerprint_order.application_count == 0u64
-                        && bad_fingerprint_order.next_offset == 1u64);
-                    buffer[app1_fingerprint_offset] = saved_fingerprint_byte;
-                },
-                false -> {
-                    crash Trap;
-                }
-            };
+            |support|::require_true(saved_fingerprint_byte >= 1u8);
+            buffer[app1_fingerprint_offset] = saved_fingerprint_byte - 1u8;
+            let bad_fingerprint_order: |catalog|::ClosedConformanceCatalogResult = |catalog|::decode_closed_conformance_catalog(
+                @buffer[0..total_length],
+                1u64,
+                @mutable rows[..]
+            );
+            |support|::require_true(bad_fingerprint_order.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && bad_fingerprint_order.application_count == 0u64
+                && bad_fingerprint_order.next_offset == 1u64);
+            buffer[app1_fingerprint_offset] = saved_fingerprint_byte;
 
             // Decreasing owner fails canonical order; zero owner fails zero identity.
             buffer[app1_owner_offset] = 9u8;
@@ -347,31 +270,31 @@ public machine test_closed_conformance_catalog_rows_and_rejections()
                 1u64,
                 @mutable rows[..]
             );
-            require_true(bad_owner_order.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            |support|::require_true(bad_owner_order.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
             buffer[app1_owner_offset] = 0u8;
             let zero_owner: |catalog|::ClosedConformanceCatalogResult = |catalog|::decode_closed_conformance_catalog(
                 @buffer[0..total_length],
                 1u64,
                 @mutable rows[..]
             );
-            require_true(zero_owner.status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+            |support|::require_true(zero_owner.status == |codec|::CODEC_ERR_ZERO_IDENTITY);
             buffer[app1_owner_offset] = 10u8;
 
             // Invalid tags and booleans fail closed.
             buffer[reach_argument_tag_offset] = 5u8;
-            require_true(|catalog|::decode_closed_conformance_catalog(@buffer[0..total_length], 1u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+            |support|::require_true(|catalog|::decode_closed_conformance_catalog(@buffer[0..total_length], 1u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
             buffer[reach_argument_tag_offset] = 4u8;
 
             buffer[finite_tuples_flag_offset] = 2u8;
-            require_true(|catalog|::decode_closed_conformance_catalog(@buffer[0..total_length], 1u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
+            |support|::require_true(|catalog|::decode_closed_conformance_catalog(@buffer[0..total_length], 1u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
             buffer[finite_tuples_flag_offset] = 1u8;
 
             buffer[schema_kind_offset] = 0u8;
-            require_true(|catalog|::decode_closed_conformance_catalog(@buffer[0..total_length], 1u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+            |support|::require_true(|catalog|::decode_closed_conformance_catalog(@buffer[0..total_length], 1u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
             buffer[schema_kind_offset] = 2u8;
 
             buffer[parameter_kind_offset] = 5u8;
-            require_true(|catalog|::decode_closed_conformance_catalog(@buffer[0..total_length], 1u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+            |support|::require_true(|catalog|::decode_closed_conformance_catalog(@buffer[0..total_length], 1u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
         },
         false -> {
             crash Trap;
@@ -390,65 +313,53 @@ public machine test_operation_crash_contracts_rows_and_rejections()
     mutable buffer: [u8; 256];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     // 2 operation crash contracts.
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
 
     // Contract 0: machine=1, operation=10, published=[Trap:[Truth], Abort:[Atom(7), Atom(8)]], continuations=[]
     let contract0_start: u64 = writer.offset;
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64) == |codec|::CODEC_OK);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 1u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 10u64);
     // published_routes: 2 buckets
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
     // Bucket 0: Trap (1), 1 guard: Truth (0)
     let bucket0_cause_offset: u64 = writer.offset;
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
     let bucket0_guard_offset: u64 = writer.offset;
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8) == |codec|::CODEC_OK);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 0u8);
     // Bucket 1: Abort (2), 2 predicate guards: Atom(7), Atom(8)
     let bucket1_cause_offset: u64 = writer.offset;
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
     write_atom_proposition(@mutable writer, @mutable buffer[..], 7u64);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
     let second_atom_start: u64 = writer.offset;
     mutable second_atom_id_offset: u64 = 0u64;
-    match second_atom_start <= 240u64 {
-        true -> {
-            second_atom_id_offset = second_atom_start + 5u64;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    |support|::require_in_bounds(second_atom_start, 240u64);
+    second_atom_id_offset = second_atom_start + 5u64;
     write_atom_proposition(@mutable writer, @mutable buffer[..], 8u64);
     // crash_continuations: 0 buckets (valid!)
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
     let contract0_end: u64 = writer.offset;
 
     // Contract 1: machine=1, operation=20, published=[Trap:[Predicate(Truth)]], continuations=[Abort:[Truth]]
     let contract1_start: u64 = writer.offset;
     mutable contract1_operation_offset: u64 = 0u64;
-    match contract1_start <= 240u64 {
-        true -> {
-            contract1_operation_offset = contract1_start + 8u64;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 20u64) == |codec|::CODEC_OK);
+    |support|::require_in_bounds(contract1_start, 240u64);
+    contract1_operation_offset = contract1_start + 8u64;
+    |support|::put_id(@mutable writer, @mutable buffer[..], 1u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 20u64);
     let contract1_published_count_offset: u64 = writer.offset;
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    write_truth_proposition(@mutable writer, @mutable buffer[..]);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_truth_proposition(@mutable writer, @mutable buffer[..]);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 0u8);
     let total_length: u64 = writer.offset;
     let second_atom_id_index: u64 = second_atom_id_offset;
     let contract1_operation_index: u64 = contract1_operation_offset;
@@ -463,11 +374,11 @@ public machine test_operation_crash_contracts_rows_and_rejections()
                 @mutable rows[..],
                 true
             );
-            require_true(decoded.status == |codec|::CODEC_OK && decoded.contract_count == 2u64 && decoded.next_offset == total_length);
-            require_true(rows[0].start_offset == contract0_start && rows[0].end_offset == contract0_end);
-            require_true(rows[0].machine_id == 1u64 && rows[0].operation_id == 10u64 && rows[0].published_bucket_count == 2u64 && rows[0].continuation_bucket_count == 0u64);
-            require_true(rows[1].start_offset == contract0_end && rows[1].end_offset == total_length);
-            require_true(rows[1].machine_id == 1u64 && rows[1].operation_id == 20u64 && rows[1].published_bucket_count == 1u64 && rows[1].continuation_bucket_count == 1u64);
+            |support|::require_true(decoded.status == |codec|::CODEC_OK && decoded.contract_count == 2u64 && decoded.next_offset == total_length);
+            |support|::require_true(rows[0].start_offset == contract0_start && rows[0].end_offset == contract0_end);
+            |support|::require_true(rows[0].machine_id == 1u64 && rows[0].operation_id == 10u64 && rows[0].published_bucket_count == 2u64 && rows[0].continuation_bucket_count == 0u64);
+            |support|::require_true(rows[1].start_offset == contract0_end && rows[1].end_offset == total_length);
+            |support|::require_true(rows[1].machine_id == 1u64 && rows[1].operation_id == 20u64 && rows[1].published_bucket_count == 1u64 && rows[1].continuation_bucket_count == 1u64);
 
             // Output buffer too small refuses cleanly.
             let too_small: |catalog|::OperationCrashContractsResult = |catalog|::decode_operation_crash_contracts(
@@ -476,32 +387,32 @@ public machine test_operation_crash_contracts_rows_and_rejections()
                 @mutable rows[0..1],
                 true
             );
-            require_true(too_small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && too_small.contract_count == 0u64 && too_small.next_offset == 0u64);
+            |support|::require_true(too_small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && too_small.contract_count == 0u64 && too_small.next_offset == 0u64);
 
             // Duplicate consecutive predicate guard fails canonical order.
             buffer[second_atom_id_index] = 7u8;
-            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            |support|::require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
             buffer[second_atom_id_index] = 6u8;
-            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            |support|::require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
             buffer[second_atom_id_index] = 8u8;
 
             // Duplicate bucket cause (Trap, Trap) fails canonical order; invalid cause (3) fails invalid tag.
             buffer[bucket1_cause_offset] = 1u8;
-            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            |support|::require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
             buffer[bucket1_cause_offset] = 3u8;
-            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_INVALID_TAG);
+            |support|::require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_INVALID_TAG);
             buffer[bucket1_cause_offset] = 2u8;
 
             // Invalid guard tag fails invalid tag.
             buffer[bucket0_guard_offset] = 2u8;
-            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_INVALID_TAG);
+            |support|::require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_INVALID_TAG);
             buffer[bucket0_guard_offset] = 0u8;
 
             // Non-increasing (machine, operation) fails canonical order; zero operation ID fails zero identity.
             buffer[contract1_operation_index] = 10u8;
-            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            |support|::require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
             buffer[contract1_operation_index] = 0u8;
-            require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+            |support|::require_true(|catalog|::decode_operation_crash_contracts(@buffer[0..total_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
             buffer[contract1_operation_index] = 20u8;
         },
         false -> {
@@ -510,53 +421,41 @@ public machine test_operation_crash_contracts_rows_and_rejections()
     };
 
     // Empty published_routes fails canonical order (tested via fresh 1-contract payload).
-    require_true(bucket0_cause_offset < 256u64 && contract1_published_count_offset < 256u64);
+    |support|::require_true(bucket0_cause_offset < 256u64 && contract1_published_count_offset < 256u64);
     mutable empty_published_buffer: [u8; 32];
     mutable empty_published_writer: |wire|::WireWriter = |wire|::writer_new();
-    require_true(|wire|::write_u32(@mutable empty_published_writer, @mutable empty_published_buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable empty_published_writer, @mutable empty_published_buffer[..], 1u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable empty_published_writer, @mutable empty_published_buffer[..], 10u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable empty_published_writer, @mutable empty_published_buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable empty_published_writer, @mutable empty_published_buffer[..], 0u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable empty_published_writer, @mutable empty_published_buffer[..], 1u32);
+    |support|::put_id(@mutable empty_published_writer, @mutable empty_published_buffer[..], 1u64);
+    |support|::put_id(@mutable empty_published_writer, @mutable empty_published_buffer[..], 10u64);
+    |support|::put_u32(@mutable empty_published_writer, @mutable empty_published_buffer[..], 0u32);
+    |support|::put_u32(@mutable empty_published_writer, @mutable empty_published_buffer[..], 0u32);
     let empty_published_length: u64 = empty_published_writer.offset;
-    match empty_published_length <= empty_published_buffer.length {
-        true -> {
-            let empty_published_result: |catalog|::OperationCrashContractsResult = |catalog|::decode_operation_crash_contracts(
-                @empty_published_buffer[0..empty_published_length],
-                0u64,
-                @mutable rows[..],
-                true
-            );
-            require_true(empty_published_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && empty_published_result.contract_count == 0u64
-                && empty_published_result.next_offset == 0u64);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    |support|::require_in_bounds(empty_published_length, empty_published_buffer.length);
+    let empty_published_result: |catalog|::OperationCrashContractsResult = |catalog|::decode_operation_crash_contracts(
+        @empty_published_buffer[0..empty_published_length],
+        0u64,
+        @mutable rows[..],
+        true
+    );
+    |support|::require_true(empty_published_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && empty_published_result.contract_count == 0u64
+        && empty_published_result.next_offset == 0u64);
 
     // Truth combined with another guard fails canonical order.
     mutable truth_pair_buffer: [u8; 64];
     mutable truth_pair_writer: |wire|::WireWriter = |wire|::writer_new();
-    require_true(|wire|::write_u32(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 1u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 10u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 0u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 1u8) == |codec|::CODEC_OK);
-    write_truth_proposition(@mutable truth_pair_writer, @mutable truth_pair_buffer[..]);
-    require_true(|wire|::write_u32(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 0u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 1u32);
+    |support|::put_id(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 1u64);
+    |support|::put_id(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 10u64);
+    |support|::put_u32(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 1u32);
+    |support|::put_u8(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 1u8);
+    |support|::put_u32(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 2u32);
+    |support|::put_u8(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 0u8);
+    |support|::put_u8(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 1u8);
+    |support|::put_truth_proposition(@mutable truth_pair_writer, @mutable truth_pair_buffer[..]);
+    |support|::put_u32(@mutable truth_pair_writer, @mutable truth_pair_buffer[..], 0u32);
     let truth_pair_length: u64 = truth_pair_writer.offset;
-    match truth_pair_length <= truth_pair_buffer.length {
-        true -> {
-            require_true(|catalog|::decode_operation_crash_contracts(@truth_pair_buffer[0..truth_pair_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    |support|::require_in_bounds(truth_pair_length, truth_pair_buffer.length);
+    |support|::require_true(|catalog|::decode_operation_crash_contracts(@truth_pair_buffer[0..truth_pair_length], 0u64, @mutable rows[..], true).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
 }
 
 // ============================================================================
@@ -570,85 +469,86 @@ public machine test_float_meaning_catalogs_and_rejections()
     mutable buffer: [u8; 320];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     // 3 projections
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 3u32);
 
     // Projection 0: TransitionalInput(id=0, Binary32), Meaning32
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
     let transitional_id_offset: u64 = writer.offset;
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    write_zero_bytes(@mutable writer, @mutable buffer[..], 0u64, 38u64);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_repeated_byte(@mutable writer, @mutable buffer[..], 0u8, 38u64);
 
     // Projection 1: DirectStructuralLeaf(owner=5, root=6, path=[Field(9)], Binary64), Meaning64
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 9u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 5u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 6u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 9u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    write_zero_bytes(@mutable writer, @mutable buffer[..], 0u64, 38u64);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 9u8);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 5u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 6u64);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 9u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_repeated_byte(@mutable writer, @mutable buffer[..], 0u8, 38u64);
 
     // Projection 2: SemanticApplication(FromInteger(signed=1, width=32), ver=1, digest, Binary64, [Format(Binary64), Meaning(0)])
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 10u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 10u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
     let carrier_width_offset: u64 = writer.offset;
-    require_true(|wire|::write_u64(@mutable writer, @mutable buffer[..], 32u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u16(@mutable writer, @mutable buffer[..], 1u16) == |codec|::CODEC_OK);
-    write_digest_bytes(@mutable writer, @mutable buffer[..], 5u8);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    write_zero_bytes(@mutable writer, @mutable buffer[..], 0u64, 38u64);
+    |support|::put_u64(@mutable writer, @mutable buffer[..], 32u64);
+    |support|::put_u16(@mutable writer, @mutable buffer[..], 1u16);
+    |support|::put_filled_digest(@mutable writer, @mutable buffer[..], 5u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_repeated_byte(@mutable writer, @mutable buffer[..], 0u8, 38u64);
 
     // 2 equalities: (0, 0 <= 1) and (1, 1 <= 2)
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
     let first_equality_left_offset: u64 = writer.offset;
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
     let second_equality_id_offset: u64 = writer.offset;
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
     let total_length: u64 = writer.offset;
     match total_length <= buffer.length && first_equality_left_offset < buffer.length && second_equality_id_offset < buffer.length && carrier_width_offset < buffer.length
             && transitional_id_offset < buffer.length {
         true -> {
             let decoded: |catalog|::FloatMeaningCatalogResult = |catalog|::decode_float_meaning_catalogs(@buffer[0..total_length], 0u64);
-            require_true(decoded.status == |codec|::CODEC_OK && decoded.projection_count == 3u64 && decoded.equality_count == 2u64 && decoded.next_offset == total_length);
+            |support|::require_true(decoded.status == |codec|::CODEC_OK && decoded.projection_count == 3u64 && decoded.equality_count == 2u64
+                && decoded.next_offset == total_length);
 
             // Equality left > right rejected.
             buffer[first_equality_left_offset] = 2u8;
-            require_true(|catalog|::decode_float_meaning_catalogs(@buffer[0..total_length], 0u64).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            |support|::require_true(|catalog|::decode_float_meaning_catalogs(@buffer[0..total_length], 0u64).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
             buffer[first_equality_left_offset] = 0u8;
 
             // Non-dense equality ID rejected.
             buffer[second_equality_id_offset] = 2u8;
-            require_true(|catalog|::decode_float_meaning_catalogs(@buffer[0..total_length], 0u64).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            |support|::require_true(|catalog|::decode_float_meaning_catalogs(@buffer[0..total_length], 0u64).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
             buffer[second_equality_id_offset] = 1u8;
 
             // Zero integer carrier width rejected.
             buffer[carrier_width_offset] = 0u8;
-            require_true(|catalog|::decode_float_meaning_catalogs(@buffer[0..total_length], 0u64).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+            |support|::require_true(|catalog|::decode_float_meaning_catalogs(@buffer[0..total_length], 0u64).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
             buffer[carrier_width_offset] = 32u8;
 
             // Non-first-use transitional input ID rejected.
             buffer[transitional_id_offset] = 1u8;
-            require_true(|catalog|::decode_float_meaning_catalogs(@buffer[0..total_length], 0u64).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            |support|::require_true(|catalog|::decode_float_meaning_catalogs(@buffer[0..total_length], 0u64).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
             buffer[transitional_id_offset] = 0u8;
         },
         false -> {
@@ -659,26 +559,20 @@ public machine test_float_meaning_catalogs_and_rejections()
     // Empty DirectStructuralLeaf path rejected with MALFORMED_PROPOSITION.
     mutable empty_leaf: [u8; 96];
     mutable leaf_writer: |wire|::WireWriter = |wire|::writer_new();
-    require_true(|wire|::write_u32(@mutable leaf_writer, @mutable empty_leaf[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable leaf_writer, @mutable empty_leaf[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable leaf_writer, @mutable empty_leaf[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable leaf_writer, @mutable empty_leaf[..], 9u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable leaf_writer, @mutable empty_leaf[..], 5u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable leaf_writer, @mutable empty_leaf[..], 6u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable leaf_writer, @mutable empty_leaf[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable leaf_writer, @mutable empty_leaf[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable leaf_writer, @mutable empty_leaf[..], 2u8) == |codec|::CODEC_OK);
-    write_zero_bytes(@mutable leaf_writer, @mutable empty_leaf[..], 0u64, 38u64);
-    require_true(|wire|::write_u32(@mutable leaf_writer, @mutable empty_leaf[..], 0u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable leaf_writer, @mutable empty_leaf[..], 1u32);
+    |support|::put_u32(@mutable leaf_writer, @mutable empty_leaf[..], 0u32);
+    |support|::put_u8(@mutable leaf_writer, @mutable empty_leaf[..], 1u8);
+    |support|::put_u8(@mutable leaf_writer, @mutable empty_leaf[..], 9u8);
+    |support|::put_id(@mutable leaf_writer, @mutable empty_leaf[..], 5u64);
+    |support|::put_id(@mutable leaf_writer, @mutable empty_leaf[..], 6u64);
+    |support|::put_u32(@mutable leaf_writer, @mutable empty_leaf[..], 0u32);
+    |support|::put_u8(@mutable leaf_writer, @mutable empty_leaf[..], 2u8);
+    |support|::put_u8(@mutable leaf_writer, @mutable empty_leaf[..], 2u8);
+    |support|::put_repeated_byte(@mutable leaf_writer, @mutable empty_leaf[..], 0u8, 38u64);
+    |support|::put_u32(@mutable leaf_writer, @mutable empty_leaf[..], 0u32);
     let leaf_length: u64 = leaf_writer.offset;
-    match leaf_length <= empty_leaf.length {
-        true -> {
-            require_true(|catalog|::decode_float_meaning_catalogs(@empty_leaf[0..leaf_length], 0u64).status == |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    |support|::require_in_bounds(leaf_length, empty_leaf.length);
+    |support|::require_true(|catalog|::decode_float_meaning_catalogs(@empty_leaf[0..leaf_length], 0u64).status == |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
 }
 
 // ============================================================================
@@ -693,129 +587,129 @@ public machine test_proof_declarations_and_evidence_roundtrip()
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
     // 2. scalar_predicate_definitions: 2 rows (plain + erased type telescope)
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
     // Row 0: declaration=2, 1 parameter (id=100, Boolean, qual=0), body=Truth
     let declaration_offset: u64 = writer.offset;
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 100u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u64(@mutable writer, @mutable buffer[..], 0u64) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 100u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u64(@mutable writer, @mutable buffer[..], 0u64);
     let body_tag_offset: u64 = writer.offset;
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    write_truth_proposition(@mutable writer, @mutable buffer[..]);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_truth_proposition(@mutable writer, @mutable buffer[..]);
     // Row 1: declaration=5, type_parameters=[0], 1 parameter, body=TypeParameter(0)
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 5u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
     let ordinal_offset: u64 = writer.offset;
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 101u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u64(@mutable writer, @mutable buffer[..], 0u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 101u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u64(@mutable writer, @mutable buffer[..], 0u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
     let type_parameter_slot_offset: u64 = writer.offset;
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
 
     let proof_start: u64 = writer.offset;
     // 1. proposition_declarations: 1 row
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_string(@mutable writer, @mutable buffer[..], "Sorted") == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_string(@mutable writer, @mutable buffer[..], "T") == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_string(@mutable writer, @mutable buffer[..], "N") == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_string(@mutable writer, @mutable buffer[..], "u64") == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_string(@mutable writer, @mutable buffer[..], "Proof") == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 10u64);
+    |support|::put_string(@mutable writer, @mutable buffer[..], "Sorted");
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_string(@mutable writer, @mutable buffer[..], "T");
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_string(@mutable writer, @mutable buffer[..], "N");
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 4u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_string(@mutable writer, @mutable buffer[..], "u64");
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_string(@mutable writer, @mutable buffer[..], "Proof");
 
     // 3. proposition_applications: 1 row
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 20u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 20u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 10u64);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
     // BinderArgument 0: Type, direct index 3
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32) == |codec|::CODEC_OK);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 0u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 3u32);
     // BinderArgument 1: Const, evidence projection
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 30u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 6u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 7u32) == |codec|::CODEC_OK);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 30u64);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 6u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 7u32);
     // arguments: []
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
     // evidence_interface: Some(Interface)
-    require_true(|wire|::write_bool(@mutable writer, @mutable buffer[..], true) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 8u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], true);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 8u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
 
     // 4. evidence_terms: 1 row
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 30u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 20u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 8u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 30u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 20u64);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 8u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
 
     // 5. evidence_contract_lanes: 1 row with Parameter(path=[Referent]) + Result
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 40u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 30u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_bool(@mutable writer, @mutable buffer[..], false) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_bool(@mutable writer, @mutable buffer[..], true) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 40u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 30u64);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], false);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], true);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
     let path_segment_tag_offset: u64 = writer.offset;
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 3u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
     let total_length: u64 = writer.offset;
     match total_length <= buffer.length && declaration_offset < buffer.length && body_tag_offset < buffer.length && ordinal_offset < buffer.length
             && type_parameter_slot_offset < buffer.length && path_segment_tag_offset < buffer.length {
         true -> {
             let decoded: |catalog|::ProofDeclarationsAndEvidenceResult = read_proofs(@buffer[0..total_length], proof_start);
-            require_true(decoded.status == |codec|::CODEC_OK && decoded.next_offset == total_length);
-            require_true(decoded.proposition_declaration_count == 1u64 && decoded.scalar_predicate_count == 2u64 && decoded.proposition_application_count == 1u64);
-            require_true(decoded.evidence_term_count == 1u64 && decoded.evidence_contract_lane_count == 1u64);
+            |support|::require_true(decoded.status == |codec|::CODEC_OK && decoded.next_offset == total_length);
+            |support|::require_true(decoded.proposition_declaration_count == 1u64 && decoded.scalar_predicate_count == 2u64 && decoded.proposition_application_count == 1u64);
+            |support|::require_true(decoded.evidence_term_count == 1u64 && decoded.evidence_contract_lane_count == 1u64);
 
             // An absent declaration cannot introduce another record layout.
             buffer[declaration_offset] = 0u8;
-            require_true(read_proofs(@buffer[0..total_length], proof_start).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+            |support|::require_true(read_proofs(@buffer[0..total_length], proof_start).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
             buffer[declaration_offset] = 2u8;
 
             buffer[body_tag_offset] = 0u8;
-            require_true(read_proofs(@buffer[0..total_length], proof_start).status == |codec|::CODEC_ERR_INVALID_TAG);
+            |support|::require_true(read_proofs(@buffer[0..total_length], proof_start).status == |codec|::CODEC_ERR_INVALID_TAG);
             buffer[body_tag_offset] = 2u8;
-            require_true(read_proofs(@buffer[0..total_length], proof_start).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+            |support|::require_true(read_proofs(@buffer[0..total_length], proof_start).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
             buffer[body_tag_offset] = 1u8;
 
             buffer[ordinal_offset] = 2u8;
-            require_true(read_proofs(@buffer[0..total_length], proof_start).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+            |support|::require_true(read_proofs(@buffer[0..total_length], proof_start).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
             buffer[ordinal_offset] = 0u8;
 
             // TypeParameter slot not present in telescope is refused.
             buffer[type_parameter_slot_offset] = 1u8;
-            require_true(read_proofs(@buffer[0..total_length], proof_start).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+            |support|::require_true(read_proofs(@buffer[0..total_length], proof_start).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
             buffer[type_parameter_slot_offset] = 0u8;
 
             // AllElements (10) is forbidden in operand structural paths.
             buffer[path_segment_tag_offset] = 10u8;
-            require_true(read_proofs(@buffer[0..total_length], proof_start).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+            |support|::require_true(read_proofs(@buffer[0..total_length], proof_start).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
         },
         false -> {
             crash Trap;
@@ -836,219 +730,202 @@ public machine test_combined_nonempty_catalogs_and_suspension_validation()
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
     // Section 1: 1 float projection (ExactBinary32Literal) + 1 equality (0, 0 <= 0)
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1065353216u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    write_zero_bytes(@mutable writer, @mutable buffer[..], 0u64, 38u64);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1065353216u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_repeated_byte(@mutable writer, @mutable buffer[..], 0u8, 38u64);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_zero_u32s(@mutable writer, @mutable buffer[..], 3u64);
 
     // Empty scalar predicate list.
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
     // Section 7: suspension_call_plan_count=1, 1 call site (Callable target), 1 call plan with 1 retained loan
     let suspension_start: u64 = writer.offset;
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
     // call_sites: 1 entry
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 2u64) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 1u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 2u64);
     let site_target_tag_offset: u64 = writer.offset;
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 6u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 3u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 4u64) == |codec|::CODEC_OK);
-    write_digest_bytes(@mutable writer, @mutable buffer[..], 9u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 6u8);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 3u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 4u64);
+    |support|::put_filled_digest(@mutable writer, @mutable buffer[..], 9u8);
     // call_plans: 1 entry
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 2u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 3u64) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 1u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 2u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 3u64);
     // live_value_count=1, live_values=[Structural(place=7, Owned, []), StructuralType(8), Local, claims=[10, 12], Retained(slot=1, gen=1, count=1)]
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 7u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 8u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 12u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 7u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 8u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 3u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 10u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 12u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
     let retained_generation_offset: u64 = writer.offset;
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
     // loans: paths=[Referent], value_links=[(1,1)], supplier_links=[], input_links=[], occurrences=[DirectRoot]
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 3u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
     // Occurrence 0: Reference(5,6,7,Owned,span(1,1,1)), RetainedOwner(0), DirectRoot(1), parent=(0,0), suppliers=empty, inputs=empty, Owned(1), active=false
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 5u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 6u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 7u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_bool(@mutable writer, @mutable buffer[..], false) == |codec|::CODEC_OK);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 5u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 6u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 7u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_zero_u32s(@mutable writer, @mutable buffer[..], 8u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], false);
     let suspension_end: u64 = writer.offset;
 
     mutable proof: u64 = writer.offset;
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
+    |support|::put_zero_u32s(@mutable writer, @mutable buffer[..], 4u64);
 
     // Section 4: 1 proof_output_call with static dispatch, scalar result, cleanup runtime call, 1 arg, 1 output
     let output_calls_start: u64 = writer.offset;
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 7u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 7u64);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 4u32);
     // static_requirement_dispatch = Some
-    require_true(|wire|::write_bool(@mutable writer, @mutable buffer[..], true) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u64(@mutable writer, @mutable buffer[..], 99u64) == |codec|::CODEC_OK);
-    write_digest_bytes(@mutable writer, @mutable buffer[..], 1u8);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 8u64) == |codec|::CODEC_OK);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], true);
+    |support|::put_u64(@mutable writer, @mutable buffer[..], 99u64);
+    |support|::put_filled_digest(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 3u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 4u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 5u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 8u64);
     // runtime_result = Some(Scalar(Boolean))
-    require_true(|wire|::write_bool(@mutable writer, @mutable buffer[..], true) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], true);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
     // runtime_call = Some(Cleanup(edge=9, ordinal=1), Runtime(contract=10, callee=11))
-    require_true(|wire|::write_bool(@mutable writer, @mutable buffer[..], true) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 9u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 11u64) == |codec|::CODEC_OK);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], true);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 3u8);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 9u64);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 10u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 11u64);
     // evidence_arguments: 1 row
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 12u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 13u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 14u64) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 12u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 13u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 14u64);
     // outputs: 1 row at position 0
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
     let output_position_offset: u64 = writer.offset;
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_string(@mutable writer, @mutable buffer[..], "out") == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 15u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_bool(@mutable writer, @mutable buffer[..], true) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 16u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 17u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_bool(@mutable writer, @mutable buffer[..], true) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_bool(@mutable writer, @mutable buffer[..], false) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_string(@mutable writer, @mutable buffer[..], "out");
+    |support|::put_id(@mutable writer, @mutable buffer[..], 15u64);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], true);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 16u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 17u64);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], true);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], false);
     let output_calls_end: u64 = writer.offset;
 
     // Section 5: 1 proof_recursive_component
     let recursive_start: u64 = writer.offset;
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
     // types: 1 type with 1 field
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 3u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 4u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 5u32);
     // members: 1 member
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 21u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 6u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 7u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 21u64);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 6u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 7u32);
     // edges: 1 transition edge with strict_member_path=["next"]
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 21u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 22u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 8u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u64(@mutable writer, @mutable buffer[..], 0u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_string(@mutable writer, @mutable buffer[..], "next") == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 21u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 22u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 3u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 8u32);
+    |support|::put_u64(@mutable writer, @mutable buffer[..], 0u64);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_string(@mutable writer, @mutable buffer[..], "next");
     let recursive_end: u64 = writer.offset;
 
     // Section 6: 1 minimal closed_conformance_application
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 30u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u64(@mutable writer, @mutable buffer[..], 77u64) == |codec|::CODEC_OK);
-    write_digest_bytes(@mutable writer, @mutable buffer[..], 2u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 30u64);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_zero_u32s(@mutable writer, @mutable buffer[..], 6u64);
+    |support|::put_u64(@mutable writer, @mutable buffer[..], 77u64);
+    |support|::put_filled_digest(@mutable writer, @mutable buffer[..], 2u8);
 
     // Section 8: two headers for machine 1 and a separate row for machine 2
     let invariants_start: u64 = writer.offset;
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 2u64) == |codec|::CODEC_OK);
-    write_truth_proposition(@mutable writer, @mutable buffer[..]);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 100u64) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 3u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 1u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 2u64);
+    |support|::put_truth_proposition(@mutable writer, @mutable buffer[..]);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 2u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 10u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 100u64);
     let second_arrival_edge_offset: u64 = writer.offset;
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 11u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 101u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 3u64) == |codec|::CODEC_OK);
-    write_truth_proposition(@mutable writer, @mutable buffer[..]);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 11u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 101u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 1u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 3u64);
+    |support|::put_truth_proposition(@mutable writer, @mutable buffer[..]);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
     let second_start: u64 = writer.offset;
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 2u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64) == |codec|::CODEC_OK);
-    write_truth_proposition(@mutable writer, @mutable buffer[..]);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 2u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 1u64);
+    |support|::put_truth_proposition(@mutable writer, @mutable buffer[..]);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
     let invariants_end: u64 = writer.offset;
 
     // Section 9: 1 operation_crash_contract (Trap -> [Truth], continuations = [])
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 5u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 1u64);
+    |support|::put_id(@mutable writer, @mutable buffer[..], 5u64);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 0u8);
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32);
     let total_length: u64 = writer.offset;
     match output_calls_end <= buffer.length && recursive_end <= buffer.length && suspension_end <= buffer.length && invariants_end <= buffer.length
             && total_length <= buffer.length && output_position_offset < buffer.length && retained_generation_offset < buffer.length && site_target_tag_offset < buffer.length
@@ -1065,28 +942,28 @@ public machine test_combined_nonempty_catalogs_and_suspension_validation()
                 @mutable scratch[..],
                 @mutable spans[..]
             );
-            require_true(spans[0].start == invariants_start +| 4 && spans[0].end == second_start);
-            require_true(spans[1].start == second_start && spans[1].end == invariants_end);
-            require_true(spans[2].start == 0 && spans[2].end == 0);
-            require_true(combined.status == |codec|::CODEC_OK && combined.next_offset == suspension_end && proof == total_length);
-            require_true(combined.float_meaning_projection_count == 1u64 && combined.float_meaning_equality_count == 1u64);
-            require_true(combined.proof_output_call_count == 1u64 && combined.proof_recursive_component_count == 1u64);
-            require_true(combined.closed_conformance_count == 1u64);
-            require_true(combined.suspension_call_plan_declared_count == 1u32 && combined.suspension_call_site_count == 1u64 && combined.suspension_call_plan_count == 1u64);
-            require_true(combined.scalar_block_invariant_count == 3u64 && combined.scalar_invariant_max_owner == 2u64 && combined.operation_crash_contract_count == 1u64);
+            |support|::require_true(spans[0].start == invariants_start +| 4 && spans[0].end == second_start);
+            |support|::require_true(spans[1].start == second_start && spans[1].end == invariants_end);
+            |support|::require_true(spans[2].start == 0 && spans[2].end == 0);
+            |support|::require_true(combined.status == |codec|::CODEC_OK && combined.next_offset == suspension_end && proof == total_length);
+            |support|::require_true(combined.float_meaning_projection_count == 1u64 && combined.float_meaning_equality_count == 1u64);
+            |support|::require_true(combined.proof_output_call_count == 1u64 && combined.proof_recursive_component_count == 1u64);
+            |support|::require_true(combined.closed_conformance_count == 1u64);
+            |support|::require_true(combined.suspension_call_plan_declared_count == 1u32 && combined.suspension_call_site_count == 1u64 && combined.suspension_call_plan_count == 1u64);
+            |support|::require_true(combined.scalar_block_invariant_count == 3u64 && combined.scalar_invariant_max_owner == 2u64 && combined.operation_crash_contract_count == 1u64);
 
             // Verify individual section sub-slices and targeted rejections.
             let single_output_calls: |catalog|::ProofOutputCallsResult = |catalog|::decode_proof_output_calls(@buffer[0..output_calls_end], output_calls_start);
-            require_true(single_output_calls.status == |codec|::CODEC_OK && single_output_calls.call_count == 1u64 && single_output_calls.next_offset == output_calls_end);
+            |support|::require_true(single_output_calls.status == |codec|::CODEC_OK && single_output_calls.call_count == 1u64 && single_output_calls.next_offset == output_calls_end);
 
             let single_recursive: |catalog|::ProofRecursiveComponentsResult = |catalog|::decode_proof_recursive_components(
                 @buffer[0..recursive_end],
                 recursive_start
             );
-            require_true(single_recursive.status == |codec|::CODEC_OK && single_recursive.component_count == 1u64 && single_recursive.next_offset == recursive_end);
+            |support|::require_true(single_recursive.status == |codec|::CODEC_OK && single_recursive.component_count == 1u64 && single_recursive.next_offset == recursive_end);
 
             let single_suspension: |catalog|::SuspensionCatalogsResult = |catalog|::decode_suspension_catalogs(@buffer[0..suspension_end], suspension_start);
-            require_true(single_suspension.status == |codec|::CODEC_OK && single_suspension.call_site_count == 1u64 && single_suspension.call_plan_count == 1u64
+            |support|::require_true(single_suspension.status == |codec|::CODEC_OK && single_suspension.call_site_count == 1u64 && single_suspension.call_plan_count == 1u64
                 && single_suspension.next_offset == suspension_end);
 
             let decoded_invariants: |catalog|::ScalarBlockInvariantsResult = |catalog|::decode_scalar_block_invariants(
@@ -1094,33 +971,33 @@ public machine test_combined_nonempty_catalogs_and_suspension_validation()
                 invariants_start,
                 @mutable scratch[..]
             );
-            require_true(decoded_invariants.status == |codec|::CODEC_OK && decoded_invariants.invariant_count == 3u64 && decoded_invariants.total_arrival_count == 2u64
+            |support|::require_true(decoded_invariants.status == |codec|::CODEC_OK && decoded_invariants.invariant_count == 3u64 && decoded_invariants.total_arrival_count == 2u64
                 && decoded_invariants.next_offset == invariants_end);
 
             // Non-dense output_position fails canonical order.
             buffer[output_position_offset] = 1u8;
-            require_true(|catalog|::decode_proof_output_calls(@buffer[0..output_calls_end], output_calls_start).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            |support|::require_true(|catalog|::decode_proof_output_calls(@buffer[0..output_calls_end], output_calls_start).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
             buffer[output_position_offset] = 0u8;
 
             // Non-canonical arena handle generation (slot=1, generation=0) fails non-canonical encoding.
             buffer[retained_generation_offset] = 0u8;
-            require_true(|catalog|::decode_suspension_catalogs(@buffer[0..suspension_end], suspension_start).status == |codec|::CODEC_ERR_NON_CANONICAL_ENCODING);
+            |support|::require_true(|catalog|::decode_suspension_catalogs(@buffer[0..suspension_end], suspension_start).status == |codec|::CODEC_ERR_NON_CANONICAL_ENCODING);
             buffer[retained_generation_offset] = 1u8;
 
             // Retired suspension call target tag 3 fails invalid tag.
             buffer[site_target_tag_offset] = 3u8;
-            require_true(|catalog|::decode_suspension_catalogs(@buffer[0..suspension_end], suspension_start).status == |codec|::CODEC_ERR_INVALID_TAG);
+            |support|::require_true(|catalog|::decode_suspension_catalogs(@buffer[0..suspension_end], suspension_start).status == |codec|::CODEC_ERR_INVALID_TAG);
             buffer[site_target_tag_offset] = 6u8;
 
             // Non-increasing arrival EdgeId fails canonical order.
             buffer[second_arrival_edge_offset] = 10u8;
-            require_true(|catalog|::decode_scalar_block_invariants(@buffer[0..invariants_end], invariants_start, @mutable scratch[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+            |support|::require_true(|catalog|::decode_scalar_block_invariants(@buffer[0..invariants_end], invariants_start, @mutable scratch[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
 
             // Length-bomb counts for proposition declarations / applications / evidence terms fail closed immediately.
             let declaration_bomb: [u8; 8] = [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-            require_true(|catalog|::decode_proof_declarations_and_evidence(@declaration_bomb[..], 0u64, @mutable proof).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+            |support|::require_true(|catalog|::decode_proof_declarations_and_evidence(@declaration_bomb[..], 0u64, @mutable proof).status == |codec|::CODEC_ERR_UNEXPECTED_END);
             let huge_bomb: [u8; 4] = [255u8, 255u8, 255u8, 255u8];
-            require_true(|catalog|::decode_proof_declarations_and_evidence(@huge_bomb[..], 0u64, @mutable proof).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+            |support|::require_true(|catalog|::decode_proof_declarations_and_evidence(@huge_bomb[..], 0u64, @mutable proof).status == |codec|::CODEC_ERR_UNEXPECTED_END);
         },
         false -> {
             crash Trap;
@@ -1147,15 +1024,15 @@ public machine test_crash_predicate_order_uses_typed_atoms_and_root_constructors
     {
         mutable bytes: [u8; 40];
         mutable writer: |wire|::WireWriter = |wire|::writer_new();
-        require_true(|wire|::write_u32(@mutable writer, @mutable bytes[..], 1) == |codec|::CODEC_OK);
-        require_true(|wire|::write_u8(@mutable writer, @mutable bytes[..], 1) == |codec|::CODEC_OK);
-        require_true(|wire|::write_u32(@mutable writer, @mutable bytes[..], 2) == |codec|::CODEC_OK);
+        |support|::put_u32(@mutable writer, @mutable bytes[..], 1);
+        |support|::put_u8(@mutable writer, @mutable bytes[..], 1);
+        |support|::put_u32(@mutable writer, @mutable bytes[..], 2);
         predicate(@mutable writer, @mutable bytes[..], first);
         predicate(@mutable writer, @mutable bytes[..], second);
         mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
         let result: |wire|::ReadU64Result = |routes|::read(@mutable reader, @bytes[..]);
-        require_true(result.status == expected);
-        require_true(result.status != |codec|::CODEC_OK || (result.value == 1 && reader.offset == writer.offset));
+        |support|::require_true(result.status == expected);
+        |support|::require_true(result.status != |codec|::CODEC_OK || (result.value == 1 && reader.offset == writer.offset));
     }
 
     machine predicate(
@@ -1165,9 +1042,9 @@ public machine test_crash_predicate_order_uses_typed_atoms_and_root_constructors
     )
         crashes? Trap
     {
-        require_true(|wire|::write_u8(writer, bytes, 1) == |codec|::CODEC_OK);
+        |support|::put_u8(writer, bytes, 1);
         transition atom == 0 {
-            true -> write_truth_proposition(writer, bytes),
+            true -> |support|::put_truth_proposition(writer, bytes),
             false -> write_atom_proposition(writer, bytes, atom)
         }
     }
@@ -1180,7 +1057,7 @@ public machine test_crash_guard_rejects_reversed_equality()
     // One Trap bucket with one predicate. The boolean equality is true == false.
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
     let result: |wire|::ReadU64Result = |routes|::read(@mutable reader, "\x01\0\0\0\x01\x01\0\0\0\x01\x01\0\0\0\x04\x01\0\0\0\x02\x01\x01\0\0\0\x02\0");
-    require_true(result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    |support|::require_true(result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
 }
 
 public machine test_crash_bucket_requires_nonempty_exclusive_guards()
@@ -1201,8 +1078,8 @@ public machine test_crash_bucket_requires_nonempty_exclusive_guards()
         crashes? Trap
     {
         mutable reader: |wire|::WireReader = |wire|::reader_new();
-        require_true(|routes|::read(@mutable reader, bytes).status == expected);
-        require_true(expected != |codec|::CODEC_OK || reader.offset == bytes.length);
+        |support|::require_true(|routes|::read(@mutable reader, bytes).status == expected);
+        |support|::require_true(expected != |codec|::CODEC_OK || reader.offset == bytes.length);
     }
 }
 
