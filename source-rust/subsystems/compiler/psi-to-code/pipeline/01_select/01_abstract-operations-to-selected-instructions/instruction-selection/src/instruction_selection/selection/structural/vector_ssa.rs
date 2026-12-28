@@ -1,4 +1,4 @@
-// First-class Stage 01 SSA lowering for 16-, 32-, and 64-byte SIMD values.
+// First-class Stage 01 SSA lowering for SIMD values and homogeneous vector records.
 //
 // Omega represents packed SIMD values (`Lanes<T, N>`, `[T; N]`) as ordinary
 // structural places in Terminal Psi and `LegalizedScalarFunction`. Without
@@ -7,7 +7,7 @@
 // `LocalStorageSlotId` and round-trips through stack memory.
 //
 // `VectorSsaPlan` pre-classifies every non-escaping, SIMD-participating 16-,
-// 32-, or 64-byte structural place (including `StructuralBlockParameter`s) whose
+// 32-, or 64-byte vector or aggregate of vector chunks whose
 // uses and block-level CPU features admit direct register residency in
 // `VECTOR128`, `VECTOR256`, or `VECTOR512` virtual registers. Promoted places
 // live in `Transport::packed_vectors` (and promoted `StructuralBlockParameter`s
@@ -32,7 +32,9 @@ use semantic_vocabulary::{BlockId, OperationId};
 use target::{Architecture, NativeTarget, X86FeatureSet, X86TargetFeature};
 use terminal_psi::{RecordFieldValue, StructuralAccess};
 
-pub(crate) const MAX_VECTOR_CHUNKS: usize = 4;
+// Bound the scratch buffers shared by emission and edge transport. Only
+// promoted block parameters need a copyable array of value/register pairs.
+pub(crate) const MAX_VECTOR_CHUNKS: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PackedVectorChunk {
@@ -54,6 +56,299 @@ impl VectorSsaSpec {
     }
 }
 
+// Match the register bank required by the selected packed operation. The two
+// F16C conversions share the integer selector but only imply AVX, not AVX2.
+fn packed_transport_feature(kind: &LegalizedScalarInstructionKind) -> Option<X86TargetFeature> {
+    if is_int256_op(kind) {
+        return Some(
+            if matches!(
+                kind,
+                LegalizedScalarInstructionKind::PackedFloatUnary { .. }
+            ) {
+                X86TargetFeature::Avx
+            } else {
+                X86TargetFeature::Avx2
+            },
+        );
+    }
+    is_f32x8_op(kind).then_some(X86TargetFeature::Avx)
+}
+
+fn resolve_slice_bounds(
+    const_u64_values: &mut Vec<(ValueId, u64)>,
+    add_u64_ops: &[(ValueId, ValueId, ValueId)],
+) {
+    // Resolve each sum once, including chains in reverse block order.
+    // Use the sorted operand edges for sparse ValueIds.
+    let mut users = Vec::with_capacity(add_u64_ops.len() * 2);
+    for (index, &(_, left, right)) in add_u64_ops.iter().enumerate() {
+        users.push((left, index));
+        users.push((right, index));
+    }
+    users.sort_unstable();
+    let mut first_operand = vec![None; add_u64_ops.len()];
+    let mut next = 0;
+    while next < const_u64_values.len() {
+        let (value, constant) = const_u64_values[next];
+        next += 1;
+        let start = users.partition_point(|&(operand, _)| operand < value);
+        for &(operand, index) in &users[start..] {
+            if operand != value {
+                break;
+            }
+            if let Some(first) = first_operand[index].replace(constant)
+                && let Some(sum) = constant.checked_add(first)
+            {
+                const_u64_values.push((add_u64_ops[index].0, sum));
+            }
+        }
+    }
+    const_u64_values.sort_unstable_by_key(|&(value, _)| value);
+}
+
+fn is_vector_byte_size(total_bytes: u32) -> bool {
+    select_vector_spec(total_bytes, true, |_| true).is_some()
+}
+
+fn select_vector_spec(
+    total_bytes: u32,
+    prefer_zmm: bool,
+    admits: impl Fn(u32) -> bool,
+) -> Option<VectorSsaSpec> {
+    [64, 32, 16].into_iter().find_map(|chunk_bytes| {
+        (total_bytes != 0
+            && (chunk_bytes != 64 || prefer_zmm)
+            && total_bytes.is_multiple_of(chunk_bytes)
+            && total_bytes / chunk_bytes <= MAX_VECTOR_CHUNKS as u32
+            && admits(chunk_bytes))
+        .then_some(VectorSsaSpec {
+            total_bytes,
+            chunk_bytes,
+        })
+    })
+}
+
+fn vector_record_spec(
+    total_bytes: u32,
+    field_count: usize,
+    admits: impl Fn(u32) -> bool,
+) -> Option<VectorSsaSpec> {
+    select_vector_spec(total_bytes, true, |width| {
+        (total_bytes / width) as usize == field_count && admits(width)
+    })
+}
+
+// Both encoders produce one 16-byte register per channel. In particular
+// RGBA is four XMM outputs even in a block with wider registers. Only the
+// block's proven features authorize the VEX forms and the RGB shuffle mask.
+fn deinterleave_spec(
+    operation: semantic_vocabulary::PackedIntegerUnaryOperation,
+    total_bytes: u32,
+    architecture: Architecture,
+    proved: X86FeatureSet,
+    constraints: &SelectedConstraintKeys,
+) -> Option<VectorSsaSpec> {
+    use semantic_vocabulary::PackedIntegerUnaryOperation as Unary;
+    let rgb = operation == Unary::Deinterleave3U8x16 && total_bytes == 48;
+    let semantic = if rgb {
+        MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
+    } else if operation == Unary::Deinterleave4U8x16 && total_bytes == 64 {
+        MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs
+    } else {
+        return None;
+    };
+    let supported = architecture == Architecture::Aarch64
+        || (architecture == Architecture::X86_64
+            && proved.contains(X86TargetFeature::Avx)
+            && (!rgb
+                || (proved.contains(X86TargetFeature::Ssse3)
+                    && proved.contains(X86TargetFeature::Sse4_1))));
+    (supported && constraints.for_semantic(semantic).is_some()).then_some(VectorSsaSpec {
+        total_bytes,
+        chunk_bytes: 16,
+    })
+}
+
+// The wide selectors already index input chunks by the projection's byte
+// offset. A field can therefore supply a whole operand without materializing
+// its parent, provided every occurrence uses a supported register form.
+fn admits_wide_vector_operand(
+    source: &NativeFunction<'_>,
+    kind: &LegalizedScalarInstructionKind,
+    place: PlaceId,
+    spec: VectorSsaSpec,
+    features: X86FeatureSet,
+    constraints: &SelectedConstraintKeys,
+) -> bool {
+    if !is_int256_op(kind) && !is_f32x8_op(kind) {
+        return false;
+    }
+    use semantic_vocabulary::{
+        PackedIntegerBinaryOperation as Binary, PackedIntegerUnaryOperation as Unary,
+    };
+    // Half projections can forward a resident XMM on both architectures.
+    // The chunked integer selector also reads each concatenation input and
+    // both table operands at their own place-relative displacement.
+    let half_projection = matches!(
+        kind,
+        LegalizedScalarInstructionKind::PackedIntegerUnary {
+            operation: Unary::LowHalfU8x32
+                | Unary::HighHalfU8x32
+                | Unary::LowHalfI16x16
+                | Unary::HighHalfI16x16
+                | Unary::LowHalfI32x8
+                | Unary::HighHalfI32x8,
+            ..
+        }
+    );
+    let expected_chunk = if half_projection && spec.chunk_bytes == 16 {
+        16
+    } else if constraints.packed_load_256.is_none() {
+        let LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } = kind else {
+            return false;
+        };
+        if !matches!(
+            operation,
+            Binary::ConcatPairU8x16ToU8x32
+                | Binary::ConcatPairI16x8ToI16x16
+                | Binary::ConcatPairI32x4ToI32x8
+                | Binary::Permute2x128I16x16 { .. }
+        ) && !(*operation == Binary::PermuteVarI32x8
+            && constraints
+                .for_semantic(MachineSemanticKind::PackedTableLookup2U8x16Reg)
+                .is_some())
+        {
+            return false;
+        }
+        16
+    } else if packed_op_uses_zmm(kind, features) {
+        64
+    } else if let Some(width) =
+        avx2_packed_input_chunk_bytes(kind, constraints.packed_movemask_u8x32_reg.is_some())
+    {
+        width
+    } else {
+        return false;
+    };
+    if spec.chunk_bytes != expected_chunk {
+        return false;
+    }
+    let accepts = |argument: &terminal_psi::StructuralArgument| {
+        argument.place != place
+            || (argument.access == StructuralAccess::SharedBorrow
+                && projected_element_view_window(source, argument)
+                    .is_some_and(|(offset, bytes)| vector_window_fits(spec, offset, bytes)))
+    };
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "only packed operations can read vector chunks"
+    )]
+    match kind {
+        LegalizedScalarInstructionKind::PackedIntegerUnary { result, source, .. }
+        | LegalizedScalarInstructionKind::PackedFloatUnary { result, source, .. } => {
+            result.place != place && source.place == place && accepts(source)
+        }
+        LegalizedScalarInstructionKind::PackedIntegerBinary {
+            result,
+            left,
+            right,
+            ..
+        }
+        | LegalizedScalarInstructionKind::PackedFloatBinary {
+            result,
+            left,
+            right,
+            ..
+        } => {
+            result.place != place
+                && (left.place == place || right.place == place)
+                && accepts(left)
+                && accepts(right)
+        }
+        LegalizedScalarInstructionKind::PackedIntegerTernary {
+            result, a, b, c, ..
+        }
+        | LegalizedScalarInstructionKind::PackedFloatTernary {
+            result, a, b, c, ..
+        } => {
+            result.place != place
+                && [a, b, c].iter().any(|arg| arg.place == place)
+                && accepts(a)
+                && accepts(b)
+                && accepts(c)
+        }
+        _ => false,
+    }
+}
+
+fn vector_window_fits(spec: VectorSsaSpec, offset: u32, bytes: u32) -> bool {
+    bytes != 0
+        && bytes.is_multiple_of(spec.chunk_bytes)
+        && vector_slice_compatible(
+            spec,
+            VectorSsaSpec {
+                total_bytes: bytes,
+                chunk_bytes: spec.chunk_bytes,
+            },
+            offset,
+        )
+}
+
+fn vector_record_sources(
+    source: &NativeFunction<'_>,
+    row: &legalized_operations::LegalizedScalarInstruction,
+    spec: VectorSsaSpec,
+) -> Option<std::rc::Rc<[PlaceId]>> {
+    if spec.chunk_count() < u8::BITS as usize {
+        let (sources, count) = multi_field_vector_record_sources(source, row, spec)?;
+        return Some(std::rc::Rc::from(&sources[..count]));
+    }
+    // A full eight-row record has no spare bit for the admission helper's
+    // (1 << count) sentinel. Validate its exact cover by slot instead.
+    let LegalizedScalarInstructionKind::EstablishRecord { fields, shape, .. } = &row.kind else {
+        return None;
+    };
+    let layout = crate::instruction_selection::selection::record_input::fields(source, row)?;
+    if shape.byte_size != spec.total_bytes || layout.len() != fields.len() {
+        return None;
+    }
+    ordered_record_rows(
+        spec,
+        fields
+            .iter()
+            .zip(layout)
+            .map(|(field, (offset, shape, _))| {
+                let RecordFieldValue::Structural(argument) = &field.value else {
+                    return None;
+                };
+                (argument.access == StructuralAccess::Owned && argument.path.is_empty())
+                    .then_some((offset, shape.byte_size, argument.place))
+            }),
+    )
+}
+
+fn ordered_record_rows(
+    spec: VectorSsaSpec,
+    fields: impl Iterator<Item = Option<(u32, u32, PlaceId)>>,
+) -> Option<std::rc::Rc<[PlaceId]>> {
+    let mut sources = [None; MAX_VECTOR_CHUNKS];
+    let rows = sources.get_mut(..spec.chunk_count())?;
+    for field in fields {
+        let (offset, bytes, source) = field?;
+        if bytes != spec.chunk_bytes || !offset.is_multiple_of(spec.chunk_bytes) {
+            return None;
+        }
+        if rows
+            .get_mut((offset / bytes) as usize)?
+            .replace(source)
+            .is_some()
+        {
+            return None;
+        }
+    }
+    rows.iter().copied().collect()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct VectorSsaBlockParameter {
     pub(crate) source_block: BlockId,
@@ -64,7 +359,7 @@ pub(crate) struct VectorSsaBlockParameter {
     pub(crate) chunks: [(ValueId, VirtualRegisterId); MAX_VECTOR_CHUNKS],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum CandidateKind {
     PackedOp {
         def_block: usize,
@@ -83,7 +378,7 @@ pub(super) enum CandidateKind {
         def_block: usize,
         def_op: OperationId,
         field_count: u8,
-        field_sources: [PlaceId; MAX_VECTOR_CHUNKS],
+        field_sources: std::rc::Rc<[PlaceId]>,
     },
     LeafCopy {
         def_block: usize,
@@ -120,6 +415,102 @@ pub(super) enum CandidateKind {
         source_block: BlockId,
     },
     EntryVector128,
+}
+
+// Forwarding a record never joins adjacent registers. Carry the producer's
+// partition through exact aliases even when the destination was seeded before
+// its producer (for example a local established before its deferred store).
+fn propagate_row_widths(
+    candidates: &mut [(PlaceId, VectorSsaSpec, CandidateKind)],
+    edges: &[(PlaceId, PlaceId)],
+    parameter_edges: &[(PlaceId, PlaceId)],
+    admits: impl Fn(usize, u32) -> bool,
+) {
+    let mut sources = Vec::new();
+    for (index, (_, spec, kind)) in candidates.iter().enumerate() {
+        if spec.chunk_count() > 1
+            && matches!(
+                kind,
+                CandidateKind::MultiFieldVectorRecord { .. } | CandidateKind::PackedOp { .. }
+            )
+        {
+            sources.push(index);
+        }
+    }
+    if sources.is_empty() {
+        return;
+    }
+    // Visit joins and back edges once. The first producer proposes the row
+    // width. Admission still checks every incoming argument and rejects
+    // incompatible partitions before allocating any block registers.
+    let mut forwarded = vec![false; candidates.len()];
+    while let Some(index) = sources.pop() {
+        let (source, spec, _) = candidates[index];
+        let start = edges.partition_point(|&(place, _)| place < source);
+        for &(place, user) in &edges[start..] {
+            if place != source {
+                break;
+            }
+            let Ok(user_index) = candidates.binary_search_by_key(&user, |entry| entry.0) else {
+                continue;
+            };
+            if forwarded[user_index] {
+                continue;
+            }
+            let (_, destination, kind) = &mut candidates[user_index];
+            if destination.total_bytes != spec.total_bytes {
+                continue;
+            }
+            let block = match *kind {
+                CandidateKind::BlockParameter { block_index, .. } => {
+                    if parameter_edges.binary_search(&(source, user)).is_err() {
+                        continue;
+                    }
+                    block_index
+                }
+                CandidateKind::DeferredLocal {
+                    source_place,
+                    def_block,
+                }
+                | CandidateKind::WrapperRecord {
+                    source_place,
+                    def_block,
+                    ..
+                }
+                | CandidateKind::SharedRefAlias {
+                    source_place,
+                    def_block,
+                    byte_offset: 0,
+                    ..
+                }
+                | CandidateKind::LeafCopy {
+                    source_place,
+                    def_block,
+                    byte_offset: 0,
+                    ..
+                } => {
+                    if source_place != source {
+                        continue;
+                    }
+                    def_block
+                }
+                CandidateKind::PackedOp { .. }
+                | CandidateKind::MultiFieldVectorRecord { .. }
+                | CandidateKind::LeafCopy { .. }
+                | CandidateKind::SharedRefAlias { .. }
+                | CandidateKind::MemoryLeafLoad { .. }
+                | CandidateKind::HomogeneousSplat { .. }
+                | CandidateKind::Gpr64Pair { .. }
+                | CandidateKind::ZeroedVector { .. }
+                | CandidateKind::EntryVector128 => continue,
+            };
+            if admits(block, spec.chunk_bytes) {
+                *destination = spec;
+                forwarded[user_index] = true;
+                sources.push(user_index);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,11 +657,6 @@ impl VectorSsaPlan {
                     .ok_or_else(SelectedInstructionError::custody)
             };
         let mut next_value_raw: u64 = 1;
-        if let Some(structural) = source.structural.as_ref() {
-            for parameter in structural.parameters.iter() {
-                let _ = parameter;
-            }
-        }
         for parameter in &source.parameters {
             next_value_raw = next_value_raw.max(parameter.value.get().saturating_add(1));
         }
@@ -390,23 +776,25 @@ impl VectorSsaPlan {
                     .with_implied()
             })
             .collect();
-        let block_features: Vec<X86FeatureSet> = (0..source.blocks.len())
-            .map(|b_idx| {
-                let mut f = proved_block_features[b_idx];
-                if has_256 {
-                    for instruction in &source.blocks[b_idx].instructions {
-                        if is_int256_op(&instruction.kind) {
-                            f = f.union(
-                                X86FeatureSet::from_feature(X86TargetFeature::Avx2).with_implied(),
-                            );
-                        } else if is_f32x8_op(&instruction.kind) {
-                            f = f.union(
-                                X86FeatureSet::from_feature(X86TargetFeature::Avx).with_implied(),
-                            );
+        let block_features: Vec<X86FeatureSet> = source
+            .blocks
+            .iter()
+            .zip(&proved_block_features)
+            .map(|(block, &proved)| {
+                if !has_256 || proved.contains(X86TargetFeature::Avx2) {
+                    return proved;
+                }
+                let mut features = proved;
+                for instruction in &block.instructions {
+                    if let Some(feature) = packed_transport_feature(&instruction.kind) {
+                        features =
+                            features.union(X86FeatureSet::from_feature(feature).with_implied());
+                        if feature == X86TargetFeature::Avx2 {
+                            break;
                         }
                     }
                 }
-                f
+                features
             })
             .collect();
 
@@ -431,6 +819,7 @@ impl VectorSsaPlan {
         };
         let mut simd_places: Vec<PlaceId> = Vec::new();
         let mut simd_edges: Vec<(PlaceId, PlaceId)> = Vec::new();
+        let mut parameter_edges = Vec::new();
         let mut const_u64_values: Vec<(ValueId, u64)> = Vec::new();
         let mut add_u64_ops: Vec<(ValueId, ValueId, ValueId)> = Vec::new();
         let mut element_view_bytes: Vec<(PlaceId, u32)> = Vec::new();
@@ -438,22 +827,9 @@ impl VectorSsaPlan {
         let mut candidate_view_lengths: Vec<(PlaceId, u64)> = Vec::new();
         let mut subslice_parents: Vec<(PlaceId, PlaceId)> = Vec::new();
         let mut subslice_ranges: Vec<(PlaceId, ValueId, ValueId, u64)> = Vec::new();
-        let is_vector_byte_size = |byte_size: u32| -> bool {
-            matches!(byte_size, 16 | 32 | 64)
-                || (architecture == Architecture::Aarch64 && byte_size == 48)
-        };
-        for fact in place_facts {
-            if !fact.escapes_address
-                && matches!(
-                    fact.reg_class,
-                    operation_operands::place_facts::PlaceRegisterClass::Vector128
-                        | operation_operands::place_facts::PlaceRegisterClass::Vector256
-                        | operation_operands::place_facts::PlaceRegisterClass::Vector512
-                )
-            {
-                simd_places.push(fact.place);
-            }
-        }
+        // Seed from packed instructions first. Vector-class storage alone
+        // also permits register transport, but never requires field-width
+        // chunks when a single wider transfer can carry multiple rows.
         for block in &source.blocks {
             for row in &block.instructions {
                 match &row.kind {
@@ -795,6 +1171,45 @@ impl VectorSsaPlan {
                 for binding in &succ.structural_bindings {
                     simd_edges.push((binding.semantic.parameter, binding.semantic.argument.place));
                     simd_edges.push((binding.semantic.argument.place, binding.semantic.parameter));
+                    if has_256
+                        && binding.indices.is_empty()
+                        && binding.semantic.argument.path.is_empty()
+                    {
+                        parameter_edges
+                            .push((binding.semantic.argument.place, binding.semantic.parameter));
+                    }
+                }
+            }
+        }
+        simd_edges.sort_unstable();
+        simd_edges.dedup();
+        // Walk each outgoing list once. Mark components reached from packed
+        // operations before including places seeded only by their ABI class.
+        let mut reached = vec![None; simd_edges.len()];
+        let edge_start = |place| simd_edges.partition_point(|&(source, _)| source < place);
+        let mut next = 0;
+        for from_packed_op in [true, false] {
+            if !from_packed_op {
+                simd_places.extend(place_facts.iter().filter_map(|fact| {
+                    (!fact.escapes_address && fact.reg_class.is_vector()).then_some(fact.place)
+                }));
+            }
+            while next < simd_places.len() {
+                let place = simd_places[next];
+                next += 1;
+                let start = edge_start(place);
+                if start == simd_edges.len()
+                    || simd_edges[start].0 != place
+                    || reached[start].is_some()
+                {
+                    continue;
+                }
+                reached[start] = Some(from_packed_op);
+                for &(source, neighbor) in &simd_edges[start..] {
+                    if source != place {
+                        break;
+                    }
+                    simd_places.push(neighbor);
                 }
             }
         }
@@ -806,46 +1221,15 @@ impl VectorSsaPlan {
         }
         simd_places.sort_unstable();
         simd_places.dedup();
-        if !simd_edges.is_empty() {
-            simd_edges.sort_unstable();
-            simd_edges.dedup();
-            let mut worklist = simd_places.clone();
-            while let Some(place) = worklist.pop() {
-                let start = simd_edges.partition_point(|&(a, _)| a < place);
-                let mut simd_edge_index = start;
-                while simd_edge_index < simd_edges.len() && simd_edges[simd_edge_index].0 == place {
-                    let neighbor = simd_edges[simd_edge_index].1;
-                    if let Err(pos) = simd_places.binary_search(&neighbor) {
-                        simd_places.insert(pos, neighbor);
-                        worklist.push(neighbor);
-                    }
-                    simd_edge_index += 1;
-                }
-            }
-        }
+        let has_packed_use = |place| {
+            let start = edge_start(place);
+            start < simd_edges.len() && simd_edges[start].0 == place && reached[start] == Some(true)
+        };
         let is_simd_place = |place: PlaceId| simd_places.binary_search(&place).is_ok();
-        const_u64_values.sort_unstable_by_key(|&(v, _)| v);
-        if !const_u64_values.is_empty() && !add_u64_ops.is_empty() {
-            for _ in 0..4 {
-                let mut added = false;
-                for &(dst, lhs, rhs) in &add_u64_ops {
-                    if const_u64_values
-                        .binary_search_by_key(&dst, |&(v, _)| v)
-                        .is_err()
-                        && let Ok(lp) = const_u64_values.binary_search_by_key(&lhs, |&(v, _)| v)
-                        && let Ok(rp) = const_u64_values.binary_search_by_key(&rhs, |&(v, _)| v)
-                        && let Some(sum) =
-                            const_u64_values[lp].1.checked_add(const_u64_values[rp].1)
-                    {
-                        let ins = const_u64_values.partition_point(|&(v, _)| v < dst);
-                        const_u64_values.insert(ins, (dst, sum));
-                        added = true;
-                    }
-                }
-                if !added {
-                    break;
-                }
-            }
+        if !subslice_parents.is_empty() && !const_u64_values.is_empty() && !add_u64_ops.is_empty() {
+            resolve_slice_bounds(&mut const_u64_values, &add_u64_ops);
+        } else {
+            const_u64_values.sort_unstable_by_key(|&(value, _)| value);
         }
         let lookup_const_u64 = |value: ValueId| -> Option<u64> {
             const_u64_values
@@ -930,49 +1314,10 @@ impl VectorSsaPlan {
         let mut record_rejection = |place: PlaceId, reason: VectorMemoryReason| {
             rejection_reasons.push((place, reason));
         };
-        let choose_spec = |total_bytes: u32,
-                           block_index: usize,
-                           prefer_64_zmm: bool|
-         -> Option<VectorSsaSpec> {
-            match total_bytes {
-                16 if block_admits_chunk(block_index, 16) => Some(VectorSsaSpec {
-                    total_bytes: 16,
-                    chunk_bytes: 16,
-                }),
-                32 if block_admits_chunk(block_index, 32) => Some(VectorSsaSpec {
-                    total_bytes: 32,
-                    chunk_bytes: 32,
-                }),
-                32 if block_admits_chunk(block_index, 16) => Some(VectorSsaSpec {
-                    total_bytes: 32,
-                    chunk_bytes: 16,
-                }),
-                48 if architecture == Architecture::Aarch64
-                    && block_admits_chunk(block_index, 16) =>
-                {
-                    Some(VectorSsaSpec {
-                        total_bytes: 48,
-                        chunk_bytes: 16,
-                    })
-                }
-                64 if prefer_64_zmm && block_admits_chunk(block_index, 64) => Some(VectorSsaSpec {
-                    total_bytes: 64,
-                    chunk_bytes: 64,
-                }),
-                64 if block_admits_chunk(block_index, 32) => Some(VectorSsaSpec {
-                    total_bytes: 64,
-                    chunk_bytes: 32,
-                }),
-                64 if architecture == Architecture::Aarch64
-                    && block_admits_chunk(block_index, 16) =>
-                {
-                    Some(VectorSsaSpec {
-                        total_bytes: 64,
-                        chunk_bytes: 16,
-                    })
-                }
-                _ => None,
-            }
+        let choose_spec = |total_bytes, block_index, prefer_zmm| {
+            select_vector_spec(total_bytes, prefer_zmm, |width| {
+                block_admits_chunk(block_index, width)
+            })
         };
 
         if let Some(structural) = source.structural.as_ref()
@@ -1115,11 +1460,15 @@ impl VectorSsaPlan {
                                 LegalizedScalarInstructionKind::PackedFloatUnary {
                                     operation: semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToF16x8,
                                     ..
-                                } | LegalizedScalarInstructionKind::PackedIntegerBinary {
+                                }
+                            ) || (matches!(
+                                row.kind,
+                                LegalizedScalarInstructionKind::PackedIntegerBinary {
                                     operation: semantic_vocabulary::PackedIntegerBinaryOperation::PermuteVarI32x8,
                                     ..
                                 }
-                            ) || (matches!(
+                            ) && constraints.for_semantic(MachineSemanticKind::PackedTableLookup2U8x16Reg).is_none())
+                             || (matches!(
                                 row.kind,
                                 LegalizedScalarInstructionKind::PackedFloatUnary {
                                     operation: semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8,
@@ -1135,40 +1484,24 @@ impl VectorSsaPlan {
                             );
                             continue;
                         }
-                        let is_aarch64_deinterleave = architecture == Architecture::Aarch64
-                            && ((matches!(
-                                row.kind,
-                                LegalizedScalarInstructionKind::PackedIntegerUnary {
-                                    operation:
-                                        semantic_vocabulary::PackedIntegerUnaryOperation::Deinterleave3U8x16,
-                                    ..
-                                }
-                            ) && shape.byte_size == 48
-                                && constraints
-                                    .for_semantic(
-                                        MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs,
-                                    )
-                                    .is_some())
-                                || (matches!(
-                                    row.kind,
-                                    LegalizedScalarInstructionKind::PackedIntegerUnary {
-                                        operation:
-                                            semantic_vocabulary::PackedIntegerUnaryOperation::Deinterleave4U8x16,
-                                        ..
-                                    }
-                                ) && shape.byte_size == 64
-                                    && constraints
-                                        .for_semantic(
-                                            MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs,
-                                        )
-                                        .is_some()));
-                        if !is_int256_op(&row.kind)
-                            && !is_f32x8_op(&row.kind)
-                            && !is_aarch64_deinterleave
+                        let planes = if let LegalizedScalarInstructionKind::PackedIntegerUnary {
+                            operation,
+                            ..
+                        } = row.kind
                         {
-                            // `packed_integer.rs` only supports register-path
-                            // vector results for 16-byte ops plus AArch64
-                            // 48/64-byte Deinterleave3/4 MemToRegs.
+                            deinterleave_spec(
+                                operation,
+                                shape.byte_size,
+                                architecture,
+                                proved_block_features[block_index],
+                                constraints,
+                            )
+                            .filter(|_| has_128)
+                        } else {
+                            None
+                        };
+                        if !is_int256_op(&row.kind) && !is_f32x8_op(&row.kind) && planes.is_none() {
+                            // The generic register path produces one XMM/NEON value.
                             if shape.byte_size != 16
                                 || !super::scalars::packed_primitive_map::packed_register_path_supported(
                                     target_env,
@@ -1185,27 +1518,8 @@ impl VectorSsaPlan {
                         }
                         let prefer_zmm = shape.byte_size == 64
                             && packed_op_uses_zmm(&row.kind, block_features[block_index]);
-                        let spec = if shape.byte_size == 64 && !prefer_zmm {
-                            // Non-ZMM 64-byte op emits 2x32-byte chunks on AVX2
-                            // or 4x16-byte chunks on AArch64 NEON.
-                            if block_admits_chunk(block_index, 32) {
-                                Some(VectorSsaSpec {
-                                    total_bytes: 64,
-                                    chunk_bytes: 32,
-                                })
-                            } else if architecture == Architecture::Aarch64
-                                && block_admits_chunk(block_index, 16)
-                            {
-                                Some(VectorSsaSpec {
-                                    total_bytes: 64,
-                                    chunk_bytes: 16,
-                                })
-                            } else {
-                                None
-                            }
-                        } else {
-                            choose_spec(shape.byte_size, block_index, prefer_zmm)
-                        };
+                        let spec = planes
+                            .or_else(|| choose_spec(shape.byte_size, block_index, prefer_zmm));
                         if let Some(spec) = spec {
                             candidates.push((
                                 result.place,
@@ -1239,7 +1553,16 @@ impl VectorSsaPlan {
                         && !place_aliasing.is_deferred_establish(row.operation, result.place)
                         && !place_aliasing::is_view_descriptor(source, result.structural_type) =>
                     {
-                        if let Some(spec) = choose_spec(shape.byte_size, block_index, true) {
+                        // Preserve the rows of a SIMD record even on a target
+                        // that could join two of them in a wider register.
+                        let record_spec = if fields.len() > 1 {
+                            vector_record_spec(shape.byte_size, fields.len(), |width| {
+                                block_admits_chunk(block_index, width)
+                            })
+                        } else {
+                            choose_spec(shape.byte_size, block_index, true)
+                        };
+                        if let Some(spec) = record_spec {
                             if let Some(record_fields) =
                                 crate::instruction_selection::selection::record_input::fields(
                                     source, row,
@@ -1261,8 +1584,8 @@ impl VectorSsaPlan {
                                         source_place: arg.place,
                                     },
                                 ));
-                            } else if let Some((field_sources, field_count)) =
-                                multi_field_vector_record_sources(source, row, spec)
+                            } else if let Some(field_sources) =
+                                vector_record_sources(source, row, spec)
                             {
                                 candidates.push((
                                     result.place,
@@ -1270,7 +1593,7 @@ impl VectorSsaPlan {
                                     CandidateKind::MultiFieldVectorRecord {
                                         def_block: block_index,
                                         def_op: row.operation,
-                                        field_count: field_count as u8,
+                                        field_count: field_sources.len() as u8,
                                         field_sources,
                                     },
                                 ));
@@ -1516,8 +1839,7 @@ impl VectorSsaPlan {
                                         lane_bytes: lane_width,
                                     },
                                 ));
-                            } else if matches!(shape.byte_size, 16 | 32)
-                                && elements.len() == (shape.byte_size / 8) as usize
+                            } else if elements.len() == (shape.byte_size / 8) as usize
                                 && let Some((_, 8)) = storage.element_offset(0)
                                 && let Some(spec) = choose_spec(shape.byte_size, block_index, true)
                                 && spec.chunk_bytes == 16
@@ -2030,12 +2352,27 @@ impl VectorSsaPlan {
             }
         }
 
-        for &(place, _, _) in &candidates {
+        candidates.retain(|&(place, spec, ref kind)| {
             if place_escapes_by_fact(place) {
                 record_rejection(place, VectorMemoryReason::AddressEscaped);
+                return false;
             }
-        }
-        candidates.retain(|&(place, _, _)| !place_escapes_by_fact(place));
+            // A copy-only aggregate can move two rows at a time through the
+            // ordinary wide copy path. Keeping each row live independently
+            // across the copy increases register pressure for no SIMD user.
+            if spec.chunk_count() > 1
+                && let CandidateKind::MultiFieldVectorRecord { def_block, .. }
+                | CandidateKind::WrapperRecord { def_block, .. }
+                | CandidateKind::LeafCopy { def_block, .. }
+                | CandidateKind::MemoryLeafLoad { def_block, .. } = kind
+                && block_admits_chunk(*def_block, spec.chunk_bytes * 2)
+                && !has_packed_use(place)
+            {
+                record_rejection(place, VectorMemoryReason::NotSimdParticipating);
+                return false;
+            }
+            true
+        });
         if candidates.is_empty() {
             rejection_reasons.sort_unstable_by_key(|&(place, _)| place);
             rejection_reasons.dedup_by_key(|entry| entry.0);
@@ -2073,11 +2410,20 @@ impl VectorSsaPlan {
                 group_end += 1;
             }
             if group_end == candidate_index + 1 {
-                deduped.push(candidates[candidate_index]);
+                deduped.push(candidates[candidate_index].clone());
             } else {
                 record_rejection(place, VectorMemoryReason::DuplicateCandidateDefinition);
             }
             candidate_index = group_end;
+        }
+        if has_256 {
+            parameter_edges.sort_unstable();
+            propagate_row_widths(
+                &mut deduped,
+                &simd_edges,
+                &parameter_edges,
+                block_admits_chunk,
+            );
         }
         let mut candidate_reasons: Vec<Option<VectorMemoryReason>> = vec![None; deduped.len()];
 
@@ -2089,7 +2435,7 @@ impl VectorSsaPlan {
                 .ok()?;
             candidate_reasons[pos]
                 .is_none()
-                .then(|| (pos, deduped[pos].1, deduped[pos].2))
+                .then(|| (pos, deduped[pos].1, deduped[pos].2.clone()))
         };
 
         candidate_view_lengths.sort_unstable_by_key(|&(place, _)| place);
@@ -2108,11 +2454,11 @@ impl VectorSsaPlan {
                 if candidate_reasons[entry_index].is_some() {
                     continue;
                 }
-                let (place, spec, kind) = deduped[entry_index];
+                let (place, spec, ref kind) = deduped[entry_index];
                 let mut reject_reason: Option<VectorMemoryReason> = None;
 
                 // Source-dependent aliases must match an active source with a compatible spec.
-                match kind {
+                match *kind {
                     CandidateKind::DeferredLocal { source_place, .. } => {
                         if !lookup_active(&candidate_reasons, source_place)
                             .is_some_and(|(_, src_spec, _)| src_spec == spec)
@@ -2142,7 +2488,7 @@ impl VectorSsaPlan {
                     }
                     CandidateKind::MultiFieldVectorRecord {
                         field_count,
-                        field_sources,
+                        ref field_sources,
                         ..
                     } => {
                         for &field_source in &field_sources[..usize::from(field_count)] {
@@ -2195,7 +2541,7 @@ impl VectorSsaPlan {
 
                 // For BlockParameter, verify every incoming edge can supply the vector chunks.
                 if reject_reason.is_none()
-                    && let CandidateKind::BlockParameter { source_block, .. } = kind
+                    && let CandidateKind::BlockParameter { source_block, .. } = *kind
                 {
                     let mut incoming_count = 0usize;
                     for (pred_index, pred_block) in source.blocks.iter().enumerate() {
@@ -2286,7 +2632,12 @@ impl VectorSsaPlan {
                         }
                         let instruction =
                             &source.blocks[block_index].instructions[inst_u32 as usize];
-                        if is_defining_mention(kind, instruction.operation, place, place_aliasing) {
+                        if is_defining_mention(
+                            kind.clone(),
+                            instruction.operation,
+                            place,
+                            place_aliasing,
+                        ) {
                             continue;
                         }
                         if let Err(reason) = instruction_admits_vector_place(
@@ -2302,7 +2653,16 @@ impl VectorSsaPlan {
                                 lookup_active(&candidate_reasons, other_place)
                                     .map(|(_, other_spec, other_kind)| (other_spec, other_kind))
                             },
-                        ) {
+                        ) && !(reason == VectorMemoryReason::UnsupportedPackedOperation
+                            && admits_wide_vector_operand(
+                                source,
+                                &instruction.kind,
+                                place,
+                                spec,
+                                block_features[block_index],
+                                constraints,
+                            ))
+                        {
                             reject_reason = Some(reason);
                             break;
                         }
@@ -2341,7 +2701,7 @@ impl VectorSsaPlan {
         let mut places = Vec::new();
         let mut block_parameters = Vec::new();
         let mut decisions: Vec<(PlaceId, VectorResidencyDecision)> = Vec::new();
-        for (entry_index, &(place, spec, kind)) in deduped.iter().enumerate() {
+        for (entry_index, (place, spec, kind)) in deduped.into_iter().enumerate() {
             if let Some(reason) = candidate_reasons[entry_index] {
                 decisions.push((place, VectorResidencyDecision::MemoryRequired(reason)));
                 continue;
@@ -2433,6 +2793,481 @@ pub(crate) struct VectorSsaAnalysisInputs<'a> {
     pub(crate) byte_slice_aliases: &'a super::aggregates::scalar_array::ByteSliceArrayAliasPlan,
 }
 
+#[cfg(test)]
+mod chunk_tests {
+    use super::*;
+    use semantic_vocabulary::{PackedFloatUnaryOperation, StructuralTypeId};
+    use terminal_psi::{StructuralArgument, StructuralMultiplicity, StructuralOperationResult};
+
+    #[test]
+    fn forwarding_preserves_rows_through_reverse_order_aliases() {
+        let place = |index| PlaceId::new(index).unwrap();
+        let rows = vector_record_spec(32, 2, |_| true).unwrap();
+        let wide = select_vector_spec(32, false, |_| true).unwrap();
+        let local = |source| CandidateKind::DeferredLocal {
+            def_block: 0,
+            source_place: place(source),
+        };
+        let mut candidates = [
+            (place(1), wide, local(2)),
+            (
+                place(2),
+                wide,
+                CandidateKind::BlockParameter {
+                    block_index: 1,
+                    source_block: BlockId::new(2).unwrap(),
+                },
+            ),
+            (
+                place(3),
+                rows,
+                CandidateKind::MultiFieldVectorRecord {
+                    def_block: 0,
+                    def_op: OperationId::new(1).unwrap(),
+                    field_count: 2,
+                    field_sources: std::rc::Rc::from([place(5), place(6)]),
+                },
+            ),
+            (place(4), wide, local(7)),
+        ];
+        let edges = [
+            (place(1), place(2)),
+            (place(2), place(1)),
+            (place(3), place(2)),
+            (place(3), place(4)),
+        ];
+        let bindings = [(place(1), place(2)), (place(3), place(2))];
+        propagate_row_widths(&mut candidates, &edges, &[], |_, _| true);
+        assert_eq!(candidates[1].1, wide);
+        propagate_row_widths(&mut candidates, &edges, &bindings, |_, width| width == 32);
+        assert_eq!(candidates[1].1, wide);
+        propagate_row_widths(&mut candidates, &edges, &bindings, |_, _| true);
+        assert_eq!(candidates[0].1, rows);
+        assert_eq!(candidates[1].1, rows);
+        assert_eq!(candidates[3].1, wide);
+    }
+
+    #[test]
+    fn eight_rows_forward_in_layout_order_without_partial_publication() {
+        for width in [16, 32] {
+            let bytes = 8 * width;
+            let spec = vector_record_spec(bytes, 8, |_| true).unwrap();
+            assert_eq!(spec.chunk_bytes, width);
+            assert_eq!(spec.chunk_count(), 8);
+            let row = |index: u32| {
+                Some((
+                    index * width,
+                    width,
+                    PlaceId::new(u64::from(index) + 1).unwrap(),
+                ))
+            };
+            let rows = ordered_record_rows(spec, (0..8).rev().map(row)).unwrap();
+            assert!(ordered_record_rows(spec, (0..7).map(row)).is_none());
+            assert!(ordered_record_rows(spec, (0..7).chain([0]).map(row)).is_none());
+            assert!(ordered_record_rows(spec, (0..7).chain([8]).map(row)).is_none());
+            assert!(vector_record_spec(9 * width, 9, |_| true).is_none());
+            let mut transport = super::super::Transport::default();
+            let source = PlaceId::new(20).unwrap();
+            let destination = PlaceId::new(21).unwrap();
+            for (index, place) in rows.iter().enumerate() {
+                transport.push_packed_vector(
+                    source,
+                    index as u32 * width,
+                    width,
+                    VirtualRegisterId(place.get() as u32),
+                );
+            }
+            assert!(transport.forward_packed_vector_slice(source, 0, bytes, destination));
+            assert_eq!(
+                transport.packed_vector_chunk(destination, 7 * width, width),
+                Some(VirtualRegisterId(8))
+            );
+            assert!(vector_window_fits(spec, 7 * width, width));
+            assert!(!vector_window_fits(spec, width - 1, width));
+            assert!(!vector_window_fits(spec, 7 * width, 2 * width));
+            assert!(!vector_window_fits(spec, width, width / 2));
+        }
+    }
+
+    #[test]
+    fn avx2_record_uses_first_and_last_rows_in_registers_and_refuses_escape() {
+        use super::super::aggregates::scalar_array::ByteSliceArrayAliasPlan;
+        use crate::instruction_selection::native_geometry::NativeGeometries;
+        use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
+        use legalized_operations::{
+            LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
+            LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarTerminator,
+            LegalizedStructuralContract,
+        };
+        use operation_evidence::provenance::EffectLink;
+        use operation_operands::place_facts::{PlaceFact, PlaceRegisterClass};
+        use semantic_vocabulary::{
+            EdgeId, IntegerSign, IntegerType, MachineId, PackedIntegerBinaryOperation, ScalarType,
+            StructuralFieldId,
+        };
+        use terminal_psi::{
+            ArrayExtent, BindingRelevance, RecordFieldInitializer, StructuralFieldDeclaration,
+            StructuralFieldType, StructuralPathSegment, StructuralRecordStorage,
+            StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+        };
+        let target = NativeTarget::linux_x64();
+        let environment =
+            register_environment::baseline_target_register_environment(target).unwrap();
+        let entry = BlockId::new(1).unwrap();
+        let byte = StructuralTypeId::new(1).unwrap();
+        let row = StructuralTypeId::new(2).unwrap();
+        let record = StructuralTypeId::new(3).unwrap();
+        let field = |index| StructuralFieldId::new(index).unwrap();
+        let place = |index| PlaceId::new(index).unwrap();
+        let declaration = |id, shape| StructuralTypeDeclaration {
+            id,
+            shape,
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            identity: TerminalIdentityIndex(0),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        let types = vec![
+            declaration(
+                byte,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+                )),
+            ),
+            declaration(
+                row,
+                StructuralTypeShape::FixedArray {
+                    element: byte,
+                    length: ArrayExtent::Literal(32),
+                },
+            ),
+            declaration(
+                record,
+                StructuralTypeShape::Record {
+                    fields: (1..=8)
+                        .map(|index| StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            inline_carrier: None,
+                            id: field(index),
+                            identity: TerminalIdentityIndex(index as u32),
+                            field_type: StructuralFieldType::Structural(row),
+                            relevance: BindingRelevance::Relevant,
+                            storage: None,
+                        })
+                        .collect(),
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+        ];
+        let result = |index, structural_type| StructuralOperationResult {
+            place: place(index),
+            structural_type,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            claims: Vec::new(),
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+        };
+        let instruction = |index, kind| LegalizedScalarInstruction {
+            operation: OperationId::new(index).unwrap(),
+            result: None,
+            kind,
+            work: vec![].into(),
+            effect: EffectLink {
+                input: index,
+                output: index + 1,
+            },
+            ownership: vec![].into(),
+        };
+        let input = |index| StructuralArgument {
+            place: place(index),
+            access: StructuralAccess::SharedBorrow,
+            path: Vec::new(),
+        };
+        let mut instructions: Vec<_> = (1..=2)
+            .map(|index| {
+                instruction(
+                    index,
+                    LegalizedScalarInstructionKind::EstablishZeroedStructural {
+                        result: result(index, row),
+                        shape: ValueShape::integer(32, 1),
+                    },
+                )
+            })
+            .collect();
+        instructions.extend((3..=10).map(|index| {
+            instruction(
+                index,
+                LegalizedScalarInstructionKind::PackedIntegerBinary {
+                    operation: PackedIntegerBinaryOperation::WrappingAddU8x32,
+                    result: result(index, row),
+                    left: input(1),
+                    right: input(2),
+                },
+            )
+        }));
+        instructions.push(instruction(
+            11,
+            LegalizedScalarInstructionKind::EstablishRecord {
+                result: result(11, record),
+                instantiated: Default::default(),
+                shape: ValueShape::integer(256, 1),
+                fields: (1..=8)
+                    .map(|index| RecordFieldInitializer {
+                        field: field(index),
+                        value: RecordFieldValue::Structural(StructuralArgument {
+                            access: StructuralAccess::Owned,
+                            ..input(index + 2)
+                        }),
+                    })
+                    .collect::<Vec<_>>()
+                    .into(),
+            },
+        ));
+        let projection = |index| StructuralArgument {
+            path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(index))],
+            ..input(11)
+        };
+        instructions.push(instruction(
+            12,
+            LegalizedScalarInstructionKind::PackedIntegerBinary {
+                operation: PackedIntegerBinaryOperation::WrappingSubU8x32,
+                result: result(12, row),
+                left: projection(1),
+                right: projection(8),
+            },
+        ));
+        let function = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: evaluate_call_plan(
+                CallingPolicy::native_for_target(target),
+                &CallSignature {
+                    parameters: Vec::new(),
+                    result: None,
+                },
+            )
+            .unwrap(),
+            parameters: Vec::new(),
+            entry_block: entry,
+            structural: Some(LegalizedStructuralContract {
+                result: None,
+                structural_types: types.into(),
+                parameters: [].into(),
+                structural_places: (1..=12)
+                    .map(|index| terminal_psi::StructuralPlaceDeclaration {
+                        id: place(index),
+                        kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                            producer: OperationId::new(index).unwrap(),
+                            structural_type: if index == 11 { record } else { row },
+                        },
+                    })
+                    .collect(),
+                entry_claims: [].into(),
+                block_entry_claims: [].into(),
+                published_service_ceiling: [].into(),
+            }),
+            blocks: vec![LegalizedScalarBlock {
+                id: entry,
+                parameters: Vec::new(),
+                structural_parameters: [].into(),
+                instructions,
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(1).unwrap(),
+                    value: LegalizedScalarReturnValue::Unit,
+                    work: vec![].into(),
+                    effect: EffectLink {
+                        input: 13,
+                        output: 14,
+                    },
+                    ownership: vec![].into(),
+                }),
+            }],
+        };
+        let geometries =
+            NativeGeometries::new(std::iter::once(function.native_layout_inputs()), target)
+                .unwrap();
+        let (declaration, inputs) = function.native_layout_inputs();
+        let source = NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
+        assert_eq!(
+            projected_element_view_window(&source, &projection(8)),
+            Some((224, 32))
+        );
+        let aliasing = PlaceAliasingFacts::analyze(&source, true);
+        let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(&function, &aliasing, None);
+        let analyze = |escapes_address| {
+            VectorSsaPlan::analyze(
+                &source,
+                VectorSsaAnalysisInputs {
+                    place_facts: &[PlaceFact {
+                        place: place(11),
+                        structural_type: record,
+                        byte_size: 256,
+                        alignment: 1,
+                        reg_class: PlaceRegisterClass::Aggregate,
+                        escapes_address,
+                    }],
+                    selected_positions: &[0],
+                    wide_features: None,
+                    deployment_features: X86FeatureSet::from_feature(X86TargetFeature::Avx2),
+                    target_env: target,
+                    constraints: &environment.selected_keys(),
+                    allow_vector128_copy: true,
+                    place_aliasing: &aliasing,
+                    publication: None,
+                    byte_slice_aliases: &byte_slice_aliases,
+                },
+            )
+        };
+        let plan = analyze(false);
+        assert_eq!(
+            plan.spec(place(11)),
+            Some(VectorSsaSpec {
+                total_bytes: 256,
+                chunk_bytes: 32
+            }),
+            "{:?}",
+            plan.decision(place(11))
+        );
+        assert!(analyze(true).spec(place(11)).is_none());
+    }
+
+    #[test]
+    fn eight_chunk_zero_uses_one_register_and_no_stack_transport() {
+        use super::super::access_lifecycles::tests::with_builder;
+        for (target, width) in [
+            (NativeTarget::macos_arm64(), 16),
+            (NativeTarget::linux_x64(), 16),
+            (NativeTarget::linux_x64(), 32),
+        ] {
+            with_builder(target, |builder, row| {
+                let destination = PlaceId::new(1).unwrap();
+                let spec = vector_record_spec(width * 8, 8, |_| true).unwrap();
+                assert!(emit_zero_into_packed_vectors(builder, row, destination, spec).unwrap());
+                assert_eq!(builder.instructions.len(), 1);
+                for index in 0..8 {
+                    assert_eq!(
+                        builder
+                            .transport
+                            .packed_vector_chunk(destination, index * width, width),
+                        Some(VirtualRegisterId(0))
+                    );
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn aggregate_selection_respects_field_boundaries_and_available_banks() {
+        for total_bytes in [16, 32, 48, 64, 128] {
+            let spec = select_vector_spec(total_bytes, true, |width| width == 16).unwrap();
+            assert_eq!(spec.chunk_bytes, 16);
+        }
+        assert_eq!(vector_record_spec(64, 4, |_| true).unwrap().chunk_bytes, 16);
+        assert_eq!(vector_record_spec(64, 2, |_| true).unwrap().chunk_bytes, 32);
+        assert!(vector_record_spec(64, 2, |width| width == 16).is_none());
+        assert_eq!(
+            select_vector_spec(64, false, |_| true).unwrap().chunk_bytes,
+            32
+        );
+        assert_eq!(
+            select_vector_spec(64, true, |_| true).unwrap().chunk_bytes,
+            64
+        );
+        assert!(select_vector_spec(256, true, |width| width == 16).is_none());
+        assert!(!is_vector_byte_size(0));
+        assert!(!is_vector_byte_size(56));
+    }
+
+    #[test]
+    fn deinterleaving_preserves_plane_width_and_requires_proven_x86_features() {
+        use semantic_vocabulary::PackedIntegerUnaryOperation as Unary;
+        for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+            let environment =
+                register_environment::baseline_target_register_environment(target).unwrap();
+            let constraints = environment.selected_keys();
+            for (operation, bytes) in [
+                (Unary::Deinterleave3U8x16, 48),
+                (Unary::Deinterleave4U8x16, 64),
+            ] {
+                let spec = |width, features| {
+                    deinterleave_spec(
+                        operation,
+                        width,
+                        target.architecture,
+                        features,
+                        &constraints,
+                    )
+                };
+                let avx2 = X86FeatureSet::from_feature(X86TargetFeature::Avx2).with_implied();
+                assert_eq!(
+                    spec(bytes, avx2),
+                    Some(VectorSsaSpec {
+                        total_bytes: bytes,
+                        chunk_bytes: 16
+                    })
+                );
+                assert!(spec(bytes - 16, avx2).is_none());
+                assert_eq!(
+                    spec(bytes, X86FeatureSet::EMPTY).is_some(),
+                    target.architecture == Architecture::Aarch64
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn f16c_wide_conversions_do_not_authorize_avx2_broadcasts() {
+        for operation in [
+            PackedFloatUnaryOperation::ConvertF16x8ToF32x8,
+            PackedFloatUnaryOperation::ConvertF32x8ToF16x8,
+        ] {
+            let kind = LegalizedScalarInstructionKind::PackedFloatUnary {
+                operation,
+                source: StructuralArgument {
+                    place: PlaceId::new(1).unwrap(),
+                    access: StructuralAccess::SharedBorrow,
+                    path: Vec::new(),
+                },
+                result: StructuralOperationResult {
+                    place: PlaceId::new(2).unwrap(),
+                    structural_type: StructuralTypeId::new(1).unwrap(),
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    claims: Vec::new(),
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                    qualification_establishments: Vec::new(),
+                },
+            };
+            assert_eq!(packed_transport_feature(&kind), Some(X86TargetFeature::Avx));
+        }
+    }
+
+    #[test]
+    fn slice_bounds_follow_reverse_order_sums_and_refuse_overflow() {
+        let value = |index| ValueId::new(index).unwrap();
+        let mut constants = vec![(value(1), 16), (value(20), u64::MAX)];
+        let mut additions: Vec<_> = (2..=8)
+            .rev()
+            .map(|index| (value(index), value(index - 1), value(1)))
+            .collect();
+        additions.push((value(21), value(20), value(8)));
+        resolve_slice_bounds(&mut constants, &additions);
+        assert!(constants.contains(&(value(8), 128)));
+        assert!(!constants.iter().any(|&(id, _)| id == value(21)));
+    }
+}
+
 mod admission;
 mod emission;
 #[cfg(test)]
@@ -2446,7 +3281,6 @@ use admission::{
     terminator_structural_successors, vector_slice_compatible,
 };
 pub(super) use admission::{argument_projects_vector_chunk_bytes, argument_projects_whole_zero};
-#[cfg(test)]
 use emission::avx2_packed_input_chunk_bytes;
 pub(crate) use emission::{
     alloc_vector_register, emit_gpr64_pair_into_packed_vectors, emit_load_into_packed_vectors,

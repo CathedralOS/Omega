@@ -2,10 +2,15 @@
 // instruction windows, matching every lane back to its loads before accepting
 // a commutative operand swap.
 
-use selected_instructions::{SelectedInstructionKind as Kind, VirtualRegisterId};
+use selected_instructions::{
+    SelectedInstructionKind as Kind, VirtualRegisterId, scratch::StampSet,
+};
 
-const MAX_PRODUCERS: usize = 128;
 const PACK_BYTES: usize = 16;
+// Bound recursive tracing and commutative matching per lane independently
+// of block length. Even a full binary tree per byte fits the u16 arena.
+const MAX_TREE_DEPTH: usize = 8;
+const _: () = assert!(PACK_BYTES * ((1 << (MAX_TREE_DEPTH + 1)) - 1) <= u16::MAX as usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Op {
@@ -218,24 +223,31 @@ struct Pack {
 #[derive(Default)]
 struct ImplicitUnitSet {
     low_units: u128,
-    overflow_units: Vec<register_model::RegisterUnitId>,
+    overflow_units: Vec<u128>,
 }
 
 impl ImplicitUnitSet {
     fn insert(&mut self, unit: register_model::RegisterUnitId) {
-        if unit.0 < 128 {
-            self.low_units |= 1u128 << unit.0;
-        } else if let Err(insert_index) = self.overflow_units.binary_search(&unit) {
-            self.overflow_units.insert(insert_index, unit);
+        let word = usize::from(unit.0 / 128);
+        let bit = 1u128 << (unit.0 % 128);
+        if word == 0 {
+            self.low_units |= bit;
+        } else {
+            if self.overflow_units.len() < word {
+                self.overflow_units.resize(word, 0);
+            }
+            self.overflow_units[word - 1] |= bit;
         }
     }
 
     fn contains(&self, unit: register_model::RegisterUnitId) -> bool {
-        if unit.0 < 128 {
-            (self.low_units & (1u128 << unit.0)) != 0
+        let word = usize::from(unit.0 / 128);
+        let bits = if word == 0 {
+            self.low_units
         } else {
-            self.overflow_units.binary_search(&unit).is_ok()
-        }
+            self.overflow_units.get(word - 1).copied().unwrap_or(0)
+        };
+        bits & (1u128 << (unit.0 % 128)) != 0
     }
 }
 
@@ -326,6 +338,7 @@ fn resolved_memory_origin(
 // Instruction identities may have holes after earlier selection rewrites.
 struct Facts<'a> {
     occurrences: Vec<u8>, // Total def+use count per virtual register; internal pack values must equal 2.
+    producers: Box<[usize]>, // Most recent trailing definition per register, in block coordinates.
     memory: MemoryIndex<'a>, // Instruction-ID lookup into `function.memory_accesses`.
     anchors: Vec<(u32, VirtualRegisterId)>, // Sorted `(origin_instruction_id, vreg)` pairs that cannot lose their defining instruction.
     implicit_reads: ImplicitUnitSet, // Physical register units read implicitly anywhere in the function.
@@ -376,7 +389,8 @@ struct Window<'a> {
     width: u32,
     vec_class: RegisterClassId,
     load_base_class: RegisterClassId,
-    used: [bool; MAX_PRODUCERS],
+    start: usize,
+    producer_count: usize,
 }
 
 fn operands_unpinned_and_untied(operands: &[selected_instructions::SelectedOperand]) -> bool {
@@ -394,6 +408,15 @@ fn constraint_operands_unpinned_and_untied(
 }
 
 impl Window<'_> {
+    fn producer(&self, value: VirtualRegisterId) -> Option<usize> {
+        let index = *self.facts.producers.get(value.0 as usize)?;
+        // Reuse the dense index across blocks. A position left over from an
+        // earlier block is never a definition unless this row defines value.
+        let output = self.rows.get(index)?.operands.last()?;
+        (output.access == RegisterOperandAccess::Def && output.virtual_register == value)
+            .then_some(index)
+    }
+
     fn trace(
         &mut self,
         value: VirtualRegisterId,
@@ -403,19 +426,16 @@ impl Window<'_> {
         packs: &mut Vec<Pack>,
         tree_arena: &mut TreeArena,
     ) -> Option<u16> {
-        if depth > 8 || *self.facts.occurrences.get(value.0 as usize)? != 2 {
+        if depth > MAX_TREE_DEPTH || *self.facts.occurrences.get(value.0 as usize)? != 2 {
             return None;
         }
-        let index = self.rows[..before].iter().rposition(|row| {
-            row.operands
-                .last()
-                .is_some_and(|operand| operand.virtual_register == value)
-        })?;
+        let index = self.producer(value)?;
+        if index >= before {
+            return None;
+        }
+        self.start = self.start.min(index);
+        self.producer_count += 1;
         let row = &self.rows[index];
-        if self.used[index] {
-            return None;
-        }
-        self.used[index] = true;
         let base = row.operands.first()?.virtual_register;
         if let Some((false, offset, size)) = row.kind.pointer_access() {
             if !matches!(
@@ -666,12 +686,10 @@ fn candidate(
         }
     }
     tree_arena.clear();
-    let lower = store.saturating_sub(MAX_PRODUCERS);
-    let window_length = store - lower;
     let mut window = Window {
         function,
         block: &function.blocks[block],
-        rows: &rows[lower..store],
+        rows: &rows[..store],
         facts,
         catalog,
         constraints,
@@ -680,7 +698,8 @@ fn candidate(
         width,
         vec_class,
         load_base_class,
-        used: [false; MAX_PRODUCERS],
+        start: store,
+        producer_count: 0,
     };
     let mut packs = Vec::new();
     let mut pattern: Option<u16> = None;
@@ -688,7 +707,7 @@ fn candidate(
         let displacement = lane as u32 * width;
         let tree = window.trace(
             row.operands[1].virtual_register,
-            window_length,
+            store,
             0,
             lane == 0,
             &mut packs,
@@ -705,13 +724,15 @@ fn candidate(
             pattern = Some(tree);
         }
     }
-    let used_slice = &window.used[..window_length];
-    let start = used_slice.iter().position(|is_used| *is_used)?;
-    if used_slice[start..].contains(&false) {
+    // Each admitted producer has one definition and exactly one use, and
+    // trace follows strictly earlier rows. The lane trees are therefore
+    // disjoint. Counting their rows proves closure without scanning a prefix
+    // or clearing a block-sized bitmap for every candidate.
+    let start = window.start;
+    if window.producer_count != store - start {
         return None;
     }
     let end = store + lanes;
-    let start = start + lower;
     // Keep proof, edge and inline boundaries outside the pack. Operation
     // charges are transferred in source order to the single packed store.
     // Refuse any implicit machine state consumed elsewhere, including flags
@@ -752,47 +773,21 @@ fn candidate(
             }
         }
     }
-    // An address used by this window must be live on entry to it.
-    let mut live_bases = [base; 16];
-    let mut live_base_count = 1usize;
-    let mut live_bases_overflow = false;
-    let mut has_load = false;
+    // Every row in the closed producer interval has one trailing definition,
+    // so the same index can check that all addresses are live on entry.
+    if window.producer(base).is_some_and(|index| index >= start) {
+        return None;
+    }
     for pack in &packs {
         if let Some(load) = &pack.access {
-            has_load = true;
             load.byte_offset.checked_add(PACK_BYTES as u32)?;
-            let address = pack.inputs[0];
-            if !live_bases[..live_base_count].contains(&address) {
-                if live_base_count < live_bases.len() {
-                    live_bases[live_base_count] = address;
-                    live_base_count += 1;
-                } else {
-                    live_bases_overflow = true;
-                }
+            if window
+                .producer(pack.inputs[0])
+                .is_some_and(|index| index >= start)
+            {
+                return None;
             }
         }
-    }
-    if has_load {
-        let checked_bases = &live_bases[..live_base_count];
-        for row in &rows[start..store] {
-            for operand in &row.operands {
-                if !operand.access.writes() {
-                    continue;
-                }
-                let reg = operand.virtual_register;
-                if checked_bases.contains(&reg)
-                    || (live_bases_overflow
-                        && packs
-                            .iter()
-                            .any(|pack| pack.access.is_some() && pack.inputs[0] == reg))
-                {
-                    return None;
-                }
-            }
-        }
-    }
-    for pack in &mut packs {
-        pack.scalar += lower;
     }
     packs.push(Pack {
         kind: Kind::PackedStore128 {
@@ -940,7 +935,8 @@ pub(crate) fn vectorize(
     if !anchors.is_sorted_by_key(|(instruction_id, _)| *instruction_id) {
         anchors.sort_unstable_by_key(|(instruction_id, _)| *instruction_id);
     }
-    let facts = Facts {
+    let mut facts = Facts {
+        producers: vec![usize::MAX; occurrences.len()].into_boxed_slice(),
         occurrences,
         memory,
         anchors,
@@ -950,9 +946,23 @@ pub(crate) fn vectorize(
     let mut tree_arena = TreeArena::default();
     for block_u32 in candidate_blocks {
         let block = block_u32 as usize;
-        let mut store = 0;
         let mut previous_end = 0;
-        while store < function.blocks[block].instructions.len() {
+        let rows = &function.blocks[block].instructions;
+        for (store, row) in rows.iter().enumerate() {
+            if let Some(output) = row.operands.last()
+                && output.access == RegisterOperandAccess::Def
+                && let Some(slot) = facts.producers.get_mut(output.virtual_register.0 as usize)
+            {
+                *slot = store;
+            }
+            // Only the first store in a run can follow a closed tree. A
+            // previous store cannot be a scalar producer for the next pack.
+            if store == 0
+                || !matches!(row.kind, Kind::Store { .. })
+                || matches!(rows[store - 1].kind, Kind::Store { .. })
+            {
+                continue;
+            }
             if let Some(plan) = candidate(
                 function,
                 block,
@@ -964,17 +974,12 @@ pub(crate) fn vectorize(
             ) && plan.start >= previous_end
             {
                 previous_end = plan.end;
-                store = plan.end;
                 plans.push((block, plan));
-            } else {
-                store += 1;
             }
         }
     }
-    for (block, plan) in plans.into_iter().rev() {
-        apply(function, block, plan, catalog)?;
-    }
-    Ok(())
+    drop(facts);
+    apply(function, plans, catalog)
 }
 
 const SLP_LOOKUP_INLINE_THRESHOLD: usize = 16;
@@ -1168,17 +1173,59 @@ impl PackedRegisterTable {
 
 fn apply(
     function: &mut SelectedFunction,
+    mut plans: Vec<(usize, Candidate)>,
+    catalog: &PreparedRegisterConstraintCatalog,
+) -> Result<(), SelectedInstructionError> {
+    // Windows cannot overlap because no producer may be a store. Write each
+    // shorter replacement into its own span, compact once per changed block,
+    // and update the function's memory table once for all accepted windows.
+    let mut removed = Vec::new();
+    let mut replaced_accesses = StampSet::new();
+    let mut memory = Vec::new();
+    while let Some((block, plan)) = plans.pop() {
+        let span = plan.start..plan.end;
+        if let Some(output) = render(function, block, plan, catalog, &mut memory)? {
+            let rows = &mut function.blocks[block].instructions;
+            removed.resize(rows.len(), false);
+            removed[span.start + output.len()..span.end].fill(true);
+            for row in &rows[span.clone()] {
+                if row.kind.pointer_access().is_some() {
+                    replaced_accesses.insert(row.id.0);
+                }
+            }
+            for (row, replacement) in rows[span].iter_mut().zip(output) {
+                *row = replacement;
+            }
+        }
+        if !removed.is_empty() && plans.last().is_none_or(|(next, _)| *next != block) {
+            let mut flags = removed.drain(..);
+            function.blocks[block]
+                .instructions
+                .retain(|_| !flags.next().expect("one SLP removal flag per instruction"));
+        }
+    }
+    if !memory.is_empty() {
+        function
+            .memory_accesses
+            .retain(|access| !replaced_accesses.contains(access.instruction.0));
+        function.memory_accesses.extend(memory);
+    }
+    Ok(())
+}
+
+fn render(
+    function: &mut SelectedFunction,
     block: usize,
     plan: Candidate,
     catalog: &PreparedRegisterConstraintCatalog,
-) -> Result<(), SelectedInstructionError> {
+    memory: &mut Vec<SelectedMemoryAccess>,
+) -> Result<Option<Vec<SelectedInstruction>>, SelectedInstructionError> {
     let integer_type = ScalarType::Integer(
         IntegerType::new(IntegerSign::Unsigned, 128)
             .map_err(|_| SelectedInstructionError::custody())?,
     );
     let mut registers = PackedRegisterTable::with_capacity(plan.packs.len());
     let mut output = Vec::with_capacity(plan.packs.len());
-    let mut memory = Vec::new();
     let mut provenance_operations = SlpUniqueList::default();
     let mut provenance_values = SlpUniqueList::default();
     let mut provenance = selected_instructions::SelectedInstructionProvenance::default();
@@ -1195,7 +1242,7 @@ fn apply(
     provenance.values = provenance_values.into_vec();
     // Never coalesce duplicate charges or lose the identity of a work site.
     if !provenance.work_settles_only_claimed_sites() {
-        return Ok(());
+        return Ok(None);
     }
     for pack in plan.packs {
         let row = &function.blocks[block].instructions[pack.scalar];
@@ -1252,26 +1299,7 @@ fn apply(
             memory.push(access);
         }
     }
-    let rows = &function.blocks[block].instructions[plan.start..plan.end];
-    // At most one store per byte follows the producer window.
-    let mut replaced_ids =
-        [selected_instructions::SelectedInstructionId(0); MAX_PRODUCERS + PACK_BYTES];
-    let replaced_count = rows.len();
-    for (slot, row) in replaced_ids[..replaced_count].iter_mut().zip(rows) {
-        *slot = row.id;
-    }
-    let replaced_ids = &mut replaced_ids[..replaced_count];
-    if !replaced_ids.is_sorted() {
-        replaced_ids.sort_unstable();
-    }
-    function
-        .memory_accesses
-        .retain(|access| replaced_ids.binary_search(&access.instruction).is_err());
-    function.memory_accesses.extend(memory);
-    function.blocks[block]
-        .instructions
-        .splice(plan.start..plan.end, output);
-    Ok(())
+    Ok(Some(output))
 }
 
 #[cfg(test)]
@@ -1297,6 +1325,7 @@ mod tests {
             swap,
             chain,
             Kind::WrappingAddI64,
+            1,
         )
     }
 
@@ -1306,6 +1335,7 @@ mod tests {
         swap: bool,
         chain: bool,
         operation: Kind,
+        window_count: usize,
     ) -> Fixture {
         let env = register_environment::baseline_target_register_environment(target).unwrap();
         let keys = env.selected_keys();
@@ -1382,8 +1412,10 @@ mod tests {
             rows.push(instruction(id, kind, key, &inputs, Default::default(), &catalog).unwrap());
             register
         };
-        for lane in 0..16 / width {
-            let offset = u32::from(lane * width);
+        let lanes = PACK_BYTES / usize::from(width);
+        for lane_index in 0..lanes * window_count {
+            let lane = lane_index % lanes;
+            let offset = lane as u32 * u32::from(width);
             let mut load = |byte_offset| {
                 let (kind, key) = match width {
                     1 => (Kind::Load8 { byte_offset }, keys.load8.unwrap()),
@@ -1416,32 +1448,49 @@ mod tests {
                 result
             };
             stores.push(if let Some((extra_left, extra_right)) = extra {
-                let product = add(
-                    Kind::WrappingMultiplyI64,
-                    keys.multiply_i64,
-                    vec![extra_left, extra_right],
-                    false,
-                );
-                let arguments = if swap && lane % 2 == 1 {
-                    vec![product, result]
+                let right = if width == 1 {
+                    let sum = add(
+                        Kind::WrappingAddI64,
+                        keys.add_i64,
+                        vec![extra_left, extra_right],
+                        false,
+                    );
+                    add(
+                        Kind::ZeroExtendU8,
+                        keys.extend_integer_word,
+                        vec![sum],
+                        false,
+                    )
                 } else {
-                    vec![result, product]
+                    add(
+                        Kind::WrappingMultiplyI64,
+                        keys.multiply_i64,
+                        vec![extra_left, extra_right],
+                        false,
+                    )
+                };
+                let arguments = if swap && lane % 2 == 1 {
+                    vec![right, result]
+                } else {
+                    vec![result, right]
                 };
                 add(Kind::BitwiseXorI64, keys.subtract_i64, arguments, false)
             } else {
                 result
             });
-        }
-        for (store_index, store_value) in stores.into_iter().enumerate() {
-            add(
-                Kind::Store {
-                    byte_offset: 32 + store_index as u32 * u32::from(width),
-                    byte_size: width,
-                },
-                keys.store.unwrap(),
-                vec![base, store_value],
-                true,
-            );
+            if lane + 1 == lanes {
+                for (store_index, store_value) in stores.drain(..).enumerate() {
+                    add(
+                        Kind::Store {
+                            byte_offset: 32 + store_index as u32 * u32::from(width),
+                            byte_size: width,
+                        },
+                        keys.store.unwrap(),
+                        vec![base, store_value],
+                        true,
+                    );
+                }
+            }
         }
         let return_instruction = instruction(
             SelectedInstructionId(rows.len() as u32),
@@ -1527,7 +1576,7 @@ mod tests {
         ] {
             let swap = operation != Kind::WrappingSubtractI64;
             let (mut function, constraints, catalog) =
-                operation_fixture(target, 1, swap, false, operation);
+                operation_fixture(target, 1, swap, false, operation, 1);
             vectorize(&mut function, &constraints, &catalog).unwrap();
             assert!(function.instructions().map(|row| row.kind).eq([
                 Kind::PackedLoad128 { byte_offset: 0 },
@@ -1535,6 +1584,57 @@ mod tests {
                 packed,
                 Kind::PackedStore128 { byte_offset: 32 },
             ]));
+            verify_selected_function_invariants_with_scratch(
+                &function,
+                &mut SelectedInvariantScratch::new(),
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn packs_long_byte_trees_around_a_window_with_a_gap() {
+        for target in [
+            target::NativeTarget::linux_arm64(),
+            target::NativeTarget::windows_x64(),
+        ] {
+            let (mut function, constraints, catalog) =
+                operation_fixture(target, 1, true, true, Kind::WrappingAddI64, 4);
+            // Each lane has four loads, two normalized adds and one xor.
+            let rows = &mut function.blocks[0].instructions;
+            let window = rows.len() / 4;
+            assert_eq!(window - PACK_BYTES, 144);
+            // Interleave the two middle windows. The second now lacks a
+            // contiguous store and the third has a store among its producers.
+            rows.swap(2 * window - 1, 2 * window);
+            let unchanged = rows[window..3 * window].to_vec();
+            vectorize(&mut function, &constraints, &catalog).unwrap();
+            let rows = &function.blocks[0].instructions;
+            let packed = [
+                Kind::PackedLoad128 { byte_offset: 0 },
+                Kind::PackedLoad128 { byte_offset: 16 },
+                Kind::PackedAddU8x16Reg,
+                Kind::PackedLoad128 { byte_offset: 48 },
+                Kind::PackedLoad128 { byte_offset: 64 },
+                Kind::PackedAddU8x16Reg,
+                Kind::PackedBitXorU64x2Reg,
+                Kind::PackedStore128 { byte_offset: 32 },
+            ];
+            assert_eq!(rows.len(), 2 * packed.len() + unchanged.len());
+            assert!(
+                rows.iter()
+                    .take(packed.len())
+                    .map(|row| row.kind)
+                    .eq(packed)
+            );
+            assert_eq!(&rows[packed.len()..rows.len() - packed.len()], unchanged);
+            assert!(
+                rows[rows.len() - packed.len()..]
+                    .iter()
+                    .map(|row| row.kind)
+                    .eq(packed)
+            );
+            assert_eq!(function.memory_accesses.len(), 2 * 5 + 2 * 5 * PACK_BYTES);
             verify_selected_function_invariants_with_scratch(
                 &function,
                 &mut SelectedInvariantScratch::new(),
@@ -1626,7 +1726,7 @@ mod tests {
             (Kind::WrappingMultiplyI64, false),
         ] {
             let (mut function, constraints, catalog) =
-                operation_fixture(target, 1, swap, false, operation);
+                operation_fixture(target, 1, swap, false, operation, 1);
             let before = function.clone();
             vectorize(&mut function, &constraints, &catalog).unwrap();
             assert_eq!(function, before);
@@ -1776,7 +1876,7 @@ mod tests {
         assert!(set.contains(unit_high_b));
         assert!(!set.contains(register_model::RegisterUnitId(64)));
         assert!(!set.contains(unit_missing));
-        assert_eq!(set.overflow_units, vec![unit_high_b, unit_high_a]);
+        assert!(!set.contains(register_model::RegisterUnitId(301)));
     }
 
     #[test]

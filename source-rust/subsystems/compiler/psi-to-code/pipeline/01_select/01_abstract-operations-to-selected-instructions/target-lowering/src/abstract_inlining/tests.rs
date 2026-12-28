@@ -3,6 +3,59 @@
 use super::*;
 use crate::test_support;
 
+fn call_site_arguments_compatible(
+    callee: &AbstractFunction,
+    arguments: &[StructuralArgument],
+    result_multiplicity: Option<terminal_psi::StructuralMultiplicity>,
+    roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
+    types: &[StructuralTypeDeclaration],
+) -> bool {
+    let layouts = StructuralLayoutResolver::new(types).unwrap();
+    compatibility::plan_borrow_copies(callee, arguments, roots, types, &layouts).is_some_and(
+        |copies| {
+            compatibility::call_site_arguments_compatible(
+                callee,
+                arguments,
+                result_multiplicity,
+                roots,
+                types,
+                &copies,
+            )
+        },
+    )
+}
+
+fn inline_entry_call(
+    caller: &mut AbstractFunction,
+    callee: &AbstractFunction,
+    roots: &mut DenseIdMap<PlaceId, StructuralWindowRoot>,
+    types: &[StructuralTypeDeclaration],
+    allocator: &mut IdAllocator,
+) -> Option<isize> {
+    let AbstractOperation::CallStructural {
+        structural_arguments,
+        ..
+    } = &caller.blocks[0].operations[0]
+    else {
+        panic!("expected a structural call");
+    };
+    let layouts = StructuralLayoutResolver::new(types).unwrap();
+    let site = InlineSite {
+        block_index: 0,
+        operation_index: 0,
+        callee_index: 0,
+        local_bytes: 0,
+        copies: compatibility::plan_borrow_copies(
+            callee,
+            structural_arguments,
+            roots,
+            types,
+            &layouts,
+        )?,
+    };
+    inline_call_site(caller, &site, callee, roots, types, allocator)
+}
+
 fn element_view_decl(
     names: &mut terminal_psi::TerminalIdentityTableBuilder,
     id: StructuralTypeId,
@@ -778,15 +831,7 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
     );
     let mut alloc = IdAllocator::from_function(&caller);
     let mut inline_roots = roots.clone();
-    let delta = inline_call_site(
-        &mut caller,
-        0,
-        0,
-        &callee,
-        &mut inline_roots,
-        &types,
-        &mut alloc,
-    );
+    let delta = inline_entry_call(&mut caller, &callee, &mut inline_roots, &types, &mut alloc);
     assert!(delta.is_some());
     let leaf_copies: Vec<&AbstractOperation> = caller.blocks[0]
         .operations
@@ -853,10 +898,8 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
     let mut alloc_dup = IdAllocator::from_function(&caller_dup);
     let mut inline_roots_dup = roots.clone();
     assert!(
-        inline_call_site(
+        inline_entry_call(
             &mut caller_dup,
-            0,
-            0,
             &callee,
             &mut inline_roots_dup,
             &types,
@@ -894,10 +937,11 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
         &types,
     ));
 
-    // Negative 2 (fail-closed): aggregates larger than 64 bytes are not materialized.
+    // An 80-byte indexed borrow fits the copy budget. Its ordinary
+    // unprojected counterpart never needs a temporary.
     let mut large_parameter = test_support::parameter_at(1, large_array_type);
     large_parameter.access = StructuralAccess::SharedBorrow;
-    let large_callee = test_support::function_with_body(
+    let mut large_callee = test_support::function_with_body(
         vec![large_parameter],
         vec![test_support::entry(
             1,
@@ -937,13 +981,161 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
         }],
         access: StructuralAccess::SharedBorrow,
     };
-    assert!(!call_site_arguments_compatible(
+    large_callee.place_facts = compute_function_place_facts(&large_callee, &types);
+    assert!(call_site_arguments_compatible(
         &large_callee,
-        &[large_argument],
+        std::slice::from_ref(&large_argument),
         None,
         &large_roots,
         &types,
     ));
+    let layouts = StructuralLayoutResolver::new(&types).unwrap();
+    let copies = compatibility::plan_borrow_copies(
+        &large_callee,
+        std::slice::from_ref(&large_argument),
+        &large_roots,
+        &types,
+        &layouts,
+    )
+    .unwrap();
+    assert_eq!((copies.count(), copies.bytes), (1, 80));
+    let fits = |previous_bytes| {
+        let mut facts = CalleeInlineFacts::default();
+        if copies
+            .charge(&mut facts, &large_callee, &layouts, previous_bytes)
+            .is_none()
+        {
+            return false;
+        }
+        facts.within_budget(
+            &large_callee,
+            &layouts,
+            2,
+            InlineMode::FullAcyclic,
+            4,
+            previous_bytes,
+        )
+    };
+    // 80 bytes for the move result plus 80 for the projected source.
+    assert!(fits(MAX_CALLER_LOCAL_BYTES - 160));
+    assert!(!fits(MAX_CALLER_LOCAL_BYTES - 159));
+    assert!(!fits(u64::MAX));
+
+    // At offset 8020 the copy and move end at 8180. The next local
+    // requires eight-byte alignment, so the final word crosses 8192.
+    let mut mixed_types = types.clone();
+    let wide = test_support::ty(9);
+    let wide_scalar = ScalarType::Integer(test_support::u64_type());
+    mixed_types.push(primitive_decl(&mut names, wide, wide_scalar));
+    let mut mixed = large_callee.clone();
+    let operations = &mut mixed.blocks[0].operations;
+    let terminator = operations.pop().unwrap();
+    for (index, type_id, scalar_type) in [
+        (3, wide, wide_scalar),
+        (
+            4,
+            f32_ty,
+            ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32),
+        ),
+    ] {
+        operations.push(AbstractOperation::EstablishPrimitiveLocal {
+            psi_operation: test_support::op(index),
+            result: test_support::structural_result(test_support::place(index), type_id),
+            value: AbstractResult {
+                value: test_support::val(index),
+                scalar_type,
+            },
+            range_obligation: None,
+        });
+    }
+    operations.push(terminator);
+    mixed.place_facts = compute_function_place_facts(&mixed, &mixed_types);
+    let mixed_layouts = StructuralLayoutResolver::new(&mixed_types).unwrap();
+    for (offset, expected) in [(8016, true), (8020, false)] {
+        let mut facts = CalleeInlineFacts::default();
+        copies
+            .charge(&mut facts, &mixed, &mixed_layouts, offset)
+            .unwrap();
+        assert_eq!(
+            facts.within_budget(
+                &mixed,
+                &mixed_layouts,
+                2,
+                InlineMode::FullAcyclic,
+                4,
+                offset
+            ),
+            expected,
+        );
+    }
+    let mut direct_roots = DenseIdMap::new();
+    direct_roots.insert(
+        test_support::place(31),
+        StructuralWindowRoot::Parameter(test_support::parameter_at(31, large_array_type)),
+    );
+    let direct = StructuralArgument {
+        place: test_support::place(31),
+        path: Vec::new(),
+        access: StructuralAccess::SharedBorrow,
+    };
+    let direct_copies = compatibility::plan_borrow_copies(
+        &large_callee,
+        &[direct],
+        &direct_roots,
+        &types,
+        &layouts,
+    )
+    .unwrap();
+    assert_eq!((direct_copies.count(), direct_copies.bytes), (0, 0));
+
+    // 33 padded rows occupy 528 bytes even though their fields add up
+    // to only 396 bytes and vector classification reports no size.
+    let mut oversized = types.clone();
+    let row_type = test_support::ty(9);
+    oversized.push(make_plain_decl(
+        row_type,
+        names.intern("Row"),
+        StructuralTypeShape::Record {
+            fields: vec![
+                test_support::scalar_field(1, names.intern("offset"), test_support::u64_type()),
+                test_support::scalar_field(2, names.intern("length"), test_support::u32_type()),
+            ],
+            storage: terminal_psi::StructuralRecordStorage::Packed,
+        },
+    ));
+    oversized[4].shape = StructuralTypeShape::FixedArray {
+        element: row_type,
+        length: terminal_psi::ArrayExtent::Literal(33),
+    };
+    large_callee.place_facts = compute_function_place_facts(&large_callee, &oversized);
+    let padded_layouts = StructuralLayoutResolver::new(&oversized).unwrap();
+    let padded = compatibility::plan_borrow_copies(
+        &large_callee,
+        &[large_argument],
+        &large_roots,
+        &oversized,
+        &padded_layouts,
+    )
+    .unwrap();
+    assert_eq!((padded.count(), padded.bytes), (1, 528));
+    let mut facts = CalleeInlineFacts::default();
+    padded
+        .charge(&mut facts, &large_callee, &padded_layouts, 0)
+        .unwrap();
+    assert_eq!(facts.local_bytes, Some(1056));
+    for (sites, expected) in [(1, true), (2, false)] {
+        assert_eq!(
+            facts.within_budget(
+                &large_callee,
+                &padded_layouts,
+                sites,
+                InlineMode::FullAcyclic,
+                4,
+                0
+            ),
+            expected,
+        );
+    }
 
     // Negative 3 (fail-closed): write-only caller root must not materialize a read copy.
     let mut write_only_table = test_support::parameter_at(10, table_type);
@@ -1139,16 +1331,7 @@ fn counted_slice_inlining_preserves_address_count_access_and_origin() {
             &types
         ));
         assert!(
-            inline_call_site(
-                &mut caller,
-                0,
-                0,
-                &wrapper,
-                &mut roots,
-                &types,
-                &mut allocator
-            )
-            .is_some()
+            inline_entry_call(&mut caller, &wrapper, &mut roots, &types, &mut allocator).is_some()
         );
         let [
             AbstractOperation::BorrowAt {
@@ -1548,6 +1731,63 @@ fn feature_probe_branch_blocks_guard_only_dedicated_probe_arms() {
     let guarded = compatibility::collect_feature_probe_branch_blocks(&dispatcher)
         .expect("probe arms should be detected");
     assert_eq!(guarded, vec![false, true, true, false]);
+
+    // Splice the four-block dispatcher itself. The remapped conditional
+    // must still isolate the two guarded arms after merging the entry jump.
+    let mut caller = test_support::function_with_body(
+        Vec::new(),
+        vec![test_support::entry(
+            1,
+            vec![
+                AbstractOperation::CallStructural {
+                    psi_operation: test_support::op(11),
+                    callee: AbstractCallTarget::Machine(dispatcher.machine),
+                    arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    claim_transfers: Vec::new(),
+                    opening: None,
+                    suspension_crossing: None,
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                    result: AbstractStructuralCallResult::Unit,
+                },
+                AbstractOperation::ReturnUnit {
+                    psi_edge: test_support::edge(12),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+    caller.machine = MachineId::new(2).unwrap();
+    assert!(CalleeInlineFacts::default().within_budget(
+        &dispatcher,
+        &StructuralLayoutResolver::new(&[]).unwrap(),
+        2,
+        InlineMode::FullAcyclic,
+        CALLER_MAX_OPS,
+        MAX_CALLER_LOCAL_BYTES,
+    ));
+    let mut allocator = IdAllocator::from_function(&caller);
+    inline_entry_call(
+        &mut caller,
+        &dispatcher,
+        &mut DenseIdMap::new(),
+        &[],
+        &mut allocator,
+    )
+    .unwrap();
+    merge_trivial_jump_blocks(&mut caller);
+    assert_eq!(
+        compatibility::collect_feature_probe_branch_blocks(&caller),
+        Some(guarded)
+    );
+    assert!(
+        caller
+            .blocks
+            .iter()
+            .flat_map(|block| &block.operations)
+            .all(|operation| direct_callee_machine(operation).is_none())
+    );
 }
 
 #[test]
