@@ -8,6 +8,7 @@ use {source_admission}/custody.omg;
 use contracts/domain_contracts.omg;
 use contracts/machine_contracts.omg;
 use selections/declaration_selection.omg;
+use selections/product_operands.omg;
 use selections/source_selections.omg;
 use spans/span_index.omg;
 use spans/flat_span_positions.omg;
@@ -1104,4 +1105,34 @@ public machine test_flat_span_positions_unbounded_slices_above_64_and_256_bucket
         777u32
     ) == |flat_span_positions|::FSP_INS_ERR_FULL);
     assert_true(length == 100u64);
+}
+
+public machine test_product_operands_qualifier_bounds_without_text_pool_cap(
+    _bufs: @mutable DeclarationsTestBufs
+)
+    satisfies SourceDeclarationsTests::run
+    crashes? Trap
+{
+    let pool: @[u8] = "|alpha|::run|alpha|::run|beta|::go";
+    mutable names: [|product_operands|::ProductOperandName; 4] = [
+        |product_operands|::product_operand_name_default(),
+        |product_operands|::product_operand_name_default(),
+        |product_operands|::product_operand_name_default(),
+        |product_operands|::product_operand_name_default()
+    ];
+    names[0u64].text = |custody|::TextSpan { start: 0u64, len: 12u64 };
+    names[0u64].source_span = mk_span(0u64, 12u64);
+    names[1u64].text = |custody|::TextSpan { start: 12u64, len: 12u64 };
+    names[1u64].source_span = mk_span(12u64, 24u64);
+    names[2u64].text = |custody|::TextSpan { start: 24u64, len: 10u64 };
+    names[2u64].source_span = mk_span(24u64, 34u64);
+    // Negative twin: overflowing TextSpan (`start + len` would wrap u64) is rejected safely without MAX_TEXT_POOL.
+    names[3u64].text = |custody|::TextSpan { start: 18446744073709551610u64, len: 16u64 };
+    names[3u64].source_span = mk_span(34u64, 40u64);
+
+    mutable hits: [|product_operands|::FileQualifierHit; 4];
+    let hit_count: u64 = |product_operands|::collect_file_qualifiers(@names[..], pool, @mutable hits[..]);
+    assert_true(hit_count == 2u64);
+    assert_true(hits[0u64].alias.start == 1u64 && hits[0u64].alias.len == 5u64);
+    assert_true(hits[1u64].alias.start == 25u64 && hits[1u64].alias.len == 4u64);
 }

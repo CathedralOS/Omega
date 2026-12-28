@@ -550,7 +550,6 @@ machine find_req_region_step(
     target: u64
 ) -> u64
     requires count <= req_regions.length
-    requires req_regions.length <= 1000000u64
     requires index <= count
     ensures result <= count
     terminates by count - index
@@ -579,7 +578,6 @@ public machine record_inferred_owner_lifetime_match(
     bound_act: @mutable [u64],
     count: u64
 ) -> OwnerLifetimeRecordResult
-    requires bound_req.length <= 1000000u64
     requires bound_act.length == bound_req.length
     requires count <= bound_req.length
 {
