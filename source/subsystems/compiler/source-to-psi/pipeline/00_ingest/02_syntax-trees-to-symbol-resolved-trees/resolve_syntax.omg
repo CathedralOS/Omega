@@ -1366,8 +1366,10 @@ machine drain_worklist(
                                     },
                                     false -> {
                                         let namespace: u32 = match {
-                                            allow_const_value && name.qualifier.kind != |identifiers|::IDENT_KIND_MISSING ->
+                                            allow_const_value && name.qualifier.kind != |identifiers|::IDENT_KIND_MISSING && name.path.count == 1 ->
                                                 |resolved_syntax_side_table|::NS_CONSTANT | |resolved_syntax_side_table|::NS_MATHEMATICAL,
+                                            allow_const_value && name.path.count > 1 ->
+                                                |resolved_syntax_side_table|::NS_CONSTANT | |resolved_syntax_side_table|::NS_VALUE | |resolved_syntax_side_table|::NS_TYPE | |resolved_syntax_side_table|::NS_MATHEMATICAL,
                                             allow_const_value -> NS_TYPE | |resolved_syntax_side_table|::NS_MATHEMATICAL,
                                             _ -> NS_TYPE
                                         };
