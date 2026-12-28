@@ -1,9 +1,9 @@
-use binary/leb128.omg;
-use binary/module_codec.omg;
 use lowering/atomics_and_memory64.omg;
 use lowering/functions/coroutine_helpers.omg;
-use lowering/lower_activation.omg as lact;
+use lowering/lower_activation.omg;
 use wasm.omg as entry;
+use wasm_test_support.omg;
+use binary/wasm_codec_test_support.omg;
 
 public data CoroHelpersTestBufs {
     ops: [|atomics_and_memory64|::WasmOp; 64];
@@ -27,20 +27,6 @@ public trait WasmCoroHelpersTests {
         crashes? Trap;
 }
 
-machine require_ok(
-    condition: bool8
-)
-    crashes? Trap
-    ensures condition
-{
-    transition condition {
-        true -> {},
-        _ -> {
-            crash Trap;
-        }
-    }
-}
-
 public machine test_wasm_f32_f64_load_codec_and_local_spill_restore(
     bufs: @mutable CoroHelpersTestBufs
 )
@@ -48,18 +34,16 @@ public machine test_wasm_f32_f64_load_codec_and_local_spill_restore(
     crashes? Trap
 {
     // 1. Canonical binary encoding for OP_F32_LOAD (0x2A) and OP_F64_LOAD (0x2B).
-    let e_f32: |leb128|::EncodeResult = |module_codec|::encode_wasm_op(
+    let f32_load_length: u64 = |wasm_codec_test_support|::encode_wasm_op_checked(
         @mutable bufs.bytes[..],
-        0u64,
         |atomics_and_memory64|::wasm_op_mem(|atomics_and_memory64|::OP_F32_LOAD, 0u32, 8u64)
     );
-    require_ok(e_f32.status == |leb128|::CODEC_OK && e_f32.next_cursor == 3u64 && bufs.bytes[0u64] == 0x2Au8 && bufs.bytes[2u64] == 8u8);
-    let e_f64: |leb128|::EncodeResult = |module_codec|::encode_wasm_op(
+    |wasm_test_support|::require_true(f32_load_length == 3u64 && bufs.bytes[0u64] == 0x2Au8 && bufs.bytes[2u64] == 8u8);
+    let f64_load_length: u64 = |wasm_codec_test_support|::encode_wasm_op_checked(
         @mutable bufs.bytes[..],
-        0u64,
         |atomics_and_memory64|::wasm_op_mem(|atomics_and_memory64|::OP_F64_LOAD, 0u32, 16u64)
     );
-    require_ok(e_f64.status == |leb128|::CODEC_OK && e_f64.next_cursor == 3u64 && bufs.bytes[0u64] == 0x2Bu8 && bufs.bytes[2u64] == 16u8);
+    |wasm_test_support|::require_true(f64_load_length == 3u64 && bufs.bytes[0u64] == 0x2Bu8 && bufs.bytes[2u64] == 16u8);
 
     // 2. Spill/restore across [I32, V128(0x7B skipped!), F32, F64] emits exactly 3*3 = 9 ops without leaking stack values on V128.
     bufs.local_types[0u64] = |atomics_and_memory64|::VALTYPE_I32;
@@ -67,26 +51,27 @@ public machine test_wasm_f32_f64_load_codec_and_local_spill_restore(
     bufs.local_types[2u64] = |atomics_and_memory64|::VALTYPE_F32;
     bufs.local_types[3u64] = |atomics_and_memory64|::VALTYPE_F64;
 
-    let r_sp: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_local_spill_insns(
+    let spill_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_local_spill_insns(
         @mutable bufs.ops[..],
         0u64,
         0u32,
         128u64,
         @bufs.local_types[0u64..4u64]
     );
-    require_ok(r_sp.ok && r_sp.count == 9u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I32_STORE && bufs.ops[2u64].mem_offset == 128u64
-        && bufs.ops[4u64].imm_u32 == 3u32 && bufs.ops[5u64].kind == |atomics_and_memory64|::OP_F32_STORE && bufs.ops[5u64].mem_offset == 144u64
-        && bufs.ops[8u64].kind == |atomics_and_memory64|::OP_F64_STORE && bufs.ops[8u64].mem_offset == 152u64);
+    |wasm_test_support|::require_true(spill_result.ok && spill_result.count == 9u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I32_STORE
+        && bufs.ops[2u64].mem_offset == 128u64 && bufs.ops[4u64].imm_u32 == 3u32 && bufs.ops[5u64].kind == |atomics_and_memory64|::OP_F32_STORE
+        && bufs.ops[5u64].mem_offset == 144u64 && bufs.ops[8u64].kind == |atomics_and_memory64|::OP_F64_STORE && bufs.ops[8u64].mem_offset == 152u64);
 
-    let r_rs: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_local_restore_insns(
+    let restore_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_local_restore_insns(
         @mutable bufs.ops[..],
         0u64,
         0u32,
         128u64,
         @bufs.local_types[0u64..4u64]
     );
-    require_ok(r_rs.ok && r_rs.count == 9u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I32_LOAD && bufs.ops[2u64].imm_u32 == 1u32 && bufs.ops[4u64].kind == |atomics_and_memory64|::OP_F32_LOAD
-        && bufs.ops[5u64].imm_u32 == 3u32 && bufs.ops[7u64].kind == |atomics_and_memory64|::OP_F64_LOAD && bufs.ops[8u64].imm_u32 == 4u32);
+    |wasm_test_support|::require_true(restore_result.ok && restore_result.count == 9u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I32_LOAD
+        && bufs.ops[2u64].imm_u32 == 1u32 && bufs.ops[4u64].kind == |atomics_and_memory64|::OP_F32_LOAD && bufs.ops[5u64].imm_u32 == 3u32 && bufs.ops[7u64].kind == |atomics_and_memory64|::OP_F64_LOAD
+        && bufs.ops[8u64].imm_u32 == 4u32);
 }
 
 public machine test_wasm_coro_park_header_and_nested_yield_resume(
@@ -96,12 +81,12 @@ public machine test_wasm_coro_park_header_and_nested_yield_resume(
     crashes? Trap
 {
     // 1. Merged 64-bit mark_parked packs park_id=5 at +0 and OUTCOME_PARKED=1 at +4 in 3 ops.
-    let r_mk: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_coro_mark_parked(@mutable bufs.ops[..], 0u64, 0u32, 5u32);
-    require_ok(r_mk.ok && r_mk.count == 3u64 && bufs.ops[1u64].imm_u64 == 0x0000000100000005u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_STORE
-        && bufs.ops[2u64].mem_offset == |lact|::STATE_TAG_OFFSET);
+    let mark_parked_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_coro_mark_parked(@mutable bufs.ops[..], 0u64, 0u32, 5u32);
+    |wasm_test_support|::require_true(mark_parked_result.ok && mark_parked_result.count == 3u64 && bufs.ops[1u64].imm_u64 == 0x0000000100000005u64
+        && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_STORE && bufs.ops[2u64].mem_offset == |lower_activation|::STATE_TAG_OFFSET);
 
     // 2. ParkLease header writes directly without anchor_i64/lp_i64 temps (wasm32 extends payload_ptr).
-    let park_spec: |coroutine_helpers|::CoroParkHeaderSpec = |coroutine_helpers|::CoroParkHeaderSpec {
+    let park_header_spec: |coroutine_helpers|::CoroParkHeaderSpec = |coroutine_helpers|::CoroParkHeaderSpec {
         ctrl_ptr_local: 0u32,
         pub_ptr_local: 1u32,
         anchor_offset: 8u64,
@@ -115,16 +100,22 @@ public machine test_wasm_coro_park_header_and_nested_yield_resume(
         is_memory64: false
     };
     // 1 get + 3 load_u32_to_i64 + 1 store + 4 lease_ptr + 9 meta/reply + 3 mark_parked = 21 ops.
-    let r_pk: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_coro_park_header_writes(@mutable bufs.ops[..], 0u64, park_spec);
-    require_ok(r_pk.ok && r_pk.count == 21u64 && bufs.ops[4u64].mem_offset == |lact|::ANCHOR_OFFSET && bufs.ops[7u64].kind == |atomics_and_memory64|::OP_I64_EXTEND_I32_U
-        && bufs.ops[19u64].imm_u64 == 0x0000000100000003u64);
+    let park_header_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_coro_park_header_writes(@mutable bufs.ops[..], 0u64, park_header_spec);
+    |wasm_test_support|::require_true(park_header_result.ok && park_header_result.count == 21u64 && bufs.ops[4u64].mem_offset == |lower_activation|::ANCHOR_OFFSET
+        && bufs.ops[7u64].kind == |atomics_and_memory64|::OP_I64_EXTEND_I32_U && bufs.ops[19u64].imm_u64 == 0x0000000100000003u64);
 
     // 3. Nested coro yield forward copies 5 u64 header words (20 ops) + mark_parked (3 ops) = 23 ops.
-    let r_yf: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_nested_coro_yield_forward(@mutable bufs.ops[..], 0u64, 0u32, 4u32, 2u32);
-    require_ok(r_yf.ok && r_yf.count == 23u64 && bufs.ops[21u64].imm_u64 == 0x0000000100000002u64);
+    let yield_forward_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_nested_coro_yield_forward(
+        @mutable bufs.ops[..],
+        0u64,
+        0u32,
+        4u32,
+        2u32
+    );
+    |wasm_test_support|::require_true(yield_forward_result.ok && yield_forward_result.count == 23u64 && bufs.ops[21u64].imm_u64 == 0x0000000100000002u64);
 
     // 4. Nested coro resume reply copy (wasm32 wraps i64->i32) + reset OUTCOME_TAG = 13 ops.
-    let r_rc: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_nested_coro_resume_reply_copy(
+    let resume_copy_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_nested_coro_resume_reply_copy(
         @mutable bufs.ops[..],
         0u64,
         0u32,
@@ -133,33 +124,81 @@ public machine test_wasm_coro_park_header_and_nested_yield_resume(
         96u64,
         false
     );
-    require_ok(r_rc.ok && r_rc.count == 13u64 && bufs.ops[8u64].kind == |atomics_and_memory64|::OP_I32_WRAP_I64 && bufs.ops[9u64].kind == |atomics_and_memory64|::OP_MEMORY_COPY
-        && bufs.ops[12u64].mem_offset == |lact|::OUTCOME_TAG_OFFSET);
+    |wasm_test_support|::require_true(resume_copy_result.ok && resume_copy_result.count == 13u64 && bufs.ops[8u64].kind == |atomics_and_memory64|::OP_I32_WRAP_I64
+        && bufs.ops[9u64].kind == |atomics_and_memory64|::OP_MEMORY_COPY && bufs.ops[12u64].mem_offset == |lower_activation|::OUTCOME_TAG_OFFSET);
 
     // 5. Boundary helpers: folded load_owner_ctrl_ptr (2 ops), direct retained slice store (10/8 ops), direct lease_get (6/5 ops).
-    let r_own: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_load_owner_ctrl_ptr(@mutable bufs.ops[..], 0u64, 16u64, 3u32, true);
-    require_ok(r_own.ok && r_own.count == 2u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_I64_LOAD && bufs.ops[0u64].mem_offset == 16u64
-        && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_LOCAL_SET);
+    let owner_pointer_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_load_owner_ctrl_ptr(@mutable bufs.ops[..], 0u64, 16u64, 3u32, true);
+    |wasm_test_support|::require_true(owner_pointer_result.ok && owner_pointer_result.count == 2u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_I64_LOAD
+        && bufs.ops[0u64].mem_offset == 16u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_LOCAL_SET);
 
-    let r_ret32: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_store_retained_slice_direct(@mutable bufs.ops[..], 0u64, 0u32, 1u32, 8u64, false);
-    require_ok(r_ret32.ok && r_ret32.count == 10u64 && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_I32_WRAP_I64 && bufs.ops[9u64].mem_offset == 12u64);
-    let r_ret64: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_store_retained_slice_direct(@mutable bufs.ops[..], 0u64, 0u32, 1u32, 8u64, true);
-    require_ok(r_ret64.ok && r_ret64.count == 8u64 && bufs.ops[7u64].mem_offset == 16u64);
+    let retained_slice32_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_store_retained_slice_direct(
+        @mutable bufs.ops[..],
+        0u64,
+        0u32,
+        1u32,
+        8u64,
+        false
+    );
+    |wasm_test_support|::require_true(retained_slice32_result.ok && retained_slice32_result.count == 10u64 && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_I32_WRAP_I64
+        && bufs.ops[9u64].mem_offset == 12u64);
+    let retained_slice64_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_store_retained_slice_direct(
+        @mutable bufs.ops[..],
+        0u64,
+        0u32,
+        1u32,
+        8u64,
+        true
+    );
+    |wasm_test_support|::require_true(retained_slice64_result.ok && retained_slice64_result.count == 8u64 && bufs.ops[7u64].mem_offset == 16u64);
 
-    let r_lg32: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_lease_get_direct(@mutable bufs.ops[..], 0u64, 2u32, 1u32, 0u64, false);
-    require_ok(r_lg32.ok && r_lg32.count == 6u64 && bufs.ops[4u64].kind == |atomics_and_memory64|::OP_I32_WRAP_I64 && bufs.ops[5u64].kind == |atomics_and_memory64|::OP_I32_STORE);
-    let r_lg64: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_lease_get_direct(@mutable bufs.ops[..], 0u64, 2u32, 1u32, 0u64, true);
-    require_ok(r_lg64.ok && r_lg64.count == 5u64 && bufs.ops[4u64].kind == |atomics_and_memory64|::OP_I64_STORE);
+    let lease_get32_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_lease_get_direct(@mutable bufs.ops[..], 0u64, 2u32, 1u32, 0u64, false);
+    |wasm_test_support|::require_true(lease_get32_result.ok && lease_get32_result.count == 6u64 && bufs.ops[4u64].kind == |atomics_and_memory64|::OP_I32_WRAP_I64
+        && bufs.ops[5u64].kind == |atomics_and_memory64|::OP_I32_STORE);
+    let lease_get64_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_lease_get_direct(@mutable bufs.ops[..], 0u64, 2u32, 1u32, 0u64, true);
+    |wasm_test_support|::require_true(lease_get64_result.ok && lease_get64_result.count == 5u64 && bufs.ops[4u64].kind == |atomics_and_memory64|::OP_I64_STORE);
 
     // 6. OpenLease & Resume guards: wasm32 elides i32.const 0; i32.ne (24 / 28 ops); Resume uses i64.eqz for zero lease_meta.
-    let r_olg32: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_open_lease_guard(@mutable bufs.ops[..], 0u64, 0u32, 1u32, 7u64, 9u64, false);
-    require_ok(r_olg32.ok && r_olg32.count == 24u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_IF);
-    let r_olg64: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_open_lease_guard(@mutable bufs.ops[..], 0u64, 0u32, 1u32, 7u64, 9u64, true);
-    require_ok(r_olg64.ok && r_olg64.count == 26u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_NE && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_IF);
+    let open_lease32_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_open_lease_guard(
+        @mutable bufs.ops[..],
+        0u64,
+        0u32,
+        1u32,
+        7u64,
+        9u64,
+        false
+    );
+    |wasm_test_support|::require_true(open_lease32_result.ok && open_lease32_result.count == 24u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_IF);
+    let open_lease64_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_open_lease_guard(
+        @mutable bufs.ops[..],
+        0u64,
+        0u32,
+        1u32,
+        7u64,
+        9u64,
+        true
+    );
+    |wasm_test_support|::require_true(open_lease64_result.ok && open_lease64_result.count == 26u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_NE
+        && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_IF);
 
-    let r_rg32: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_resume_guard(@mutable bufs.ops[..], 0u64, 0u32, 1u32, 9u64, 16u64, false);
-    require_ok(r_rg32.ok && r_rg32.count == 28u64 && bufs.ops[13u64].kind == |atomics_and_memory64|::OP_I64_EQZ);
+    let resume_guard32_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_resume_guard(
+        @mutable bufs.ops[..],
+        0u64,
+        0u32,
+        1u32,
+        9u64,
+        16u64,
+        false
+    );
+    |wasm_test_support|::require_true(resume_guard32_result.ok && resume_guard32_result.count == 28u64 && bufs.ops[13u64].kind == |atomics_and_memory64|::OP_I64_EQZ);
 
-    let r_ex32: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_step_exec_buffer_stores(@mutable bufs.ops[..], 0u64, 0u32, 1u32, 2u32, false);
-    require_ok(r_ex32.ok && r_ex32.count == 8u64 && bufs.ops[7u64].mem_offset == |lact|::CORO_EXEC_LEN_OFFSET);
+    let step_exec_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_step_exec_buffer_stores(
+        @mutable bufs.ops[..],
+        0u64,
+        0u32,
+        1u32,
+        2u32,
+        false
+    );
+    |wasm_test_support|::require_true(step_exec_result.ok && step_exec_result.count == 8u64 && bufs.ops[7u64].mem_offset == |lower_activation|::CORO_EXEC_LEN_OFFSET);
 }

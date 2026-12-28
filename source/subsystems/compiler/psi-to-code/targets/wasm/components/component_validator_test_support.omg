@@ -1,0 +1,45 @@
+// Package-private component validator test wrappers for `backend_wasm` tests
+// that already depend on `components/component_validator.omg`.
+
+use components/component_validator.omg;
+
+machine validate_component_structure(
+    bytes: @[u8],
+    byte_length: u64
+) -> |component_validator|::ComponentValidationResult {
+    mutable core_declaration_stack: [u32; 16];
+    mutable component_type_frames: [|component_validator|::CompInstanceTypeFrame; 16];
+    |component_validator|::validate_component_binary_structure_into(bytes, byte_length, @mutable core_declaration_stack[..], @mutable component_type_frames[..])
+}
+
+machine validate_component_full(
+    bytes: @[u8],
+    byte_length: u64,
+    allowed_names_buffer: @[u8],
+    allowed_name_spans: @[|component_validator|::ComponentNameSpan],
+    require_exact_component_imports: bool8
+) -> |component_validator|::ComponentValidationFullResult {
+    mutable core_declaration_stack: [u32; 16];
+    mutable component_type_frames: [|component_validator|::CompInstanceTypeFrame; 16];
+    mutable seen_allowed_imports: [bool8; 64];
+    |component_validator|::validate_component_binary_into(
+        bytes,
+        byte_length,
+        allowed_names_buffer,
+        allowed_name_spans,
+        require_exact_component_imports,
+        @mutable core_declaration_stack[..],
+        @mutable component_type_frames[..],
+        @mutable seen_allowed_imports[..]
+    )
+}
+
+machine validate_component_full_no_imports(
+    bytes: @[u8],
+    byte_length: u64,
+    require_exact_component_imports: bool8
+) -> |component_validator|::ComponentValidationFullResult {
+    let empty_names: [u8; 1] = [0u8];
+    let empty_spans: [|component_validator|::ComponentNameSpan; 1] = [|component_validator|::ComponentNameSpan { start_offset: 0u64, byte_length: 0u64 }];
+    validate_component_full(bytes, byte_length, @empty_names[0u64..0u64], @empty_spans[0u64..0u64], require_exact_component_imports)
+}

@@ -1,10 +1,10 @@
 use {backend_wasm_emit_and_component_wrap}/emit_and_component_wrap.omg as emit_wrap;
-use binary/leb128.omg;
-use binary/module_codec.omg;
 use lowering/atomics_and_memory64.omg;
 use lowering/functions/entry_wrapper.omg;
-use lowering/scalar/peephole.omg as peep;
+use lowering/scalar/peephole.omg;
 use wasm.omg as entry;
+use wasm_test_support.omg;
+use binary/wasm_codec_test_support.omg;
 
 public data EntryWrapperTestBufs {
     ops: [|atomics_and_memory64|::WasmOp; 64];
@@ -29,20 +29,6 @@ public trait WasmEntryWrapperTests {
         crashes? Trap;
 }
 
-machine require_ok(
-    condition: bool8
-)
-    crashes? Trap
-    ensures condition
-{
-    transition condition {
-        true -> {},
-        _ -> {
-            crash Trap;
-        }
-    }
-}
-
 public machine test_wasm_f64_const_codec_and_peephole_float_drops(
     bufs: @mutable EntryWrapperTestBufs
 )
@@ -51,8 +37,8 @@ public machine test_wasm_f64_const_codec_and_peephole_float_drops(
 {
     // 1. Canonical binary encoding of OP_F64_CONST (0x44 + 8 little-endian IEEE-754 bytes for 1.0 = 0x3FF0000000000000).
     let f64_one: |atomics_and_memory64|::WasmOp = |atomics_and_memory64|::wasm_op_i64(|atomics_and_memory64|::OP_F64_CONST, 0x3FF0000000000000u64);
-    let e_f64: |leb128|::EncodeResult = |module_codec|::encode_wasm_op(@mutable bufs.bytes[..], 0u64, f64_one);
-    require_ok(e_f64.status == |leb128|::CODEC_OK && e_f64.next_cursor == 9u64 && bufs.bytes[0u64] == 0x44u8 && bufs.bytes[7u64] == 0xF0u8 && bufs.bytes[8u64] == 0x3Fu8);
+    let encoded_f64_length: u64 = |wasm_codec_test_support|::encode_wasm_op_checked(@mutable bufs.bytes[..], f64_one);
+    |wasm_test_support|::require_true(encoded_f64_length == 9u64 && bufs.bytes[0u64] == 0x44u8 && bufs.bytes[7u64] == 0xF0u8 && bufs.bytes[8u64] == 0x3Fu8);
 
     // 2. Peephole compaction elides dead f32.const / f64.const + drop pairs identically to Rust peephole.rs.
     bufs.ops[0u64] = |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_F32_CONST, 0x3F800000u32);
@@ -60,14 +46,14 @@ public machine test_wasm_f64_const_codec_and_peephole_float_drops(
     bufs.ops[2u64] = f64_one;
     bufs.ops[3u64] = |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_DROP);
     bufs.ops[4u64] = |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_I32_CONST, 42u32);
-    let kept: u64 = |peep|::compact_wasm_body_in_place(@mutable bufs.ops[..], 5u64, 0u32);
-    require_ok(kept == 1u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_I32_CONST && bufs.ops[0u64].imm_u32 == 42u32);
+    let kept_count: u64 = |peephole|::compact_wasm_body_in_place(@mutable bufs.ops[..], 5u64, 0u32);
+    |wasm_test_support|::require_true(kept_count == 1u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_I32_CONST && bufs.ops[0u64].imm_u32 == 42u32);
 
     // 3. zero_value_instruction covers all 4 Wasm scalar value types.
-    require_ok(|entry|::wasm_zero_value_instruction(|atomics_and_memory64|::VALTYPE_I32).kind == |atomics_and_memory64|::OP_I32_CONST);
-    require_ok(|entry|::wasm_zero_value_instruction(|atomics_and_memory64|::VALTYPE_I64).kind == |atomics_and_memory64|::OP_I64_CONST);
-    require_ok(|entry|::wasm_zero_value_instruction(|atomics_and_memory64|::VALTYPE_F32).kind == |atomics_and_memory64|::OP_F32_CONST);
-    require_ok(|entry|::wasm_zero_value_instruction(|atomics_and_memory64|::VALTYPE_F64).kind == |atomics_and_memory64|::OP_F64_CONST);
+    |wasm_test_support|::require_true(|entry|::wasm_zero_value_instruction(|atomics_and_memory64|::VALTYPE_I32).kind == |atomics_and_memory64|::OP_I32_CONST);
+    |wasm_test_support|::require_true(|entry|::wasm_zero_value_instruction(|atomics_and_memory64|::VALTYPE_I64).kind == |atomics_and_memory64|::OP_I64_CONST);
+    |wasm_test_support|::require_true(|entry|::wasm_zero_value_instruction(|atomics_and_memory64|::VALTYPE_F32).kind == |atomics_and_memory64|::OP_F32_CONST);
+    |wasm_test_support|::require_true(|entry|::wasm_zero_value_instruction(|atomics_and_memory64|::VALTYPE_F64).kind == |atomics_and_memory64|::OP_F64_CONST);
 }
 
 public machine test_wasm_entry_wrapper_materialized_extents_and_epilogues(
@@ -90,7 +76,7 @@ public machine test_wasm_entry_wrapper_materialized_extents_and_epilogues(
         init_extent_base: true
     };
 
-    let spec32: |entry_wrapper|::EntryWrapperSpec = |entry_wrapper|::EntryWrapperSpec {
+    let component_spec32: |entry_wrapper|::EntryWrapperSpec = |entry_wrapper|::EntryWrapperSpec {
         entry_wasm_func_idx: 5u32,
         scalar_param_count: 0u64,
         frame_bytes: 32u64,
@@ -103,23 +89,23 @@ public machine test_wasm_entry_wrapper_materialized_extents_and_epilogues(
         proc_exit_func_idx: 0u32
     };
     // 5 prologue + 4 memory.fill + 6 extent seeds + 4 args (1 + 3) + 1 call + 4 epilogue + 2 run epilogue = 26 ops.
-    let r32: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_entry_wrapper_body(
+    let wrapper32_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_entry_wrapper_body(
         @mutable bufs.ops[..],
         0u64,
-        spec32,
+        component_spec32,
         @bufs.param_types[0u64..2u64],
         @bufs.slots[0u64..2u64]
     );
-    require_ok(r32.ok && r32.count == 26u64);
-    require_ok(bufs.ops[8u64].kind == |atomics_and_memory64|::OP_PREFIXED && bufs.ops[8u64].subopcode == |atomics_and_memory64|::SUBOP_MEMORY_FILL);
-    require_ok(bufs.ops[10u64].kind == |atomics_and_memory64|::OP_I32_CONST && bufs.ops[10u64].imm_u32 == 1024u32);
-    require_ok(bufs.ops[11u64].kind == |atomics_and_memory64|::OP_I32_STORE && bufs.ops[11u64].mem_align == 2u32 && bufs.ops[11u64].mem_offset == 0u64);
-    require_ok(bufs.ops[19u64].kind == |atomics_and_memory64|::OP_CALL && bufs.ops[19u64].imm_u32 == 5u32);
-    require_ok(bufs.ops[23u64].kind == |atomics_and_memory64|::OP_GLOBAL_SET && bufs.ops[23u64].imm_u32 == |atomics_and_memory64|::GLOBAL_STACK_POINTER);
-    require_ok(bufs.ops[25u64].kind == |atomics_and_memory64|::OP_I32_NE);
+    |wasm_test_support|::require_true(wrapper32_result.ok && wrapper32_result.count == 26u64);
+    |wasm_test_support|::require_true(bufs.ops[8u64].kind == |atomics_and_memory64|::OP_PREFIXED && bufs.ops[8u64].subopcode == |atomics_and_memory64|::SUBOP_MEMORY_FILL);
+    |wasm_test_support|::require_true(bufs.ops[10u64].kind == |atomics_and_memory64|::OP_I32_CONST && bufs.ops[10u64].imm_u32 == 1024u32);
+    |wasm_test_support|::require_true(bufs.ops[11u64].kind == |atomics_and_memory64|::OP_I32_STORE && bufs.ops[11u64].mem_align == 2u32 && bufs.ops[11u64].mem_offset == 0u64);
+    |wasm_test_support|::require_true(bufs.ops[19u64].kind == |atomics_and_memory64|::OP_CALL && bufs.ops[19u64].imm_u32 == 5u32);
+    |wasm_test_support|::require_true(bufs.ops[23u64].kind == |atomics_and_memory64|::OP_GLOBAL_SET && bufs.ops[23u64].imm_u32 == |atomics_and_memory64|::GLOBAL_STACK_POINTER);
+    |wasm_test_support|::require_true(bufs.ops[25u64].kind == |atomics_and_memory64|::OP_I32_NE);
 
     // Core `_start` with `proc_exit` on wasm64 returning i64: wraps i64->i32 and calls proc_exit.
-    let spec64: |entry_wrapper|::EntryWrapperSpec = |entry_wrapper|::EntryWrapperSpec {
+    let core_spec64: |entry_wrapper|::EntryWrapperSpec = |entry_wrapper|::EntryWrapperSpec {
         entry_wasm_func_idx: 3u32,
         scalar_param_count: 1u64,
         frame_bytes: 0u64,
@@ -132,18 +118,18 @@ public machine test_wasm_entry_wrapper_materialized_extents_and_epilogues(
         proc_exit_func_idx: 0u32
     };
     bufs.param_types[0u64] = |atomics_and_memory64|::VALTYPE_F64;
-    let r64: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_entry_wrapper_body(
+    let wrapper64_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_entry_wrapper_body(
         @mutable bufs.ops[..],
         0u64,
-        spec64,
+        core_spec64,
         @bufs.param_types[0u64..1u64],
         @bufs.slots[0u64..0u64]
     );
-    require_ok(r64.ok && r64.count == 4u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_F64_CONST && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I32_WRAP_I64
-        && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_CALL);
+    |wasm_test_support|::require_true(wrapper64_result.ok && wrapper64_result.count == 4u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_F64_CONST
+        && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I32_WRAP_I64 && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_CALL);
 
     // Standalone `_start` without `proc_exit` returning i64 traps on non-zero (5 epilogue ops).
-    let ep_trap: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_core_start_epilogue(
+    let trap_epilogue_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_core_start_epilogue(
         @mutable bufs.ops[..],
         0u64,
         true,
@@ -151,16 +137,18 @@ public machine test_wasm_entry_wrapper_materialized_extents_and_epilogues(
         false,
         0u32
     );
-    require_ok(ep_trap.ok && ep_trap.count == 5u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I64_NE && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_UNREACHABLE);
+    |wasm_test_support|::require_true(trap_epilogue_result.ok && trap_epilogue_result.count == 5u64 && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I64_NE
+        && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_UNREACHABLE);
 
     // Component `run` with float result drops value and returns 0.
-    let ep_drop: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_component_run_epilogue(
+    let drop_epilogue_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_component_run_epilogue(
         @mutable bufs.ops[..],
         0u64,
         true,
         |atomics_and_memory64|::VALTYPE_F64
     );
-    require_ok(ep_drop.ok && ep_drop.count == 2u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_DROP && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I32_CONST);
+    |wasm_test_support|::require_true(drop_epilogue_result.ok && drop_epilogue_result.count == 2u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_DROP
+        && bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I32_CONST);
 }
 
 public machine test_wasm_start_epilogue_v128_and_memory64_grow_clamp(
@@ -170,15 +158,15 @@ public machine test_wasm_start_epilogue_v128_and_memory64_grow_clamp(
     crashes? Trap
 {
     // 1. try_zero_value_instruction supports V128 (v128.const) and rejects FuncRef / ExternRef / unknown.
-    let v128_z: |entry_wrapper|::ZeroValueResult = |entry_wrapper|::try_zero_value_instruction(|entry_wrapper|::VALTYPE_V128);
-    require_ok(v128_z.ok && v128_z.op.kind == |atomics_and_memory64|::OP_PREFIXED && v128_z.op.prefix == |atomics_and_memory64|::PREFIX_SIMD_FD
-        && v128_z.op.subopcode == 0x0Cu32);
-    require_ok(!|entry_wrapper|::try_zero_value_instruction(|entry_wrapper|::VALTYPE_FUNCREF).ok);
-    require_ok(!|entry_wrapper|::try_zero_value_instruction(|entry_wrapper|::VALTYPE_EXTERNREF).ok);
-    require_ok(!|entry_wrapper|::try_zero_value_instruction(0x55u8).ok);
+    let v128_zero: |entry_wrapper|::ZeroValueResult = |entry_wrapper|::try_zero_value_instruction(|entry_wrapper|::VALTYPE_V128);
+    |wasm_test_support|::require_true(v128_zero.ok && v128_zero.op.kind == |atomics_and_memory64|::OP_PREFIXED && v128_zero.op.prefix == |atomics_and_memory64|::PREFIX_SIMD_FD
+        && v128_zero.op.subopcode == 0x0Cu32);
+    |wasm_test_support|::require_true(!|entry_wrapper|::try_zero_value_instruction(|entry_wrapper|::VALTYPE_FUNCREF).ok);
+    |wasm_test_support|::require_true(!|entry_wrapper|::try_zero_value_instruction(|entry_wrapper|::VALTYPE_EXTERNREF).ok);
+    |wasm_test_support|::require_true(!|entry_wrapper|::try_zero_value_instruction(0x55u8).ok);
 
     // 2. emit_entry_wrapper_body fails closed on reference parameter types, accepts V128.
-    let spec_reference: |entry_wrapper|::EntryWrapperSpec = |entry_wrapper|::EntryWrapperSpec {
+    let reference_spec: |entry_wrapper|::EntryWrapperSpec = |entry_wrapper|::EntryWrapperSpec {
         entry_wasm_func_idx: 1u32,
         scalar_param_count: 1u64,
         frame_bytes: 0u64,
@@ -191,19 +179,26 @@ public machine test_wasm_start_epilogue_v128_and_memory64_grow_clamp(
         proc_exit_func_idx: 0u32
     };
     bufs.param_types[0u64] = |entry_wrapper|::VALTYPE_FUNCREF;
-    require_ok(!|entry_wrapper|::emit_entry_wrapper_body(@mutable bufs.ops[..], 0u64, spec_reference, @bufs.param_types[0u64..1u64], @bufs.slots[0u64..0u64]).ok);
-    bufs.param_types[0u64] = |entry_wrapper|::VALTYPE_V128;
-    let r_v128: |atomics_and_memory64|::EmitStreamResult = |entry_wrapper|::emit_entry_wrapper_body(
+    |wasm_test_support|::require_true(!|entry_wrapper|::emit_entry_wrapper_body(
         @mutable bufs.ops[..],
         0u64,
-        spec_reference,
+        reference_spec,
+        @bufs.param_types[0u64..1u64],
+        @bufs.slots[0u64..0u64]
+    ).ok);
+    bufs.param_types[0u64] = |entry_wrapper|::VALTYPE_V128;
+    let v128_wrapper_result: |atomics_and_memory64|::EmitStreamResult = |entry_wrapper|::emit_entry_wrapper_body(
+        @mutable bufs.ops[..],
+        0u64,
+        reference_spec,
         @bufs.param_types[0u64..1u64],
         @bufs.slots[0u64..0u64]
     );
-    require_ok(r_v128.ok && r_v128.count == 3u64 && bufs.ops[0u64].prefix == |atomics_and_memory64|::PREFIX_SIMD_FD && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_DROP);
+    |wasm_test_support|::require_true(v128_wrapper_result.ok && v128_wrapper_result.count == 3u64 && bufs.ops[0u64].prefix == |atomics_and_memory64|::PREFIX_SIMD_FD
+        && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_DROP);
 
     // 3. proc_exit epilogue drops F32/F64/V128 instead of passing them to proc_exit(i32).
-    let ep_f32: |atomics_and_memory64|::EmitStreamResult = |entry_wrapper|::emit_core_start_epilogue(
+    let f32_epilogue_result: |atomics_and_memory64|::EmitStreamResult = |entry_wrapper|::emit_core_start_epilogue(
         @mutable bufs.ops[..],
         0u64,
         true,
@@ -211,8 +206,8 @@ public machine test_wasm_start_epilogue_v128_and_memory64_grow_clamp(
         true,
         0u32
     );
-    require_ok(ep_f32.ok && ep_f32.count == 1u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_DROP);
-    let ep_i32: |atomics_and_memory64|::EmitStreamResult = |entry_wrapper|::emit_core_start_epilogue(
+    |wasm_test_support|::require_true(f32_epilogue_result.ok && f32_epilogue_result.count == 1u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_DROP);
+    let i32_epilogue_result: |atomics_and_memory64|::EmitStreamResult = |entry_wrapper|::emit_core_start_epilogue(
         @mutable bufs.ops[..],
         0u64,
         true,
@@ -220,14 +215,22 @@ public machine test_wasm_start_epilogue_v128_and_memory64_grow_clamp(
         true,
         7u32
     );
-    require_ok(ep_i32.ok && ep_i32.count == 1u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_CALL && bufs.ops[0u64].imm_u32 == 7u32);
+    |wasm_test_support|::require_true(i32_epilogue_result.ok && i32_epilogue_result.count == 1u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_CALL
+        && bufs.ops[0u64].imm_u32 == 7u32);
 
     // 4. wasm64 emit_wasm_memory_grow clamps at 2^48 pages (I64Const 281474976710656 + I64GeU) before i64.shl 16.
-    let mg: |atomics_and_memory64|::EmitStreamResult = |atomics_and_memory64|::emit_wasm_memory_grow(true, 0u32, 1u32, 2u32, @mutable bufs.ops[..], 0u64);
-    require_ok(mg.ok && mg.count >= 25u64);
-    let clamp_position: u64 = find_i64_const(@bufs.ops[0u64..mg.count], 281474976710656u64, 0u64);
-    let shl_position: u64 = find_op_kind(@bufs.ops[0u64..mg.count], |atomics_and_memory64|::OP_I64_SHL, 0u64);
-    require_ok(clamp_position < shl_position && shl_position < mg.count && bufs.ops[clamp_position + 1u64].kind == |atomics_and_memory64|::OP_I64_GE_U);
+    let memory_grow_result: |atomics_and_memory64|::EmitStreamResult = |atomics_and_memory64|::emit_wasm_memory_grow(
+        true,
+        0u32,
+        1u32,
+        2u32,
+        @mutable bufs.ops[..],
+        0u64
+    );
+    |wasm_test_support|::require_true(memory_grow_result.ok && memory_grow_result.count >= 25u64);
+    let clamp_position: u64 = find_i64_const(@bufs.ops[0u64..memory_grow_result.count], 281474976710656u64, 0u64);
+    let shift_position: u64 = find_op_kind(@bufs.ops[0u64..memory_grow_result.count], |atomics_and_memory64|::OP_I64_SHL, 0u64);
+    |wasm_test_support|::require_true(clamp_position < shift_position && shift_position < memory_grow_result.count && bufs.ops[clamp_position + 1u64].kind == |atomics_and_memory64|::OP_I64_GE_U);
 
     machine find_i64_const(
         operations: @[|atomics_and_memory64|::WasmOp],
