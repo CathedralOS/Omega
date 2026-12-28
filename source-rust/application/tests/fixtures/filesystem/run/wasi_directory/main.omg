@@ -1,0 +1,45 @@
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {omega}/language/core/collections/slice.omg as slices;
+use {system}/filesystem/filesystem.omg as files;
+use {system}/filesystem/filesystem_host.omg as paths;
+
+public trait Checks {
+    machine directory()
+        reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::DirectoryEnumeration
+        blocks?
+        crashes? Trap
+        terminates?;
+}
+
+public machine entry() {
+}
+
+public machine enumerate_directory()
+    satisfies Checks::directory
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::DirectoryEnumeration
+    blocks?
+    crashes? Trap
+    terminates?
+{
+    let valid: bool8 = match blocks? |files|::Filesystem::open_dir("games" as + |paths|::Path) {
+        |files|::OpenDirResult::Error { .. } -> false,
+        |files|::OpenDirResult::Ok { directory } -> {
+            mutable cursor: |files|::ReadDir = move directory;
+            let first: |files|::DirEntryResult = blocks? |files|::Filesystem::read_dir_next(@mutable cursor);
+            let last: |files|::DirEntryResult = blocks? |files|::Filesystem::read_dir_next(@mutable cursor);
+            let close: |files|::UnitResult = blocks? |files|::Filesystem::close_dir(move cursor);
+            let found: bool8 = match first {
+                |files|::DirEntryResult::Ok { entry } -> entry.name_len == 9 && |slices|::bytes_equal(@entry.name[0..9], "entry.txt"),
+                |files|::DirEntryResult::End -> false,
+                |files|::DirEntryResult::Error { .. } -> false
+            };
+            found && last in |files|::DirEntryResult::End && close in |files|::UnitResult::Ok
+        }
+    };
+    match !valid {
+        true -> {
+            crash Trap;
+        },
+        false -> {}
+    };
+}

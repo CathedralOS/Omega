@@ -333,7 +333,18 @@ machine wasi_p1_open_path<const Io: WasiPreview1FilesystemIo>(
         false -> |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
         true -> {
             mutable opened: [u32; 1] = [0u32];
-            let rights: u64 = 536870911u64;
+            // OFLAGS_DIRECTORY opens a cursor for fd_readdir. Requesting
+            // FD_WRITE on a directory makes Preview 1 hosts return ISDIR.
+            // The cursor never opens descendants through its descriptor.
+            let directory: bool8 = (open_flags & 2u32) != 0u32;
+            let rights: u64 = match directory {
+                true -> 16384u64, // FD_READDIR
+                false -> 536870911u64
+            };
+            let inheriting: u64 = match directory {
+                true -> 0u64,
+                false -> rights
+            };
             let path_buffer_address: u64 = address_of(@path_buffer) as u64;
             let opened_address: u64 = address_of(@mutable opened) as u64;
             match |wasi_common|::address_fits_u32(path_buffer_address) && |wasi_common|::address_fits_u32(opened_address) {
@@ -346,7 +357,7 @@ machine wasi_p1_open_path<const Io: WasiPreview1FilesystemIo>(
                         path_copy.len,
                         open_flags,
                         rights,
-                        rights,
+                        inheriting,
                         descriptor_flags,
                         opened_address as u32
                     );

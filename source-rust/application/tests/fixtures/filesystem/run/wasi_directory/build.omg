@@ -1,0 +1,23 @@
+use main.omg as program;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "wasi_directory" };
+    let services: [BoundaryServiceReference; 6] = [
+        Build::service::<|fs|::FilesystemContentRead>(builder),
+        Build::service::<|fs|::FilesystemContentWrite>(builder),
+        Build::service::<|fs|::FilesystemMetadataQuery>(builder),
+        Build::service::<|fs|::FilesystemMetadataMutation>(builder),
+        Build::service::<|fs|::FilesystemNamespaceMutation>(builder),
+        Build::service::<|fs|::DirectoryEnumeration>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
+    Build::bind(builder, wasm32_wasi::ProgramEntry, |program|::entry);
+    Build::bind(builder, wasm64_wasi::ProgramEntry, |program|::entry);
+    let group: TestGroup = builder.tests.group::<|program|::Checks::directory>();
+    group.inputs.private_filesystem = true;
+    TestGroup::seed_file(group, "games/entry.txt", "contents");
+}
