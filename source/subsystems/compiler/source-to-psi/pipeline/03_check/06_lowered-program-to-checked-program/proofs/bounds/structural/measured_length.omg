@@ -28,11 +28,18 @@ machine at_most_view(
                 false -> {
                     let view: |calls|::Call = |calls|::resolve(program, |bounds|::unique_immutable_init(program, collection));
                     let measure: |calls|::Call = |calls|::resolve(program, candidate);
+                    // Read-only calls leave history.latest unchanged, so their
+                    // effect token is the preceding effect recorded at measure.id.
+                    let observation: u32 = match |projection|::call_only_non_exclusive_params(program, facts, producer) {
+                        true -> |projection|::previous_at(history, measure.id as u64),
+                        false -> measure.id
+                    };
                     measure.id != 0 && view.id > measure.id && (view.id as u64) -| 1 -| history.inst_base < history.inst_count && find_measure(
                         program,
                         facts,
                         history,
                         measure,
+                        observation,
                         view,
                         program.result_upper_bound_count
                     )
@@ -48,6 +55,7 @@ machine find_measure(
     facts: @|types|::LoweredTypes,
     history: @|projection|::History,
     measure: |calls|::Call,
+    observation: u32,
     view: |calls|::Call,
     remaining: u64
 ) -> bool8
@@ -69,12 +77,12 @@ machine find_measure(
                 false -> {
                     let input: u32 = |lowered|::insts_at(program, (receiver as u64) - 1).type_id as u32;
                     |types|::type_kind(@facts.pool, input) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, input) == |types|::REF_ACCESS_SHARED
-                        && find_view(program, facts, history, measure.id, view, receiver, row.field_offset - 1, program.result_field_identity_count)
+                        && find_view(program, facts, history, observation, view, receiver, row.field_offset - 1, program.result_field_identity_count)
                 }
             };
             match matched {
                 true -> true,
-                false -> find_measure(program, facts, history, measure, view, remaining - 1)
+                false -> find_measure(program, facts, history, measure, observation, view, remaining - 1)
             }
         }
     };
