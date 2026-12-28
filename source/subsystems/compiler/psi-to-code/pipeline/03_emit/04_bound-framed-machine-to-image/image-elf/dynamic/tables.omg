@@ -43,8 +43,6 @@ public const DT_VERSYM: u64 = 1879048176u64; // 0x6fff_fff0
 public const DT_VERNEED: u64 = 1879048190u64; // 0x6fff_fffe
 public const DT_VERNEEDNUM: u64 = 1879048191u64; // 0x6fff_ffff
 
-public const MAX_FRAGMENTS: u64 = 32u64;
-
 public const LAYOUT_OK: u8 = 0u8;
 public const LAYOUT_ERR_CONGRUENCE: u8 = 1u8;
 public const LAYOUT_ERR_WX_POLICY: u8 = 2u8;

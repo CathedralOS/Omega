@@ -13,10 +13,9 @@ public const SPECIAL_SLOT_COUNT: u64 = 2u64;
 public const SUPER_BLOB_HEADER_SIZE: u64 = 36u64;
 public const REQUIREMENTS_BLOB_LEN: u64 = 12u64;
 public const EMPTY_ENTITLEMENTS_BLOB_LEN: u64 = 8u64;
-// CodeDirectory encodes codeLimit as u32. The smallest page is 4096 bytes.
+// CodeDirectory encodes codeLimit and blob lengths as u32. The smallest page is 4096 bytes.
 public const CODE_LIMIT_U32: u64 = 4294967295u64;
 const CODE_PAGE_COUNT: u64 = (CODE_LIMIT_U32 + 4095u64) >> 12u64;
-public const MAX_IDENT_LEN: u64 = 1048576u64;
 
 // Precomputed SHA-256 of the constant 12-byte empty requirements blob:
 // `\xfa\xde\x0c\x01\0\0\0\x0c\0\0\0\0`.
@@ -89,8 +88,8 @@ public machine code_signature_layout(
     identifier_len: u64,
     isa: u8
 ) -> CodeSignatureLayout
-    requires code_limit <= CODE_LIMIT_U32 && identifier_len <= MAX_IDENT_LEN
-    ensures result.page_size >= 4096u64 && result.page_size <= 16384u64 && result.blob_length <= 67108864u64
+    requires code_limit <= CODE_LIMIT_U32 && identifier_len <= CODE_LIMIT_U32
+    ensures result.page_size >= 4096u64 && result.page_size <= 16384u64 && result.blob_length <= 4328522240u64
     reaches none
 {
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
@@ -130,8 +129,8 @@ public machine code_signature_size(
     identifier_len: u64,
     isa: u8
 ) -> u64
-    requires code_limit <= CODE_LIMIT_U32 && identifier_len <= MAX_IDENT_LEN
-    ensures result <= 67108864u64
+    requires code_limit <= CODE_LIMIT_U32 && identifier_len <= CODE_LIMIT_U32
+    ensures result <= 4328522240u64
     reaches none
 {
     code_signature_layout(code_limit, identifier_len, isa).blob_length
@@ -275,16 +274,15 @@ machine zero_prefix_length(
         reaches none
         terminates by data.length - offset
     {
-        let outcome: u64 = match
-        data.length >= 8u64 && offset <= data.length - 8u64 {
+        let outcome: u64 = match data.length >= 8u64 && offset <= data.length - 8u64 {
             true -> {
                 match |byte_obs|::load_u64_le(data, offset) == 0u64 {
                     true -> scan_chunks(data, offset + 8u64),
                     false -> offset
                 }
-            }, false -> scan_tail(data, offset)
-        }
-        ;
+            },
+            false -> scan_tail(data, offset)
+        };
         outcome
     }
 
@@ -296,14 +294,14 @@ machine zero_prefix_length(
         reaches none
         terminates by data.length - offset
     {
-        let outcome: u64 = match offset <
-        data.length {
-            false -> offset, true -> match
-            data [offset] == 0u8 {
-                true -> scan_tail(data, offset + 1u64), false -> offset
-            }
-        }
-        ;
+        let outcome: u64 = match offset < data.length {
+            false -> offset,
+            true ->
+                match data[offset] == 0u8 {
+                    true -> scan_tail(data, offset + 1u64),
+                    false -> offset
+                }
+        };
         outcome
     }
 }
@@ -362,14 +360,14 @@ public machine write_ad_hoc_code_signature(
     main_binary: bool8,
     out: @mutable [u8]
 ) -> u64
-    requires code_bytes.length <= CODE_LIMIT_U32 && identifier.length <= MAX_IDENT_LEN
+    requires code_bytes.length <= CODE_LIMIT_U32 && identifier.length <= CODE_LIMIT_U32
     ensures result <= out.length
 {
     let layout: CodeSignatureLayout = code_signature_layout(code_bytes.length, identifier.length, isa);
     let outcome: u64 = match (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || identifier.length == 0u64 || ident_has_nul(
             identifier,
             0u64
-        ) || layout.blob_length > out.length || layout.blob_length < 256u64 || layout.blob_length > 67108864u64 || layout.page_size < 4096u64
+        ) || layout.blob_length > out.length || layout.blob_length < 256u64 || layout.blob_length > CODE_LIMIT_U32 || layout.page_size < 4096u64
             || layout.page_size > 16384u64 || layout.page_count > CODE_PAGE_COUNT || layout.super_blob_length > layout.blob_length || layout.code_directory_offset != SUPER_BLOB_HEADER_SIZE
             || layout.identifier_offset != CODE_DIRECTORY_HEADER_SIZE || layout.special_hash_offset > layout.hash_offset || layout.hash_offset > layout.code_directory_length
             || layout.code_directory_length > layout.requirements_offset || layout.requirements_offset > layout.blob_length - 20u64 || layout.entitlements_offset != layout.requirements_offset + REQUIREMENTS_BLOB_LEN
@@ -753,9 +751,16 @@ machine hash_full_page(
     state.h[7] = 1541459225u32 as + |numeric_policy|::Wrapping;
     hash_blocks(state, page, 0u64, zero_prefix);
     state.out32
+
     // Process complete 64-byte blocks before encoding the bit count.
-    machine hash_blocks(state: @mutable |sha256|::Sha256, remaining: @[u8], consumed: u64, zero_prefix: u64)
-        requires remaining.length <= 16384u64 && consumed <= 16384u64 terminates by remaining.length
+    machine hash_blocks(
+        state: @mutable |sha256|::Sha256,
+        remaining: @[u8],
+        consumed: u64,
+        zero_prefix: u64
+    )
+        requires remaining.length <= 16384u64 && consumed <= 16384u64
+        terminates by remaining.length
     {
         match remaining.length >= 64u64 && consumed <= 16320u64 {
             true -> {

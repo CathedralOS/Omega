@@ -49,7 +49,6 @@ public const LINUX_DESCRIPTOR_STRIDE: u64 = 16u64;
 public const LINUX_STACK_ALIGNMENT: u64 = 16u64;
 public const LINUX_MMAP_ERR_THRESHOLD: u64 = 0xfffffffffffff001u64;
 public const LINUX_ARGC_OVERFLOW_SHIFT: u64 = 60u64;
-public const MAX_SIM_STRING_BYTES: u64 = 64u64;
 
 public const ARG_VIEW_OK: u64 = 0u64;
 public const ARG_VIEW_BAD_ARGC_OVERFLOW: u64 = 1u64;

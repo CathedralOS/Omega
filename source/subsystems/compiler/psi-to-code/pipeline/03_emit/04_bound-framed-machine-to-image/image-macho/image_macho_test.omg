@@ -3727,3 +3727,55 @@ public machine test_emit_macho_verified_in_place(
         }
     }
 }
+
+public machine test_zero_fixed_caps_macho_large_ident_dylib_and_text_twins(
+    _bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+{
+    // Positive twin: Mach-O planner and code signature sizing succeed past legacy
+    // 1 MiB identifier, 16 MiB dylib commands, 1 MiB identity command, and 64 MiB text caps.
+    let large_sig: |code_signature|::CodeSignatureLayout = |code_signature|::code_signature_layout(104857600u64, 2097152u64, |misa|::MACHO_ISA_AARCH64);
+    assert_true(large_sig.blob_length > 2097152u64 && large_sig.blob_length <= |code_signature|::CODE_LIMIT_U32);
+    let large_plan: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(|mplan|::MachOPlanInputs {
+        text_len: 104857600u64,
+        data_len: 4096u64,
+        bss_size: 0u64,
+        bss_alignment: 16u64,
+        import_count: 1u64,
+        rebase_size: 0u64,
+        bind_size: 32u64,
+        dylib_count: 2u64,
+        dylib_commands_size: 20971520u64,
+        code_signature_identifier_len: 2097152u64,
+        isa: |misa|::MACHO_ISA_AARCH64,
+        is_dylib: true,
+        identity_command_size: 2097152u64,
+        export_size: 64u64,
+        symtab_size: 0u64,
+        strtab_size: 0u64
+    });
+    assert_true(large_plan.ok && large_plan.text_offset > 20971520u64 && large_plan.code_signature_size > 2097152u64);
+
+    // Negative twin: layout exceeding Mach-O u32 `CODE_LIMIT_U32` still fails closed.
+    let overflow_plan: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(|mplan|::MachOPlanInputs {
+        text_len: 3000000000u64,
+        data_len: 2000000000u64,
+        bss_size: 0u64,
+        bss_alignment: 16u64,
+        import_count: 0u64,
+        rebase_size: 0u64,
+        bind_size: 0u64,
+        dylib_count: 1u64,
+        dylib_commands_size: 64u64,
+        code_signature_identifier_len: 16u64,
+        isa: |misa|::MACHO_ISA_AARCH64,
+        is_dylib: false,
+        identity_command_size: 0u64,
+        export_size: 0u64,
+        symtab_size: 0u64,
+        strtab_size: 0u64
+    });
+    assert_true(!overflow_plan.ok);
+}

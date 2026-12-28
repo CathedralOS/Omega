@@ -1179,7 +1179,8 @@ public machine emit_versioned_calls(
     let selected_outcome: |executable|::DynamicEmitResult = match alloc_buffers(requests.length) {
         LinkedElfBuffersOutcome::Failed -> bad,
         LinkedElfBuffersOutcome::Ok { buffers as bufs } ->
-            match |dynamic_buffer|::allocate_zeroed::<|tables|::FileFragment>(|tables|::MAX_FRAGMENTS) {
+            // Dynamic ELF layout emits at most 17 fragments (ehdr, phdr, 14 sections, shdr).
+            match |dynamic_buffer|::allocate_zeroed::<|tables|::FileFragment>(17u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     release_buffers(move bufs);
                     bad

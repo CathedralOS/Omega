@@ -281,7 +281,7 @@ machine link_hosted_image(
                 entry_offset
             );
             match !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length || container_scratch.length < 8192u64
-                    || container_scratch.length > |pipeline|::MAX_CONTAINER_SCRATCH_BYTES || signature_scratch.length < 1024u64 {
+                    || signature_scratch.length < 1024u64 {
                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, call_patch_count, selected_profile),
                 false ->
                     |container|::emit_container(
@@ -559,8 +559,7 @@ machine finish_hosted_image_batch(
                                 entry_offset
                             );
                             match !calls_ok || !entry.ok || entry.length == 0 || entry.length > text_store.length || entry.offset >= entry.length
-                                    || container_scratch.length < 8192u64 || container_scratch.length > |pipeline|::MAX_CONTAINER_SCRATCH_BYTES
-                                    || signature_scratch.length < 1024u64 {
+                                    || container_scratch.length < 8192u64 || signature_scratch.length < 1024u64 {
                                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
                                 false -> {
                                     mutable emitted_img: |pipeline|::EmittedNativeImage = |container|::emit_container_with_unwind(
@@ -612,9 +611,323 @@ machine finish_hosted_image_batch(
 data BlockScratch [copy] {
     tile: |batch|::Tile;
     groups: |batch|::Groups;
-    a64_words: [u32; 256u64];
-    a64_positions: [u64; 256u64];
-    a64_rewritten: [u32; 256u64];
+}
+
+// Grow-only AArch64 post-alloc block scratch (replaces fixed 256-word arrays).
+data A64BlockStorage [linear] {
+    words: |dynamic_buffer|::DynamicBuffer<u32>;
+    positions: |dynamic_buffer|::DynamicBuffer<u64>;
+    rewritten: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data A64BlockStorageOutcome {
+    case Failed;
+    case Ok(storage: A64BlockStorage);
+}
+
+machine create_a64_block_storage(
+) -> A64BlockStorageOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: A64BlockStorageOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> A64BlockStorageOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as words } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move words);
+                    A64BlockStorageOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as positions } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move positions);
+                            |dynamic_buffer|::release::<u32>(move words);
+                            A64BlockStorageOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as rewritten } ->
+                            A64BlockStorageOutcome::Ok {
+                                storage: A64BlockStorage {
+                                    words: move words,
+                                    positions: move positions,
+                                    rewritten: move rewritten
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_a64_block_storage(
+    storage: A64BlockStorage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let A64BlockStorage { words, positions, rewritten } = move storage;
+    |dynamic_buffer|::release::<u32>(move rewritten);
+    |dynamic_buffer|::release::<u64>(move positions);
+    |dynamic_buffer|::release::<u32>(move words);
+}
+
+machine prepare_a64_block_storage(
+    storage: @mutable A64BlockStorage,
+    count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable storage.words, count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        @mutable storage.positions,
+        count
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable storage.rewritten, count)
+}
+
+// Grow-only x86-64 CFG block-exit GPR liveness scratch (replaces fixed 256-block arrays).
+data CfgLiveOutStorage [linear] {
+    live_out: |dynamic_buffer|::DynamicBuffer<u16>;
+    block_use: |dynamic_buffer|::DynamicBuffer<u16>;
+    block_def: |dynamic_buffer|::DynamicBuffer<u16>;
+    term_read: |dynamic_buffer|::DynamicBuffer<u16>;
+    succ_count: |dynamic_buffer|::DynamicBuffer<u8>;
+    succ0: |dynamic_buffer|::DynamicBuffer<u32>;
+    succ1: |dynamic_buffer|::DynamicBuffer<u32>;
+    pinned_all: |dynamic_buffer|::DynamicBuffer<bool8>;
+    live_in: |dynamic_buffer|::DynamicBuffer<u16>;
+}
+
+data CfgLiveOutStorageOutcome {
+    case Failed;
+    case Ok(storage: CfgLiveOutStorage);
+}
+
+machine create_cfg_live_out_storage_tail(
+    live_out: |dynamic_buffer|::DynamicBuffer<u16>,
+    block_use: |dynamic_buffer|::DynamicBuffer<u16>,
+    block_def: |dynamic_buffer|::DynamicBuffer<u16>,
+    term_read: |dynamic_buffer|::DynamicBuffer<u16>,
+    succ_count: |dynamic_buffer|::DynamicBuffer<u8>
+) -> CfgLiveOutStorageOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CfgLiveOutStorageOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u8>(move succ_count);
+            |dynamic_buffer|::release::<u16>(move term_read);
+            |dynamic_buffer|::release::<u16>(move block_def);
+            |dynamic_buffer|::release::<u16>(move block_use);
+            |dynamic_buffer|::release::<u16>(move live_out);
+            CfgLiveOutStorageOutcome::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as succ0 } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move succ0);
+                    |dynamic_buffer|::release::<u8>(move succ_count);
+                    |dynamic_buffer|::release::<u16>(move term_read);
+                    |dynamic_buffer|::release::<u16>(move block_def);
+                    |dynamic_buffer|::release::<u16>(move block_use);
+                    |dynamic_buffer|::release::<u16>(move live_out);
+                    CfgLiveOutStorageOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as succ1 } ->
+                    match |dynamic_buffer|::allocate_zeroed::<bool8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move succ1);
+                            |dynamic_buffer|::release::<u32>(move succ0);
+                            |dynamic_buffer|::release::<u8>(move succ_count);
+                            |dynamic_buffer|::release::<u16>(move term_read);
+                            |dynamic_buffer|::release::<u16>(move block_def);
+                            |dynamic_buffer|::release::<u16>(move block_use);
+                            |dynamic_buffer|::release::<u16>(move live_out);
+                            CfgLiveOutStorageOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pinned_all } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u16>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<bool8>(move pinned_all);
+                                    |dynamic_buffer|::release::<u32>(move succ1);
+                                    |dynamic_buffer|::release::<u32>(move succ0);
+                                    |dynamic_buffer|::release::<u8>(move succ_count);
+                                    |dynamic_buffer|::release::<u16>(move term_read);
+                                    |dynamic_buffer|::release::<u16>(move block_def);
+                                    |dynamic_buffer|::release::<u16>(move block_use);
+                                    |dynamic_buffer|::release::<u16>(move live_out);
+                                    CfgLiveOutStorageOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as live_in } ->
+                                    CfgLiveOutStorageOutcome::Ok {
+                                        storage: CfgLiveOutStorage {
+                                            live_out: move live_out,
+                                            block_use: move block_use,
+                                            block_def: move block_def,
+                                            term_read: move term_read,
+                                            succ_count: move succ_count,
+                                            succ0: move succ0,
+                                            succ1: move succ1,
+                                            pinned_all: move pinned_all,
+                                            live_in: move live_in
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine create_cfg_live_out_storage(
+) -> CfgLiveOutStorageOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CfgLiveOutStorageOutcome = match |dynamic_buffer|::allocate_zeroed::<u16>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> CfgLiveOutStorageOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as live_out } ->
+            match |dynamic_buffer|::allocate_zeroed::<u16>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u16>(move live_out);
+                    CfgLiveOutStorageOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as block_use } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u16>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u16>(move block_use);
+                            |dynamic_buffer|::release::<u16>(move live_out);
+                            CfgLiveOutStorageOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as block_def } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u16>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u16>(move block_def);
+                                    |dynamic_buffer|::release::<u16>(move block_use);
+                                    |dynamic_buffer|::release::<u16>(move live_out);
+                                    CfgLiveOutStorageOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as term_read } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u16>(move term_read);
+                                            |dynamic_buffer|::release::<u16>(move block_def);
+                                            |dynamic_buffer|::release::<u16>(move block_use);
+                                            |dynamic_buffer|::release::<u16>(move live_out);
+                                            CfgLiveOutStorageOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as succ_count } ->
+                                            create_cfg_live_out_storage_tail(move live_out, move block_use, move block_def, move term_read, move succ_count)
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_cfg_live_out_storage(
+    storage: CfgLiveOutStorage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let CfgLiveOutStorage {
+        live_out,
+        block_use,
+        block_def,
+        term_read,
+        succ_count,
+        succ0,
+        succ1,
+        pinned_all,
+        live_in
+    } = move storage;
+    |dynamic_buffer|::release::<u16>(move live_in);
+    |dynamic_buffer|::release::<bool8>(move pinned_all);
+    |dynamic_buffer|::release::<u32>(move succ1);
+    |dynamic_buffer|::release::<u32>(move succ0);
+    |dynamic_buffer|::release::<u8>(move succ_count);
+    |dynamic_buffer|::release::<u16>(move term_read);
+    |dynamic_buffer|::release::<u16>(move block_def);
+    |dynamic_buffer|::release::<u16>(move block_use);
+    |dynamic_buffer|::release::<u16>(move live_out);
+}
+
+machine prepare_cfg_live_out_storage(
+    storage: @mutable CfgLiveOutStorage,
+    count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(@mutable storage.live_out, count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(
+        @mutable storage.block_use,
+        count
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(@mutable storage.block_def, count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(
+        @mutable storage.term_read,
+        count
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable storage.succ_count, count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
+        @mutable storage.succ0,
+        count
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable storage.succ1, count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(
+        @mutable storage.pinned_all,
+        count
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(@mutable storage.live_in, count)
+}
+
+machine run_x86_64_cfg_live_out(
+    cfg_live: @mutable CfgLiveOutStorage,
+    prog: @|bound_ir|::BoundFramedMachineProgram,
+    bound_blocks: @[|bound_ir|::BoundBlockEntry],
+    bound_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    profile: u8,
+    callee_saved_mask: u32,
+    bstart: u64,
+    blen: u64
+) -> u64
+    requires blen <= 4294967294u64
+        && bstart <= |bound_ir|::MAX_BOUND_BLOCKS
+        && blen <= |bound_ir|::MAX_BOUND_BLOCKS - bstart
+        && bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+        && bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        && bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u64 = match prepare_cfg_live_out_storage(cfg_live, blen) {
+        false -> 0u64,
+        true -> {
+            let lo_sl: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable cfg_live.live_out);
+            let bu_sl: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable cfg_live.block_use);
+            let bd_sl: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable cfg_live.block_def);
+            let tr_sl: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable cfg_live.term_read);
+            let sc_sl: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable cfg_live.succ_count);
+            let s0_sl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable cfg_live.succ0);
+            let s1_sl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable cfg_live.succ1);
+            let pin_sl: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable cfg_live.pinned_all);
+            let li_sl: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable cfg_live.live_in);
+            match blen <= lo_sl.length && blen <= bu_sl.length && blen <= bd_sl.length && blen <= tr_sl.length && blen <= sc_sl.length && blen <= s0_sl.length
+                    && blen <= s1_sl.length && blen <= pin_sl.length && blen <= li_sl.length {
+                true -> {
+                    compute_x86_64_cfg_live_out_into(
+                        prog,
+                        bound_blocks,
+                        bound_instructions,
+                        bound_terminators,
+                        profile,
+                        callee_saved_mask,
+                        bstart,
+                        blen,
+                        @mutable bu_sl[..blen],
+                        @mutable bd_sl[..blen],
+                        @mutable tr_sl[..blen],
+                        @mutable sc_sl[..blen],
+                        @mutable s0_sl[..blen],
+                        @mutable s1_sl[..blen],
+                        @mutable pin_sl[..blen],
+                        @mutable li_sl[..blen],
+                        @mutable lo_sl[..blen]
+                    );
+                    blen
+                },
+                false -> 0u64
+            }
+        }
+    };
+    outcome
 }
 
 data BlockStorage [linear] {
@@ -623,6 +936,7 @@ data BlockStorage [linear] {
     events: |dynamic_buffer|::DynamicBuffer<u8>;
     carry: |dynamic_buffer|::DynamicBuffer<|x86_carry|::CarryRowLiveness>;
     live: |dynamic_buffer|::DynamicBuffer<u16>;
+    a64: A64BlockStorage;
     scratch: |vm_pages|::PageBuffer<BlockScratch>;
 }
 data BlockStorageOutcome {
@@ -635,9 +949,7 @@ machine create_block_storage(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: BlockStorageOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> {
-            BlockStorageOutcome::Failed
-        },
+        |dynamic_buffer|::CreateOutcome::Failed -> BlockStorageOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as ends } ->
             match |dynamic_buffer|::allocate_zeroed::<|x86_codec|::PeepholeSpanRow>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -669,8 +981,8 @@ machine create_block_storage(
                                             BlockStorageOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as live } ->
-                                            match |vm_pages|::allocate_zeroed::<BlockScratch>(1u64) {
-                                                |vm_pages|::ZeroedAllocation::Failed -> {
+                                            match create_a64_block_storage() {
+                                                A64BlockStorageOutcome::Failed -> {
                                                     |dynamic_buffer|::release::<u16>(move live);
                                                     |dynamic_buffer|::release::<|x86_carry|::CarryRowLiveness>(move carry);
                                                     |dynamic_buffer|::release::<u8>(move events);
@@ -678,16 +990,29 @@ machine create_block_storage(
                                                     |dynamic_buffer|::release::<u64>(move ends);
                                                     BlockStorageOutcome::Failed
                                                 },
-                                                |vm_pages|::ZeroedAllocation::Ready { storage as scratch } ->
-                                                    BlockStorageOutcome::Ok {
-                                                        storage: BlockStorage {
-                                                            ends: move ends,
-                                                            rows: move rows,
-                                                            events: move events,
-                                                            carry: move carry,
-                                                            live: move live,
-                                                            scratch: move scratch
-                                                        }
+                                                A64BlockStorageOutcome::Ok { storage as a64 } ->
+                                                    match |vm_pages|::allocate_zeroed::<BlockScratch>(1u64) {
+                                                        |vm_pages|::ZeroedAllocation::Failed -> {
+                                                            release_a64_block_storage(move a64);
+                                                            |dynamic_buffer|::release::<u16>(move live);
+                                                            |dynamic_buffer|::release::<|x86_carry|::CarryRowLiveness>(move carry);
+                                                            |dynamic_buffer|::release::<u8>(move events);
+                                                            |dynamic_buffer|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
+                                                            |dynamic_buffer|::release::<u64>(move ends);
+                                                            BlockStorageOutcome::Failed
+                                                        },
+                                                        |vm_pages|::ZeroedAllocation::Ready { storage as scratch } ->
+                                                            BlockStorageOutcome::Ok {
+                                                                storage: BlockStorage {
+                                                                    ends: move ends,
+                                                                    rows: move rows,
+                                                                    events: move events,
+                                                                    carry: move carry,
+                                                                    live: move live,
+                                                                    a64: move a64,
+                                                                    scratch: move scratch
+                                                                }
+                                                            }
                                                     }
                                             }
                                     }
@@ -703,8 +1028,9 @@ machine release_block_storage(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let BlockStorage { ends, rows, events, carry, live, scratch } = move storage;
+    let BlockStorage { ends, rows, events, carry, live, a64, scratch } = move storage;
     |vm_pages|::release_plain::<BlockScratch>(move scratch);
+    release_a64_block_storage(move a64);
     |dynamic_buffer|::release::<u16>(move live);
     |dynamic_buffer|::release::<|x86_carry|::CarryRowLiveness>(move carry);
     |dynamic_buffer|::release::<u8>(move events);
@@ -738,6 +1064,7 @@ machine prepare_block_storage(
 // caller's text, call sites and frame summaries survive a function boundary.
 public data HostedStorage [linear] {
     blocks: BlockStorage;
+    cfg_live: CfgLiveOutStorage;
     pcc: |pcc_witness|::PccWitnessCapture;
     flag_events: |dynamic_buffer|::DynamicBuffer<u8>;
     spans: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::PeFunctionUnwindSpan>;
@@ -765,12 +1092,29 @@ public machine create_hosted_storage(
 ) -> HostedStorageOutcome
     reaches |virtual_memory|::OsPageMemory
 {
+    let outcome: HostedStorageOutcome = match create_cfg_live_out_storage() {
+        CfgLiveOutStorageOutcome::Failed -> HostedStorageOutcome::Failed,
+        CfgLiveOutStorageOutcome::Ok { storage as cfg_live } -> create_hosted_storage_with_cfg(capture_unwind, move cfg_live)
+    };
+    outcome
+}
+
+machine create_hosted_storage_with_cfg(
+    capture_unwind: bool8,
+    cfg_live: CfgLiveOutStorage
+) -> HostedStorageOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: HostedStorageOutcome = match create_block_storage() {
-        BlockStorageOutcome::Failed -> HostedStorageOutcome::Failed,
+        BlockStorageOutcome::Failed -> {
+            release_cfg_live_out_storage(move cfg_live);
+            HostedStorageOutcome::Failed
+        },
         BlockStorageOutcome::Ok { storage as blocks } ->
             match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     release_block_storage(move blocks);
+                    release_cfg_live_out_storage(move cfg_live);
                     HostedStorageOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as flag_events } ->
@@ -778,6 +1122,7 @@ public machine create_hosted_storage(
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<u8>(move flag_events);
                             release_block_storage(move blocks);
+                            release_cfg_live_out_storage(move cfg_live);
                             HostedStorageOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as spans } ->
@@ -786,6 +1131,7 @@ public machine create_hosted_storage(
                                     |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
                                     |dynamic_buffer|::release::<u8>(move flag_events);
                                     release_block_storage(move blocks);
+                                    release_cfg_live_out_storage(move cfg_live);
                                     HostedStorageOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as prologues } ->
@@ -795,6 +1141,7 @@ public machine create_hosted_storage(
                                             |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
                                             |dynamic_buffer|::release::<u8>(move flag_events);
                                             release_block_storage(move blocks);
+                                            release_cfg_live_out_storage(move cfg_live);
                                             HostedStorageOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as epilogues } ->
@@ -805,6 +1152,7 @@ public machine create_hosted_storage(
                                                     |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
                                                     |dynamic_buffer|::release::<u8>(move flag_events);
                                                     release_block_storage(move blocks);
+                                                    release_cfg_live_out_storage(move cfg_live);
                                                     HostedStorageOutcome::Failed
                                                 },
                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as offsets } ->
@@ -816,12 +1164,14 @@ public machine create_hosted_storage(
                                                             |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
                                                             |dynamic_buffer|::release::<u8>(move flag_events);
                                                             release_block_storage(move blocks);
+                                                            release_cfg_live_out_storage(move cfg_live);
                                                             HostedStorageOutcome::Failed
                                                         },
                                                         |pcc_witness|::PccWitnessCreateOutcome::Ok { capture as pcc } ->
                                                             HostedStorageOutcome::Ok {
                                                                 storage: HostedStorage {
                                                                     blocks: move blocks,
+                                                                    cfg_live: move cfg_live,
                                                                     pcc: move pcc,
                                                                     flag_events: move flag_events,
                                                                     spans: move spans,
@@ -848,6 +1198,7 @@ public machine release_hosted_storage(
 {
     let HostedStorage {
         blocks,
+        cfg_live,
         pcc,
         flag_events,
         spans,
@@ -862,6 +1213,7 @@ public machine release_hosted_storage(
     |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
     |dynamic_buffer|::release::<u8>(move flag_events);
     |pcc_witness|::pcc_witness_release(move pcc);
+    release_cfg_live_out_storage(move cfg_live);
     release_block_storage(move blocks);
 }
 
@@ -891,6 +1243,7 @@ public machine finish_hosted_encode_storage(
 {
     let HostedStorage {
         blocks,
+        cfg_live,
         pcc,
         flag_events,
         spans,
@@ -900,6 +1253,7 @@ public machine finish_hosted_encode_storage(
         capture_unwind as _
     } = move storage;
     |dynamic_buffer|::release::<u8>(move flag_events);
+    release_cfg_live_out_storage(move cfg_live);
     release_block_storage(move blocks);
     HostedUnwindTables {
         pcc: move pcc,
@@ -1080,7 +1434,7 @@ machine link_streamed_hosted_image(
                         entry_offset
                     );
                     match !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length || container_scratch.length < 8192u64
-                            || container_scratch.length > |pipeline|::MAX_CONTAINER_SCRATCH_BYTES || signature_scratch.length < 1024u64 {
+                            || signature_scratch.length < 1024u64 {
                         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, call_patch_count, selected_profile),
                         false -> {
                             mutable emitted_img: |pipeline|::EmittedNativeImage = |container|::emit_container_with_unwind(
@@ -1310,6 +1664,7 @@ machine emit_hosted_image_impl(
                         true -> {
                             let after_functions: |text|::EncodeCursor = encode_all_functions(
                                 @mutable storage.blocks,
+                                @mutable storage.cfg_live,
                                 @mutable storage.pcc,
                                 text_store,
                                 bound,
@@ -1388,6 +1743,7 @@ machine emit_hosted_image_impl(
 
     machine encode_all_functions(
         storage: @mutable BlockStorage,
+        cfg_live: @mutable CfgLiveOutStorage,
         pcc: @mutable |pcc_witness|::PccWitnessCapture,
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
@@ -1572,15 +1928,15 @@ machine emit_hosted_image_impl(
                                             true -> clear_dead_cache(@mutable flags_dead_after_cache[..blen], 0u64),
                                             false -> {}
                                         };
-                                        mutable cfg_live_out_buf: [u16; 256];
                                         let use_cfg_live: bool8 = !function.assembly_verbatim && prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64
-                                            && spill_slots == 0u64 && blen >= 2u64 && blen <= 256u64 && |selections|::opt_selections_contains(
+                                            && spill_slots == 0u64 && blen >= 2u64 && blen <= 4294967294u64 && |selections|::opt_selections_contains(
                                             ws.selections,
                                             |catalog|::OPT_POST_ALLOC_PEEPHOLE
                                         );
                                         let cfg_live_len: u64 = match use_cfg_live {
-                                            true -> {
-                                                compute_x86_64_cfg_live_out(
+                                            true ->
+                                                run_x86_64_cfg_live_out(
+                                                    cfg_live,
                                                     prog,
                                                     bound_blocks,
                                                     bound_instructions,
@@ -1588,11 +1944,8 @@ machine emit_hosted_image_impl(
                                                     profile,
                                                     function.callee_saved_mask,
                                                     bstart,
-                                                    blen,
-                                                    @mutable cfg_live_out_buf[..blen]
-                                                );
-                                                blen
-                                            },
+                                                    blen
+                                                ),
                                             false -> 0u64
                                         };
                                         mutable epi_cursor: |frames|::PeEpilogueCursor = |frames|::PeEpilogueCursor {
@@ -1601,45 +1954,96 @@ machine emit_hosted_image_impl(
                                             count: epi_offset_position,
                                             overflow: false
                                         };
-                                        let after_blocks: |text|::EncodeCursor = encode_function_blocks(
-                                            storage,
-                                            pcc,
-                                            text_store,
-                                            prog,
-                                            bound_functions,
-                                            bound_parameter_moves,
-                                            bound_blocks,
-                                            bound_instructions,
-                                            bound_terminators,
-                                            bf_trapping,
-                                            bf_argument_rows,
-                                            profile,
-                                            is_entry_function,
-                                            function.assembly_verbatim,
-                                            frame_bytes,
-                                            spill_slots,
-                                            function.has_calls,
-                                            function.callee_saved_mask,
-                                            bstart,
-                                            0u64,
-                                            blen,
-                                            function_cursor,
-                                            flag_events,
-                                            ws,
-                                            slot_calls,
-                                            call_patch_offsets,
-                                            calls,
-                                            block_ids,
-                                            block_offsets,
-                                            patch_text_offsets,
-                                            patch_target_blocks,
-                                            patch_kinds,
-                                            patch_condition_codes,
-                                            flags_dead_after_cache,
-                                            @cfg_live_out_buf[..cfg_live_len],
-                                            epi_offs,
-                                            @mutable epi_cursor
-                                        );
+                                        let after_blocks: |text|::EncodeCursor = match cfg_live_len > 0u64 {
+                                            true -> {
+                                                let all_lo: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable cfg_live.live_out);
+                                                let cfg_live_slice: @[u16] = match cfg_live_len <= all_lo.length {
+                                                    true -> @all_lo[..cfg_live_len],
+                                                    false -> @all_lo[0u64..0u64]
+                                                };
+                                                encode_function_blocks(
+                                                    storage,
+                                                    pcc,
+                                                    text_store,
+                                                    prog,
+                                                    bound_functions,
+                                                    bound_parameter_moves,
+                                                    bound_blocks,
+                                                    bound_instructions,
+                                                    bound_terminators,
+                                                    bf_trapping,
+                                                    bf_argument_rows,
+                                                    profile,
+                                                    is_entry_function,
+                                                    function.assembly_verbatim,
+                                                    frame_bytes,
+                                                    spill_slots,
+                                                    function.has_calls,
+                                                    function.callee_saved_mask,
+                                                    bstart,
+                                                    0u64,
+                                                    blen,
+                                                    function_cursor,
+                                                    flag_events,
+                                                    ws,
+                                                    slot_calls,
+                                                    call_patch_offsets,
+                                                    calls,
+                                                    block_ids,
+                                                    block_offsets,
+                                                    patch_text_offsets,
+                                                    patch_target_blocks,
+                                                    patch_kinds,
+                                                    patch_condition_codes,
+                                                    flags_dead_after_cache,
+                                                    cfg_live_slice,
+                                                    epi_offs,
+                                                    @mutable epi_cursor
+                                                )
+                                            },
+                                            false -> {
+                                                let empty_lo: [u16; 0] = [];
+                                                encode_function_blocks(
+                                                    storage,
+                                                    pcc,
+                                                    text_store,
+                                                    prog,
+                                                    bound_functions,
+                                                    bound_parameter_moves,
+                                                    bound_blocks,
+                                                    bound_instructions,
+                                                    bound_terminators,
+                                                    bf_trapping,
+                                                    bf_argument_rows,
+                                                    profile,
+                                                    is_entry_function,
+                                                    function.assembly_verbatim,
+                                                    frame_bytes,
+                                                    spill_slots,
+                                                    function.has_calls,
+                                                    function.callee_saved_mask,
+                                                    bstart,
+                                                    0u64,
+                                                    blen,
+                                                    function_cursor,
+                                                    flag_events,
+                                                    ws,
+                                                    slot_calls,
+                                                    call_patch_offsets,
+                                                    calls,
+                                                    block_ids,
+                                                    block_offsets,
+                                                    patch_text_offsets,
+                                                    patch_target_blocks,
+                                                    patch_kinds,
+                                                    patch_condition_codes,
+                                                    flags_dead_after_cache,
+                                                    @empty_lo[..],
+                                                    epi_offs,
+                                                    @mutable epi_cursor
+                                                )
+                                            }
+                                        };
                                         match after_blocks.status != |pipeline|::EMIT_OK {
                                             true -> after_blocks,
                                             false -> {
@@ -1719,6 +2123,7 @@ machine emit_hosted_image_impl(
                                                         |pcc_witness|::pcc_finish_function(pcc, after_blocks.text_len);
                                                         encode_all_functions(
                                                             storage,
+                                                            cfg_live,
                                                             pcc,
                                                             text_store,
                                                             prog,
@@ -2261,7 +2666,7 @@ machine emit_hosted_image_impl(
                         );
                         let same_patches: bool8 = raw_after.status == |pipeline|::EMIT_OK && ws.call_patch_count == call_patches_before && raw_after.text_len <= text_store.length;
                         let opt_text_length: u64 = match !assembly_verbatim && same_patches && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 {
-                            true -> optimize_a64_block_text_with_block_scratch(text_store, text_length, raw_after.text_len, @mutable scratch_sl[0u64]),
+                            true -> optimize_a64_block_text_with_storage(text_store, text_length, raw_after.text_len, @mutable storage.a64),
                             false -> raw_after.text_len
                         };
                         BlockEncodeResult {
@@ -2709,7 +3114,7 @@ machine run_a64_post_alloc_passes(
     scratch_positions: @mutable [u64],
     scratch_rewritten: @mutable [u32]
 ) -> bool8
-    requires word_count <= words.length && word_count <= scratch_positions.length && word_count <= scratch_rewritten.length && word_count <= 256u64
+    requires word_count <= words.length && word_count <= scratch_positions.length && word_count <= scratch_rewritten.length
 {
     mutable anchors: [|a64_opt|::AnchorSlot; 31u64];
     mutable empty_esc: [|a64_opt|::A64EscapeRange; 0] = [];
@@ -2888,51 +3293,86 @@ machine optimize_a64_block_text(
     text_store: @mutable [u8],
     start_length: u64,
     end_length: u64
-) -> u64 {
-    mutable words: [u32; 256u64];
-    mutable scratch_positions: [u64; 256u64];
-    mutable scratch_rewritten: [u32; 256u64];
-    optimize_a64_block_text_with_scratch(
-        text_store,
-        start_length,
-        end_length,
-        @mutable words[..],
-        @mutable scratch_positions[..],
-        @mutable scratch_rewritten[..]
-    )
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u64 = match start_length >= end_length || end_length > text_store.length || ((end_length - start_length) & 3u64) != 0u64 {
+        true -> end_length,
+        false -> {
+            let word_count: u64 = (end_length - start_length) >> 2u64;
+            match word_count <= 128u64 {
+                true -> {
+                    // Single <= 4 KiB inline stack fast path (2048 bytes) before spilling to DynamicBuffer.
+                    mutable words: [u32; 128u64];
+                    mutable scratch_positions: [u64; 128u64];
+                    mutable scratch_rewritten: [u32; 128u64];
+                    optimize_a64_block_text_with_scratch(
+                        text_store,
+                        start_length,
+                        end_length,
+                        @mutable words[..],
+                        @mutable scratch_positions[..],
+                        @mutable scratch_rewritten[..]
+                    )
+                },
+                false ->
+                    match create_a64_block_storage() {
+                        A64BlockStorageOutcome::Failed -> end_length,
+                        A64BlockStorageOutcome::Ok { storage as initial } -> {
+                            mutable a64_storage: A64BlockStorage = move initial;
+                            let result: u64 = optimize_a64_block_text_with_storage(text_store, start_length, end_length, @mutable a64_storage);
+                            release_a64_block_storage(move a64_storage);
+                            result
+                        }
+                    }
+            }
+        }
+    };
+    outcome
 }
 
-machine optimize_a64_block_text_with_block_scratch(
+machine optimize_a64_block_text_with_storage(
     text_store: @mutable [u8],
     start_length: u64,
     end_length: u64,
-    block_scratch: @mutable BlockScratch
-) -> u64 {
-    optimize_a64_block_text_with_scratch(
-        text_store,
-        start_length,
-        end_length,
-        @mutable block_scratch.a64_words[..],
-        @mutable block_scratch.a64_positions[..],
-        @mutable block_scratch.a64_rewritten[..]
-    )
+    storage: @mutable A64BlockStorage
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u64 = match start_length >= end_length || end_length > text_store.length || ((end_length - start_length) & 3u64) != 0u64 {
+        true -> end_length,
+        false -> {
+            let word_count: u64 = (end_length - start_length) >> 2u64;
+            match word_count < 2u64 || !prepare_a64_block_storage(storage, word_count) {
+                true -> end_length,
+                false ->
+                    optimize_a64_block_text_with_scratch(
+                        text_store,
+                        start_length,
+                        end_length,
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable storage.words),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable storage.positions),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable storage.rewritten)
+                    )
+            }
+        }
+    };
+    outcome
 }
 
-machine optimize_a64_block_text_with_scratch(
+public machine optimize_a64_block_text_with_scratch(
     text_store: @mutable [u8],
     start_length: u64,
     end_length: u64,
     words: @mutable [u32],
     scratch_positions: @mutable [u64],
     scratch_rewritten: @mutable [u32]
-) -> u64
-    requires words.length >= 256u64 && scratch_positions.length >= 256u64 && scratch_rewritten.length >= 256u64
-{
+) -> u64 {
     let outcome: u64 = match start_length >= end_length || end_length > text_store.length || ((end_length - start_length) & 3u64) != 0u64 {
         true -> end_length,
         false -> {
             let word_count: u64 = (end_length - start_length) >> 2u64;
-            match word_count < 2u64 || word_count > 256u64 {
+            match word_count < 2u64 || word_count > words.length || word_count > scratch_positions.length || word_count > scratch_rewritten.length {
                 true -> end_length,
                 false -> {
                     let safe: bool8 = decode_and_check_block(text_store, start_length, end_length, word_count, 0u64, @mutable words[..word_count]);
@@ -6260,7 +6700,7 @@ machine x86_64_block_use_def(
 // Any block with a back-edge (`succ <= local_idx`), out-of-range target,
 // spilled/invalid terminator operand, or unknown terminator fails strictly
 // closed to `0xffffu16`.
-machine compute_x86_64_cfg_live_out(
+public machine compute_x86_64_cfg_live_out_into(
     prog: @|bound_ir|::BoundFramedMachineProgram,
     bf_blocks: @[|bound_ir|::BoundBlockEntry],
     bf_instructions: @[|bound_ir|::BoundInstructionEntry],
@@ -6269,9 +6709,25 @@ machine compute_x86_64_cfg_live_out(
     callee_saved_mask: u32,
     bstart: u64,
     blen: u64,
+    block_use: @mutable [u16],
+    block_def: @mutable [u16],
+    term_read: @mutable [u16],
+    succ_count: @mutable [u8],
+    succ0: @mutable [u32],
+    succ1: @mutable [u32],
+    pinned_all: @mutable [bool8],
+    live_in: @mutable [u16],
     live_out: @mutable [u16]
 )
-    requires blen <= 256u64
+    requires blen <= 4294967294u64
+        && block_use.length == blen
+        && block_def.length == blen
+        && term_read.length == blen
+        && succ_count.length == blen
+        && succ0.length == blen
+        && succ1.length == blen
+        && pinned_all.length == blen
+        && live_in.length == blen
         && live_out.length == blen
         && bstart <= |bound_ir|::MAX_BOUND_BLOCKS
         && blen <= |bound_ir|::MAX_BOUND_BLOCKS - bstart
@@ -6283,14 +6739,6 @@ machine compute_x86_64_cfg_live_out(
     match saved_base == 0xffffu16 {
         true -> x86_64_fill_all_u16(live_out, 0xffffu16, 0u64),
         false -> {
-            mutable block_use: [u16; 256];
-            mutable block_def: [u16; 256];
-            mutable term_read: [u16; 256];
-            mutable succ_count: [u8; 256];
-            mutable succ0: [u16; 256];
-            mutable succ1: [u16; 256];
-            mutable pinned_all: [bool8; 256];
-            mutable live_in: [u16; 256];
             let blocks: @[|bound_ir|::BoundBlockEntry] = @bf_blocks[bstart..bstart + blen];
             init_blocks(
                 prog,
@@ -6301,28 +6749,28 @@ machine compute_x86_64_cfg_live_out(
                 bstart,
                 blen,
                 0u64,
-                @mutable block_use[..blen],
-                @mutable block_def[..blen],
-                @mutable term_read[..blen],
-                @mutable succ_count[..blen],
-                @mutable succ0[..blen],
-                @mutable succ1[..blen],
-                @mutable pinned_all[..blen],
-                @mutable live_in[..blen],
+                block_use,
+                block_def,
+                term_read,
+                succ_count,
+                succ0,
+                succ1,
+                pinned_all,
+                live_in,
                 live_out
             );
             let converged: bool8 = solve_fixpoint(
                 saved_base,
                 blen,
                 blen,
-                @block_use[..blen],
-                @block_def[..blen],
-                @term_read[..blen],
-                @succ_count[..blen],
-                @succ0[..blen],
-                @succ1[..blen],
-                @pinned_all[..blen],
-                @mutable live_in[..blen],
+                @block_use[..],
+                @block_def[..],
+                @term_read[..],
+                @succ_count[..],
+                @succ0[..],
+                @succ1[..],
+                @pinned_all[..],
+                live_in,
                 live_out
             );
             match converged {
@@ -6345,13 +6793,13 @@ machine compute_x86_64_cfg_live_out(
         block_def: @mutable [u16],
         term_read: @mutable [u16],
         succ_count: @mutable [u8],
-        succ0: @mutable [u16],
-        succ1: @mutable [u16],
+        succ0: @mutable [u32],
+        succ1: @mutable [u32],
         pinned_all: @mutable [bool8],
         live_in: @mutable [u16],
         live_out: @mutable [u16]
     )
-        requires index <= blen && blen <= 256u64 &&
+        requires index <= blen && blen <= 4294967294u64 &&
         blocks.length == blen
             && block_use.length == blen
             && block_def.length == blen
@@ -6462,12 +6910,12 @@ machine compute_x86_64_cfg_live_out(
                 term_read[index] = mut_tread;
                 succ_count[index] = sc;
                 succ0[index] = match sc >= 1u8 && t0 < blen {
-                    true -> t0 as u16,
-                    false -> 0u16
+                    true -> t0 as u32,
+                    false -> 0u32
                 };
                 succ1[index] = match sc == 2u8 && t1 < blen {
-                    true -> t1 as u16,
-                    false -> 0u16
+                    true -> t1 as u32,
+                    false -> 0u32
                 };
                 pinned_all[index] = pin;
                 let init_out: u16 = match pin {
@@ -6507,8 +6955,8 @@ machine compute_x86_64_cfg_live_out(
         block_def: @[u16],
         term_read: @[u16],
         succ_count: @[u8],
-        succ0: @[u16],
-        succ1: @[u16],
+        succ0: @[u32],
+        succ1: @[u32],
         pinned_all: @[bool8],
         live_in: @mutable [u16],
         live_out: @mutable [u16],
@@ -6574,8 +7022,8 @@ machine compute_x86_64_cfg_live_out(
         block_def: @[u16],
         term_read: @[u16],
         succ_count: @[u8],
-        succ0: @[u16],
-        succ1: @[u16],
+        succ0: @[u32],
+        succ1: @[u32],
         pinned_all: @[bool8],
         live_in: @mutable [u16],
         live_out: @mutable [u16]
@@ -6777,29 +7225,66 @@ machine optimize_x86_64_block_text(
     flags_dead_at_end: bool8,
     live_gpr_at_end: u16
 ) -> u64
-    requires instructions.length <= 64u64
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: u64 = match start_length >= end_length || end_length > text_store.length || instructions.length < 2u64 || instruction_ends.length != instructions.length {
         true -> end_length,
-        false -> {
-            mutable rows: [|x86_codec|::PeepholeSpanRow; 128u64];
-            mutable row_events: [u8; 128u64];
-            mutable carry_live: [|x86_carry|::CarryRowLiveness; 128u64];
-            mutable live_gpr: [u16; 128u64];
-            optimize_x86_64_block_with_buffers(
-                text_store,
-                start_length,
-                end_length,
-                instructions,
-                instruction_ends,
-                flags_dead_at_end,
-                live_gpr_at_end,
-                @mutable rows[..],
-                @mutable row_events[..],
-                @mutable carry_live[..],
-                @mutable live_gpr[..]
-            )
-        }
+        false ->
+            match instructions.length <= 32u64 {
+                true -> {
+                    // Single <= 4 KiB inline stack fast path (64 rows) before spilling to DynamicBuffer.
+                    mutable rows: [|x86_codec|::PeepholeSpanRow; 64u64];
+                    mutable row_events: [u8; 64u64];
+                    mutable carry_live: [|x86_carry|::CarryRowLiveness; 64u64];
+                    mutable live_gpr: [u16; 64u64];
+                    optimize_x86_64_block_with_buffers(
+                        text_store,
+                        start_length,
+                        end_length,
+                        instructions,
+                        instruction_ends,
+                        flags_dead_at_end,
+                        live_gpr_at_end,
+                        @mutable rows[..],
+                        @mutable row_events[..],
+                        @mutable carry_live[..],
+                        @mutable live_gpr[..]
+                    )
+                },
+                false ->
+                    match create_block_storage() {
+                        BlockStorageOutcome::Failed -> end_length,
+                        BlockStorageOutcome::Ok { storage as initial } -> {
+                            mutable blk: BlockStorage = move initial;
+                            let row_cap: u64 = instructions.length *| 2u64;
+                            let result: u64 = match prepare_block_storage(@mutable blk, instructions.length) && blk.rows.length >= row_cap && blk.events.length >= row_cap
+                                    && blk.carry.length >= row_cap && blk.live.length >= row_cap {
+                                false -> end_length,
+                                true -> {
+                                    let rows_sl: @mutable [|x86_codec|::PeepholeSpanRow] = |dynamic_buffer|::as_mut_slice::<|x86_codec|::PeepholeSpanRow>(@mutable blk.rows);
+                                    let ev_sl: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable blk.events);
+                                    let carry_sl: @mutable [|x86_carry|::CarryRowLiveness] = |dynamic_buffer|::as_mut_slice::<|x86_carry|::CarryRowLiveness>(@mutable blk.carry);
+                                    let live_sl: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable blk.live);
+                                    optimize_x86_64_block_with_buffers(
+                                        text_store,
+                                        start_length,
+                                        end_length,
+                                        instructions,
+                                        instruction_ends,
+                                        flags_dead_at_end,
+                                        live_gpr_at_end,
+                                        @mutable rows_sl[..row_cap],
+                                        @mutable ev_sl[..row_cap],
+                                        @mutable carry_sl[..row_cap],
+                                        @mutable live_sl[..row_cap]
+                                    )
+                                }
+                            };
+                            release_block_storage(move blk);
+                            result
+                        }
+                    }
+            }
     };
     outcome
 }

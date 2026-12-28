@@ -106,6 +106,7 @@ data Stage04AllocOutcome {
 
 machine alloc_stage04_buffers(
     function_count: u64,
+    block_count: u64,
     instruction_count: u64
 ) -> Stage04AllocOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -115,7 +116,12 @@ machine alloc_stage04_buffers(
         true -> 1u64,
         false -> function_count
     };
-    let outcome: Stage04AllocOutcome = match instruction_count >(max_u64 - 64u64) || instruction_count > max_u64 / 128u64 || function_capacity > max_u64 / 1024u64 {
+    let block_capacity: u64 = match block_count == 0u64 {
+        true -> 1u64,
+        false -> block_count
+    };
+    let outcome: Stage04AllocOutcome = match instruction_count >(max_u64 - 64u64) || instruction_count > max_u64 / 128u64 || function_capacity > max_u64 / 1024u64
+            || block_capacity >(max_u64 - 1u64) / 2u64 {
         true -> Stage04AllocOutcome::Failed,
         false -> {
             let operation_bytes: u64 = instruction_count * 128u64;
@@ -133,7 +139,8 @@ machine alloc_stage04_buffers(
                         true -> 65536u64,
                         false -> raw_txt
                     };
-                    alloc_stage04_buffers_sized(function_capacity, cp_capacity, txt_capacity)
+                    let br_capacity: u64 = block_capacity * 2u64 + 1u64;
+                    alloc_stage04_buffers_sized(function_capacity, block_capacity, br_capacity, cp_capacity, txt_capacity)
                 }
             }
         }
@@ -143,6 +150,8 @@ machine alloc_stage04_buffers(
 
 machine alloc_stage04_buffers_sized(
     function_capacity: u64,
+    block_capacity: u64,
+    br_capacity: u64,
     cp_capacity: u64,
     txt_capacity: u64
 ) -> Stage04AllocOutcome
@@ -183,6 +192,8 @@ machine alloc_stage04_buffers_sized(
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as st } ->
                                             alloc_stage04_buffers_tail(
                                                 function_capacity,
+                                                block_capacity,
+                                                br_capacity,
                                                 cp_capacity,
                                                 txt_capacity,
                                                 move fns,
@@ -200,6 +211,8 @@ machine alloc_stage04_buffers_sized(
 }
 
 machine alloc_stage04_buffers_tail_s1(
+    block_capacity: u64,
+    br_capacity: u64,
     fns: |dynamic_buffer|::DynamicBuffer<|physical|::PhysicalStackFunction>,
     sc: |dynamic_buffer|::DynamicBuffer<|imports_and_thunks|::SlotCallSite>,
     calls: |dynamic_buffer|::DynamicBuffer<|physical|::PhysicalStackCall>,
@@ -213,8 +226,6 @@ machine alloc_stage04_buffers_tail_s1(
 ) -> Stage04AllocOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let block_capacity: u64 = |emit_pipe|::DEFAULT_BLOCK_SCRATCH_CAPACITY;
-    let br_capacity: u64 = |emit_pipe|::DEFAULT_BRANCH_PATCH_CAPACITY;
     let outcome: Stage04AllocOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(block_capacity) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release(move call_patch_offsets);
@@ -282,6 +293,8 @@ machine alloc_stage04_buffers_tail_s1(
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as patch_target_blocks } ->
                                     alloc_stage04_buffers_tail_s2(
+                                        block_capacity,
+                                        br_capacity,
                                         move fns,
                                         move sc,
                                         move calls,
@@ -305,6 +318,8 @@ machine alloc_stage04_buffers_tail_s1(
 }
 
 machine alloc_stage04_buffers_tail_s2(
+    block_capacity: u64,
+    br_capacity: u64,
     fns: |dynamic_buffer|::DynamicBuffer<|physical|::PhysicalStackFunction>,
     sc: |dynamic_buffer|::DynamicBuffer<|imports_and_thunks|::SlotCallSite>,
     calls: |dynamic_buffer|::DynamicBuffer<|physical|::PhysicalStackCall>,
@@ -322,8 +337,6 @@ machine alloc_stage04_buffers_tail_s2(
 ) -> Stage04AllocOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let block_capacity: u64 = |emit_pipe|::DEFAULT_BLOCK_SCRATCH_CAPACITY;
-    let br_capacity: u64 = |emit_pipe|::DEFAULT_BRANCH_PATCH_CAPACITY;
     let sig_capacity: u64 = |emit_pipe|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY;
     let count_capacity: u64 = match |dynamic_buffer|::len::<u8>(@text_bytes) > 18446744073709551615u64 - 65536u64 {
         true -> 0u64,
@@ -579,6 +592,8 @@ machine alloc_stage04_buffers_tail_s4(
 
 machine alloc_stage04_buffers_tail(
     function_capacity: u64,
+    block_capacity: u64,
+    br_capacity: u64,
     cp_capacity: u64,
     txt_capacity: u64,
     fns: |dynamic_buffer|::DynamicBuffer<|physical|::PhysicalStackFunction>,
@@ -650,6 +665,8 @@ machine alloc_stage04_buffers_tail(
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as call_patch_offsets } ->
                                             alloc_stage04_buffers_tail_s1(
+                                                block_capacity,
+                                                br_capacity,
                                                 move fns,
                                                 move sc,
                                                 move calls,
@@ -691,7 +708,7 @@ public machine stage04_emit_and_verify_native_image(
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
 {
-    let outcome: Stage04VerifiedImage = match alloc_stage04_buffers(bound.function_count, bound.instruction_count) {
+    let outcome: Stage04VerifiedImage = match alloc_stage04_buffers(bound.function_count, bound.block_count, bound.instruction_count) {
         Stage04AllocOutcome::Failed ->
             Stage04VerifiedImage {
                 status: STAGE04_VERIFY_ERR_EMIT_FAILED,
