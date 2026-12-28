@@ -417,8 +417,9 @@ machine compare_regions(
     outcome
 }
 
-// Walk the immutable right ranges directly. Handles stay valid while we
-// append to the same slabs, so no per-meet path vector is needed.
+// First apply the right side's vacancies. Pruning may remove a rebuilt
+// child. Then mark only surviving paths, stopping at the first initializing
+// ancestor. Both walks borrow the same immutable right ranges and stack.
 machine intersect_children(
     pool: @mutable RegionPool,
     nodes: @mutable [RegionNode],
@@ -428,6 +429,7 @@ machine intersect_children(
     right: u32,
     offset: u32,
     depth: u64,
+    marking: bool8,
     remaining: u64
 ) -> u32
     terminates by remaining
@@ -435,11 +437,10 @@ machine intersect_children(
     let other: RegionNode = region_node($pool, @nodes[..], right);
     let outcome: u32 = match {
         left == NONE || other.mode == INVALID || remaining == 0u64 -> NONE,
-        !other.base || offset >= other.children_len -> {
+        (marking && other.mode == INITIALIZING) || (!marking && !other.base) || offset >= other.children_len -> {
             let combined: u32 = match {
-                !other.base && other.mode == INITIALIZING -> WHOLE_INITIALIZING,
-                !other.base -> WHOLE_VACANT,
-                other.mode == INITIALIZING -> region_mark_initializing(pool, nodes, left),
+                !marking && !other.base -> WHOLE_VACANT,
+                marking && other.mode == INITIALIZING -> region_mark_initializing(pool, nodes, left),
                 _ -> left
             };
             match {
@@ -454,7 +455,8 @@ machine intersect_children(
                         true -> {
                             let segment: u64 = children[position].segment;
                             let updated: u32 = region_replace(pool, nodes, children, parent.left, segment, combined);
-                            intersect_children(pool, nodes, children, frames, updated, parent.right, parent.offset + 1u32, depth - 1u64, remaining - 1u64)
+                            let next_offset: u32 = parent.offset + 1u32;
+                            intersect_children(pool, nodes, children, frames, updated, parent.right, next_offset, depth - 1u64, marking, remaining - 1u64)
                         }
                     }
                 }
@@ -471,12 +473,12 @@ machine intersect_children(
                     let mine: RegionNode = region_node($pool, @nodes[..], left);
                     match {
                         child_node.mode == INVALID || entry.handle >= right || existing == NONE -> NONE,
-                        child_node.whole || (!mine.base && existing == WHOLE_VACANT) ->
-                            intersect_children(pool, nodes, children, frames, left, right, offset + 1u32, depth, remaining - 1u64),
+                        child_node.whole || ((marking || !mine.base) && existing == region_leaf(mine.base)) ->
+                            intersect_children(pool, nodes, children, frames, left, right, offset + 1u32, depth, marking, remaining - 1u64),
                         depth >= frames.length -> NONE,
                         _ -> {
                             frames[depth] = RegionFrame { left: left, right: right, offset: offset };
-                            intersect_children(pool, nodes, children, frames, existing, entry.handle, 0u32, depth + 1u64, remaining - 1u64)
+                            intersect_children(pool, nodes, children, frames, existing, entry.handle, 0u32, depth + 1u64, marking, remaining - 1u64)
                         }
                     }
                 }
@@ -506,12 +508,26 @@ public machine region_intersection(
             let comparison: u8 = compare_regions(before, @nodes[..], @children[..], frames, left, right, 0u32, 0u64, visits, false);
             match {
                 comparison == SAME -> left,
-                comparison == DIFFERENT -> intersect_children(pool, nodes, children, frames, left, right, 0u32, 0u64, visits),
+                comparison == DIFFERENT -> {
+                    let vacant: u32 = intersect_children(pool, nodes, children, frames, left, right, 0u32, 0u64, false, visits);
+                    let joined: u32 = intersect_children(pool, nodes, children, frames, vacant, right, 0u32, 0u64, true, visits);
+                    match {
+                        joined == NONE || joined == left -> joined,
+                        _ -> {
+                            let changed: u8 = compare_regions($pool, @nodes[..], @children[..], frames, left, joined, 0u32, 0u64, visits, false);
+                            match {
+                                changed == SAME -> left,
+                                changed == DIFFERENT -> joined,
+                                _ -> NONE
+                            }
+                        }
+                    }
+                },
                 _ -> NONE
             }
         }
     };
-    match outcome == NONE {
+    match outcome == NONE || outcome == left {
         true -> {
             $pool = before;
         },

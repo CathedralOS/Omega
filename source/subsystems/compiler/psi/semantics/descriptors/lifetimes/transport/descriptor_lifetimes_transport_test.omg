@@ -189,50 +189,122 @@ public machine test_occurrence_key_and_backward_liveness()
         |authority_transport|::DerivEdge { src_id: 65u64, dst_id: 4u64 }
     ];
     let observations: [u32; 2] = [2u32, 2u32];
-    mutable occurrences: [|authority_transport|::ResidenceOccurrence; 66];
-    mutable predecessors: [|authority_transport|::ResidencePredecessor; 5];
+    // Several names can be live at the same step. The position order need
+    // not agree with the occurrence IDs or the order of discovery.
+    mutable occurrence_positions: [u32; 66];
+    occurrence_positions[0u64] = 5u32;
+    occurrence_positions[1u64] = 1u32;
+    occurrence_positions[2u64] = 4u32;
+    occurrence_positions[3u64] = 6u32;
+    occurrence_positions[4u64] = 1u32;
+    occurrence_positions[65u64] = 0u32;
+    mutable may_escape: [bool8; 7] = [false, true, false, false, true, false, false];
+    let successors: [|authority_transport|::DerivEdge; 5] = [
+        |authority_transport|::DerivEdge { src_id: 4u64, dst_id: 2u64 },
+        |authority_transport|::DerivEdge { src_id: 2u64, dst_id: 3u64 },
+        |authority_transport|::DerivEdge { src_id: 3u64, dst_id: 4u64 },
+        |authority_transport|::DerivEdge { src_id: 4u64, dst_id: 5u64 },
+        |authority_transport|::DerivEdge { src_id: 1u64, dst_id: 6u64 }
+    ];
+    mutable occurrences: [|authority_transport|::ResidenceNode; 66];
+    mutable positions: [|authority_transport|::ResidenceNode; 7];
+    mutable links: [|authority_transport|::ResidenceLink; 5];
     mutable pending: [u32; 66];
-    let chain: |authority_transport|::LiveOccurrences = |authority_transport|::backward_mark_live(
+    let chain: |authority_transport|::LivePositions = |authority_transport|::residence_live_positions(
         @edges[..2u64],
         @observations[..1u64],
+        @occurrence_positions[..4u64],
+        @may_escape[..],
+        @successors[..0u64],
         @mutable occurrences[..4u64],
-        @mutable predecessors[..],
+        @mutable positions[..],
+        @mutable links[..],
         @mutable pending[..]
     );
-    assert_true(chain.ok && chain.count == 3u64);
+    assert_true(chain.ok && chain.occurrence_count == 3u64 && chain.count == 3u64);
     assert_true(occurrences[0u64].live && occurrences[1u64].live && occurrences[2u64].live && !occurrences[3u64].live);
-    let cyclic: |authority_transport|::LiveOccurrences = |authority_transport|::backward_mark_live(
+    assert_true(pending[0u64] == 1u32 && pending[1u64] == 4u32 && pending[2u64] == 5u32);
+
+    // Only the observed step 4 escapes. Step 1 is a predecessor so its
+    // successor 6 stays dead. The escape cycle adds steps 2 and 3.
+    let cyclic: |authority_transport|::LivePositions = |authority_transport|::residence_live_positions(
         @edges[..],
         @observations[..],
+        @occurrence_positions[..],
+        @may_escape[..],
+        @successors[..],
         @mutable occurrences[..],
-        @mutable predecessors[..],
+        @mutable positions[..],
+        @mutable links[..],
         @mutable pending[..]
     );
-    assert_true(cyclic.ok && cyclic.count == 5u64 && occurrences[65u64].live && occurrences[4u64].live && !occurrences[3u64].live);
-    let malformed: |authority_transport|::LiveOccurrences = |authority_transport|::backward_mark_live(
+    assert_true(cyclic.ok && cyclic.occurrence_count == 5u64 && occurrences[65u64].live && occurrences[4u64].live && !occurrences[3u64].live);
+    assert_true(cyclic.count == 6u64 && pending[0u64] == 0u32 && pending[1u64] == 1u32 && pending[2u64] == 2u32);
+    assert_true(pending[3u64] == 3u32 && pending[4u64] == 4u32 && pending[5u64] == 5u32 && !positions[6u64].live);
+
+    let malformed: |authority_transport|::LivePositions = |authority_transport|::residence_live_positions(
         @edges[..],
         @observations[..],
+        @occurrence_positions[..5u64],
+        @may_escape[..],
+        @successors[..],
         @mutable occurrences[..5u64],
-        @mutable predecessors[..],
+        @mutable positions[..],
+        @mutable links[..],
         @mutable pending[..]
     );
     assert_true(!malformed.ok && malformed.count == 0u64);
-    let short: |authority_transport|::LiveOccurrences = |authority_transport|::backward_mark_live(
+    let short: |authority_transport|::LivePositions = |authority_transport|::residence_live_positions(
         @edges[..],
         @observations[..],
+        @occurrence_positions[..],
+        @may_escape[..],
+        @successors[..],
         @mutable occurrences[..],
-        @mutable predecessors[..4u64],
+        @mutable positions[..],
+        @mutable links[..4u64],
         @mutable pending[..]
     );
     assert_true(!short.ok);
-    let reused: |authority_transport|::LiveOccurrences = |authority_transport|::backward_mark_live(
+    let invalid_successor: |authority_transport|::LivePositions = |authority_transport|::residence_live_positions(
+        @edges[..2u64],
+        @observations[..],
+        @occurrence_positions[..3u64],
+        @may_escape[..6u64],
+        @successors[..],
+        @mutable occurrences[..3u64],
+        @mutable positions[..6u64],
+        @mutable links[..],
+        @mutable pending[..]
+    );
+    assert_true(!invalid_successor.ok && invalid_successor.count == 0u64);
+
+    may_escape[4u64] = false;
+    let reused: |authority_transport|::LivePositions = |authority_transport|::residence_live_positions(
         @edges[..0u64],
         @observations[..],
+        @occurrence_positions[..],
+        @may_escape[..],
+        @successors[..],
         @mutable occurrences[..],
-        @mutable predecessors[..],
+        @mutable positions[..],
+        @mutable links[..],
         @mutable pending[..]
     );
     assert_true(reused.ok && reused.count == 1u64 && occurrences[2u64].live && !occurrences[1u64].live && !occurrences[65u64].live);
+    assert_true(pending[0u64] == 4u32 && !positions[2u64].live && !positions[3u64].live);
+    let empty: |authority_transport|::LivePositions = |authority_transport|::residence_live_positions(
+        @edges[..],
+        @observations[..0u64],
+        @occurrence_positions[..],
+        @may_escape[..],
+        @successors[..],
+        @mutable occurrences[..],
+        @mutable positions[..],
+        @mutable links[..],
+        @mutable pending[..]
+    );
+    assert_true(empty.ok && empty.occurrence_count == 0u64 && empty.count == 0u64 && !positions[4u64].live);
 }
 
 public machine test_flat_transport_loc_table_overflow_and_captures()

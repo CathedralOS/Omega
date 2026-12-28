@@ -1,5 +1,5 @@
-// 1:1 port of transport_authority (may/must) and backward liveness reachability
-// from descriptors/descriptor_lifetimes/{transport,live_positions}.rs
+// Descriptor authority transport and residence reachability.
+// The same worker storage serves both directions of the liveness walk.
 
 use loc_set_and_arrivals.omg;
 
@@ -246,60 +246,68 @@ public machine transport_authority_step(
     }
 }
 
-// The caller lends an active occurrence prefix and reuses both slabs for
-// the next machine. Edge handles are one-based and zero ends a chain.
-public data ResidenceOccurrence [copy] {
-    predecessor: u32;
+// One-based links terminate at zero. The worker reuses the same edge slab
+// for backward occurrence links and forward control-flow successors.
+public data ResidenceNode [copy] {
+    head: u32;
     live: bool8;
 }
 
-public data ResidencePredecessor [copy] {
-    source: u32;
+public data ResidenceLink [copy] {
+    neighbor: u32;
     previous: u32;
 }
 
-public data LiveOccurrences [copy] {
+data WalkResult [copy] {
     ok: bool8;
     count: u64;
 }
 
-machine reset_occurrences(
-    occurrences: @mutable [ResidenceOccurrence],
+machine reset_nodes(
+    nodes: @mutable [ResidenceNode],
     index: u64
 )
-    requires index <= occurrences.length
-    terminates by occurrences.length - index
+    requires index <= nodes.length
+    terminates by nodes.length - index
 {
-    match index == occurrences.length {
+    match index == nodes.length {
         true -> {},
         false -> {
-            occurrences[index] = ResidenceOccurrence { predecessor: 0u32, live: false };
-            reset_occurrences(occurrences, index + 1u64)
+            nodes[index] = ResidenceNode { head: 0u32, live: false };
+            reset_nodes(nodes, index + 1u64)
         }
     };
 }
 
-machine link_predecessors(
+machine link_edges(
     edges: @[DerivEdge],
-    occurrences: @mutable [ResidenceOccurrence],
-    predecessors: @mutable [ResidencePredecessor],
+    forward: bool8,
+    nodes: @mutable [ResidenceNode],
+    links: @mutable [ResidenceLink],
     index: u64
 ) -> bool8
-    requires index <= edges.length && edges.length <= predecessors.length
+    requires index <= edges.length && edges.length <= links.length
     terminates by edges.length - index
 {
     let outcome: bool8 = match index == edges.length {
         true -> true,
         false -> {
             let edge: DerivEdge = edges[index];
-            let destination: u64 = edge.dst_id;
-            match edge.src_id < occurrences.length && destination < occurrences.length && index < 4294967295u64 && edge.src_id <= 4294967295u64 {
+            let owner: u64 = match forward {
+                true -> edge.src_id,
+                false -> edge.dst_id
+            };
+            let neighbor: u64 = match forward {
+                true -> edge.dst_id,
+                false -> edge.src_id
+            };
+            match owner < nodes.length && neighbor < nodes.length && index < 4294967295u64 && neighbor <= 4294967295u64 {
                 false -> false,
                 true -> {
-                    let previous: u32 = occurrences[destination].predecessor;
-                    predecessors[index] = ResidencePredecessor { source: edge.src_id as u32, previous: previous };
-                    occurrences[destination].predecessor = (index + 1u64) as u32;
-                    link_predecessors(edges, occurrences, predecessors, index + 1u64)
+                    let previous: u32 = nodes[owner].head;
+                    links[index] = ResidenceLink { neighbor: neighbor as u32, previous: previous };
+                    nodes[owner].head = (index + 1u64) as u32;
+                    link_edges(edges, forward, nodes, links, index + 1u64)
                 }
             }
         }
@@ -308,25 +316,25 @@ machine link_predecessors(
 }
 
 // Mark before queuing. A cycle, duplicated use or diamond consumes just
-// one queue entry for each live occurrence.
-machine mark_observation(
-    occurrences: @mutable [ResidenceOccurrence],
+// one queue entry for each live node.
+machine enqueue(
+    nodes: @mutable [ResidenceNode],
     pending: @mutable [u32],
     count: u64,
-    occurrence: u32
-) -> LiveOccurrences {
-    let index: u64 = occurrence as u64;
-    let refused: LiveOccurrences = LiveOccurrences { ok: false, count: 0u64 };
-    let outcome: LiveOccurrences = match index < occurrences.length {
+    node: u32
+) -> WalkResult {
+    let index: u64 = node as u64;
+    let refused: WalkResult = WalkResult { ok: false, count: 0u64 };
+    let outcome: WalkResult = match index < nodes.length {
         false -> refused,
         true ->
             match {
-                occurrences[index].live -> LiveOccurrences { ok: true, count: count },
+                nodes[index].live -> WalkResult { ok: true, count: count },
                 count >= pending.length -> refused,
                 _ -> {
-                    occurrences[index].live = true;
-                    pending[count] = occurrence;
-                    LiveOccurrences { ok: true, count: count + 1u64 }
+                    nodes[index].live = true;
+                    pending[count] = node;
+                    WalkResult { ok: true, count: count + 1u64 }
                 }
             }
     };
@@ -335,77 +343,77 @@ machine mark_observation(
 
 machine seed_observations(
     observations: @[u32],
-    occurrences: @mutable [ResidenceOccurrence],
+    nodes: @mutable [ResidenceNode],
     pending: @mutable [u32],
     index: u64,
     count: u64
-) -> LiveOccurrences
+) -> WalkResult
     requires index <= observations.length
     terminates by observations.length - index
 {
-    let outcome: LiveOccurrences = match index == observations.length {
-        true -> LiveOccurrences { ok: true, count: count },
+    let outcome: WalkResult = match index == observations.length {
+        true -> WalkResult { ok: true, count: count },
         false -> {
-            let next: LiveOccurrences = mark_observation(occurrences, pending, count, observations[index]);
+            let next: WalkResult = enqueue(nodes, pending, count, observations[index]);
             match next.ok {
                 false -> next,
-                true -> seed_observations(observations, occurrences, pending, index + 1u64, next.count)
+                true -> seed_observations(observations, nodes, pending, index + 1u64, next.count)
             }
         }
     };
     outcome
 }
 
-machine mark_predecessors(
-    occurrences: @mutable [ResidenceOccurrence],
-    predecessors: @[ResidencePredecessor],
+machine visit_neighbors(
+    nodes: @mutable [ResidenceNode],
+    links: @[ResidenceLink],
     pending: @mutable [u32],
     count: u64,
     head: u64
-) -> LiveOccurrences
+) -> WalkResult
     terminates by head
 {
-    let refused: LiveOccurrences = LiveOccurrences { ok: false, count: 0u64 };
-    let outcome: LiveOccurrences = match {
-        head == 0u64 -> LiveOccurrences { ok: true, count: count },
-        head > predecessors.length -> refused,
+    let refused: WalkResult = WalkResult { ok: false, count: 0u64 };
+    let outcome: WalkResult = match {
+        head == 0u64 -> WalkResult { ok: true, count: count },
+        head > links.length -> refused,
         _ -> {
-            let link: ResidencePredecessor = predecessors[head - 1u64];
+            let link: ResidenceLink = links[head - 1u64];
             let previous: u64 = link.previous as u64;
-            let next: LiveOccurrences = mark_observation(occurrences, pending, count, link.source);
+            let next: WalkResult = enqueue(nodes, pending, count, link.neighbor);
             match next.ok && previous < head {
                 false -> refused,
-                true -> mark_predecessors(occurrences, predecessors, pending, next.count, previous)
+                true -> visit_neighbors(nodes, links, pending, next.count, previous)
             }
         }
     };
     outcome
 }
 
-machine drain_observations(
-    occurrences: @mutable [ResidenceOccurrence],
-    predecessors: @[ResidencePredecessor],
+machine drain(
+    nodes: @mutable [ResidenceNode],
+    links: @[ResidenceLink],
     pending: @mutable [u32],
     index: u64,
     count: u64
-) -> LiveOccurrences
+) -> WalkResult
     requires index <= pending.length
     terminates by pending.length - index
 {
-    let refused: LiveOccurrences = LiveOccurrences { ok: false, count: 0u64 };
-    let outcome: LiveOccurrences = match {
-        index == count -> LiveOccurrences { ok: true, count: count },
+    let refused: WalkResult = WalkResult { ok: false, count: 0u64 };
+    let outcome: WalkResult = match {
+        index == count -> WalkResult { ok: true, count: count },
         index >= pending.length -> refused,
         _ -> {
-            let occurrence: u64 = pending[index] as u64;
-            match occurrence < occurrences.length {
+            let node: u64 = pending[index] as u64;
+            match node < nodes.length {
                 false -> refused,
                 true -> {
-                    let head: u64 = occurrences[occurrence].predecessor as u64;
-                    let next: LiveOccurrences = mark_predecessors(occurrences, predecessors, pending, count, head);
+                    let head: u64 = nodes[node].head as u64;
+                    let next: WalkResult = visit_neighbors(nodes, links, pending, count, head);
                     match next.ok {
                         false -> refused,
-                        true -> drain_observations(occurrences, predecessors, pending, index + 1u64, next.count)
+                        true -> drain(nodes, links, pending, index + 1u64, next.count)
                     }
                 }
             }
@@ -414,26 +422,195 @@ machine drain_observations(
     outcome
 }
 
-// Only a successful result publishes the live marks and pending[..count].
-public machine backward_mark_live(
+machine backward_mark_live(
     edges: @[DerivEdge],
     observations: @[u32],
-    occurrences: @mutable [ResidenceOccurrence],
-    predecessors: @mutable [ResidencePredecessor],
+    nodes: @mutable [ResidenceNode],
+    links: @mutable [ResidenceLink],
     pending: @mutable [u32]
-) -> LiveOccurrences {
-    let refused: LiveOccurrences = LiveOccurrences { ok: false, count: 0u64 };
-    let outcome: LiveOccurrences = match edges.length <= predecessors.length && occurrences.length <= pending.length {
+) -> WalkResult {
+    let refused: WalkResult = WalkResult { ok: false, count: 0u64 };
+    let outcome: WalkResult = match edges.length <= links.length && nodes.length <= pending.length {
         false -> refused,
         true -> {
-            reset_occurrences(occurrences, 0u64);
-            match link_predecessors(edges, occurrences, predecessors, 0u64) {
+            reset_nodes(nodes, 0u64);
+            match link_edges(edges, false, nodes, links, 0u64) {
                 false -> refused,
                 true -> {
-                    let initial: LiveOccurrences = seed_observations(observations, occurrences, pending, 0u64, 0u64);
+                    let initial: WalkResult = seed_observations(observations, nodes, pending, 0u64, 0u64);
                     match initial.ok {
                         false -> refused,
-                        true -> drain_observations(occurrences, @predecessors[..edges.length], pending, 0u64, initial.count)
+                        true -> drain(nodes, @links[..edges.length], pending, 0u64, initial.count)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Only an observed input at a step that can escape starts forward
+// propagation. An occurrence reached solely as a predecessor cannot.
+machine seed_escapes(
+    observations: @[u32],
+    occurrence_positions: @[u32],
+    may_escape: @[bool8],
+    positions: @mutable [ResidenceNode],
+    pending: @mutable [u32],
+    index: u64,
+    count: u64
+) -> WalkResult
+    requires index <= observations.length
+    terminates by observations.length - index
+{
+    let refused: WalkResult = WalkResult { .. };
+    let outcome: WalkResult = match index == observations.length {
+        true -> WalkResult { ok: true, count: count },
+        false -> {
+            let occurrence: u64 = observations[index] as u64;
+            match occurrence < occurrence_positions.length {
+                false -> refused,
+                true -> {
+                    let position: u32 = occurrence_positions[occurrence];
+                    let slot: u64 = position as u64;
+                    let next: WalkResult = match {
+                        slot >= may_escape.length -> refused,
+                        may_escape[slot] -> enqueue(positions, pending, count, position),
+                        _ -> WalkResult { ok: true, count: count }
+                    };
+                    match next.ok {
+                        false -> refused,
+                        true -> seed_escapes(observations, occurrence_positions, may_escape, positions, pending, index + 1u64, next.count)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// The backward traversal has finished with the links and queue. Reuse
+// them for the control-flow graph, including steps with no residence.
+machine expand_escapes(
+    observations: @[u32],
+    occurrence_positions: @[u32],
+    may_escape: @[bool8],
+    successors: @[DerivEdge],
+    positions: @mutable [ResidenceNode],
+    links: @mutable [ResidenceLink],
+    pending: @mutable [u32]
+) -> bool8 {
+    reset_nodes(positions, 0u64);
+    let initial: WalkResult = seed_escapes(observations, occurrence_positions, may_escape, positions, pending, 0u64, 0u64);
+    let outcome: bool8 = match {
+        !initial.ok -> false,
+        initial.count == 0u64 -> true,
+        successors.length > links.length -> false,
+        _ -> {
+            match link_edges(successors, true, positions, links, 0u64) {
+                false -> false,
+                true -> {
+                    let reached: WalkResult = drain(positions, @links[..successors.length], pending, 0u64, initial.count);
+                    reached.ok
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Merge backward marks after escape expansion so a live occurrence
+// cannot stop the forward traversal through its own position.
+machine project_occurrences(
+    occurrence_positions: @[u32],
+    occurrences: @[ResidenceNode],
+    positions: @mutable [ResidenceNode],
+    index: u64
+) -> bool8
+    requires index <= occurrences.length && occurrences.length == occurrence_positions.length
+    terminates by occurrences.length - index
+{
+    let outcome: bool8 = match index == occurrences.length {
+        true -> true,
+        false -> {
+            let slot: u64 = occurrence_positions[index] as u64;
+            match slot < positions.length {
+                false -> false,
+                true -> {
+                    match occurrences[index].live {
+                        true -> {
+                            positions[slot].live = true;
+                        },
+                        false -> {}
+                    };
+                    project_occurrences(occurrence_positions, occurrences, positions, index + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine collect_positions(
+    positions: @[ResidenceNode],
+    pending: @mutable [u32],
+    index: u64,
+    count: u64
+) -> WalkResult
+    requires index <= positions.length
+    terminates by positions.length - index
+{
+    let outcome: WalkResult = match {
+        index == positions.length -> WalkResult { ok: true, count: count },
+        !positions[index].live -> collect_positions(positions, pending, index + 1u64, count),
+        index > 4294967295u64 || count >= pending.length -> WalkResult { .. },
+        _ -> {
+            pending[count] = index as u32;
+            collect_positions(positions, pending, index + 1u64, count + 1u64)
+        }
+    };
+    outcome
+}
+
+public data LivePositions [copy] {
+    ok: bool8;
+    occurrence_count: u64;
+    count: u64;
+}
+
+// Edges connect canonical occurrence IDs. Successors connect dense position
+// indices in descriptor flow order, the position component of occ_key.
+// On success pending[..count] holds each live position once in that order.
+public machine residence_live_positions(
+    edges: @[DerivEdge],
+    observations: @[u32],
+    occurrence_positions: @[u32],
+    may_escape: @[bool8],
+    successors: @[DerivEdge],
+    occurrences: @mutable [ResidenceNode],
+    positions: @mutable [ResidenceNode],
+    links: @mutable [ResidenceLink],
+    pending: @mutable [u32]
+) -> LivePositions {
+    let refused: LivePositions = LivePositions { .. };
+    let outcome: LivePositions = match {
+        occurrence_positions.length != occurrences.length || may_escape.length != positions.length -> refused,
+        positions.length > pending.length -> refused,
+        _ -> {
+            let reached: WalkResult = backward_mark_live(edges, observations, occurrences, links, pending);
+            match {
+                !reached.ok -> refused,
+                !expand_escapes(observations, occurrence_positions, may_escape, successors, positions, links, pending) -> refused,
+                !project_occurrences(occurrence_positions, @occurrences[..], positions, 0u64) -> refused,
+                _ -> {
+                    let projected: WalkResult = collect_positions(@positions[..], pending, 0u64, 0u64);
+                    match projected.ok {
+                        false -> refused,
+                        true -> LivePositions {
+                                ok: true,
+                                occurrence_count: reached.count,
+                                count: projected.count
+                            }
                     }
                 }
             }

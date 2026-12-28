@@ -40,6 +40,10 @@ refuse the operation. No pass reads a prior build's scratch.
   uses the pending column of its position rows as a min-heap.
   [Descriptor frames](descriptors/dataflow/engine/engine_dispatch.omg)
   save rank and bitset cursors so a callee can return its space on pop.
+  [Residence analysis](descriptors/lifetimes/transport/authority_transport.omg)
+  walks occurrence predecessors and then reuses the edge and queue slices
+  to follow escaping observations forward. It returns each live position once
+  in descriptor flow order.
 * [Dominance](execution/control-graph/dominance.omg) already reuses the
   caller's node array. It consumes child links during the tour.
 
