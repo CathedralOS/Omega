@@ -1116,7 +1116,8 @@ impl<'a> Prover<'a> {
                 } else {
                     None
                 };
-                if let Some(proof) = self.carrier_order(goal) {
+                let (carrier_proof, tried_lowered_scalar) = self.carrier_order_checked(goal);
+                if let Some(proof) = carrier_proof {
                     return Ok(proof);
                 }
                 if matches!(
@@ -1137,7 +1138,11 @@ impl<'a> Prover<'a> {
                 }
                 if let Some(proof) = self
                     .by_transport(goal)
-                    .or_else(|| self.lifted_scalar_math_relation(goal))
+                    .or_else(|| {
+                        (!tried_lowered_scalar)
+                            .then(|| self.lifted_scalar_math_relation(goal))
+                            .flatten()
+                    })
                     .or_else(|| self.quotient_or_remainder_order(goal))
                     .or_else(|| self.bounded_product_order(goal))
                 {

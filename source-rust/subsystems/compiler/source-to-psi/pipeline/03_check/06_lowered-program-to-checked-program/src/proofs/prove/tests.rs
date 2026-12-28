@@ -5665,3 +5665,162 @@ fn guarded_middle_bound_unit_propagates_across_all_permutations_and_strict_posit
     let mut prover = Prover::new(&context, &missing_edge, &[], &values, &mut activity);
     assert!(prover.prove(&goal).is_err());
 }
+
+#[test]
+fn equal_term_order_bfs_handles_dense_equality_clique_and_refuses_tight_twin() {
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer_type);
+    let mut values = IdTable::default();
+    let mut terms = Vec::new();
+    for parameter_index in 0..8u32 {
+        let value_id = values.push(parameter_row(scalar_type, parameter_index));
+        terms.push(IntegerMathTerm::embed(ScalarTerm::value(value_id, scalar_type)).unwrap());
+    }
+    let context = proof_context(&values);
+
+    // Dense pairwise clique of `IntegerMathEqual` facts over 8 terms plus one upper bound on the last term.
+    let mut assumptions = Vec::new();
+    for left_index in 0..terms.len() {
+        for right_index in (left_index + 1)..terms.len() {
+            assumptions.push(Proposition::IntegerMathEqual(
+                terms[left_index].clone(),
+                terms[right_index].clone(),
+            ));
+        }
+    }
+    let ten = IntegerMathTerm::literal(IntegerValue::Unsigned(10));
+    let nine = IntegerMathTerm::literal(IntegerValue::Unsigned(9));
+    assumptions.push(Proposition::IntegerMathLessOrEqual(
+        terms[terms.len() - 1].clone(),
+        ten.clone(),
+    ));
+
+    // Positive twin: BFS reaches `terms[7] <= 10` in linear passes and produces kernel-accepted evidence.
+    let goal = Proposition::IntegerMathLessOrEqual(terms[0].clone(), ten);
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    let proof = prover
+        .prove(&goal)
+        .expect("dense equality clique must prove upper bound via BFS");
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+
+    // Negative twin: `terms[0] <= 9` is not entailed and must fail closed without exponential DFS blowup.
+    let too_tight = Proposition::IntegerMathLessOrEqual(terms[0].clone(), nine);
+    let mut negative_activity = ProofSearchActivity::default();
+    let mut negative_prover =
+        Prover::new(&context, &assumptions, &[], &values, &mut negative_activity);
+    assert!(negative_prover.prove(&too_tight).is_err());
+    assert_eq!(negative_activity.exhausted_steps, 0);
+    assert!(
+        negative_activity.started < 500,
+        "dense equality clique refusal should stay linear, spent {} steps",
+        negative_activity.started
+    );
+}
+
+#[test]
+fn translated_equality_order_index_proves_both_orientations_and_refuses_twin() {
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer_type);
+    let mut values = IdTable::default();
+    let base = IntegerMathTerm::embed(ScalarTerm::value(
+        values.push(parameter_row(scalar_type, 0)),
+        scalar_type,
+    ))
+    .unwrap();
+    let step_first = IntegerMathTerm::embed(ScalarTerm::value(
+        values.push(parameter_row(scalar_type, 1)),
+        scalar_type,
+    ))
+    .unwrap();
+    let middle = IntegerMathTerm::embed(ScalarTerm::value(
+        values.push(parameter_row(scalar_type, 2)),
+        scalar_type,
+    ))
+    .unwrap();
+    let step_second = IntegerMathTerm::embed(ScalarTerm::value(
+        values.push(parameter_row(scalar_type, 3)),
+        scalar_type,
+    ))
+    .unwrap();
+    let context = proof_context(&values);
+
+    let base_plus_first =
+        IntegerMathTerm::Add(Box::new(base.clone()), Box::new(step_first.clone()));
+    let middle_plus_second =
+        IntegerMathTerm::Add(Box::new(middle.clone()), Box::new(step_second.clone()));
+    let base_plus_both = IntegerMathTerm::Add(
+        Box::new(base),
+        Box::new(IntegerMathTerm::Add(
+            Box::new(step_first),
+            Box::new(step_second),
+        )),
+    );
+    let ten = IntegerMathTerm::literal(IntegerValue::Unsigned(10));
+    let nine = IntegerMathTerm::literal(IntegerValue::Unsigned(9));
+    let equality = if base_plus_first <= middle {
+        Proposition::IntegerMathEqual(base_plus_first, middle)
+    } else {
+        Proposition::IntegerMathEqual(middle, base_plus_first)
+    };
+
+    // Positive twins: both forward (`b + y <= 10 => a + (x + y) <= 10`) and
+    // reversed (`a + (x + y) <= 10 => b + y <= 10`) orientations of `EqualityDiffIndex`
+    // produce kernel-accepted evidence, while tighter `<= 9` twins fail closed.
+    for (known_bound, goal, too_tight) in [
+        (
+            Proposition::IntegerMathLessOrEqual(middle_plus_second.clone(), ten.clone()),
+            Proposition::IntegerMathLessOrEqual(base_plus_both.clone(), ten.clone()),
+            Proposition::IntegerMathLessOrEqual(base_plus_both.clone(), nine.clone()),
+        ),
+        (
+            Proposition::IntegerMathLessOrEqual(base_plus_both, ten.clone()),
+            Proposition::IntegerMathLessOrEqual(middle_plus_second.clone(), ten),
+            Proposition::IntegerMathLessOrEqual(middle_plus_second, nine),
+        ),
+    ] {
+        let assumptions = vec![equality.clone(), known_bound];
+        let mut activity = ProofSearchActivity::default();
+        let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+        let proof = prover
+            .prove(&goal)
+            .expect("translated equality index must prove composed upper bound");
+        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+
+        let mut negative_activity = ProofSearchActivity::default();
+        let mut negative_prover =
+            Prover::new(&context, &assumptions, &[], &values, &mut negative_activity);
+        assert!(negative_prover.prove(&too_tight).is_err());
+    }
+}
+
+#[test]
+fn carrier_order_checked_proves_lifted_relation_and_refuses_invalid_twin() {
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer_type);
+    let mut values = IdTable::default();
+    let left_id = values.push(parameter_row(scalar_type, 0));
+    let right_id = values.push(parameter_row(scalar_type, 1));
+    let left_scalar = ScalarTerm::value(left_id, scalar_type);
+    let right_scalar = ScalarTerm::value(right_id, scalar_type);
+    let left_math = IntegerMathTerm::embed(left_scalar.clone()).unwrap();
+    let right_math = IntegerMathTerm::embed(right_scalar.clone()).unwrap();
+    let context = proof_context(&values);
+
+    // Positive twin: scalar `left <= right` lifts cleanly to `IntegerMathLessOrEqual`.
+    let assumptions = [Proposition::LessOrEqual(left_scalar, right_scalar)];
+    let goal = Proposition::IntegerMathLessOrEqual(left_math.clone(), right_math.clone());
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    let proof = prover
+        .prove(&goal)
+        .expect("lifted scalar order must prove mathematical order");
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
+
+    // Negative twin: reversed relation `right <= left` must remain refused.
+    let reversed = Proposition::IntegerMathLessOrEqual(right_math, left_math);
+    let mut negative_activity = ProofSearchActivity::default();
+    let mut negative_prover =
+        Prover::new(&context, &assumptions, &[], &values, &mut negative_activity);
+    assert!(negative_prover.prove(&reversed).is_err());
+}

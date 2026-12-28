@@ -1410,6 +1410,11 @@ impl<'a> Prover<'a> {
             let saved_order_contradiction = std::mem::take(&mut self.order_contradiction);
             let saved_fact_relations = std::mem::take(&mut self.fact_relations);
             let saved_integer_relation_facts = std::mem::take(&mut self.integer_relation_facts);
+            let saved_math_equality_diffs = std::mem::take(&mut self.math_equality_diffs);
+            let saved_math_composed_orders = std::mem::take(&mut self.math_composed_orders);
+            let saved_active_equal_term_limits = std::mem::take(&mut self.active_equal_term_limits);
+            let saved_active_equal_term_limit_len =
+                std::mem::replace(&mut self.active_equal_term_limit_len, 0);
             let saved_facts_bounding =
                 std::mem::replace(&mut self.facts_bounding, child_scratch.facts_bounding);
             let saved_arithmetic_image_table = std::mem::replace(
@@ -1520,6 +1525,10 @@ impl<'a> Prover<'a> {
             self.order_contradiction = saved_order_contradiction;
             self.fact_relations = saved_fact_relations;
             self.integer_relation_facts = saved_integer_relation_facts;
+            self.math_equality_diffs = saved_math_equality_diffs;
+            self.math_composed_orders = saved_math_composed_orders;
+            self.active_equal_term_limits = saved_active_equal_term_limits;
+            self.active_equal_term_limit_len = saved_active_equal_term_limit_len;
             self.order_graph = saved_order_graph;
             self.contradiction_result = saved_contradiction_result;
             self.speculative_no_contradiction = saved_speculative_no_contradiction;
