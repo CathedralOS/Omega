@@ -5,7 +5,8 @@ use crate::allocation::analyses::{
     analyze_allocation_legality, analyze_live_ranges, analyze_liveness,
     materialize_allocator_availability,
 };
-use crate::allocation::{assign_register_homes, spill_selected_runtime_value};
+use crate::allocation::home_assignment::compute::compute_function;
+use crate::allocation::{spill_selected_runtime_value, verify_function_register_homes};
 use optimization_core::OptimizationUnitIdentity;
 use register_environment::{
     ValidatedTargetRegisterEnvironment, baseline_target_register_environment,
@@ -211,9 +212,10 @@ fn x86_rebuilding_an_offset_avoids_a_spill_and_preserves_live_flags() {
         AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
     )
     .unwrap();
-    let assign = |selected: &SelectedProgram| {
-        let liveness = analyze_liveness(selected).unwrap();
-        let ranges = analyze_live_ranges(selected, &liveness).unwrap();
+    let recover = |selected: SelectedProgram| {
+        let mut pressure = Vec::new();
+        let liveness = analyze_liveness(&selected).unwrap();
+        let ranges = analyze_live_ranges(&selected, &liveness).unwrap();
         let legality = analyze_allocation_legality(
             &ranges,
             &availability,
@@ -224,7 +226,33 @@ fn x86_rebuilding_an_offset_avoids_a_spill_and_preserves_live_flags() {
             &constraints,
         )
         .unwrap();
-        assign_register_homes(&legality, &ranges, &environment)
+        let failure = compute_function(
+            0,
+            &legality.plan().functions[0],
+            &ranges.plan().functions[0],
+            Some(&selected.plan.functions[0]),
+            environment.physical(),
+            Some(&mut pressure),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            failure,
+            crate::allocation::RegisterHomeError::NoCompatibleHome { .. }
+        ));
+        pressure.reverse();
+        assert_eq!(pressure.pop(), Some(failure.clone()));
+        let facts = UnsealedRecoveryFacts::from_validated(&liveness, &ranges, &legality);
+        recover_single_function(SingleFunctionRecoveryInput {
+            function_index: 0,
+            initial_program: selected,
+            initial_facts: facts,
+            initial_failure: failure,
+            pending_pressure: pressure,
+            environment: &environment,
+            availability: &availability,
+            budget: budget(),
+        })
+        .unwrap()
     };
     for (kind, key) in [
         (
@@ -237,10 +265,6 @@ fn x86_rebuilding_an_offset_avoids_a_spill_and_preserves_live_flags() {
         ),
     ] {
         let selected = pressure_program(&environment, kind, key);
-        assert!(matches!(
-            assign(&selected),
-            Err(crate::allocation::RegisterHomeError::NoCompatibleHome { .. })
-        ));
         let dominance = BlockDominance::of_function(0, &selected.plan.functions[0]).unwrap();
         let spill = spill_selected_runtime_value(
             &selected,
@@ -259,8 +283,17 @@ fn x86_rebuilding_an_offset_avoids_a_spill_and_preserves_live_flags() {
             crate::spill_cost::candidate_bytes(&spill.transformed().functions[0]),
             Some(16)
         );
-        let rewrite = try_rebuild(&selected, &environment).unwrap();
-        let function = &rewrite.transformed().functions[0];
+        // Give recovery the allocator's actual failed register, which
+        // can be a load interfering with the offset. Let it pick the victim.
+        let recovered = recover(selected);
+        let function = &recovered.function;
+        verify_function_register_homes(function, &recovered.ranges, &recovered.homes, &environment)
+            .unwrap();
+        assert!(
+            recovered
+                .recorded
+                .contains(&PostAllocationSelectedTransformation::RuntimeRematerialization)
+        );
         assert!(function.local_storage_slots.is_empty());
         assert_eq!(crate::spill_cost::candidate_bytes(function), Some(0));
         let instructions = &function.blocks[0].instructions;
@@ -280,11 +313,6 @@ fn x86_rebuilding_an_offset_avoids_a_spill_and_preserves_live_flags() {
             flags.operands[0].virtual_register,
             output.operands[1].virtual_register
         );
-        assign(&SelectedProgram {
-            plan: rewrite.shared_transformed(),
-            ..selected
-        })
-        .unwrap();
     }
 }
 
