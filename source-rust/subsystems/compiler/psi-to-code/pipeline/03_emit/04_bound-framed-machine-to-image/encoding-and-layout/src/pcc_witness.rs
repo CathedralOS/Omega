@@ -214,7 +214,7 @@ pub(crate) fn capture_function_witness(
         raw_spans.push(OpSpan {
             psi_op_id: 0,
             code_offset: applied_frame.prologue_function_offset as u32,
-            code_len: prologue_len,
+            code_len: u32::from(prologue_len),
             flags: OP_SPAN_FLAG_PROLOGUE,
         });
     }
@@ -224,7 +224,7 @@ pub(crate) fn capture_function_witness(
             raw_spans.push(OpSpan {
                 psi_op_id: 0,
                 code_offset: epilogue.function_offset as u32,
-                code_len: epilogue.byte_count as u16,
+                code_len: u32::try_from(epilogue.byte_count).unwrap_or(u32::MAX),
                 flags: OP_SPAN_FLAG_EPILOGUE,
             });
         }
@@ -277,8 +277,8 @@ pub(crate) fn capture_function_witness(
     for block in &fragment.blocks {
         for span in &block.instructions {
             let span_offset = span.offset as u32;
-            let span_len = span.bytes.len() as u16;
-            let span_end = span_offset.saturating_add(u32::from(span_len));
+            let span_len = u32::try_from(span.bytes.len()).unwrap_or(u32::MAX);
+            let span_end = span_offset.saturating_add(span_len);
 
             // Record every physical register operand occurrence of this emitted span.
             // Spans rewritten by post-alloc peephole (e.g. load folding into a memory
@@ -487,28 +487,24 @@ pub(crate) fn capture_function_witness(
     for span in raw_spans {
         if span.code_offset > cursor {
             let gap = span.code_offset - cursor;
-            if let Ok(gap_u16) = u16::try_from(gap) {
-                op_spans.push(OpSpan {
-                    psi_op_id: 0,
-                    code_offset: cursor,
-                    code_len: gap_u16,
-                    flags: OP_SPAN_FLAG_CONTROL,
-                });
-            }
+            op_spans.push(OpSpan {
+                psi_op_id: 0,
+                code_offset: cursor,
+                code_len: gap,
+                flags: OP_SPAN_FLAG_CONTROL,
+            });
             cursor = span.code_offset;
         }
         if span.code_offset == cursor {
-            cursor = cursor.saturating_add(u32::from(span.code_len));
+            cursor = cursor.saturating_add(span.code_len);
             op_spans.push(span);
         }
     }
-    if cursor < code_byte_count
-        && let Ok(tail_gap) = u16::try_from(code_byte_count - cursor)
-    {
+    if cursor < code_byte_count {
         op_spans.push(OpSpan {
             psi_op_id: 0,
             code_offset: cursor,
-            code_len: tail_gap,
+            code_len: code_byte_count - cursor,
             flags: OP_SPAN_FLAG_CONTROL,
         });
     }

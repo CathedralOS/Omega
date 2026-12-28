@@ -29,7 +29,7 @@ pub const WITNESS_TEXT_DIGEST_DOMAIN: &[u8] = b"omega.native-pcc-witness.text.v1
 
 pub const HEADER_BYTES: usize = 100;
 pub const FUNCTION_HEADER_BYTES: usize = 64;
-pub const OP_SPAN_BYTES: usize = 12;
+pub const OP_SPAN_BYTES: usize = 16;
 pub const HOME_ENTRY_BYTES: usize = 16;
 pub const OBLIGATION_ENTRY_BYTES: usize = 20;
 pub const COMMITMENT_BYTES: usize = 32;
@@ -254,7 +254,7 @@ pub struct FunctionWitnessDescriptor {
 pub struct OpSpan {
     pub psi_op_id: u32,
     pub code_offset: u32,
-    pub code_len: u16,
+    pub code_len: u32,
     pub flags: u16,
 }
 
@@ -374,8 +374,8 @@ fn encode_op_span_row(span: &OpSpan) -> [u8; OP_SPAN_BYTES] {
     let mut row = [0u8; OP_SPAN_BYTES];
     row[0..4].copy_from_slice(&span.psi_op_id.to_le_bytes());
     row[4..8].copy_from_slice(&span.code_offset.to_le_bytes());
-    row[8..10].copy_from_slice(&span.code_len.to_le_bytes());
-    row[10..12].copy_from_slice(&span.flags.to_le_bytes());
+    row[8..12].copy_from_slice(&span.code_len.to_le_bytes());
+    row[12..14].copy_from_slice(&span.flags.to_le_bytes());
     row
 }
 
@@ -858,8 +858,12 @@ fn read_op_span(slice: &[u8], index: usize) -> Result<OpSpan, WitnessCodecError>
     let mut cursor = Cursor::new(row);
     let psi_op_id = cursor.u32().map_err(|_| WitnessCodecError::Truncated)?;
     let code_offset = cursor.u32().map_err(|_| WitnessCodecError::Truncated)?;
-    let code_len = cursor.u16().map_err(|_| WitnessCodecError::Truncated)?;
+    let code_len = cursor.u32().map_err(|_| WitnessCodecError::Truncated)?;
     let flags = cursor.u16().map_err(|_| WitnessCodecError::Truncated)?;
+    let reserved = cursor.u16().map_err(|_| WitnessCodecError::Truncated)?;
+    if reserved != 0 {
+        return Err(WitnessCodecError::NonZeroReservedField);
+    }
     if flags & !OP_SPAN_FLAG_KNOWN_MASK != 0 {
         return Err(WitnessCodecError::UnknownFlagBits);
     }
@@ -1012,5 +1016,47 @@ mod tests {
             flipped[byte_index] ^= 1;
             assert!(WitnessView::parse(&flipped).is_err());
         }
+    }
+
+    #[test]
+    fn op_span_code_len_round_trips_above_64kib() {
+        let text = vec![0x90u8; 70_000];
+        let mut builder = WitnessBuilder::new(
+            WitnessArchitecture::Aarch64,
+            WitnessAbi::DarwinAapcs64,
+            330,
+            [0x55; 32],
+        )
+        .unwrap();
+        let span = OpSpan {
+            psi_op_id: 1,
+            code_offset: 0,
+            code_len: 70_000,
+            flags: OP_SPAN_FLAG_BODY_OP,
+        };
+        builder
+            .push_function(
+                FunctionWitnessDescriptor {
+                    machine_id: 8817,
+                    section_offset: 0,
+                    code_byte_count: 70_000,
+                    prologue_len: 0,
+                    epilogue_count: 0,
+                    committed_frame_bytes: 0,
+                    red_zone_bytes: 0,
+                    stack_probe_touches: 0,
+                    callee_saved_gpr_mask: 0,
+                    callee_saved_vec_mask: 0,
+                    function_flags: 0,
+                },
+                &[span],
+                &[],
+                &[],
+            )
+            .unwrap();
+        let encoded = builder.finish(&text).unwrap();
+        let parsed = WitnessView::parse(&encoded).unwrap();
+        let header = parsed.function(0).unwrap();
+        assert_eq!(parsed.function_op_span(&header, 0).unwrap(), span);
     }
 }

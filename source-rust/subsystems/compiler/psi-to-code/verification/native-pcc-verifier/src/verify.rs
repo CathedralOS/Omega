@@ -86,12 +86,12 @@ pub enum NativePccError {
         machine_id: u64,
         expected_offset: u32,
         span_offset: u32,
-        span_len: u16,
+        span_len: u32,
     },
     SpanInstructionBoundaryMismatch {
         machine_id: u64,
         span_offset: u32,
-        span_len: u16,
+        span_len: u32,
         decoded_end: u32,
     },
     PrologueInvariantViolation {
@@ -586,15 +586,14 @@ fn verify_x86_64_function(
                 span_len: span.code_len,
             });
         }
-        let span_end = span
-            .code_offset
-            .checked_add(u32::from(span.code_len))
-            .ok_or(NativePccError::UncoveredOrOverlappingSpan {
+        let span_end = span.code_offset.checked_add(span.code_len).ok_or(
+            NativePccError::UncoveredOrOverlappingSpan {
                 machine_id,
                 expected_offset: cursor,
                 span_offset: span.code_offset,
                 span_len: span.code_len,
-            })?;
+            },
+        )?;
         if span.code_len == 0 || span_end > code_len {
             return Err(NativePccError::UncoveredOrOverlappingSpan {
                 machine_id,
@@ -741,7 +740,7 @@ fn verify_x86_64_function(
                 detail: "non-zero prologue_len with no OpSpans",
             })?;
         if (first_span.flags & OP_SPAN_FLAG_PROLOGUE) == 0
-            || first_span.code_len != function.prologue_len
+            || first_span.code_len != u32::from(function.prologue_len)
         {
             return Err(NativePccError::PrologueInvariantViolation {
                 machine_id,
@@ -1309,7 +1308,7 @@ fn verify_x86_64_function(
             //     whose decoded instructions genuinely read or write that physical register.
             if home.live_end > home.live_start {
                 let Ok(end_span_index) = op_spans.binary_search_by_key(&home.live_end, |span| {
-                    span.code_offset.saturating_add(u32::from(span.code_len))
+                    span.code_offset.saturating_add(span.code_len)
                 }) else {
                     return Err(NativePccError::HomeAgreementViolation {
                         machine_id,
@@ -1471,8 +1470,16 @@ fn verify_aarch64_function(
             && (span.flags & OP_SPAN_FLAG_TAIL_CALL) != 0
             && span.code_len == 0
             && span_index + 1 == function.op_span_count as usize;
+        let span_end = span.code_offset.checked_add(span.code_len).ok_or(
+            NativePccError::UncoveredOrOverlappingSpan {
+                machine_id,
+                expected_offset: cursor,
+                span_offset: span.code_offset,
+                span_len: span.code_len,
+            },
+        )?;
         if (!allow_empty_tail && (span.code_len == 0 || !span.code_len.is_multiple_of(4)))
-            || span.code_offset + u32::from(span.code_len) > code_len
+            || span_end > code_len
         {
             return Err(NativePccError::UncoveredOrOverlappingSpan {
                 machine_id,
@@ -1490,7 +1497,6 @@ fn verify_aarch64_function(
         if (span.flags & OP_SPAN_FLAG_EPILOGUE) != 0 {
             observed_epilogues = observed_epilogues.saturating_add(1);
         }
-        let span_end = span.code_offset + u32::from(span.code_len);
         let mut word_offset = span.code_offset;
         while word_offset < span_end {
             let decoded =
