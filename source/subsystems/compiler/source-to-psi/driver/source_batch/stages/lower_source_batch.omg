@@ -1613,9 +1613,14 @@ machine visit(
                     },
                 false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
             };
-            |prepared_syntax_side_table|::clear_expression_prefix(prepared, count);
-            prepared.expressions_empty = true;
-            |typing|::clear_typed_page(typed);
+            match facts.expr_writes_known && !facts.has_expr_writes && prepared.expressions_empty {
+                true -> {},
+                false -> {
+                    |prepared_syntax_side_table|::clear_expression_prefix(prepared, count);
+                    prepared.expressions_empty = true;
+                }
+            };
+            |typing|::clear_typed_page_after_read(typed, types);
             match |lowered_program|::is_ok(program) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: source_id, refusal: program.refusal }
@@ -2034,13 +2039,50 @@ machine run_lower_passes(
 ) -> ModuleResult
     requires |packed|::length(additional) == bindings.length && pages.ranges.length > 0
 {
+    mutable loaded: |packed|::LoadedSlot;
     let records: ModuleResult = match program.summarizing {
         false -> ModuleResult::Complete,
-        true -> run_pass(Pass::Records, source, parsed, entry, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, scratch)
+        true ->
+            run_pass(
+                Pass::Records,
+                source,
+                parsed,
+                entry,
+                bytes,
+                additional,
+                bindings,
+                pages,
+                facts,
+                resolved,
+                typed,
+                prepared,
+                values,
+                program,
+                scratch,
+                @mutable loaded
+            )
     };
     let lowered: ModuleResult = match records in ModuleResult::Complete {
         false -> records,
-        true -> run_pass(Pass::Machines, source, parsed, entry, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, scratch)
+        true ->
+            run_pass(
+                Pass::Machines,
+                source,
+                parsed,
+                entry,
+                bytes,
+                additional,
+                bindings,
+                pages,
+                facts,
+                resolved,
+                typed,
+                prepared,
+                values,
+                program,
+                scratch,
+                @mutable loaded
+            )
     };
     let outcome: ModuleResult = match lowered in ModuleResult::Complete {
         false -> lowered,
@@ -2070,7 +2112,8 @@ machine run_pass(
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
     values: @mutable |stage05|::ExprValueMap,
     program: @mutable |lowered_program|::LoweredProgram,
-    restored: @mutable |syntax|::ParsedText
+    restored: @mutable |syntax|::ParsedText,
+    loaded: @mutable |packed|::LoadedSlot
 ) -> ModuleResult
     requires pages.ranges.length > 0
 {
@@ -2087,7 +2130,7 @@ machine run_pass(
     transition {
         !(first in ModuleResult::Complete) -> first,
         index > bindings.length -> ModuleResult::PreparationFailed,
-        _ -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, restored, index, start.offset)
+        _ -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, restored, loaded, index, start.offset)
     }
 
     machine active_location(
@@ -2100,12 +2143,98 @@ machine run_pass(
         location
     }
 
+    machine symbol_has_lower_or_demanded_body(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        symbol: u32
+    ) -> bool8 {
+        let outcome: bool8 = match {
+            !|resolved_syntax_side_table|::body_deferred(resolved, symbol) -> true,
+            _ -> deferred_body_was_demanded(resolved, prepared, symbol, false)
+        };
+        outcome
+    }
+
+    machine owner_children_have_lower_body(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        owner: u32,
+        child_kind: u8,
+        previous: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let child: u32 = |resolved_syntax_side_table|::next_child_symbol(resolved, owner, previous);
+        let outcome: bool8 = match {
+            child == |resolved_syntax_side_table|::SYMBOL_NONE -> false,
+            remaining == 0u64 || (child as u64) > resolved.symbol_kind.length -> true,
+            |resolved_syntax_side_table|::symbol_kind_get(resolved, (child - 1u32) as u64) == child_kind && symbol_has_lower_or_demanded_body(resolved, prepared, child) ->
+                true,
+            _ -> owner_children_have_lower_body(resolved, prepared, owner, child_kind, child, remaining - 1u64)
+        };
+        outcome
+    }
+
+    machine page_has_lowerable_body(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        root_syms: |resolved_syntax_side_table|::SymbolSpan,
+        root_index: u64
+    ) -> bool8
+        requires root_index <= root_syms.length
+        terminates by root_syms.length - root_index
+    {
+        let outcome: bool8 = match root_index >= root_syms.length {
+            true -> false,
+            false -> {
+                let raw_id: u32 = |resolve|::symbol_at(resolved, root_syms, root_index);
+                let slot: u64 = (raw_id as u64) -| 1u64;
+                match raw_id == 0u32 || slot >= resolved.symbol_kind.length {
+                    true -> true,
+                    false -> {
+                        let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, slot);
+                        let active: bool8 = match {
+                            kind == |resolved_syntax_side_table|::KIND_MACHINE -> symbol_has_lower_or_demanded_body(resolved, prepared, raw_id),
+                            kind == |resolved_syntax_side_table|::KIND_CONFORMANCE ->
+                                owner_children_have_lower_body(
+                                    resolved,
+                                    prepared,
+                                    raw_id,
+                                    |resolved_syntax_side_table|::KIND_MACHINE,
+                                    |resolved_syntax_side_table|::SYMBOL_NONE,
+                                    resolved.symbol_count as u64
+                                ),
+                            kind == |resolved_syntax_side_table|::KIND_TRAIT ->
+                                owner_children_have_lower_body(
+                                    resolved,
+                                    prepared,
+                                    raw_id,
+                                    |resolved_syntax_side_table|::KIND_STATE,
+                                    |resolved_syntax_side_table|::SYMBOL_NONE,
+                                    resolved.symbol_count as u64
+                                ),
+                            _ -> false
+                        };
+                        match active {
+                            true -> true,
+                            false -> page_has_lowerable_body(resolved, prepared, root_syms, root_index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
     // The record pass has checked every page. The machine pass then needs only
-    // files that can own a body.
+    // files that can own a live or demanded body.
     machine idle(
         pass: Pass,
         summary: |packed|::FileSummary,
         binding: @|resolve|::ResolvedPage,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         file_selection: bool8,
         candidates: u64,
         offset: u64
@@ -2115,7 +2244,7 @@ machine run_pass(
             Pass::Records -> false,
             Pass::Machines ->
                 summary.known && candidates == 0 && offset <= 18446744073709551615u64 - summary.expressions && ((file_selection && binding.module_scope == |resolved_syntax_side_table|::SYMBOL_NONE)
-                    || |packed|::lacks_kinds(summary, bodies))
+                    || |packed|::lacks_kinds(summary, bodies) || !page_has_lowerable_body(resolved, prepared, binding.root_syms, 0u64))
         };
         outcome
     }
@@ -2133,26 +2262,76 @@ machine run_pass(
         values: @mutable |stage05|::ExprValueMap,
         program: @mutable |lowered_program|::LoweredProgram,
         restored: @mutable |syntax|::ParsedText,
+        loaded: @mutable |packed|::LoadedSlot,
         index: u64,
         offset: u64
     ) -> ModuleResult
         requires index <= bindings.length && pages.ranges.length > 0
         terminates by bindings.length - index
     {
+        let summary: |packed|::FileSummary = |packed|::file_summary(additional, index);
         let outcome: ModuleResult = match {
             index == bindings.length || (program.wave_end != 0 && program.wave_cursor == program.wave_end) -> ModuleResult::Complete,
-            idle(pass, |packed|::file_summary(additional, index), @bindings[index], resolved.has_file_selection, program.record_candidate_count, offset) -> {
-                let next: u64 = offset +| |packed|::file_summary(additional, index).expressions;
-                walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, restored, index + 1, next)
+            idle(pass, summary, @bindings[index], @$resolved, @$prepared, resolved.has_file_selection, program.record_candidate_count, offset) -> {
+                let next: u64 = offset +| summary.expressions;
+                walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, restored, loaded, index + 1, next)
             },
             _ -> {
-                let source_id: u64 = |packed|::source_file(additional, index).source_id.index;
-                let start: u64 = |packed|::source_file(additional, index).source.start;
-                let byte_length: u64 = |packed|::source_file(additional, index).source.len;
+                let page_file: |custody|::SourceFile = |packed|::source_file(additional, index);
+                let source_id: u64 = page_file.source_id.index;
+                let start: u64 = page_file.source.start;
+                let byte_length: u64 = page_file.source.len;
                 let end: u64 = start +| byte_length;
                 let previous: |typing|::PageIdentity = |typing|::identity(pages, index);
+                let counts: |packed|::PageCounts = |packed|::page_counts(additional, index);
+                let unselected: bool8 = resolved.has_file_selection && bindings[index].module_scope == |resolved_syntax_side_table|::SYMBOL_NONE;
+                let records_skip: bool8 = pass in Pass::Records && (unselected || |packed|::lacks_kinds(
+                    summary,
+                    |packed|::KIND_DATA | |packed|::KIND_DOMAIN | |packed|::KIND_TRAIT | |packed|::KIND_MACHINE
+                ));
+                let read_mask_bits: u16 = match pass {
+                    Pass::Records ->
+                        match |packed|::lacks_kinds(summary, |packed|::KIND_HEADER_EXPRS) {
+                            true -> |packed|::MASK_NO_EXPR_NO_FLOW,
+                            false -> |packed|::MASK_ALL
+                        },
+                    Pass::Machines -> |packed|::MASK_ALL
+                };
                 match {
-                    !|packed|::read(additional, index, restored) || source_id != bindings[index].source_id || !previous.present || source_id <= previous.source_id || bindings[index].generation <= previous.generation || start > end || end > bytes.length || byte_length != end - start ->
+                    records_skip -> {
+                        let next: u64 = index + 1;
+                        let count: u64 = counts.expressions;
+                        let page: |prepare|::PreparedPage = |prepare|::page_at(facts, next);
+                        let types: |typing|::TypedPage = |typing|::page_at(pages, next);
+                        let generation: u32 = bindings[index].generation;
+                        let scope: u32 = bindings[index].module_scope;
+                        match {
+                            !counts.valid || source_id != bindings[index].source_id || !previous.present || source_id <= previous.source_id || generation <= previous.generation || start > end || end > bytes.length || byte_length != end - start || !|typing|::matches_additional(pages, index, offset, count) || !|prepare|::matches_additional(facts, index, offset, count) || !page.valid || page.expr_count != count || generation == 0 || counts.generation != generation || (counts.text_len as u64) != byte_length || bindings[index].headers_only || !types.valid || types.headers_only || bindings[index].member_owner != 0 || types.member_owner != 0 || types.source_id != source_id || types.generation != generation || types.module_scope != scope || page.source_id != source_id || page.generation != generation || page.module_scope != scope ->
+                                ModuleResult::InvalidPage { source_id: source_id },
+                            !unselected && (counts.roots != |resolve|::symbols(resolved, bindings[index].root_syms).length || types.expr_count < count) ->
+                                ModuleResult::InvalidPage { source_id: source_id },
+                            offset > 18446744073709551615u64 - count -> ModuleResult::Capacity,
+                            _ ->
+                                walk(
+                                    pass,
+                                    bytes,
+                                    additional,
+                                    bindings,
+                                    pages,
+                                    facts,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    values,
+                                    program,
+                                    restored,
+                                    loaded,
+                                    next,
+                                    offset + count
+                                )
+                        }
+                    },
+                    !|packed|::read_into(additional, index, restored, read_mask_bits, loaded) || source_id != bindings[index].source_id || !previous.present || source_id <= previous.source_id || bindings[index].generation <= previous.generation || start > end || end > bytes.length || byte_length != end - start ->
                         ModuleResult::InvalidPage { source_id: source_id },
                     _ -> {
                         let next: u64 = index + 1;
@@ -2201,6 +2380,7 @@ machine run_pass(
                                     values,
                                     program,
                                     restored,
+                                    loaded,
                                     next,
                                     offset + count
                                 )

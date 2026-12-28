@@ -7,6 +7,7 @@ use {source_admission}/custody.omg;
 use source-syntax/scalar_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {stage01_data_and_domain_declarations}/imports.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/names/import_qualifiers.omg as qualifiers;
 use {syntax_trees_text}/declarations.omg as decl;
@@ -38,6 +39,50 @@ public const KIND_CONFORMANCE: u32 = 1u32 << 3u32;
 public const KIND_MATHEMATICAL: u32 = 1u32 << 4u32;
 public const KIND_MACHINE: u32 = 1u32 << 5u32;
 public const KIND_OTHER: u32 = 1u32 << 6u32;
+public const KIND_DATA_ALIAS: u32 = 1u32 << 7u32;
+public const KIND_DATA_DEF: u32 = 1u32 << 8u32;
+public const KIND_DOMAIN: u32 = 1u32 << 9u32;
+public const KIND_MEASURE: u32 = 1u32 << 10u32;
+public const KIND_CAPABILITY: u32 = 1u32 << 11u32;
+public const KIND_UNANNOTATED_CONSTANT: u32 = 1u32 << 12u32;
+public const KIND_GENERIC_FORWARDER: u32 = 1u32 << 13u32;
+public const KIND_HEADER_EXPRS: u32 = 1u32 << 14u32;
+public const KIND_TYPE_EXPRS: u32 = 1u32 << 15u32;
+public const KIND_CONST_GENERIC_PARAM: u32 = 1u32 << 16u32;
+
+// Column-group bitmask for selective syntax restoration.
+// Groups 0..3 hold tokens, spellings, roots, clauses, parameters, generics, and declaration trees.
+// Groups 4, 5, 10 hold expression nodes and heavy expression payload slabs.
+// Groups 6, 7, 8 hold statement/control-flow/assembly slabs.
+// Group 9 holds type reference nodes/constraints/arguments/lifetimes.
+// Group 11 holds static arguments and expression path tables.
+// Group 12 holds type reference identifier names and generated name bytes.
+const GROUP_BIT_0: u16 = 1u16 << 0u16;
+const GROUP_BIT_1: u16 = 1u16 << 1u16;
+const GROUP_BIT_2: u16 = 1u16 << 2u16;
+const GROUP_BIT_3: u16 = 1u16 << 3u16;
+const GROUP_BIT_4: u16 = 1u16 << 4u16;
+const GROUP_BIT_5: u16 = 1u16 << 5u16;
+const GROUP_BIT_6: u16 = 1u16 << 6u16;
+const GROUP_BIT_7: u16 = 1u16 << 7u16;
+const GROUP_BIT_8: u16 = 1u16 << 8u16;
+const GROUP_BIT_9: u16 = 1u16 << 9u16;
+const GROUP_BIT_10: u16 = 1u16 << 10u16;
+const GROUP_BIT_11: u16 = 1u16 << 11u16;
+const GROUP_BIT_12: u16 = 1u16 << 12u16;
+
+public const MASK_ALL: u16 = 8191u16;
+public const MASK_NO_FLOW: u16 = 7743u16;
+public const MASK_NO_EXPR_NO_FLOW: u16 = 6671u16;
+public const MASK_DECL_NO_REFS: u16 = 6159u16;
+
+// Per-stage private tracker for which page and group mask are currently
+// resident in a stage's scratch ParsedText over an immutable View.
+public data LoadedSlot [copy] {
+    valid: bool8;
+    index: u64;
+    mask: u16;
+}
 
 // What a pass needs to know about a packed file before restoring its syntax.
 // An unknown file must be read.
@@ -46,6 +91,20 @@ public data FileSummary [copy] {
     kinds: u32;
     roots: u64;
     expressions: u64;
+}
+
+// Direct O(1) header counts stored in DirectoryEntry without restoring column data.
+public data PageCounts [copy] {
+    valid: bool8;
+    generation: u32;
+    text_len: u32;
+    roots: u64;
+    expressions: u64;
+    statements: u64;
+    type_references: u64;
+    static_arguments: u64;
+    facts: u64;
+    dispatches: u64;
 }
 
 public data DirectoryEntry [copy] {
@@ -130,6 +189,7 @@ public data DirectoryEntry [copy] {
     refs_arguments: Range;
     refs_lifetimes: Range;
     root_kinds: u32;
+    non_empty_groups: u16;
 }
 
 data ColGroup0 [linear] {
@@ -2321,8 +2381,210 @@ machine describe(
         refs_constraints: append_range(prior.refs_constraints, parsed.roots.tables.type_references.constraint_count as u64),
         refs_arguments: append_range(prior.refs_arguments, parsed.roots.tables.type_references.argument_count as u64),
         refs_lifetimes: append_range(prior.refs_lifetimes, parsed.roots.tables.type_references.lifetime_count as u64),
-        root_kinds: kinds
+        root_kinds: kinds,
+        non_empty_groups: compute_non_empty_groups(parsed)
     }
+}
+
+machine compute_non_empty_groups(
+    parsed: @|syntax|::ParsedText
+) -> u16 {
+    let g0: u16 = match parsed.tokens.decoded_byte_len > 0 || parsed.roots.tables.spellings.used > 0 || parsed.roots.tables.spellings.count > 0
+            || parsed.roots.count > 0 || parsed.roots.used > 0u32 || parsed.roots.import_count > 0 || parsed.roots.signatures.used > 0u32 || parsed.roots.conformances.used > 0u32 {
+        true -> GROUP_BIT_0,
+        false -> 0u16
+    };
+    let g1: u16 = match parsed.roots.clauses.realization_count > 0u32 || parsed.roots.clauses.used > 0u32 || parsed.roots.clauses.fact_count > 0u32
+            || parsed.roots.parameters.callback_count > 0u32 || parsed.roots.parameters.used > 0u32 || parsed.roots.qualifiers.used > 0 || parsed.roots.tables.retired_members.count > 0 {
+        true -> GROUP_BIT_1,
+        false -> 0u16
+    };
+    let g2: u16 = match parsed.roots.tables.retired_payload_fields.count > 0 || parsed.roots.tables.generics.lifetime_count > 0u32 || parsed.roots.tables.generics.type_count > 0u32
+            || parsed.roots.tables.mathematics.used.types > 0u32 || parsed.roots.tables.mathematics.used.parameters > 0u32 || parsed.roots.tables.data_member_count > 0
+            || parsed.roots.tables.inline_data_count > 0 || parsed.roots.tables.inline_data_member_count > 0 {
+        true -> GROUP_BIT_2,
+        false -> 0u16
+    };
+    let g3: u16 = match parsed.roots.tables.payload_field_count > 0 || parsed.roots.tables.capability_member_count > 0 || parsed.roots.tables.nested_machines.used > 0u32 {
+        true -> GROUP_BIT_3,
+        false -> 0u16
+    };
+    let g4: u16 = match parsed.roots.tables.expressions.count > 0 || parsed.roots.tables.expressions.handle_count > 0u32 || parsed.roots.tables.expressions.field_count > 0u32 {
+        true -> GROUP_BIT_4,
+        false -> 0u16
+    };
+    let g5: u16 = match parsed.roots.tables.expressions.lifetime_count > 0u32 || parsed.roots.tables.expressions.member_count > 0u32 || parsed.roots.tables.expressions.call_count > 0u32
+            || parsed.roots.tables.expressions.integer_count > 0u32 || parsed.roots.tables.expressions.cast_count > 0u32 || parsed.roots.tables.expressions.struct_literal_count > 0u32
+            || parsed.roots.tables.expressions.float_count > 0u32 || parsed.roots.tables.expressions.membership_count > 0u32 || parsed.roots.tables.expressions.name_extra_count > 0u32 {
+        true -> GROUP_BIT_5,
+        false -> 0u16
+    };
+    let g6: u16 = match parsed.roots.tables.statements.assembly.used.graphs > 0u32 || parsed.roots.tables.statements.assembly.used.blocks > 0u32
+            || parsed.roots.tables.statements.assembly.used.instructions > 0u32 || parsed.roots.tables.statements.assembly.used.operands > 0u32
+            || parsed.roots.tables.statements.assembly.used.facts > 0u32 || parsed.roots.tables.statements.assembly.used.registers > 0u32 {
+        true -> GROUP_BIT_6,
+        false -> 0u16
+    };
+    let g7: u16 = match parsed.roots.tables.statements.handle_count > 0u32 || parsed.roots.tables.statements.block_count > 0u32 || parsed.roots.tables.statements.dispatches.used.count > 0u32
+            || parsed.roots.tables.statements.dispatches.used.subjects > 0u32 || parsed.roots.tables.statements.dispatches.used.arms > 0u32 || parsed.roots.tables.statements.dispatches.used.patterns > 0u32
+            || parsed.roots.tables.statements.dispatches.used.outcome_proof_selectors > 0u32 || parsed.roots.tables.statements.count > 0u32 || parsed.roots.tables.statements.local_data_count > 0u32 {
+        true -> GROUP_BIT_7,
+        false -> 0u16
+    };
+    let g8: u16 = match parsed.roots.tables.statements.transition_count > 0u32 || parsed.roots.tables.statements.proof_output_binding_count > 0u32
+            || parsed.roots.tables.statements.assignment_count > 0u32 || parsed.roots.tables.statements.target_count > 0u32 || parsed.roots.tables.statements.selector_count > 0u32
+            || parsed.roots.tables.statements.generated_names.owned_len > 0 {
+        true -> GROUP_BIT_8,
+        false -> 0u16
+    };
+    let g9: u16 = match parsed.roots.tables.type_references.count > 0 || parsed.roots.tables.type_references.constraint_count > 0 || parsed.roots.tables.type_references.argument_count > 0
+            || parsed.roots.tables.type_references.lifetime_count > 0 {
+        true -> GROUP_BIT_9,
+        false -> 0u16
+    };
+    let g10: u16 = match parsed.roots.tables.expressions.subject_count > 0u32 || parsed.roots.tables.expressions.pattern_count > 0u32 || parsed.roots.tables.expressions.match_field_count > 0u32
+            || parsed.roots.tables.expressions.arm_count > 0u32 || parsed.roots.tables.expressions.qualifier_count > 0 {
+        true -> GROUP_BIT_10,
+        false -> 0u16
+    };
+    let g11: u16 = match parsed.roots.tables.expressions.path_count > 0u32 || parsed.roots.tables.expressions.path_text.owned_len > 0 || parsed.roots.tables.expressions.static_count > 0u32 {
+        true -> GROUP_BIT_11,
+        false -> 0u16
+    };
+    let g12: u16 = match parsed.roots.tables.type_references.generated_names.owned_len > 0 || parsed.roots.tables.type_references.used > 0 {
+        true -> GROUP_BIT_12,
+        false -> 0u16
+    };
+    (((((g0 | g1) | (g2 | g3)) | ((g4 | g5) | (g6 | g7))) | ((g8 | g9) | (g10 | g11))) | g12)
+}
+
+machine machine_header_kinds(
+    declaration: |machines|::Machine
+) -> u32 {
+    let forwarder: u32 = match declaration.generics.type_parameters.count == 1u32 && declaration.statements.count == 1u32 {
+        true -> KIND_GENERIC_FORWARDER,
+        false -> 0u32
+    };
+    let ranking: u32 = match declaration.ranking_subjects.count > 0u32 || declaration.ranking_view.count > 0u32 || declaration.ranking_range.arena_index != 0u32 {
+        true -> KIND_HEADER_EXPRS,
+        false -> 0u32
+    };
+    forwarder | ranking
+}
+
+machine machine_page_kinds(
+    page: @|machines|::MachinePage,
+    remaining: u64,
+    kinds: u32
+) -> u32
+    terminates by remaining
+{
+    let outcome: u32 = match remaining > 0u64 && remaining <= page.items.length {
+        false -> kinds,
+        true -> {
+            let next: u32 = kinds | machine_header_kinds(|machines|::mach_items_get(page, remaining - 1u64));
+            machine_page_kinds(page, remaining - 1u64, next)
+        }
+    };
+    outcome
+}
+
+machine conformance_page_kinds(
+    page: @|machines|::ConformancePage,
+    remaining: u64,
+    kinds: u32
+) -> u32
+    terminates by remaining
+{
+    let outcome: u32 = match remaining > 0u64 && remaining <= page.items.length {
+        false -> kinds,
+        true -> {
+            let extra: u32 = match |machines|::conf_items_get(page, remaining - 1u64) {
+                |machines|::ConformanceMember::Machine { declaration,.. } -> machine_header_kinds(declaration),
+                |machines|::ConformanceMember::Selection { .. } -> 0u32
+            };
+            conformance_page_kinds(page, remaining - 1u64, kinds | extra)
+        }
+    };
+    outcome
+}
+
+machine generics_have_const_param(
+    generics: @|decl|::GenericParameterPage,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0u64 && remaining <= generics.types.length {
+        false -> false,
+        true ->
+            match |decl|::gen_types_get(generics, remaining - 1u64).kind {
+                |decl|::TypeParameterKind::Const { .. } -> true,
+                |decl|::TypeParameterKind::Type -> generics_have_const_param(generics, remaining - 1u64),
+                |decl|::TypeParameterKind::SomeType -> generics_have_const_param(generics, remaining - 1u64),
+                |decl|::TypeParameterKind::Value -> generics_have_const_param(generics, remaining - 1u64),
+                |decl|::TypeParameterKind::Proposition -> generics_have_const_param(generics, remaining - 1u64),
+                |decl|::TypeParameterKind::Machine -> generics_have_const_param(generics, remaining - 1u64),
+                |decl|::TypeParameterKind::InferredMachine -> generics_have_const_param(generics, remaining - 1u64)
+            }
+    };
+    outcome
+}
+
+machine inline_data_have_header_exprs(
+    tables: @|trees|::SyntaxTreeTables,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0u64 && remaining <= tables.inline_data_defs.length {
+        false -> false,
+        true -> {
+            let def: |declarations|::DataDefinition = |trees|::tables_inline_data_defs_get(tables, remaining - 1u64);
+            match def.requires_facts.count > 0u32 || def.access_policy.arena_index != 0u32 {
+                true -> true,
+                false -> inline_data_have_header_exprs(tables, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine type_references_have_exprs(
+    refs: @|types|::TypeReferenceTable,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0u64 && remaining <= refs.nodes.length {
+        false -> false,
+        true -> {
+            let is_expr: bool8 = match |types|::tref_nodes_get(refs, remaining - 1u64) {
+                |types|::TypeReferenceNode::ConstExpression { .. } -> true,
+                |types|::TypeReferenceNode::FixedArray { length,.. } ->
+                    match length {
+                        |types|::FixedArrayLength::Expression { .. } -> true,
+                        |types|::FixedArrayLength::Literal { .. } -> false,
+                        |types|::FixedArrayLength::ConstParameter { .. } -> false
+                    },
+                |types|::TypeReferenceNode::Unit -> false,
+                |types|::TypeReferenceNode::Callable { .. } -> false,
+                |types|::TypeReferenceNode::Constrained { .. } -> false,
+                |types|::TypeReferenceNode::Named { .. } -> false,
+                |types|::TypeReferenceNode::StaticSelection { .. } -> false,
+                |types|::TypeReferenceNode::ConstructorCarrier { .. } -> false,
+                |types|::TypeReferenceNode::SomeOpening { .. } -> false,
+                |types|::TypeReferenceNode::Generic { .. } -> false,
+                |types|::TypeReferenceNode::Reference { .. } -> false,
+                |types|::TypeReferenceNode::Slice { .. } -> false
+            };
+            match is_expr {
+                true -> true,
+                false -> type_references_have_exprs(refs, remaining - 1u64)
+            }
+        }
+    };
+    outcome
 }
 
 machine root_kinds(
@@ -2336,15 +2598,27 @@ machine root_kinds(
         false -> kinds,
         true -> {
             let kind: u32 = match |parser|::root_items_get(roots, remaining - 1) {
-                |parser|::Root::Constant { .. } -> KIND_CONSTANT,
-                |parser|::Root::Data { .. } -> KIND_DATA,
+                |parser|::Root::Constant { declaration } ->
+                    match declaration.type_reference.arena_index == 0u32 {
+                        true -> KIND_CONSTANT | KIND_UNANNOTATED_CONSTANT | KIND_HEADER_EXPRS,
+                        false -> KIND_CONSTANT | KIND_HEADER_EXPRS
+                    },
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Alias { .. } -> KIND_DATA | KIND_DATA_ALIAS,
+                        |records|::DataItem::Definition { definition } ->
+                            match definition.requires_facts.count > 0u32 || definition.access_policy.arena_index != 0u32 {
+                                true -> KIND_DATA | KIND_DATA_DEF | KIND_HEADER_EXPRS,
+                                false -> KIND_DATA | KIND_DATA_DEF
+                            }
+                    },
                 |parser|::Root::Trait { .. } -> KIND_TRAIT,
                 |parser|::Root::Conformance { .. } -> KIND_CONFORMANCE,
-                |parser|::Root::Mathematical { .. } -> KIND_MATHEMATICAL,
-                |parser|::Root::Machine { .. } -> KIND_MACHINE,
-                |parser|::Root::Domain { .. } -> KIND_OTHER,
-                |parser|::Root::Measure { .. } -> KIND_OTHER,
-                |parser|::Root::Capability { .. } -> KIND_OTHER,
+                |parser|::Root::Mathematical { .. } -> KIND_MATHEMATICAL | KIND_HEADER_EXPRS,
+                |parser|::Root::Machine { declaration } -> KIND_MACHINE | machine_header_kinds(declaration),
+                |parser|::Root::Domain { .. } -> KIND_OTHER | KIND_DOMAIN | KIND_HEADER_EXPRS,
+                |parser|::Root::Measure { .. } -> KIND_OTHER | KIND_MEASURE | KIND_HEADER_EXPRS,
+                |parser|::Root::Capability { .. } -> KIND_OTHER | KIND_CAPABILITY,
                 |parser|::Root::Package { .. } -> KIND_OTHER,
                 |parser|::Root::Use { .. } -> KIND_OTHER
             };
@@ -2352,6 +2626,32 @@ machine root_kinds(
         }
     };
     outcome
+}
+
+machine collect_file_kinds(
+    roots: @|parser|::ParsedRootItems
+) -> u32 {
+    let base: u32 = root_kinds(roots, roots.count, 0u32);
+    let with_sigs: u32 = machine_page_kinds(@roots.signatures, roots.signatures.used as u64, base);
+    let with_confs: u32 = conformance_page_kinds(@roots.conformances, roots.conformances.used as u64, with_sigs);
+    let with_nested: u32 = machine_page_kinds(@roots.tables.nested_machines, roots.tables.nested_machines.used as u64, with_confs);
+    let clauses_bit: u32 = match roots.clauses.fact_count > 0u32 || roots.clauses.used > 0u32 || roots.clauses.realization_count > 0u32 {
+        true -> KIND_HEADER_EXPRS,
+        false -> 0u32
+    };
+    let type_expr_bits: u32 = match type_references_have_exprs(@roots.tables.type_references, roots.tables.type_references.count) {
+        true -> KIND_TYPE_EXPRS | KIND_HEADER_EXPRS,
+        false -> 0u32
+    };
+    let const_generic_bit: u32 = match generics_have_const_param(@roots.tables.generics, roots.tables.generics.type_count as u64) {
+        true -> KIND_CONST_GENERIC_PARAM,
+        false -> 0u32
+    };
+    let inline_data_bit: u32 = match inline_data_have_header_exprs(@roots.tables, roots.tables.inline_data_count) {
+        true -> KIND_HEADER_EXPRS,
+        false -> 0u32
+    };
+    (((with_nested | clauses_bit) | type_expr_bits) | const_generic_bit) | inline_data_bit
 }
 
 public machine file_summary(
@@ -2378,6 +2678,96 @@ public machine lacks_kinds(
     kinds: u32
 ) -> bool8 {
     summary.known && (summary.kinds & kinds) == 0u32
+}
+
+public machine source_generation<'a>(
+    view: View<'a>,
+    index: u64
+) -> u32 {
+    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@view.block.entries);
+    transition index < view.len && view.start <= entries.length && index < entries.length - view.start {
+        true -> entries[view.start + index].source.generation,
+        false -> 0u32
+    }
+}
+
+public machine page_counts<'a>(
+    view: View<'a>,
+    index: u64
+) -> PageCounts {
+    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@view.block.entries);
+    let outcome: PageCounts = match index < view.len && view.start <= entries.length && index < entries.length - view.start {
+        false -> PageCounts { .. },
+        true -> {
+            let entry: DirectoryEntry = entries[view.start + index];
+            PageCounts {
+                valid: entry.source.generation != 0u32,
+                generation: entry.source.generation,
+                text_len: entry.source.text_len,
+                roots: entry.roots_items.len,
+                expressions: entry.expr_nodes.len,
+                statements: entry.flow_statements.len,
+                type_references: entry.refs_nodes.len,
+                static_arguments: entry.expr_static_arguments.len,
+                facts: entry.roots_clauses_facts.len,
+                dispatches: entry.flow_dispatches_items.len
+            }
+        }
+    };
+    outcome
+}
+
+machine entry_imports_range(
+    block: @Block,
+    start: u64,
+    len: u64,
+    index: u64
+) -> Range {
+    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@block.entries);
+    transition index < len && start <= entries.length && index < entries.length - start {
+        true -> entries[start + index].roots_imports,
+        false -> Range { .. }
+    }
+}
+
+machine entry_members_range(
+    block: @Block,
+    start: u64,
+    len: u64,
+    index: u64
+) -> Range {
+    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@block.entries);
+    transition index < len && start <= entries.length && index < entries.length - start {
+        true -> entries[start + index].roots_members,
+        false -> Range { .. }
+    }
+}
+
+machine slice_column<'a, Element [copy]>(
+    pool: @'a |dynamic_buffer|::DynamicBuffer<Element>,
+    span: Range
+) -> @'a [Element] {
+    let data_rows: @'a [Element] = |dynamic_buffer|::as_slice::<Element>(pool);
+    transition span.start <= data_rows.length && span.len <= data_rows.length - span.start {
+        true -> @data_rows[span.start..span.start + span.len],
+        false -> @data_rows[..0]
+    }
+}
+
+public machine page_imports<'a>(
+    view: View<'a>,
+    index: u64
+) -> @'a [|imports|::UseItem] {
+    let span: Range = entry_imports_range(view.block, view.start, view.len, index);
+    slice_column::<|imports|::UseItem>(@view.block.roots_imports, span)
+}
+
+public machine page_members<'a>(
+    view: View<'a>,
+    index: u64
+) -> @'a [|identifiers|::Identifier] {
+    let span: Range = entry_members_range(view.block, view.start, view.len, index);
+    slice_column::<|identifiers|::Identifier>(@view.block.roots_members, span)
 }
 
 machine store_group_0(
@@ -2715,6 +3105,21 @@ machine load_group_3(
             false,
         entry.trees_nested_machines_items.len > 0 && !|slice|::copy_range::<|machines|::Machine>(|dynamic_buffer|::as_slice::<|machines|::Machine>(@block.trees_nested_machines_items), |machines|::mach_items_mut_slice(@mutable page.roots.tables.nested_machines), entry.trees_nested_machines_items.start, 0u64, entry.trees_nested_machines_items.len) ->
             false,
+        _ -> {
+            true
+        }
+    };
+    outcome
+}
+
+machine load_group_10(
+    block: @Block,
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.expr_subjects.len > 0 && !|page_growth|::ensure_len::<|values|::MatchSubjectCapture>(@mutable page.roots.tables.expressions.subjects, entry.expr_subjects.len) ->
             false,
         entry.expr_subjects.len > 0 && !|slice|::copy_range::<|values|::MatchSubjectCapture>(|dynamic_buffer|::as_slice::<|values|::MatchSubjectCapture>(@block.expr_subjects), |values|::expr_subjects_mut_slice(@mutable page.roots.tables.expressions), entry.expr_subjects.start, 0u64, entry.expr_subjects.len) ->
@@ -2813,15 +3218,33 @@ machine load_group_4(
             false,
         entry.expr_expression_handles.len > 0 && !|slice|::copy_range::<|relocation|::PageHandle>(|dynamic_buffer|::as_slice::<|relocation|::PageHandle>(@block.expr_expression_handles), |values|::expr_expression_handles_mut_slice(@mutable page.roots.tables.expressions), entry.expr_expression_handles.start, 0u64, entry.expr_expression_handles.len) ->
             false,
+        entry.expr_fields.len > 0 && !|page_growth|::ensure_len::<|values|::TableStructLiteralField>(@mutable page.roots.tables.expressions.fields, entry.expr_fields.len) ->
+            false,
+        entry.expr_fields.len > 0 && !|slice|::copy_range::<|values|::TableStructLiteralField>(|dynamic_buffer|::as_slice::<|values|::TableStructLiteralField>(@block.expr_fields), |values|::expr_fields_mut_slice(@mutable page.roots.tables.expressions), entry.expr_fields.start, 0u64, entry.expr_fields.len) ->
+            false,
+        entry.expr_nodes.len > 0 && !|values|::ensure_expression_slot(@mutable page.roots.tables.expressions, entry.expr_nodes.len - 1u64) -> false,
+        entry.expr_nodes.len > 0 && !|slice|::copy_range::<|values|::ExpressionNode>(|dynamic_buffer|::as_slice::<|values|::ExpressionNode>(@block.expr_nodes), |values|::expr_nodes_mut_slice(@mutable page.roots.tables.expressions), entry.expr_nodes.start, 0u64, entry.expr_nodes.len) ->
+            false,
+        _ -> {
+            true
+        }
+    };
+    outcome
+}
+
+machine load_group_11(
+    block: @Block,
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.expr_path_members.len > 0 && !|page_growth|::ensure_len::<|identifiers|::Identifier>(@mutable page.roots.tables.expressions.path_members, entry.expr_path_members.len) ->
             false,
         entry.expr_path_members.len > 0 && !|slice|::copy_range::<|identifiers|::Identifier>(|dynamic_buffer|::as_slice::<|identifiers|::Identifier>(@block.expr_path_members), |values|::expr_path_members_mut_slice(@mutable page.roots.tables.expressions), entry.expr_path_members.start, 0u64, entry.expr_path_members.len) ->
             false,
         entry.expr_path_text_owned_bytes.len > 0 && !|slice|::copy_bytes_range(|dynamic_buffer|::as_slice::<u8>(@block.expr_path_text_owned_bytes), @mutable page.roots.tables.expressions.path_text.owned_bytes[..], entry.expr_path_text_owned_bytes.start, 0u64, entry.expr_path_text_owned_bytes.len) ->
-            false,
-        entry.expr_fields.len > 0 && !|page_growth|::ensure_len::<|values|::TableStructLiteralField>(@mutable page.roots.tables.expressions.fields, entry.expr_fields.len) ->
-            false,
-        entry.expr_fields.len > 0 && !|slice|::copy_range::<|values|::TableStructLiteralField>(|dynamic_buffer|::as_slice::<|values|::TableStructLiteralField>(@block.expr_fields), |values|::expr_fields_mut_slice(@mutable page.roots.tables.expressions), entry.expr_fields.start, 0u64, entry.expr_fields.len) ->
             false,
         entry.expr_static_arguments.len > 0 && !|page_growth|::ensure_len::<|values|::StaticMachineArgument>(@mutable page.roots.tables.expressions.static_arguments, entry.expr_static_arguments.len) ->
             false,
@@ -2830,9 +3253,6 @@ machine load_group_4(
         entry.expr_static_argument_ends.len > 0 && !|page_growth|::ensure_len::<u32>(@mutable page.roots.tables.expressions.static_argument_ends, entry.expr_static_argument_ends.len) ->
             false,
         entry.expr_static_argument_ends.len > 0 && !|slice|::copy_range::<u32>(|dynamic_buffer|::as_slice::<u32>(@block.expr_static_argument_ends), |values|::expr_static_argument_ends_mut_slice(@mutable page.roots.tables.expressions), entry.expr_static_argument_ends.start, 0u64, entry.expr_static_argument_ends.len) ->
-            false,
-        entry.expr_nodes.len > 0 && !|values|::ensure_expression_slot(@mutable page.roots.tables.expressions, entry.expr_nodes.len - 1u64) -> false,
-        entry.expr_nodes.len > 0 && !|slice|::copy_range::<|values|::ExpressionNode>(|dynamic_buffer|::as_slice::<|values|::ExpressionNode>(@block.expr_nodes), |values|::expr_nodes_mut_slice(@mutable page.roots.tables.expressions), entry.expr_nodes.start, 0u64, entry.expr_nodes.len) ->
             false,
         _ -> {
             true
@@ -2936,6 +3356,10 @@ machine load_group_5(
             false,
         entry.expr_membership_expressions.len > 0 && !|slice|::copy_range::<|values|::TableMembershipExpression>(|dynamic_buffer|::as_slice::<|values|::TableMembershipExpression>(@block.expr_membership_expressions), |values|::expr_membership_expressions_mut_slice(@mutable page.roots.tables.expressions), entry.expr_membership_expressions.start, 0u64, entry.expr_membership_expressions.len) ->
             false,
+        entry.expr_name_extras.len > 0 && !|page_growth|::ensure_len::<|values|::TableNameExtra>(@mutable page.roots.tables.expressions.name_extras, entry.expr_name_extras.len) ->
+            false,
+        entry.expr_name_extras.len > 0 && !|slice|::copy_range::<|values|::TableNameExtra>(|dynamic_buffer|::as_slice::<|values|::TableNameExtra>(@block.expr_name_extras), |values|::expr_name_extras_mut_slice(@mutable page.roots.tables.expressions), entry.expr_name_extras.start, 0u64, entry.expr_name_extras.len) ->
+            false,
         _ -> {
             true
         }
@@ -3006,10 +3430,6 @@ machine load_group_6(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
-        entry.expr_name_extras.len > 0 && !|page_growth|::ensure_len::<|values|::TableNameExtra>(@mutable page.roots.tables.expressions.name_extras, entry.expr_name_extras.len) ->
-            false,
-        entry.expr_name_extras.len > 0 && !|slice|::copy_range::<|values|::TableNameExtra>(|dynamic_buffer|::as_slice::<|values|::TableNameExtra>(@block.expr_name_extras), |values|::expr_name_extras_mut_slice(@mutable page.roots.tables.expressions), entry.expr_name_extras.start, 0u64, entry.expr_name_extras.len) ->
-            false,
         entry.flow_assembly_graphs.len > 0 && !|slice|::copy_range::<|assembly|::AuthoredAssembly>(|dynamic_buffer|::as_slice::<|assembly|::AuthoredAssembly>(@block.flow_assembly_graphs), |assembly|::asm_graphs_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_graphs.start, 0u64, entry.flow_assembly_graphs.len) ->
             false,
         entry.flow_assembly_blocks.len > 0 && !|slice|::copy_range::<|assembly|::Block>(|dynamic_buffer|::as_slice::<|assembly|::Block>(@block.flow_assembly_blocks), |assembly|::asm_blocks_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_blocks.start, 0u64, entry.flow_assembly_blocks.len) ->
@@ -3021,10 +3441,6 @@ machine load_group_6(
         entry.flow_assembly_facts.len > 0 && !|slice|::copy_range::<|assembly|::Fact>(|dynamic_buffer|::as_slice::<|assembly|::Fact>(@block.flow_assembly_facts), |assembly|::asm_facts_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_facts.start, 0u64, entry.flow_assembly_facts.len) ->
             false,
         entry.flow_assembly_registers.len > 0 && !|slice|::copy_range::<|assembly|::RegisterBinding>(|dynamic_buffer|::as_slice::<|assembly|::RegisterBinding>(@block.flow_assembly_registers), |assembly|::asm_registers_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_registers.start, 0u64, entry.flow_assembly_registers.len) ->
-            false,
-        entry.flow_handles.len > 0 && !|page_growth|::ensure_len::<|relocation|::PageHandle>(@mutable page.roots.tables.statements.handles, entry.flow_handles.len) ->
-            false,
-        entry.flow_handles.len > 0 && !|slice|::copy_range::<|relocation|::PageHandle>(|dynamic_buffer|::as_slice::<|relocation|::PageHandle>(@block.flow_handles), |flow|::stmt_handles_mut_slice(@mutable page.roots.tables.statements), entry.flow_handles.start, 0u64, entry.flow_handles.len) ->
             false,
         _ -> {
             true
@@ -3096,6 +3512,10 @@ machine load_group_7(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
+        entry.flow_handles.len > 0 && !|page_growth|::ensure_len::<|relocation|::PageHandle>(@mutable page.roots.tables.statements.handles, entry.flow_handles.len) ->
+            false,
+        entry.flow_handles.len > 0 && !|slice|::copy_range::<|relocation|::PageHandle>(|dynamic_buffer|::as_slice::<|relocation|::PageHandle>(@block.flow_handles), |flow|::stmt_handles_mut_slice(@mutable page.roots.tables.statements), entry.flow_handles.start, 0u64, entry.flow_handles.len) ->
+            false,
         entry.flow_block_statements.len > 0 && !|page_growth|::ensure_len::<|relocation|::PageHandle>(@mutable page.roots.tables.statements.block_statements, entry.flow_block_statements.len) ->
             false,
         entry.flow_block_statements.len > 0 && !|slice|::copy_range::<|relocation|::PageHandle>(|dynamic_buffer|::as_slice::<|relocation|::PageHandle>(@block.flow_block_statements), |flow|::stmt_block_statements_mut_slice(@mutable page.roots.tables.statements), entry.flow_block_statements.start, 0u64, entry.flow_block_statements.len) ->
@@ -3220,12 +3640,6 @@ machine load_group_8(
             false,
         entry.flow_generated_names_owned_bytes.len > 0 && !|slice|::copy_bytes_range(|dynamic_buffer|::as_slice::<u8>(@block.flow_generated_names_owned_bytes), @mutable page.roots.tables.statements.generated_names.owned_bytes[..], entry.flow_generated_names_owned_bytes.start, 0u64, entry.flow_generated_names_owned_bytes.len) ->
             false,
-        entry.refs_generated_names_owned_bytes.len > 0 && !|slice|::copy_bytes_range(|dynamic_buffer|::as_slice::<u8>(@block.refs_generated_names_owned_bytes), @mutable page.roots.tables.type_references.generated_names.owned_bytes[..], entry.refs_generated_names_owned_bytes.start, 0u64, entry.refs_generated_names_owned_bytes.len) ->
-            false,
-        entry.refs_nodes.len > 0 && !|page_growth|::ensure_len::<|types|::TypeReferenceNode>(@mutable page.roots.tables.type_references.nodes, entry.refs_nodes.len) ->
-            false,
-        entry.refs_nodes.len > 0 && !|slice|::copy_range::<|types|::TypeReferenceNode>(|dynamic_buffer|::as_slice::<|types|::TypeReferenceNode>(@block.refs_nodes), |types|::tref_nodes_mut_slice(@mutable page.roots.tables.type_references), entry.refs_nodes.start, 0u64, entry.refs_nodes.len) ->
-            false,
         _ -> {
             true
         }
@@ -3276,9 +3690,9 @@ machine load_group_9(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
-        entry.refs_names.len > 0 && !|page_growth|::ensure_len::<|identifiers|::Identifier>(@mutable page.roots.tables.type_references.names, entry.refs_names.len) ->
+        entry.refs_nodes.len > 0 && !|page_growth|::ensure_len::<|types|::TypeReferenceNode>(@mutable page.roots.tables.type_references.nodes, entry.refs_nodes.len) ->
             false,
-        entry.refs_names.len > 0 && !|slice|::copy_range::<|identifiers|::Identifier>(|dynamic_buffer|::as_slice::<|identifiers|::Identifier>(@block.refs_names), |types|::tref_names_mut_slice(@mutable page.roots.tables.type_references), entry.refs_names.start, 0u64, entry.refs_names.len) ->
+        entry.refs_nodes.len > 0 && !|slice|::copy_range::<|types|::TypeReferenceNode>(|dynamic_buffer|::as_slice::<|types|::TypeReferenceNode>(@block.refs_nodes), |types|::tref_nodes_mut_slice(@mutable page.roots.tables.type_references), entry.refs_nodes.start, 0u64, entry.refs_nodes.len) ->
             false,
         entry.refs_constraints.len > 0 && !|page_growth|::ensure_len::<|types|::DomainConstraint>(@mutable page.roots.tables.type_references.constraints, entry.refs_constraints.len) ->
             false,
@@ -3291,6 +3705,27 @@ machine load_group_9(
         entry.refs_lifetimes.len > 0 && !|page_growth|::ensure_len::<|identifiers|::Identifier>(@mutable page.roots.tables.type_references.lifetimes, entry.refs_lifetimes.len) ->
             false,
         entry.refs_lifetimes.len > 0 && !|slice|::copy_range::<|identifiers|::Identifier>(|dynamic_buffer|::as_slice::<|identifiers|::Identifier>(@block.refs_lifetimes), |types|::tref_lifetimes_mut_slice(@mutable page.roots.tables.type_references), entry.refs_lifetimes.start, 0u64, entry.refs_lifetimes.len) ->
+            false,
+        _ -> {
+            true
+        }
+    };
+    outcome
+}
+
+machine load_group_12(
+    block: @Block,
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        entry.refs_generated_names_owned_bytes.len > 0 && !|slice|::copy_bytes_range(|dynamic_buffer|::as_slice::<u8>(@block.refs_generated_names_owned_bytes), @mutable page.roots.tables.type_references.generated_names.owned_bytes[..], entry.refs_generated_names_owned_bytes.start, 0u64, entry.refs_generated_names_owned_bytes.len) ->
+            false,
+        entry.refs_names.len > 0 && !|page_growth|::ensure_len::<|identifiers|::Identifier>(@mutable page.roots.tables.type_references.names, entry.refs_names.len) ->
+            false,
+        entry.refs_names.len > 0 && !|slice|::copy_range::<|identifiers|::Identifier>(|dynamic_buffer|::as_slice::<|identifiers|::Identifier>(@block.refs_names), |types|::tref_names_mut_slice(@mutable page.roots.tables.type_references), entry.refs_names.start, 0u64, entry.refs_names.len) ->
             false,
         _ -> {
             true
@@ -3313,7 +3748,7 @@ public machine append(
         index == 18446744073709551615u64 -> false,
         !|dynamic_buffer|::ensure_len_zeroed_in_place::<DirectoryEntry>(@mutable block.entries, index + 1u64) -> false,
         _ -> {
-            let kinds: u32 = root_kinds(@parsed.roots, parsed.roots.count, 0u32);
+            let kinds: u32 = collect_file_kinds(@parsed.roots);
             let entry: DirectoryEntry = match index == 0 {
                 true -> {
                     let empty: DirectoryEntry = DirectoryEntry { .. };
@@ -3359,6 +3794,17 @@ public machine read<'a>(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    read_mask(v, index, page, MASK_ALL)
+}
+
+public machine read_mask<'a>(
+    v: View<'a>,
+    index: u64,
+    page: @mutable |syntax|::ParsedText,
+    mask: u16
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     |tokens|::stream_init(@mutable page.tokens, 0u32);
     page.roots.count = 0;
     page.roots.import_count = 0;
@@ -3367,9 +3813,109 @@ public machine read<'a>(
     let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@v.block.entries);
     let outcome: bool8 = match index < v.len && v.start <= entries.length && index < entries.length - v.start {
         false -> false,
-        true -> {
-            restore(v.block, page, @entries[v.start + index])
+        true -> restore(v.block, page, @entries[v.start + index], mask)
+    };
+    outcome
+}
+
+machine load_selected_groups(
+    block: @Block,
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry,
+    active: u16
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        (active & GROUP_BIT_0) != 0u16 && !load_group_0(block, page, entry) -> false,
+        (active & GROUP_BIT_1) != 0u16 && !load_group_1(block, page, entry) -> false,
+        (active & GROUP_BIT_2) != 0u16 && !load_group_2(block, page, entry) -> false,
+        (active & GROUP_BIT_3) != 0u16 && !load_group_3(block, page, entry) -> false,
+        (active & GROUP_BIT_4) != 0u16 && !load_group_4(block, page, entry) -> false,
+        (active & GROUP_BIT_5) != 0u16 && !load_group_5(block, page, entry) -> false,
+        (active & GROUP_BIT_6) != 0u16 && !load_group_6(block, page, entry) -> false,
+        (active & GROUP_BIT_7) != 0u16 && !load_group_7(block, page, entry) -> false,
+        (active & GROUP_BIT_8) != 0u16 && !load_group_8(block, page, entry) -> false,
+        (active & GROUP_BIT_9) != 0u16 && !load_group_9(block, page, entry) -> false,
+        (active & GROUP_BIT_10) != 0u16 && !load_group_10(block, page, entry) -> false,
+        (active & GROUP_BIT_11) != 0u16 && !load_group_11(block, page, entry) -> false,
+        (active & GROUP_BIT_12) != 0u16 && !load_group_12(block, page, entry) -> false,
+        _ -> {
+            true
         }
+    };
+    outcome
+}
+
+machine restore_delta(
+    block: @Block,
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry,
+    delta_mask: u16
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    load_selected_groups(block, page, entry, delta_mask & entry.non_empty_groups)
+}
+
+public machine read_delta<'a>(
+    v: View<'a>,
+    index: u64,
+    page: @mutable |syntax|::ParsedText,
+    delta_mask: u16
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@v.block.entries);
+    let outcome: bool8 = match index < v.len && v.start <= entries.length && index < entries.length - v.start {
+        false -> false,
+        true -> restore_delta(v.block, page, @entries[v.start + index], delta_mask)
+    };
+    outcome
+}
+
+public machine read_into<'a>(
+    v: View<'a>,
+    index: u64,
+    page: @mutable |syntax|::ParsedText,
+    mask: u16,
+    slot: @mutable LoadedSlot
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match slot.valid && slot.index == index {
+        true -> {
+            let missing: u16 = mask & (MASK_ALL ^ slot.mask);
+            match missing == 0u16 {
+                true -> true,
+                false ->
+                    match read_delta(v, index, page, missing) {
+                        true -> {
+                            slot.mask = slot.mask | missing;
+                            true
+                        },
+                        false -> {
+                            slot.valid = false;
+                            slot.mask = 0u16;
+                            false
+                        }
+                    }
+            }
+        },
+        false ->
+            match read_mask(v, index, page, mask) {
+                true -> {
+                    slot.valid = true;
+                    slot.index = index;
+                    slot.mask = mask;
+                    true
+                },
+                false -> {
+                    slot.valid = false;
+                    slot.mask = 0u16;
+                    false
+                }
+            }
     };
     outcome
 }
@@ -3377,10 +3923,12 @@ public machine read<'a>(
 machine restore(
     block: @Block,
     page: @mutable |syntax|::ParsedText,
-    entry: @DirectoryEntry
+    entry: @DirectoryEntry,
+    mask: u16
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    let active: u16 = mask & entry.non_empty_groups;
     let outcome: bool8 = match {
         entry.source.generation == 0 -> false,
         entry.roots_members.len > 4294967295u64 -> false,
@@ -3433,18 +3981,8 @@ machine restore(
         entry.flow_assignments.len > 4294967295u64 -> false,
         entry.flow_targets.len > 4294967295u64 -> false,
         entry.flow_selectors.len > 4294967295u64 -> false,
-        !load_group_0(block, page, entry) -> false,
-        !load_group_1(block, page, entry) -> false,
-        !load_group_2(block, page, entry) -> false,
-        !load_group_3(block, page, entry) -> false,
-        !load_group_4(block, page, entry) -> false,
-        !load_group_5(block, page, entry) -> false,
-        !load_group_6(block, page, entry) -> false,
-        !load_group_7(block, page, entry) -> false,
-        !load_group_8(block, page, entry) -> false,
-        !load_group_9(block, page, entry) -> false,
+        !load_selected_groups(block, page, entry, active) -> false,
         _ -> {
-            |owner|::owner_init(@mutable page.roots.tables.text);
             let retained_handle: |owner|::RetainedSourceHandle = |owner|::owner_retain(
                 @mutable page.roots.tables.text,
                 entry.source.generation,

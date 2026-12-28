@@ -583,6 +583,7 @@ machine seed_constants_fixpoint(
     resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     restored: @mutable |syntax|::ParsedText,
+    loaded: @mutable |packed|::LoadedSlot,
     remaining: u64
 )
     terminates by remaining
@@ -599,9 +600,9 @@ machine seed_constants_fixpoint(
                 typed,
                 false
             );
-            let rest_changed: bool8 = walk_seed(additional, bindings, resolved, typed, restored, 0, entry_changed);
+            let rest_changed: bool8 = walk_seed(additional, bindings, resolved, typed, restored, loaded, 0, entry_changed);
             match rest_changed {
-                true -> seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, restored, remaining - 1),
+                true -> seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, restored, loaded, remaining - 1),
                 false -> {}
             }
         }
@@ -613,6 +614,7 @@ machine seed_constants_fixpoint(
         resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
         restored: @mutable |syntax|::ParsedText,
+        loaded: @mutable |packed|::LoadedSlot,
         index: u64,
         accumulated: bool8
     ) -> bool8
@@ -622,22 +624,26 @@ machine seed_constants_fixpoint(
         let outcome: bool8 = match index < bindings.length {
             false -> accumulated,
             true -> {
-                let loaded: bool8 = |packed|::read(additional, index, restored);
-                let step_changed: bool8 = match loaded {
-                    true -> {
-                        load_binding(@bindings[index], resolved);
-                        seed_alias_constants(
-                            @restored.roots,
-                            resolved,
-                            |resolve_batch|::symbols(resolved, bindings[index].root_syms),
-                            restored.roots.count,
-                            typed,
-                            accumulated
-                        )
-                    },
-                    false -> accumulated
+                let summary: |packed|::FileSummary = |packed|::file_summary(additional, index);
+                let step_changed: bool8 = match |packed|::lacks_kinds(summary, |packed|::KIND_CONSTANT) {
+                    true -> accumulated,
+                    false ->
+                        match |packed|::read_into(additional, index, restored, |packed|::MASK_ALL, loaded) {
+                            true -> {
+                                load_binding(@bindings[index], resolved);
+                                seed_alias_constants(
+                                    @restored.roots,
+                                    resolved,
+                                    |resolve_batch|::symbols(resolved, bindings[index].root_syms),
+                                    restored.roots.count,
+                                    typed,
+                                    accumulated
+                                )
+                            },
+                            false -> accumulated
+                        }
                 };
-                walk_seed(additional, bindings, resolved, typed, restored, index + 1, step_changed)
+                walk_seed(additional, bindings, resolved, typed, restored, loaded, index + 1, step_changed)
             }
         };
         outcome
@@ -2165,6 +2171,9 @@ public data ColumnSpan [copy] {
 public data TypedRange [copy] {
     present: bool8;
     bounded_expressions: bool8;
+    expr_dirty_known: bool8;
+    core_exprs_written: bool8;
+    expr_dirty: u32;
     start: u64;
     len: u64;
     headers_only: bool8;
@@ -2206,6 +2215,9 @@ public data BatchAllocation {
 public data TypedPage<'owner> [copy] {
     valid: bool8;
     bounded_expressions: bool8;
+    expr_dirty_known: bool8;
+    core_exprs_written: bool8;
+    expr_dirty: u32;
     start: u64;
     expr_count: u64;
     headers_only: bool8;
@@ -2354,6 +2366,9 @@ public machine page_at<'owner>(
     let expression_result_routes: @'owner [u8] = column::<u8>(@storage.tags, row.expr_result_routes);
     TypedPage {
         bounded_expressions: row.bounded_expressions,
+        expr_dirty_known: row.expr_dirty_known,
+        core_exprs_written: row.core_exprs_written,
+        expr_dirty: row.expr_dirty,
         valid: row.present && static_types.length == row.static_types.len && type_reference_types.length == row.type_ref_types.len && fact_indices.length == row.fact_indices.len
             && fact_values.length == row.fact_values.len && fact_targets.length == row.fact_targets.len && expression_types.length == row.expr_types.len
             && member_fields.length == row.member_fields.len && initializer_fields.length == row.initializer_fields.len && selection_ids.length == row.selection_ids.len
@@ -2675,6 +2690,9 @@ public machine restore_binding(
     _ = |slice|::copy_range::<|resolved_syntax_side_table|::CallRoute>(s_cr, |resolved_syntax_side_table|::call_routes_mut_slice(resolved), 0, 0, s_cr.length);
     _ = |slice|::copy_range::<u32>(s_sgo, |resolved_syntax_side_table|::scalar_guarantee_owner_mut_slice(resolved), 0, 0, s_sgo.length);
     _ = |slice|::copy_range::<u32>(s_fact, |resolved_syntax_side_table|::fact_syms_mut_slice(resolved), 0, 0, s_fact.length);
+    resolved.dirty_expr_syms_end = s_expr.length;
+    resolved.dirty_result_owner_end = s_ro.length;
+    resolved.dirty_call_routes_end = s_cr.length;
 }
 
 public machine restore_binding_prefix(
@@ -2721,6 +2739,10 @@ public machine restore_binding_prefix(
     _ = |slice|::copy_range::<u32>(s_fact, |resolved_syntax_side_table|::fact_syms_mut_slice(resolved), 0, 0, n_fact);
     resolved.expression_extent = |resolved_syntax_side_table|::ExpressionExtent::Rows { count: exprs };
     resolved.syntax_extent = |resolved_syntax_side_table|::SyntaxExtent::Rows { rows: rows };
+    resolved.dirty_syntax = rows;
+    resolved.dirty_expr_syms_end = n_expr;
+    resolved.dirty_result_owner_end = min_u64_len(s_ro.length, exprs);
+    resolved.dirty_call_routes_end = min_u64_len(s_cr.length, exprs);
 }
 
 public machine load_binding(
@@ -2752,12 +2774,35 @@ machine write_column<Element [copy]>(
     outcome
 }
 
-machine write_page(
+const ALL_TRACKED_EXPR_DIRTY: u32 = |typed_syntax_side_table|::EXPR_DIRTY_MEMBER_FIELDS | |typed_syntax_side_table|::EXPR_DIRTY_INITIALIZER_FIELDS | |typed_syntax_side_table|::EXPR_DIRTY_SELECTION_IDS | |typed_syntax_side_table|::EXPR_DIRTY_INFERRED_CALLS | |typed_syntax_side_table|::EXPR_DIRTY_DEFAULT_TRAIT_APPS | |typed_syntax_side_table|::EXPR_DIRTY_MEMBERSHIP_DOMAINS;
+
+machine write_optional_column<Element [copy]>(
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<Element>,
+    span: @mutable ColumnSpan,
+    source: @[Element],
+    count: u64,
+    fresh: bool8,
+    written: bool8
+) -> bool8 {
+    let outcome: bool8 = match written {
+        true -> write_column::<Element>(pool, span, source, count, fresh),
+        false ->
+            match fresh {
+                true -> reserve_zeroed_column::<Element>(pool, span, count),
+                false -> span.len == count
+            }
+    };
+    outcome
+}
+
+machine write_page_tracked(
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     storage: @mutable TypedBatch,
     index: u64,
     description: TypedRange,
-    fresh: bool8
+    fresh: bool8,
+    skip_core_exprs: bool8,
+    dirty_trust: bool8
 ) -> bool8 {
     mutable row: TypedRange = description;
     let known: bool8 = row.syntax_extent in |resolved_syntax_side_table|::SyntaxExtent::Rows;
@@ -2766,6 +2811,11 @@ machine write_page(
         |resolved_syntax_side_table|::SyntaxExtent::Rows { rows as live } -> live
     };
     let count: u64 = row.len;
+    let dirty_bits: u32 = match dirty_trust {
+        true -> typed.expr_dirty,
+        false -> ALL_TRACKED_EXPR_DIRTY
+    };
+    let write_core: bool8 = !skip_core_exprs;
     let copied: bool8 = write_column::<u32>(
         @mutable storage.words,
         @mutable row.static_types,
@@ -2811,7 +2861,7 @@ machine write_page(
             false -> typed.fact_targets.length
         },
         fresh
-    ) && write_column::<u32>(
+    ) && write_optional_column::<u32>(
         @mutable storage.words,
         @mutable row.expr_types,
         |typed_syntax_side_table|::expr_types_slice(typed),
@@ -2819,8 +2869,9 @@ machine write_page(
             true -> count,
             false -> typed.expr_types.length
         },
-        fresh
-    ) && write_column::<u32>(
+        fresh,
+        write_core
+    ) && write_optional_column::<u32>(
         @mutable storage.words,
         @mutable row.member_fields,
         |typed_syntax_side_table|::member_fields_slice(typed),
@@ -2828,8 +2879,9 @@ machine write_page(
             true -> count,
             false -> typed.member_fields.length
         },
-        fresh
-    ) && write_column::<u32>(
+        fresh,
+        (dirty_bits & |typed_syntax_side_table|::EXPR_DIRTY_MEMBER_FIELDS) != 0u32
+    ) && write_optional_column::<u32>(
         @mutable storage.words,
         @mutable row.initializer_fields,
         |typed_syntax_side_table|::initializer_fields_slice(typed),
@@ -2837,8 +2889,9 @@ machine write_page(
             true -> count,
             false -> typed.initializer_fields.length
         },
-        fresh
-    ) && write_column::<u32>(
+        fresh,
+        (dirty_bits & |typed_syntax_side_table|::EXPR_DIRTY_INITIALIZER_FIELDS) != 0u32
+    ) && write_optional_column::<u32>(
         @mutable storage.words,
         @mutable row.selection_ids,
         |typed_syntax_side_table|::selection_ids_slice(typed),
@@ -2846,8 +2899,9 @@ machine write_page(
             true -> count,
             false -> typed.selection_ids.length
         },
-        fresh
-    ) && write_column::<u32>(
+        fresh,
+        (dirty_bits & |typed_syntax_side_table|::EXPR_DIRTY_SELECTION_IDS) != 0u32
+    ) && write_optional_column::<u32>(
         @mutable storage.words,
         @mutable row.call_targets,
         |typed_syntax_side_table|::call_targets_slice(typed),
@@ -2855,8 +2909,9 @@ machine write_page(
             true -> count,
             false -> typed.call_targets.length
         },
-        fresh
-    ) && write_column::<u32>(
+        fresh,
+        write_core
+    ) && write_optional_column::<u32>(
         @mutable storage.words,
         @mutable row.inferred_calls,
         |typed_syntax_side_table|::inferred_calls_slice(typed),
@@ -2864,8 +2919,9 @@ machine write_page(
             true -> count,
             false -> typed.inferred_calls.length
         },
-        fresh
-    ) && write_column::<u32>(
+        fresh,
+        (dirty_bits & |typed_syntax_side_table|::EXPR_DIRTY_INFERRED_CALLS) != 0u32
+    ) && write_optional_column::<u32>(
         @mutable storage.words,
         @mutable row.default_trait_applications,
         |typed_syntax_side_table|::default_trait_applications_slice(typed),
@@ -2873,8 +2929,9 @@ machine write_page(
             true -> count,
             false -> typed.default_trait_applications.length
         },
-        fresh
-    ) && write_column::<u32>(
+        fresh,
+        (dirty_bits & |typed_syntax_side_table|::EXPR_DIRTY_DEFAULT_TRAIT_APPS) != 0u32
+    ) && write_optional_column::<u32>(
         @mutable storage.words,
         @mutable row.membership_domains,
         |typed_syntax_side_table|::membership_domains_slice(typed),
@@ -2882,8 +2939,9 @@ machine write_page(
             true -> count,
             false -> typed.membership_domains.length
         },
-        fresh
-    ) && write_column::<u8>(
+        fresh,
+        (dirty_bits & |typed_syntax_side_table|::EXPR_DIRTY_MEMBERSHIP_DOMAINS) != 0u32
+    ) && write_optional_column::<u8>(
         @mutable storage.tags,
         @mutable row.expr_meaning_kinds,
         |typed_syntax_side_table|::expr_meaning_kinds_slice(typed),
@@ -2891,8 +2949,9 @@ machine write_page(
             true -> count,
             false -> typed.expr_meaning_kinds.length
         },
-        fresh
-    ) && write_column::<u8>(
+        fresh,
+        write_core
+    ) && write_optional_column::<u8>(
         @mutable storage.tags,
         @mutable row.expr_result_routes,
         |typed_syntax_side_table|::expr_result_routes_slice(typed),
@@ -2900,13 +2959,114 @@ machine write_page(
             true -> count,
             false -> typed.expr_result_routes.length
         },
-        fresh
+        fresh,
+        write_core
     );
     let ranges: @mutable [TypedRange] = |dynamic_buffer|::as_mut_slice::<TypedRange>(@mutable storage.ranges);
     let outcome: bool8 = match copied && index < ranges.length {
         false -> false,
         true -> {
             row.present = true;
+            row.expr_dirty_known = row.bounded_expressions && (fresh || row.expr_dirty_known);
+            row.expr_dirty = match fresh {
+                true -> dirty_bits,
+                false ->
+                    match row.expr_dirty_known {
+                        true -> row.expr_dirty | dirty_bits,
+                        false -> ALL_TRACKED_EXPR_DIRTY
+                    }
+            };
+            row.core_exprs_written = match fresh {
+                true -> write_core,
+                false -> row.core_exprs_written || write_core
+            };
+            ranges[index] = row;
+            true
+        }
+    };
+    outcome
+}
+
+machine write_page(
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    storage: @mutable TypedBatch,
+    index: u64,
+    description: TypedRange,
+    fresh: bool8
+) -> bool8 {
+    write_page_tracked(typed, storage, index, description, fresh, false, false)
+}
+
+machine reserve_zeroed_column<Element [copy]>(
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<Element>,
+    span: @mutable ColumnSpan,
+    count: u64
+) -> bool8 {
+    let start: u64 = pool.length;
+    let outcome: bool8 = match {
+        count > 18446744073709551615u64 - start -> false,
+        !|dynamic_buffer|::resize_zeroed_in_place::<Element>(pool, start + count) -> false,
+        _ -> {
+            span.start = start;
+            span.len = count;
+            true
+        }
+    };
+    outcome
+}
+
+machine reserve_empty_page(
+    storage: @mutable TypedBatch,
+    index: u64,
+    description: TypedRange
+) -> bool8 {
+    mutable row: TypedRange = description;
+    let rows: |resolved_syntax_side_table|::SyntaxRows = match row.syntax_extent {
+        |resolved_syntax_side_table|::SyntaxExtent::Unknown -> |resolved_syntax_side_table|::SyntaxRows { .. },
+        |resolved_syntax_side_table|::SyntaxExtent::Rows { rows as live } -> live
+    };
+    let count: u64 = row.len;
+    let reserved: bool8 = (row.syntax_extent in |resolved_syntax_side_table|::SyntaxExtent::Rows) && reserve_zeroed_column::<u32>(
+        @mutable storage.words,
+        @mutable row.static_types,
+        rows.static_arguments
+    ) && reserve_zeroed_column::<u32>(@mutable storage.words, @mutable row.type_ref_types, rows.type_references) && reserve_zeroed_column::<|relocation|::PageHandleSpan>(
+        @mutable storage.indices,
+        @mutable row.fact_indices,
+        rows.facts
+    ) && reserve_zeroed_column::<|relocation|::PageHandle>(@mutable storage.values, @mutable row.fact_values, rows.facts) && reserve_zeroed_column::<u32>(
+        @mutable storage.words,
+        @mutable row.fact_targets,
+        rows.facts
+    ) && reserve_zeroed_column::<u32>(@mutable storage.words, @mutable row.expr_types, count) && reserve_zeroed_column::<u32>(
+        @mutable storage.words,
+        @mutable row.member_fields,
+        count
+    ) && reserve_zeroed_column::<u32>(@mutable storage.words, @mutable row.initializer_fields, count) && reserve_zeroed_column::<u32>(
+        @mutable storage.words,
+        @mutable row.selection_ids,
+        count
+    ) && reserve_zeroed_column::<u32>(@mutable storage.words, @mutable row.call_targets, count) && reserve_zeroed_column::<u32>(
+        @mutable storage.words,
+        @mutable row.inferred_calls,
+        count
+    ) && reserve_zeroed_column::<u32>(@mutable storage.words, @mutable row.default_trait_applications, count) && reserve_zeroed_column::<u32>(
+        @mutable storage.words,
+        @mutable row.membership_domains,
+        count
+    ) && reserve_zeroed_column::<u8>(@mutable storage.tags, @mutable row.expr_meaning_kinds, count) && reserve_zeroed_column::<u8>(
+        @mutable storage.tags,
+        @mutable row.expr_result_routes,
+        count
+    );
+    let ranges: @mutable [TypedRange] = |dynamic_buffer|::as_mut_slice::<TypedRange>(@mutable storage.ranges);
+    let outcome: bool8 = match reserved && index < ranges.length {
+        false -> false,
+        true -> {
+            row.present = true;
+            row.expr_dirty_known = row.bounded_expressions;
+            row.core_exprs_written = false;
+            row.expr_dirty = 0u32;
             ranges[index] = row;
             true
         }
@@ -2981,12 +3141,36 @@ public machine clear_typed_page(
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
     clear_typed_fixed_columns(typed);
-    clear_expressions(typed);
+    match typed.expression_extent {
+        |resolved_syntax_side_table|::ExpressionExtent::Rows { count } if count <= |typed_syntax_side_table|::PAGE_ROW_LIMIT -> {
+            |typed_syntax_side_table|::clear_expression_rows(typed, count);
+            typed.expr_dirty = 0u32;
+        },
+        _ -> clear_expressions(typed)
+    };
     |typed_syntax_side_table|::begin_page(
         typed,
         0u64,
         |resolved_syntax_side_table|::SyntaxExtent::Rows { rows: |resolved_syntax_side_table|::SyntaxRows { .. } }
     );
+}
+
+public machine clear_typed_page_after_read(
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    page: @TypedPage
+) {
+    match page.expr_dirty_known && !page.core_exprs_written && page.expr_dirty == 0u32 && (typed.expression_extent in |resolved_syntax_side_table|::ExpressionExtent::Rows) {
+        true -> {
+            clear_typed_fixed_columns(typed);
+            typed.expr_dirty = 0u32;
+            |typed_syntax_side_table|::begin_page(
+                typed,
+                0u64,
+                |resolved_syntax_side_table|::SyntaxExtent::Rows { rows: |resolved_syntax_side_table|::SyntaxRows { .. } }
+            );
+        },
+        false -> clear_typed_page(typed)
+    };
 }
 
 machine restore_column<Element [copy]>(
@@ -3000,6 +3184,36 @@ machine restore_column<Element [copy]>(
             |dynamic_buffer|::clear::<Element>(data_rows);
             |dynamic_buffer|::extend_from_slice_in_place::<Element>(data_rows, @source[..count])
         }
+    };
+    outcome
+}
+
+machine restore_expr_column<Element [copy]>(
+    data_rows: @mutable |dynamic_buffer|::DynamicBuffer<Element>,
+    source: @[Element],
+    count: u64,
+    full: bool8,
+    has_data: bool8
+) -> bool8 {
+    let outcome: bool8 = match count <= source.length {
+        false -> false,
+        true ->
+            match full {
+                true ->
+                    match has_data {
+                        true -> restore_column::<Element>(data_rows, source, count),
+                        false -> |dynamic_buffer|::resize_zeroed_in_place::<Element>(data_rows, count)
+                    },
+                false ->
+                    match |dynamic_buffer|::ensure_len_zeroed_in_place::<Element>(data_rows, count) {
+                        false -> false,
+                        true ->
+                            match has_data && count > 0u64 {
+                                false -> true,
+                                true -> |slice|::copy_range::<Element>(source, |dynamic_buffer|::as_mut_slice::<Element>(data_rows), 0u64, 0u64, count)
+                            }
+                    }
+            }
     };
     outcome
 }
@@ -3026,12 +3240,25 @@ machine load_columns(
     count: u64,
     full: bool8
 ) {
+    let already_clean: bool8 = match typed.expression_extent {
+        |resolved_syntax_side_table|::ExpressionExtent::Rows { count as prev } -> prev == 0u64,
+        |resolved_syntax_side_table|::ExpressionExtent::Unknown -> false
+    };
+    match already_clean {
+        true -> {},
+        false -> clear_typed_page(typed)
+    };
     |typed_syntax_side_table|::forget_page(typed);
-    |typed_syntax_side_table|::mark_expressions_loaded(typed);
+    let dirty_mask: u32 = match page.expr_dirty_known {
+        true -> page.expr_dirty,
+        false -> ALL_TRACKED_EXPR_DIRTY
+    };
+    let core_dirty: bool8 = !page.expr_dirty_known || page.core_exprs_written;
+    typed.expr_dirty = dirty_mask;
     match {
         !page.valid || count > page.expr_count ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-        !restore_column::<u32>(@mutable typed.static_types, page.static_types, page.static_types.length) || !restore_column::<u32>(@mutable typed.type_ref_types, page.type_ref_types, page.type_ref_types.length) || !restore_column::<|relocation|::PageHandleSpan>(@mutable typed.fact_indices, page.fact_indices, page.fact_indices.length) || !restore_column::<|relocation|::PageHandle>(@mutable typed.fact_values, page.fact_values, page.fact_values.length) || !restore_column::<u32>(@mutable typed.fact_targets, page.fact_targets, page.fact_targets.length) || !restore_column::<u32>(@mutable typed.expr_types, page.expr_types, match full { true -> page.expr_types.length, false -> count }) || !restore_column::<u32>(@mutable typed.member_fields, page.member_fields, match full { true -> page.member_fields.length, false -> count }) || !restore_column::<u32>(@mutable typed.initializer_fields, page.initializer_fields, match full { true -> page.initializer_fields.length, false -> count }) || !restore_column::<u32>(@mutable typed.selection_ids, page.selection_ids, match full { true -> page.selection_ids.length, false -> count }) || !restore_column::<u32>(@mutable typed.call_targets, page.call_targets, match full { true -> page.call_targets.length, false -> count }) || !restore_column::<u32>(@mutable typed.inferred_calls, page.inferred_calls, match full { true -> page.inferred_calls.length, false -> count }) || !restore_column::<u32>(@mutable typed.default_trait_applications, page.default_trait_applications, match full { true -> page.default_trait_applications.length, false -> count }) || !restore_column::<u32>(@mutable typed.membership_domains, page.membership_domains, match full { true -> page.membership_domains.length, false -> count }) || !restore_column::<u8>(@mutable typed.expr_meaning_kinds, page.expr_meaning_kinds, match full { true -> page.expr_meaning_kinds.length, false -> count }) || !restore_column::<u8>(@mutable typed.expr_result_routes, page.expr_result_routes, match full { true -> page.expr_result_routes.length, false -> count }) ->
+        !restore_column::<u32>(@mutable typed.static_types, page.static_types, page.static_types.length) || !restore_column::<u32>(@mutable typed.type_ref_types, page.type_ref_types, page.type_ref_types.length) || !restore_column::<|relocation|::PageHandleSpan>(@mutable typed.fact_indices, page.fact_indices, page.fact_indices.length) || !restore_column::<|relocation|::PageHandle>(@mutable typed.fact_values, page.fact_values, page.fact_values.length) || !restore_column::<u32>(@mutable typed.fact_targets, page.fact_targets, page.fact_targets.length) || !restore_expr_column::<u32>(@mutable typed.expr_types, page.expr_types, match full { true -> page.expr_types.length, false -> count }, full, core_dirty) || !restore_expr_column::<u32>(@mutable typed.member_fields, page.member_fields, match full { true -> page.member_fields.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_MEMBER_FIELDS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.initializer_fields, page.initializer_fields, match full { true -> page.initializer_fields.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_INITIALIZER_FIELDS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.selection_ids, page.selection_ids, match full { true -> page.selection_ids.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_SELECTION_IDS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.call_targets, page.call_targets, match full { true -> page.call_targets.length, false -> count }, full, core_dirty) || !restore_expr_column::<u32>(@mutable typed.inferred_calls, page.inferred_calls, match full { true -> page.inferred_calls.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_INFERRED_CALLS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.default_trait_applications, page.default_trait_applications, match full { true -> page.default_trait_applications.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_DEFAULT_TRAIT_APPS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.membership_domains, page.membership_domains, match full { true -> page.membership_domains.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_MEMBERSHIP_DOMAINS) != 0u32) || !restore_expr_column::<u8>(@mutable typed.expr_meaning_kinds, page.expr_meaning_kinds, match full { true -> page.expr_meaning_kinds.length, false -> count }, full, core_dirty) || !restore_expr_column::<u8>(@mutable typed.expr_result_routes, page.expr_result_routes, match full { true -> page.expr_result_routes.length, false -> count }, full, core_dirty) ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
         _ -> {
             typed.syntax_extent = page.syntax_extent;
@@ -3146,6 +3373,7 @@ machine visit(
     roots: @|parser|::ParsedRootItems,
     binding: @|resolve_batch|::ResolvedPage,
     phase: Pass,
+    skip_core_exprs: bool8,
     resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     storage: @mutable TypedBatch,
@@ -3195,6 +3423,12 @@ machine visit(
             },
         !fresh && !restore_file(storage, index, expressions, typed) -> ModuleResult::InvalidPage { source_id: source_id },
         _ -> {
+            let loaded_dirty: u32 = match fresh {
+                true -> 0u32,
+                false -> typed.expr_dirty
+            };
+            let loaded_core: bool8 = !fresh && (!row.expr_dirty_known || row.core_exprs_written);
+            typed.expr_dirty = 0u32;
             load_binding(binding, resolved);
             match phase {
                 Pass::Aliases -> {
@@ -3258,9 +3492,26 @@ machine visit(
                 }
             };
 
+            let written_dirty: u32 = typed.expr_dirty;
+            let saved: bool8 = match |typed_syntax_side_table|::is_ok(typed) {
+                false -> true,
+                true -> write_page_tracked(typed, storage, index, row, fresh, skip_core_exprs, true)
+            };
+            typed.expr_dirty = loaded_dirty | written_dirty;
+            match !loaded_core && skip_core_exprs && typed.expr_dirty == 0u32 {
+                true -> {
+                    clear_typed_fixed_columns(typed);
+                    |typed_syntax_side_table|::begin_page(
+                        typed,
+                        0u64,
+                        |resolved_syntax_side_table|::SyntaxExtent::Rows { rows: |resolved_syntax_side_table|::SyntaxRows { .. } }
+                    );
+                },
+                false -> clear_typed_page(typed)
+            };
             match {
                 !|typed_syntax_side_table|::is_ok(typed) -> ModuleResult::Refused { source_id: source_id, refusal: typed.refusal },
-                !publish_expressions(typed, storage, index, row, fresh) -> ModuleResult::Capacity,
+                !saved -> ModuleResult::Capacity,
                 _ -> ModuleResult::Complete
             }
         }
@@ -3448,7 +3699,8 @@ public machine type_imports(
         // typed pages survive the next file or constant propagation round.
         // Chains may cross the same page repeatedly. Each successful
         // sweep closes at least one previously unknown symbol.
-        seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, scratch, resolved.symbol_count as u64);
+        mutable loaded: |packed|::LoadedSlot;
+        seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, scratch, @mutable loaded, resolved.symbol_count as u64);
         // Every visit leaves these rows empty for the next file.
         clear_typed_page(typed);
         let phases: [Pass; 5] = [
@@ -3473,6 +3725,7 @@ public machine type_imports(
                     typed,
                     output,
                     scratch,
+                    @mutable loaded,
                     @phases[..],
                     0,
                     @mutable work,
@@ -3496,6 +3749,7 @@ public machine type_imports(
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
         output: @mutable TypedBatch,
         restored: @mutable |syntax|::ParsedText,
+        loaded: @mutable |packed|::LoadedSlot,
         phases: @[Pass],
         phase: u64,
         work: @mutable AliasWork,
@@ -3517,12 +3771,12 @@ public machine type_imports(
                 work.page = 0;
                 let first: ModuleResult = match work.retry && !alias_work_is_waiting(work, 0u64) {
                     true -> ModuleResult::Complete,
-                    false -> visit(entry, roots, entry_binding, phases[phase], resolved, typed, output, 0, 0, work)
+                    false -> visit(entry, roots, entry_binding, phases[phase], false, resolved, typed, output, 0, 0, work)
                 };
                 match first in ModuleResult::Complete {
                     false -> first,
                     true -> {
-                        let rest: ModuleResult = walk(bytes, additional, bindings, resolved, typed, output, restored, phases[phase], 0, 0, work);
+                        let rest: ModuleResult = walk(bytes, additional, bindings, resolved, typed, output, restored, loaded, phases[phase], 0, 0, work);
                         match {
                             !(rest in ModuleResult::Complete) -> rest,
                             phases[phase] in Pass::Aliases && finish_alias_round(work, typed) ->
@@ -3537,6 +3791,7 @@ public machine type_imports(
                                     typed,
                                     output,
                                     restored,
+                                    loaded,
                                     phases,
                                     phase,
                                     work,
@@ -3556,6 +3811,7 @@ public machine type_imports(
                                     typed,
                                     output,
                                     restored,
+                                    loaded,
                                     phases,
                                     phase + 1,
                                     work,
@@ -3578,6 +3834,7 @@ public machine type_imports(
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
         output: @mutable TypedBatch,
         restored: @mutable |syntax|::ParsedText,
+        loaded: @mutable |packed|::LoadedSlot,
         phase: Pass,
         index: u64,
         offset: u64,
@@ -3593,70 +3850,165 @@ public machine type_imports(
                 match {
                     !row.present || row.start != offset || row.len > 18446744073709551615u64 - offset ->
                         ModuleResult::InvalidPage { source_id: bindings[index].source_id },
-                    _ -> walk(bytes, additional, bindings, resolved, typed, output, restored, phase, index + 1, offset + row.len, work)
+                    _ -> walk(bytes, additional, bindings, resolved, typed, output, restored, loaded, phase, index + 1, offset + row.len, work)
                 }
             },
             _ -> {
                 work.page = index + 1;
-                let source_id: u64 = |packed|::source_file(additional, index).source_id.index;
+                let page_file: |custody|::SourceFile = |packed|::source_file(additional, index);
+                let source_id: u64 = page_file.source_id.index;
                 let prior: PageIdentity = identity(output, index);
-                let loaded: bool8 = |packed|::read(additional, index, restored);
-                let count: u64 = restored.roots.tables.expressions.count;
-                let start: u64 = |packed|::source_file(additional, index).source.start;
-                let byte_length: u64 = |packed|::source_file(additional, index).source.len;
-                match loaded && bindings[index].member_owner == 0 && bindings[index].headers_only == identity(output, 0).headers_only && start <= bytes.length
-                        && source_id == bindings[index].source_id && prior.present && source_id > prior.source_id && bindings[index].generation > prior.generation
-                        && offset <= 18446744073709551615u64 - count {
+                let summary: |packed|::FileSummary = |packed|::file_summary(additional, index);
+                let counts: |packed|::PageCounts = |packed|::page_counts(additional, index);
+                let count: u64 = counts.expressions;
+                let start: u64 = page_file.source.start;
+                let byte_length: u64 = page_file.source.len;
+                let fresh: bool8 = phase in Pass::Aliases && !work.retry;
+                let skipped: bool8 = resolved.has_file_selection && bindings[index].module_scope == |resolved_syntax_side_table|::SYMBOL_NONE;
+                match counts.valid && bindings[index].member_owner == 0 && bindings[index].headers_only == identity(output, 0).headers_only && start <= bytes.length
+                        && byte_length <= bytes.length - start && source_id == bindings[index].source_id && prior.present && source_id > prior.source_id
+                        && bindings[index].generation > prior.generation && bindings[index].generation != 0u32 && counts.generation == bindings[index].generation
+                        && (counts.text_len as u64) == byte_length && offset <= 18446744073709551615u64 - count {
                     false -> ModuleResult::InvalidPage { source_id: source_id },
                     true -> {
-                        let tail: @[u8] = @bytes[start..bytes.length];
-                        match byte_length <= tail.length {
-                            false -> ModuleResult::InvalidPage { source_id: source_id },
+                        let scope: u64 = bindings[index].module_scope as u64;
+                        match phase in Pass::Aliases && scope != 0 && scope <= typed.numeric_policy_modules.length {
                             true -> {
-                                let scope: u64 = bindings[index].module_scope as u64;
-                                match phase in Pass::Aliases && scope != 0 && scope <= typed.numeric_policy_modules.length {
+                                let is_policy: bool8 = |installed|::is_numeric_policy(bytes, page_file);
+                                match is_policy {
                                     true -> {
-                                        let is_policy: bool8 = |installed|::is_numeric_policy(bytes, |packed|::source_file(additional, index));
-                                        match is_policy {
-                                            true -> {
-                                                |typed_syntax_side_table|::numeric_policy_modules_set(typed, scope - 1, true);
-                                                |typed_syntax_side_table|::mark_symbol_dirty(
-                                                    typed,
-                                                    |typed_syntax_side_table|::COLD_NUMERIC_POLICY_MODULES,
-                                                    scope - 1
-                                                );
-                                            },
-                                            false -> {}
-                                        };
+                                        |typed_syntax_side_table|::numeric_policy_modules_set(typed, scope - 1, true);
+                                        |typed_syntax_side_table|::mark_symbol_dirty(typed, |typed_syntax_side_table|::COLD_NUMERIC_POLICY_MODULES, scope - 1);
                                     },
                                     false -> {}
                                 };
-                                match phase in Pass::Signatures && scope != 0 && scope <= typed.numeric_policy_modules.length {
-                                    true ->
-                                        record_installed_projection(
-                                            bytes,
-                                            |packed|::source_file(additional, index),
-                                            bindings[index].module_scope,
-                                            resolved,
-                                            typed
-                                        ),
-                                    false -> {}
+                            },
+                            false -> {}
+                        };
+                        match phase in Pass::Signatures && scope != 0 && scope <= typed.numeric_policy_modules.length {
+                            true -> record_installed_projection(bytes, page_file, bindings[index].module_scope, resolved, typed),
+                            false -> {}
+                        };
+                        let all_bodies_deferred: bool8 = match phase {
+                            Pass::Bodies { headers_only } ->
+                                headers_only || |resolve_batch|::page_all_bodies_deferred(resolved, bindings[index].root_syms, 0u64),
+                            Pass::Aliases -> true,
+                            Pass::Members -> true,
+                            Pass::Signatures -> true,
+                            Pass::Mathematics -> true
+                        };
+                        let pass_idle: bool8 = match phase {
+                            Pass::Aliases -> skipped || |packed|::lacks_kinds(summary, |packed|::KIND_DATA_ALIAS | |packed|::KIND_CONSTANT),
+                            Pass::Members -> skipped || |packed|::lacks_kinds(summary, |packed|::KIND_TRAIT | |packed|::KIND_CONFORMANCE),
+                            Pass::Signatures ->
+                                skipped || (!|type_declarations|::installed_numeric_policy(typed, bindings[index].module_scope) && |packed|::lacks_kinds(
+                                    summary,
+                                    |packed|::KIND_DATA_DEF | |packed|::KIND_CONSTANT | |packed|::KIND_DOMAIN | |packed|::KIND_MEASURE | |packed|::KIND_MACHINE | |packed|::KIND_CAPABILITY
+                                )),
+                            Pass::Mathematics -> skipped || |packed|::lacks_kinds(summary, |packed|::KIND_MATHEMATICAL),
+                            Pass::Bodies { headers_only } ->
+                                skipped || (all_bodies_deferred && (headers_only || counts.dispatches == 0u64) && |packed|::lacks_kinds(
+                                    summary,
+                                    |packed|::KIND_CONSTANT | |packed|::KIND_MEASURE | |packed|::KIND_DATA_DEF | |packed|::KIND_DOMAIN
+                                ))
+                        };
+                        match pass_idle {
+                            true -> {
+                                let existing: TypedRange = range_at(output, index + 1);
+                                let extent: |resolved_syntax_side_table|::SyntaxExtent = match skipped {
+                                    true -> |resolved_syntax_side_table|::syntax_extent(0, 0, 0, 0),
+                                    false ->
+                                        |resolved_syntax_side_table|::syntax_extent(
+                                            counts.static_arguments,
+                                            counts.type_references,
+                                            counts.statements,
+                                            counts.facts
+                                        )
                                 };
-                                let result: ModuleResult = visit(
-                                    @tail[..byte_length],
-                                    @restored.roots,
-                                    @bindings[index],
-                                    phase,
-                                    resolved,
-                                    typed,
-                                    output,
-                                    index + 1,
-                                    offset,
-                                    work
-                                );
-                                match result in ModuleResult::Complete {
-                                    true -> walk(bytes, additional, bindings, resolved, typed, output, restored, phase, index + 1, offset + count, work),
-                                    false -> result
+                                let fast_result: ModuleResult = match {
+                                    !fresh && (!existing.present || existing.source_id != source_id || existing.generation != bindings[index].generation || existing.module_scope != bindings[index].module_scope || existing.headers_only != bindings[index].headers_only || existing.member_owner != bindings[index].member_owner || existing.start != offset || existing.len != count) ->
+                                        ModuleResult::InvalidPage { source_id: source_id },
+                                    !skipped && counts.roots != |resolve_batch|::symbols(resolved, bindings[index].root_syms).length ->
+                                        ModuleResult::InvalidPage { source_id: source_id },
+                                    fresh ->
+                                        match reserve_empty_page(
+                                                output,
+                                                index + 1,
+                                                TypedRange {
+                                                    start: offset,
+                                                    len: count,
+                                                    source_id: source_id,
+                                                    generation: bindings[index].generation,
+                                                    module_scope: bindings[index].module_scope,
+                                                    headers_only: bindings[index].headers_only,
+                                                    member_owner: bindings[index].member_owner,
+                                                    syntax_extent: extent,
+                                                    bounded_expressions: true,
+                                                    ..
+                                                }
+                                            ) {
+                                            true -> ModuleResult::Complete,
+                                            false -> ModuleResult::Capacity
+                                        },
+                                    _ -> ModuleResult::Complete
+                                };
+                                match fast_result in ModuleResult::Complete {
+                                    true -> walk(bytes, additional, bindings, resolved, typed, output, restored, loaded, phase, index + 1, offset + count, work),
+                                    false -> fast_result
+                                }
+                            },
+                            false -> {
+                                let skip_core_exprs: bool8 = match phase {
+                                    Pass::Aliases -> |packed|::lacks_kinds(summary, |packed|::KIND_CONSTANT | |packed|::KIND_TYPE_EXPRS),
+                                    Pass::Members -> |packed|::lacks_kinds(summary, |packed|::KIND_HEADER_EXPRS),
+                                    Pass::Signatures -> |packed|::lacks_kinds(summary, |packed|::KIND_HEADER_EXPRS),
+                                    Pass::Mathematics -> false,
+                                    Pass::Bodies { headers_only } ->
+                                        all_bodies_deferred && (headers_only || counts.dispatches == 0u64) && |packed|::lacks_kinds(
+                                            summary,
+                                            |packed|::KIND_HEADER_EXPRS
+                                        )
+                                };
+                                let read_mask_bits: u16 = match skip_core_exprs {
+                                    true -> |packed|::MASK_NO_EXPR_NO_FLOW,
+                                    false -> |packed|::MASK_ALL
+                                };
+                                match |packed|::read_into(additional, index, restored, read_mask_bits, loaded) {
+                                    false -> ModuleResult::InvalidPage { source_id: source_id },
+                                    true -> {
+                                        let tail: @[u8] = @bytes[start..bytes.length];
+                                        let result: ModuleResult = visit(
+                                            @tail[..byte_length],
+                                            @restored.roots,
+                                            @bindings[index],
+                                            phase,
+                                            skip_core_exprs,
+                                            resolved,
+                                            typed,
+                                            output,
+                                            index + 1,
+                                            offset,
+                                            work
+                                        );
+                                        match result in ModuleResult::Complete {
+                                            true ->
+                                                walk(
+                                                    bytes,
+                                                    additional,
+                                                    bindings,
+                                                    resolved,
+                                                    typed,
+                                                    output,
+                                                    restored,
+                                                    loaded,
+                                                    phase,
+                                                    index + 1,
+                                                    offset + count,
+                                                    work
+                                                ),
+                                            false -> result
+                                        }
+                                    }
                                 }
                             }
                         }
