@@ -28,8 +28,7 @@ fn static_alias_calls_check_the_selected_parameter_before_the_result() {
         data Sized<const Count: u64> = Tagged<size::<u64>(Count)>;
         machine size<Item>(value: Item) -> u64 { 1u64 }
     ";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    assert_types_ok(source);
     let wrong = parse_resolve_and_type(&source.replace("::<u64>", "::<bool8>"));
     assert!(
         wrong
@@ -52,10 +51,11 @@ fn alias_payload_mismatch_names_the_declared_parameter() {
         data Saved<Item [copy]> = Either<u32, Item>;
         machine read() -> Saved<u32> { Saved::Second { value: 1u32 } }
     ";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
-    let wrong = parse_resolve_and_type(&source.replace("1u32", "true"));
-    assert!(matches!(wrong.refusals(), [refusal] if refusal.kind == TypeRefusalKind::TypeMismatch));
+    assert_types_ok(source);
+    let wrong = assert_refuses_single_kind(
+        &source.replace("1u32", "true"),
+        TypeRefusalKind::TypeMismatch,
+    );
     let diagnostics = wrong.typing_diagnostics();
     assert!(
         diagnostics[0]
@@ -71,8 +71,7 @@ fn applied_alias_extent_preserves_nested_overflow() {
         data Bytes<const Count: u64> = [u8; (Count + 1u64) * 2u64];
         machine read(value: Bytes<1u64>) -> [u8; 4] { value }
     ";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    assert_types_ok(source);
     let wrong =
         parse_resolve_and_type(&source.replace("Bytes<1u64>", "Bytes<18446744073709551615u64>"));
     let diagnostics = wrong.typing_diagnostics();
@@ -98,22 +97,13 @@ fn collection_measure_accepts_length_and_refuses_legacy_len() {
         machine measure_array(items: [u8; 4]) -> u64 { items.length }
         machine measure_str(text: str) -> u64 { text.length }
     ";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    assert_types_ok(source);
     for bad in [
         "machine measure_slice(items: @[u8]) -> u64 { items.len }",
         "machine measure_array(items: [u8; 4]) -> u64 { items.len }",
         "machine measure_str(text: str) -> u64 { text.len }",
     ] {
-        let wrong = parse_resolve_and_type(bad);
-        assert!(
-            wrong
-                .refusals()
-                .iter()
-                .any(|refusal| refusal.kind == TypeRefusalKind::UnknownField),
-            "{bad}: {:?}",
-            wrong.refusals()
-        );
+        assert_refuses_kind(bad, TypeRefusalKind::UnknownField);
     }
 }
 
@@ -134,14 +124,10 @@ fn saved_payload_fields_keep_their_pattern_owner() {
             outcome
         }
     ";
-    let program = parse_resolve_and_type(source);
-    assert!(program.is_ok(), "{:?}", program.refusals());
-    let wrong = parse_resolve_and_type(&source.replace("pair.left", "number.left"));
-    assert!(
-        wrong
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::UnknownField)
+    assert_types_ok(source);
+    assert_refuses_kind(
+        &source.replace("pair.left", "number.left"),
+        TypeRefusalKind::UnknownField,
     );
 }
 
@@ -150,14 +136,10 @@ fn a_leading_crash_does_not_set_the_match_result_type() {
     let source = "machine run(flag: bool8) crashes? Trap {
         match flag { false -> { crash Trap; }, true -> {} };
     }";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
-    let wrong = parse_resolve_and_type(&source.replace("crash Trap;", "1u32"));
-    assert!(
-        wrong
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch)
+    assert_types_ok(source);
+    assert_refuses_kind(
+        &source.replace("crash Trap;", "1u32"),
+        TypeRefusalKind::TypeMismatch,
     );
 }
 
@@ -173,8 +155,7 @@ fn arithmetic_match_lands_anonymous_arms_in_either_order() {
                 frames + match dt > 0.25 {{ {arms} }}
             }}"
         );
-        let typed = parse_resolve_and_type(&source);
-        assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+        let typed = assert_types_ok(&source);
         // The guard, the constant arm, and the scaling factor all land in f32.
         assert_eq!(
             typed
@@ -204,8 +185,7 @@ fn deferred_match_arms_keep_numeric_and_uninhabited_fallbacks() {
         machine stop(flag: bool8) {
             match flag { true -> abort_now(), false -> abort_now() };
         }";
-    let typed = parse_resolve_and_type(source);
-    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+    let typed = assert_types_ok(source);
     assert!(typed.typed.coercions.iter().any(
         |entry| entry.kind == CoercionKind::NeverToExpected && entry.target_type == TypeId::U32
     ));
@@ -213,7 +193,7 @@ fn deferred_match_arms_keep_numeric_and_uninhabited_fallbacks() {
 
 #[test]
 fn arithmetic_peers_land_all_anonymous_match_arms() {
-    let typed = parse_resolve_and_type(
+    let typed = assert_types_ok(
         "
         machine glow(height:f32, brazier:bool8)->f32 {
             height + match brazier {true -> 0.0, false -> 28.0}
@@ -223,7 +203,6 @@ fn arithmetic_peers_land_all_anonymous_match_arms() {
         }
     ",
     );
-    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
     // Both arms and the match itself must share the peer's carrier.
     for target in [TypeId::F32, TypeId::U32] {
         assert_eq!(
@@ -240,7 +219,7 @@ fn arithmetic_peers_land_all_anonymous_match_arms() {
 
 #[test]
 fn bitwise_chains_land_each_dynamic_match_at_the_destination() {
-    let typed = parse_resolve_and_type(
+    let typed = assert_types_ok(
         "
         machine flags(a:bool8,b:bool8,c:bool8) -> u8 {
             match a {true -> 1, false -> 0}
@@ -249,7 +228,6 @@ fn bitwise_chains_land_each_dynamic_match_at_the_destination() {
         }
     ",
     );
-    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
     // Six literals, three matches and two bitwise joins.
     assert_eq!(
         typed
@@ -307,26 +285,14 @@ fn operation_field_origins_disambiguate_inherited_signatures() {
         machine read_left(ops: @Both) -> bool8 { invoke ops.Left::read() }
         machine read_right(ops: @Both) -> u32 { invoke ops.Right::read() }
     ";
-    let valid = parse_resolve_and_type(source);
-    assert!(
-        valid.is_ok(),
-        "{:?} {:?}",
-        valid.resolved.refusals(),
-        valid.typing_diagnostics()
+    assert_types_ok(source);
+    assert_refuses_kind(
+        &source.replace("ops.Left::read()", "ops.read()"),
+        TypeRefusalKind::NotCallable,
     );
-    let ambiguous = parse_resolve_and_type(&source.replace("ops.Left::read()", "ops.read()"));
-    assert!(
-        ambiguous
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::NotCallable)
-    );
-    let wrong = parse_resolve_and_type(&source.replace("ops.Left::read()", "ops.Right::read()"));
-    assert!(
-        wrong
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch)
+    assert_refuses_kind(
+        &source.replace("ops.Left::read()", "ops.Right::read()"),
+        TypeRefusalKind::TypeMismatch,
     );
 }
 
@@ -335,21 +301,13 @@ fn width_arguments_determine_the_closed_parameter_and_result() {
     let source = "machine keep<const Width: u64>(value: u<Width>) -> u<Width>
         requires Width > 0u64 { value }
         machine run() -> u13 { keep::<13u64>(7u13) }";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    assert_types_ok(source);
     for invalid in [
         source.replace("7u13", "7u12"),
         source.replace("13u64", "0u64"),
         source.replace("run() -> u13", "run() -> u14"),
     ] {
-        let typed = parse_resolve_and_type(&invalid);
-        assert!(
-            typed
-                .refusals()
-                .iter()
-                .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-            "accepted {invalid}"
-        );
+        assert_refuses_kind(&invalid, TypeRefusalKind::TypeMismatch);
     }
 }
 
@@ -380,13 +338,10 @@ fn domain_queries_start_fresh_for_each_use_of_an_inferred_constant() {
             let first: u64 in Small = alias;
             let second: u64 in Small = alias;
         }";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
-    let invalid = parse_resolve_and_type(&source.replace("second: u64 in Small", "second: u64"));
-    assert!(
-        matches!(invalid.refusals(), [refusal] if refusal.kind == TypeRefusalKind::DomainConstraint),
-        "{:?}",
-        invalid.typing_diagnostics()
+    assert_types_ok(source);
+    assert_refuses_single_kind(
+        &source.replace("second: u64 in Small", "second: u64"),
+        TypeRefusalKind::DomainConstraint,
     );
 }
 
@@ -397,8 +352,7 @@ fn infers_constant_carriers_from_dependencies_and_rejects_cycles() {
         const mask = 2u8 + 3;
         machine flag() -> bool8 { true }
         machine read() -> bool8 { let bits: u8 = mask; first }";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    assert_types_ok(source);
     for invalid in [
         source.replace("second = flag()", "second = first"),
         source.replace("bits: u8", "bits: u16"),
@@ -412,22 +366,14 @@ fn infers_constant_carriers_from_dependencies_and_rejects_cycles() {
 #[test]
 fn cyclic_constant_uses_keep_the_inference_diagnostic() {
     let source = "const first = second; const second: u8 = 3; machine read() -> u8 { first }";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    assert_types_ok(source);
     for invalid in [
         source.replace("first = second", "first = first"),
         source.replace("second: u8 = 3", "second = third; const third = second"),
     ] {
         let typed = parse_resolve_and_type(&invalid);
         assert!(typed.resolved.is_ok(), "{invalid}");
-        assert!(
-            typed
-                .refusals()
-                .iter()
-                .any(|refusal| refusal.kind == TypeRefusalKind::MissingAnnotation),
-            "{invalid}: {:?}",
-            typed.typing_diagnostics()
-        );
+        assert_program_refuses_kind(&typed, TypeRefusalKind::MissingAnnotation);
     }
 }
 
@@ -437,25 +383,14 @@ fn constant_aliases_apply_domain_casts_from_the_inside_out() {
         const tagged = 4u64 as +Small;
         const plain = tagged as -Small;
         machine read() { let value: u64 = plain; }";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
-    let mismatch = parse_resolve_and_type(&source.replace("value: u64", "value: u64 in Small"));
-    assert!(
-        mismatch
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::DomainConstraint),
-        "{:?}",
-        mismatch.typing_diagnostics()
+    assert_types_ok(source);
+    assert_refuses_kind(
+        &source.replace("value: u64", "value: u64 in Small"),
+        TypeRefusalKind::DomainConstraint,
     );
-    let cycle = parse_resolve_and_type(&source.replace("4u64", "plain"));
-    assert!(
-        cycle
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::MissingAnnotation),
-        "{:?}",
-        cycle.typing_diagnostics()
+    assert_refuses_kind(
+        &source.replace("4u64", "plain"),
+        TypeRefusalKind::MissingAnnotation,
     );
 }
 
@@ -469,8 +404,7 @@ fn operation_record_calls_check_the_applied_member_signature() {
         trait Codec<Element> { machine encode(value: Element) -> u32 reaches none; }
         machine read(codec: @Codec<bool8>) -> u32 { invoke codec.encode(true) }
     ";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    assert_types_ok(source);
     let wrong = parse_resolve_and_type(&source.replace("encode(true)", "encode(1u32)"));
     assert!(
         wrong
@@ -481,17 +415,12 @@ fn operation_record_calls_check_the_applied_member_signature() {
         "{:?}",
         wrong.typing_diagnostics()
     );
-    let ordinary = parse_resolve_and_type(
+    assert_refuses_kind(
         "
         data Record { value: u32; }
         machine read(record: @Record) -> u32 { record.value() }
     ",
-    );
-    assert!(
-        ordinary
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::NotCallable)
+        TypeRefusalKind::NotCallable,
     );
 }
 
@@ -538,12 +467,7 @@ fn imported_visitor_checks_the_selected_machine_even_with_a_local_namesake() {
         "public trait Inspector { machine read(value: u64); }
          public machine read(value: u64) {}",
     );
-    assert!(
-        unbound
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch)
-    );
+    assert_program_refuses_kind(&unbound, TypeRefusalKind::ContractMismatch);
     let valid = type_with_sensor_import(
         source,
         "public trait Inspector { machine read(value: u64); }
@@ -555,14 +479,7 @@ fn imported_visitor_checks_the_selected_machine_even_with_a_local_namesake() {
         "public trait Inspector { machine read(value: u64); }
          public machine read(value: u64) satisfies Inspector::read requires value > 0u64 {}",
     );
-    assert!(
-        wrong
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::InspectorPrecondition),
-        "{:?}",
-        wrong.typing_diagnostics()
-    );
+    assert_program_refuses_kind(&wrong, TypeRefusalKind::InspectorPrecondition);
 }
 
 #[test]
@@ -604,8 +521,7 @@ fn applies_the_selected_trait_member_in_nested_callback_calls() {
         machine get(value: @Item) -> i32 satisfies Get<Item>::read { value.value }
         machine run(value: @Item) -> i32 { invoke::<Item, get>(value) }
     ";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.refusals());
+    assert_types_ok(source);
     for (invalid, expected) in [
         (
             source.replace("Read(value)", "Read(true)"),
@@ -1007,6 +923,121 @@ fn parse_resolve_and_type(source: &str) -> TypedSyntaxProgram {
     type_fixture(source, false)
 }
 
+fn assert_types_ok(source: &str) -> TypedSyntaxProgram {
+    let program = parse_resolve_and_type(source);
+    assert!(
+        program.is_ok(),
+        "expected source to type cleanly; stage02={:?}, stage03={:?}, diagnostics={:?}",
+        program.resolved.refusals(),
+        program.refusals(),
+        program.typing_diagnostics()
+    );
+    program
+}
+
+fn assert_typed_ok(source: &str) -> TypedSyntaxProgram {
+    let program = parse_resolve_and_type(source);
+    assert!(
+        program.typed.is_ok(),
+        "expected typed side table to succeed; stage03={:?}, messages={:?}",
+        program.refusals(),
+        program.refusal_messages
+    );
+    program
+}
+
+fn assert_program_refuses_kind(program: &TypedSyntaxProgram, expected_kind: TypeRefusalKind) {
+    assert!(
+        program
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == expected_kind),
+        "expected refusal {expected_kind:?}, got stage02={:?}, stage03={:?}, diagnostics={:?}",
+        program.resolved.refusals(),
+        program.refusals(),
+        program.typing_diagnostics()
+    );
+}
+
+fn assert_refuses_kind(source: &str, expected_kind: TypeRefusalKind) -> TypedSyntaxProgram {
+    let program = parse_resolve_and_type(source);
+    assert_program_refuses_kind(&program, expected_kind);
+    program
+}
+
+fn assert_refuses_single_kind(source: &str, expected_kind: TypeRefusalKind) -> TypedSyntaxProgram {
+    let program = parse_resolve_and_type(source);
+    assert!(
+        matches!(program.refusals(), [refusal] if refusal.kind == expected_kind),
+        "expected single refusal {expected_kind:?}, got {:?} ({:?})",
+        program.refusals(),
+        program.typing_diagnostics()
+    );
+    program
+}
+
+fn assert_program_diagnostic_contains(program: &TypedSyntaxProgram, fragment: &str) {
+    let diagnostics = program.typing_diagnostics();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains(fragment)),
+        "expected diagnostic containing {fragment:?}, got {diagnostics:?}"
+    );
+}
+
+fn assert_diagnostic_contains(source: &str, fragment: &str) -> TypedSyntaxProgram {
+    let program = parse_resolve_and_type(source);
+    assert_program_diagnostic_contains(&program, fragment);
+    program
+}
+
+fn assert_program_refusal_message_contains(program: &TypedSyntaxProgram, fragment: &str) {
+    assert!(
+        program
+            .refusal_messages
+            .iter()
+            .any(|message| message.contains(fragment)),
+        "expected refusal message containing {fragment:?}, got {:?}",
+        program.refusal_messages
+    );
+}
+
+fn assert_refusal_message_contains(source: &str, fragment: &str) -> TypedSyntaxProgram {
+    let program = parse_resolve_and_type(source);
+    assert_program_refusal_message_contains(&program, fragment);
+    program
+}
+
+fn assert_refuses_kind_and_diagnostic(
+    source: &str,
+    expected_kind: TypeRefusalKind,
+    fragment: &str,
+) -> TypedSyntaxProgram {
+    let program = assert_refuses_kind(source, expected_kind);
+    assert_program_diagnostic_contains(&program, fragment);
+    program
+}
+
+fn assert_refuses_kind_and_message(
+    source: &str,
+    expected_kind: TypeRefusalKind,
+    fragment: &str,
+) -> TypedSyntaxProgram {
+    let program = assert_refuses_kind(source, expected_kind);
+    assert_program_refusal_message_contains(&program, fragment);
+    program
+}
+
+fn assert_typing_fails(source: &str) -> TypedSyntaxProgram {
+    let program = parse_resolve_and_type(source);
+    assert!(
+        !program.is_ok(),
+        "expected source to fail typing, but it succeeded"
+    );
+    program
+}
+
 // Supply the admitted declarations that a real source map contributes.
 // The same syntax without the bindings must have ordinary user semantics.
 fn type_fixture(source: &str, layout_fixture: bool) -> TypedSyntaxProgram {
@@ -1072,15 +1103,10 @@ fn inline_implementation_members_keep_their_application() {
             copied.value
         }
     "#;
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.refusals());
-    let invalid = parse_resolve_and_type(&source.replace("7u64>> = item", "8u64>> = item"));
-    assert!(
-        invalid.typing_diagnostics().iter().any(|error| error
-            .message
-            .contains("these types select different implementations")),
-        "{:?}",
-        invalid.typing_diagnostics()
+    assert_types_ok(source);
+    assert_diagnostic_contains(
+        &source.replace("7u64>> = item", "8u64>> = item"),
+        "these types select different implementations",
     );
 }
 
@@ -1105,25 +1131,14 @@ fn data_implementation_arguments_check_the_applied_trait_in_declarations() {
                 format!("{declarations} {implementation} {usage}"),
                 format!("{declarations} {usage} {implementation}"),
             ] {
-                let valid = parse_resolve_and_type(&source);
-                assert!(valid.is_ok(), "{source}: {:?}", valid.typing_diagnostics());
+                assert_types_ok(&source);
                 let wrong = source.replace("Storage<u8", "Storage<i8");
                 let invalid = parse_resolve_and_type(&wrong);
                 let message = format!(
                     "implementation `{selection}` supplies `Layout<u8>` but this parameter requires `Layout<i8>`"
                 );
-                assert!(
-                    invalid
-                        .refusals()
-                        .iter()
-                        .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch)
-                        && invalid
-                            .typing_diagnostics()
-                            .iter()
-                            .any(|error| error.message.contains(&message)),
-                    "{wrong}: {:?}",
-                    invalid.typing_diagnostics()
-                );
+                assert_program_refuses_kind(&invalid, TypeRefusalKind::ContractMismatch);
+                assert_program_diagnostic_contains(&invalid, &message);
             }
         }
     }
@@ -1144,8 +1159,7 @@ fn provider_arithmetic_is_checked_before_alias_projection() {
             };
             for valid in ["1 + 1", "(4 - 3) * 2", "9 / 3", "7 % 5"] {
                 let source = application(valid);
-                let typed = parse_resolve_and_type(&source);
-                assert!(typed.is_ok(), "{source}: {:?}", typed.typing_diagnostics());
+                assert_types_ok(&source);
             }
             let wrong = if carrier == "u8" {
                 "1u64 + 1u64"
@@ -1159,24 +1173,15 @@ fn provider_arithmetic_is_checked_before_alias_projection() {
             };
             for invalid in ["1 / 0", "3 % (2 - 2)"] {
                 let source = application(invalid);
-                let typed = parse_resolve_and_type(&source);
-                assert!(
-                    typed
-                        .typing_diagnostics()
-                        .iter()
-                        .any(|d| d.message.contains("by zero")),
-                    "{source}: {:?}",
-                    typed.typing_diagnostics()
-                );
+                assert_diagnostic_contains(&source, "by zero");
             }
             if carrier == "u8" {
-                assert!(parse_resolve_and_type(&application("255")).is_ok());
-                assert!(!parse_resolve_and_type(&application("256")).is_ok());
+                assert_types_ok(&application("255"));
+                assert_typing_fails(&application("256"));
             }
             for invalid in ["1 - 2", wrong, overflow] {
                 let source = application(invalid);
-                let typed = parse_resolve_and_type(&source);
-                assert!(!typed.is_ok(), "accepted {source}");
+                assert_typing_fails(&source);
             }
         }
     }
@@ -1203,16 +1208,10 @@ fn provider_argument_kinds_are_checked_before_alias_projection() {
                 )
             };
             let source = program("i8, 2u64, u8");
-            let valid = parse_resolve_and_type(&source);
-            assert!(valid.is_ok(), "{source}: {:?}", valid.typing_diagnostics());
+            assert_types_ok(&source);
             for bad in ["i8, i8, u8", "i8, 2u8, u8", "2u64, 2u64, u8"] {
                 let source = program(bad);
-                let invalid = parse_resolve_and_type(&source);
-                assert!(
-                    matches!(invalid.refusals(), [refusal] if refusal.kind == TypeRefusalKind::TypeMismatch),
-                    "{source}: {:?}",
-                    invalid.typing_diagnostics()
-                );
+                assert_refuses_single_kind(&source, TypeRefusalKind::TypeMismatch);
             }
         }
     }
@@ -1250,16 +1249,10 @@ fn implementation_arguments_require_the_complete_provider_application() {
                 )
             };
             let source = application(good);
-            let valid = parse_resolve_and_type(&source);
-            assert!(valid.is_ok(), "{source}: {:?}", valid.typing_diagnostics());
+            assert_types_ok(&source);
 
             let wrong = application(bad);
-            let invalid = parse_resolve_and_type(&wrong);
-            assert!(
-                matches!(invalid.refusals(), [refusal] if refusal.kind == TypeRefusalKind::ArityMismatch),
-                "{wrong}: {:?}",
-                invalid.typing_diagnostics()
-            );
+            assert_refuses_single_kind(&wrong, TypeRefusalKind::ArityMismatch);
         }
     }
 }
@@ -1288,8 +1281,7 @@ fn alias_implementation_bounds_hold_even_when_the_expansion_erases_the_provider(
                  data View = Applied<u8, {argument}{extra}>;
                  {provider}"
             );
-            let valid = parse_resolve_and_type(&source);
-            assert!(valid.is_ok(), "{source}: {:?}", valid.typing_diagnostics());
+            assert_types_ok(&source);
 
             let wrong = source.replace("Applied<u8", "Applied<i8");
             let invalid = parse_resolve_and_type(&wrong);
@@ -1321,16 +1313,10 @@ fn applied_aliases_check_implementation_arguments_after_substitution() {
             Selected satisfies Layout<u8> {{}}
             {application}"
         );
-        let valid = parse_resolve_and_type(&source);
-        assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
-        let invalid = parse_resolve_and_type(&source.replace("Applied<u8", "Applied<i8"));
-        assert!(
-            invalid
-                .refusals()
-                .iter()
-                .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
-            "{application}: {:?}",
-            invalid.typing_diagnostics()
+        assert_types_ok(&source);
+        assert_refuses_kind(
+            &source.replace("Applied<u8", "Applied<i8"),
+            TypeRefusalKind::ContractMismatch,
         );
     }
 }
@@ -1354,12 +1340,7 @@ fn alias_substitution_checks_implementation_arguments_inside_composites() {
             data Box<T> {{ inner: T; }}
             {application}"
         );
-        let valid = parse_resolve_and_type(&source);
-        assert!(
-            valid.is_ok(),
-            "{application}: {:?}",
-            valid.typing_diagnostics()
-        );
+        assert_types_ok(&source);
         let invalid = parse_resolve_and_type(&source.replace("Applied<u8", "Applied<i8"));
         let diagnostics = invalid.typing_diagnostics();
         assert_eq!(
@@ -1382,21 +1363,12 @@ fn nested_data_implementation_arguments_follow_applied_parent_traits() {
         data Wrap<T> { value: T; }
         data View = Wrap<Wrap<Wrap<Wrap<Storage<u8, Selected<u8>>>>>>;
     ";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    assert_types_ok(source);
     for wrong in [
         source.replace("Storage<u8", "Storage<i8"),
         source.replace(" : Layout<T>", ""),
     ] {
-        let invalid = parse_resolve_and_type(&wrong);
-        assert!(
-            invalid
-                .refusals()
-                .iter()
-                .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
-            "{wrong}: {:?}",
-            invalid.typing_diagnostics()
-        );
+        assert_refuses_kind(&wrong, TypeRefusalKind::ContractMismatch);
     }
 }
 
@@ -1412,16 +1384,10 @@ fn deeply_nested_implementation_arguments_require_a_proven_match() {
         data View = Storage<{nested}, Selected>;
     "
     );
-    let valid = parse_resolve_and_type(&source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
-    let invalid = parse_resolve_and_type(&source.replacen("u8", "i8", 1));
-    assert!(
-        invalid
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
-        "{:?}",
-        invalid.typing_diagnostics()
+    assert_types_ok(&source);
+    assert_refuses_kind(
+        &source.replacen("u8", "i8", 1),
+        TypeRefusalKind::ContractMismatch,
     );
 }
 
@@ -1438,11 +1404,9 @@ fn const_implementation_arguments_preserve_identity_at_destinations() {
             copied.value
         }
     "#;
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.refusals());
+    assert_types_ok(source);
     // Empty implementations of the same schema carry no distinct selections.
-    let alias = parse_resolve_and_type(&source.replace("First<u32>> = item", "Second> = item"));
-    assert!(alias.is_ok(), "{:?}", alias.refusals());
+    assert_types_ok(&source.replace("First<u32>> = item", "Second> = item"));
 
     // Each inline member has its own declaration even when the bodies match.
     let source = source
@@ -1455,8 +1419,7 @@ fn const_implementation_arguments_preserve_identity_at_destinations() {
             "satisfies Tag<u32> {}",
             "satisfies Tag<u32> { machine mark() {} }",
         );
-    let same = parse_resolve_and_type(&source);
-    assert!(same.is_ok(), "{:?}", same.refusals());
+    assert_types_ok(&source);
     let invalid = parse_resolve_and_type(&source.replace("First<u32>> = item", "Second> = item"));
     assert!(
         invalid.typing_diagnostics().iter().any(|error| {
@@ -1479,8 +1442,7 @@ fn selected_machine_application_records_the_nested_builtin_operand() {
         machine invoke<const Target: Callback>() -> u64 { Target(1u64) }
         machine main() -> u64 { invoke::<selected<u64, 7>>() }
     ";
-    let program = parse_resolve_and_type(source);
-    assert!(program.is_ok(), "{:?}", program.typing_diagnostics());
+    let program = assert_types_ok(source);
     let start = source.find("u64, 7").unwrap();
     let operand = SourceSpan::new(SourceId(1), Span::new(start, start + 3));
     assert_eq!(program.typed.builtin_operand(operand), Some(TypeId::U64));
@@ -1493,9 +1455,7 @@ fn layout_queries_follow_the_selected_declaration() {
 
     for query in [DataLayoutQueryKind::Size, DataLayoutQueryKind::Alignment] {
         let name = query.target_name();
-        let builtin =
-            parse_resolve_and_type(&format!("machine read() -> u64 {{ {name}::<u24>() }}"));
-        assert!(builtin.is_ok(), "{:?}", builtin.refusals());
+        let builtin = assert_types_ok(&format!("machine read() -> u64 {{ {name}::<u24>() }}"));
         let width = builtin
             .dense_index
             .expressions
@@ -1535,10 +1495,9 @@ fn layout_queries_follow_the_selected_declaration() {
                 .any(|row| row.route.kind == CallRouteKind::DataLayout(query))
         );
 
-        let requirement = parse_resolve_and_type(&format!(
+        let requirement = assert_types_ok(&format!(
             "data Packet {{ field: u32; }} boundary trait Measure {{ machine bytes() -> u64 reaches none ensures result == {name}::<Packet>(); }}"
         ));
-        assert!(requirement.is_ok(), "{:?}", requirement.refusals());
         let route = requirement
             .resolved
             .call_routes
@@ -1554,10 +1513,9 @@ fn layout_queries_follow_the_selected_declaration() {
             Some(typed_trees::side_table::TypeKind::Data)
         );
 
-        let local = parse_resolve_and_type(&format!(
+        let local = assert_types_ok(&format!(
             "machine {name}<T>() -> bool8 {{ true }} machine read() -> bool8 {{ {name}::<u24>() }}"
         ));
-        assert!(local.is_ok(), "{:?}", local.refusals());
         assert!(
             !local
                 .resolved
@@ -1585,13 +1543,7 @@ fn types_generics_substitution_aliases_and_arbitrary_width_ints_end_to_end() {
         }
     ";
 
-    let typed_program = parse_resolve_and_type(source);
-    assert!(
-        typed_program.is_ok(),
-        "expected clean generic resolution & typing; stage02={:?}, stage03={:?}",
-        typed_program.resolved.refusals(),
-        typed_program.refusals()
-    );
+    let typed_program = assert_types_ok(source);
 
     // Verify `boxed.item` recorded a substituted `FieldApplicationEntry` with type `i32`.
     assert!(
@@ -1607,19 +1559,12 @@ fn types_generics_substitution_aliases_and_arbitrary_width_ints_end_to_end() {
 
 #[test]
 fn case_calls_name_the_non_callable_case_before_destination_typing() {
-    let typed = parse_resolve_and_type(
+    assert_refusal_message_contains(
         "
         data Choice { case Ready; }
         machine make() -> Choice { Choice::Ready() }
     ",
-    );
-    assert!(
-        typed
-            .refusal_messages
-            .iter()
-            .any(|message| message.contains("a case is not a machine")),
-        "{:?}",
-        typed.refusal_messages
+        "a case is not a machine",
     );
 }
 
@@ -1644,13 +1589,7 @@ fn types_sum_variants_match_destructuring_and_pattern_bindings_end_to_end() {
         }
     ";
 
-    let typed_program = parse_resolve_and_type(source);
-    assert!(
-        typed_program.is_ok(),
-        "expected clean sum variant & match destructuring typing; stage02={:?}, stage03={:?}",
-        typed_program.resolved.refusals(),
-        typed_program.refusals()
-    );
+    assert_types_ok(source);
 }
 
 #[test]
@@ -1693,13 +1632,7 @@ fn types_attached_methods_multi_state_transitions_and_overloads_end_to_end() {
         }
     ";
 
-    let typed_program = parse_resolve_and_type(source);
-    assert!(
-        typed_program.is_ok(),
-        "expected clean attached methods, multi-state, and overload typing; stage02={:?}, stage03={:?}",
-        typed_program.resolved.refusals(),
-        typed_program.refusals()
-    );
+    let typed_program = assert_types_ok(source);
 
     // Both `convert(a)` and `convert(true)` should resolve to distinct overload targets.
     let mut convert_targets = Vec::new();
@@ -1738,17 +1671,11 @@ fn field_typing_preserves_all_twelve_fixed_array_layers() {
             packet.bytes[0][0][0][0][0][0][0][0][0][0][0][0]
         }
     ";
-    let program = parse_resolve_and_type(source);
-    assert!(program.is_ok(), "{:?}", program.refusals());
+    assert_types_ok(source);
 
-    let missing_index = parse_resolve_and_type(&source.replacen("[0]", "", 1));
-    assert!(
-        missing_index
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-        "{:?}",
-        missing_index.refusals()
+    assert_refuses_kind(
+        &source.replacen("[0]", "", 1),
+        TypeRefusalKind::TypeMismatch,
     );
 }
 
@@ -1783,13 +1710,7 @@ fn types_traits_conformances_domains_slices_and_arrays_end_to_end() {
         }
     ";
 
-    let typed_program = parse_resolve_and_type(source);
-    assert!(
-        typed_program.is_ok(),
-        "expected clean trait/conformance/domain/slice/array typing; stage02={:?}, stage03={:?}",
-        typed_program.resolved.refusals(),
-        typed_program.refusals()
-    );
+    assert_types_ok(source);
 }
 
 #[test]
@@ -1808,13 +1729,7 @@ fn checks_trait_coherence_missing_methods_and_signature_mismatches() {
             machine score(item: @Item) -> i32 { item.value + 1 }
         }
     ";
-    let named = parse_resolve_and_type(distinct_named_conformances);
-    assert!(
-        named.is_ok(),
-        "distinct named conformances for the same trait application are valid per spec; stage02={:?}, stage03={:?}",
-        named.resolved.refusals(),
-        named.refusals()
-    );
+    assert_types_ok(distinct_named_conformances);
 
     let missing_method = "
         data Item { value: i32; }
@@ -1823,15 +1738,7 @@ fn checks_trait_coherence_missing_methods_and_signature_mismatches() {
         }
         Missing satisfies Measure<Item> {}
     ";
-    let missing = parse_resolve_and_type(missing_method);
-    assert!(
-        missing
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
-        "expected ContractMismatch for missing required trait method, got {:?}",
-        missing.refusals()
-    );
+    assert_refuses_kind(missing_method, TypeRefusalKind::ContractMismatch);
 
     let wrong_signature = "
         data Item { value: i32; }
@@ -1842,15 +1749,7 @@ fn checks_trait_coherence_missing_methods_and_signature_mismatches() {
             machine score(item: @Item) -> bool8 { true }
         }
     ";
-    let wrong = parse_resolve_and_type(wrong_signature);
-    assert!(
-        wrong
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
-        "expected ContractMismatch for incompatible conformance method signature, got {:?}",
-        wrong.refusals()
-    );
+    assert_refuses_kind(wrong_signature, TypeRefusalKind::ContractMismatch);
 }
 
 #[test]
@@ -1858,26 +1757,15 @@ fn validates_lifetime_declarations_outlives_and_dangling_local_borrows() {
     let valid_lifetime = "
         machine pick<'a>(value: @'a i32) -> @'a i32 { value }
     ";
-    let ok_program = parse_resolve_and_type(valid_lifetime);
-    assert!(
-        ok_program.is_ok(),
-        "valid declared lifetime should type cleanly; stage02={:?}, stage03={:?}",
-        ok_program.resolved.refusals(),
-        ok_program.refusals()
-    );
+    let ok_program = assert_types_ok(valid_lifetime);
     assert!(ok_program.typed.metrics.borrow_checks >= 1);
 
     let undeclared_lifetime = "
         machine bad(value: @'missing i32) -> i32 { 0 }
     ";
-    let undeclared = parse_resolve_and_type(undeclared_lifetime);
-    assert!(
-        undeclared
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::InvalidLifetimeArgument),
-        "expected InvalidLifetimeArgument for undeclared lifetime, got {:?}",
-        undeclared.refusals()
+    assert_refuses_kind(
+        undeclared_lifetime,
+        TypeRefusalKind::InvalidLifetimeArgument,
     );
 
     let outlives_mismatch = "
@@ -1885,15 +1773,7 @@ fn validates_lifetime_declarations_outlives_and_dangling_local_borrows() {
             second
         }
     ";
-    let mismatch = parse_resolve_and_type(outlives_mismatch);
-    assert!(
-        mismatch
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::InvalidLifetimeArgument),
-        "expected InvalidLifetimeArgument for return lifetime mismatch, got {:?}",
-        mismatch.refusals()
-    );
+    assert_refuses_kind(outlives_mismatch, TypeRefusalKind::InvalidLifetimeArgument);
 
     let dangling_local = "
         machine escape<'a>() -> @'a i32 {
@@ -1901,15 +1781,7 @@ fn validates_lifetime_declarations_outlives_and_dangling_local_borrows() {
             @local_value
         }
     ";
-    let dangling = parse_resolve_and_type(dangling_local);
-    assert!(
-        dangling
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::BorrowTarget),
-        "expected BorrowTarget for returning borrow of local, got {:?}",
-        dangling.refusals()
-    );
+    assert_refuses_kind(dangling_local, TypeRefusalKind::BorrowTarget);
 }
 
 #[test]
@@ -1929,13 +1801,7 @@ fn folds_const_array_extents_and_substitutes_const_generic_buffers() {
             sized[0]
         }
     ";
-    let ok_program = parse_resolve_and_type(valid_const_extents);
-    assert!(
-        ok_program.is_ok(),
-        "const-folded array extents and Buffer<4u64> substitution should type cleanly; stage02={:?}, stage03={:?}",
-        ok_program.resolved.refusals(),
-        ok_program.refusals()
-    );
+    assert_types_ok(valid_const_extents);
 
     let mismatched_const_extent = "
         const BASE: u64 = 2u64;
@@ -1946,15 +1812,7 @@ fn folds_const_array_extents_and_substitutes_const_generic_buffers() {
             nums[0]
         }
     ";
-    let mismatch = parse_resolve_and_type(mismatched_const_extent);
-    assert!(
-        mismatch
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
-        "expected TypeMismatch when [i32; 2] is assigned to [i32; TOTAL=3], got {:?}",
-        mismatch.refusals()
-    );
+    assert_refuses_kind(mismatched_const_extent, TypeRefusalKind::TypeMismatch);
 }
 
 #[test]
@@ -1982,13 +1840,7 @@ fn resolves_and_types_data_requires_self_and_callable_data_alias_invokes() {
             invoke selected(a, b)
         }
     ";
-    let typed = parse_resolve_and_type(source);
-    assert!(
-        typed.is_ok(),
-        "data requires self/fields and callable data alias invokes should resolve and type cleanly; stage02={:?}, stage03={:?}",
-        typed.resolved.refusals(),
-        typed.refusals()
-    );
+    assert_types_ok(source);
 }
 
 #[test]
@@ -2004,22 +1856,14 @@ fn scalar_binding_arithmetic_requires_a_declared_operator() {
         let source = format!(
             "domain u64::Small; domain u64::Other; machine read(n: u64 in Small) {{ {body} }}"
         );
-        let valid = parse_resolve_and_type(&format!("{source} {addition}"));
-        assert!(valid.is_ok(), "{source}: {:?}", valid.typing_diagnostics());
+        assert_types_ok(&format!("{source} {addition}"));
         for invalid in [
             source.clone(),
             format!("{source} {}", addition.replace("Small", "Other")),
         ] {
             let typed = parse_resolve_and_type(&invalid);
             assert!(typed.resolved.is_ok(), "{invalid}");
-            assert!(
-                typed
-                    .typing_diagnostics()
-                    .iter()
-                    .any(|diagnostic| { diagnostic.message.contains("no declared `+` overload") }),
-                "{invalid}: {:?}",
-                typed.typing_diagnostics()
-            );
+            assert_program_diagnostic_contains(&typed, "no declared `+` overload");
         }
     }
 }
@@ -2033,8 +1877,7 @@ fn domain_arithmetic_keeps_the_selected_operator_result() {
         }
         machine read(left: u32 in Small, right: u32 in Small) -> u64 { left + right }
     ";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    assert_types_ok(source);
     let narrow = parse_resolve_and_type(&source.replace("-> u64 { left", "-> u32 { left"));
     assert!(
         narrow.refusals().iter().any(|refusal| {
@@ -2068,8 +1911,7 @@ fn structural_literals_need_the_field_domain_at_the_initializer() {
             typed.typing_diagnostics()
         );
         let qualified = source.replace(literal, &format!("{literal} as Cell + Recorded"));
-        let valid = parse_resolve_and_type(&qualified);
-        assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+        assert_types_ok(&qualified);
     }
 }
 
@@ -2090,12 +1932,7 @@ fn destructured_fields_retain_their_declared_domain() {
         assert!(typed.resolved.is_ok(), "{:?}", typed.resolved.refusals());
         assert_eq!(typed.is_ok(), valid, "{:?}", typed.refusals());
         if !valid {
-            assert!(
-                typed
-                    .refusals()
-                    .iter()
-                    .any(|refusal| refusal.kind == TypeRefusalKind::DomainConstraint)
-            );
+            assert_program_refuses_kind(&typed, TypeRefusalKind::DomainConstraint);
         }
     }
 }
@@ -2131,14 +1968,7 @@ fn scalar_bindings_require_the_selected_domain_at_each_write() {
         if valid {
             assert!(typed.is_ok(), "{body}: {:?}", typed.refusals());
         } else {
-            assert!(
-                typed
-                    .refusals()
-                    .iter()
-                    .any(|r| r.kind == TypeRefusalKind::DomainConstraint),
-                "{body}: {:?}",
-                typed.refusals()
-            );
+            assert_program_refuses_kind(&typed, TypeRefusalKind::DomainConstraint);
         }
     }
 }
@@ -2197,19 +2027,10 @@ fn cast_uses_the_declared_collection_carrier() {
             let raw: [u8; 2] = a as -Pair;
         }
     "#;
-    let valid = parse_resolve_and_type(source);
-    assert!(
-        valid.is_ok(),
-        "{:?} {:?}",
-        valid.resolved.refusals(),
-        valid.refusals()
-    );
-    let wrong_width = parse_resolve_and_type(&source.replace("\"ab\"", "\"abc\""));
-    assert!(
-        wrong_width
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::TypeMismatch)
+    assert_types_ok(source);
+    assert_refuses_kind(
+        &source.replace("\"ab\"", "\"abc\""),
+        TypeRefusalKind::TypeMismatch,
     );
     for invalid in [
         source.replace("[u8; 2]::Pair", "[u8; 3]::Pair"),
@@ -2217,15 +2038,7 @@ fn cast_uses_the_declared_collection_carrier() {
         source.replace("[u8]::Pair", "[u16]::Pair"),
         source.replace("as +Pair", "as +Unknown"),
     ] {
-        let typed = parse_resolve_and_type(&invalid);
-        assert!(
-            typed
-                .refusals()
-                .iter()
-                .any(|r| r.kind == TypeRefusalKind::InvalidCast),
-            "{invalid}: {:?}",
-            typed.refusals()
-        );
+        assert_refuses_kind(&invalid, TypeRefusalKind::InvalidCast);
     }
 }
 
@@ -2247,13 +2060,7 @@ fn types_collection_length_and_domain_entry_exit_casts() {
             5u64 - (value as -Small)
         }
     ";
-    let typed = parse_resolve_and_type(source);
-    assert!(
-        typed.is_ok(),
-        "slice/array .length and domain entry/exit casts should type cleanly; stage02={:?}, stage03={:?}",
-        typed.resolved.refusals(),
-        typed.refusals()
-    );
+    assert_types_ok(source);
 }
 
 #[test]
@@ -2283,13 +2090,7 @@ fn types_named_conformance_coherence_and_member_selectors() {
             invoke first(60u64, 40u64) + invoke second(60u64, 40u64)
         }
     ";
-    let typed = parse_resolve_and_type(source);
-    assert!(
-        typed.is_ok(),
-        "distinct named conformances and conformance member selectors should type cleanly; stage02={:?}, stage03={:?}",
-        typed.resolved.refusals(),
-        typed.refusals()
-    );
+    assert_types_ok(source);
 }
 
 #[test]
@@ -2315,13 +2116,7 @@ fn types_range_slicing_generic_index_bounds_and_discard_assignments() {
             prefix + suffix
         }
     ";
-    let typed = parse_resolve_and_type(source);
-    assert!(
-        typed.is_ok(),
-        "range slicing, generic index bounds, and discard assignments should type cleanly; stage02={:?}, stage03={:?}",
-        typed.resolved.refusals(),
-        typed.refusals()
-    );
+    assert_types_ok(source);
 }
 
 fn parse_resolve_and_type_with_bundled_core(
@@ -2432,14 +2227,7 @@ fn qualified_cases_keep_their_declaring_package_across_import_aliases() {
     assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
     let wrong = check(&source.replace("|values|::Nat::Succ", "Nat::Succ"));
     assert!(wrong.resolved.is_ok(), "{:?}", wrong.resolved.refusals());
-    assert!(
-        wrong
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-        "{:?}",
-        wrong.typing_diagnostics()
-    );
+    assert_program_refuses_kind(&wrong, TypeRefusalKind::TypeMismatch);
 }
 
 #[test]
@@ -2449,14 +2237,7 @@ fn expected_type_cannot_retarget_a_namesake_case() {
         let source =
             format!("{definition} machine read() -> Reading {{ |sensor|::{constructor} }}");
         let wrong = type_with_sensor_import(&source, definition);
-        assert!(
-            wrong
-                .refusals()
-                .iter()
-                .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-            "{source}: {:?}",
-            wrong.typing_diagnostics()
-        );
+        assert_program_refuses_kind(&wrong, TypeRefusalKind::TypeMismatch);
     }
 }
 
@@ -2474,14 +2255,7 @@ fn a_destructure_cannot_select_another_packages_case() {
         &source.replace("Reading::Sample", "|sensor|::Reading::Sample"),
         definition,
     );
-    assert!(
-        wrong
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-        "{:?}",
-        wrong.typing_diagnostics()
-    );
+    assert_program_refuses_kind(&wrong, TypeRefusalKind::TypeMismatch);
 }
 
 #[test]
@@ -2516,14 +2290,7 @@ fn qualified_constructor_argument_keeps_the_imported_type_over_a_local_namesake(
             "{:?}",
             rejected.resolved.refusals()
         );
-        assert!(
-            rejected
-                .refusals()
-                .iter()
-                .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-            "{wrong} must reject the local type: {:?}",
-            rejected.refusals()
-        );
+        assert_program_refuses_kind(&rejected, TypeRefusalKind::TypeMismatch);
     }
 }
 
@@ -2597,16 +2364,7 @@ fn refuses_domain_membership_on_mismatched_carrier_type() {
             narrow in Small
         }
     ";
-    let typed_invalid = parse_resolve_and_type(invalid);
-    assert!(
-        typed_invalid
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
-        "narrow: u8 in u16::Small must fail closed with TypeMismatch, got stage02={:?}, stage03={:?}",
-        typed_invalid.resolved.refusals(),
-        typed_invalid.refusals()
-    );
+    let typed_invalid = assert_refuses_kind(invalid, TypeRefusalKind::TypeMismatch);
     let diagnostics = typed_invalid.typing_diagnostics();
     assert!(
         diagnostics.iter().any(|diagnostic| {
@@ -2637,13 +2395,7 @@ fn refuses_domain_membership_on_mismatched_carrier_type() {
             exact in Small
         }
     ";
-    let typed_valid = parse_resolve_and_type(valid);
-    assert!(
-        typed_valid.is_ok(),
-        "exact: u16 in u16::Small must type cleanly, got stage02={:?}, stage03={:?}",
-        typed_valid.resolved.refusals(),
-        typed_valid.refusals()
-    );
+    assert_types_ok(valid);
 }
 
 #[test]
@@ -2676,13 +2428,7 @@ fn types_const_generic_callables_and_boundary_trait_static_calls() {
             c
         }
     ";
-    let typed = parse_resolve_and_type(source);
-    assert!(
-        typed.is_ok(),
-        "const generic callable, boundary trait static call, and alpha-renamed conformance method must type cleanly, got stage02={:?}, stage03={:?}",
-        typed.resolved.refusals(),
-        typed.refusals()
-    );
+    assert_types_ok(source);
 }
 
 #[test]
@@ -2699,13 +2445,7 @@ fn types_const_generic_array_extents_and_cross_width_integer_comparisons() {
             items[Index]
         }
     ";
-    let typed = parse_resolve_and_type(source);
-    assert!(
-        typed.is_ok(),
-        "const-generic array extent and cross-width integer comparison must type cleanly, got stage02={:?}, stage03={:?}",
-        typed.resolved.refusals(),
-        typed.refusals()
-    );
+    assert_types_ok(source);
     let signed = parse_resolve_and_type(
         "
         boundary trait CText {
@@ -2714,12 +2454,7 @@ fn types_const_generic_array_extents_and_cross_width_integer_comparisons() {
     ",
     );
     assert!(signed.resolved.is_ok(), "{:?}", signed.resolved.refusals());
-    assert!(
-        signed
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidArrayExtent)
-    );
+    assert_program_refuses_kind(&signed, TypeRefusalKind::InvalidArrayExtent);
 }
 
 #[test]
@@ -2736,13 +2471,7 @@ fn string_literal_coerces_to_byte_slice_and_refuses_anonymous_borrow_lifetime_le
             bytes[0]
         }
     "#;
-    let typed_valid = parse_resolve_and_type(valid);
-    assert!(
-        typed_valid.is_ok(),
-        "string literal -> @[u8] / @'name [u8] must type cleanly, got stage02={:?}, stage03={:?}",
-        typed_valid.resolved.refusals(),
-        typed_valid.refusals()
-    );
+    assert_types_ok(valid);
 
     let invalid = r#"
         machine leak<'name>(text: @[u8]) -> @'name [u8] { text }
@@ -2751,16 +2480,7 @@ fn string_literal_coerces_to_byte_slice_and_refuses_anonymous_borrow_lifetime_le
             _ = leak(s);
         }
     "#;
-    let typed_invalid = parse_resolve_and_type(invalid);
-    assert!(
-        typed_invalid
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::InvalidLifetimeArgument),
-        "returning anonymous input borrow at caller-chosen lifetime 'name must be refused, got stage02={:?}, stage03={:?}",
-        typed_invalid.resolved.refusals(),
-        typed_invalid.refusals()
-    );
+    assert_refuses_kind(invalid, TypeRefusalKind::InvalidLifetimeArgument);
 }
 
 #[test]
@@ -2776,12 +2496,7 @@ fn returned_call_borrows_follow_the_actual_arguments() {
             let typed = parse_resolve_and_type(&source);
             assert_eq!(typed.is_ok(), accepted, "{source} {:?}", typed.refusals());
             if !accepted {
-                assert!(
-                    typed
-                        .refusals()
-                        .iter()
-                        .any(|r| r.kind == TypeRefusalKind::InvalidLifetimeArgument)
-                );
+                assert_program_refuses_kind(&typed, TypeRefusalKind::InvalidLifetimeArgument);
             }
         }
     }
@@ -2796,37 +2511,22 @@ fn forward_calls_check_the_selected_overloads_shared_lifetime() {
         machine pick(value: bool8) -> bool8 { value }
         machine pick<'shared>(first: @'shared u32, second: @'shared u32) -> @'shared u32 { first }
     ";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    assert_types_ok(source);
     let invalid =
         parse_resolve_and_type(&source.replace("pick(first, first)", "pick(first, second)"));
     assert!(invalid.resolved.is_ok());
-    assert!(
-        invalid
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
-        "{:?}",
-        invalid.typing_diagnostics()
-    );
+    assert_program_refuses_kind(&invalid, TypeRefusalKind::InvalidLifetimeArgument);
 }
 
 #[test]
 fn all_inputs_to_a_forwarded_lifetime_must_outlive_the_result() {
-    let typed = parse_resolve_and_type(
+    assert_refuses_kind(
         r#"
         machine keep<'a>(x: @'a u32) -> @'a u32 { x }
         machine pick<'a>(x: @'a u32, y: @'a u32) -> @'a u32 { x }
         machine leak<'a, 'b>(x: @'a u32, y: @'b u32) -> @'a u32 { keep(pick(x, y)) }
     "#,
-    );
-    assert!(
-        typed
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::InvalidLifetimeArgument),
-        "{:?}",
-        typed.refusals()
+        TypeRefusalKind::InvalidLifetimeArgument,
     );
 }
 
@@ -2927,14 +2627,7 @@ fn refined_effects_check_only_the_written_axis_and_selected_method() {
                 typed.refusals()
             );
         } else {
-            assert!(
-                typed
-                    .refusals()
-                    .iter()
-                    .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
-                "{clause}: {:?}",
-                typed.refusals()
-            );
+            assert_program_refuses_kind(&typed, TypeRefusalKind::ContractMismatch);
         }
     }
 }
@@ -2955,16 +2648,7 @@ fn enforces_blocks_false_trait_refinement_and_types_atomics_and_const_trait_para
         ApplicationLog satisfies RequiresLocal<Selected> {}
         machine main() {}
     ";
-    let typed_invalid = parse_resolve_and_type(invalid_blocks);
-    assert!(
-        typed_invalid
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
-        "blocking Selected supplied for blocks-false LocalLogger must fail closed with ContractMismatch, got stage02={:?}, stage03={:?}",
-        typed_invalid.resolved.refusals(),
-        typed_invalid.refusals()
-    );
+    assert_refuses_kind(invalid_blocks, TypeRefusalKind::ContractMismatch);
 
     let valid = "
         trait Logger {
@@ -2993,13 +2677,7 @@ fn enforces_blocks_false_trait_refinement_and_types_atomics_and_const_trait_para
             main.cell32.fetch_or(5, ReceivePublish)
         }
     ";
-    let typed_valid = parse_resolve_and_type(valid);
-    assert!(
-        typed_valid.is_ok(),
-        "non-blocking Selected, const trait param call, atomics, and size_of must type cleanly, got stage02={:?}, stage03={:?}",
-        typed_valid.resolved.refusals(),
-        typed_valid.refusals()
-    );
+    assert_types_ok(valid);
 }
 
 #[test]
@@ -3053,21 +2731,10 @@ fn record_destination_keeps_the_public_type_after_a_package_witness() {
             tagged.tag
         }
     "#;
-    let program = parse_resolve_and_type(source);
-    assert!(
-        program.is_ok(),
-        "{:?} {:?}",
-        program.resolved.refusals(),
-        program.refusals()
-    );
-    let wrong_tag = parse_resolve_and_type(&source.replace("tag: 42", "tag: true"));
-    assert!(
-        wrong_tag
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-        "{:?}",
-        wrong_tag.refusals()
+    assert_types_ok(source);
+    assert_refuses_kind(
+        &source.replace("tag: 42", "tag: true"),
+        TypeRefusalKind::TypeMismatch,
     );
 }
 
@@ -3078,8 +2745,7 @@ fn field_substitution_skips_the_package_witness_before_a_public_parameter() {
         machine inspect(named: @Tagged<some Payload, u32>) -> u32 { named.tag }
         machine inspect_plain(plain: @Tagged<u32>) -> u32 { plain.tag }
     "#;
-    let program = parse_resolve_and_type(source);
-    assert!(program.is_ok(), "{:?}", program.refusals());
+    let program = assert_types_ok(source);
     let mut accesses = program
         .ast
         .expressions
@@ -3090,7 +2756,7 @@ fn field_substitution_skips_the_package_witness_before_a_public_parameter() {
     assert_eq!(accesses.next(), Some(Some(TypeId::U32)));
     assert_eq!(accesses.next(), None);
     // Const binders are registered after type binders, even when written first.
-    let mixed = parse_resolve_and_type(
+    assert_types_ok(
         r#"
         data SizedTag<'source, const Count: u64, some Storage, Tag> {
             state: @'source Storage;
@@ -3100,18 +2766,9 @@ fn field_substitution_skips_the_package_witness_before_a_public_parameter() {
         machine inspect(named: @SizedTag<4, some Payload, u32>) -> u32 { named.tag }
         "#,
     );
-    assert!(
-        mixed.is_ok(),
-        "{:?} {:?}",
-        mixed.resolved.refusals(),
-        mixed.refusals()
-    );
-    let wrong_return = parse_resolve_and_type(&source.replace("-> u32", "-> bool8"));
-    assert!(
-        wrong_return
-            .refusals()
-            .iter()
-            .any(|failure| failure.kind == TypeRefusalKind::TypeMismatch)
+    assert_refuses_kind(
+        &source.replace("-> u32", "-> bool8"),
+        TypeRefusalKind::TypeMismatch,
     );
 }
 
@@ -3143,7 +2800,7 @@ fn undeclared_types_point_to_the_written_name_without_arguments() {
 fn named_openings_keep_the_package_type_and_bind_the_witness_separately() {
     use syntax_trees::types::TypeReferenceNode;
 
-    let program = parse_resolve_and_type(
+    let program = assert_types_ok(
         r#"
         data Reader<'source, some Storage> { state: @'source Storage; }
         data Tagged<'source, some Storage, Tag> { state: @'source Storage; tag: Tag; }
@@ -3152,12 +2809,6 @@ fn named_openings_keep_the_package_type_and_bind_the_witness_separately() {
             tagged: @Tagged<u32>, named: @Tagged<some Payload, u32>
         ) {}
         "#,
-    );
-    assert!(
-        program.is_ok(),
-        "resolution={:?}, typing={:?}",
-        program.resolved.refusals(),
-        program.refusals()
     );
     let references = &program.ast.type_references;
     let items = &program.ast.items;
@@ -3193,12 +2844,7 @@ fn named_openings_keep_the_package_type_and_bind_the_witness_separately() {
         "#,
     );
     assert!(missing_tag.resolved.refusals().is_empty());
-    assert!(
-        missing_tag
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::ArityMismatch)
-    );
+    assert_program_refuses_kind(&missing_tag, TypeRefusalKind::ArityMismatch);
 }
 
 #[test]
@@ -3224,13 +2870,7 @@ fn types_generic_atomic_callable_alias_and_inherited_default_and_refuses_mismatc
             prior
         }
     ";
-    let typed_valid = parse_resolve_and_type(valid);
-    assert!(
-        typed_valid.is_ok(),
-        "Atomic<T>, callable alias field, and inherited trait default must type cleanly, got stage02={:?}, stage03={:?}",
-        typed_valid.resolved.refusals(),
-        typed_valid.refusals()
-    );
+    assert_types_ok(valid);
 
     let invalid = "
         data Box<T> { value: T; }
@@ -3240,16 +2880,7 @@ fn types_generic_atomic_callable_alias_and_inherited_default_and_refuses_mismatc
             take_u16(b)
         }
     ";
-    let typed_invalid = parse_resolve_and_type(invalid);
-    assert!(
-        typed_invalid
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
-        "Box<u8> passed to Box<u16> must fail closed with TypeMismatch, got stage02={:?}, stage03={:?}",
-        typed_invalid.resolved.refusals(),
-        typed_invalid.refusals()
-    );
+    assert_refuses_kind(invalid, TypeRefusalKind::TypeMismatch);
 }
 
 #[test]
@@ -3301,13 +2932,7 @@ fn types_trait_projection_recast_unbounded_ints_width_generics_and_case_equation
             address_of(@observed)
         }
     ";
-    let typed_valid = parse_resolve_and_type(valid);
-    assert!(
-        typed_valid.is_ok(),
-        "trait projection, recast, unbounded i/u, u<N>, case type equations, nested lifetimes, and address_of must type cleanly, got stage02={:?}, stage03={:?}",
-        typed_valid.resolved.refusals(),
-        typed_valid.refusals()
-    );
+    assert_types_ok(valid);
 
     // Negative twin: without a `requires (self in Unconstrained::Integer) && T == i32` equation,
     // returning `i32` for `-> T` must still fail closed with TypeMismatch.
@@ -3323,16 +2948,7 @@ fn types_trait_projection_recast_unbounded_ints_width_generics_and_case_equation
             }
         }
     ";
-    let typed_invalid = parse_resolve_and_type(invalid_unconstrained);
-    assert!(
-        typed_invalid
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
-        "returning i32 for unconstrained generic T must fail closed with TypeMismatch, got stage02={:?}, stage03={:?}",
-        typed_invalid.resolved.refusals(),
-        typed_invalid.refusals()
-    );
+    assert_refuses_kind(invalid_unconstrained, TypeRefusalKind::TypeMismatch);
 }
 
 #[test]
@@ -3376,13 +2992,7 @@ fn types_alias_variants_float_from_int_slice_str_eq_borrow_literals_and_requires
             }
         }
     ";
-    let typed_valid = parse_resolve_and_type(valid);
-    assert!(
-        typed_valid.is_ok(),
-        "alias variants, untyped int->float, @[u8]==str, borrow literals, partial const generic calls, and requires type dispatch must type cleanly, got stage02={:?}, stage03={:?}",
-        typed_valid.resolved.refusals(),
-        typed_valid.refusals()
-    );
+    assert_types_ok(valid);
 
     // Negative twin: without `requires Kind == u32`, passing `@mutable Kind` to `@mutable u32`
     // must fail closed with TypeMismatch.
@@ -3390,16 +3000,7 @@ fn types_alias_variants_float_from_int_slice_str_eq_borrow_literals_and_requires
         machine inc32(v: @mutable u32) { $v = $v + 1u32; }
         machine bad_inc<Kind>(v: @mutable Kind) { inc32(v); }
     ";
-    let typed_invalid = parse_resolve_and_type(invalid);
-    assert!(
-        typed_invalid
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
-        "passing @mutable Kind to @mutable u32 without requires constraint must fail closed, got stage02={:?}, stage03={:?}",
-        typed_invalid.resolved.refusals(),
-        typed_invalid.refusals()
-    );
+    assert_refuses_kind(invalid, TypeRefusalKind::TypeMismatch);
 }
 
 #[test]
@@ -3409,8 +3010,7 @@ fn address_distance_preserves_operands_and_bound_is_proof_only() {
             requires address::Bound == 18446744073709551616
         { end - start }
     ";
-    let typed = parse_resolve_and_type(source);
-    assert!(typed.is_ok(), "{:?}", typed.refusals());
+    assert_types_ok(source);
     for (wrong, expected) in [
         (
             source.replace("-> u64", "-> address"),
@@ -3475,12 +3075,7 @@ fn atomic_result_comes_from_the_callers_dependency_scope() {
         }
     }
     let ambiguous = type_resolved_syntax_program(resolved.clone());
-    assert!(
-        ambiguous
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::UndeclaredType)
-    );
+    assert_program_refuses_kind(&ambiguous, TypeRefusalKind::UndeclaredType);
     resolved.side_table.build_sources.push(SourceId(2));
     let typed = type_resolved_syntax_program(resolved);
     assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
@@ -3508,23 +3103,9 @@ fn atomic_exchange_results_follow_installed_declarations() {
         assert!(typed.is_ok(), "{method}: {:?}", typed.refusals());
         let wrong = source.replace(&format!("-> {result}<u64>"), "-> bool8");
         let rejected = type_fixture(&wrong, true);
-        assert!(
-            rejected
-                .refusals()
-                .iter()
-                .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
-            "{method}: {:?}",
-            rejected.refusals()
-        );
+        assert_program_refuses_kind(&rejected, TypeRefusalKind::TypeMismatch);
         let uninstalled = type_fixture(&source, false);
-        assert!(
-            uninstalled
-                .refusals()
-                .iter()
-                .any(|r| r.kind == TypeRefusalKind::UndeclaredType),
-            "{method}: {:?}",
-            uninstalled.refusals()
-        );
+        assert_program_refuses_kind(&uninstalled, TypeRefusalKind::UndeclaredType);
     }
 }
 
@@ -3580,10 +3161,7 @@ fn types_address_offset_old_contract_layout_storage_atomic_once_and_lexicographi
             machine done(v: u64) -> u64 { v }
         }
     ";
-    assert!(
-        !parse_resolve_and_type(valid).is_ok(),
-        "user names cannot grant intrinsic conversions"
-    );
+    assert_typing_fails(valid);
     let typed_valid = type_fixture(valid, true);
     assert!(
         typed_valid.is_ok(),
@@ -3603,16 +3181,7 @@ fn types_address_offset_old_contract_layout_storage_atomic_once_and_lexicographi
             outcome
         }
     ";
-    let typed_invalid = parse_resolve_and_type(invalid);
-    assert!(
-        typed_invalid
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
-        "non-diverging block without tail returning Unit for u64 must fail closed, got stage02={:?}, stage03={:?}",
-        typed_invalid.resolved.refusals(),
-        typed_invalid.refusals()
-    );
+    assert_refuses_kind(invalid, TypeRefusalKind::TypeMismatch);
 }
 
 #[test]
@@ -3644,13 +3213,7 @@ fn disambiguates_lifetime_parameterized_and_distinct_arity_machine_overloads() {
             emit(1u64) + emit(2u64, 3u64)
         }
     ";
-    let typed_valid = parse_resolve_and_type(valid);
-    assert!(
-        typed_valid.is_ok(),
-        "lifetime-parameterized and distinct-arity overloads must disambiguate cleanly, got stage02={:?}, stage03={:?}",
-        typed_valid.resolved.refusals(),
-        typed_valid.refusals()
-    );
+    assert_types_ok(valid);
 
     // Negative twin: calling an overloaded machine with an unsupported arity must still refuse.
     let invalid = "
@@ -3658,16 +3221,7 @@ fn disambiguates_lifetime_parameterized_and_distinct_arity_machine_overloads() {
         machine emit(a: u64, b: u64) -> u64 { a + b }
         machine main() -> u64 { emit(1u64, 2u64, 3u64) }
     ";
-    let typed_invalid = parse_resolve_and_type(invalid);
-    assert!(
-        typed_invalid
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::ArityMismatch),
-        "calling overloaded machine with unsupported arity must fail closed with ArityMismatch, got stage02={:?}, stage03={:?}",
-        typed_invalid.resolved.refusals(),
-        typed_invalid.refusals()
-    );
+    assert_refuses_kind(invalid, TypeRefusalKind::ArityMismatch);
 }
 
 #[test]
@@ -3695,13 +3249,7 @@ fn types_str_indexing_never_data_float_literal_unification_and_nested_shadowing(
             }
         }
     ";
-    let typed_valid = parse_resolve_and_type(valid);
-    assert!(
-        typed_valid.is_ok(),
-        "Str indexing, uninhabited data Never, UntypedInt/Float binary ops, and nested machine shadowing must type cleanly, got stage02={:?}, stage03={:?}",
-        typed_valid.resolved.refusals(),
-        typed_valid.refusals()
-    );
+    assert_types_ok(valid);
 
     // Negative twin: an inhabited empty-looking struct not named Never must still fail TypeMismatch.
     let invalid = "
@@ -3709,16 +3257,7 @@ fn types_str_indexing_never_data_float_literal_unification_and_nested_shadowing(
         machine produce() -> UnitLike { UnitLike { value: 1u64 } }
         machine bad() -> f64 { produce() }
     ";
-    let typed_invalid = parse_resolve_and_type(invalid);
-    assert!(
-        typed_invalid
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
-        "returning an inhabited Data type where f64 is expected must still refuse with TypeMismatch, got stage02={:?}, stage03={:?}",
-        typed_invalid.resolved.refusals(),
-        typed_invalid.refusals()
-    );
+    assert_refuses_kind(invalid, TypeRefusalKind::TypeMismatch);
 }
 
 #[test]
@@ -3766,13 +3305,7 @@ fn types_float_type_equations_contract_separate_struct_inference_and_machine_sig
             check_sep(1u64, 2u64) + separate(1u64, 2u64, 3u64, 4u64)
         }
     ";
-    let typed_valid = parse_resolve_and_type(valid);
-    assert!(
-        typed_valid.is_ok(),
-        "requires T == f32, contract separate(a, b), generic StructLiteral inference, and dependent Machine signature must type cleanly, got stage02={:?}, stage03={:?}",
-        typed_valid.resolved.refusals(),
-        typed_valid.refusals()
-    );
+    assert_types_ok(valid);
 
     // Negative twin: a machine with an incompatible parameter type must still be refused.
     let invalid = "
@@ -3781,16 +3314,7 @@ fn types_float_type_equations_contract_separate_struct_inference_and_machine_sig
         machine accept_row(callback: RowFn) -> u32 { callback(1u32) }
         machine main() -> u32 { accept_row(wrong_row) }
     ";
-    let typed_invalid = parse_resolve_and_type(invalid);
-    assert!(
-        typed_invalid
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
-        "passing a machine with mismatched parameter type must fail closed with TypeMismatch, got stage02={:?}, stage03={:?}",
-        typed_invalid.resolved.refusals(),
-        typed_invalid.refusals()
-    );
+    assert_refuses_kind(invalid, TypeRefusalKind::TypeMismatch);
 }
 
 fn unescape_prelude_string_literal(raw: &str) -> String {
@@ -4022,29 +3546,51 @@ fn side_table_types_samples_build_omg_sweep() {
         loaded_paths.push(path_buf);
     }
 
-    let mut pending_imports = Vec::new();
-    if let Some(syntax) = base_syntax.as_ref() {
-        for &item_handle in syntax.root_item_handles() {
-            if let Item::Use(use_item) = syntax.root_item(item_handle) {
-                let root = use_item.root.as_ref().map(|r| r.as_str(syntax));
-                let components: Vec<String> = syntax
+    let enqueue_build_imports = |trees: &syntax_trees::SyntaxTrees,
+                                 importer_root: &std::path::Path,
+                                 origin: source_admission::SourceOrigin,
+                                 scope: source_provenance::DependencyScope,
+                                 queue: &mut Vec<(
+        PathBuf,
+        PathBuf,
+        source_admission::SourceOrigin,
+        source_provenance::DependencyScope,
+    )>| {
+        for &item_handle in trees.root_item_handles() {
+            if let Item::Use(use_item) = trees.root_item(item_handle) {
+                let root = use_item
+                    .root
+                    .as_ref()
+                    .map(|root_ident| root_ident.as_str(trees));
+                let components: Vec<String> = trees
                     .items
                     .identifier_path_members(use_item.components)
                     .iter()
-                    .map(|c| c.as_str(syntax).to_owned())
+                    .map(|component| component.as_str(trees).to_owned())
                     .collect();
                 if let Some(found) = resolve_build_import_file(
                     &repo_root,
-                    &repo_root,
-                    source_admission::SourceOrigin::Toolchain,
-                    source_provenance::DependencyScope::Build,
+                    importer_root,
+                    origin,
+                    scope,
                     root,
                     &components,
                 ) {
-                    pending_imports.push(found);
+                    queue.push(found);
                 }
             }
         }
+    };
+
+    let mut pending_imports = Vec::new();
+    if let Some(syntax) = base_syntax.as_ref() {
+        enqueue_build_imports(
+            syntax,
+            &repo_root,
+            source_admission::SourceOrigin::Toolchain,
+            source_provenance::DependencyScope::Build,
+            &mut pending_imports,
+        );
     }
     while let Some((file_path, pkg_root, origin, scope)) = pending_imports.pop() {
         if loaded_paths.contains(&file_path) {
@@ -4070,31 +3616,11 @@ fn side_table_types_samples_build_omg_sweep() {
         base_page += 1;
         let mut trees = syntax_trees::SyntaxTrees::new_with_generation(source_id, base_page);
         source_parser::parse_into(&mut trees, source_id, &tokens).expect("parse core prelude dep");
-        for &item_handle in trees.root_item_handles() {
-            if let Item::Use(use_item) = trees.root_item(item_handle) {
-                let root = use_item.root.as_ref().map(|r| r.as_str(&trees));
-                let components: Vec<String> = trees
-                    .items
-                    .identifier_path_members(use_item.components)
-                    .iter()
-                    .map(|c| c.as_str(&trees).to_owned())
-                    .collect();
-                let importer_root = file_path
-                    .ancestors()
-                    .find(|dir| *dir == pkg_root.as_path())
-                    .unwrap_or(&pkg_root);
-                if let Some(found) = resolve_build_import_file(
-                    &repo_root,
-                    importer_root,
-                    origin,
-                    scope,
-                    root,
-                    &components,
-                ) {
-                    pending_imports.push(found);
-                }
-            }
-        }
+        let importer_root = file_path
+            .ancestors()
+            .find(|dir| *dir == pkg_root.as_path())
+            .unwrap_or(&pkg_root);
+        enqueue_build_imports(&trees, importer_root, origin, scope, &mut pending_imports);
         let existing = base_syntax.as_mut().expect("base syntax");
         existing.adopt_page(trees);
         loaded_paths.push(file_path);
@@ -4139,27 +3665,13 @@ fn side_table_types_samples_build_omg_sweep() {
             continue;
         }
         let mut import_queue = Vec::new();
-        for &item_handle in build_trees.root_item_handles() {
-            if let Item::Use(use_item) = build_trees.root_item(item_handle) {
-                let root = use_item.root.as_ref().map(|r| r.as_str(&build_trees));
-                let components: Vec<String> = build_trees
-                    .items
-                    .identifier_path_members(use_item.components)
-                    .iter()
-                    .map(|c| c.as_str(&build_trees).to_owned())
-                    .collect();
-                if let Some(found) = resolve_build_import_file(
-                    &repo_root,
-                    sample_dir,
-                    source_admission::SourceOrigin::User,
-                    source_provenance::DependencyScope::Build,
-                    root,
-                    &components,
-                ) {
-                    import_queue.push(found);
-                }
-            }
-        }
+        enqueue_build_imports(
+            &build_trees,
+            sample_dir,
+            source_admission::SourceOrigin::User,
+            source_provenance::DependencyScope::Build,
+            &mut import_queue,
+        );
         syntax.adopt_page(build_trees);
         sample_loaded.push(build_path.clone());
 
@@ -4189,27 +3701,7 @@ fn side_table_types_samples_build_omg_sweep() {
             if source_parser::parse_into(&mut parsed_trees, source_id, &tokens).is_err() {
                 continue;
             }
-            for &item_handle in parsed_trees.root_item_handles() {
-                if let Item::Use(use_item) = parsed_trees.root_item(item_handle) {
-                    let root = use_item.root.as_ref().map(|r| r.as_str(&parsed_trees));
-                    let components: Vec<String> = parsed_trees
-                        .items
-                        .identifier_path_members(use_item.components)
-                        .iter()
-                        .map(|c| c.as_str(&parsed_trees).to_owned())
-                        .collect();
-                    if let Some(found) = resolve_build_import_file(
-                        &repo_root,
-                        &pkg_root,
-                        origin,
-                        scope,
-                        root,
-                        &components,
-                    ) {
-                        import_queue.push(found);
-                    }
-                }
-            }
+            enqueue_build_imports(&parsed_trees, &pkg_root, origin, scope, &mut import_queue);
             syntax.adopt_page(parsed_trees);
             sample_loaded.push(file_path);
         }
@@ -4310,10 +3802,7 @@ fn types_accessor_layout_storage_and_reflect_parameter_and_refuses_mismatch() {
             info.index
         }
     ";
-    assert!(
-        !parse_resolve_and_type(valid).is_ok(),
-        "user names cannot grant intrinsic conversions"
-    );
+    assert_typing_fails(valid);
     let typed_valid = type_fixture(valid, true);
     assert!(
         typed_valid.is_ok(),
@@ -4339,15 +3828,7 @@ fn types_accessor_layout_storage_and_reflect_parameter_and_refuses_mismatch() {
         machine bad(x: u64) -> u8 { read_field::<Accessor<u8>, u8>(@x) }
     ";
     let typed_invalid = type_fixture(invalid, true);
-    assert!(
-        typed_invalid
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
-        "borrowing u64 for @Accessor<u8> must fail closed with TypeMismatch, got stage02={:?}, stage03={:?}",
-        typed_invalid.resolved.refusals(),
-        typed_invalid.refusals()
-    );
+    assert_program_refuses_kind(&typed_invalid, TypeRefusalKind::TypeMismatch);
 }
 
 #[test]
@@ -4363,13 +3844,7 @@ fn enforces_positional_implementation_binder_and_nominal_callback_satisfies_cont
         Chosen satisfies Carrier<u64, Seven, i32> {}
         machine main() -> u64 { Chosen::floor() }
     ";
-    let typed_binder_valid = parse_resolve_and_type(binder_valid);
-    assert!(
-        typed_binder_valid.is_ok(),
-        "valid positional implementation binder must pass Stage 03, got stage02={:?}, stage03={:?}",
-        typed_binder_valid.resolved.refusals(),
-        typed_binder_valid.refusals()
-    );
+    assert_types_ok(binder_valid);
 
     let binder_invalid = "
         trait Reading { machine floor() -> u64; }
@@ -4381,16 +3856,7 @@ fn enforces_positional_implementation_binder_and_nominal_callback_satisfies_cont
         Chosen satisfies Carrier<u64, Other, i32> {}
         machine main() -> u64 { Chosen::floor() }
     ";
-    let typed_binder_invalid = parse_resolve_and_type(binder_invalid);
-    assert!(
-        typed_binder_invalid
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
-        "mismatched positional implementation binder must refuse with ContractMismatch, got stage02={:?}, stage03={:?}",
-        typed_binder_invalid.resolved.refusals(),
-        typed_binder_invalid.refusals()
-    );
+    assert_refuses_kind(binder_invalid, TypeRefusalKind::ContractMismatch);
 
     // 2. Nominal callback `satisfies`: positive (`bump satisfies StepContract::step`) passes,
     //    negative (`noise` without `satisfies`) fails closed with `ContractMismatch`.
@@ -4400,13 +3866,7 @@ fn enforces_positional_implementation_binder_and_nominal_callback_satisfies_cont
         machine walk<const Step: StepContract::step>(value: u64) -> u64 { Step(value) }
         machine main() -> u64 { walk::<bump>(35u64) }
     ";
-    let typed_callback_valid = parse_resolve_and_type(callback_valid);
-    assert!(
-        typed_callback_valid.is_ok(),
-        "nominal callback satisfying StepContract::step must pass Stage 03, got stage02={:?}, stage03={:?}",
-        typed_callback_valid.resolved.refusals(),
-        typed_callback_valid.refusals()
-    );
+    assert_types_ok(callback_valid);
 
     let callback_invalid = "
         trait StepContract { machine step(value: u64) -> u64; }
@@ -4414,16 +3874,7 @@ fn enforces_positional_implementation_binder_and_nominal_callback_satisfies_cont
         machine walk<const Step: StepContract::step>(value: u64) -> u64 { Step(value) }
         machine main() -> u64 { walk::<noise>(35u64) }
     ";
-    let typed_callback_invalid = parse_resolve_and_type(callback_invalid);
-    assert!(
-        typed_callback_invalid
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
-        "nominal callback lacking satisfies clause must refuse with ContractMismatch, got stage02={:?}, stage03={:?}",
-        typed_callback_invalid.resolved.refusals(),
-        typed_callback_invalid.refusals()
-    );
+    assert_refuses_kind(callback_invalid, TypeRefusalKind::ContractMismatch);
 }
 
 #[test]
@@ -4437,13 +3888,7 @@ fn types_forward_declared_trait_conformance_and_refuses_signature_mismatch() {
             machine plan(x: u64) -> Plan;
         }
     ";
-    let typed_valid = parse_resolve_and_type(valid);
-    assert!(
-        typed_valid.is_ok(),
-        "conformance before forward-declared trait in the same file must type cleanly, got stage02={:?}, stage03={:?}",
-        typed_valid.resolved.refusals(),
-        typed_valid.refusals()
-    );
+    assert_types_ok(valid);
 
     let invalid = "
         data Plan { count: u64; }
@@ -4454,16 +3899,7 @@ fn types_forward_declared_trait_conformance_and_refuses_signature_mismatch() {
             machine plan(x: u64) -> Plan;
         }
     ";
-    let typed_invalid = parse_resolve_and_type(invalid);
-    assert!(
-        typed_invalid
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
-        "wrong return type on forward-declared trait conformance must refuse with ContractMismatch, got stage02={:?}, stage03={:?}",
-        typed_invalid.resolved.refusals(),
-        typed_invalid.refusals()
-    );
+    assert_refuses_kind(invalid, TypeRefusalKind::ContractMismatch);
 }
 
 #[test]
@@ -4481,12 +3917,7 @@ fn types_generic_machine_const_callable_argument_application_and_refuses_mismatc
             compact_length_field::<compact_measure_packed<Element>>(items)
         }
     ";
-    let typed_valid = parse_resolve_and_type(valid_source);
-    assert!(
-        typed_valid.is_ok(),
-        "generic machine const callable application must type-check: {:?}",
-        typed_valid.refusals()
-    );
+    assert_types_ok(valid_source);
 
     let invalid_source = "
         data CompactMeasure { bytes: u64; }
@@ -4501,11 +3932,7 @@ fn types_generic_machine_const_callable_argument_application_and_refuses_mismatc
             compact_length_field::<compact_measure_packed<u32>>(items)
         }
     ";
-    let typed_invalid = parse_resolve_and_type(invalid_source);
-    assert!(
-        !typed_invalid.is_ok(),
-        "mismatched instantiated const callable payload must be refused"
-    );
+    assert_typing_fails(invalid_source);
 }
 
 #[test]
@@ -4518,12 +3945,7 @@ fn types_chained_generic_type_alias_before_data_and_refuses_mismatch() {
             box_val.values[0u64]
         }
     ";
-    let typed_valid = parse_resolve_and_type(valid_source);
-    assert!(
-        typed_valid.is_ok(),
-        "chained generic type alias referenced by data field must type-check: {:?}",
-        typed_valid.refusals()
-    );
+    assert_types_ok(valid_source);
 
     let invalid_source = "
         data PairBox { values: Pair<u64>; }
@@ -4533,11 +3955,7 @@ fn types_chained_generic_type_alias_before_data_and_refuses_mismatch() {
             box_val.values[0u64]
         }
     ";
-    let typed_invalid = parse_resolve_and_type(invalid_source);
-    assert!(
-        !typed_invalid.is_ok(),
-        "mismatched return type through chained generic type alias must be refused"
-    );
+    assert_typing_fails(invalid_source);
 }
 
 #[test]
@@ -4553,23 +3971,14 @@ fn types_lifetime_only_generic_and_symbolic_array_extent_and_refuses_mismatch() 
             items
         }
     ";
-    let typed_valid = parse_resolve_and_type(valid_source);
-    assert!(
-        typed_valid.is_ok(),
-        "lifetime-only generic and symbolic array extent must type-check: {:?}",
-        typed_valid.refusals()
-    );
+    assert_types_ok(valid_source);
 
     let invalid_source = "
         machine symbolic_extent_bad<const Count: u64>(items: @[u64; Count]) -> @[u32; Count] {
             items
         }
     ";
-    let typed_invalid = parse_resolve_and_type(invalid_source);
-    assert!(
-        !typed_invalid.is_ok(),
-        "mismatched element type with symbolic array extent must be refused"
-    );
+    assert_typing_fails(invalid_source);
 }
 
 #[test]
@@ -4589,13 +3998,7 @@ fn refuses_signed_array_extents_bad_generic_arity_and_const_array_args_fail_clos
             c: Plain<2u8>
         ) -> Word { c }
     ";
-    let typed_valid = parse_resolve_and_type(valid);
-    assert!(
-        typed_valid.is_ok(),
-        "unsigned array extents, valid generic arity, and valid const alias must type cleanly; stage02={:?}, stage03={:?}",
-        typed_valid.resolved.refusals(),
-        typed_valid.refusals()
-    );
+    assert_types_ok(valid);
 
     for (label, invalid) in [
         (
@@ -4643,10 +4046,9 @@ fn refuses_signed_array_extents_bad_generic_arity_and_const_array_args_fail_clos
             "machine take<const A: [u7; 2]>() {} public machine probe() { take::<([5u7, 128u7])>(); }",
         ),
     ] {
-        let typed_invalid = parse_resolve_and_type(invalid);
         assert!(
-            !typed_invalid.is_ok(),
-            "case `{label}` must be refused fail-closed in Stage 03"
+            !parse_resolve_and_type(invalid).is_ok(),
+            "expected typing refusal for {label}"
         );
     }
 }
@@ -4756,13 +4158,7 @@ fn derived_const_extent_respects_package_bindings() {
         machine reject(arr: [u8; EDGES]) -> [u8; 64] { arr }
     ";
     let bad = type_three_files(wrong_consumer);
-    assert!(
-        bad.refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
-        "expected TypeMismatch when [u8; EDGES=4096] is returned as [u8; 64], got {:?}",
-        bad.refusals()
-    );
+    assert_program_refuses_kind(&bad, TypeRefusalKind::TypeMismatch);
 }
 
 #[test]
@@ -4777,31 +4173,17 @@ fn callback_static_arity_belongs_to_the_declared_signature() {
         machine bounded<const Limit: u64>(value: u64) -> u64 { value }
         machine read() -> u64 { apply::<identity, bounded>(42) }
     ";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    assert_types_ok(source);
     for invalid in [
         source.replace("Direct(value)", "Direct::<4>(value)"),
         source.replace("WithLimit::<4>", "WithLimit"),
     ] {
-        let typed = parse_resolve_and_type(&invalid);
-        assert!(
-            typed
-                .refusals()
-                .iter()
-                .any(|refusal| refusal.kind == TypeRefusalKind::ArityMismatch),
-            "{invalid}: {:?}",
-            typed.typing_diagnostics()
-        );
+        assert_refuses_kind(&invalid, TypeRefusalKind::ArityMismatch);
     }
     for selected in ["bounded, bounded", "identity, identity"] {
-        let invalid = parse_resolve_and_type(&source.replace("identity, bounded", selected));
-        assert!(
-            invalid
-                .refusals()
-                .iter()
-                .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
-            "{selected}: {:?}",
-            invalid.typing_diagnostics()
+        assert_refuses_kind(
+            &source.replace("identity, bounded", selected),
+            TypeRefusalKind::ContractMismatch,
         );
     }
 }
@@ -4817,21 +4199,12 @@ fn callback_alias_parameters_stay_separate_from_invocation_parameters() {
             Visit::<Element>(Direct(value))
         }
     ";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    assert_types_ok(source);
     for invalid in [
         source.replace("Direct(value)", "Direct::<Element>(value)"),
         source.replace("Visit::<Element>", "Visit"),
     ] {
-        let typed = parse_resolve_and_type(&invalid);
-        assert!(
-            typed
-                .refusals()
-                .iter()
-                .any(|refusal| refusal.kind == TypeRefusalKind::ArityMismatch),
-            "{invalid}: {:?}",
-            typed.typing_diagnostics()
-        );
+        assert_refuses_kind(&invalid, TypeRefusalKind::ArityMismatch);
     }
 }
 
@@ -4853,28 +4226,14 @@ fn const_generic_machine_call_and_contract_diagnostics_twins() {
             result.buffer.slots.length
         }
     ";
-    let typed_const_valid = parse_resolve_and_type(const_call_valid);
-    assert!(
-        typed_const_valid.is_ok(),
-        "valid const-generic machine call reading array length must pass Stage 03, got stage02={:?}, stage03={:?}",
-        typed_const_valid.resolved.refusals(),
-        typed_const_valid.refusals()
-    );
+    assert_types_ok(const_call_valid);
 
     let const_call_invalid = "
         data Buffer<const Capacity: u64> { slots: [u8; Capacity]; }
         data ComputedStorage { buffer: Buffer<missing()>; }
         machine main() -> u64 { 0u64 }
     ";
-    let typed_const_invalid = parse_resolve_and_type(const_call_invalid);
-    assert!(
-        typed_const_invalid
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
-        "unresolved const-generic machine call must refuse with ContractMismatch, got {:?}",
-        typed_const_invalid.refusals()
-    );
+    assert_refuses_kind(const_call_invalid, TypeRefusalKind::ContractMismatch);
 
     // 2. Positional implementation binder mismatch emits the exact trait-inheritance diagnostic.
     let binder_invalid = "
@@ -4887,13 +4246,9 @@ fn const_generic_machine_call_and_contract_diagnostics_twins() {
         Chosen satisfies Carrier<u64, Other, i32> {}
         machine main() -> u64 { Chosen::floor() }
     ";
-    let typed_binder_invalid = parse_resolve_and_type(binder_invalid);
-    assert!(
-        typed_binder_invalid.refusal_messages.iter().any(|msg| {
-            msg.contains("`Other` implements `Loose<>`, which neither is nor inherits `Reading`")
-        }),
-        "expected trait inheritance diagnostic for mismatched positional binder, got {:?}",
-        typed_binder_invalid.refusal_messages
+    assert_refusal_message_contains(
+        binder_invalid,
+        "`Other` implements `Loose<>`, which neither is nor inherits `Reading`",
     );
 
     // 3. Callback return guarantee mismatch emits the exact return-guarantee diagnostic;
@@ -4909,12 +4264,7 @@ fn const_generic_machine_call_and_contract_diagnostics_twins() {
             CallbackApply::apply::<identity>(42)
         }
     ";
-    let typed_cb_valid = parse_resolve_and_type(callback_valid);
-    assert!(
-        typed_cb_valid.is_ok(),
-        "callback satisfying BoundedStep ensures must pass Stage 03, got {:?}",
-        typed_cb_valid.refusals()
-    );
+    assert_types_ok(callback_valid);
 
     let callback_invalid = "
         machine identity(value: u64) -> u64 requires value <= 64 ensures result <= 64 { value }
@@ -4927,14 +4277,9 @@ fn const_generic_machine_call_and_contract_diagnostics_twins() {
             CallbackApply::apply::<identity>(42)
         }
     ";
-    let typed_cb_invalid = parse_resolve_and_type(callback_invalid);
-    assert!(
-        typed_cb_invalid
-            .refusal_messages
-            .iter()
-            .any(|msg| { msg.contains("cannot prove the normal return guarantee of `identity`") }),
-        "expected normal return guarantee diagnostic for weakened callback ensures, got {:?}",
-        typed_cb_invalid.refusal_messages
+    assert_refusal_message_contains(
+        callback_invalid,
+        "cannot prove the normal return guarantee of `identity`",
     );
 }
 
@@ -4952,12 +4297,7 @@ fn conformance_member_requires_violation_reports_implementation_clause() {
             { Selected(value, number) }
         }
     ";
-    let valid_program = parse_resolve_and_type(valid_source);
-    assert!(
-        valid_program.typed.is_ok(),
-        "matching conformance requires clause must pass, got {:?}",
-        valid_program.typed.refusals()
-    );
+    assert_typed_ok(valid_source);
 
     let invalid_source = "
         data Callback<Value> = machine(argument: @Value, count: u64) -> bool8 reaches none requires count <= 512;
@@ -4971,24 +4311,10 @@ fn conformance_member_requires_violation_reports_implementation_clause() {
             { Action(datum, input) }
         }
     ";
-    let invalid_program = parse_resolve_and_type(invalid_source);
-    assert!(
-        invalid_program
-            .typed
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
-        "tightened conformance requires clause must refuse with ContractMismatch, got {:?}",
-        invalid_program.typed.refusals()
-    );
-    assert!(
-        invalid_program.refusal_messages.iter().any(|message| {
-            message.contains(
-                "cannot prove that requirement `choose` implies `input <= 41` required by implementation `WindowsChoice::choose`",
-            )
-        }),
-        "expected detailed conformance requires diagnostic, got {:?}",
-        invalid_program.refusal_messages
+    assert_refuses_kind_and_message(
+        invalid_source,
+        TypeRefusalKind::ContractMismatch,
+        "cannot prove that requirement `choose` implies `input <= 41` required by implementation `WindowsChoice::choose`",
     );
 }
 
@@ -5005,12 +4331,7 @@ fn conformance_member_callback_binder_checks_invocation_lifetime_result() {
             { Callback(environment, value) }
         }
     ";
-    let valid_program = parse_resolve_and_type(valid_source);
-    assert!(
-        valid_program.typed.is_ok(),
-        "alpha-equivalent callback binder must pass, got {:?}",
-        valid_program.typed.refusals()
-    );
+    assert_typed_ok(valid_source);
 
     let invalid_source = "
         data ContextItemApplyWrong<'item, Context [copy]> = machine<'fresh>(environment: Context, value: @'fresh u64) -> @'item u64 reaches none;
@@ -5024,24 +4345,10 @@ fn conformance_member_callback_binder_checks_invocation_lifetime_result() {
             { Selected(context, item) }
         }
     ";
-    let invalid_program = parse_resolve_and_type(invalid_source);
-    assert!(
-        invalid_program
-            .typed
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
-        "mismatched callback binder result lifetime must refuse with ContractMismatch, got {:?}",
-        invalid_program.typed.refusals()
-    );
-    assert!(
-        invalid_program.refusal_messages.iter().any(|message| {
-            message.contains(
-                "does not satisfy the callback binder of `LinuxArm64Apply::apply::Selected`: its result type is not the binder's",
-            )
-        }),
-        "expected callback binder result diagnostic, got {:?}",
-        invalid_program.refusal_messages
+    assert_refuses_kind_and_message(
+        invalid_source,
+        TypeRefusalKind::ContractMismatch,
+        "does not satisfy the callback binder of `LinuxArm64Apply::apply::Selected`: its result type is not the binder's",
     );
 }
 
@@ -5055,12 +4362,7 @@ fn nominal_data_declaration_mismatch_reports_local_receiver() {
             packet.value
         }
     ";
-    let ok = parse_resolve_and_type(valid);
-    assert!(
-        ok.is_ok(),
-        "matching nominal record should type-check: {:?}",
-        ok.refusals()
-    );
+    assert_types_ok(valid);
 
     let invalid = "
         data Packet { value: u64; }
@@ -5070,18 +4372,10 @@ fn nominal_data_declaration_mismatch_reports_local_receiver() {
             packet.value
         }
     ";
-    let bad = parse_resolve_and_type(invalid);
-    assert!(
-        bad.refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch)
-            && bad.typing_diagnostics().iter().any(|diagnostic| {
-                diagnostic.message.contains(
-                    "the local it initializes expects the `Packet` data type but got `Other`, and these are incompatible data types because their declarations differ",
-                )
-            }),
-        "expected nominal declaration mismatch diagnostic, got {:?}",
-        bad.typing_diagnostics()
+    assert_refuses_kind_and_diagnostic(
+        invalid,
+        TypeRefusalKind::TypeMismatch,
+        "the local it initializes expects the `Packet` data type but got `Other`, and these are incompatible data types because their declarations differ",
     );
 }
 
@@ -5099,29 +4393,16 @@ fn refined_trait_members_and_quotient_lift_resolve_and_type_and_refuse_unknown_m
             Quotient::lift::<rep, rep_ok>(input)
         }
     ";
-    let ok = parse_resolve_and_type(positive);
-    assert!(
-        ok.is_ok(),
-        "refined trait inherited member and Quotient::lift should resolve and type cleanly: {:?}",
-        ok.typing_diagnostics()
-    );
+    assert_types_ok(positive);
 
     let negative_refined = positive.replace("Worker::run(value)", "Worker::missing(value)");
-    let bad_refined = parse_resolve_and_type(&negative_refined);
-    assert!(
-        !bad_refined.is_ok(),
-        "unknown member on refined trait const parameter must fail closed"
-    );
+    assert_typing_fails(&negative_refined);
 
     let negative_quotient = positive.replace(
         "Quotient::lift::<rep, rep_ok>(input)",
         "Quotient::unknown(input)",
     );
-    let bad_quotient = parse_resolve_and_type(&negative_quotient);
-    assert!(
-        !bad_quotient.is_ok(),
-        "unknown Quotient builtin member must fail closed"
-    );
+    assert_typing_fails(&negative_quotient);
 
     let negative_return = positive.replace(
         "-> u32 {
@@ -5129,15 +4410,7 @@ fn refined_trait_members_and_quotient_lift_resolve_and_type_and_refuse_unknown_m
         "-> bool8 {
             Quotient::lift::<rep, rep_ok>(input)",
     );
-    let bad_return = parse_resolve_and_type(&negative_return);
-    assert!(
-        bad_return
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-        "Quotient::lift returning u32 must fail closed when machine expects bool8: {:?}",
-        bad_return.refusals()
-    );
+    assert_refuses_kind(&negative_return, TypeRefusalKind::TypeMismatch);
 }
 
 #[test]
@@ -5180,12 +4453,7 @@ fn boundary_retained_custody_and_escaping_local_borrow_twins() {
         machine entry_start() {{}}
         "
     );
-    let ok = parse_resolve_and_type(&valid);
-    assert!(
-        ok.is_ok(),
-        "valid boundary custody should type cleanly: {:?}",
-        ok.refusals()
-    );
+    assert_types_ok(&valid);
 
     // Negative 1: call-scoped retention (missing lifetime on Pending).
     let call_scoped = format!(
@@ -5198,13 +4466,9 @@ fn boundary_retained_custody_and_escaping_local_borrow_twins() {
         machine entry_start() {{}}
         "
     );
-    let bad_scoped = parse_resolve_and_type(&call_scoped);
-    assert!(
-        bad_scoped.refusal_messages.iter().any(|msg| msg.contains(
-            "returns content-bearing custody `Pending::Retained` sourced only from borrowed parameter `buffer`"
-        )),
-        "expected call-scoped retention refusal, got {:?}",
-        bad_scoped.refusal_messages
+    assert_refusal_message_contains(
+        &call_scoped,
+        "returns content-bearing custody `Pending::Retained` sourced only from borrowed parameter `buffer`",
     );
 
     // Negative 2: redeeming owned Buffer from loan-bearing Pending<'a>.
@@ -5218,13 +4482,9 @@ fn boundary_retained_custody_and_escaping_local_borrow_twins() {
         machine entry_start() {{}}
         "
     );
-    let bad_redeem = parse_resolve_and_type(&retained_redemption);
-    assert!(
-        bad_redeem.refusal_messages.iter().any(|msg| msg.contains(
-            "callable `Reader::redeem` returns content-bearing custody `Buffer::Owned` sourced only from borrowed parameter `pending`"
-        )),
-        "expected retained redemption refusal, got {:?}",
-        bad_redeem.refusal_messages
+    assert_refusal_message_contains(
+        &retained_redemption,
+        "callable `Reader::redeem` returns content-bearing custody `Buffer::Owned` sourced only from borrowed parameter `pending`",
     );
 
     // Negative 3: wrapper redemption through a structural field.
@@ -5264,14 +4524,9 @@ fn boundary_retained_custody_and_escaping_local_borrow_twins() {
         }}
         "
     );
-    let bad_escape = parse_resolve_and_type(&retained_escape);
-    assert!(
-        bad_escape
-            .refusal_messages
-            .iter()
-            .any(|msg| msg.contains("Storage for `buffer` does not outlive the call")),
-        "expected escaping local borrow refusal, got {:?}",
-        bad_escape.refusal_messages
+    assert_refusal_message_contains(
+        &retained_escape,
+        "Storage for `buffer` does not outlive the call",
     );
 }
 
@@ -5289,14 +4544,9 @@ fn explicit_borrow_adds_reference_layer_across_shared_and_mutable() {
             store(@mutable message.body, 41);
         }
     ";
-    let typed = parse_resolve_and_type(source);
-    assert!(
-        typed.refusal_messages.iter().any(|message| {
-            message
-                .contains("this explicit borrow adds a reference layer beyond the destination type")
-        }),
-        "expected explicit borrow layer diagnostic, got {:?}",
-        typed.refusal_messages
+    assert_refusal_message_contains(
+        source,
+        "this explicit borrow adds a reference layer beyond the destination type",
     );
 }
 
@@ -5321,14 +4571,7 @@ fn struct_literal_field_lifetime_mismatch_fails_closed() {
         "-> Readback<'source, Payload>",
         "-> Readback<'storage, Payload>",
     );
-    let bad = parse_resolve_and_type(&invalid_source);
-    assert!(
-        bad.refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
-        "mismatched struct field lifetime must refuse with InvalidLifetimeArgument, got {:?}",
-        bad.refusals()
-    );
+    let bad = assert_refuses_kind(&invalid_source, TypeRefusalKind::InvalidLifetimeArgument);
     assert!(
         bad.refusal_messages.iter().any(|msg| {
             msg.contains("this view is of the region of another lifetime of the machine than the field it initializes names")
@@ -5348,12 +4591,7 @@ fn infers_const_array_extent_generic_parameter_from_fixed_array_argument() {
             measure(@items)
         }
     ";
-    let typed = parse_resolve_and_type(source);
-    assert!(
-        typed.is_ok(),
-        "const array extent inference should succeed, got {:?}",
-        typed.refusal_messages
-    );
+    assert_types_ok(source);
 }
 
 #[test]
@@ -5377,34 +4615,12 @@ fn enforces_const_trait_type_arguments_on_machine_calls() {
     let valid = format!(
         "{common} machine main() -> u8 {{ observe::<ReadFirst>(FirstFrame {{ bits: 7u8 }}) }}"
     );
-    let typed_valid = parse_resolve_and_type(&valid);
-    assert!(
-        typed_valid.typed.is_ok(),
-        "matching TryFrom<FirstFrame, u8> conformance must pass Stage 03, got {:?}",
-        typed_valid.typed.refusals()
-    );
+    assert_typed_ok(&valid);
 
     let invalid = format!(
         "{common} machine main() -> u8 {{ observe::<ReadSecond>(FirstFrame {{ bits: 7u8 }}) }}"
     );
-    let typed_invalid = parse_resolve_and_type(&invalid);
-    assert!(
-        typed_invalid
-            .typed
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
-        "mismatched TryFrom<SecondFrame, u8> conformance must refuse with ContractMismatch, got {:?}",
-        typed_invalid.typed.refusals()
-    );
-    assert!(
-        typed_invalid
-            .refusal_messages
-            .iter()
-            .any(|message| message.contains("TryFrom")),
-        "expected diagnostic naming TryFrom, got {:?}",
-        typed_invalid.refusal_messages
-    );
+    assert_refuses_kind_and_message(&invalid, TypeRefusalKind::ContractMismatch, "TryFrom");
 }
 
 #[test]
@@ -5425,32 +4641,14 @@ fn instantiates_generic_and_projects_inherited_and_refined_conformance_trait_arg
     let generic_valid = format!(
         "{generic_common} machine main() -> Cell {{ pick::<Second<Cell>>(Cell {{ value: 1u32 }}, Cell {{ value: 2u32 }}) }}"
     );
-    let typed_generic_valid = parse_resolve_and_type(&generic_valid);
-    assert!(
-        typed_generic_valid.typed.is_ok(),
-        "Second<Cell> must satisfy Choose<Cell>, got {:?}",
-        typed_generic_valid.refusal_messages
-    );
+    assert_typed_ok(&generic_valid);
     let generic_invalid = format!(
         "{generic_common} machine main() -> Cell {{ pick::<Second<u64>>(Cell {{ value: 1u32 }}, Cell {{ value: 2u32 }}) }}"
     );
-    let typed_generic_invalid = parse_resolve_and_type(&generic_invalid);
-    assert!(
-        typed_generic_invalid
-            .typed
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
-        "Second<u64> must be refused for Choose<Cell>, got {:?}",
-        typed_generic_invalid.typed.refusals()
-    );
-    assert!(
-        typed_generic_invalid
-            .refusal_messages
-            .iter()
-            .any(|message| message.contains("Choose")),
-        "expected diagnostic naming Choose, got {:?}",
-        typed_generic_invalid.refusal_messages
+    assert_refuses_kind_and_message(
+        &generic_invalid,
+        TypeRefusalKind::ContractMismatch,
+        "Choose",
     );
 
     // 2. Inherited parent trait projection: positive/negative twin.
@@ -5475,25 +4673,11 @@ fn instantiates_generic_and_projects_inherited_and_refined_conformance_trait_arg
     let inherited_valid = format!(
         "{inherited_common} machine main() -> u8 {{ observe::<GoodEncoder>(FirstFrame {{ bits: 7u8 }}) }}"
     );
-    let typed_inherited_valid = parse_resolve_and_type(&inherited_valid);
-    assert!(
-        typed_inherited_valid.typed.is_ok(),
-        "GoodEncoder implementing FirstEncoding : TryFrom<FirstFrame, u8> must pass, got {:?}",
-        typed_inherited_valid.refusal_messages
-    );
+    assert_typed_ok(&inherited_valid);
     let inherited_invalid = format!(
         "{inherited_common} machine main() -> u8 {{ observe::<BadEncoder>(FirstFrame {{ bits: 7u8 }}) }}"
     );
-    let typed_inherited_invalid = parse_resolve_and_type(&inherited_invalid);
-    assert!(
-        typed_inherited_invalid
-            .typed
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
-        "BadEncoder implementing SecondEncoding : TryFrom<SecondFrame, u8> must be refused, got {:?}",
-        typed_inherited_invalid.typed.refusals()
-    );
+    assert_refuses_kind(&inherited_invalid, TypeRefusalKind::ContractMismatch);
 
     // 3. Trait refinement projection: positive/negative twin.
     let refined_common = "
@@ -5513,44 +4697,25 @@ fn instantiates_generic_and_projects_inherited_and_refined_conformance_trait_arg
     ";
     let refined_valid =
         format!("{refined_common} machine main() {{ observe_refined::<ReadFirst>() }}");
-    let typed_refined_valid = parse_resolve_and_type(&refined_valid);
-    assert!(
-        typed_refined_valid.typed.is_ok(),
-        "ReadFirst satisfying TryFrom<FirstFrame, u8> must satisfy RefinedRead<FirstFrame, u8>, got {:?}",
-        typed_refined_valid.refusal_messages
-    );
+    assert_typed_ok(&refined_valid);
     let refined_invalid =
         format!("{refined_common} machine main() {{ observe_refined::<ReadSecond>() }}");
-    let typed_refined_invalid = parse_resolve_and_type(&refined_invalid);
-    assert!(
-        typed_refined_invalid
-            .typed
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
-        "ReadSecond satisfying TryFrom<SecondFrame, u8> must be refused for RefinedRead<FirstFrame, u8>, got {:?}",
-        typed_refined_invalid.typed.refusals()
-    );
-    assert!(
-        typed_refined_invalid
-            .refusal_messages
-            .iter()
-            .any(|message| message.contains("RefinedRead")),
-        "expected diagnostic naming RefinedRead, got {:?}",
-        typed_refined_invalid.refusal_messages
+    assert_refuses_kind_and_message(
+        &refined_invalid,
+        TypeRefusalKind::ContractMismatch,
+        "RefinedRead",
     );
 }
 
 #[test]
 fn mathematical_definition_const_carriers_are_typed_without_direct_calls() {
-    let program = parse_resolve_and_type(
+    let program = assert_types_ok(
         "
         let matches<const Limit: u32>(value: u32): bool8 = value == Limit;
         let alias<const Bound: u32>(value: u32): bool8 = matches::<Bound>(value);
         machine use_alias(value: u32) requires alias::<7>(value) {}
     ",
     );
-    assert!(program.is_ok(), "{:?}", program.refusals());
     let definitions = program.ast.root_mathematical_definition_handles();
     assert_eq!(definitions.len(), 2);
     for &handle in definitions {
@@ -5586,8 +4751,7 @@ fn quotient_operations_distinguish_observations_from_class_results() {
             Quotient::lift::<keep, respects>(input)
         }
     ";
-    let positive = parse_resolve_and_type(source);
-    assert!(positive.is_ok(), "{:?}", positive.refusals());
+    assert_types_ok(source);
     for (original, wrong) in [
         (
             "observe(input: Class) -> i32",
@@ -5598,14 +4762,9 @@ fn quotient_operations_distinguish_observations_from_class_results() {
             "preserve(input: Class) -> i32",
         ),
     ] {
-        let negative = parse_resolve_and_type(&source.replace(original, wrong));
-        assert!(
-            negative
-                .refusals()
-                .iter()
-                .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-            "{:?}",
-            negative.refusals()
+        assert_refuses_kind(
+            &source.replace(original, wrong),
+            TypeRefusalKind::TypeMismatch,
         );
     }
 }
@@ -5641,37 +4800,20 @@ fn mathematical_partial_application_and_quotient_define_type_strongly() {
         "data UnaryFn = machine(index: u64) -> u64 reaches none;",
         "data UnaryFn = machine(index: bool8) -> u64 reaches none;",
     );
-    let bad_partial_res = parse_resolve_and_type(&bad_partial);
-    assert!(
-        bad_partial_res
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-        "mismatched partial mathematical let parameter type must fail closed, got {:?}",
-        bad_partial_res.refusals()
-    );
+    assert_refuses_kind(&bad_partial, TypeRefusalKind::TypeMismatch);
 
     let bad_define = valid_source.replace(
         "machine add_reals(a: Real, b: Real) -> Real {",
         "machine add_reals(a: Real, b: Real) -> bool8 {",
     );
-    let bad_define_res = parse_resolve_and_type(&bad_define);
-    assert!(
-        bad_define_res
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-        "Quotient::define returning Real must fail closed when machine expects bool8, got {:?}",
-        bad_define_res.refusals()
-    );
+    assert_refuses_kind(&bad_define, TypeRefusalKind::TypeMismatch);
 }
 
 #[test]
 fn unrelated_input_does_not_prove_a_result_lifetime() {
-    let wrong =
-        parse_resolve_and_type("machine expose<'view>(input: @[u8]) -> @'view [u8] { input }");
-    assert!(
-        matches!(wrong.refusals(), [refusal] if refusal.kind == TypeRefusalKind::InvalidLifetimeArgument)
+    let wrong = assert_refuses_single_kind(
+        "machine expose<'view>(input: @[u8]) -> @'view [u8] { input }",
+        TypeRefusalKind::InvalidLifetimeArgument,
     );
     let diagnostics = wrong.typing_diagnostics();
     assert!(
@@ -5717,8 +4859,7 @@ fn returned_variant_checks_the_storage_backing_a_nested_slice() {
             Packet::Full { view: View { bytes: input } }
         }
     ";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    assert_types_ok(source);
     let wrong = parse_resolve_and_type(&source.replace("bytes: input", "bytes: @local[..]"));
     let diagnostics = wrong.typing_diagnostics();
     assert!(
@@ -5768,8 +4909,7 @@ fn named_length_is_bound_before_checking_array_arguments() {
             .any(|error| error.message.contains("expects an array with 3 elements")),
         "{diagnostics:?}"
     );
-    let valid = parse_resolve_and_type(&source.replace("= 3;", "= 2;"));
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    assert_types_ok(&source.replace("= 3;", "= 2;"));
 }
 
 #[test]
@@ -5787,17 +4927,10 @@ fn refinement_compares_the_substituted_parent_arguments() {
         machine check<const Reader: ToByte<u8>>() {}
         machine main() { check::<Selected>(); }
     ";
-    let matching = parse_resolve_and_type(source);
-    assert!(matching.is_ok(), "{:?}", matching.typing_diagnostics());
-    let wrong = parse_resolve_and_type(&source.replace("ToByte<u8>", "ToByte<u16>"));
-    assert!(
-        wrong
-            .typed
-            .refusals()
-            .iter()
-            .any(|error| error.kind == TypeRefusalKind::ContractMismatch),
-        "{:?}",
-        wrong.typing_diagnostics()
+    assert_types_ok(source);
+    assert_refuses_kind(
+        &source.replace("ToByte<u8>", "ToByte<u16>"),
+        TypeRefusalKind::ContractMismatch,
     );
 }
 
@@ -5810,16 +4943,9 @@ fn specialized_width_local_compares_with_same_width_literal() {
             machine done() {}
             machine bad() crashes Trap { crash Trap; }
         }";
-    let typed = parse_resolve_and_type(source);
-    assert!(
-        typed.is_ok(),
-        "{:?} {:?}",
-        typed.refusals(),
-        typed.typing_diagnostics()
-    );
-    assert!(parse_resolve_and_type(&source.replace("== 17u13", "== 17u12")).is_ok());
-    let mismatch = parse_resolve_and_type(&source.replace("(17u13)", "(17u12)"));
-    assert!(!mismatch.is_ok());
+    assert_types_ok(source);
+    assert_types_ok(&source.replace("== 17u13", "== 17u12"));
+    assert_typing_fails(&source.replace("(17u13)", "(17u12)"));
 }
 
 #[test]
@@ -5872,14 +4998,10 @@ fn conformance_bodies_bind_each_methods_own_parameters() {
                 Pair::<Left, Right> { left: move left, right: move right }
             }
         }";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
-    let wrong = parse_resolve_and_type(&source.replace("right: move right", "right: move left"));
-    assert!(
-        wrong
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch)
+    assert_types_ok(source);
+    assert_refuses_kind(
+        &source.replace("right: move right", "right: move left"),
+        TypeRefusalKind::TypeMismatch,
     );
 }
 
@@ -5900,20 +5022,10 @@ fn user_declared_unit_data_and_const_generic_shadow_builtin_unit_name() {
             let entry: Unit = make_unit(4u64, 12u64);
             read_length(entry)
         }";
-    let typed_data = parse_resolve_and_type(data_source);
-    assert!(
-        typed_data.is_ok(),
-        "user-declared `data Unit` must not be shadowed by builtin Unit, got {:?}",
-        typed_data.typing_diagnostics()
-    );
-    let wrong_data =
-        parse_resolve_and_type(&data_source.replace("read_length(entry)", "read_length(0u64)"));
-    assert!(
-        wrong_data
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-        "passing () where user `data Unit` is expected must refuse with TypeMismatch"
+    assert_types_ok(data_source);
+    assert_refuses_kind(
+        &data_source.replace("read_length(entry)", "read_length(0u64)"),
+        TypeRefusalKind::TypeMismatch,
     );
 
     let const_source = "
@@ -5926,20 +5038,10 @@ fn user_declared_unit_data_and_const_generic_shadow_builtin_unit_name() {
         machine main() -> u64 {
             forward::<true>()
         }";
-    let typed_const = parse_resolve_and_type(const_source);
-    assert!(
-        typed_const.is_ok(),
-        "const generic `const Unit: bool8` must not be shadowed by builtin Unit, got {:?}",
-        typed_const.typing_diagnostics()
-    );
-    let wrong_const =
-        parse_resolve_and_type(&const_source.replace("forward::<true>()", "forward::<u64>()"));
-    assert!(
-        wrong_const
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-        "passing type u64 for `const Unit: bool8` must refuse with TypeMismatch"
+    assert_types_ok(const_source);
+    assert_refuses_kind(
+        &const_source.replace("forward::<true>()", "forward::<u64>()"),
+        TypeRefusalKind::TypeMismatch,
     );
 }
 
@@ -5950,34 +5052,19 @@ fn static_boolean_arguments_use_the_declared_width() {
             "machine select<const Flag: bool{width}>() -> bool{width} {{ Flag }}
              machine use_flag() -> bool{width} {{ select::<false>() }}"
         );
-        let typed = parse_resolve_and_type(&source);
-        assert!(typed.is_ok(), "{source}: {:?}", typed.typing_diagnostics());
+        assert_types_ok(&source);
         let applied = format!(
             "data Switch<const Enabled: bool{width}> [copy] {{ value: u8; }}
              machine take_set(value: Switch<true>) -> u8 {{ value.value }}
              machine forward(arg: Switch<true>) -> u8 {{ take_set(arg) }}"
         );
-        let typed = parse_resolve_and_type(&applied);
-        assert!(typed.is_ok(), "{applied}: {:?}", typed.typing_diagnostics());
+        assert_types_ok(&applied);
         let mismatch = applied.replace("arg: Switch<true>", "arg: Switch<false>");
-        let refused = parse_resolve_and_type(&mismatch);
-        assert!(
-            refused
-                .refusals()
-                .iter()
-                .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
-            "{mismatch}: expected distinct Boolean applications, got {:?}",
-            refused.typing_diagnostics()
-        );
+        assert_refuses_kind(&mismatch, TypeRefusalKind::TypeMismatch);
         for wrong in ["0u8", "u64"] {
-            let refused = parse_resolve_and_type(&source.replace("false", wrong));
-            assert!(
-                refused
-                    .refusals()
-                    .iter()
-                    .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
-                "{source}: accepted {wrong} or wrong refusal: {:?}",
-                refused.typing_diagnostics()
+            assert_refuses_kind(
+                &source.replace("false", wrong),
+                TypeRefusalKind::TypeMismatch,
             );
         }
     }
@@ -5991,14 +5078,10 @@ fn applied_evidence_preserves_the_adjacent_type_argument() {
         machine inspect<Item, const Source: Read<Item>>(item: @Item) -> u64 { Source::read(item) }
         machine main() { let number: u8 = 1; let result: u64 = inspect::<u8, Fixed<u8>>(@number); }
     ";
-    let valid = parse_resolve_and_type(source);
-    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
-    let wrong = parse_resolve_and_type(&source.replace("Fixed<u8>", "Fixed<u16>"));
-    assert!(
-        wrong
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch)
+    assert_types_ok(source);
+    assert_refuses_kind(
+        &source.replace("Fixed<u8>", "Fixed<u16>"),
+        TypeRefusalKind::ContractMismatch,
     );
 }
 
@@ -6015,21 +5098,12 @@ fn generic_width_integer_operators_and_literal_materialization_twins() {
             z == ~x && x + 1 == 1 && y < 1
         }
     ";
-    let typed = parse_resolve_and_type(valid);
-    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+    assert_types_ok(valid);
 
     let wrong = "
         machine bad<const N: u64>(value: u<N>) -> u<N> requires N > 0u64 { value + true }
     ";
-    let refused = parse_resolve_and_type(wrong);
-    assert!(
-        refused
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidOperator),
-        "adding bool8 to u<N> must refuse with InvalidOperator, got {:?}",
-        refused.refusals()
-    );
+    assert_refuses_kind(wrong, TypeRefusalKind::InvalidOperator);
 }
 
 #[test]
@@ -6040,8 +5114,7 @@ fn trait_default_body_calls_sibling_trait_methods_and_rejects_bad_operator() {
             machine doubled() -> u32 reaches none { base() +% base() }
         }
     ";
-    let typed = parse_resolve_and_type(valid);
-    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+    assert_types_ok(valid);
 
     let wrong = "
         trait Metric {
@@ -6049,15 +5122,7 @@ fn trait_default_body_calls_sibling_trait_methods_and_rejects_bad_operator() {
             machine broken() -> u32 reaches none { flag() +% flag() }
         }
     ";
-    let refused = parse_resolve_and_type(wrong);
-    assert!(
-        refused
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidOperator),
-        "adding bool8 sibling trait calls must refuse with InvalidOperator, got {:?}",
-        refused.refusals()
-    );
+    assert_refuses_kind(wrong, TypeRefusalKind::InvalidOperator);
 }
 
 #[test]
@@ -6068,21 +5133,10 @@ fn unknown_field_diagnostic_names_data_and_missing_field() {
             config.freestanding = true;
         }
     ";
-    let refused = parse_resolve_and_type(source);
-    assert!(
-        refused
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::UnknownField),
-        "missing field must refuse with UnknownField, got {:?}",
-        refused.refusals()
-    );
-    assert!(
-        refused.typing_diagnostics().iter().any(|diag| diag
-            .message
-            .contains("data `Config` has no field `freestanding`")),
-        "expected data/field names in UnknownField diagnostic, got {:?}",
-        refused.typing_diagnostics()
+    assert_refuses_kind_and_diagnostic(
+        source,
+        TypeRefusalKind::UnknownField,
+        "data `Config` has no field `freestanding`",
     );
 }
 
@@ -6101,31 +5155,17 @@ fn const_generic_call_arguments_check_return_carrier_and_accept_open_calls() {
         machine literal(buffer: Buffer<8>) {}
         machine computed(buffer: Buffer<width(7u8)>) { literal(buffer) }
     ";
-    let typed = parse_resolve_and_type(valid);
-    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+    assert_types_ok(valid);
 
     let wrong_return = "
         data Buffer<const Capacity: u64> { slots: [u8; Capacity]; }
         machine narrow() -> u8 { 4u8 }
         machine use_bad(buffer: Buffer<narrow()>) {}
     ";
-    let refused = parse_resolve_and_type(wrong_return);
-    assert!(
-        refused
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-        "mismatched const-call return carrier must refuse with TypeMismatch, got {:?}",
-        refused.refusals()
-    );
-    assert!(
-        refused.typing_diagnostics().iter().any(|diag| {
-            diag.message.contains(
-                "const argument for `Capacity` of `Buffer` must be a `u64`, found a call that returns a `u8`",
-            )
-        }),
-        "expected exact const-call return carrier diagnostic, got {:?}",
-        refused.typing_diagnostics()
+    assert_refuses_kind_and_diagnostic(
+        wrong_return,
+        TypeRefusalKind::TypeMismatch,
+        "const argument for `Capacity` of `Buffer` must be a `u64`, found a call that returns a `u8`",
     );
 }
 
@@ -6139,22 +5179,13 @@ fn arbitrary_width_integers_beyond_128_bits_type_and_reject_out_of_range() {
             max_i257
         }
     ";
-    let typed = parse_resolve_and_type(valid);
-    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+    assert_types_ok(valid);
 
     let overflow = valid.replace(
         "115792089237316195423570985008687907853269984665640564039457584007913129639935i257",
         "115792089237316195423570985008687907853269984665640564039457584007913129639936i257",
     );
-    let refused = parse_resolve_and_type(&overflow);
-    assert!(
-        refused
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-        "out-of-range i257 literal must refuse with TypeMismatch, got {:?}",
-        refused.refusals()
-    );
+    assert_refuses_kind(&overflow, TypeRefusalKind::TypeMismatch);
 }
 
 #[test]
@@ -6167,19 +5198,10 @@ fn refined_trait_operation_record_resolves_base_fields_and_rejects_unknown() {
             let value: Refined = Refined { slow: (selected satisfies Base::slow) };
         }
     ";
-    let typed = parse_resolve_and_type(valid);
-    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+    assert_types_ok(valid);
 
     let invalid = valid.replace("slow: (", "missing: (");
-    let refused = parse_resolve_and_type(&invalid);
-    assert!(
-        refused
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::UnknownField),
-        "unknown field on refined trait record must refuse with UnknownField, got {:?}",
-        refused.refusals()
-    );
+    assert_refuses_kind(&invalid, TypeRefusalKind::UnknownField);
 }
 
 #[test]
@@ -6197,19 +5219,10 @@ fn applied_nested_data_type_references_resolve_member_fields_and_reject_mismatch
             marked(@marker) && pair_second(@pair)
         }
     ";
-    let typed = parse_resolve_and_type(valid);
-    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+    assert_types_ok(valid);
 
     let wrong = valid.replace("x.second", "x.missing");
-    let refused = parse_resolve_and_type(&wrong);
-    assert!(
-        refused
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::UnknownField),
-        "unknown field on applied nested data must refuse with UnknownField, got {:?}",
-        refused.refusals()
-    );
+    assert_refuses_kind(&wrong, TypeRefusalKind::UnknownField);
 }
 
 #[test]
@@ -6227,8 +5240,7 @@ fn boundary_slot_view_consts_inherited_calls_and_runtime_record_refusal_twins() 
             WallClock::now(@mutable none)
         }
     ";
-    let typed = parse_resolve_and_type(valid);
-    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+    assert_types_ok(valid);
 
     let runtime_record = format!(
         "{valid}
@@ -6259,12 +5271,7 @@ fn boolean_equality_takes_fresh_operand_width_from_its_peer() {
         "(a == b) == flag",
     ] {
         let source = format!("machine compare(flag: bool8, a: u32, b: u32) -> bool24 {{ {body} }}");
-        let program = parse_resolve_and_type(&source);
-        assert!(
-            program.is_ok(),
-            "{source}: {:?}",
-            program.typing_diagnostics()
-        );
+        let program = assert_types_ok(&source);
         let (handle, ExpressionNode::Binary(binary)) =
             program.ast.expressions.iter_expressions().last().unwrap()
         else {
@@ -6282,12 +5289,7 @@ fn boolean_equality_takes_fresh_operand_width_from_its_peer() {
         "domain bool8::TrueOnly requires self == true; machine run() {}",
         "machine compare<const N: u64>(flag: bool<N>) -> bool1 requires N > 0 { true != flag }",
     ] {
-        let program = parse_resolve_and_type(source);
-        assert!(
-            program.is_ok(),
-            "{source}: {:?}",
-            program.typing_diagnostics()
-        );
+        assert_types_ok(source);
     }
     for source in [
         "machine compare(a: bool8, b: bool1) -> bool24 { a == b }",
@@ -6306,12 +5308,7 @@ fn boolean_equality_takes_fresh_operand_width_from_its_peer() {
 fn contextual_comparison_results_keep_the_operand_types() {
     for operator in ["==", "!=", "<", "<=", ">", ">="] {
         let source = format!("machine compare(a: u32, b: u32) -> bool24 {{ a {operator} b }}");
-        let program = parse_resolve_and_type(&source);
-        assert!(
-            program.is_ok(),
-            "{source}: {:?}",
-            program.typing_diagnostics()
-        );
+        let program = assert_types_ok(&source);
         let (handle, ExpressionNode::Binary(binary)) =
             program.ast.expressions.iter_expressions().last().unwrap()
         else {
@@ -6335,12 +5332,7 @@ fn contextual_comparison_destinations_do_not_select_operands() {
         "machine take<T>(value: T, flag: bool8) -> bool8 { flag } machine go(a: u32) -> bool8 { take(a, a != 0u32) }",
         "data Packet { flag: bool257; } machine make(a: u32) -> Packet { Packet { flag: a >= 1u32 } }",
     ] {
-        let program = parse_resolve_and_type(source);
-        assert!(
-            program.is_ok(),
-            "{source}: {:?}",
-            program.typing_diagnostics()
-        );
+        assert_types_ok(source);
     }
     for source in [
         "machine bad(a: u32) -> u8 { a < 3u32 }",
@@ -6440,14 +5432,7 @@ fn overloaded_truth_arguments_need_a_unique_width() {
             );
             let program = parse_resolve_and_type(&source);
             assert!(program.resolved.is_ok(), "{source}");
-            assert!(
-                program
-                    .typing_diagnostics()
-                    .iter()
-                    .any(|diagnostic| diagnostic.message.contains("ambiguous call")),
-                "{source}: {:?}",
-                program.typing_diagnostics()
-            );
+            assert_program_diagnostic_contains(&program, "ambiguous call");
         }
     }
 }
@@ -6469,12 +5454,7 @@ fn overloaded_truth_arguments_use_the_selected_parameter() {
              machine pick(x: bool8, tag: u32) -> u8 {{ 2u8 }}
              machine read(item: State, n: u32, flag: bool1) -> u8 {{ pick({value}, n) }}"
         );
-        let program = parse_resolve_and_type(&source);
-        assert!(
-            program.is_ok(),
-            "{source}: {:?}",
-            program.typing_diagnostics()
-        );
+        let program = assert_types_ok(&source);
         let (handle, call) = program
             .ast
             .expressions
@@ -6508,11 +5488,10 @@ fn overloaded_truth_arguments_use_the_selected_parameter() {
 
 #[test]
 fn registered_overloads_preserve_each_declaration_by_symbol() {
-    let program = parse_resolve_and_type(
+    let program = assert_types_ok(
         "machine pick(value: u32) -> u8 { 1u8 }
          machine pick(value: bool8) -> u32 { 2u32 }",
     );
-    assert!(program.is_ok(), "{:?}", program.typing_diagnostics());
     let mut typer = super::new_typer(&program.ast, &program.dense_index, &program.resolved);
     typer.type_declarations();
     for &item in &program.ast.roots.items {
@@ -6543,12 +5522,7 @@ fn typed_arguments_select_the_exact_result_domain_in_either_order() {
                  {second}
                  machine read(payload: u32) -> {result} {{ pick(payload) }}"
             );
-            let program = parse_resolve_and_type(&source);
-            assert!(
-                program.is_ok(),
-                "{source}: {:?}",
-                program.typing_diagnostics()
-            );
+            let program = assert_types_ok(&source);
             let call = program
                 .ast
                 .expressions
@@ -6585,14 +5559,7 @@ fn typed_arguments_reject_an_unavailable_result_domain() {
         );
         let program = parse_resolve_and_type(&source);
         assert!(program.resolved.is_ok());
-        assert!(
-            program
-                .typing_diagnostics()
-                .iter()
-                .any(|diagnostic| diagnostic.message.contains("no matching overload")),
-            "{source}: {:?}",
-            program.typing_diagnostics()
-        );
+        assert_program_diagnostic_contains(&program, "no matching overload");
     }
 }
 
@@ -6605,12 +5572,7 @@ fn overloaded_truth_arguments_respect_result_domains() {
              machine pick(x: bool1) -> u8 {{ 1u8 }}
              machine read() -> {result} {{ pick(true) }}"
         );
-        let program = parse_resolve_and_type(&source);
-        assert!(
-            program.is_ok(),
-            "{source}: {:?}",
-            program.typing_diagnostics()
-        );
+        let program = assert_types_ok(&source);
         let literal = program
             .ast
             .expressions
@@ -6641,23 +5603,17 @@ fn overloaded_truth_arguments_keep_stored_and_declared_widths() {
              machine pick(x: bool1) -> u8 {{ 1u8 }}
              machine read(flag: bool1, left: f64 in Marked, right: f64 in Marked) -> u8 {{ pick({value}) }}"
         );
-        let program = parse_resolve_and_type(&source);
-        assert!(
-            program.is_ok(),
-            "{source}: {:?}",
-            program.typing_diagnostics()
-        );
+        assert_types_ok(&source);
     }
 }
 
 #[test]
 fn overloaded_truth_arguments_preserve_explicit_generic_parameters() {
-    let program = parse_resolve_and_type(
+    assert_types_ok(
         "machine pick<T>(x: T, tag: u8) -> T { x }
          machine pick(x: u32, tag: u32) -> u32 { x }
          machine read() -> bool8 { pick::<bool8>(true, 1u8) }",
     );
-    assert!(program.is_ok(), "{:?}", program.typing_diagnostics());
 }
 
 #[test]
@@ -6677,12 +5633,7 @@ fn contextual_boolean_literals_use_the_destination_width() {
             257,
         ),
     ] {
-        let program = parse_resolve_and_type(source);
-        assert!(
-            program.is_ok(),
-            "{source}: {:?}",
-            program.typing_diagnostics()
-        );
+        let program = assert_types_ok(source);
         let literal = program
             .ast
             .expressions
@@ -6724,12 +5675,7 @@ fn contextual_boolean_membership_uses_the_destination_width() {
             1,
         ),
     ] {
-        let program = parse_resolve_and_type(&format!("{state} {body}"));
-        assert!(
-            program.is_ok(),
-            "{body}: {:?}",
-            program.typing_diagnostics()
-        );
+        let program = assert_types_ok(&format!("{state} {body}"));
         let membership = program
             .ast
             .expressions
@@ -6750,10 +5696,9 @@ fn contextual_boolean_membership_uses_the_destination_width() {
             "{body}"
         );
     }
-    let generic = parse_resolve_and_type(&format!(
+    assert_types_ok(&format!(
         "{state} machine ready<const Width: u64>(value: State) -> bool<Width> requires Width > 0 {{ value in State::Ready }}"
     ));
-    assert!(generic.is_ok(), "{:?}", generic.typing_diagnostics());
 }
 
 #[test]
@@ -6763,15 +5708,12 @@ fn membership_constant_needs_a_boolean_width() {
     assert!(program.resolved.is_ok());
     assert!(!program.typed.is_ok());
     let annotated = source.replace("flag =", "flag: bool8 =");
-    let program = parse_resolve_and_type(&annotated);
-    assert!(program.is_ok(), "{:?}", program.typing_diagnostics());
+    assert_types_ok(&annotated);
 }
 
 #[test]
 fn contextual_boolean_logic_preserves_stored_operand_widths() {
-    let logic =
-        parse_resolve_and_type("machine combine(a: bool1, b: bool8) -> bool24 { !a || b && a }");
-    assert!(logic.is_ok(), "{:?}", logic.typing_diagnostics());
+    let logic = assert_types_ok("machine combine(a: bool1, b: bool8) -> bool24 { !a || b && a }");
     let width = |handle| {
         logic
             .expression_type(handle)
@@ -6787,10 +5729,7 @@ fn contextual_boolean_logic_preserves_stored_operand_widths() {
     assert_eq!(operands, [Some(1), Some(8), Some(1)]);
     let (result, _) = logic.ast.expressions.iter_expressions().last().unwrap();
     assert_eq!(width(result), Some(24));
-    let guard = parse_resolve_and_type(
-        "machine choose(flag: bool8) -> u8 { transition { flag -> 1u8, _ -> 0u8 } }",
-    );
-    assert!(guard.is_ok(), "{:?}", guard.typing_diagnostics());
+    assert_types_ok("machine choose(flag: bool8) -> u8 { transition { flag -> 1u8, _ -> 0u8 } }");
 }
 
 #[test]
@@ -6801,10 +5740,10 @@ fn inferred_constants_need_a_determined_boolean_width() {
         assert!(program.resolved.is_ok(), "{source}");
         assert!(!program.typed.is_ok(), "{source}");
         let annotated = source.replace("flag =", "flag: bool8 =");
-        assert!(parse_resolve_and_type(&annotated).is_ok(), "{annotated}");
+        assert_types_ok(&annotated);
     }
     let fixed = "const flag = ready(); machine ready() -> bool<8> { true } machine read() -> bool8 { flag }";
-    assert!(parse_resolve_and_type(fixed).is_ok());
+    assert_types_ok(fixed);
 }
 
 #[test]
@@ -6823,29 +5762,16 @@ fn contextual_boolean_truth_does_not_convert_integers_or_stored_values() {
 
 #[test]
 fn machine_widths_require_static_parameters() {
-    let value = parse_resolve_and_type("machine size<N: u64>() -> u64 requires N > 0 { N }");
-    assert!(value.is_ok(), "{:?}", value.typing_diagnostics());
+    assert_types_ok("machine size<N: u64>() -> u64 requires N > 0 { N }");
     for source in [
         "machine flag<N: u64>() -> bool<N> requires N > 0 { true }",
         "machine keep<N: u64>(value: u<N>) -> u<N> requires N > 0 { value }",
         "machine keep<N: u64>(value: i<N>) -> i<N> requires 0 < N { value }",
     ] {
-        let proven = parse_resolve_and_type(&source.replace("<N: u64>", "<const N: u64>"));
-        assert!(
-            proven.is_ok(),
-            "{source}: {:?}",
-            proven.typing_diagnostics()
-        );
+        assert_types_ok(&source.replace("<N: u64>", "<const N: u64>"));
         let runtime = parse_resolve_and_type(source);
         assert!(runtime.resolved.is_ok(), "{source}");
-        assert!(
-            runtime
-                .refusals()
-                .iter()
-                .any(|reason| reason.kind == TypeRefusalKind::TypeMismatch),
-            "{source}: {:?}",
-            runtime.typing_diagnostics()
-        );
+        assert_program_refuses_kind(&runtime, TypeRefusalKind::TypeMismatch);
     }
 }
 
@@ -6857,12 +5783,7 @@ fn named_boolean_width_accepts_proven_operands_and_results() {
         "machine choose<const N: u64>(flag: bool<N>) -> u8 requires N > 0 { transition { flag -> 1u8, _ -> 0u8 } }",
         "machine flag<const N: u64>() -> bool<N> requires N > 0 { let value: bool<N> = true; value }",
     ] {
-        let program = parse_resolve_and_type(source);
-        assert!(
-            program.is_ok(),
-            "{source}: {:?}",
-            program.typing_diagnostics()
-        );
+        assert_types_ok(source);
     }
 }
 
@@ -6871,10 +5792,9 @@ fn named_boolean_width_keeps_the_binder_in_the_type_table() {
     use syntax_trees::types::TypeReferenceNode;
     use typed_trees::side_table::TypeKind;
 
-    let program = parse_resolve_and_type(
+    let program = assert_types_ok(
         "machine keep<const N: u64>(flag: bool<N>) -> bool<N> requires N > 0 { flag }",
     );
-    assert!(program.is_ok(), "{:?}", program.typing_diagnostics());
     let pool = &program.typed.type_pool;
     let mut applications = Vec::new();
     for (handle, node) in program.ast.type_references.iter_type_references() {
@@ -6917,7 +5837,7 @@ fn named_boolean_width_needs_the_exact_positive_const_parameter() {
         assert!(program.resolved.is_ok(), "{source}");
         assert!(!program.typed.is_ok(), "{source}");
     }
-    assert!(!parse_resolve_and_type("machine flag(n: u64) -> bool<n> { true }").is_ok());
+    assert_typing_fails("machine flag(n: u64) -> bool<n> { true }");
 }
 
 #[test]
@@ -6926,12 +5846,7 @@ fn named_boolean_width_closes_at_an_explicit_call() {
         let source = format!(
             "machine keep<const N: u64>(flag: bool<N>) -> bool<N> requires N > 0 {{ flag }} machine use_flag(flag: bool{width}) -> bool<{width}> {{ keep::<{width}>(flag) }}"
         );
-        let program = parse_resolve_and_type(&source);
-        assert!(
-            program.is_ok(),
-            "{source}: {:?}",
-            program.typing_diagnostics()
-        );
+        let program = assert_types_ok(&source);
         let call = program
             .ast
             .expressions
@@ -6959,12 +5874,7 @@ fn named_boolean_width_closes_at_an_explicit_call() {
 fn closed_boolean_indices_require_positive_static_u64_values() {
     for width in ["4 + 4", "8u64", "2u64 + 6u64"] {
         let source = format!("machine keep(flag: bool<{width}>) -> bool8 {{ flag }}");
-        let program = parse_resolve_and_type(&source);
-        assert!(
-            program.is_ok(),
-            "{source}: {:?}",
-            program.typing_diagnostics()
-        );
+        assert_types_ok(&source);
     }
     for width in [
         "0 + 0",
@@ -6973,7 +5883,7 @@ fn closed_boolean_indices_require_positive_static_u64_values() {
         "18446744073709551615u64 + 1u64",
     ] {
         let source = format!("machine keep(flag: bool<{width}>) {{}}");
-        assert!(!parse_resolve_and_type(&source).is_ok(), "{source}");
+        assert_typing_fails(&source);
     }
 }
 
@@ -6983,12 +5893,7 @@ fn closed_boolean_spellings_share_a_width_but_not_the_truth_row() {
 
     for width in [1, 8, 257, 1u64 << 32, u64::MAX] {
         let source = format!("machine keep(flag: bool<{width}>) -> bool{width} {{ flag }}");
-        let program = parse_resolve_and_type(&source);
-        assert!(
-            program.is_ok(),
-            "{source}: {:?}",
-            program.typing_diagnostics()
-        );
+        let program = assert_types_ok(&source);
         let mut types = program
             .ast
             .type_references
@@ -7032,8 +5937,7 @@ fn closed_boolean_fields_retain_their_width_after_type_substitution() {
         data Packet<T> { flag: T; }
         machine read(packet: Packet<bool<24>>) -> bool24 { packet.flag }
     ";
-    let program = parse_resolve_and_type(source);
-    assert!(program.is_ok(), "{:?}", program.typing_diagnostics());
+    let program = assert_types_ok(source);
     assert!(program.typed.field_applications.iter().any(|field| {
         program
             .typed
@@ -7042,12 +5946,9 @@ fn closed_boolean_fields_retain_their_width_after_type_substitution() {
             .and_then(|row| row.boolean_width())
             == Some(24)
     }));
-    let wrong = parse_resolve_and_type(&source.replace("-> bool24", "-> bool8"));
-    assert!(
-        wrong
-            .refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::TypeMismatch)
+    assert_refuses_kind(
+        &source.replace("-> bool24", "-> bool8"),
+        TypeRefusalKind::TypeMismatch,
     );
 }
 
@@ -7058,32 +5959,23 @@ fn domain_integer_literal_comparisons_are_read_only() {
             let source = format!(
                 "domain u32::Small requires self <= 100u32; machine read(now: u32 in Small) -> bool8 {{ {left} {operator} {right} }}"
             );
-            let typed = parse_resolve_and_type(&source);
-            assert!(typed.is_ok(), "{source}: {:?}", typed.refusals());
+            assert_types_ok(&source);
         }
     }
     for expression in ["now == other", "now + 1u32 == other"] {
         let source = format!(
             "domain u32::Small; machine read(now: u32 in Small, other: u32) -> bool8 {{ {expression} }}"
         );
-        let typed = parse_resolve_and_type(&source);
-        assert!(
-            typed
-                .refusals()
-                .iter()
-                .any(|reason| reason.kind == TypeRefusalKind::TypeMismatch),
-            "{source}"
-        );
+        assert_refuses_kind(&source, TypeRefusalKind::TypeMismatch);
     }
 }
 
 #[test]
 fn parameter_qualifications_keep_distinct_domains_on_the_same_carrier() {
-    let program = parse_resolve_and_type(
+    let program = assert_types_ok(
         "domain u64::Small; domain u64::Other;
          machine read(first: u64 in Small, second: u64 in Other) {}",
     );
-    assert!(program.is_ok(), "{:?}", program.typing_diagnostics());
     let qualifications: Vec<_> = program
         .ast
         .type_references
@@ -7120,12 +6012,7 @@ fn record_literals_check_the_declared_domain_of_each_owner() {
         assert!(typed.resolved.is_ok(), "{:?}", typed.resolved.refusals());
         assert_eq!(typed.is_ok(), valid, "{:?}", typed.refusals());
         if !valid {
-            assert!(
-                typed
-                    .refusals()
-                    .iter()
-                    .any(|refusal| refusal.kind == TypeRefusalKind::DomainConstraint)
-            );
+            assert_program_refuses_kind(&typed, TypeRefusalKind::DomainConstraint);
         }
         let repeated = type_resolved_syntax(&typed.ast, &typed.dense_index, &typed.resolved);
         assert_eq!(typed.typed, repeated);
@@ -7161,36 +6048,17 @@ fn boolean_conditions_preserve_nested_match_carrier_widths() {
         "machine guarded(flag: bool8, value: bool8) -> u8 requires match flag { true -> value, false -> flag } { 1u8 }",
         "machine nested_guard(flag: bool8, value: bool8) -> bool1 { let outcome: bool1 = match { match flag { true -> value, false -> flag } -> true, _ -> false }; outcome }",
     ] {
-        let program = parse_resolve_and_type(source);
-        assert!(
-            program.is_ok(),
-            "{source}: {:?}",
-            program.typing_diagnostics()
-        );
+        assert_types_ok(source);
     }
 
-    let mismatched_arms = parse_resolve_and_type(
+    assert_refuses_kind(
         "machine bad(flag: bool8, wide: bool16) -> bool8 { flag && match flag { true -> wide, false -> flag } }",
-    );
-    assert!(
-        mismatched_arms
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-        "{:?}",
-        mismatched_arms.typing_diagnostics()
+        TypeRefusalKind::TypeMismatch,
     );
 
-    let non_boolean = parse_resolve_and_type(
+    assert_refuses_kind(
         "machine bad(flag: bool8) -> bool8 { flag && match flag { true -> 1u8, false -> 2u8 } }",
-    );
-    assert!(
-        non_boolean
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::NonBoolCondition),
-        "{:?}",
-        non_boolean.typing_diagnostics()
+        TypeRefusalKind::NonBoolCondition,
     );
 }
 
@@ -7208,12 +6076,7 @@ fn match_defers_fresh_truth_arms_until_a_concrete_boolean_arm_arrives() {
         "machine f(cond: bool8, a: u64, b: u64, flag: bool1) -> bool1 { a < b && match cond { true -> a == b, false -> flag } }",
         "machine f(cond: bool8, a: u64, b: u64) -> bool8 { a < b && match cond { true -> a == b, false -> false } }",
     ] {
-        let program = parse_resolve_and_type(source);
-        assert!(
-            program.is_ok(),
-            "{source}: {:?}",
-            program.typing_diagnostics()
-        );
+        let program = assert_types_ok(source);
         for (handle, node) in program.ast.expressions.iter_expressions() {
             if let ExpressionNode::Block(block) = node {
                 let carrier = program.expression_type(handle).unwrap();
@@ -7261,15 +6124,7 @@ fn match_defers_fresh_truth_arms_until_a_concrete_boolean_arm_arrives() {
              cond && match cond { true -> flag8, false -> flag16 }
          }",
     ] {
-        let program = parse_resolve_and_type(invalid);
-        assert!(
-            program
-                .refusals()
-                .iter()
-                .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
-            "{invalid}: {:?}",
-            program.typing_diagnostics()
-        );
+        assert_refuses_kind(invalid, TypeRefusalKind::TypeMismatch);
     }
 }
 
@@ -7294,8 +6149,7 @@ fn pinned_call_and_explicit_local_lifetimes_reject_unrelated_intersection_inputs
             borrow_use(plan, pair);
         }}"
     );
-    let typed = parse_resolve_and_type(&valid_borrowed);
-    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+    assert_types_ok(&valid_borrowed);
 
     // Positive 2: same caller lifetime satisfies writable-pinned callee.
     let valid_same = format!(
@@ -7305,8 +6159,7 @@ fn pinned_call_and_explicit_local_lifetimes_reject_unrelated_intersection_inputs
             retain(plan, pair);
         }}"
     );
-    let typed = parse_resolve_and_type(&valid_same);
-    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+    assert_types_ok(&valid_same);
 
     // Negative 1: passing intersection result into writable-pinned callee must fail closed.
     let invalid_retained = format!(
@@ -7316,15 +6169,7 @@ fn pinned_call_and_explicit_local_lifetimes_reject_unrelated_intersection_inputs
             retain(plan, pair);
         }}"
     );
-    let typed = parse_resolve_and_type(&invalid_retained);
-    assert!(
-        typed
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
-        "writable-pinned callee must reject distinct unrelated lifetimes: {:?}",
-        typed.typing_diagnostics()
-    );
+    assert_refuses_kind(&invalid_retained, TypeRefusalKind::InvalidLifetimeArgument);
 
     // Negative 2: annotating a local with one input's lifetime must reject intersection carrying another.
     let invalid_local = format!(
@@ -7334,15 +6179,7 @@ fn pinned_call_and_explicit_local_lifetimes_reject_unrelated_intersection_inputs
             pin(pair);
         }}"
     );
-    let typed = parse_resolve_and_type(&invalid_local);
-    assert!(
-        typed
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
-        "explicit local lifetime annotation must reject unrelated carried lifetime: {:?}",
-        typed.typing_diagnostics()
-    );
+    assert_refuses_kind(&invalid_local, TypeRefusalKind::InvalidLifetimeArgument);
 
     // Negative 3: explicit static call lifetime pinning must reject unrelated carried lifetime.
     let invalid_explicit = format!(
@@ -7352,15 +6189,7 @@ fn pinned_call_and_explicit_local_lifetimes_reject_unrelated_intersection_inputs
             pin::<'a>(pair);
         }}"
     );
-    let typed = parse_resolve_and_type(&invalid_explicit);
-    assert!(
-        typed
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
-        "explicit static lifetime argument must reject unrelated carried lifetime: {:?}",
-        typed.typing_diagnostics()
-    );
+    assert_refuses_kind(&invalid_explicit, TypeRefusalKind::InvalidLifetimeArgument);
 }
 
 #[test]
@@ -7379,8 +6208,7 @@ fn multi_lifetime_pinned_referent_matches_slots_positionally() {
             forward(io, flag);
         }}"
     );
-    let typed = parse_resolve_and_type(&valid_parameter);
-    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+    assert_types_ok(&valid_parameter);
 
     // Positive 2: borrowing a local `mutable local_io: Io<'a, 'b>` into distinct slots passes.
     let valid_local = format!(
@@ -7390,8 +6218,7 @@ fn multi_lifetime_pinned_referent_matches_slots_positionally() {
             forward(@mutable local_io, flag);
         }}"
     );
-    let typed = parse_resolve_and_type(&valid_local);
-    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+    assert_types_ok(&valid_local);
 
     // Negative 1: conflating distinct slots into `<'x>` must still fail closed.
     let invalid_conflate = format!(
@@ -7400,15 +6227,7 @@ fn multi_lifetime_pinned_referent_matches_slots_positionally() {
             conflate(io, flag);
         }}"
     );
-    let typed = parse_resolve_and_type(&invalid_conflate);
-    assert!(
-        typed
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
-        "conflated multi-lifetime pinned referent must fail closed: {:?}",
-        typed.typing_diagnostics()
-    );
+    assert_refuses_kind(&invalid_conflate, TypeRefusalKind::InvalidLifetimeArgument);
 
     // Negative 2: mismatching an extra argument against the pinned slot `'x` must still fail closed.
     let invalid_extra = format!(
@@ -7417,15 +6236,7 @@ fn multi_lifetime_pinned_referent_matches_slots_positionally() {
             forward_with_extra(io, extra);
         }}"
     );
-    let typed = parse_resolve_and_type(&invalid_extra);
-    assert!(
-        typed
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
-        "mismatched extra argument against pinned slot must fail closed: {:?}",
-        typed.typing_diagnostics()
-    );
+    assert_refuses_kind(&invalid_extra, TypeRefusalKind::InvalidLifetimeArgument);
 }
 
 #[test]
@@ -7440,23 +6251,14 @@ fn atomic_bool_resident_carrier_is_bool8_and_matches_atomic_bool8() {
             prev && take_generic(cell)
         }
     ";
-    let typed = parse_resolve_and_type(source);
-    assert!(
-        typed.is_ok(),
-        "AtomicBool must have bool8 resident carrier and match Atomic<bool8>: {:?}",
-        typed.typing_diagnostics()
-    );
+    assert_types_ok(source);
 
     let wrong_width = "
         machine wrong(cell: @AtomicBool) -> bool16 {
             cell.load(Receive)
         }
     ";
-    let refused = parse_resolve_and_type(wrong_width);
-    assert!(
-        !refused.is_ok(),
-        "AtomicBool::load must not implicitly convert bool8 to bool16"
-    );
+    assert_typing_fails(wrong_width);
 }
 
 #[test]
@@ -7504,12 +6306,7 @@ fn multi_lifetime_struct_member_projection_isolates_field_lifetimes() {
             move again
         }}"
     );
-    let typed = parse_resolve_and_type(&valid);
-    assert!(
-        typed.is_ok(),
-        "field projection on multi-lifetime struct must not pull sibling lifetimes: {:?}",
-        typed.typing_diagnostics()
-    );
+    assert_types_ok(&valid);
 
     // Negative 1: storing `crossed.permit` (carrying `'right`) under `Permit<'left>` must fail closed.
     let bad_permit = format!(
@@ -7520,15 +6317,7 @@ fn multi_lifetime_struct_member_projection_isolates_field_lifetimes() {
             let wrong: Permit<'left> = move crossed.permit;
         }}"
     );
-    let typed = parse_resolve_and_type(&bad_permit);
-    assert!(
-        typed
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
-        "projected field carrying unrelated lifetime must still be rejected: {:?}",
-        typed.typing_diagnostics()
-    );
+    assert_refuses_kind(&bad_permit, TypeRefusalKind::InvalidLifetimeArgument);
 
     // Negative 2: storing `crossed.owner` (carrying `'left_back, 'left`) under `Parked<'left_back, 'right>` must fail closed.
     let bad_owner = format!(
@@ -7539,15 +6328,7 @@ fn multi_lifetime_struct_member_projection_isolates_field_lifetimes() {
             let wrong: Parked<'left_back, 'right> = take_parked(move crossed.owner, crossed.tag);
         }}"
     );
-    let typed = parse_resolve_and_type(&bad_owner);
-    assert!(
-        typed
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
-        "mismatched projected multi-lifetime field must still be rejected: {:?}",
-        typed.typing_diagnostics()
-    );
+    assert_refuses_kind(&bad_owner, TypeRefusalKind::InvalidLifetimeArgument);
 
     // Negative 3: reference field `holder.first` (`@'a u8`) stored under `@'b u8` must fail closed.
     let bad_ref = format!(
@@ -7556,15 +6337,7 @@ fn multi_lifetime_struct_member_projection_isolates_field_lifetimes() {
             let wrong: @'b u8 = holder.first;
         }}"
     );
-    let typed = parse_resolve_and_type(&bad_ref);
-    assert!(
-        typed
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
-        "projected reference field with mismatched outer lifetime must still be rejected: {:?}",
-        typed.typing_diagnostics()
-    );
+    assert_refuses_kind(&bad_ref, TypeRefusalKind::InvalidLifetimeArgument);
 }
 
 #[test]

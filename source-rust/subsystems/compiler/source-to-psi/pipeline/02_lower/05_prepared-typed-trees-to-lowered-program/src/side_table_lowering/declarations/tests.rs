@@ -1,97 +1,136 @@
 // Unit tests for declaration and signature lowering: lazy imported layouts, builtin atomics, multi-parameter generic borrows, trailing value parameters, overload call targets, and `ClosedCallEdges` CSR.
 
 use super::*;
-use crate::side_table_lowering::{SideTableLoweringInput, lower_from_side_tables};
+use crate::body::BorrowedReferent;
+use crate::side_table_lowering::context::SideTableContext;
+use crate::side_table_lowering::test_inputs::{
+    SideTableBundle, bare_call, data_definition, expression_body, integer, make_fixed_array_type,
+    make_identifier_in, make_local_data, make_named_type, make_reference_type,
+    make_state_parameter, push_machine, push_parameters, push_single_field_data,
+    push_single_signature_trait, push_statements,
+};
 use arena::HandleSpan;
-use prepared_source::side_table::PreparedSideTable;
-use source_text::{SourceId, SourceSpan};
-use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
+use language_core::ReferenceAccess;
+use prepared_source::side_table::{
+    PreparedCallTarget, PreparedConstValue, PreparedSideTable, encode_spec_const_value,
+    encode_spec_symbol,
+};
+use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+use source_text::SourceId;
+use symbol_resolved_trees::side_table::{IntrinsicDeclaration, SymbolId};
 use syntax_trees::SyntaxTrees;
+use syntax_trees::expression::{BinaryOperator, ExpressionHandle, ExpressionNode};
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{
-    DataDefinition, DataField, DataMember, DataProperties, DataVariant, StateParameterNode,
+    DataField, DataMember, DataVariant, StateParameterHandle, StateParameterNode, StateSignature,
+    TypeAliasDefinition, TypeParameter, TypeParameterKind,
 };
-use syntax_trees::statement::StatementNode;
-use typed_trees::side_table::{TypeKind, TypedSideTable, TypedSideTableCounts};
+use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
+use typed_trees::side_table::{
+    FixedArrayExtent, REFERENCE_ACCESS_MUTABLE, REFERENCE_ACCESS_SHARED, TypeId, TypeKind,
+};
 
 fn test_ident_in(name: &str, source_id: SourceId) -> Identifier {
-    Identifier::new(
-        name,
-        SourceSpan {
-            source_id,
-            span: source_text::Span {
-                start: 0,
-                end: name.len(),
-            },
-        },
-    )
+    make_identifier_in(name, source_id, 0)
 }
 
 fn test_ident(name: &str) -> Identifier {
     test_ident_in(name, SourceId(1))
 }
 
-fn data_item(name: Identifier, members: HandleSpan<DataMember>) -> Item {
-    Item::Data(DataDefinition {
-        name,
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
-        type_parameters: Default::default(),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: DataProperties::default(),
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members,
-    })
+fn push_generated_parameters(
+    syntax: &mut SyntaxTrees,
+    parameters: &[(&str, TypeReferenceHandle)],
+) -> HandleSpan<StateParameterHandle> {
+    let handles: Vec<_> = parameters
+        .iter()
+        .map(|&(name, type_reference)| {
+            syntax
+                .items
+                .insert_state_parameter_node(StateParameterNode {
+                    name: Identifier::generated(name),
+                    type_reference,
+                    ..Default::default()
+                })
+        })
+        .collect();
+    push_parameters(syntax, &handles)
+}
+
+fn push_generated_type_parameters(
+    syntax: &mut SyntaxTrees,
+    parameters: &[(&str, TypeParameterKind)],
+) -> HandleSpan<TypeParameter> {
+    let mut span = HandleSpan::empty();
+    for (name, kind) in parameters {
+        let handle = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated(name),
+            kind: kind.clone(),
+            bounds: Default::default(),
+        });
+        span = if span.is_empty() {
+            HandleSpan::from_parts(handle, 1)
+        } else {
+            HandleSpan::from_parts(span.start(), (span.len() as u32) + 1)
+        };
+    }
+    span
+}
+
+fn push_bare_machine(
+    syntax: &mut SyntaxTrees,
+    name: Identifier,
+    type_parameters: HandleSpan<TypeParameter>,
+    parameters: HandleSpan<StateParameterHandle>,
+    return_type: TypeReferenceHandle,
+    statements: HandleSpan<syntax_trees::statement::StatementHandle>,
+) -> ItemHandle {
+    push_machine(
+        syntax,
+        Machine {
+            name,
+            type_parameters,
+            ..Default::default()
+        },
+        parameters,
+        return_type,
+        statements,
+    )
 }
 
 #[test]
 fn imported_layouts_follow_fields_and_first_use() {
-    use super::super::context::SideTableContext;
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let field_type = syntax.type_references.insert_named(test_ident("Payload"));
-    let field = syntax
-        .items
-        .append_data_member(DataMember::Field(DataField {
-            name: test_ident("payload"),
-            type_reference: field_type,
-            ..Default::default()
-        }));
-    let primary = syntax.push_root_item(data_item(
+    let primary = push_single_field_data(
+        &mut syntax,
         test_ident("Packet"),
-        HandleSpan::from_parts(field, 1),
-    ));
-    let payload = syntax.push_root_item(data_item(
+        test_ident("payload"),
+        field_type,
+    );
+    let payload = syntax.push_root_item(Item::Data(data_definition(
         test_ident_in("Payload", SourceId(2)),
-        Default::default(),
-    ));
-    let extra = syntax.push_root_item(data_item(
+        HandleSpan::empty(),
+    )));
+    let extra = syntax.push_root_item(Item::Data(data_definition(
         test_ident_in("Extra", SourceId(2)),
-        Default::default(),
-    ));
-    let dense = syntax.dense_index();
+        HandleSpan::empty(),
+    )));
+
+    let mut bundle = SideTableBundle::new(&syntax, 4);
     let primary_symbol = SymbolId::from_zero_based(1);
     let payload_symbol = SymbolId::from_zero_based(2);
     let extra_symbol = SymbolId::from_zero_based(3);
-    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-    resolved.bind_item_symbol(&dense, primary, primary_symbol);
-    resolved.bind_item_symbol(&dense, payload, payload_symbol);
-    resolved.bind_item_symbol(&dense, extra, extra_symbol);
-    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
-        item_count: dense.items.len(),
-        expression_count: dense.expressions.len(),
-        statement_count: dense.statements.len(),
-        type_reference_count: dense.type_references.len(),
-        symbol_count: 4,
-    });
-    let payload_type = typed.type_pool.intern_data(payload_symbol.raw());
-    let extra_type = typed.type_pool.intern_data(extra_symbol.raw());
-    typed.bind_type_reference_type(dense.type_reference_slot(field_type).unwrap(), payload_type);
-    let prepared = PreparedSideTable::new();
-    let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    bundle.bind_items(&[
+        (primary, primary_symbol),
+        (payload, payload_symbol),
+        (extra, extra_symbol),
+    ]);
+    let payload_type = bundle.typed.type_pool.intern_data(payload_symbol.raw());
+    let extra_type = bundle.typed.type_pool.intern_data(extra_symbol.raw());
+    bundle.bind_type(field_type, payload_type);
+
+    let mut context = bundle.context(&syntax);
     lower_declarations_and_signatures(&mut context, DeclarationLoweringOptions::default()).unwrap();
     let dependency = context.record_for_symbol(payload_symbol.raw()).unwrap();
     let owner = context.record_for_symbol(primary_symbol.raw()).unwrap();
@@ -128,7 +167,7 @@ fn builtin_atomic_names_unit_param_elision_and_skipped_recursive_lemmas_lower_cl
         .items
         .append_data_member(DataMember::Variant(DataVariant {
             name: test_ident("Zero"),
-            payload: Default::default(),
+            payload: HandleSpan::empty(),
             ..Default::default()
         }));
     let _succ_case = syntax
@@ -138,120 +177,79 @@ fn builtin_atomic_names_unit_param_elision_and_skipped_recursive_lemmas_lower_cl
             payload: HandleSpan::from_parts(prev_field, 1),
             ..Default::default()
         }));
-    let nat_item = syntax.push_root_item(data_item(
+    let nat_item = syntax.push_root_item(Item::Data(data_definition(
         test_ident("Nat"),
         HandleSpan::from_parts(zero_case, 2),
-    ));
+    )));
 
     let atomic_ref = syntax
         .type_references
         .insert_named(test_ident("AtomicBool"));
-    let cell_field = syntax
-        .items
-        .append_data_member(DataMember::Field(DataField {
-            name: test_ident("value"),
-            type_reference: atomic_ref,
-            ..Default::default()
-        }));
-    let cell_item = syntax.push_root_item(data_item(
+    let cell_item = push_single_field_data(
+        &mut syntax,
         test_ident("Cell"),
-        HandleSpan::from_parts(cell_field, 1),
-    ));
+        test_ident("value"),
+        atomic_ref,
+    );
 
     let nat_ret_ref = syntax.type_references.insert_named(test_ident("Nat"));
-    let lemma_state = syntax.items.insert_state(&State {
-        name: test_ident_in("zero", SourceId(2)),
-        return_type: nat_ret_ref,
-        ..Default::default()
-    });
-    let lemma_state_ref = syntax.items.append_state_handle(lemma_state);
-    let lemma_item = syntax.push_root_item(Item::Machine(Machine {
-        name: test_ident_in("zero", SourceId(2)),
-        states: HandleSpan::from_parts(lemma_state_ref, 1),
-        ..Default::default()
-    }));
+    let lemma_item = push_bare_machine(
+        &mut syntax,
+        test_ident_in("zero", SourceId(2)),
+        HandleSpan::empty(),
+        HandleSpan::empty(),
+        nat_ret_ref,
+        HandleSpan::empty(),
+    );
 
     let unit_ref = syntax.type_references.insert_named(test_ident("()"));
     let u32_ref = syntax.type_references.insert_named(test_ident("u32"));
-    let unit_param_node = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: test_ident("declaration"),
-            type_reference: unit_ref,
-            ..Default::default()
-        });
-    let unit_parameter = syntax.items.append_state_parameter_handle(unit_param_node);
-    let lit_seven = syntax
-        .expressions
-        .insert(syntax_trees::expression::ExpressionNode::Integer(
-            numeric_literals::IntegerLiteral::from_value(7),
-        ));
-    let return_statement = syntax
-        .statements
-        .insert(StatementNode::Expression(lit_seven));
-    let return_statement_handle = syntax.items.append_statement_handle(return_statement);
-    let helper_state = syntax.items.insert_state(&State {
-        name: test_ident("helper"),
-        parameters: HandleSpan::from_parts(unit_parameter, 1),
-        return_type: u32_ref,
-        statements: HandleSpan::from_parts(return_statement_handle, 1),
-        ..Default::default()
-    });
-    let helper_state_ref = syntax.items.append_state_handle(helper_state);
-    let helper_item = syntax.push_root_item(Item::Machine(Machine {
-        name: test_ident("helper"),
-        states: HandleSpan::from_parts(helper_state_ref, 1),
-        ..Default::default()
-    }));
+    let unit_parameter = make_state_parameter(&mut syntax, "declaration", 0, unit_ref);
+    let helper_parameters = push_parameters(&mut syntax, &[unit_parameter]);
+    let literal_seven = integer(&mut syntax, 7);
+    let helper_statements = expression_body(&mut syntax, literal_seven);
+    let helper_item = push_bare_machine(
+        &mut syntax,
+        test_ident("helper"),
+        HandleSpan::empty(),
+        helper_parameters,
+        u32_ref,
+        helper_statements,
+    );
 
-    let dense = syntax.dense_index();
-    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    let mut bundle = SideTableBundle::new(&syntax, 8);
     let symbol_nat = SymbolId::from_zero_based(1);
     let symbol_cell = SymbolId::from_zero_based(2);
     let symbol_atomic = SymbolId::from_zero_based(3);
     let symbol_lemma = SymbolId::from_zero_based(4);
     let symbol_helper = SymbolId::from_zero_based(5);
-    resolved.bind_item_symbol(&dense, nat_item, symbol_nat);
-    resolved.bind_item_symbol(&dense, cell_item, symbol_cell);
-    resolved.bind_item_symbol(&dense, lemma_item, symbol_lemma);
-    resolved.bind_item_symbol(&dense, helper_item, symbol_helper);
+    bundle.bind_items(&[
+        (nat_item, symbol_nat),
+        (cell_item, symbol_cell),
+        (lemma_item, symbol_lemma),
+        (helper_item, symbol_helper),
+    ]);
 
-    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
-        item_count: dense.items.len(),
-        expression_count: dense.expressions.len(),
-        statement_count: dense.statements.len(),
-        type_reference_count: dense.type_references.len(),
-        symbol_count: 8,
-    });
-    let natural_number_type = typed
+    let natural_number_type = bundle
+        .typed
         .type_pool
         .intern(TypeKind::Data, symbol_nat.raw(), 0, 0);
-    let atomic_type = typed
+    let atomic_type = bundle
+        .typed
         .type_pool
         .intern(TypeKind::Data, symbol_atomic.raw(), 0, 0);
-    typed.bind_type_reference_type(
-        dense.type_reference_slot(nat_ref).unwrap(),
-        natural_number_type,
-    );
-    typed.bind_type_reference_type(
-        dense.type_reference_slot(nat_ret_ref).unwrap(),
-        natural_number_type,
-    );
-    typed.bind_type_reference_type(dense.type_reference_slot(atomic_ref).unwrap(), atomic_type);
-    typed.bind_type_reference_type(dense.type_reference_slot(unit_ref).unwrap(), TypeId::UNIT);
-    typed.bind_type_reference_type(dense.type_reference_slot(u32_ref).unwrap(), TypeId::U32);
-    typed.bind_expression_type(dense.expression_slot(lit_seven).unwrap(), TypeId::U32);
+    bundle.bind_types(&[
+        (nat_ref, natural_number_type),
+        (nat_ret_ref, natural_number_type),
+        (atomic_ref, atomic_type),
+        (unit_ref, TypeId::UNIT),
+        (u32_ref, TypeId::U32),
+    ]);
+    bundle.bind_expression_type(literal_seven, TypeId::U32);
 
-    let prepared = PreparedSideTable::new();
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("should skip Nat lemma, preregister AtomicBool, and elide () parameter");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("should skip Nat lemma, preregister AtomicBool, and elide () parameter");
     assert_eq!(
         elaboration.module.machines.len(),
         1,
@@ -261,175 +259,113 @@ fn builtin_atomic_names_unit_param_elision_and_skipped_recursive_lemmas_lower_cl
 
 #[test]
 fn resolves_multi_param_generic_borrowed_formal_by_declared_ordinal() {
-    use prepared_source::side_table::PreparedSideTable;
-    use source_text::SourceId;
-    use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
-    use syntax_trees::SyntaxTrees;
-    use syntax_trees::identifier::Identifier;
-    use syntax_trees::item::{
-        DataDefinition, DataField, DataMember, Item, Machine, State, StateParameterNode,
-        TypeParameter, TypeParameterKind,
-    };
-    use typed_trees::side_table::{TypeId, TypeKind, TypedSideTable, TypedSideTableCounts};
-
-    use super::super::context::SideTableContext;
-    use super::lower_declarations_and_signatures;
-
     let mut syntax = SyntaxTrees::new(SourceId(1));
 
     // data Subject { x: u64; }
-    let u64_ref_a = syntax
+    let subject_field_type = syntax
         .type_references
         .insert_named(Identifier::generated("u64"));
-    let subj_field = syntax
-        .items
-        .append_data_member(DataMember::Field(DataField {
-            name: Identifier::generated("x"),
-            type_reference: u64_ref_a,
-            ..Default::default()
-        }));
-    let subject_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: Identifier::generated("Subject"),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
-        type_parameters: Default::default(),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: Default::default(),
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: arena::HandleSpan::from_parts(subj_field, 1),
-    }));
+    let subject_item = push_single_field_data(
+        &mut syntax,
+        Identifier::generated("Subject"),
+        Identifier::generated("x"),
+        subject_field_type,
+    );
 
     // data Counts { n: u32; }
-    let u32_ref_a = syntax
+    let counts_field_type = syntax
         .type_references
         .insert_named(Identifier::generated("u32"));
-    let counts_field = syntax
-        .items
-        .append_data_member(DataMember::Field(DataField {
-            name: Identifier::generated("n"),
-            type_reference: u32_ref_a,
-            ..Default::default()
-        }));
-    let counts_item = syntax.push_root_item(Item::Data(DataDefinition {
-        name: Identifier::generated("Counts"),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
-        type_parameters: Default::default(),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: Default::default(),
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: arena::HandleSpan::from_parts(counts_field, 1),
-    }));
+    let counts_item = push_single_field_data(
+        &mut syntax,
+        Identifier::generated("Counts"),
+        Identifier::generated("n"),
+        counts_field_type,
+    );
 
     // machine visit<T, Visitor, Context>(value: @T, context: @mutable Context) {}
-    let tp_t = syntax.items.append_type_parameter(TypeParameter {
-        name: Identifier::generated("T"),
-        kind: TypeParameterKind::Type,
-        bounds: Default::default(),
-    });
-    let _tp_v = syntax.items.append_type_parameter(TypeParameter {
-        name: Identifier::generated("Visitor"),
-        kind: TypeParameterKind::Type,
-        bounds: Default::default(),
-    });
-    let _tp_ctx = syntax.items.append_type_parameter(TypeParameter {
-        name: Identifier::generated("Context"),
-        kind: TypeParameterKind::Type,
-        bounds: Default::default(),
-    });
-    let t_named = syntax
+    let type_parameters = push_generated_type_parameters(
+        &mut syntax,
+        &[
+            ("T", TypeParameterKind::Type),
+            ("Visitor", TypeParameterKind::Type),
+            ("Context", TypeParameterKind::Type),
+        ],
+    );
+    let value_type_name = syntax
         .type_references
         .insert_named(Identifier::generated("T"));
-    let t_ref = syntax
-        .type_references
-        .insert_reference(t_named, language_core::ReferenceAccess::Shared);
-    let ctx_named = syntax
+    let value_type_reference =
+        make_reference_type(&mut syntax, value_type_name, ReferenceAccess::Shared);
+    let context_type_name = syntax
         .type_references
         .insert_named(Identifier::generated("Context"));
-    let ctx_ref = syntax
-        .type_references
-        .insert_reference(ctx_named, language_core::ReferenceAccess::Mutable);
-    let p0 = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: Identifier::generated("value"),
-            type_reference: t_ref,
-            is_const: false,
-            is_mutable: false,
-            relevance: Default::default(),
-        });
-    let p1 = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: Identifier::generated("context"),
-            type_reference: ctx_ref,
-            is_const: false,
-            is_mutable: false,
-            relevance: Default::default(),
-        });
-    let p_start = syntax.items.append_state_parameter_handle(p0);
-    let _ = syntax.items.append_state_parameter_handle(p1);
-    let visit_state = syntax.items.insert_state(&State {
-        name: Identifier::generated("visit"),
-        parameters: arena::HandleSpan::from_parts(p_start, 2),
-        ..Default::default()
-    });
-    let visit_state_h = syntax.items.append_state_handle(visit_state);
-    let visit_item = syntax.push_root_item(Item::Machine(Machine {
-        name: Identifier::generated("visit"),
-        type_parameters: arena::HandleSpan::from_parts(tp_t, 3),
-        states: arena::HandleSpan::from_parts(visit_state_h, 1),
-        ..Default::default()
-    }));
+    let context_type_reference =
+        make_reference_type(&mut syntax, context_type_name, ReferenceAccess::Mutable);
+    let visit_parameters = push_generated_parameters(
+        &mut syntax,
+        &[
+            ("value", value_type_reference),
+            ("context", context_type_reference),
+        ],
+    );
+    let visit_item = push_bare_machine(
+        &mut syntax,
+        Identifier::generated("visit"),
+        type_parameters,
+        visit_parameters,
+        TypeReferenceHandle::invalid(),
+        HandleSpan::empty(),
+    );
 
-    let dense = syntax.dense_index();
-    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    let mut bundle = SideTableBundle::new(&syntax, 8);
     let symbol_subject = SymbolId::from_zero_based(1);
     let symbol_counts = SymbolId::from_zero_based(2);
     let symbol_visit = SymbolId::from_zero_based(3);
-    resolved.bind_item_symbol(&dense, subject_item, symbol_subject);
-    resolved.bind_item_symbol(&dense, counts_item, symbol_counts);
-    resolved.bind_item_symbol(&dense, visit_item, symbol_visit);
+    bundle.bind_items(&[
+        (subject_item, symbol_subject),
+        (counts_item, symbol_counts),
+        (visit_item, symbol_visit),
+    ]);
 
-    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
-        item_count: dense.items.len(),
-        expression_count: dense.expressions.len(),
-        statement_count: dense.statements.len(),
-        type_reference_count: dense.type_references.len(),
-        symbol_count: 8,
-    });
-    let subject_type = typed
+    let subject_type = bundle
+        .typed
         .type_pool
         .intern(TypeKind::Data, symbol_subject.raw(), 0, 0);
-    let counts_type = typed
+    let counts_type = bundle
+        .typed
         .type_pool
         .intern(TypeKind::Data, symbol_counts.raw(), 0, 0);
     // Mirror Stage 03: both `T` and `Context` have `data_second = 0` with distinct symbol ids.
-    let gp_t = typed.type_pool.intern(TypeKind::GenericParam, 100, 0, 0);
-    let gp_ctx = typed.type_pool.intern(TypeKind::GenericParam, 102, 0, 0);
-    let ref_gp_t = typed
+    let generic_t = bundle
+        .typed
         .type_pool
-        .intern(TypeKind::Reference, gp_t.raw(), 0, 0);
-    let ref_gp_ctx = typed
+        .intern(TypeKind::GenericParam, 100, 0, 0);
+    let generic_context = bundle
+        .typed
         .type_pool
-        .intern(TypeKind::Reference, gp_ctx.raw(), 1, 0);
-    typed.bind_type_reference_type(dense.type_reference_slot(u64_ref_a).unwrap(), TypeId::U64);
-    typed.bind_type_reference_type(dense.type_reference_slot(u32_ref_a).unwrap(), TypeId::U32);
-    typed.bind_type_reference_type(dense.type_reference_slot(t_named).unwrap(), gp_t);
-    typed.bind_type_reference_type(dense.type_reference_slot(t_ref).unwrap(), ref_gp_t);
-    typed.bind_type_reference_type(dense.type_reference_slot(ctx_named).unwrap(), gp_ctx);
-    typed.bind_type_reference_type(dense.type_reference_slot(ctx_ref).unwrap(), ref_gp_ctx);
+        .intern(TypeKind::GenericParam, 102, 0, 0);
+    let shared_generic_t =
+        bundle
+            .typed
+            .type_pool
+            .intern(TypeKind::Reference, generic_t.raw(), 0, 0);
+    let mutable_generic_context =
+        bundle
+            .typed
+            .type_pool
+            .intern(TypeKind::Reference, generic_context.raw(), 1, 0);
+    bundle.bind_types(&[
+        (subject_field_type, TypeId::U64),
+        (counts_field_type, TypeId::U32),
+        (value_type_name, generic_t),
+        (value_type_reference, shared_generic_t),
+        (context_type_name, generic_context),
+        (context_type_reference, mutable_generic_context),
+    ]);
 
-    let mut prepared = PreparedSideTable::new();
-    let spec_id = prepared
+    let specialization = bundle
+        .prepared
         .register_specialization(
             symbol_visit.raw(),
             0,
@@ -440,11 +376,11 @@ fn resolves_multi_param_generic_borrowed_formal_by_declared_ordinal() {
         )
         .expect("register specialization");
 
-    let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let mut context = bundle.context(&syntax);
     let (signatures, _) = lower_declarations_and_signatures(
         &mut context,
-        super::DeclarationLoweringOptions {
-            entry_specialization: Some(spec_id),
+        DeclarationLoweringOptions {
+            entry_specialization: Some(specialization),
             ..Default::default()
         },
     )
@@ -457,100 +393,62 @@ fn resolves_multi_param_generic_borrowed_formal_by_declared_ordinal() {
         "`value: @T` (Subject) and `context: @mutable Context` (Counts) must lower to distinct record types"
     );
     assert_eq!(signature.borrowed.len(), 2);
-    assert_eq!(
-        signature.borrowed[0].access,
-        language_core::ReferenceAccess::Shared
-    );
-    assert_eq!(
-        signature.borrowed[1].access,
-        language_core::ReferenceAccess::Mutable
-    );
+    assert_eq!(signature.borrowed[0].access, ReferenceAccess::Shared);
+    assert_eq!(signature.borrowed[1].access, ReferenceAccess::Mutable);
 }
 
 #[test]
 fn appends_runtime_value_type_parameter_as_trailing_formal() {
-    use prepared_source::side_table::PreparedSideTable;
-    use source_text::SourceId;
-    use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
-    use syntax_trees::SyntaxTrees;
-    use syntax_trees::identifier::Identifier;
-    use syntax_trees::item::{
-        Item, Machine, State, StateParameterNode, TypeParameter, TypeParameterKind,
-    };
-    use typed_trees::side_table::{TypeId, TypedSideTable, TypedSideTableCounts};
-
-    use super::super::context::SideTableContext;
-    use super::lower_declarations_and_signatures;
-
     let mut syntax = SyntaxTrees::new(SourceId(1));
 
     // machine read_at<Index: u32>(limit: u64) -> u32 {}
-    let u32_ref = syntax
+    let index_type = syntax
         .type_references
         .insert_named(Identifier::generated("u32"));
-    let u64_ref = syntax
+    let limit_type = syntax
         .type_references
         .insert_named(Identifier::generated("u64"));
-    let ret_ref = syntax
+    let return_type = syntax
         .type_references
         .insert_named(Identifier::generated("u32"));
-    let tp_index = syntax.items.append_type_parameter(TypeParameter {
-        name: Identifier::generated("Index"),
-        kind: TypeParameterKind::Value {
-            type_reference: u32_ref,
-        },
-        bounds: Default::default(),
-    });
-    let p0 = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: Identifier::generated("limit"),
-            type_reference: u64_ref,
-            is_const: false,
-            is_mutable: false,
-            relevance: Default::default(),
-        });
-    let p0_list = syntax.items.append_state_parameter_handle(p0);
-    let state = syntax.items.insert_state(&State {
-        name: Identifier::generated("read_at"),
-        parameters: arena::HandleSpan::from_parts(p0_list, 1),
-        return_type: ret_ref,
-        ..Default::default()
-    });
-    let state_h = syntax.items.append_state_handle(state);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: Identifier::generated("read_at"),
-        type_parameters: arena::HandleSpan::from_parts(tp_index, 1),
-        states: arena::HandleSpan::from_parts(state_h, 1),
-        ..Default::default()
-    }));
+    let type_parameters = push_generated_type_parameters(
+        &mut syntax,
+        &[(
+            "Index",
+            TypeParameterKind::Value {
+                type_reference: index_type,
+            },
+        )],
+    );
+    let parameters = push_generated_parameters(&mut syntax, &[("limit", limit_type)]);
+    let machine_item = push_bare_machine(
+        &mut syntax,
+        Identifier::generated("read_at"),
+        type_parameters,
+        parameters,
+        return_type,
+        HandleSpan::empty(),
+    );
 
-    let dense = syntax.dense_index();
-    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    let mut bundle = SideTableBundle::new(&syntax, 4);
     let symbol_read_at = SymbolId::from_zero_based(1);
-    resolved.bind_item_symbol(&dense, machine_item, symbol_read_at);
+    bundle.bind_item(machine_item, symbol_read_at);
+    bundle.bind_types(&[
+        (index_type, TypeId::U32),
+        (limit_type, TypeId::U64),
+        (return_type, TypeId::U32),
+    ]);
 
-    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
-        item_count: dense.items.len(),
-        expression_count: dense.expressions.len(),
-        statement_count: dense.statements.len(),
-        type_reference_count: dense.type_references.len(),
-        symbol_count: 4,
-    });
-    typed.bind_type_reference_type(dense.type_reference_slot(u32_ref).unwrap(), TypeId::U32);
-    typed.bind_type_reference_type(dense.type_reference_slot(u64_ref).unwrap(), TypeId::U64);
-    typed.bind_type_reference_type(dense.type_reference_slot(ret_ref).unwrap(), TypeId::U32);
-
-    let mut prepared = PreparedSideTable::new();
-    let spec_id = prepared
+    let specialization = bundle
+        .prepared
         .register_specialization(symbol_read_at.raw(), 0, false, &[0x4123_4567], 0, 0)
         .expect("register specialization");
 
-    let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let mut context = bundle.context(&syntax);
     let (signatures, _) = lower_declarations_and_signatures(
         &mut context,
-        super::DeclarationLoweringOptions {
-            entry_specialization: Some(spec_id),
+        DeclarationLoweringOptions {
+            entry_specialization: Some(specialization),
             ..Default::default()
         },
     )
@@ -570,221 +468,121 @@ fn appends_runtime_value_type_parameter_as_trailing_formal() {
 
 #[test]
 fn collect_machine_refs_prefers_stage03_overload_call_target() {
-    use syntax_trees::expression::{ExpressionNode, TableCallExpression};
-
     // The typed call target takes precedence over the resolved overload group.
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let call_expression = syntax
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                callee: syntax_trees::expression::ExpressionHandle::invalid(),
-                receiver: syntax_trees::expression::ExpressionHandle::invalid(),
-                target: Identifier::generated("add"),
-                target_is_static: false,
-                is_runtime_invoke: false,
-                lifetime_arguments: std::sync::Arc::from([]),
-                machine_arguments: std::sync::Arc::from([]),
-                arguments: arena::HandleSpan::empty(),
-                evidence_arguments: arena::HandleSpan::empty(),
-                operational_acknowledgement: Default::default(),
-            },
-        )));
+        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+            ExpressionHandle::invalid(),
+            Identifier::generated("add"),
+            HandleSpan::empty(),
+        ))));
     let plain_expression = syntax.expressions.insert(ExpressionNode::Name {
-        members: arena::HandleSpan::empty(),
+        members: HandleSpan::empty(),
         application: None,
     });
-    let dense = syntax.dense_index();
-    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let stage02_two_arg = SymbolId::from_zero_based(10);
     let stage03_three_arg = SymbolId::from_zero_based(11);
-    resolved.bind_expression_symbol(&dense, call_expression, stage02_two_arg);
-    resolved.bind_expression_symbol(&dense, plain_expression, stage02_two_arg);
-
-    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
-        item_count: dense.items.len(),
-        expression_count: dense.expressions.len(),
-        statement_count: dense.statements.len(),
-        type_reference_count: dense.type_references.len(),
-        symbol_count: 16,
-    });
-    typed.record_call_target(
-        dense.expression_slot(call_expression).unwrap(),
+    bundle.bind_expression_symbol(call_expression, stage02_two_arg);
+    bundle.bind_expression_symbol(plain_expression, stage02_two_arg);
+    bundle.typed.record_call_target(
+        bundle.dense_index.expression_slot(call_expression).unwrap(),
         stage03_three_arg.raw(),
     );
-    let prepared = PreparedSideTable::new();
-    let context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let context = bundle.context(&syntax);
 
-    let mut syms = Vec::new();
-    collect_machine_refs_in_expr(&context, call_expression, &mut syms);
-    assert_eq!(syms, vec![stage03_three_arg.raw()]);
-    assert!(!syms.contains(&stage02_two_arg.raw()));
+    let mut symbols = Vec::new();
+    collect_machine_refs_in_expr(&context, call_expression, &mut symbols);
+    assert_eq!(symbols, vec![stage03_three_arg.raw()]);
+    assert!(!symbols.contains(&stage02_two_arg.raw()));
 
     // Negative twin: without a Stage 03 overload override, falls back to Stage 02 symbol.
-    syms.clear();
-    collect_machine_refs_in_expr(&context, plain_expression, &mut syms);
-    assert_eq!(syms, vec![stage02_two_arg.raw()]);
+    symbols.clear();
+    collect_machine_refs_in_expr(&context, plain_expression, &mut symbols);
+    assert_eq!(symbols, vec![stage02_two_arg.raw()]);
 }
 
 #[test]
 fn build_prelude_does_not_publish_a_synthetic_service_boundary() {
-    use syntax_trees::item::{StateSignature, TraitDefinition};
-
     // Build::service lowers through prepare and describe_service. Importing
     // the request protocol must not invent a third callable.
     let mut build_syntax = SyntaxTrees::new(SourceId(1));
-    let plan_item = build_syntax.push_root_item(Item::Data(DataDefinition {
-        name: Identifier::generated("BuildPlan"),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
-        type_parameters: Default::default(),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: Default::default(),
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: HandleSpan::empty(),
-    }));
-    let svc_item = build_syntax.push_root_item(Item::Data(DataDefinition {
-        name: Identifier::generated("BoundaryServiceReference"),
-        is_public: true,
-        supply_mode: Default::default(),
-        lifetime_parameters: Vec::new(),
-        type_parameters: Default::default(),
-        generic_instance: None,
-        conformance_bounds: Vec::new(),
-        properties: Default::default(),
-        quotient: None,
-        access_policy: None,
-        requires_facts: Default::default(),
-        members: HandleSpan::empty(),
-    }));
+    let plan_item = build_syntax.push_root_item(Item::Data(data_definition(
+        Identifier::generated("BuildPlan"),
+        HandleSpan::empty(),
+    )));
+    let service_item = build_syntax.push_root_item(Item::Data(data_definition(
+        Identifier::generated("BoundaryServiceReference"),
+        HandleSpan::empty(),
+    )));
     let plan_ref = build_syntax
         .type_references
         .insert_named(Identifier::generated("BuildPlan"));
-    let builder_ref = build_syntax
-        .type_references
-        .insert_reference(plan_ref, language_core::ReferenceAccess::Shared);
+    let builder_ref = make_reference_type(&mut build_syntax, plan_ref, ReferenceAccess::Shared);
     let prior_ref = build_syntax
         .type_references
         .insert_named(Identifier::generated("u64"));
-    let svc_ref = build_syntax
+    let service_ref = build_syntax
         .type_references
         .insert_named(Identifier::generated("BoundaryServiceReference"));
-    let p0 = build_syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: Identifier::generated("builder"),
-            type_reference: builder_ref,
-            is_const: false,
-            is_mutable: false,
-            relevance: Default::default(),
-        });
-    let p1 = build_syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: Identifier::generated("prior"),
-            type_reference: prior_ref,
-            is_const: false,
-            is_mutable: false,
-            relevance: Default::default(),
-        });
-    let p2 = build_syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: Identifier::generated("service"),
-            type_reference: svc_ref,
-            is_const: false,
-            is_mutable: false,
-            relevance: Default::default(),
-        });
-    let p_start = build_syntax.items.append_state_parameter_handle(p0);
-    let _ = build_syntax.items.append_state_parameter_handle(p1);
-    let _ = build_syntax.items.append_state_parameter_handle(p2);
-    let extend_signature = build_syntax.items.insert_state_signature(&StateSignature {
-        name: Identifier::generated("extend_reach"),
-        parameters: arena::HandleSpan::from_parts(p_start, 3),
-        return_type: prior_ref,
-        ..Default::default()
-    });
-    let sig_h = build_syntax
-        .items
-        .append_state_signature_handle(extend_signature);
-    let _trait_item = build_syntax.push_root_item(Item::Trait(TraitDefinition {
-        is_boundary: true,
-        is_public: true,
-        name: Identifier::generated("BuildRequestOperations"),
-        lifetime_parameters: Vec::new(),
-        type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
-        parents: HandleSpan::empty(),
-        requires: HandleSpan::empty(),
-        machines: HandleSpan::from_parts(sig_h, 1),
-        fields: HandleSpan::empty(),
-        requires_facts: HandleSpan::empty(),
-        refines: None,
-        refinement_clauses: Vec::new(),
-    }));
-    let entry_state = build_syntax.items.insert_state(&State {
-        name: Identifier::generated("build"),
-        ..Default::default()
-    });
-    let entry_state_h = build_syntax.items.append_state_handle(entry_state);
-    let _entry_machine = build_syntax.push_root_item(Item::Machine(Machine {
-        name: Identifier::generated("build"),
-        states: HandleSpan::from_parts(entry_state_h, 1),
-        ..Default::default()
-    }));
+    let parameters = push_generated_parameters(
+        &mut build_syntax,
+        &[
+            ("builder", builder_ref),
+            ("prior", prior_ref),
+            ("service", service_ref),
+        ],
+    );
+    let _trait_item = push_single_signature_trait(
+        &mut build_syntax,
+        Identifier::generated("BuildRequestOperations"),
+        true,
+        StateSignature {
+            name: Identifier::generated("extend_reach"),
+            parameters,
+            return_type: prior_ref,
+            ..Default::default()
+        },
+    );
+    let _entry_machine = push_bare_machine(
+        &mut build_syntax,
+        Identifier::generated("build"),
+        HandleSpan::empty(),
+        HandleSpan::empty(),
+        TypeReferenceHandle::invalid(),
+        HandleSpan::empty(),
+    );
 
-    let build_dense = build_syntax.dense_index();
-    let mut build_resolved = ResolvedSideTable::from_dense_index(&build_dense);
-    let plan_sym = SymbolId::from_zero_based(1);
-    let svc_sym = SymbolId::from_zero_based(2);
-    build_resolved.bind_item_symbol(&build_dense, plan_item, plan_sym);
-    build_resolved.bind_item_symbol(&build_dense, svc_item, svc_sym);
+    let mut bundle = SideTableBundle::new(&build_syntax, 8);
+    let plan_symbol = SymbolId::from_zero_based(1);
+    let service_symbol = SymbolId::from_zero_based(2);
+    bundle.bind_items(&[(plan_item, plan_symbol), (service_item, service_symbol)]);
 
-    let mut build_typed = TypedSideTable::from_counts(TypedSideTableCounts {
-        item_count: build_dense.items.len(),
-        expression_count: build_dense.expressions.len(),
-        statement_count: build_dense.statements.len(),
-        type_reference_count: build_dense.type_references.len(),
-        symbol_count: 8,
-    });
-    let plan_type = build_typed.type_pool.intern_data(plan_sym.raw());
-    let builder_type = build_typed
+    let plan_type = bundle.typed.type_pool.intern_data(plan_symbol.raw());
+    let builder_type = bundle
+        .typed
         .type_pool
-        .intern_reference(plan_type, typed_trees::side_table::REFERENCE_ACCESS_SHARED);
-    let svc_type = build_typed.type_pool.intern_data(svc_sym.raw());
-    build_typed.bind_type_reference_type(
-        build_dense.type_reference_slot(builder_ref).unwrap(),
-        builder_type,
-    );
-    build_typed.bind_type_reference_type(
-        build_dense.type_reference_slot(prior_ref).unwrap(),
-        TypeId::U64,
-    );
-    build_typed
-        .bind_type_reference_type(build_dense.type_reference_slot(svc_ref).unwrap(), svc_type);
+        .intern_reference(plan_type, REFERENCE_ACCESS_SHARED);
+    let service_type = bundle.typed.type_pool.intern_data(service_symbol.raw());
+    bundle.bind_types(&[
+        (builder_ref, builder_type),
+        (prior_ref, TypeId::U64),
+        (service_ref, service_type),
+    ]);
 
-    let build_prepared = PreparedSideTable::new();
-    let mut build_ctx = SideTableContext::new(
-        &build_syntax,
-        &build_dense,
-        &build_resolved,
-        &build_typed,
-        &build_prepared,
-    );
-    let _ =
-        lower_declarations_and_signatures(&mut build_ctx, DeclarationLoweringOptions::default())
-            .expect("build prelude declarations must lower cleanly");
-    assert!(build_ctx.boundary_for_name("Build::service").is_none());
-    let request = build_ctx
+    let mut build_context = bundle.context(&build_syntax);
+    let _ = lower_declarations_and_signatures(
+        &mut build_context,
+        DeclarationLoweringOptions::default(),
+    )
+    .expect("build prelude declarations must lower cleanly");
+    assert!(build_context.boundary_for_name("Build::service").is_none());
+    let request = build_context
         .boundary_for_name("BuildRequestOperations::extend_reach")
         .expect("the declared requirement remains available");
     assert!(
-        build_ctx
+        build_context
             .boundary_for_application(request.get() as u32)
             .is_none(),
         "a coincidentally equal application identifier cannot select a host boundary"
@@ -793,135 +591,70 @@ fn build_prelude_does_not_publish_a_synthetic_service_boundary() {
 
 #[test]
 fn borrowed_slice_parameters_record_slice_referent_and_exclude_owned_arrays() {
-    use prepared_source::side_table::PreparedSideTable;
-    use source_text::SourceId;
-    use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
-    use syntax_trees::SyntaxTrees;
-    use syntax_trees::identifier::Identifier;
-    use syntax_trees::item::{Item, Machine, State, StateParameterNode};
-    use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
-    use typed_trees::side_table::{
-        REFERENCE_ACCESS_MUTABLE, REFERENCE_ACCESS_SHARED, TypeId, TypedSideTable,
-        TypedSideTableCounts,
-    };
-
-    use super::super::context::SideTableContext;
-    use super::lower_declarations_and_signatures;
-    use crate::body::BorrowedReferent;
-
     let mut syntax = SyntaxTrees::new(SourceId(1));
 
-    let elem_ref = syntax
+    let element_ref = syntax
         .type_references
         .insert_named(Identifier::generated("u64"));
     let slice_ref = syntax.type_references.insert(TypeReferenceNode::Slice {
-        element_type: elem_ref,
+        element_type: element_ref,
     });
-    let shared_slice_ref = syntax.type_references.insert(TypeReferenceNode::Reference {
-        access: language_core::ReferenceAccess::Shared,
-        referee: slice_ref,
-        lifetime: None,
-    });
-    let mutable_slice_ref = syntax.type_references.insert(TypeReferenceNode::Reference {
-        access: language_core::ReferenceAccess::Mutable,
-        referee: slice_ref,
-        lifetime: None,
-    });
-    let owned_array_ref = syntax
-        .type_references
-        .insert(TypeReferenceNode::FixedArray {
-            element_type: elem_ref,
-            length: FixedArrayLength::Literal(2),
-        });
+    let shared_slice_ref = make_reference_type(&mut syntax, slice_ref, ReferenceAccess::Shared);
+    let mutable_slice_ref = make_reference_type(&mut syntax, slice_ref, ReferenceAccess::Mutable);
+    let owned_array_ref =
+        make_fixed_array_type(&mut syntax, element_ref, FixedArrayLength::Literal(2));
 
-    let p0 = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: Identifier::generated("records"),
-            type_reference: shared_slice_ref,
-            is_const: false,
-            is_mutable: false,
-            relevance: Default::default(),
-        });
-    let p1 = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: Identifier::generated("scratch"),
-            type_reference: mutable_slice_ref,
-            is_const: false,
-            is_mutable: false,
-            relevance: Default::default(),
-        });
-    let p2 = syntax
-        .items
-        .insert_state_parameter_node(StateParameterNode {
-            name: Identifier::generated("owned"),
-            type_reference: owned_array_ref,
-            is_const: false,
-            is_mutable: false,
-            relevance: Default::default(),
-        });
-    let p0_list = syntax.items.append_state_parameter_handle(p0);
-    let _ = syntax.items.append_state_parameter_handle(p1);
-    let _ = syntax.items.append_state_parameter_handle(p2);
-    let state = syntax.items.insert_state(&State {
-        name: Identifier::generated("bound"),
-        parameters: arena::HandleSpan::from_parts(p0_list, 3),
-        ..Default::default()
-    });
-    let state_h = syntax.items.append_state_handle(state);
-    let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: Identifier::generated("bound"),
-        states: arena::HandleSpan::from_parts(state_h, 1),
-        ..Default::default()
-    }));
+    let parameters = push_generated_parameters(
+        &mut syntax,
+        &[
+            ("records", shared_slice_ref),
+            ("scratch", mutable_slice_ref),
+            ("owned", owned_array_ref),
+        ],
+    );
+    let machine_item = push_bare_machine(
+        &mut syntax,
+        Identifier::generated("bound"),
+        HandleSpan::empty(),
+        parameters,
+        TypeReferenceHandle::invalid(),
+        HandleSpan::empty(),
+    );
 
-    let dense = syntax.dense_index();
-    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    let mut bundle = SideTableBundle::new(&syntax, 4);
     let symbol_bound = SymbolId::from_zero_based(1);
-    resolved.bind_item_symbol(&dense, machine_item, symbol_bound);
+    bundle.bind_item(machine_item, symbol_bound);
 
-    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
-        item_count: dense.items.len(),
-        expression_count: dense.expressions.len(),
-        statement_count: dense.statements.len(),
-        type_reference_count: dense.type_references.len(),
-        symbol_count: 4,
-    });
-    let slice_type = typed.type_pool.intern_slice(TypeId::U64);
-    let shared_slice_type = typed
+    let slice_type = bundle.typed.type_pool.intern_slice(TypeId::U64);
+    let shared_slice_type = bundle
+        .typed
         .type_pool
         .intern_reference(slice_type, REFERENCE_ACCESS_SHARED);
-    let mutable_slice_type = typed
+    let mutable_slice_type = bundle
+        .typed
         .type_pool
         .intern_reference(slice_type, REFERENCE_ACCESS_MUTABLE);
-    let owned_array_type = typed
+    let owned_array_type = bundle
+        .typed
         .type_pool
-        .intern_array(TypeId::U64, typed_trees::FixedArrayExtent::Literal(2))
+        .intern_array(TypeId::U64, FixedArrayExtent::Literal(2))
         .expect("intern fixed array");
-    typed.bind_type_reference_type(
-        dense.type_reference_slot(shared_slice_ref).unwrap(),
-        shared_slice_type,
-    );
-    typed.bind_type_reference_type(
-        dense.type_reference_slot(mutable_slice_ref).unwrap(),
-        mutable_slice_type,
-    );
-    typed.bind_type_reference_type(
-        dense.type_reference_slot(owned_array_ref).unwrap(),
-        owned_array_type,
-    );
+    bundle.bind_types(&[
+        (shared_slice_ref, shared_slice_type),
+        (mutable_slice_ref, mutable_slice_type),
+        (owned_array_ref, owned_array_type),
+    ]);
 
-    let mut prepared = PreparedSideTable::new();
-    let spec_id = prepared
+    let specialization = bundle
+        .prepared
         .register_monomorphic_specialization(symbol_bound.raw(), 0, false, 0, 0)
         .expect("register specialization");
 
-    let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let mut context = bundle.context(&syntax);
     let (signatures, _) = lower_declarations_and_signatures(
         &mut context,
-        super::DeclarationLoweringOptions {
-            entry_specialization: Some(spec_id),
+        DeclarationLoweringOptions {
+            entry_specialization: Some(specialization),
             ..Default::default()
         },
     )
@@ -935,95 +668,53 @@ fn borrowed_slice_parameters_record_slice_referent_and_exclude_owned_arrays() {
         "shared and mutable slice formals must be borrowed while owned fixed arrays are not"
     );
     assert_eq!(signature.borrowed[0].position, 0);
-    assert_eq!(
-        signature.borrowed[0].access,
-        language_core::ReferenceAccess::Shared
-    );
+    assert_eq!(signature.borrowed[0].access, ReferenceAccess::Shared);
     assert_eq!(signature.borrowed[0].referent, BorrowedReferent::Slice);
     assert_eq!(signature.borrowed[1].position, 1);
-    assert_eq!(
-        signature.borrowed[1].access,
-        language_core::ReferenceAccess::Mutable
-    );
+    assert_eq!(signature.borrowed[1].access, ReferenceAccess::Mutable);
     assert_eq!(signature.borrowed[1].referent, BorrowedReferent::Slice);
 }
 
 #[test]
 fn imported_entry_machine_does_not_prune_primary_source_machines_without_main() {
-    use prepared_source::side_table::PreparedSideTable;
-    use source_text::{SourceId, SourceSpan};
-    use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
-    use syntax_trees::SyntaxTrees;
-    use syntax_trees::identifier::Identifier;
-    use syntax_trees::item::{Item, Machine, State};
-    use typed_trees::side_table::{TypedSideTable, TypedSideTableCounts};
-
-    use super::super::context::SideTableContext;
-    use super::lower_declarations_and_signatures;
-
     let mut syntax = SyntaxTrees::new(SourceId(1));
 
     // Primary user file (SourceId(1)) has only `write_past_top` (no `main`/`entry`).
-    let user_ident = Identifier::new(
-        "write_past_top",
-        SourceSpan::new(SourceId(1), source_text::Span::new(0, 14)),
+    let user_item = push_bare_machine(
+        &mut syntax,
+        test_ident_in("write_past_top", SourceId(1)),
+        HandleSpan::empty(),
+        HandleSpan::empty(),
+        TypeReferenceHandle::invalid(),
+        HandleSpan::empty(),
     );
-    let user_state = syntax.items.insert_state(&State {
-        name: user_ident.clone(),
-        ..Default::default()
-    });
-    let user_state_h = syntax.items.append_state_handle(user_state);
-    let user_item = syntax.push_root_item(Item::Machine(Machine {
-        name: user_ident,
-        states: arena::HandleSpan::from_parts(user_state_h, 1),
-        ..Default::default()
-    }));
-
     // Imported/toolchain file (SourceId(2)) has a machine named `entry`.
-    let imported_ident = Identifier::new(
-        "entry",
-        SourceSpan::new(SourceId(2), source_text::Span::new(0, 5)),
+    let imported_item = push_bare_machine(
+        &mut syntax,
+        test_ident_in("entry", SourceId(2)),
+        HandleSpan::empty(),
+        HandleSpan::empty(),
+        TypeReferenceHandle::invalid(),
+        HandleSpan::empty(),
     );
-    let imported_state = syntax.items.insert_state(&State {
-        name: imported_ident.clone(),
-        ..Default::default()
-    });
-    let imported_state_h = syntax.items.append_state_handle(imported_state);
-    let imported_item = syntax.push_root_item(Item::Machine(Machine {
-        name: imported_ident,
-        states: arena::HandleSpan::from_parts(imported_state_h, 1),
-        ..Default::default()
-    }));
 
-    let dense = syntax.dense_index();
-    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    let mut bundle = SideTableBundle::new(&syntax, 4);
     let symbol_user = SymbolId::from_zero_based(1);
     let symbol_imported = SymbolId::from_zero_based(2);
-    resolved.bind_item_symbol(&dense, user_item, symbol_user);
-    resolved.bind_item_symbol(&dense, imported_item, symbol_imported);
-
-    let typed = TypedSideTable::from_counts(TypedSideTableCounts {
-        item_count: dense.items.len(),
-        expression_count: dense.expressions.len(),
-        statement_count: dense.statements.len(),
-        type_reference_count: dense.type_references.len(),
-        symbol_count: 4,
-    });
-
-    let mut prepared = PreparedSideTable::new();
-    prepared
+    bundle.bind_items(&[(user_item, symbol_user), (imported_item, symbol_imported)]);
+    bundle
+        .prepared
         .register_monomorphic_specialization(symbol_user.raw(), 0, false, 0, 0)
         .expect("register user spec");
-    prepared
+    bundle
+        .prepared
         .register_monomorphic_specialization(symbol_imported.raw(), 0, false, 0, 0)
         .expect("register imported spec");
 
-    let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
-    let (signatures, _) = lower_declarations_and_signatures(
-        &mut context,
-        super::DeclarationLoweringOptions::default(),
-    )
-    .expect("primary source machine without main must lower cleanly");
+    let mut context = bundle.context(&syntax);
+    let (signatures, _) =
+        lower_declarations_and_signatures(&mut context, DeclarationLoweringOptions::default())
+            .expect("primary source machine without main must lower cleanly");
 
     assert_eq!(
         signatures.len(),
@@ -1043,26 +734,15 @@ fn imported_entry_machine_does_not_prune_primary_source_machines_without_main() 
 #[test]
 fn operator_resolution_preserves_order_visibility_and_self_exclusion() {
     use crate::body::ValueType;
-    use syntax_trees::expression::BinaryOperator;
 
     let mut syntax = SyntaxTrees::new(SourceId(1));
-    let carrier = syntax.type_references.insert_named(test_ident("Pair"));
-    let [left, right] = ["left", "right"].map(|name| {
-        syntax
-            .items
-            .insert_state_parameter_node(StateParameterNode {
-                name: test_ident(name),
-                type_reference: carrier,
-                is_const: false,
-                is_mutable: false,
-                relevance: Default::default(),
-            })
-    });
-    let first = syntax.items.append_state_parameter_handle(left);
-    syntax.items.append_state_parameter_handle(right);
+    let carrier = make_named_type(&mut syntax, "Pair");
+    let left_parameter = make_state_parameter(&mut syntax, "left", 0, carrier);
+    let right_parameter = make_state_parameter(&mut syntax, "right", 0, carrier);
+    let parameters = push_parameters(&mut syntax, &[left_parameter, right_parameter]);
     let state = syntax.items.insert_state(&State {
         name: test_ident("entry"),
-        parameters: HandleSpan::from_parts(first, 2),
+        parameters,
         ..Default::default()
     });
     let states = HandleSpan::from_parts(syntax.items.append_state_handle(state), 1);
@@ -1082,17 +762,8 @@ fn operator_resolution_preserves_order_visibility_and_self_exclusion() {
             ..Default::default()
         }))
     });
-    let dense = syntax.dense_index();
-    let resolved = ResolvedSideTable::from_dense_index(&dense);
-    let typed = TypedSideTable::from_counts(TypedSideTableCounts {
-        item_count: dense.items.len(),
-        expression_count: 0,
-        statement_count: 0,
-        type_reference_count: dense.type_references.len(),
-        symbol_count: 0,
-    });
-    let prepared = PreparedSideTable::new();
-    let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let bundle = SideTableBundle::new(&syntax, 0);
+    let mut context = bundle.context(&syntax);
     let pair = ValueType::record(semantic_vocabulary::StructuralTypeId::new(1).unwrap());
     let mut signatures = IdTable::default();
     let [local, exported, caller, other] = items.map(|item| {
@@ -1121,8 +792,6 @@ fn operator_resolution_preserves_order_visibility_and_self_exclusion() {
 
 #[test]
 fn reachability_follows_every_application_of_a_source_and_only_its_callbacks() {
-    use prepared_source::side_table::{PreparedCallTarget, encode_spec_symbol};
-
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let items = ["apply", "first", "second", "unused", "target"].map(|name| {
         syntax.push_root_item(Item::Machine(Machine {
@@ -1130,15 +799,7 @@ fn reachability_follows_every_application_of_a_source_and_only_its_callbacks() {
             ..Default::default()
         }))
     });
-    let dense = syntax.dense_index();
-    let resolved = ResolvedSideTable::from_dense_index(&dense);
-    let typed = TypedSideTable::from_counts(TypedSideTableCounts {
-        item_count: dense.items.len(),
-        expression_count: 0,
-        statement_count: 0,
-        type_reference_count: 0,
-        symbol_count: items.len() + 1,
-    });
+    let bundle = SideTableBundle::new(&syntax, items.len() + 1);
     for with_closed_call in [false, true] {
         let mut prepared = PreparedSideTable::new();
         let entry = prepared
@@ -1160,7 +821,13 @@ fn reachability_follows_every_application_of_a_source_and_only_its_callbacks() {
                 PreparedCallTarget::Machine { spec_id: target }
             ));
         }
-        let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+        let mut context = SideTableContext::new(
+            &syntax,
+            &bundle.dense_index,
+            &bundle.resolved,
+            &bundle.typed,
+            &prepared,
+        );
         let mut sources = Vec::new();
         for (position, item) in items.into_iter().enumerate() {
             let symbol = position as u32 + 1;
@@ -1204,10 +871,6 @@ fn closed_call_edges_csr_preserves_sparse_fanout_and_inactive_marks() {
 
 #[test]
 fn builtin_atomic_local_only_and_nested_placements_lower_without_data_field() {
-    use semantic_vocabulary::{IntegerSign, IntegerType};
-    use syntax_trees::statement::TableLocalData;
-    use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
-
     let mut syntax = SyntaxTrees::new(SourceId(1));
 
     // Only local variables mention `AtomicU32` and `[AtomicBool; 2]`; no data
@@ -1216,94 +879,65 @@ fn builtin_atomic_local_only_and_nested_placements_lower_without_data_field() {
     let atomic_bool_ref = syntax
         .type_references
         .insert_named(test_ident("AtomicBool"));
-    let atomic_bool_array_ref = syntax
-        .type_references
-        .insert(TypeReferenceNode::FixedArray {
-            element_type: atomic_bool_ref,
-            length: FixedArrayLength::Literal(2),
-        });
+    let atomic_bool_array_ref =
+        make_fixed_array_type(&mut syntax, atomic_bool_ref, FixedArrayLength::Literal(2));
 
-    let cell_stmt = syntax
-        .statements
-        .insert_local_data_statement(TableLocalData {
-            name: test_ident("cell"),
-            type_reference: atomic_u32_ref,
-            is_mutable: true,
-            ..Default::default()
-        });
-    let flags_stmt = syntax
-        .statements
-        .insert_local_data_statement(TableLocalData {
-            name: test_ident("flags"),
-            type_reference: atomic_bool_array_ref,
-            is_mutable: true,
-            ..Default::default()
-        });
-    let first_stmt = syntax.items.append_statement_handle(cell_stmt);
-    let _second_stmt = syntax.items.append_statement_handle(flags_stmt);
+    let cell_statement = make_local_data(
+        &mut syntax,
+        "cell",
+        0,
+        atomic_u32_ref,
+        ExpressionHandle::invalid(),
+        true,
+    );
+    let flags_statement = make_local_data(
+        &mut syntax,
+        "flags",
+        0,
+        atomic_bool_array_ref,
+        ExpressionHandle::invalid(),
+        true,
+    );
+    let statements = push_statements(&mut syntax, &[cell_statement, flags_statement]);
+    let entry_item = push_bare_machine(
+        &mut syntax,
+        test_ident("entry"),
+        HandleSpan::empty(),
+        HandleSpan::empty(),
+        TypeReferenceHandle::invalid(),
+        statements,
+    );
 
-    let entry_state = syntax.items.insert_state(&State {
-        name: test_ident("entry"),
-        statements: HandleSpan::from_parts(first_stmt, 2),
-        ..Default::default()
-    });
-    let entry_state_ref = syntax.items.append_state_handle(entry_state);
-    let entry_item = syntax.push_root_item(Item::Machine(Machine {
-        name: test_ident("entry"),
-        states: HandleSpan::from_parts(entry_state_ref, 1),
-        ..Default::default()
-    }));
-
-    let dense = syntax.dense_index();
-    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    let mut bundle = SideTableBundle::new(&syntax, 6);
     let symbol_entry = SymbolId::from_zero_based(1);
-    let sym_atomic_u32 = SymbolId::from_zero_based(2);
+    let symbol_atomic_u32 = SymbolId::from_zero_based(2);
     let symbol_atomic_bool = SymbolId::from_zero_based(3);
-    resolved.bind_item_symbol(&dense, entry_item, symbol_entry);
+    bundle.bind_item(entry_item, symbol_entry);
 
-    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
-        item_count: dense.items.len(),
-        expression_count: dense.expressions.len(),
-        statement_count: dense.statements.len(),
-        type_reference_count: dense.type_references.len(),
-        symbol_count: 6,
-    });
-    let atomic_u32_ty = typed
+    let atomic_u32_type =
+        bundle
+            .typed
+            .type_pool
+            .intern(TypeKind::Data, symbol_atomic_u32.raw(), 0, 0);
+    let atomic_bool_type =
+        bundle
+            .typed
+            .type_pool
+            .intern(TypeKind::Data, symbol_atomic_bool.raw(), 0, 0);
+    let atomic_bool_array_type = bundle
+        .typed
         .type_pool
-        .intern(TypeKind::Data, sym_atomic_u32.raw(), 0, 0);
-    let atomic_bool_type = typed
-        .type_pool
-        .intern(TypeKind::Data, symbol_atomic_bool.raw(), 0, 0);
-    let atomic_bool_array_type = typed
-        .type_pool
-        .intern_array(
-            atomic_bool_type,
-            typed_trees::side_table::FixedArrayExtent::Literal(2),
-        )
+        .intern_array(atomic_bool_type, FixedArrayExtent::Literal(2))
         .unwrap();
-    typed.bind_type_reference_type(
-        dense.type_reference_slot(atomic_u32_ref).unwrap(),
-        atomic_u32_ty,
-    );
-    typed.bind_type_reference_type(
-        dense.type_reference_slot(atomic_bool_ref).unwrap(),
-        atomic_bool_type,
-    );
-    typed.bind_type_reference_type(
-        dense.type_reference_slot(atomic_bool_array_ref).unwrap(),
-        atomic_bool_array_type,
-    );
+    bundle.bind_types(&[
+        (atomic_u32_ref, atomic_u32_type),
+        (atomic_bool_ref, atomic_bool_type),
+        (atomic_bool_array_ref, atomic_bool_array_type),
+    ]);
 
-    let prepared = PreparedSideTable::new();
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
-    .expect("local-only builtin atomic cells must lower cleanly");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("local-only builtin atomic cells must lower cleanly");
 
     let expected_u32 =
         AtomicCellType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
@@ -1326,25 +960,16 @@ fn builtin_atomic_local_only_and_nested_placements_lower_without_data_field() {
 
 #[test]
 fn user_declarations_named_like_builtin_atomics_stay_distinct() {
-    use semantic_vocabulary::{IntegerSign, IntegerType};
-    use syntax_trees::item::TypeAliasDefinition;
-    use syntax_trees::statement::TableLocalData;
-
     let mut syntax = SyntaxTrees::new(SourceId(1));
 
     // User `data AtomicU32 { value: u32 }` and `type AtomicI64 = u64`.
     let u32_field_ref = syntax.type_references.insert_named(test_ident("u32"));
-    let user_field = syntax
-        .items
-        .append_data_member(DataMember::Field(DataField {
-            name: test_ident("value"),
-            type_reference: u32_field_ref,
-            ..Default::default()
-        }));
-    let user_data_item = syntax.push_root_item(data_item(
+    let user_data_item = push_single_field_data(
+        &mut syntax,
         test_ident("AtomicU32"),
-        HandleSpan::from_parts(user_field, 1),
-    ));
+        test_ident("value"),
+        u32_field_ref,
+    );
 
     let u64_expansion_ref = syntax.type_references.insert_named(test_ident("u64"));
     let user_alias_item = syntax.push_root_item(Item::TypeAlias(TypeAliasDefinition {
@@ -1364,96 +989,78 @@ fn user_declarations_named_like_builtin_atomics_stay_distinct() {
     let user_alias_ref = syntax.type_references.insert_named(test_ident("AtomicI64"));
     let builtin_atomic_ref = syntax.type_references.insert_named(test_ident("AtomicU32"));
 
-    let stmt_user_data = syntax
-        .statements
-        .insert_local_data_statement(TableLocalData {
-            name: test_ident("user_record"),
-            type_reference: user_data_ref,
-            is_mutable: true,
-            ..Default::default()
-        });
-    let stmt_user_alias = syntax
-        .statements
-        .insert_local_data_statement(TableLocalData {
-            name: test_ident("user_alias"),
-            type_reference: user_alias_ref,
-            is_mutable: true,
-            ..Default::default()
-        });
-    let stmt_builtin = syntax
-        .statements
-        .insert_local_data_statement(TableLocalData {
-            name: test_ident("builtin_cell"),
-            type_reference: builtin_atomic_ref,
-            is_mutable: true,
-            ..Default::default()
-        });
-    let first_stmt = syntax.items.append_statement_handle(stmt_user_data);
-    let _second_stmt = syntax.items.append_statement_handle(stmt_user_alias);
-    let _third_stmt = syntax.items.append_statement_handle(stmt_builtin);
+    let statement_user_data = make_local_data(
+        &mut syntax,
+        "user_record",
+        0,
+        user_data_ref,
+        ExpressionHandle::invalid(),
+        true,
+    );
+    let statement_user_alias = make_local_data(
+        &mut syntax,
+        "user_alias",
+        0,
+        user_alias_ref,
+        ExpressionHandle::invalid(),
+        true,
+    );
+    let statement_builtin = make_local_data(
+        &mut syntax,
+        "builtin_cell",
+        0,
+        builtin_atomic_ref,
+        ExpressionHandle::invalid(),
+        true,
+    );
+    let statements = push_statements(
+        &mut syntax,
+        &[statement_user_data, statement_user_alias, statement_builtin],
+    );
+    let entry_item = push_bare_machine(
+        &mut syntax,
+        test_ident("entry"),
+        HandleSpan::empty(),
+        HandleSpan::empty(),
+        TypeReferenceHandle::invalid(),
+        statements,
+    );
 
-    let entry_state = syntax.items.insert_state(&State {
-        name: test_ident("entry"),
-        statements: HandleSpan::from_parts(first_stmt, 3),
-        ..Default::default()
-    });
-    let entry_state_ref = syntax.items.append_state_handle(entry_state);
-    let entry_item = syntax.push_root_item(Item::Machine(Machine {
-        name: test_ident("entry"),
-        states: HandleSpan::from_parts(entry_state_ref, 1),
-        ..Default::default()
-    }));
-
-    let dense = syntax.dense_index();
-    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    let mut bundle = SideTableBundle::new(&syntax, 8);
     let symbol_user_data = SymbolId::from_zero_based(1);
     let symbol_user_alias = SymbolId::from_zero_based(2);
     let symbol_builtin_atomic = SymbolId::from_zero_based(3);
     let symbol_entry = SymbolId::from_zero_based(4);
-    resolved.bind_item_symbol(&dense, user_data_item, symbol_user_data);
-    resolved.bind_item_symbol(&dense, user_alias_item, symbol_user_alias);
-    resolved.bind_item_symbol(&dense, entry_item, symbol_entry);
+    bundle.bind_items(&[
+        (user_data_item, symbol_user_data),
+        (user_alias_item, symbol_user_alias),
+        (entry_item, symbol_entry),
+    ]);
 
-    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
-        item_count: dense.items.len(),
-        expression_count: dense.expressions.len(),
-        statement_count: dense.statements.len(),
-        type_reference_count: dense.type_references.len(),
-        symbol_count: 8,
-    });
-    let user_data_type = typed
-        .type_pool
-        .intern(TypeKind::Data, symbol_user_data.raw(), 0, 0);
-    let user_alias_type = typed
-        .type_pool
-        .intern(TypeKind::Data, symbol_user_alias.raw(), 0, 0);
+    let user_data_type =
+        bundle
+            .typed
+            .type_pool
+            .intern(TypeKind::Data, symbol_user_data.raw(), 0, 0);
+    let user_alias_type =
+        bundle
+            .typed
+            .type_pool
+            .intern(TypeKind::Data, symbol_user_alias.raw(), 0, 0);
     let builtin_atomic_type =
-        typed
+        bundle
+            .typed
             .type_pool
             .intern(TypeKind::Data, symbol_builtin_atomic.raw(), 0, 0);
-    typed.bind_type_reference_type(
-        dense.type_reference_slot(u32_field_ref).unwrap(),
-        TypeId::U32,
-    );
-    typed.bind_type_reference_type(
-        dense.type_reference_slot(u64_expansion_ref).unwrap(),
-        TypeId::U64,
-    );
-    typed.bind_type_reference_type(
-        dense.type_reference_slot(user_data_ref).unwrap(),
-        user_data_type,
-    );
-    typed.bind_type_reference_type(
-        dense.type_reference_slot(user_alias_ref).unwrap(),
-        user_alias_type,
-    );
-    typed.bind_type_reference_type(
-        dense.type_reference_slot(builtin_atomic_ref).unwrap(),
-        builtin_atomic_type,
-    );
+    bundle.bind_types(&[
+        (u32_field_ref, TypeId::U32),
+        (u64_expansion_ref, TypeId::U64),
+        (user_data_ref, user_data_type),
+        (user_alias_ref, user_alias_type),
+        (builtin_atomic_ref, builtin_atomic_type),
+    ]);
 
-    let prepared = PreparedSideTable::new();
-    let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let mut context = bundle.context(&syntax);
     let _ = lower_declarations_and_signatures(&mut context, DeclarationLoweringOptions::default())
         .expect("user declarations and builtin atomic cells must coexist");
 
@@ -1494,9 +1101,7 @@ fn user_declarations_named_like_builtin_atomics_stay_distinct() {
     assert_eq!(
         lowered_alias,
         Some(crate::body::ValueType::Scalar(
-            semantic_vocabulary::ScalarType::Integer(
-                IntegerType::new(IntegerSign::Unsigned, 64).unwrap()
-            ),
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
             crate::body::Qualification::NONE,
         )),
         "user type alias AtomicI64 must expand to u64"
@@ -1505,16 +1110,11 @@ fn user_declarations_named_like_builtin_atomics_stay_distinct() {
 
 #[test]
 fn sized_booleans_cannot_lose_their_width_in_scalar_lowering() {
-    use super::super::context::SideTableContext;
-
     let syntax = SyntaxTrees::new(SourceId(1));
-    let dense = syntax.dense_index();
-    let resolved = ResolvedSideTable::from_dense_index(&dense);
-    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
+    let mut bundle = SideTableBundle::new(&syntax, 0);
     let flags = [1, 7, 8, 9, 24, (1 << 32) + 8, u64::MAX]
-        .map(|width| (width, typed.type_pool.intern_boolean(width).unwrap()));
-    let prepared = PreparedSideTable::new();
-    let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+        .map(|width| (width, bundle.typed.type_pool.intern_boolean(width).unwrap()));
+    let mut context = bundle.context(&syntax);
     let machine = MachineId::new(1).unwrap();
     assert!(
         context
@@ -1531,7 +1131,7 @@ fn sized_booleans_cannot_lose_their_width_in_scalar_lowering() {
         let lowered = context.lower_type(machine, flag, &[]);
         if matches!(width, 1 | 7 | 8 | 9 | 24) {
             let scalar = lowered.unwrap().unwrap().scalar().unwrap();
-            let semantic_vocabulary::ScalarType::BooleanBits(stored) = scalar else {
+            let ScalarType::BooleanBits(stored) = scalar else {
                 panic!("expected a Boolean scalar for bool{width}");
             };
             assert_eq!(u64::from(stored.bits()), width);
@@ -1547,11 +1147,6 @@ fn sized_booleans_cannot_lose_their_width_in_scalar_lowering() {
 
 #[test]
 fn boolean_application_uses_its_own_specialized_width() {
-    use super::super::context::SideTableContext;
-    use prepared_source::side_table::{PreparedConstValue, encode_spec_const_value};
-    use symbol_resolved_trees::side_table::IntrinsicDeclaration;
-    use syntax_trees::item::{TypeParameter, TypeParameterKind};
-
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let width = test_ident("Width");
     let binder = SymbolId::new(10).unwrap();
@@ -1562,27 +1157,32 @@ fn boolean_application_uses_its_own_specialized_width() {
         kind: TypeParameterKind::Const { type_reference },
         bounds: Default::default(),
     });
-    let dense = syntax.dense_index();
-    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-    resolved
+    let mut bundle = SideTableBundle::new(&syntax, 0);
+    bundle
+        .resolved
         .parameter_symbols
         .push((width.source_span(), binder));
-    resolved
+    bundle
+        .resolved
         .intrinsics
         .push((family, IntrinsicDeclaration::Boolean));
-    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
-    let argument = typed
+    let argument = bundle
+        .typed
         .type_pool
         .intern(TypeKind::GenericParam, binder.raw(), 0, 0);
-    let result = typed
+    let result = bundle
+        .typed
         .type_pool
         .intern_generic_instance(family.raw(), &[argument.raw()]);
-    let byte = typed.type_pool.intern_const_u64(8);
-    let mut prepared = PreparedSideTable::new();
+    let byte = bundle.typed.type_pool.intern_const_u64(8);
     let [eight, wide] = [8, (1 << 32) + 8].map(|bits| {
-        encode_spec_const_value(prepared.push_const_value(PreparedConstValue::Uint(bits)))
+        encode_spec_const_value(
+            bundle
+                .prepared
+                .push_const_value(PreparedConstValue::Uint(bits)),
+        )
     });
-    let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let mut context = bundle.context(&syntax);
     context.active_type_parameters = Some(HandleSpan::from_parts(parameter, 1));
     let machine = MachineId::new(1).unwrap();
 
@@ -1592,10 +1192,7 @@ fn boolean_application_uses_its_own_specialized_width() {
             .lower_type(machine, result, &[wide, width])
             .unwrap()
             .unwrap();
-        assert_eq!(
-            lowered.scalar(),
-            Some(semantic_vocabulary::ScalarType::Boolean)
-        );
+        assert_eq!(lowered.scalar(), Some(ScalarType::Boolean));
     }
     assert!(context.lower_type(machine, result, &[eight, wide]).is_err());
     assert!(context.lower_type(machine, result, &[]).is_err());
@@ -1609,6 +1206,7 @@ fn checked_float_body_requires_exact_core_revision_and_executable_source() {
     use source_provenance::DependencyScope;
     use source_symbol_table::source_inputs::SourceMap;
     use std::path::PathBuf;
+
     let expected = CheckedFloatMachine {
         file: BundledFile::CoreFloatOperations,
         machine: "FloatSoftware::multiply_then_add_f32",
@@ -1617,40 +1215,38 @@ fn checked_float_body_requires_exact_core_revision_and_executable_source() {
         .expect("bundled core float_operations source must be UTF-8");
     let core_path = expected.file.core_relative_path();
 
-    let core_id = source_text::SourceId(0);
-    let spoof_id = source_text::SourceId(1);
-    let build_id = source_text::SourceId(2);
+    let make_source = |source_id, dependency_scope, origin, text| SourceFile {
+        source_id,
+        path: PathBuf::from("core").join(core_path).into_boxed_path(),
+        package_root: std::path::Path::new("core").into(),
+        package_identity: None,
+        dependency_scope,
+        origin,
+        resolution_stratum: SourceResolutionStratum::Base,
+        source: source_admission::SlabStr::from(text),
+    };
+    let core_id = SourceId(0);
+    let spoof_id = SourceId(1);
+    let build_id = SourceId(2);
     let sources = SourceMap::from_files(vec![
-        SourceFile {
-            source_id: core_id,
-            path: PathBuf::from("core").join(core_path).into_boxed_path(),
-            package_root: std::path::Path::new("core").into(),
-            package_identity: None,
-            dependency_scope: DependencyScope::Product,
-            origin: SourceOrigin::Toolchain,
-            resolution_stratum: SourceResolutionStratum::Base,
-            source: source_admission::SlabStr::from(core_text),
-        },
-        SourceFile {
-            source_id: spoof_id,
-            path: PathBuf::from("core").join(core_path).into_boxed_path(),
-            package_root: std::path::Path::new("core").into(),
-            package_identity: None,
-            dependency_scope: DependencyScope::Product,
-            origin: SourceOrigin::User,
-            resolution_stratum: SourceResolutionStratum::Base,
-            source: source_admission::SlabStr::from("machine add_f32() -> u64 { 0 }"),
-        },
-        SourceFile {
-            source_id: build_id,
-            path: PathBuf::from("core").join(core_path).into_boxed_path(),
-            package_root: std::path::Path::new("core").into(),
-            package_identity: None,
-            dependency_scope: DependencyScope::Build,
-            origin: SourceOrigin::Toolchain,
-            resolution_stratum: SourceResolutionStratum::Base,
-            source: source_admission::SlabStr::from(core_text),
-        },
+        make_source(
+            core_id,
+            DependencyScope::Product,
+            SourceOrigin::Toolchain,
+            core_text,
+        ),
+        make_source(
+            spoof_id,
+            DependencyScope::Product,
+            SourceOrigin::User,
+            "machine add_f32() -> u64 { 0 }",
+        ),
+        make_source(
+            build_id,
+            DependencyScope::Build,
+            SourceOrigin::Toolchain,
+            core_text,
+        ),
     ]);
 
     assert!(!checked_numeric_body(

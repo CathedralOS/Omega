@@ -32,13 +32,154 @@ use super::{
 };
 
 use super::test_inputs::{
-    bare_call, bind_expression_type, bind_type, build_side_tables, data_definition,
-    expression_body, expression_statement, fixture_span, integer, lower_with_specialization,
-    make_binary, make_identifier, make_identifier_path, make_name_expression, make_named_type,
+    SideTableBundle, bare_call, bind_expression_type, bind_type, build_side_tables,
+    data_definition, expression_body, expression_statement, fixture_span, integer,
+    lower_with_specialization, make_binary, make_boolean, make_call_with_arguments,
+    make_expression_contract, make_identifier, make_identifier_path, make_local_data,
+    make_member_expression, make_membership_expression, make_name_expression,
+    make_named_transition, make_named_type, make_reference_type, make_spanned_value_transition,
     make_state_parameter, non_crashing_machine, plain_trait, public_machine,
     push_contracted_machine, push_data_members, push_machine, push_parameters, push_statements,
     push_states, register_monomorphic_specialization, total_machine,
 };
+
+fn push_unit_boundary_declaration(
+    elaboration: &mut super::Elaboration,
+    boundary_id: semantic_vocabulary::BoundaryMachineId,
+    boundary_name: &str,
+    owning_service: Option<semantic_vocabulary::ServiceId>,
+) {
+    let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+    let boundary_identity = identities.intern(boundary_name);
+    elaboration.module.identities = identities.build();
+    elaboration.module.interfaces.boundary_machines.push(
+        terminal_psi::BoundaryMachineDeclaration {
+            id: boundary_id,
+            identity: boundary_identity,
+            owner: terminal_psi::NominalDeclarationIdentity::new(boundary_identity),
+            declaration: None,
+            numeric_intrinsic: None,
+            role: terminal_psi::BoundaryDeclarationRole::Callable,
+            kind: semantic_vocabulary::BoundaryRequirementKind::Trait,
+            completion: Default::default(),
+            unconditional_termination: true,
+            attachment: None,
+            parameter_order: Vec::new(),
+            scalar_parameters: Vec::new(),
+            crash_routes: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: terminal_psi::BoundaryMachineResult::Unit,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: Some(Vec::new()),
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            service_reach_is_installation_bound: false,
+            fixed_service_reach: Vec::new(),
+            owning_service,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        },
+    );
+    elaboration
+        .module
+        .execution
+        .callables
+        .boundary_envelopes
+        .push(Some(terminal_psi::TerminalBoundaryEnvelope {
+            boundary: boundary_id,
+            envelope: terminal_psi::TerminalCallableEnvelope {
+                service_reach: Vec::new(),
+                invocations: Vec::new(),
+                suspends: false,
+                blocks: false,
+                termination: terminal_psi::TerminalCallableTermination::Terminates {
+                    premises: Vec::new(),
+                },
+            },
+        }));
+}
+
+fn provider_method_input<'a>(
+    method_name: &'a str,
+    requirement_owner: &'a str,
+    requirement_name: &'a str,
+    candidate_machine: semantic_vocabulary::MachineId,
+    boundary_id: Option<semantic_vocabulary::BoundaryMachineId>,
+    parameter_types: &'a [&'a str],
+    result_type: Option<&'a str>,
+) -> super::SideTableProviderMethodInput<'a> {
+    super::SideTableProviderMethodInput {
+        physical_entry: None,
+        method_name,
+        requirement_owner,
+        requirement_name,
+        candidate_machine,
+        boundary_id,
+        parameter_types,
+        result_type,
+    }
+}
+
+fn fused_provider_selection<'a>(
+    target_name: &'a str,
+    schema_name: &'a str,
+    trait_symbol_id: u32,
+    provider_name: &'a str,
+    conformance_symbol_id: u32,
+    custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
+    methods: &'a [super::SideTableProviderMethodInput<'a>],
+) -> super::SideTableProviderSelectionInput<'a> {
+    super::SideTableProviderSelectionInput {
+        calling_origin: None,
+        composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
+        target_name,
+        schema_name,
+        schema_application: None,
+        trait_symbol_id,
+        provider_name,
+        provider_application: None,
+        conformance_symbol_id,
+        package: None,
+        custody,
+        calling_policy: None,
+        selected: true,
+        exported: false,
+        methods,
+    }
+}
+
+fn hosted_entry_contract<'a>(
+    target_name: &'a str,
+    boundary_schema: &'a str,
+    semantic_arrival_requirement: &'a str,
+    physical_arrival_requirement: &'a str,
+    physical_parameters: &'a [super::PhysicalEntryType],
+    physical_result: Option<&'a super::PhysicalEntryType>,
+    policy_machine: Option<semantic_vocabulary::MachineId>,
+) -> super::SideTableEntryContractInput<'a> {
+    super::SideTableEntryContractInput {
+        calling_origin: None,
+        target_name,
+        entry_machine: None,
+        boundary_schema,
+        entry_schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
+        semantic_arrival_requirement,
+        physical_arrival_requirement: Some(physical_arrival_requirement),
+        physical_parameters,
+        physical_result,
+        physical_source_digest: [1; 32],
+        policy_machine,
+        custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
+    }
+}
 
 #[test]
 fn trait_issuer_candidates_preserve_specializations_and_missing_declarations() {
@@ -56,8 +197,8 @@ fn trait_issuer_candidates_preserve_specializations_and_missing_declarations() {
         satisfies: HandleSpan::from_parts(clause, 1),
         ..Default::default()
     }));
-    let (dense, resolved, typed, prepared) = build_side_tables(&syntax, 0);
-    let mut context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let bundle = SideTableBundle::new(&syntax, 0);
+    let mut context = bundle.context(&syntax);
     for (slot, (source, state_index)) in [
         (MachineSource::Item(plain), 0),
         (MachineSource::Item(supplier), 0),
@@ -119,8 +260,8 @@ fn local_aliases_keep_source_order_and_prefer_resolved_expansions() {
             asserted_multiplicity: None,
         }));
     }
-    let (dense, resolved, typed, prepared) = build_side_tables(&syntax, 0);
-    let context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let bundle = SideTableBundle::new(&syntax, 0);
+    let context = bundle.context(&syntax);
     assert_eq!(
         context.local_alias_targets(&alias).collect::<Vec<_>>(),
         [first, second]
@@ -141,8 +282,8 @@ fn local_aliases_keep_source_order_and_prefer_resolved_expansions() {
 fn entry_and_source_addresses_follow_the_target_while_counts_stay_u64() {
     use semantic_vocabulary::{IntegerSign, IntegerType};
     let syntax = SyntaxTrees::new(SourceId(1));
-    let (dense, resolved, typed, prepared) = build_side_tables(&syntax, 0);
-    let mut context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let bundle = SideTableBundle::new(&syntax, 0);
+    let mut context = bundle.context(&syntax);
     let count = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     for bits in [32, 64] {
         let base = IntegerType::address(bits).unwrap();
@@ -203,36 +344,35 @@ fn lowered_addition() -> super::Elaboration {
     let (machine_item, [u64_a, u64_b, u64_ret], [left_expr, right_expr, add_expr]) =
         push_addition(&mut syntax, "add", 1);
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let machine_sym = SymbolId::new(2).unwrap();
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    bundle.bind_item(machine_item, machine_sym);
 
-    bind_type(&mut typed, &dense_index, u64_a, TypeId::U64);
-    bind_type(&mut typed, &dense_index, u64_b, TypeId::U64);
-    bind_type(&mut typed, &dense_index, u64_ret, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, left_expr, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, right_expr, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, add_expr, TypeId::U64);
+    bundle.bind_types(&[
+        (u64_a, TypeId::U64),
+        (u64_b, TypeId::U64),
+        (u64_ret, TypeId::U64),
+    ]);
+    bundle.bind_expression_types(&[
+        (left_expr, TypeId::U64),
+        (right_expr, TypeId::U64),
+        (add_expr, TypeId::U64),
+    ]);
 
-    let spec_id = prepared
+    let spec_id = bundle
+        .prepared
         .register_monomorphic_specialization(
             machine_sym.raw(),
             0,
             false,
             0,
-            dense_index.expressions.len() as u32,
+            bundle.dense_index.expressions.len() as u32,
         )
         .unwrap();
 
-    lower_with_specialization(
-        &syntax,
-        &dense_index,
-        &resolved,
-        &typed,
-        &prepared,
-        Some(spec_id),
-    )
-    .expect("scalar arithmetic lowering should succeed")
+    bundle
+        .lower(&syntax, Some(spec_id))
+        .expect("scalar arithmetic lowering should succeed")
 }
 
 // Selecting an entry would prune the other machines. Keep input construction,
@@ -252,19 +392,19 @@ fn stage05_scale() {
     let inputs: Vec<_> = (0..count)
         .map(|ordinal| push_addition(&mut syntax, &format!("sum{ordinal}"), ordinal * 16 + 1))
         .collect();
-    let (dense_index, mut resolved, mut typed, mut prepared) =
-        build_side_tables(&syntax, count + 1);
+    let mut bundle = SideTableBundle::new(&syntax, count + 1);
 
     for (ordinal, (item, types, expressions)) in inputs.into_iter().enumerate() {
         let symbol = SymbolId::new(ordinal as u32 + 1).unwrap();
-        resolved.bind_item_symbol(&dense_index, item, symbol);
+        bundle.bind_item(item, symbol);
         for reference in types {
-            bind_type(&mut typed, &dense_index, reference, TypeId::U64);
+            bundle.bind_type(reference, TypeId::U64);
         }
         for expression in expressions {
-            bind_expression_type(&mut typed, &dense_index, expression, TypeId::U64);
+            bundle.bind_expression_type(expression, TypeId::U64);
         }
-        prepared
+        bundle
+            .prepared
             .register_monomorphic_specialization(
                 symbol.raw(),
                 ordinal as u32,
@@ -277,10 +417,10 @@ fn stage05_scale() {
     measure_stage05(
         SideTableLoweringInput {
             syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
+            dense_index: &bundle.dense_index,
+            resolved: &bundle.resolved,
+            typed: &bundle.typed,
+            prepared: &bundle.prepared,
             entry_specialization: None,
         },
         count,
@@ -350,17 +490,12 @@ fn stage05_scale_stored_references() {
             let callee_name = make_name_expression(&mut syntax, &[&addition_name]);
             let bias = integer(&mut syntax, 3);
 
-            let call_arguments = syntax
-                .expressions
-                .insert_expression_handles([match_expr, bias]);
-            let call_expression =
-                syntax
-                    .expressions
-                    .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
-                        callee_name,
-                        make_identifier(&addition_name, 20),
-                        call_arguments,
-                    ))));
+            let call_expression = make_call_with_arguments(
+                &mut syntax,
+                callee_name,
+                make_identifier(&addition_name, 20),
+                &[match_expr, bias],
+            );
 
             let statements = expression_body(&mut syntax, call_expression);
 
@@ -387,8 +522,7 @@ fn stage05_scale_stored_references() {
             (addition, items, field_type, types, expressions)
         })
         .collect();
-    let (dense_index, mut resolved, mut typed, mut prepared) =
-        build_side_tables(&syntax, groups * 5 + 1);
+    let mut bundle = SideTableBundle::new(&syntax, groups * 5 + 1);
     for (ordinal, (addition, items, fields, types, expressions)) in inputs.into_iter().enumerate() {
         let (helper, helper_types, helper_expressions) = addition;
         let [record, sum, caller] = items;
@@ -411,37 +545,42 @@ fn stage05_scale_stored_references() {
             (sum, sum_id),
             (caller, caller_id),
         ] {
-            resolved.bind_item_symbol(&dense_index, item, symbol);
+            bundle.bind_item(item, symbol);
         }
-        resolved.bind_expression_symbol(&dense_index, variant, variant_id);
-        resolved.record_variant_owner(variant_id, sum_id, 1);
-        resolved.bind_expression_symbol(&dense_index, callee, helper_id);
-        resolved.bind_expression_symbol(&dense_index, call, helper_id);
-        let record_type = typed.type_pool.intern_data(record_id.raw());
-        let amount = typed.type_pool.intern_data(sum_id.raw());
-        let borrowed = typed
+        bundle.bind_expression_symbol(variant, variant_id);
+        bundle.resolved.record_variant_owner(variant_id, sum_id, 1);
+        bundle.bind_expression_symbol(callee, helper_id);
+        bundle.bind_expression_symbol(call, helper_id);
+        let record_type = bundle.typed.type_pool.intern_data(record_id.raw());
+        let amount = bundle.typed.type_pool.intern_data(sum_id.raw());
+        let borrowed = bundle
+            .typed
             .type_pool
             .intern_reference(amount, typed_trees::side_table::REFERENCE_ACCESS_SHARED);
         for (_, referee, reference) in fields {
-            bind_type(&mut typed, &dense_index, referee, amount);
-            bind_type(&mut typed, &dense_index, reference, borrowed);
+            bundle.bind_type(referee, amount);
+            bundle.bind_type(reference, borrowed);
         }
-        bind_type(&mut typed, &dense_index, record_ref, record_type);
-        bind_type(&mut typed, &dense_index, parameter_type, amount);
+        bundle.bind_type(record_ref, record_type);
+        bundle.bind_type(parameter_type, amount);
         for reference in helper_types.into_iter().chain([payload_type, return_type]) {
-            bind_type(&mut typed, &dense_index, reference, TypeId::U64);
+            bundle.bind_type(reference, TypeId::U64);
         }
-        bind_expression_type(&mut typed, &dense_index, subject, amount);
+        bundle.bind_expression_type(subject, amount);
         for expression in helper_expressions
             .into_iter()
             .chain([bound, fallback, matched, bias, call])
         {
-            bind_expression_type(&mut typed, &dense_index, expression, TypeId::U64);
+            bundle.bind_expression_type(expression, TypeId::U64);
         }
-        let helper_base = dense_index.expression_slot(helper_expressions[0]).unwrap();
-        let caller_base = dense_index.expression_slot(subject).unwrap();
-        let call_slot = dense_index.expression_slot(call).unwrap();
-        let spec_id = prepared
+        let helper_base = bundle
+            .dense_index
+            .expression_slot(helper_expressions[0])
+            .unwrap();
+        let caller_base = bundle.dense_index.expression_slot(subject).unwrap();
+        let call_slot = bundle.dense_index.expression_slot(call).unwrap();
+        let spec_id = bundle
+            .prepared
             .register_monomorphic_specialization(
                 helper_id.raw(),
                 ordinal as u32 * 4,
@@ -450,7 +589,8 @@ fn stage05_scale_stored_references() {
                 helper_expressions.len() as u32,
             )
             .unwrap();
-        let owner = prepared
+        let owner = bundle
+            .prepared
             .register_monomorphic_specialization(
                 caller_id.raw(),
                 ordinal as u32 * 4 + 3,
@@ -459,7 +599,7 @@ fn stage05_scale_stored_references() {
                 expressions.len() as u32,
             )
             .unwrap();
-        assert!(prepared.record_closed_call(
+        assert!(bundle.prepared.record_closed_call(
             owner,
             call_slot - caller_base,
             PreparedCallTarget::Machine { spec_id }
@@ -468,10 +608,10 @@ fn stage05_scale_stored_references() {
     measure_stage05(
         SideTableLoweringInput {
             syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
+            dense_index: &bundle.dense_index,
+            resolved: &bundle.resolved,
+            typed: &bundle.typed,
+            prepared: &bundle.prepared,
             entry_specialization: None,
         },
         count,
@@ -551,19 +691,18 @@ fn service_signatures_reject_missing_types_and_preserve_omitted_results() {
     let address = semantic_vocabulary::IntegerType::supported_address_representation();
     let mut elaboration = lowered_addition();
     elaboration.module.entry = Some(terminal_psi::TargetMachineCallable::Machine(machine));
+    let invalid_parameters = [super::PhysicalEntryType::scalar("", TypeId::U32)];
     let mut entry = super::SideTableEntryContractInput {
-        calling_origin: None,
-        target_name: "linux_x86_64",
-        entry_machine: None,
-        boundary_schema: "Startup",
-        entry_schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
-        semantic_arrival_requirement: "Startup::arrive",
-        physical_arrival_requirement: Some("Startup::enter"),
-        physical_parameters: &[super::PhysicalEntryType::scalar("", TypeId::U32)],
-        physical_result: None,
         physical_source_digest: [0; 32],
-        policy_machine: None,
-        custody: DeclarationCustody::Toolchain,
+        ..hosted_entry_contract(
+            "linux_x86_64",
+            "Startup",
+            "Startup::arrive",
+            "Startup::enter",
+            &invalid_parameters,
+            None,
+            None,
+        )
     };
     assert!(
         super::attach_side_table_program_entry_contracts(
@@ -585,35 +724,26 @@ fn service_signatures_reject_missing_types_and_preserve_omitted_results() {
     // An unreachable method still contributes to the service schema.
     let attach = |result_type| {
         let mut elaboration = lowered_addition();
-        let methods = [super::SideTableProviderMethodInput {
-            physical_entry: None,
-            method_name: "send",
-            requirement_owner: "Port",
-            requirement_name: "Port::send",
-            candidate_machine: machine,
-            boundary_id: None,
-            parameter_types: &["u64"],
+        let methods = [provider_method_input(
+            "send",
+            "Port",
+            "Port::send",
+            machine,
+            None,
+            &["u64"],
             result_type,
-        }];
+        )];
         super::attach_side_table_provider_selections(
             &mut elaboration,
-            &[super::SideTableProviderSelectionInput {
-                calling_origin: None,
-                composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
-                target_name: "linux_x86_64",
-                schema_name: "Port",
-                schema_application: None,
-                trait_symbol_id: 1,
-                provider_name: "Local",
-                provider_application: None,
-                conformance_symbol_id: 2,
-                package: None,
-                custody: DeclarationCustody::Toolchain,
-                calling_policy: None,
-                selected: true,
-                exported: false,
-                methods: &methods,
-            }],
+            &[fused_provider_selection(
+                "linux_x86_64",
+                "Port",
+                1,
+                "Local",
+                2,
+                DeclarationCustody::Toolchain,
+                &methods,
+            )],
         )?;
         Ok::<_, &'static str>(
             elaboration.module.interfaces.service_schemas[0]
@@ -644,7 +774,6 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
     let parent_service_id = semantic_vocabulary::ServiceId::new(1).unwrap();
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     let parent_service_identity = identities.intern("ParentEntry");
-    let boundary_identity = identities.intern("ParentEntry::value");
     elaboration.module.identities = identities.build();
     elaboration
         .module
@@ -655,71 +784,23 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
             identity: parent_service_identity,
             parents: Vec::new(),
         });
-    elaboration.module.interfaces.boundary_machines.push(
-        terminal_psi::BoundaryMachineDeclaration {
-            id: boundary_id,
-            identity: boundary_identity,
-            owner: terminal_psi::NominalDeclarationIdentity::new(boundary_identity),
-            declaration: None,
-            numeric_intrinsic: None,
-            role: terminal_psi::BoundaryDeclarationRole::Callable,
-            kind: semantic_vocabulary::BoundaryRequirementKind::Trait,
-            completion: Default::default(),
-            unconditional_termination: true,
-            attachment: None,
-            parameter_order: Vec::new(),
-            scalar_parameters: Vec::new(),
-            crash_routes: Vec::new(),
-            structural_parameters: Vec::new(),
-            result: terminal_psi::BoundaryMachineResult::Unit,
-            result_reference_regions: Vec::new(),
-            result_lifetimes: Some(Vec::new()),
-            requires: Vec::new(),
-            normal_qualifications: Vec::new(),
-            scalar_domain_requirements: Vec::new(),
-            membership_requires: Vec::new(),
-            membership_ensures: Vec::new(),
-            scalar_requires: Vec::new(),
-            scalar_ensures: Vec::new(),
-            reference_outputs: Vec::new(),
-            program_local_root_introductions: Vec::new(),
-            content_guarantees: Vec::new(),
-            service_reach_is_installation_bound: false,
-            fixed_service_reach: Vec::new(),
-            owning_service: Some(parent_service_id),
-            published_service_ceiling: Vec::new(),
-            published_synchronous_entries: Vec::new(),
-        },
+    push_unit_boundary_declaration(
+        &mut elaboration,
+        boundary_id,
+        "ParentEntry::value",
+        Some(parent_service_id),
     );
-    elaboration
-        .module
-        .execution
-        .callables
-        .boundary_envelopes
-        .push(Some(terminal_psi::TerminalBoundaryEnvelope {
-            boundary: boundary_id,
-            envelope: terminal_psi::TerminalCallableEnvelope {
-                service_reach: Vec::new(),
-                invocations: Vec::new(),
-                suspends: false,
-                blocks: false,
-                termination: terminal_psi::TerminalCallableTermination::Terminates {
-                    premises: Vec::new(),
-                },
-            },
-        }));
     super::populate_side_table_proof_scope(&mut elaboration, DeclarationCustody::UnownedUser, None);
 
-    let methods = [super::SideTableProviderMethodInput {
-        physical_entry: None,
-        method_name: "value",
-        requirement_owner: "ParentEntry",
-        requirement_name: "ParentEntry::value",
-        candidate_machine: machine,
-        boundary_id: Some(boundary_id),
-        parameter_types: &[],
-        result_type: Some("u64"),
-    }];
+    let methods = [provider_method_input(
+        "value",
+        "ParentEntry",
+        "ParentEntry::value",
+        machine,
+        Some(boundary_id),
+        &[],
+        Some("u64"),
+    )];
     let parent_origin = terminal_check_tables::program::CallingOrigin {
         calling_trait: symbols::SymbolHandle::from_parts(7, 1),
         span: SourceSpan::new(SourceId(2), source_text::Span::new(19, 26)),
@@ -732,37 +813,29 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
         &[
             super::SideTableProviderSelectionInput {
                 calling_origin: Some(parent_origin.clone()),
-                composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
-                target_name: "windows_x86_64",
-                schema_name: "LocalEntry",
-                schema_application: None,
-                trait_symbol_id: 1,
-                provider_name: "LocalMap",
-                provider_application: None,
-                conformance_symbol_id: 2,
-                package: None,
-                custody: DeclarationCustody::UnownedUser,
                 calling_policy: Some(machine),
-                selected: true,
-                exported: false,
-                methods: &methods,
+                ..fused_provider_selection(
+                    "windows_x86_64",
+                    "LocalEntry",
+                    1,
+                    "LocalMap",
+                    2,
+                    DeclarationCustody::UnownedUser,
+                    &methods,
+                )
             },
             super::SideTableProviderSelectionInput {
-                calling_origin: None,
-                composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
-                target_name: "",
-                schema_name: "LocalEntry",
-                schema_application: None,
-                trait_symbol_id: 1,
-                provider_name: "LocalMap",
-                provider_application: None,
-                conformance_symbol_id: 3,
-                package: None,
-                custody: DeclarationCustody::UnownedUser,
-                calling_policy: None,
                 selected: false,
                 exported: true,
-                methods: &methods,
+                ..fused_provider_selection(
+                    "",
+                    "LocalEntry",
+                    1,
+                    "LocalMap",
+                    3,
+                    DeclarationCustody::UnownedUser,
+                    &methods,
+                )
             },
         ],
     )
@@ -869,20 +942,15 @@ fn hosted_arrival_uses_declared_signed_width_even_for_an_alias() {
     let entry = super::MachineId::new(1).unwrap();
     elaboration.module.entry = Some(terminal_psi::TargetMachineCallable::Machine(entry));
     let physical_parameters = [super::PhysicalEntryType::scalar("Offset", TypeId::I64)];
-    let contract = super::SideTableEntryContractInput {
-        calling_origin: None,
-        target_name: "linux_x86_64",
-        entry_machine: None,
-        boundary_schema: "Startup",
-        entry_schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
-        semantic_arrival_requirement: "Startup::arrive",
-        physical_arrival_requirement: Some("Startup::enter"),
-        physical_parameters: &physical_parameters,
-        physical_result: None,
-        physical_source_digest: [1; 32],
-        policy_machine: Some(entry),
-        custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
-    };
+    let contract = hosted_entry_contract(
+        "linux_x86_64",
+        "Startup",
+        "Startup::arrive",
+        "Startup::enter",
+        &physical_parameters,
+        None,
+        Some(entry),
+    );
     super::attach_side_table_program_entry_contracts(
         &mut elaboration,
         &[contract],
@@ -933,18 +1001,16 @@ fn physical_arrival_supports_transparent_scalar_and_thin_reference_and_refuses_u
         storage: super::PhysicalArrivalStorage::TransparentScalar(TypeId::U64),
     };
     let contract = super::SideTableEntryContractInput {
-        calling_origin: None,
-        target_name: "uefi_x86_64",
-        entry_machine: None,
-        boundary_schema: "targets::uefi_x86_64::UefiApplication",
         entry_schema: semantic_vocabulary::ProgramEntrySchema::ProgramStorageApplication,
-        semantic_arrival_requirement: "targets::uefi_x86_64::UefiStorageEntry::enter",
-        physical_arrival_requirement: Some("targets::uefi_x86_64::UefiPhysicalEntry::enter"),
-        physical_parameters: &physical_parameters,
-        physical_result: Some(&physical_result),
-        physical_source_digest: [1; 32],
-        policy_machine: Some(entry),
-        custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
+        ..hosted_entry_contract(
+            "uefi_x86_64",
+            "targets::uefi_x86_64::UefiApplication",
+            "targets::uefi_x86_64::UefiStorageEntry::enter",
+            "targets::uefi_x86_64::UefiPhysicalEntry::enter",
+            &physical_parameters,
+            Some(&physical_result),
+            Some(entry),
+        )
     };
     super::attach_side_table_program_entry_contracts(&mut elaboration, &[contract], address)
         .unwrap();
@@ -998,18 +1064,16 @@ fn physical_arrival_supports_transparent_scalar_and_thin_reference_and_refuses_u
         storage: super::PhysicalArrivalStorage::Unsupported,
     }];
     let bad_contract = super::SideTableEntryContractInput {
-        calling_origin: None,
-        target_name: "uefi_x86_64",
-        entry_machine: None,
-        boundary_schema: "targets::uefi_x86_64::UefiApplication",
         entry_schema: semantic_vocabulary::ProgramEntrySchema::ProgramStorageApplication,
-        semantic_arrival_requirement: "targets::uefi_x86_64::UefiStorageEntry::enter",
-        physical_arrival_requirement: Some("targets::uefi_x86_64::UefiPhysicalEntry::enter"),
-        physical_parameters: &bad_parameters,
-        physical_result: None,
-        physical_source_digest: [1; 32],
-        policy_machine: Some(entry),
-        custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
+        ..hosted_entry_contract(
+            "uefi_x86_64",
+            "targets::uefi_x86_64::UefiApplication",
+            "targets::uefi_x86_64::UefiStorageEntry::enter",
+            "targets::uefi_x86_64::UefiPhysicalEntry::enter",
+            &bad_parameters,
+            None,
+            Some(entry),
+        )
     };
     assert_eq!(
         super::attach_side_table_program_entry_contracts(&mut failing, &[bad_contract], address),
@@ -1019,31 +1083,24 @@ fn physical_arrival_supports_transparent_scalar_and_thin_reference_and_refuses_u
 
 #[test]
 fn entry_signatures_keep_complete_structural_backing() {
-    use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
-
     let mut elaboration = lowered_addition();
     let entry = super::MachineId::new(1).unwrap();
     elaboration.module.entry = Some(terminal_psi::TargetMachineCallable::Machine(entry));
     super::attach_side_table_program_entry_contracts(
         &mut elaboration,
-        &[super::SideTableEntryContractInput {
-            calling_origin: None,
-            target_name: "linux_x86_64",
-            entry_machine: None,
-            boundary_schema: "Startup",
-            entry_schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
-            semantic_arrival_requirement: "Startup::arrive",
-            physical_arrival_requirement: Some("Startup::enter"),
-            physical_parameters: &[
+        &[hosted_entry_contract(
+            "linux_x86_64",
+            "Startup",
+            "Startup::arrive",
+            "Startup::enter",
+            &[
                 super::PhysicalEntryType::scalar("u64", TypeId::U64),
                 super::PhysicalEntryType::scalar("address", TypeId::ADDRESS),
                 super::PhysicalEntryType::scalar("i32", TypeId::I32),
             ],
-            physical_result: Some(&super::PhysicalEntryType::scalar("i32", TypeId::I32)),
-            physical_source_digest: [1; 32],
-            policy_machine: Some(entry),
-            custody: DeclarationCustody::Toolchain,
-        }],
+            Some(&super::PhysicalEntryType::scalar("i32", TypeId::I32)),
+            Some(entry),
+        )],
         semantic_vocabulary::IntegerType::supported_address_representation(),
     )
     .unwrap();
@@ -1109,44 +1166,35 @@ fn entry_signatures_keep_complete_structural_backing() {
 
 #[test]
 fn entry_signatures_deduplicate_shared_semantic_arrival_across_targets() {
-    use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
-
     let mut elaboration = lowered_addition();
     let entry = super::MachineId::new(1).unwrap();
     elaboration.module.entry = Some(terminal_psi::TargetMachineCallable::Machine(entry));
     super::attach_side_table_program_entry_contracts(
         &mut elaboration,
         &[
-            super::SideTableEntryContractInput {
-                calling_origin: None,
-                target_name: "linux_x86_64",
-                entry_machine: None,
-                boundary_schema: "LinuxX86_64ProgramEntry",
-                entry_schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
-                semantic_arrival_requirement: "HostedProgramEntry::enter",
-                physical_arrival_requirement: Some("LinuxX86_64Arrival::arrive"),
-                physical_parameters: &[
+            hosted_entry_contract(
+                "linux_x86_64",
+                "LinuxX86_64ProgramEntry",
+                "HostedProgramEntry::enter",
+                "LinuxX86_64Arrival::arrive",
+                &[
                     super::PhysicalEntryType::scalar("u64", TypeId::U64),
                     super::PhysicalEntryType::scalar("address", TypeId::ADDRESS),
                 ],
-                physical_result: None,
-                physical_source_digest: [1; 32],
-                policy_machine: Some(entry),
-                custody: DeclarationCustody::Toolchain,
-            },
+                None,
+                Some(entry),
+            ),
             super::SideTableEntryContractInput {
-                calling_origin: None,
-                target_name: "windows_x86_64",
-                entry_machine: None,
-                boundary_schema: "WindowsX86_64ProgramEntry",
-                entry_schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
-                semantic_arrival_requirement: "HostedProgramEntry::enter",
-                physical_arrival_requirement: Some("WindowsX86_64Arrival::arrive"),
-                physical_parameters: &[],
-                physical_result: Some(&super::PhysicalEntryType::scalar("u32", TypeId::U32)),
                 physical_source_digest: [2; 32],
-                policy_machine: Some(entry),
-                custody: DeclarationCustody::Toolchain,
+                ..hosted_entry_contract(
+                    "windows_x86_64",
+                    "WindowsX86_64ProgramEntry",
+                    "HostedProgramEntry::enter",
+                    "WindowsX86_64Arrival::arrive",
+                    &[],
+                    Some(&super::PhysicalEntryType::scalar("u32", TypeId::U32)),
+                    Some(entry),
+                )
             },
         ],
         semantic_vocabulary::IntegerType::supported_address_representation(),
@@ -1258,20 +1306,20 @@ fn lowers_conditional_transition_with_trap_crash_coverage() {
         ..Default::default()
     }));
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let machine_sym = SymbolId::new(2).unwrap();
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    bundle.bind_item(machine_item, machine_sym);
 
-    bind_type(&mut typed, &dense_index, bool_type, TypeId::BOOL);
-    bind_type(&mut typed, &dense_index, u64_ret, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, cond_expression, TypeId::BOOL);
-    bind_expression_type(&mut typed, &dense_index, one_expression, TypeId::U64);
+    bundle.bind_type(bool_type, TypeId::BOOL);
+    bundle.bind_type(u64_ret, TypeId::U64);
+    bundle.bind_expression_type(cond_expression, TypeId::BOOL);
+    bundle.bind_expression_type(one_expression, TypeId::U64);
 
-    register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+    bundle.register_monomorphic(machine_sym);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("conditional trap lowering should succeed");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("conditional trap lowering should succeed");
 
     let machine_tables = elaboration
         .tables
@@ -1370,37 +1418,17 @@ fn lowers_locals_records_and_field_projection() {
         },
         Default::default(),
     );
-    let local_p = syntax
-        .statements
-        .insert_local_data_statement(TableLocalData {
-            name: make_identifier("point", 30),
-            type_reference: point_ty_ref,
-            initial_value: point_lit,
-            is_mutable: true,
-            ..Default::default()
-        });
+    let local_p = make_local_data(&mut syntax, "point", 30, point_ty_ref, point_lit, true);
 
     let point_ref_expression = make_name_expression(&mut syntax, &["point"]);
-    let field_read = syntax.expressions.insert_member_expression(
-        TableMemberExpression {
-            receiver: point_ref_expression,
-            access_source_span: fixture_span(40, 47),
-            qualifier: None,
-            member: make_identifier("x", 46),
-            position: None,
-            case_variant: None,
-        },
-        Default::default(),
+    let field_read = make_member_expression(
+        &mut syntax,
+        point_ref_expression,
+        "x",
+        fixture_span(40, 47),
+        46,
     );
-    let local_copy = syntax
-        .statements
-        .insert_local_data_statement(TableLocalData {
-            name: make_identifier("acc", 50),
-            type_reference: ret_u64,
-            initial_value: field_read,
-            is_mutable: true,
-            ..Default::default()
-        });
+    let local_copy = make_local_data(&mut syntax, "acc", 50, ret_u64, field_read, true);
     let acc_lhs = make_name_expression(&mut syntax, &["acc"]);
     let lit_99 = integer(&mut syntax, 99);
     let assign_stmt = syntax
@@ -1424,49 +1452,58 @@ fn lowers_locals_records_and_field_projection() {
         statements,
     );
 
-    let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let data_sym = SymbolId::new(2).unwrap();
     let machine_sym = SymbolId::new(3).unwrap();
     let point_local_sym = SymbolId::new(4).unwrap();
     let acc_local_sym = SymbolId::new(5).unwrap();
 
-    resolved.bind_item_symbol(&dense_index, data_item, data_sym);
+    bundle.bind_item(data_item, data_sym);
     let imported_sym = SymbolId::new(6).unwrap();
-    resolved.bind_item_symbol(&dense_index, imported_item, imported_sym);
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
-    resolved.bind_local_symbol(&dense_index, local_p, point_local_sym);
-    resolved.bind_local_symbol(&dense_index, local_copy, acc_local_sym);
-    resolved.bind_expression_symbol(&dense_index, point_ref_expression, point_local_sym);
-    resolved.bind_expression_symbol(&dense_index, acc_lhs, acc_local_sym);
-    resolved.bind_expression_symbol(&dense_index, acc_tail, acc_local_sym);
+    bundle.bind_item(imported_item, imported_sym);
+    bundle.bind_item(machine_item, machine_sym);
+    bundle
+        .resolved
+        .bind_local_symbol(&bundle.dense_index, local_p, point_local_sym);
+    bundle
+        .resolved
+        .bind_local_symbol(&bundle.dense_index, local_copy, acc_local_sym);
+    bundle.bind_expression_symbol(point_ref_expression, point_local_sym);
+    bundle.bind_expression_symbol(acc_lhs, acc_local_sym);
+    bundle.bind_expression_symbol(acc_tail, acc_local_sym);
 
-    let imported_type_id = typed.type_pool.intern_data(imported_sym.raw());
-    bind_type(&mut typed, &dense_index, imported_ref, imported_type_id);
-    let point_type_id = typed.type_pool.intern_data(data_sym.raw());
-    bind_type(&mut typed, &dense_index, field_x_type, TypeId::U64);
-    bind_type(&mut typed, &dense_index, field_y_type, TypeId::U64);
-    bind_type(&mut typed, &dense_index, point_ty_ref, point_type_id);
-    bind_type(&mut typed, &dense_index, ret_u64, TypeId::U64);
+    let imported_type_id = bundle.typed.type_pool.intern_data(imported_sym.raw());
+    bundle.bind_type(imported_ref, imported_type_id);
+    let point_type_id = bundle.typed.type_pool.intern_data(data_sym.raw());
+    bundle.bind_types(&[
+        (field_x_type, TypeId::U64),
+        (field_y_type, TypeId::U64),
+        (point_ty_ref, point_type_id),
+        (ret_u64, TypeId::U64),
+    ]);
 
-    typed.bind_local_type(dense_index.statement_slot(local_p).unwrap(), point_type_id);
-    typed.bind_local_type(dense_index.statement_slot(local_copy).unwrap(), TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, lit_10, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, lit_20, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, point_lit, point_type_id);
-    bind_expression_type(
-        &mut typed,
-        &dense_index,
-        point_ref_expression,
+    bundle.typed.bind_local_type(
+        bundle.dense_index.statement_slot(local_p).unwrap(),
         point_type_id,
     );
-    bind_expression_type(&mut typed, &dense_index, field_read, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, acc_lhs, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, lit_99, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, acc_tail, TypeId::U64);
+    bundle.typed.bind_local_type(
+        bundle.dense_index.statement_slot(local_copy).unwrap(),
+        TypeId::U64,
+    );
+    bundle.bind_expression_types(&[
+        (lit_10, TypeId::U64),
+        (lit_20, TypeId::U64),
+        (point_lit, point_type_id),
+        (point_ref_expression, point_type_id),
+        (field_read, TypeId::U64),
+        (acc_lhs, TypeId::U64),
+        (lit_99, TypeId::U64),
+        (acc_tail, TypeId::U64),
+    ]);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("record + field projection lowering should succeed");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("record + field projection lowering should succeed");
 
     let machine = elaboration
         .tables
@@ -1540,43 +1577,17 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
 
     let callee_name = make_name_expression(&mut syntax, &["identity"]);
     let const_argument = make_name_expression(&mut syntax, &["LIMIT"]);
-    let call_arguments = syntax
-        .expressions
-        .insert_expression_handles([const_argument]);
-    let call_expression = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
-            callee_name,
-            make_identifier("identity", 20),
-            call_arguments,
-        ))));
-    let local_c = syntax
-        .statements
-        .insert_local_data_statement(TableLocalData {
-            name: make_identifier("checked", 18),
-            type_reference: u64_ref,
-            initial_value: call_expression,
-            ..Default::default()
-        });
-    let flag_on_expression = make_name_expression(&mut syntax, &["Flag", "On"]);
-    let local_f = syntax
-        .statements
-        .insert_local_data_statement(TableLocalData {
-            name: make_identifier("flag", 40),
-            type_reference: flag_ref,
-            initial_value: flag_on_expression,
-            ..Default::default()
-        });
-    let flag_read = make_name_expression(&mut syntax, &["flag"]);
-    let on_path = make_identifier_path(&mut syntax, &["Flag", "On"]);
-    let is_on_expression = syntax.expressions.insert_membership_expression(
-        TableMembershipExpression {
-            value: flag_read,
-            domain: on_path,
-            domain_arguments: Default::default(),
-        },
-        Default::default(),
+    let call_expression = make_call_with_arguments(
+        &mut syntax,
+        callee_name,
+        make_identifier("identity", 20),
+        &[const_argument],
     );
+    let local_c = make_local_data(&mut syntax, "checked", 18, u64_ref, call_expression, false);
+    let flag_on_expression = make_name_expression(&mut syntax, &["Flag", "On"]);
+    let local_f = make_local_data(&mut syntax, "flag", 40, flag_ref, flag_on_expression, false);
+    let flag_read = make_name_expression(&mut syntax, &["flag"]);
+    let is_on_expression = make_membership_expression(&mut syntax, flag_read, &["Flag", "On"]);
     let main_tail = expression_statement(&mut syntax, is_on_expression);
     let main_stmts = push_statements(&mut syntax, &[local_c, local_f, main_tail]);
     let main_item = push_machine(
@@ -1587,7 +1598,7 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
         main_stmts,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let flag_sym = SymbolId::new(2).unwrap();
     let id_sym = SymbolId::new(3).unwrap();
     let main_sym = SymbolId::new(4).unwrap();
@@ -1595,59 +1606,90 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
     let local_c_sym = SymbolId::new(6).unwrap();
     let local_f_sym = SymbolId::new(7).unwrap();
 
-    resolved.bind_item_symbol(&dense_index, flag_item, flag_sym);
-    resolved.bind_item_symbol(&dense_index, id_item, id_sym);
-    resolved.bind_item_symbol(&dense_index, main_item, main_sym);
-    resolved.bind_local_symbol(&dense_index, local_c, local_c_sym);
-    resolved.bind_local_symbol(&dense_index, local_f, local_f_sym);
-    resolved.bind_expression_symbol(&dense_index, const_argument, limit_const_sym);
-    resolved.bind_expression_symbol(&dense_index, flag_read, local_f_sym);
+    bundle.bind_items(&[
+        (flag_item, flag_sym),
+        (id_item, id_sym),
+        (main_item, main_sym),
+    ]);
+    bundle
+        .resolved
+        .bind_local_symbol(&bundle.dense_index, local_c, local_c_sym);
+    bundle
+        .resolved
+        .bind_local_symbol(&bundle.dense_index, local_f, local_f_sym);
+    bundle.bind_expression_symbol(const_argument, limit_const_sym);
+    bundle.bind_expression_symbol(flag_read, local_f_sym);
     let on_symbol = SymbolId::new(8).unwrap();
-    resolved.record_variant_owner(on_symbol, flag_sym, 1);
-    resolved.bind_expression_symbol(&dense_index, flag_on_expression, on_symbol);
-    resolved.bind_expression_symbol(&dense_index, is_on_expression, on_symbol);
+    bundle.resolved.record_variant_owner(on_symbol, flag_sym, 1);
+    bundle.bind_expression_symbol(flag_on_expression, on_symbol);
+    bundle.bind_expression_symbol(is_on_expression, on_symbol);
 
-    let predicate_type = typed.type_pool.intern_boolean(1).unwrap();
-    let flag_type_id = typed.type_pool.intern_data(flag_sym.raw());
-    let generic_t_id = typed.type_pool.intern(TypeKind::GenericParam, 10, 0, 0);
+    let predicate_type = bundle.typed.type_pool.intern_boolean(1).unwrap();
+    let flag_type_id = bundle.typed.type_pool.intern_data(flag_sym.raw());
+    let generic_t_id = bundle
+        .typed
+        .type_pool
+        .intern(TypeKind::GenericParam, 10, 0, 0);
 
-    typed.bind_type_reference_type(
-        dense_index
-            .type_reference_slot(generic_t_param_ref)
-            .unwrap(),
-        generic_t_id,
+    bundle.bind_types(&[
+        (generic_t_param_ref, generic_t_id),
+        (generic_t_ret_ref, generic_t_id),
+        (bool_ret, predicate_type),
+        (u64_ref, TypeId::U64),
+        (flag_ref, flag_type_id),
+    ]);
+
+    bundle.typed.bind_local_type(
+        bundle.dense_index.statement_slot(local_c).unwrap(),
+        TypeId::U64,
     );
-    bind_type(&mut typed, &dense_index, generic_t_ret_ref, generic_t_id);
-    bind_type(&mut typed, &dense_index, bool_ret, predicate_type);
-    bind_type(&mut typed, &dense_index, u64_ref, TypeId::U64);
-    bind_type(&mut typed, &dense_index, flag_ref, flag_type_id);
+    bundle.typed.bind_local_type(
+        bundle.dense_index.statement_slot(local_f).unwrap(),
+        flag_type_id,
+    );
 
-    typed.bind_local_type(dense_index.statement_slot(local_c).unwrap(), TypeId::U64);
-    typed.bind_local_type(dense_index.statement_slot(local_f).unwrap(), flag_type_id);
-
-    let id_expr_slot = dense_index.expression_slot(id_body_expression).unwrap();
-    let call_expr_slot = dense_index.expression_slot(call_expression).unwrap();
-    typed.bind_expression_type(id_expr_slot, generic_t_id);
-    bind_expression_type(&mut typed, &dense_index, const_argument, TypeId::U64);
-    typed.bind_expression_type(call_expr_slot, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, flag_on_expression, flag_type_id);
-    bind_expression_type(&mut typed, &dense_index, flag_read, flag_type_id);
-    bind_expression_type(&mut typed, &dense_index, is_on_expression, predicate_type);
+    let id_expr_slot = bundle
+        .dense_index
+        .expression_slot(id_body_expression)
+        .unwrap();
+    let call_expr_slot = bundle.dense_index.expression_slot(call_expression).unwrap();
+    bundle
+        .typed
+        .bind_expression_type(id_expr_slot, generic_t_id);
+    bundle.bind_expression_type(const_argument, TypeId::U64);
+    bundle
+        .typed
+        .bind_expression_type(call_expr_slot, TypeId::U64);
+    bundle.bind_expression_types(&[
+        (flag_on_expression, flag_type_id),
+        (flag_read, flag_type_id),
+        (is_on_expression, predicate_type),
+    ]);
 
     // Stage 04 folded constant LIMIT = 42, plus specializations for main() and identity<u64>().
-    let const_42 = prepared.push_const_value(PreparedConstValue::Uint(42));
-    prepared.record_symbol_const(limit_const_sym.raw(), const_42);
+    let const_42 = bundle
+        .prepared
+        .push_const_value(PreparedConstValue::Uint(42));
+    bundle
+        .prepared
+        .record_symbol_const(limit_const_sym.raw(), const_42);
 
-    let total_exprs = dense_index.expressions.len() as u32;
-    let main_spec = prepared
+    let total_exprs = bundle.dense_index.expressions.len() as u32;
+    let main_spec = bundle
+        .prepared
         .register_monomorphic_specialization(main_sym.raw(), 2, false, 0, total_exprs)
         .unwrap();
-    let id_u64_spec = prepared
+    let id_u64_spec = bundle
+        .prepared
         .register_specialization(id_sym.raw(), 1, false, &[TypeId::U64.raw()], 0, total_exprs)
         .unwrap();
     // Per-specialization dense slice overrides `GenericParam T` -> `u64` without cloning AST!
-    assert!(prepared.set_specialized_type(id_u64_spec, id_expr_slot, TypeId::U64.raw()));
-    assert!(prepared.record_closed_call(
+    assert!(
+        bundle
+            .prepared
+            .set_specialized_type(id_u64_spec, id_expr_slot, TypeId::U64.raw())
+    );
+    assert!(bundle.prepared.record_closed_call(
         main_spec,
         call_expr_slot,
         PreparedCallTarget::Machine {
@@ -1655,15 +1697,9 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
         }
     ));
 
-    let elaboration = lower_with_specialization(
-        &syntax,
-        &dense_index,
-        &resolved,
-        &typed,
-        &prepared,
-        Some(main_spec),
-    )
-    .expect("specialized generic call + sum membership + folded const should lower cleanly");
+    let elaboration = bundle
+        .lower(&syntax, Some(main_spec))
+        .expect("specialized generic call + sum membership + folded const should lower cleanly");
 
     assert_eq!(elaboration.module.machines.len(), 2);
     let membership = elaboration
@@ -1687,11 +1723,17 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
 
     // The portable proof roster keys each concrete callable independently,
     // even when two instances share both the declaration and state spelling.
-    let id_u32_spec = prepared
+    let id_u32_spec = bundle
+        .prepared
         .register_specialization(id_sym.raw(), 1, false, &[TypeId::U32.raw()], 0, total_exprs)
         .unwrap();
-    assert!(prepared.set_specialized_type(id_u32_spec, id_expr_slot, TypeId::U32.raw()));
-    let all = lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+    assert!(
+        bundle
+            .prepared
+            .set_specialized_type(id_u32_spec, id_expr_slot, TypeId::U32.raw())
+    );
+    let all = bundle
+        .lower(&syntax, None)
         .expect("both concrete instances should lower");
     let callables: Vec<_> = all
         .module
@@ -1786,27 +1828,14 @@ fn lowers_multi_state_loop_with_ranking() {
     let entry_parameter = make_state_parameter(&mut syntax, "count", 1, u64_entry_param);
     let entry_parameters = push_parameters(&mut syntax, &[entry_parameter]);
     let entry_argument = make_name_expression(&mut syntax, &["count"]);
-    let entry_arguments = syntax
-        .expressions
-        .insert_expression_handles([entry_argument]);
     let step_callee = make_name_expression(&mut syntax, &["step"]);
-    let step_call = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
-            step_callee,
-            make_identifier("step", 20),
-            entry_arguments,
-        ))));
-    let entry_target = syntax
-        .statements
-        .insert_transition_target(TransitionTargetNode::Named(step_call));
-    let entry_stmt = syntax
-        .statements
-        .insert_transition_statement(TableTransition {
-            target: entry_target,
-            source_span: fixture_span(15, 30),
-            ..Default::default()
-        });
+    let step_call = make_call_with_arguments(
+        &mut syntax,
+        step_callee,
+        make_identifier("step", 20),
+        &[entry_argument],
+    );
+    let entry_stmt = make_named_transition(&mut syntax, step_call, fixture_span(15, 30));
     let entry_stmts = push_statements(&mut syntax, &[entry_stmt]);
     let start_state = syntax.items.insert_state(&State {
         name: make_identifier("start", 1),
@@ -1850,27 +1879,14 @@ fn lowers_multi_state_loop_with_ranking() {
         remaining_for_subtraction,
         one_literal,
     );
-    let loop_arguments = syntax
-        .expressions
-        .insert_expression_handles([next_remaining]);
     let loop_callee = make_name_expression(&mut syntax, &["step"]);
-    let loop_call = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
-            loop_callee,
-            make_identifier("step", 80),
-            loop_arguments,
-        ))));
-    let loop_target = syntax
-        .statements
-        .insert_transition_target(TransitionTargetNode::Named(loop_call));
-    let loop_arm = syntax
-        .statements
-        .insert_transition_statement(TableTransition {
-            target: loop_target,
-            source_span: fixture_span(75, 100),
-            ..Default::default()
-        });
+    let loop_call = make_call_with_arguments(
+        &mut syntax,
+        loop_callee,
+        make_identifier("step", 80),
+        &[next_remaining],
+    );
+    let loop_arm = make_named_transition(&mut syntax, loop_call, fixture_span(75, 100));
     let loop_stmts = push_statements(&mut syntax, &[done_arm, loop_arm]);
     let step_state = syntax.items.insert_state(&State {
         name: make_identifier("step", 40),
@@ -1890,17 +1906,20 @@ fn lowers_multi_state_loop_with_ranking() {
         ..Default::default()
     }));
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let machine_sym = SymbolId::new(2).unwrap();
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    bundle.bind_item(machine_item, machine_sym);
     let step_symbol = SymbolId::new(3).unwrap();
-    resolved.state_symbols.push((step_state, step_symbol));
+    bundle
+        .resolved
+        .state_symbols
+        .push((step_state, step_symbol));
     for expression in [step_call, step_callee, loop_call, loop_callee] {
-        resolved.bind_expression_symbol(&dense_index, expression, step_symbol);
+        bundle.bind_expression_symbol(expression, step_symbol);
     }
 
     for ty_ref in [u64_entry_param, u64_entry_ret, u64_loop_param, u64_loop_ret] {
-        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
+        bundle.bind_type(ty_ref, TypeId::U64);
     }
     for expr in [
         entry_argument,
@@ -1913,24 +1932,15 @@ fn lowers_multi_state_loop_with_ranking() {
         next_remaining,
         loop_call,
     ] {
-        bind_expression_type(&mut typed, &dense_index, expr, TypeId::U64);
+        bundle.bind_expression_type(expr, TypeId::U64);
     }
-    bind_expression_type(&mut typed, &dense_index, completion_condition, TypeId::BOOL);
+    bundle.bind_expression_type(completion_condition, TypeId::BOOL);
 
-    register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+    bundle.register_monomorphic(machine_sym);
 
-    let lowered = lower_side_table_compilation(
-        SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
-            entry_specialization: None,
-        },
-        SideTableLoweringRequest::default(),
-    )
-    .expect("multi-state loop lowering should succeed");
+    let lowered = bundle
+        .lower_compilation(&syntax, None, SideTableLoweringRequest::default())
+        .expect("multi-state loop lowering should succeed");
     let (elaboration, calls) = (lowered.elaboration, lowered.calls);
 
     assert_eq!(elaboration.module.machines.len(), 2);
@@ -2065,29 +2075,35 @@ fn lowers_match_expression_with_sum_destructuring_and_payload_binding() {
         statements,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let sum_sym = SymbolId::new(2).unwrap();
     let machine_sym = SymbolId::new(3).unwrap();
-    resolved.bind_item_symbol(&dense_index, sum_item, sum_sym);
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    bundle.bind_item(sum_item, sum_sym);
+    bundle.bind_item(machine_item, machine_sym);
     let some_symbol = SymbolId::new(4).unwrap();
-    resolved.bind_expression_symbol(&dense_index, some_head, some_symbol);
-    resolved.record_variant_owner(some_symbol, sum_sym, 1);
+    bundle.bind_expression_symbol(some_head, some_symbol);
+    bundle
+        .resolved
+        .record_variant_owner(some_symbol, sum_sym, 1);
 
-    let sum_type = typed.type_pool.intern_data(sum_sym.raw());
-    bind_type(&mut typed, &dense_index, payload_type, TypeId::U64);
-    bind_type(&mut typed, &dense_index, parameter_type, sum_type);
-    bind_type(&mut typed, &dense_index, return_type, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, subject_expr, sum_type);
-    bind_expression_type(&mut typed, &dense_index, bound_ref, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, fallback_zero, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, match_expr, TypeId::U64);
+    let sum_type = bundle.typed.type_pool.intern_data(sum_sym.raw());
+    bundle.bind_types(&[
+        (payload_type, TypeId::U64),
+        (parameter_type, sum_type),
+        (return_type, TypeId::U64),
+    ]);
+    bundle.bind_expression_types(&[
+        (subject_expr, sum_type),
+        (bound_ref, TypeId::U64),
+        (fallback_zero, TypeId::U64),
+        (match_expr, TypeId::U64),
+    ]);
 
-    register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+    bundle.register_monomorphic(machine_sym);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("sum destructuring match expression lowering should succeed");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("sum destructuring match expression lowering should succeed");
 
     assert_eq!(elaboration.module.machines.len(), 1);
 }
@@ -2107,16 +2123,12 @@ fn lowers_fixed_array_indexing_and_length_measure() {
     let parameters = push_parameters(&mut syntax, &[array_parameter, index_parameter]);
 
     let items_for_len = make_name_expression(&mut syntax, &["items"]);
-    let length_expression = syntax.expressions.insert_member_expression(
-        TableMemberExpression {
-            receiver: items_for_len,
-            access_source_span: fixture_span(20, 32),
-            qualifier: None,
-            member: make_identifier("length", 26),
-            position: None,
-            case_variant: None,
-        },
-        Default::default(),
+    let length_expression = make_member_expression(
+        &mut syntax,
+        items_for_len,
+        "length",
+        fixture_span(20, 32),
+        26,
     );
     let items_for_index = make_name_expression(&mut syntax, &["items"]);
     let index_expression = make_name_expression(&mut syntax, &["index"]);
@@ -2150,29 +2162,34 @@ fn lowers_fixed_array_indexing_and_length_measure() {
         statements,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let machine_sym = SymbolId::new(2).unwrap();
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    bundle.bind_item(machine_item, machine_sym);
 
-    let arr_type = typed
+    let arr_type = bundle
+        .typed
         .type_pool
         .intern_array(TypeId::U64, FixedArrayExtent::Literal(4))
         .expect("array type");
-    bind_type(&mut typed, &dense_index, array_type_reference, arr_type);
-    bind_type(&mut typed, &dense_index, idx_ty_ref, TypeId::U64);
-    bind_type(&mut typed, &dense_index, ret_ty_ref, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, items_for_len, arr_type);
-    bind_expression_type(&mut typed, &dense_index, length_expression, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, items_for_index, arr_type);
-    bind_expression_type(&mut typed, &dense_index, index_expression, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, indexed_expression, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, sum_expression, TypeId::U64);
+    bundle.bind_types(&[
+        (array_type_reference, arr_type),
+        (idx_ty_ref, TypeId::U64),
+        (ret_ty_ref, TypeId::U64),
+    ]);
+    bundle.bind_expression_types(&[
+        (items_for_len, arr_type),
+        (length_expression, TypeId::U64),
+        (items_for_index, arr_type),
+        (index_expression, TypeId::U64),
+        (indexed_expression, TypeId::U64),
+        (sum_expression, TypeId::U64),
+    ]);
 
-    register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+    bundle.register_monomorphic(machine_sym);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("fixed array indexing and length measure lowering should succeed");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("fixed array indexing and length measure lowering should succeed");
 
     assert_eq!(elaboration.module.machines.len(), 1);
 }
@@ -2227,28 +2244,31 @@ fn lowers_byte_slice_indexing_and_subslice() {
         statements,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let machine_sym = SymbolId::new(2).unwrap();
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    bundle.bind_item(machine_item, machine_sym);
 
-    let slice_inner = typed.type_pool.intern_slice(TypeId::U8);
-    let slice_ref = typed
+    let slice_inner = bundle.typed.type_pool.intern_slice(TypeId::U8);
+    let slice_ref = bundle
+        .typed
         .type_pool
         .intern_reference(slice_inner, REFERENCE_ACCESS_SHARED);
-    bind_type(&mut typed, &dense_index, slice_ty_ref, slice_ref);
-    bind_type(&mut typed, &dense_index, ret_ty_ref, TypeId::U8);
-    bind_expression_type(&mut typed, &dense_index, buffer_for_sub, slice_ref);
-    bind_expression_type(&mut typed, &dense_index, start_lit, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, end_lit, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, subslice_expression, slice_ref);
-    bind_expression_type(&mut typed, &dense_index, zero_index, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, byte_read, TypeId::U8);
+    bundle.bind_type(slice_ty_ref, slice_ref);
+    bundle.bind_type(ret_ty_ref, TypeId::U8);
+    bundle.bind_expression_types(&[
+        (buffer_for_sub, slice_ref),
+        (start_lit, TypeId::U64),
+        (end_lit, TypeId::U64),
+        (subslice_expression, slice_ref),
+        (zero_index, TypeId::U64),
+        (byte_read, TypeId::U8),
+    ]);
 
-    register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+    bundle.register_monomorphic(machine_sym);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("byte slice indexing and subslice lowering should succeed");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("byte slice indexing and subslice lowering should succeed");
 
     assert_eq!(elaboration.module.machines.len(), 1);
 }
@@ -2330,17 +2350,22 @@ fn lowers_conformance_method_call_and_extracts_call_sites() {
         caller_statements,
     );
 
-    let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let conf_sym = SymbolId::new(2).unwrap();
     let caller_sym = SymbolId::new(3).unwrap();
     let trait_symbol = SymbolId::new(4).unwrap();
     let method_symbol = SymbolId::new(5).unwrap();
-    resolved.bind_item_symbol(&dense_index, trait_item, trait_symbol);
-    resolved.bind_item_symbol(&dense_index, conformance_item, conf_sym);
-    resolved.conformance_traits.push((conf_sym, trait_symbol));
-    resolved.bind_conformance_member(conf_sym, 0, method_symbol);
-    resolved.bind_expression_symbol(&dense_index, method_call, method_symbol);
-    resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
+    bundle.bind_item(trait_item, trait_symbol);
+    bundle.bind_item(conformance_item, conf_sym);
+    bundle
+        .resolved
+        .conformance_traits
+        .push((conf_sym, trait_symbol));
+    bundle
+        .resolved
+        .bind_conformance_member(conf_sym, 0, method_symbol);
+    bundle.bind_expression_symbol(method_call, method_symbol);
+    bundle.bind_item(caller_item, caller_sym);
 
     for ty_ref in [
         u64_method_param,
@@ -2348,24 +2373,15 @@ fn lowers_conformance_method_call_and_extracts_call_sites() {
         caller_parameter_type,
         caller_return_type,
     ] {
-        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
+        bundle.bind_type(ty_ref, TypeId::U64);
     }
     for expression in [self_ref, receiver_expression, method_call] {
-        bind_expression_type(&mut typed, &dense_index, expression, TypeId::U64);
+        bundle.bind_expression_type(expression, TypeId::U64);
     }
 
-    let lowered = lower_side_table_compilation(
-        SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
-            entry_specialization: None,
-        },
-        SideTableLoweringRequest::default(),
-    )
-    .expect("conformance method call lowering should succeed");
+    let lowered = bundle
+        .lower_compilation(&syntax, None, SideTableLoweringRequest::default())
+        .expect("conformance method call lowering should succeed");
     let (elaboration, calls) = (lowered.elaboration, lowered.calls);
 
     assert_eq!(elaboration.module.machines.len(), 2);
@@ -2402,7 +2418,7 @@ fn lower_policy_membership(with_predicate: bool) -> super::Checked<super::Elabor
     };
     // An explicit requires true supplies a fact. Omitting the clause does not.
     let predicate = with_predicate.then(|| {
-        let expr = syntax.expressions.insert(ExpressionNode::Boolean(true));
+        let expr = make_boolean(&mut syntax, true);
         let fact = syntax.items.append_proof_fact(ProofFact::Expression(expr));
         domain.predicate_presence = language_core::DomainPredicatePresence::Present;
         domain.facts = HandleSpan::from_parts(fact, 1);
@@ -2435,35 +2451,30 @@ fn lower_policy_membership(with_predicate: bool) -> super::Checked<super::Elabor
         statements,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let domain_sym = SymbolId::new(2).unwrap();
     let machine_sym = SymbolId::new(3).unwrap();
-    resolved.bind_item_symbol(&dense_index, domain_item, domain_sym);
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    bundle.bind_item(domain_item, domain_sym);
+    bundle.bind_item(machine_item, machine_sym);
 
-    bind_type(&mut typed, &dense_index, carrier, TypeId::U64);
+    bundle.bind_type(carrier, TypeId::U64);
     if let Some(expr) = predicate {
-        bind_expression_type(&mut typed, &dense_index, expr, TypeId::BOOL);
+        bundle.bind_expression_type(expr, TypeId::BOOL);
     }
-    let policy_u64 = typed.type_pool.intern(
+    let policy_u64 = bundle.typed.type_pool.intern(
         TypeKind::PolicyInteger,
         TypeId::U64.raw(),
         domain_sym.raw(),
         0,
     );
-    bind_type(&mut typed, &dense_index, parameter_type, policy_u64);
-    bind_type(&mut typed, &dense_index, return_type, TypeId::BOOL);
-    bind_expression_type(&mut typed, &dense_index, counter_expression, policy_u64);
-    bind_expression_type(
-        &mut typed,
-        &dense_index,
-        membership_expression,
-        TypeId::BOOL,
-    );
+    bundle.bind_type(parameter_type, policy_u64);
+    bundle.bind_type(return_type, TypeId::BOOL);
+    bundle.bind_expression_type(counter_expression, policy_u64);
+    bundle.bind_expression_type(membership_expression, TypeId::BOOL);
 
-    register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+    bundle.register_monomorphic(machine_sym);
 
-    lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+    bundle.lower(&syntax, None)
 }
 
 #[test]
@@ -2495,17 +2506,8 @@ fn lowers_generic_data_instance_and_tuple() {
     let parameters = push_parameters(&mut syntax, &[parameter]);
 
     let boxed_ref = make_name_expression(&mut syntax, &["boxed"]);
-    let field_read = syntax.expressions.insert_member_expression(
-        TableMemberExpression {
-            receiver: boxed_ref,
-            access_source_span: fixture_span(25, 36),
-            qualifier: None,
-            member: make_identifier("inner", 31),
-            position: None,
-            case_variant: None,
-        },
-        Default::default(),
-    );
+    let field_read =
+        make_member_expression(&mut syntax, boxed_ref, "inner", fixture_span(25, 36), 31);
     let statements = expression_body(&mut syntax, field_read);
 
     let machine_item = push_machine(
@@ -2535,44 +2537,49 @@ fn lowers_generic_data_instance_and_tuple() {
         ..template
     }));
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let box_sym = SymbolId::new(2).unwrap();
     let t_sym = SymbolId::new(3).unwrap();
     let machine_sym = SymbolId::new(4).unwrap();
-    resolved.bind_item_symbol(&dense_index, box_item, box_sym);
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    bundle.bind_item(box_item, box_sym);
+    bundle.bind_item(machine_item, machine_sym);
 
-    let t_type = typed
+    let t_type = bundle
+        .typed
         .type_pool
         .intern(TypeKind::GenericParam, t_sym.raw(), 0, 0);
-    let boxed_u64 = typed
+    let boxed_u64 = bundle
+        .typed
         .type_pool
         .intern_generic_instance(box_sym.raw(), &[TypeId::U64.raw()]);
-    bind_type(&mut typed, &dense_index, generic_parameter_type, t_type);
-    bind_type(&mut typed, &dense_index, parameter_type, boxed_u64);
-    bind_type(&mut typed, &dense_index, return_type, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, boxed_ref, boxed_u64);
-    bind_expression_type(&mut typed, &dense_index, field_read, TypeId::U64);
+    bundle.bind_types(&[
+        (generic_parameter_type, t_type),
+        (parameter_type, boxed_u64),
+        (return_type, TypeId::U64),
+    ]);
+    bundle.bind_expression_type(boxed_ref, boxed_u64);
+    bundle.bind_expression_type(field_read, TypeId::U64);
 
-    register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+    bundle.register_monomorphic(machine_sym);
 
     // Substituting Boxed<T> has no concrete cache TypeId. It must still
     // denote the same instance as an explicit Boxed<u64> use.
-    let boxed_t = typed
+    let boxed_t = bundle
+        .typed
         .type_pool
         .intern_generic_instance(box_sym.raw(), &[t_type.raw()]);
     // Boxed<Holder> -> Holder.field -> Boxed<u64> is finite even though
     // the inner application does not appear in the outer arguments.
     let holder_sym = SymbolId::new(5).unwrap();
-    resolved.bind_item_symbol(&dense_index, holder, holder_sym);
-    let holder_type = typed.type_pool.intern_data(holder_sym.raw());
-    bind_type(&mut typed, &dense_index, member_type, boxed_u64);
-    let indirect = typed
+    bundle.bind_item(holder, holder_sym);
+    let holder_type = bundle.typed.type_pool.intern_data(holder_sym.raw());
+    bundle.bind_type(member_type, boxed_u64);
+    let indirect = bundle
+        .typed
         .type_pool
         .intern_generic_instance(box_sym.raw(), &[holder_type.raw()]);
     let machine = super::MachineId::new(1).unwrap();
-    let mut path =
-        super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+    let mut path = bundle.context(&syntax);
     path.bind_symbol_item(box_sym.raw(), box_item);
     path.bind_symbol_item(holder_sym.raw(), holder);
     let wrapped = path.lower_type(machine, indirect, &[]).unwrap().unwrap();
@@ -2581,19 +2588,18 @@ fn lowers_generic_data_instance_and_tuple() {
 
     // Materialize the outer instance first. A warmed inner type cache
     // used to hide the declaration-only recursion check.
-    let nested = typed
+    let nested = bundle
+        .typed
         .type_pool
         .intern_generic_instance(box_sym.raw(), &[boxed_u64.raw()]);
-    let mut cold =
-        super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+    let mut cold = bundle.context(&syntax);
     cold.bind_symbol_item(box_sym.raw(), box_item);
     let outer = cold.lower_type(machine, nested, &[]).unwrap().unwrap();
     let inner = cold.lower_type(machine, boxed_u64, &[]).unwrap().unwrap();
     assert_ne!(outer, inner);
     assert_eq!(cold.lower_type(machine, nested, &[]).unwrap(), Some(outer));
 
-    let mut context =
-        super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+    let mut context = bundle.context(&syntax);
     context.bind_symbol_item(box_sym.raw(), box_item);
     let substituted = context
         .lower_type(machine, boxed_t, &[TypeId::U64.raw()])
@@ -2607,21 +2613,21 @@ fn lowers_generic_data_instance_and_tuple() {
         concrete
     );
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("generic data instance lowering should succeed");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("generic data instance lowering should succeed");
 
     assert_eq!(elaboration.module.machines.len(), 1);
 
     // Replacing the field T by Box<T> or Box<Box<T>> makes the
     // declaration genuinely recursive. Neither has a finite layout.
-    let growing = typed
+    let growing = bundle
+        .typed
         .type_pool
         .intern_generic_instance(box_sym.raw(), &[boxed_t.raw()]);
     for field in [boxed_t, growing] {
-        bind_type(&mut typed, &dense_index, generic_parameter_type, field);
-        let mut cyclic =
-            super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+        bundle.bind_type(generic_parameter_type, field);
+        let mut cyclic = bundle.context(&syntax);
         cyclic.bind_symbol_item(box_sym.raw(), box_item);
         assert!(cyclic.lower_type(machine, boxed_u64, &[]).is_err());
     }
@@ -2748,12 +2754,12 @@ fn lowers_multi_subject_match_and_dispatch() {
         statements,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let machine_sym = SymbolId::new(2).unwrap();
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    bundle.bind_item(machine_item, machine_sym);
 
     for ty_ref in [u64_a, u64_b, u64_ret] {
-        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
+        bundle.bind_type(ty_ref, TypeId::U64);
     }
     for expression in [
         sub_a,
@@ -2769,14 +2775,14 @@ fn lowers_multi_subject_match_and_dispatch() {
         lit_3,
         lit_4,
     ] {
-        bind_expression_type(&mut typed, &dense_index, expression, TypeId::U64);
+        bundle.bind_expression_type(expression, TypeId::U64);
     }
 
-    register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+    bundle.register_monomorphic(machine_sym);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("multi-subject match and dispatch lowering should succeed");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("multi-subject match and dispatch lowering should succeed");
 
     assert_eq!(elaboration.module.machines.len(), 1);
 }
@@ -2808,26 +2814,22 @@ fn lowers_dynamic_callable_value_and_selected_call() {
     let caller_parameters = push_parameters(&mut syntax, &[caller_parameter]);
 
     let function_value_expression = make_name_expression(&mut syntax, &["identity"]);
-    let local_function_statement = syntax
-        .statements
-        .insert_local_data_statement(TableLocalData {
-            name: make_identifier("func", 30),
-            type_reference: local_function_type,
-            initial_value: function_value_expression,
-            ..Default::default()
-        });
+    let local_function_statement = make_local_data(
+        &mut syntax,
+        "func",
+        30,
+        local_function_type,
+        function_value_expression,
+        false,
+    );
     let callee_expression = make_name_expression(&mut syntax, &["func"]);
     let argument_expression = make_name_expression(&mut syntax, &["arg"]);
-    let call_arguments = syntax
-        .expressions
-        .insert_expression_handles([argument_expression]);
-    let dynamic_call = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
-            callee_expression,
-            make_identifier("func", 45),
-            call_arguments,
-        ))));
+    let dynamic_call = make_call_with_arguments(
+        &mut syntax,
+        callee_expression,
+        make_identifier("func", 45),
+        &[argument_expression],
+    );
     let caller_tail = expression_statement(&mut syntax, dynamic_call);
     let caller_statements = push_statements(&mut syntax, &[local_function_statement, caller_tail]);
     let caller_item = push_machine(
@@ -2838,37 +2840,37 @@ fn lowers_dynamic_callable_value_and_selected_call() {
         caller_statements,
     );
 
-    let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let target_sym = SymbolId::new(2).unwrap();
     let caller_sym = SymbolId::new(3).unwrap();
-    resolved.bind_item_symbol(&dense_index, target_item, target_sym);
-    resolved.bind_expression_symbol(&dense_index, function_value_expression, target_sym);
-    resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
+    bundle.bind_item(target_item, target_sym);
+    bundle.bind_expression_symbol(function_value_expression, target_sym);
+    bundle.bind_item(caller_item, caller_sym);
 
-    let fn_type = typed.type_pool.intern_machine(&[TypeId::U64], TypeId::U64);
+    let fn_type = bundle
+        .typed
+        .type_pool
+        .intern_machine(&[TypeId::U64], TypeId::U64);
     for ty_ref in [
         target_parameter_type,
         target_return_type,
         caller_parameter_type,
         caller_return_type,
     ] {
-        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
+        bundle.bind_type(ty_ref, TypeId::U64);
     }
-    bind_type(&mut typed, &dense_index, local_function_type, fn_type);
-    bind_expression_type(
-        &mut typed,
-        &dense_index,
-        target_body_expression,
-        TypeId::U64,
-    );
-    bind_expression_type(&mut typed, &dense_index, function_value_expression, fn_type);
-    bind_expression_type(&mut typed, &dense_index, callee_expression, fn_type);
-    bind_expression_type(&mut typed, &dense_index, argument_expression, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, dynamic_call, TypeId::U64);
+    bundle.bind_type(local_function_type, fn_type);
+    bundle.bind_expression_types(&[
+        (target_body_expression, TypeId::U64),
+        (function_value_expression, fn_type),
+        (callee_expression, fn_type),
+        (argument_expression, TypeId::U64),
+        (dynamic_call, TypeId::U64),
+    ]);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("dynamic callable value and CallTarget::Selected lowering should succeed");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("dynamic callable value and CallTarget::Selected lowering should succeed");
 
     assert_eq!(elaboration.module.machines.len(), 2);
     assert!(
@@ -2914,16 +2916,12 @@ fn lowers_boundary_declaration_and_boundary_call() {
     let caller_parameters = push_parameters(&mut syntax, &[caller_parameter]);
     let bnd_callee = make_name_expression(&mut syntax, &["host_read"]);
     let argument_expression = make_name_expression(&mut syntax, &["arg"]);
-    let call_arguments = syntax
-        .expressions
-        .insert_expression_handles([argument_expression]);
-    let bnd_call = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
-            bnd_callee,
-            make_identifier("host_read", 35),
-            call_arguments,
-        ))));
+    let bnd_call = make_call_with_arguments(
+        &mut syntax,
+        bnd_callee,
+        make_identifier("host_read", 35),
+        &[argument_expression],
+    );
     let caller_statements = expression_body(&mut syntax, bnd_call);
     let caller_item = push_machine(
         &mut syntax,
@@ -2933,12 +2931,12 @@ fn lowers_boundary_declaration_and_boundary_call() {
         caller_statements,
     );
 
-    let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let bnd_sym = SymbolId::new(2).unwrap();
     let caller_sym = SymbolId::new(3).unwrap();
-    resolved.bind_item_symbol(&dense_index, bnd_item, bnd_sym);
-    resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
-    resolved.bind_expression_symbol(&dense_index, bnd_call, bnd_sym);
+    bundle.bind_item(bnd_item, bnd_sym);
+    bundle.bind_item(caller_item, caller_sym);
+    bundle.bind_expression_symbol(bnd_call, bnd_sym);
 
     for ty_ref in [
         bnd_parameter_type,
@@ -2946,15 +2944,15 @@ fn lowers_boundary_declaration_and_boundary_call() {
         caller_parameter_type,
         caller_return_type,
     ] {
-        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
+        bundle.bind_type(ty_ref, TypeId::U64);
     }
     for expression in [argument_expression, bnd_call] {
-        bind_expression_type(&mut typed, &dense_index, expression, TypeId::U64);
+        bundle.bind_expression_type(expression, TypeId::U64);
     }
 
-    let mut elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("boundary declaration and boundary call lowering should succeed");
+    let mut elaboration = bundle
+        .lower(&syntax, None)
+        .expect("boundary declaration and boundary call lowering should succeed");
 
     assert_eq!(elaboration.module.machines.len(), 1);
     assert_eq!(elaboration.module.interfaces.boundary_machines.len(), 1);
@@ -3066,14 +3064,14 @@ fn lowers_requirement_binding_and_root_binding() {
             },
         )));
     let local_req_type = make_named_type(&mut syntax, "StepFn");
-    let req_local = syntax
-        .statements
-        .insert_local_data_statement(TableLocalData {
-            name: make_identifier("bound_step", 55),
-            type_reference: local_req_type,
-            initial_value: req_binding,
-            ..Default::default()
-        });
+    let req_local = make_local_data(
+        &mut syntax,
+        "bound_step",
+        55,
+        local_req_type,
+        req_binding,
+        false,
+    );
     let zero_return_value = integer(&mut syntax, 0);
     let tail_statement = expression_statement(&mut syntax, zero_return_value);
     let caller_statements = push_statements(&mut syntax, &[root_stmt, req_local, tail_statement]);
@@ -3085,29 +3083,34 @@ fn lowers_requirement_binding_and_root_binding() {
         caller_statements,
     );
 
-    let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let helper_sym = SymbolId::new(2).unwrap();
     let caller_sym = SymbolId::new(3).unwrap();
-    resolved.bind_item_symbol(&dense_index, helper_item, helper_sym);
-    resolved.bind_expression_symbol(&dense_index, req_machine, helper_sym);
-    resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
+    bundle.bind_item(helper_item, helper_sym);
+    bundle.bind_expression_symbol(req_machine, helper_sym);
+    bundle.bind_item(caller_item, caller_sym);
 
-    let fn_type = typed.type_pool.intern_machine(&[TypeId::U64], TypeId::U64);
+    let fn_type = bundle
+        .typed
+        .type_pool
+        .intern_machine(&[TypeId::U64], TypeId::U64);
     for ty_ref in [
         helper_parameter_type,
         helper_return_type,
         caller_return_type,
     ] {
-        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
+        bundle.bind_type(ty_ref, TypeId::U64);
     }
-    bind_type(&mut typed, &dense_index, local_req_type, fn_type);
-    bind_expression_type(&mut typed, &dense_index, helper_ref, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, req_binding, fn_type);
-    bind_expression_type(&mut typed, &dense_index, zero_return_value, TypeId::U64);
+    bundle.bind_type(local_req_type, fn_type);
+    bundle.bind_expression_types(&[
+        (helper_ref, TypeId::U64),
+        (req_binding, fn_type),
+        (zero_return_value, TypeId::U64),
+    ]);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("RequirementBinding and RootBinding should lower");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("RequirementBinding and RootBinding should lower");
 
     assert_eq!(elaboration.module.machines.len(), 2);
 }
@@ -3133,8 +3136,8 @@ fn lowers_self_transition_entry_loop_with_ranking_view() {
         remaining_for_comparison,
         comparison_zero,
     );
-    let true_pat = syntax.expressions.insert(ExpressionNode::Boolean(true));
-    let false_pat = syntax.expressions.insert(ExpressionNode::Boolean(false));
+    let true_pat = make_boolean(&mut syntax, true);
+    let false_pat = make_boolean(&mut syntax, false);
     let zero_return_value = integer(&mut syntax, 0);
     let done_target = syntax
         .statements
@@ -3148,17 +3151,13 @@ fn lowers_self_transition_entry_loop_with_ranking_view() {
         remaining_for_subtraction,
         one_literal,
     );
-    let self_arguments = syntax
-        .expressions
-        .insert_expression_handles([next_remaining]);
     let self_callee = make_name_expression(&mut syntax, &["countdown"]);
-    let self_call = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
-            self_callee,
-            make_identifier("countdown", 55),
-            self_arguments,
-        ))));
+    let self_call = make_call_with_arguments(
+        &mut syntax,
+        self_callee,
+        make_identifier("countdown", 55),
+        &[next_remaining],
+    );
     let self_target = syntax
         .statements
         .insert_transition_target(TransitionTargetNode::Named(self_call));
@@ -3228,14 +3227,14 @@ fn lowers_self_transition_entry_loop_with_ranking_view() {
         ..Default::default()
     }));
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let machine_sym = SymbolId::new(2).unwrap();
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
-    resolved.bind_expression_symbol(&dense_index, self_call, machine_sym);
-    resolved.bind_expression_symbol(&dense_index, self_callee, machine_sym);
+    bundle.bind_item(machine_item, machine_sym);
+    bundle.bind_expression_symbol(self_call, machine_sym);
+    bundle.bind_expression_symbol(self_callee, machine_sym);
 
     for ty_ref in [u64_param, u64_ret] {
-        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
+        bundle.bind_type(ty_ref, TypeId::U64);
     }
     for expression in [
         remaining_for_comparison,
@@ -3247,17 +3246,17 @@ fn lowers_self_transition_entry_loop_with_ranking_view() {
         self_call,
         rank_subject,
     ] {
-        bind_expression_type(&mut typed, &dense_index, expression, TypeId::U64);
+        bundle.bind_expression_type(expression, TypeId::U64);
     }
     for expression in [cond_expression, true_pat, false_pat] {
-        bind_expression_type(&mut typed, &dense_index, expression, TypeId::BOOL);
+        bundle.bind_expression_type(expression, TypeId::BOOL);
     }
 
-    register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+    bundle.register_monomorphic(machine_sym);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("self-transition entry loop with ranking view should lower cleanly");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("self-transition entry loop with ranking view should lower cleanly");
 
     assert_eq!(elaboration.module.machines.len(), 1);
     let tables = elaboration
@@ -3432,33 +3431,41 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
         stmts,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let sum_sym = SymbolId::new(2).unwrap();
     let machine_sym = SymbolId::new(3).unwrap();
-    resolved.bind_item_symbol(&dense_index, sum_item, sum_sym);
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    bundle.bind_item(sum_item, sum_sym);
+    bundle.bind_item(machine_item, machine_sym);
     let empty_symbol = SymbolId::new(4).unwrap();
     let value_symbol = SymbolId::new(5).unwrap();
-    resolved.bind_expression_symbol(&dense_index, empty_head, empty_symbol);
-    resolved.bind_expression_symbol(&dense_index, value_head, value_symbol);
-    resolved.record_variant_owner(empty_symbol, sum_sym, 0);
-    resolved.record_variant_owner(value_symbol, sum_sym, 1);
+    bundle.bind_expression_symbol(empty_head, empty_symbol);
+    bundle.bind_expression_symbol(value_head, value_symbol);
+    bundle
+        .resolved
+        .record_variant_owner(empty_symbol, sum_sym, 0);
+    bundle
+        .resolved
+        .record_variant_owner(value_symbol, sum_sym, 1);
 
-    let sum_type = typed.type_pool.intern_data(sum_sym.raw());
-    bind_type(&mut typed, &dense_index, payload_type, TypeId::U64);
-    bind_type(&mut typed, &dense_index, parameter_type, sum_type);
-    bind_type(&mut typed, &dense_index, return_type, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, subject_expression, sum_type);
-    bind_expression_type(&mut typed, &dense_index, saved_subject, sum_type);
-    bind_expression_type(&mut typed, &dense_index, payload_member, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, block, TypeId::UNIT);
-    bind_expression_type(&mut typed, &dense_index, zero_expression, TypeId::U64);
+    let sum_type = bundle.typed.type_pool.intern_data(sum_sym.raw());
+    bundle.bind_types(&[
+        (payload_type, TypeId::U64),
+        (parameter_type, sum_type),
+        (return_type, TypeId::U64),
+    ]);
+    bundle.bind_expression_types(&[
+        (subject_expression, sum_type),
+        (saved_subject, sum_type),
+        (payload_member, TypeId::U64),
+        (block, TypeId::UNIT),
+        (zero_expression, TypeId::U64),
+    ]);
 
-    register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+    bundle.register_monomorphic(machine_sym);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("transition sum destructuring with SavedSubject + case_variant should lower");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("transition sum destructuring with SavedSubject + case_variant should lower");
 
     assert_eq!(elaboration.module.machines.len(), 1);
     for block in &elaboration.module.machines[0].blocks {
@@ -3486,12 +3493,7 @@ fn reuses_body_lowering_scratch_buffers_across_machines() {
         let parameter = make_state_parameter(&mut syntax, "input", 1 + index * 20, param_ty);
         let parameters = push_parameters(&mut syntax, &[parameter]);
         let input_ref = make_name_expression(&mut syntax, &["input"]);
-        let addend =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(
-                    index as i64 + 1,
-                )));
+        let addend = integer(&mut syntax, index as i64 + 1);
         let sum_expression = make_binary(&mut syntax, BinaryOperator::Add, input_ref, addend);
         expressions.extend([input_ref, addend, sum_expression]);
 
@@ -3521,32 +3523,23 @@ fn reuses_body_lowering_scratch_buffers_across_machines() {
         machine_items.push(machine_item);
     }
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     for (index, item) in machine_items.iter().copied().enumerate() {
         let symbol = SymbolId::new(2 + index as u32).unwrap();
-        resolved.bind_item_symbol(&dense_index, item, symbol);
-        register_monomorphic_specialization(&mut prepared, &dense_index, symbol);
+        bundle.bind_item(item, symbol);
+        bundle.register_monomorphic(symbol);
     }
     for ty_ref in parameter_types.into_iter().chain(ret_types) {
-        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
+        bundle.bind_type(ty_ref, TypeId::U64);
     }
     for expression in expressions {
-        bind_expression_type(&mut typed, &dense_index, expression, TypeId::U64);
+        bundle.bind_expression_type(expression, TypeId::U64);
     }
 
-    let scratch_stats = super::lower_side_table_compilation(
-        SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
-            entry_specialization: None,
-        },
-        super::SideTableLoweringRequest::default(),
-    )
-    .expect("multi-machine lowering with scratch reuse should succeed")
-    .scratch_stats;
+    let scratch_stats = bundle
+        .lower_compilation(&syntax, None, super::SideTableLoweringRequest::default())
+        .expect("multi-machine lowering with scratch reuse should succeed")
+        .scratch_stats;
 
     assert_eq!(scratch_stats.machines_lowered, 4);
     assert_eq!(scratch_stats.scratch_resets, 4);
@@ -3642,11 +3635,11 @@ fn lowers_machine_requires_and_ensures_contracts_into_signature() {
         contracts,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let symbol = SymbolId::new(2).unwrap();
-    resolved.bind_item_symbol(&dense_index, machine_item, symbol);
+    bundle.bind_item(machine_item, symbol);
     for ty_ref in [u64_a, u64_b, u64_ret] {
-        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
+        bundle.bind_type(ty_ref, TypeId::U64);
     }
     for expression in [
         first_input,
@@ -3659,7 +3652,7 @@ fn lowers_machine_requires_and_ensures_contracts_into_signature() {
         body_b,
         sum_expression,
     ] {
-        bind_expression_type(&mut typed, &dense_index, expression, TypeId::U64);
+        bundle.bind_expression_type(expression, TypeId::U64);
     }
     for expression in [
         first_bound,
@@ -3667,13 +3660,13 @@ fn lowers_machine_requires_and_ensures_contracts_into_signature() {
         combined_precondition,
         result_bound,
     ] {
-        bind_expression_type(&mut typed, &dense_index, expression, TypeId::BOOL);
+        bundle.bind_expression_type(expression, TypeId::BOOL);
     }
-    register_monomorphic_specialization(&mut prepared, &dense_index, symbol);
+    bundle.register_monomorphic(symbol);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("machine with requires/ensures clauses should lower cleanly");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("machine with requires/ensures clauses should lower cleanly");
 
     assert_eq!(elaboration.module.machines.len(), 1);
     let machine = &elaboration.module.machines[0];
@@ -3709,37 +3702,11 @@ fn lowers_sum_case_membership_and_payload_field_requires() {
 
     // requires (self in Outcome::Empty) || ((self in Outcome::Ready) && (self.value <= 50))
     let self_a = make_name_expression(&mut syntax, &["self"]);
-    let empty_path = make_identifier_path(&mut syntax, &["Outcome", "Empty"]);
-    let is_empty = syntax.expressions.insert_membership_expression(
-        TableMembershipExpression {
-            value: self_a,
-            domain: empty_path,
-            domain_arguments: Default::default(),
-        },
-        Default::default(),
-    );
+    let is_empty = make_membership_expression(&mut syntax, self_a, &["Outcome", "Empty"]);
     let self_b = make_name_expression(&mut syntax, &["self"]);
-    let ready_path = make_identifier_path(&mut syntax, &["Outcome", "Ready"]);
-    let is_ready = syntax.expressions.insert_membership_expression(
-        TableMembershipExpression {
-            value: self_b,
-            domain: ready_path,
-            domain_arguments: Default::default(),
-        },
-        Default::default(),
-    );
+    let is_ready = make_membership_expression(&mut syntax, self_b, &["Outcome", "Ready"]);
     let self_c = make_name_expression(&mut syntax, &["self"]);
-    let self_value = syntax.expressions.insert_member_expression(
-        TableMemberExpression {
-            receiver: self_c,
-            member: make_identifier("value", 75),
-            case_variant: None,
-            access_source_span: fixture_span(70, 80),
-            position: None,
-            qualifier: None,
-        },
-        Default::default(),
-    );
+    let self_value = make_member_expression(&mut syntax, self_c, "value", fixture_span(70, 80), 75);
     let lit_50 = integer(&mut syntax, 50);
     let value_le_50 = make_binary(&mut syntax, BinaryOperator::LessOrEqual, self_value, lit_50);
     let ready_and_bound = make_binary(&mut syntax, BinaryOperator::And, is_ready, value_le_50);
@@ -3767,19 +3734,17 @@ fn lowers_sum_case_membership_and_payload_field_requires() {
         ..Default::default()
     }));
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let data_sym = SymbolId::new(2).unwrap();
     let main_sym = SymbolId::new(3).unwrap();
-    resolved.bind_item_symbol(&dense_index, data_item, data_sym);
-    resolved.bind_item_symbol(&dense_index, main_item, main_sym);
-    bind_type(&mut typed, &dense_index, u64_field_ty, TypeId::U64);
-    register_monomorphic_specialization(&mut prepared, &dense_index, main_sym);
+    bundle.bind_item(data_item, data_sym);
+    bundle.bind_item(main_item, main_sym);
+    bundle.bind_type(u64_field_ty, TypeId::U64);
+    bundle.register_monomorphic(main_sym);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect(
-                "sum data requires with case membership and payload field should lower cleanly",
-            );
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("sum data requires with case membership and payload field should lower cleanly");
 
     assert!(
         elaboration
@@ -3847,25 +3812,25 @@ fn lowers_u64_max_literal_and_domain_cast_on_unborrowed_mutable_scalar() {
         statements,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let main_sym = SymbolId::new(2).unwrap();
     let local_sym = SymbolId::new(3).unwrap();
-    resolved.bind_item_symbol(&dense_index, main_item, main_sym);
-    resolved.bind_local_symbol(&dense_index, declaration_statement, local_sym);
-    resolved.bind_expression_symbol(&dense_index, value_ref, local_sym);
+    bundle.bind_item(main_item, main_sym);
+    bundle
+        .resolved
+        .bind_local_symbol(&bundle.dense_index, declaration_statement, local_sym);
+    bundle.bind_expression_symbol(value_ref, local_sym);
     for ty_ref in [u64_local_ty, u64_cast_ty, u64_ret_ty] {
-        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
+        bundle.bind_type(ty_ref, TypeId::U64);
     }
     for expression in [max_lit, entry_cast, value_ref] {
-        bind_expression_type(&mut typed, &dense_index, expression, TypeId::U64);
+        bundle.bind_expression_type(expression, TypeId::U64);
     }
-    register_monomorphic_specialization(&mut prepared, &dense_index, main_sym);
+    bundle.register_monomorphic(main_sym);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect(
-                "u64::MAX literal and semantic-domain cast on mutable scalar must lower cleanly",
-            );
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("u64::MAX literal and semantic-domain cast on mutable scalar must lower cleanly");
 
     assert_eq!(elaboration.module.machines.len(), 1);
 }
@@ -3930,22 +3895,22 @@ fn emits_domain_entry_obligation_on_add_domain_cast() {
         statements,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let domain_sym = SymbolId::new(2).unwrap();
     let main_sym = SymbolId::new(3).unwrap();
-    resolved.bind_item_symbol(&dense_index, domain_item, domain_sym);
-    resolved.bind_item_symbol(&dense_index, main_item, main_sym);
+    bundle.bind_item(domain_item, domain_sym);
+    bundle.bind_item(main_item, main_sym);
     for ty_ref in [u64_carrier, u64_ret] {
-        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
+        bundle.bind_type(ty_ref, TypeId::U64);
     }
     for expression in [lit_4, entry_cast] {
-        bind_expression_type(&mut typed, &dense_index, expression, TypeId::U64);
+        bundle.bind_expression_type(expression, TypeId::U64);
     }
-    register_monomorphic_specialization(&mut prepared, &dense_index, main_sym);
+    bundle.register_monomorphic(main_sym);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("as +Small domain entry cast should lower cleanly");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("as +Small domain entry cast should lower cleanly");
 
     let main_tables = elaboration
         .tables
@@ -3982,19 +3947,11 @@ fn lowers_float_contract_comparison_to_ieee_float_proposition() {
         reading_req,
         lit_1_5,
     );
-    let req_fact = syntax
-        .items
-        .append_proof_fact(syntax_trees::item::ProofFact::Expression(cmp_ge));
-    let req_contract =
-        syntax
-            .items
-            .append_capability_contract(syntax_trees::item::CapabilityContract {
-                kind: syntax_trees::item::CapabilityContractKind::Requires,
-                keyword_source_span: None,
-                binding: None,
-                facts: HandleSpan::from_parts(req_fact, 1),
-            });
-    let contracts = HandleSpan::from_parts(req_contract, 1);
+    let contracts = make_expression_contract(
+        &mut syntax,
+        syntax_trees::item::CapabilityContractKind::Requires,
+        cmp_ge,
+    );
 
     let body_reading = make_name_expression(&mut syntax, &["reading"]);
     let target = syntax
@@ -4017,21 +3974,21 @@ fn lowers_float_contract_comparison_to_ieee_float_proposition() {
         contracts,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let symbol = SymbolId::new(2).unwrap();
-    resolved.bind_item_symbol(&dense_index, machine_item, symbol);
+    bundle.bind_item(machine_item, symbol);
     for ty_ref in [f64_param_ty, f64_ret_ty] {
-        bind_type(&mut typed, &dense_index, ty_ref, TypeId::F64);
+        bundle.bind_type(ty_ref, TypeId::F64);
     }
     for expression in [reading_req, lit_1_5, body_reading] {
-        bind_expression_type(&mut typed, &dense_index, expression, TypeId::F64);
+        bundle.bind_expression_type(expression, TypeId::F64);
     }
-    bind_expression_type(&mut typed, &dense_index, cmp_ge, TypeId::BOOL);
-    register_monomorphic_specialization(&mut prepared, &dense_index, symbol);
+    bundle.bind_expression_type(cmp_ge, TypeId::BOOL);
+    bundle.register_monomorphic(symbol);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("f64 requires clause should lower to ScalarIeeeFloatComparison");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("f64 requires clause should lower to ScalarIeeeFloatComparison");
 
     assert!(
         elaboration.module.machines[0]
@@ -4067,19 +4024,11 @@ fn flattens_nested_disjunction_contract_clauses() {
     let eq3 = make_binary(&mut syntax, BinaryOperator::Equal, v3, lit3);
     let or12 = make_binary(&mut syntax, BinaryOperator::Or, eq1, eq2);
     let or123 = make_binary(&mut syntax, BinaryOperator::Or, or12, eq3);
-    let req_fact = syntax
-        .items
-        .append_proof_fact(syntax_trees::item::ProofFact::Expression(or123));
-    let req_contract =
-        syntax
-            .items
-            .append_capability_contract(syntax_trees::item::CapabilityContract {
-                kind: syntax_trees::item::CapabilityContractKind::Requires,
-                keyword_source_span: None,
-                binding: None,
-                facts: HandleSpan::from_parts(req_fact, 1),
-            });
-    let contracts = HandleSpan::from_parts(req_contract, 1);
+    let contracts = make_expression_contract(
+        &mut syntax,
+        syntax_trees::item::CapabilityContractKind::Requires,
+        or123,
+    );
 
     let body_value = make_name_expression(&mut syntax, &["value"]);
     let target = syntax
@@ -4102,23 +4051,23 @@ fn flattens_nested_disjunction_contract_clauses() {
         contracts,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let symbol = SymbolId::new(2).unwrap();
-    resolved.bind_item_symbol(&dense_index, machine_item, symbol);
+    bundle.bind_item(machine_item, symbol);
     for ty_ref in [u64_param_ty, u64_ret_ty] {
-        bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
+        bundle.bind_type(ty_ref, TypeId::U64);
     }
     for expression in [v1, lit1, v2, lit2, v3, lit3, body_value] {
-        bind_expression_type(&mut typed, &dense_index, expression, TypeId::U64);
+        bundle.bind_expression_type(expression, TypeId::U64);
     }
     for expression in [eq1, eq2, eq3, or12, or123] {
-        bind_expression_type(&mut typed, &dense_index, expression, TypeId::BOOL);
+        bundle.bind_expression_type(expression, TypeId::BOOL);
     }
-    register_monomorphic_specialization(&mut prepared, &dense_index, symbol);
+    bundle.register_monomorphic(symbol);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("3-way disjunction requires clause should lower cleanly");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("3-way disjunction requires clause should lower cleanly");
 
     let req = &elaboration.module.machines[0].contract.requires;
     assert_eq!(req.len(), 1);
@@ -4219,27 +4168,27 @@ fn enforces_service_reach_ceiling_on_boundary_trait_calls() {
             ..Default::default()
         }));
 
-        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+        let mut bundle = SideTableBundle::new(&syntax, 32);
         let sym = SymbolId::new(2).unwrap();
-        resolved.bind_item_symbol(&dense_index, machine_item, sym);
+        bundle.bind_item(machine_item, sym);
         let journal = SymbolId::new(1).unwrap();
         let note = SymbolId::new(3).unwrap();
-        resolved.bind_item_symbol(&dense_index, journal_item, journal);
-        resolved.boundary_members.push((note_sig, note));
-        resolved.bind_expression_symbol(&dense_index, call_note, note);
-        resolved.bind_type_symbol(&dense_index, journal_reach_1, journal);
+        bundle.bind_item(journal_item, journal);
+        bundle.resolved.boundary_members.push((note_sig, note));
+        bundle.bind_expression_symbol(call_note, note);
+        bundle.bind_type_symbol(journal_reach_1, journal);
         if caller_declares_journal_reach {
-            resolved.bind_type_symbol(&dense_index, journal_reach_2, journal);
+            bundle.bind_type_symbol(journal_reach_2, journal);
         }
         for ty_ref in [u64_ty_1, u64_ty_2, u64_ty_3] {
-            bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
+            bundle.bind_type(ty_ref, TypeId::U64);
         }
         for expr in [lit_1, call_note] {
-            bind_expression_type(&mut typed, &dense_index, expr, TypeId::U64);
+            bundle.bind_expression_type(expr, TypeId::U64);
         }
-        register_monomorphic_specialization(&mut prepared, &dense_index, sym);
+        bundle.register_monomorphic(sym);
 
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        bundle.lower(&syntax, None)
     }
 
     let with_reach =
@@ -4302,16 +4251,7 @@ fn refuses_trailing_tail_value_after_crash_in_block_expression() {
                 tail,
             },
         ));
-        let ret_target = syntax
-            .statements
-            .insert_transition_target(TransitionTargetNode::Value(block_expr));
-        let ret_stmt = syntax
-            .statements
-            .insert_transition_statement(TableTransition {
-                target: ret_target,
-                source_span: fixture_span(5, 30),
-                ..Default::default()
-            });
+        let ret_stmt = make_spanned_value_transition(&mut syntax, block_expr, fixture_span(5, 30));
         let stmts = push_statements(&mut syntax, &[ret_stmt]);
         let machine_item = push_machine(
             &mut syntax,
@@ -4321,17 +4261,17 @@ fn refuses_trailing_tail_value_after_crash_in_block_expression() {
             stmts,
         );
 
-        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+        let mut bundle = SideTableBundle::new(&syntax, 32);
         let sym = SymbolId::new(2).unwrap();
-        resolved.bind_item_symbol(&dense_index, machine_item, sym);
-        bind_type(&mut typed, &dense_index, u64_ret, TypeId::U64);
-        bind_expression_type(&mut typed, &dense_index, block_expr, TypeId::U64);
+        bundle.bind_item(machine_item, sym);
+        bundle.bind_type(u64_ret, TypeId::U64);
+        bundle.bind_expression_type(block_expr, TypeId::U64);
         if tail.is_valid() {
-            bind_expression_type(&mut typed, &dense_index, tail, TypeId::U64);
+            bundle.bind_expression_type(tail, TypeId::U64);
         }
-        register_monomorphic_specialization(&mut prepared, &dense_index, sym);
+        bundle.register_monomorphic(sym);
 
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        bundle.lower(&syntax, None)
     }
 
     assert!(
@@ -4370,24 +4310,25 @@ fn lowers_string_literal_into_fixed_byte_array_storage() {
         ..Default::default()
     }));
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let symbol = SymbolId::new(2).unwrap();
-    resolved.bind_item_symbol(&dense_index, machine_item, symbol);
-    let fixed_u8_3 = typed
+    bundle.bind_item(machine_item, symbol);
+    let fixed_u8_3 = bundle
+        .typed
         .type_pool
         .intern_array(
             TypeId::U8,
             typed_trees::side_table::FixedArrayExtent::Literal(3),
         )
         .expect("intern [u8; 3]");
-    bind_type(&mut typed, &dense_index, u8_type, TypeId::U8);
-    bind_type(&mut typed, &dense_index, array_type, fixed_u8_3);
-    bind_expression_type(&mut typed, &dense_index, str_lit, fixed_u8_3);
-    register_monomorphic_specialization(&mut prepared, &dense_index, symbol);
+    bundle.bind_type(u8_type, TypeId::U8);
+    bundle.bind_type(array_type, fixed_u8_3);
+    bundle.bind_expression_type(str_lit, fixed_u8_3);
+    bundle.register_monomorphic(symbol);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("string literal targeting `[u8; 3]` must lower cleanly as FixedArray");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("string literal targeting `[u8; 3]` must lower cleanly as FixedArray");
     assert_eq!(elaboration.module.machines.len(), 1);
 }
 
@@ -4400,7 +4341,7 @@ fn publishes_matching_service_reach_envelope_and_suspension_crossings() {
         .insert_type_reference_handles([service_ref]);
     let bool_ret = make_named_type(&mut syntax, "bool");
 
-    let true_lit = syntax.expressions.insert(ExpressionNode::Boolean(true));
+    let true_lit = make_boolean(&mut syntax, true);
     let callee_statements = expression_body(&mut syntax, true_lit);
     let callee_state = syntax.items.insert_state(&State {
         name: make_identifier("entry", 1),
@@ -4450,21 +4391,21 @@ fn publishes_matching_service_reach_envelope_and_suspension_crossings() {
         ..Default::default()
     }));
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let callee_sym = SymbolId::new(2).unwrap();
     let caller_sym = SymbolId::new(3).unwrap();
-    resolved.bind_item_symbol(&dense_index, callee_item, callee_sym);
-    resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
-    resolved.bind_expression_symbol(&dense_index, call_expression, callee_sym);
-    bind_type(&mut typed, &dense_index, bool_ret, TypeId::BOOL);
-    bind_expression_type(&mut typed, &dense_index, true_lit, TypeId::BOOL);
-    bind_expression_type(&mut typed, &dense_index, call_expression, TypeId::BOOL);
-    register_monomorphic_specialization(&mut prepared, &dense_index, caller_sym);
-    register_monomorphic_specialization(&mut prepared, &dense_index, callee_sym);
+    bundle.bind_item(callee_item, callee_sym);
+    bundle.bind_item(caller_item, caller_sym);
+    bundle.bind_expression_symbol(call_expression, callee_sym);
+    bundle.bind_type(bool_ret, TypeId::BOOL);
+    bundle.bind_expression_type(true_lit, TypeId::BOOL);
+    bundle.bind_expression_type(call_expression, TypeId::BOOL);
+    bundle.register_monomorphic(caller_sym);
+    bundle.register_monomorphic(callee_sym);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("suspending machine with service reach must lower cleanly");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("suspending machine with service reach must lower cleanly");
 
     for (machine, env_slot) in elaboration.module.machines.iter().zip(
         elaboration
@@ -4592,36 +4533,40 @@ fn lowers_policy_qualified_nested_fixed_array_field_in_data_record() {
         ..Default::default()
     }));
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let data_sym = SymbolId::new(2).unwrap();
     let machine_sym = SymbolId::new(3).unwrap();
-    resolved.bind_item_symbol(&dense_index, data_item, data_sym);
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
-    let data_type = typed.type_pool.intern_data(data_sym.raw());
-    let inner_array_type = typed
+    bundle.bind_item(data_item, data_sym);
+    bundle.bind_item(machine_item, machine_sym);
+    let data_type = bundle.typed.type_pool.intern_data(data_sym.raw());
+    let inner_array_type = bundle
+        .typed
         .type_pool
         .intern_array(
             TypeId::I32,
             typed_trees::side_table::FixedArrayExtent::Literal(3),
         )
         .expect("intern [i32; 3]");
-    let outer_array_type = typed
+    let outer_array_type = bundle
+        .typed
         .type_pool
         .intern_array(
             inner_array_type,
             typed_trees::side_table::FixedArrayExtent::Literal(3),
         )
         .expect("intern [[i32; 3]; 3]");
-    bind_type(&mut typed, &dense_index, i32_ref, TypeId::I32);
-    bind_type(&mut typed, &dense_index, wrapped_i32_ref, TypeId::I32);
-    bind_type(&mut typed, &dense_index, inner_arr_ref, inner_array_type);
-    bind_type(&mut typed, &dense_index, outer_arr_ref, outer_array_type);
-    bind_type(&mut typed, &dense_index, data_ref, data_type);
-    register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+    bundle.bind_types(&[
+        (i32_ref, TypeId::I32),
+        (wrapped_i32_ref, TypeId::I32),
+        (inner_arr_ref, inner_array_type),
+        (outer_arr_ref, outer_array_type),
+        (data_ref, data_type),
+    ]);
+    bundle.register_monomorphic(machine_sym);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("data record with `[[i32 in Wrapping; 3]; 3]` must lower cleanly");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("data record with `[[i32 in Wrapping; 3]; 3]` must lower cleanly");
     assert!(
         elaboration.module.types.structural_types.len() >= 4,
         "nested fixed array `[[i32 in Wrapping; 3]; 3]` must materialize scalar element, inner array, outer array, and owning record"
@@ -4642,16 +4587,12 @@ fn checked_bodies_infer_callable_parameter_invocation_regardless_of_visibility()
         let parameters = push_parameters(&mut syntax, &[step_parameter, value_parameter]);
         let callee_expression = make_name_expression(&mut syntax, &["step"]);
         let argument_expression = make_name_expression(&mut syntax, &["value"]);
-        let call_arguments = syntax
-            .expressions
-            .insert_expression_handles([argument_expression]);
-        let call_expression = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
-                callee_expression,
-                make_identifier("step", 30),
-                call_arguments,
-            ))));
+        let call_expression = make_call_with_arguments(
+            &mut syntax,
+            callee_expression,
+            make_identifier("step", 30),
+            &[argument_expression],
+        );
         let statements = expression_body(&mut syntax, call_expression);
         let machine_item = push_machine(
             &mut syntax,
@@ -4664,26 +4605,28 @@ fn checked_bodies_infer_callable_parameter_invocation_regardless_of_visibility()
             statements,
         );
 
-        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+        let mut bundle = SideTableBundle::new(&syntax, 32);
         let machine_sym = SymbolId::new(2).unwrap();
-        resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
-        let callable_type = typed.type_pool.intern_machine(&[TypeId::U32], TypeId::U32);
-        bind_type(&mut typed, &dense_index, step_param_ref, callable_type);
-        bind_type(
-            &mut typed,
-            &dense_index,
-            value_parameter_type_reference,
-            TypeId::U32,
-        );
-        bind_type(&mut typed, &dense_index, u32_ref, TypeId::U32);
-        bind_expression_type(&mut typed, &dense_index, callee_expression, callable_type);
-        bind_expression_type(&mut typed, &dense_index, argument_expression, TypeId::U32);
-        bind_expression_type(&mut typed, &dense_index, call_expression, TypeId::U32);
-        register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+        bundle.bind_item(machine_item, machine_sym);
+        let callable_type = bundle
+            .typed
+            .type_pool
+            .intern_machine(&[TypeId::U32], TypeId::U32);
+        bundle.bind_types(&[
+            (step_param_ref, callable_type),
+            (value_parameter_type_reference, TypeId::U32),
+            (u32_ref, TypeId::U32),
+        ]);
+        bundle.bind_expression_types(&[
+            (callee_expression, callable_type),
+            (argument_expression, TypeId::U32),
+            (call_expression, TypeId::U32),
+        ]);
+        bundle.register_monomorphic(machine_sym);
 
-        let elaboration =
-            lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-                .expect("machine invoking callable parameter must lower cleanly");
+        let elaboration = bundle
+            .lower(&syntax, None)
+            .expect("machine invoking callable parameter must lower cleanly");
         let envelope = elaboration
             .module
             .execution
@@ -4752,16 +4695,12 @@ fn side_table_trait_record_refuses_cross_trait_callable_rebinding() {
     let source_parameter = make_state_parameter(&mut syntax, "source", 10, source_parameter_type);
     let fn_params = push_parameters(&mut syntax, &[source_parameter]);
     let source_expression = make_name_expression(&mut syntax, &["source"]);
-    let member_expression = syntax.expressions.insert_member_expression(
-        TableMemberExpression {
-            receiver: source_expression,
-            access_source_span: fixture_span(12, 18),
-            qualifier: None,
-            member: make_identifier("apply", 15),
-            position: None,
-            case_variant: None,
-        },
-        Default::default(),
+    let member_expression = make_member_expression(
+        &mut syntax,
+        source_expression,
+        "apply",
+        fixture_span(12, 18),
+        15,
     );
     let lit_fields = syntax
         .expressions
@@ -4792,31 +4731,39 @@ fn side_table_trait_record_refuses_cross_trait_callable_rebinding() {
         statements,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let inc_sym = SymbolId::new(2).unwrap();
     let other_sym = SymbolId::new(3).unwrap();
     let machine_sym = SymbolId::new(4).unwrap();
-    resolved.bind_item_symbol(&dense_index, inc_trait_item, inc_sym);
-    resolved.bind_item_symbol(&dense_index, other_trait_item, other_sym);
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    bundle.bind_items(&[
+        (inc_trait_item, inc_sym),
+        (other_trait_item, other_sym),
+        (machine_item, machine_sym),
+    ]);
 
-    let inc_type = typed.type_pool.intern_data(inc_sym.raw());
-    let other_type = typed.type_pool.intern_data(other_sym.raw());
-    let callable_type = typed.type_pool.intern_machine(&[TypeId::U32], TypeId::U32);
-    bind_type(&mut typed, &dense_index, inc_parameter_type, TypeId::U32);
-    bind_type(&mut typed, &dense_index, inc_return_type, TypeId::U32);
-    bind_type(&mut typed, &dense_index, other_parameter_type, TypeId::U32);
-    bind_type(&mut typed, &dense_index, other_return_type, TypeId::U32);
-    bind_type(&mut typed, &dense_index, source_parameter_type, inc_type);
-    bind_type(&mut typed, &dense_index, return_type, other_type);
-    bind_type(&mut typed, &dense_index, other_type_ref, other_type);
-    bind_expression_type(&mut typed, &dense_index, source_expression, inc_type);
-    bind_expression_type(&mut typed, &dense_index, member_expression, callable_type);
-    bind_expression_type(&mut typed, &dense_index, struct_lit, other_type);
-    register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+    let inc_type = bundle.typed.type_pool.intern_data(inc_sym.raw());
+    let other_type = bundle.typed.type_pool.intern_data(other_sym.raw());
+    let callable_type = bundle
+        .typed
+        .type_pool
+        .intern_machine(&[TypeId::U32], TypeId::U32);
+    bundle.bind_types(&[
+        (inc_parameter_type, TypeId::U32),
+        (inc_return_type, TypeId::U32),
+        (other_parameter_type, TypeId::U32),
+        (other_return_type, TypeId::U32),
+        (source_parameter_type, inc_type),
+        (return_type, other_type),
+        (other_type_ref, other_type),
+    ]);
+    bundle.bind_expression_types(&[
+        (source_expression, inc_type),
+        (member_expression, callable_type),
+        (struct_lit, other_type),
+    ]);
+    bundle.register_monomorphic(machine_sym);
 
-    let result =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None);
+    let result = bundle.lower(&syntax, None);
     assert!(
         result.is_err(),
         "rebinding a nominal trait callable `source.apply` into another trait `Other` must be refused fail-closed"
@@ -4878,48 +4825,51 @@ fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_close
         statements,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
 
     let atomic_sym = SymbolId::new(1).unwrap();
     let u_sym = SymbolId::new(2).unwrap();
     let cell_sym = SymbolId::new(3).unwrap();
     let machine_sym = SymbolId::new(4).unwrap();
     let parameter_symbol = SymbolId::new(5).unwrap();
-    resolved.bind_item_symbol(&dense_index, cell_item, cell_sym);
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
-    resolved.bind_expression_symbol(&dense_index, return_expression, parameter_symbol);
+    bundle.bind_item(cell_item, cell_sym);
+    bundle.bind_item(machine_item, machine_sym);
+    bundle.bind_expression_symbol(return_expression, parameter_symbol);
 
-    let atomic_u32_ty = typed
+    let atomic_u32_ty = bundle
+        .typed
         .type_pool
         .intern_generic_instance(atomic_sym.raw(), &[TypeId::U32.raw()]);
-    let const_13_ty = typed.type_pool.intern_const_u64(13);
-    let u13_ty = typed
+    let const_13_ty = bundle.typed.type_pool.intern_const_u64(13);
+    let u13_ty = bundle
+        .typed
         .type_pool
         .intern_generic_instance(u_sym.raw(), &[const_13_ty.raw()]);
-    let cell_type = typed.type_pool.intern_data(cell_sym.raw());
+    let cell_type = bundle.typed.type_pool.intern_data(cell_sym.raw());
 
-    bind_type(&mut typed, &dense_index, u32_ref, TypeId::U32);
-    bind_type(&mut typed, &dense_index, f64_ref, TypeId::F64);
-    bind_type(&mut typed, &dense_index, atomic_u32_ref, atomic_u32_ty);
-    bind_type(&mut typed, &dense_index, u13_ref, u13_ty);
-    bind_expression_type(&mut typed, &dense_index, return_expression, u13_ty);
-    typed.bind_symbol_type(cell_sym.raw(), cell_type);
-    register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+    bundle.bind_types(&[
+        (u32_ref, TypeId::U32),
+        (f64_ref, TypeId::F64),
+        (atomic_u32_ref, atomic_u32_ty),
+        (u13_ref, u13_ty),
+    ]);
+    bundle.bind_expression_type(return_expression, u13_ty);
+    bundle.typed.bind_symbol_type(cell_sym.raw(), cell_type);
+    bundle.register_monomorphic(machine_sym);
 
     use symbol_resolved_trees::side_table::IntrinsicDeclaration;
     assert!(
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .is_err(),
+        bundle.lower(&syntax, None).is_err(),
         "unregistered names must not acquire builtin representation"
     );
-    resolved.intrinsics.extend([
+    bundle.resolved.intrinsics.extend([
         (atomic_sym, IntrinsicDeclaration::Atomic),
         (u_sym, IntrinsicDeclaration::Unsigned),
     ]);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("Atomic<u32> and u<13> must lower cleanly");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("Atomic<u32> and u<13> must lower cleanly");
     assert!(
         elaboration
             .module
@@ -4931,30 +4881,32 @@ fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_close
     );
 
     // Fail-closed negative twin: u<0> must be refused (invalid zero bit width).
-    let const_0_ty = typed.type_pool.intern_const_u64(0);
-    let u0_ty = typed
+    let const_0_ty = bundle.typed.type_pool.intern_const_u64(0);
+    let u0_ty = bundle
+        .typed
         .type_pool
         .intern_generic_instance(u_sym.raw(), &[const_0_ty.raw()]);
-    bind_type(&mut typed, &dense_index, u13_ref, u0_ty);
-    bind_expression_type(&mut typed, &dense_index, return_expression, u0_ty);
-    let refusal =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect_err("u<0> must fail closed as invalid bit width");
+    bundle.bind_type(u13_ref, u0_ty);
+    bundle.bind_expression_type(return_expression, u0_ty);
+    let refusal = bundle
+        .lower(&syntax, None)
+        .expect_err("u<0> must fail closed as invalid bit width");
     assert_eq!(
         refusal.reason,
         terminal_check_tables::RefusalReason::Unsupported
     );
 
     // Fail-closed negative twin: Atomic<f64> must be refused (float is not atomic-supported).
-    bind_type(&mut typed, &dense_index, u13_ref, u13_ty);
-    bind_expression_type(&mut typed, &dense_index, return_expression, u13_ty);
-    let atomic_f64_ty = typed
+    bundle.bind_type(u13_ref, u13_ty);
+    bundle.bind_expression_type(return_expression, u13_ty);
+    let atomic_f64_ty = bundle
+        .typed
         .type_pool
         .intern_generic_instance(atomic_sym.raw(), &[TypeId::F64.raw()]);
-    bind_type(&mut typed, &dense_index, atomic_u32_ref, atomic_f64_ty);
-    let atomic_refusal =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect_err("Atomic<f64> must fail closed");
+    bundle.bind_type(atomic_u32_ref, atomic_f64_ty);
+    let atomic_refusal = bundle
+        .lower(&syntax, None)
+        .expect_err("Atomic<f64> must fail closed");
     assert_eq!(
         atomic_refusal.reason,
         terminal_check_tables::RefusalReason::Unsupported
@@ -5127,23 +5079,25 @@ fn side_table_combined_width_and_policy_cast_and_scalar_int_dispatch_lower_clean
         statements,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let f_sym = SymbolId::new(1).unwrap();
-    resolved.bind_item_symbol(&dense_index, machine_item, f_sym);
-    bind_type(&mut typed, &dense_index, i32_ref, TypeId::I32);
-    bind_type(&mut typed, &dense_index, i64_ref, TypeId::I64);
-    bind_type(&mut typed, &dense_index, i64_wrapping_ref, TypeId::I64);
-    bind_expression_type(&mut typed, &dense_index, ch_subj, TypeId::I32);
-    bind_expression_type(&mut typed, &dense_index, ch_for_cast, TypeId::I32);
-    bind_expression_type(&mut typed, &dense_index, cast_widened, TypeId::I64);
-    bind_expression_type(&mut typed, &dense_index, cast_zero, TypeId::I64);
-    register_monomorphic_specialization(&mut prepared, &dense_index, f_sym);
+    bundle.bind_item(machine_item, f_sym);
+    bundle.bind_types(&[
+        (i32_ref, TypeId::I32),
+        (i64_ref, TypeId::I64),
+        (i64_wrapping_ref, TypeId::I64),
+    ]);
+    bundle.bind_expression_types(&[
+        (ch_subj, TypeId::I32),
+        (ch_for_cast, TypeId::I32),
+        (cast_widened, TypeId::I64),
+        (cast_zero, TypeId::I64),
+    ]);
+    bundle.register_monomorphic(f_sym);
 
-    let lowered =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect(
-                "combined width+policy cast and integer-literal scalar dispatch must lower cleanly",
-            );
+    let lowered = bundle.lower(&syntax, None).expect(
+        "combined width+policy cast and integer-literal scalar dispatch must lower cleanly",
+    );
     assert_eq!(lowered.module.machines.len(), 1);
 }
 
@@ -5170,15 +5124,11 @@ fn side_table_boundary_declaration_populates_non_empty_coordinates_and_empty_sta
 #[test]
 fn existential_some_data_record_lowers_opaque_witness_and_generic_data_fails_closed() {
     use syntax_trees::item::{TypeParameter, TypeParameterKind};
-    use syntax_trees::types::TypeReferenceNode;
 
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let s_ref = make_named_type(&mut syntax, "S");
-    let mut_s_ref = syntax.type_references.insert(TypeReferenceNode::Reference {
-        referee: s_ref,
-        access: language_core::ReferenceAccess::Mutable,
-        lifetime: None,
-    });
+    let mut_s_ref =
+        make_reference_type(&mut syntax, s_ref, language_core::ReferenceAccess::Mutable);
     let some_param_handle = syntax.items.append_type_parameter(TypeParameter {
         name: make_identifier("S", 5),
         kind: TypeParameterKind::SomeType,
@@ -5218,29 +5168,32 @@ fn existential_some_data_record_lowers_opaque_witness_and_generic_data_fails_clo
         ..Default::default()
     }));
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let stepper_sym = SymbolId::new(1).unwrap();
     let s_sym = SymbolId::new(2).unwrap();
     let machine_sym = SymbolId::new(3).unwrap();
-    resolved.bind_item_symbol(&dense_index, stepper_item, stepper_sym);
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    bundle.bind_item(stepper_item, stepper_sym);
+    bundle.bind_item(machine_item, machine_sym);
 
-    let s_parameter_type = typed
+    let s_parameter_type = bundle
+        .typed
         .type_pool
         .intern(TypeKind::GenericParam, s_sym.raw(), 0, 0);
-    let mut_s_type = typed.type_pool.intern_reference(
+    let mut_s_type = bundle.typed.type_pool.intern_reference(
         s_parameter_type,
         typed_trees::side_table::REFERENCE_ACCESS_MUTABLE,
     );
-    let stepper_type = typed.type_pool.intern_data(stepper_sym.raw());
-    bind_type(&mut typed, &dense_index, s_ref, s_parameter_type);
-    bind_type(&mut typed, &dense_index, mut_s_ref, mut_s_type);
-    bind_type(&mut typed, &dense_index, stepper_ref, stepper_type);
-    register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+    let stepper_type = bundle.typed.type_pool.intern_data(stepper_sym.raw());
+    bundle.bind_types(&[
+        (s_ref, s_parameter_type),
+        (mut_s_ref, mut_s_type),
+        (stepper_ref, stepper_type),
+    ]);
+    bundle.register_monomorphic(machine_sym);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("existential `data Stepper<some S>` must lower cleanly");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("existential `data Stepper<some S>` must lower cleanly");
     assert!(
         elaboration
             .module
@@ -5385,11 +5338,11 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
             element_type: u8_ref,
             length: FixedArrayLength::Expression(count_name_ref),
         });
-    let ref_arr_count = syntax.type_references.insert(TypeReferenceNode::Reference {
-        referee: arr_count_ref,
-        access: language_core::ReferenceAccess::Shared,
-        lifetime: None,
-    });
+    let ref_arr_count = make_reference_type(
+        &mut syntax,
+        arr_count_ref,
+        language_core::ReferenceAccess::Shared,
+    );
     let const_count_handle = syntax.items.append_type_parameter(TypeParameter {
         name: make_identifier("Count", 5),
         kind: TypeParameterKind::Const {
@@ -5415,11 +5368,11 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
     }));
 
     let arr4_ref = syntax.type_references.insert_fixed_array(u8_ref, 4usize);
-    let ref_arr4 = syntax.type_references.insert(TypeReferenceNode::Reference {
-        referee: arr4_ref,
-        access: language_core::ReferenceAccess::Shared,
-        lifetime: None,
-    });
+    let ref_arr4 = make_reference_type(
+        &mut syntax,
+        arr4_ref,
+        language_core::ReferenceAccess::Shared,
+    );
     let caller_parameter = make_state_parameter(&mut syntax, "buf", 30, ref_arr4);
     let caller_parameters = push_parameters(&mut syntax, &[caller_parameter]);
 
@@ -5441,14 +5394,7 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
     // Call 2: inferred `CText::length(buf)`
     let callee2 = make_name_expression(&mut syntax, &["CText", "length"]);
     let arg2 = make_name_expression(&mut syntax, &["buf"]);
-    let args2 = syntax.expressions.insert_expression_handles([arg2]);
-    let call2 = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
-            callee2,
-            Default::default(),
-            args2,
-        ))));
+    let call2 = make_call_with_arguments(&mut syntax, callee2, Default::default(), &[arg2]);
     let sum_expression = syntax.expressions.insert(ExpressionNode::Binary(
         syntax_trees::expression::TableBinaryExpression {
             left: call1,
@@ -5467,24 +5413,29 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
         statements,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let trait_sym = SymbolId::new(1).unwrap();
     let count_sym = SymbolId::new(2).unwrap();
     let machine_sym = SymbolId::new(3).unwrap();
     let buffer_symbol = SymbolId::new(4).unwrap();
-    resolved
+    bundle
+        .resolved
         .parameter_symbols
         .push((make_identifier("Count", 5).source_span(), count_sym));
-    resolved.bind_item_symbol(&dense_index, trait_item, trait_sym);
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    bundle.bind_item(trait_item, trait_sym);
+    bundle.bind_item(machine_item, machine_sym);
     let length = SymbolId::new(5).unwrap();
-    resolved.boundary_members.push((length_signature, length));
-    resolved.bind_expression_symbol(&dense_index, callee1, length);
-    resolved.bind_expression_symbol(&dense_index, callee2, length);
-    resolved.bind_expression_symbol(&dense_index, arg1, buffer_symbol);
-    resolved.bind_expression_symbol(&dense_index, arg2, buffer_symbol);
+    bundle
+        .resolved
+        .boundary_members
+        .push((length_signature, length));
+    bundle.bind_expression_symbol(callee1, length);
+    bundle.bind_expression_symbol(callee2, length);
+    bundle.bind_expression_symbol(arg1, buffer_symbol);
+    bundle.bind_expression_symbol(arg2, buffer_symbol);
 
-    let counted_array_type = typed
+    let counted_array_type = bundle
+        .typed
         .type_pool
         .intern_array(
             TypeId::U8,
@@ -5493,60 +5444,62 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
             },
         )
         .expect("intern [u8; Count]");
-    let counted_array_reference_type = typed.type_pool.intern_reference(
+    let counted_array_reference_type = bundle.typed.type_pool.intern_reference(
         counted_array_type,
         typed_trees::side_table::REFERENCE_ACCESS_SHARED,
     );
-    let arr4_ty = typed
+    let arr4_ty = bundle
+        .typed
         .type_pool
         .intern_array(
             TypeId::U8,
             typed_trees::side_table::FixedArrayExtent::Literal(4),
         )
         .expect("intern [u8; 4]");
-    let ref_arr4_ty = typed
+    let ref_arr4_ty = bundle
+        .typed
         .type_pool
         .intern_reference(arr4_ty, typed_trees::side_table::REFERENCE_ACCESS_SHARED);
 
-    bind_type(&mut typed, &dense_index, u8_ref, TypeId::U8);
-    bind_type(&mut typed, &dense_index, u64_ref, TypeId::U64);
-    bind_type(&mut typed, &dense_index, arr_count_ref, counted_array_type);
-    bind_type(
-        &mut typed,
-        &dense_index,
-        ref_arr_count,
-        counted_array_reference_type,
-    );
-    bind_type(&mut typed, &dense_index, arr4_ref, arr4_ty);
-    bind_type(&mut typed, &dense_index, ref_arr4, ref_arr4_ty);
-    bind_expression_type(&mut typed, &dense_index, arg1, ref_arr4_ty);
-    bind_expression_type(&mut typed, &dense_index, arg2, ref_arr4_ty);
-    bind_expression_type(&mut typed, &dense_index, call1, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, call2, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, sum_expression, TypeId::U64);
+    bundle.bind_types(&[
+        (u8_ref, TypeId::U8),
+        (u64_ref, TypeId::U64),
+        (arr_count_ref, counted_array_type),
+        (ref_arr_count, counted_array_reference_type),
+        (arr4_ref, arr4_ty),
+        (ref_arr4, ref_arr4_ty),
+    ]);
+    bundle.bind_expression_types(&[
+        (arg1, ref_arr4_ty),
+        (arg2, ref_arr4_ty),
+        (call1, TypeId::U64),
+        (call2, TypeId::U64),
+        (sum_expression, TypeId::U64),
+    ]);
 
-    let caller = prepared
+    let caller = bundle
+        .prepared
         .register_monomorphic_specialization(
             machine_sym.raw(),
             0,
             false,
             0,
-            dense_index.expressions.len() as u32,
+            bundle.dense_index.expressions.len() as u32,
         )
         .unwrap();
     for handle in [call1, call2] {
-        assert!(prepared.record_closed_call(
+        assert!(bundle.prepared.record_closed_call(
             caller,
-            dense_index.expression_slot(handle).unwrap(),
+            bundle.dense_index.expression_slot(handle).unwrap(),
             prepared_source::side_table::PreparedCallTarget::Boundary {
                 application_id: length.raw()
             }
         ));
     }
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("explicit `CText::length::<4>` and inferred `CText::length` must both lower");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("explicit `CText::length::<4>` and inferred `CText::length` must both lower");
     assert_eq!(
         elaboration.module.interfaces.boundary_machines.len(),
         1,
@@ -5555,20 +5508,16 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
 
     // Fail-closed negative twin: removing the argument type and explicit static argument
     // leaves `Count` unresolved, so lowering must fail closed instead of registering a bogus boundary.
-    bind_expression_type(&mut typed, &dense_index, arg2, TypeId::U64);
+    bundle.bind_expression_type(arg2, TypeId::U64);
     let mut neg_syntax = syntax;
     let neg_callee = make_name_expression(&mut neg_syntax, &["CText", "length"]);
     let neg_argument = make_name_expression(&mut neg_syntax, &["buf"]);
-    let neg_arguments = neg_syntax
-        .expressions
-        .insert_expression_handles([neg_argument]);
-    let neg_call = neg_syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
-            neg_callee,
-            Default::default(),
-            neg_arguments,
-        ))));
+    let neg_call = make_call_with_arguments(
+        &mut neg_syntax,
+        neg_callee,
+        Default::default(),
+        &[neg_argument],
+    );
     let neg_stmt = neg_syntax
         .statements
         .insert(StatementNode::Expression(neg_call));
@@ -5644,11 +5593,8 @@ fn const_parameter_array_extent_decodes_encoded_spec_const_value_and_fails_close
                 element_type: i64_ref,
                 length: FixedArrayLength::Expression(count_ref),
             });
-        let ref_arr = syntax.type_references.insert(TypeReferenceNode::Reference {
-            referee: arr_ref,
-            access: language_core::ReferenceAccess::Shared,
-            lifetime: None,
-        });
+        let ref_arr =
+            make_reference_type(&mut syntax, arr_ref, language_core::ReferenceAccess::Shared);
         let count_tp = syntax.items.append_type_parameter(TypeParameter {
             name: make_identifier("Count", 1),
             kind: TypeParameterKind::Const {
@@ -5671,14 +5617,16 @@ fn const_parameter_array_extent_decodes_encoded_spec_const_value_and_fails_close
             statements,
         );
 
-        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+        let mut bundle = SideTableBundle::new(&syntax, 16);
         let kernel_sym = SymbolId::new(1).unwrap();
         let count_sym = SymbolId::new(2).unwrap();
-        resolved
+        bundle
+            .resolved
             .parameter_symbols
             .push((make_identifier("Count", 1).source_span(), count_sym));
-        resolved.bind_item_symbol(&dense_index, kernel_item, kernel_sym);
-        let array_type = typed
+        bundle.bind_item(kernel_item, kernel_sym);
+        let array_type = bundle
+            .typed
             .type_pool
             .intern_array(
                 TypeId::I64,
@@ -5687,33 +5635,41 @@ fn const_parameter_array_extent_decodes_encoded_spec_const_value_and_fails_close
                 },
             )
             .expect("intern const-param array");
-        let array_reference_type = typed.type_pool.intern_reference(array_type, 0);
-        bind_type(&mut typed, &dense_index, i64_ref, TypeId::I64);
-        bind_type(&mut typed, &dense_index, u64_ref, TypeId::U64);
-        bind_type(&mut typed, &dense_index, arr_ref, array_type);
-        bind_type(&mut typed, &dense_index, ref_arr, array_reference_type);
-        bind_expression_type(&mut typed, &dense_index, zero, TypeId::I64);
+        let array_reference_type = bundle.typed.type_pool.intern_reference(array_type, 0);
+        bundle.bind_types(&[
+            (i64_ref, TypeId::I64),
+            (u64_ref, TypeId::U64),
+            (arr_ref, array_type),
+            (ref_arr, array_reference_type),
+        ]);
+        bundle.bind_expression_type(zero, TypeId::I64);
 
         // An unrelated declaration next to Count must never override its argument
         // or mask either refusal below.
-        let unrelated = prepared.push_const_value(PreparedConstValue::Uint(32));
-        assert!(prepared.record_symbol_const(count_sym.raw() + 1, unrelated));
+        let unrelated = bundle
+            .prepared
+            .push_const_value(PreparedConstValue::Uint(32));
+        assert!(
+            bundle
+                .prepared
+                .record_symbol_const(count_sym.raw() + 1, unrelated)
+        );
         let spec_arguments: Vec<u32> = match const_value {
             Some(val) => {
-                let const_id = prepared.push_const_value(val);
+                let const_id = bundle.prepared.push_const_value(val);
                 vec![encode_spec_const_value(const_id)]
             }
             None => vec![TypeId::I64.raw()],
         };
-        prepared.register_specialization(
+        bundle.prepared.register_specialization(
             kernel_sym.raw(),
             0,
             false,
             &spec_arguments,
             0,
-            dense_index.expressions.len() as u32,
+            bundle.dense_index.expressions.len() as u32,
         );
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        bundle.lower(&syntax, None)
     };
 
     let lowered = build_case(Some(PreparedConstValue::Uint(5)))
@@ -5765,8 +5721,8 @@ fn nested_parameters_follow_item_identity_even_when_spans_coincide() {
         (child, parameter)
     };
     let families = [family("First"), family("Second")];
-    let (dense, resolved, typed, prepared) = build_side_tables(&syntax, 16);
-    let mut context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let bundle = SideTableBundle::new(&syntax, 16);
+    let mut context = bundle.context(&syntax);
     super::declarations::lower_declarations_and_signatures(
         &mut context,
         super::declarations::DeclarationLoweringOptions::default(),
@@ -5871,63 +5827,65 @@ fn nested_generic_callback_machine_with_terminates_question_stays_silent() {
             ..Default::default()
         }));
 
-        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+        let mut bundle = SideTableBundle::new(&syntax, 16);
         let cb_sym = SymbolId::new(1).unwrap();
         let up_sym = SymbolId::new(2).unwrap();
         let parent_sym = SymbolId::new(3).unwrap();
-        resolved.bind_item_symbol(&dense_index, cb_item, cb_sym);
-        resolved.bind_item_symbol(&dense_index, up_item, up_sym);
-        resolved.bind_item_symbol(&dense_index, parent_item, parent_sym);
-        resolved.bind_expression_symbol(&dense_index, call_up, up_sym);
-        resolved.bind_expression_symbol(&dense_index, call_up_from_parent, up_sym);
-        bind_type(&mut typed, &dense_index, u64_ref, TypeId::U64);
-        bind_expression_type(&mut typed, &dense_index, cb_zero, TypeId::U64);
-        bind_expression_type(&mut typed, &dense_index, call_up, TypeId::U64);
-        bind_expression_type(&mut typed, &dense_index, call_up_from_parent, TypeId::U64);
+        bundle.bind_items(&[
+            (cb_item, cb_sym),
+            (up_item, up_sym),
+            (parent_item, parent_sym),
+        ]);
+        bundle.bind_expression_symbol(call_up, up_sym);
+        bundle.bind_expression_symbol(call_up_from_parent, up_sym);
+        bundle.bind_type(u64_ref, TypeId::U64);
+        bundle.bind_expression_types(&[
+            (cb_zero, TypeId::U64),
+            (call_up, TypeId::U64),
+            (call_up_from_parent, TypeId::U64),
+        ]);
 
         let cb_tag = prepared_source::side_table::encode_spec_symbol(cb_sym.raw()).unwrap();
-        register_monomorphic_specialization(&mut prepared, &dense_index, cb_sym);
-        let parent_spec = prepared
+        bundle.register_monomorphic(cb_sym);
+        let parent_spec = bundle
+            .prepared
             .register_specialization(
                 parent_sym.raw(),
                 0,
                 false,
                 &[cb_tag],
                 0,
-                dense_index.expressions.len() as u32,
+                bundle.dense_index.expressions.len() as u32,
             )
             .unwrap();
-        let up_spec = prepared
+        let up_spec = bundle
+            .prepared
             .register_specialization(
                 up_sym.raw(),
                 0,
                 true,
                 &[cb_tag],
                 0,
-                dense_index.expressions.len() as u32,
+                bundle.dense_index.expressions.len() as u32,
             )
             .unwrap();
-        let call_up_slot = dense_index.expression_slot(call_up).unwrap();
-        let call_parent_slot = dense_index.expression_slot(call_up_from_parent).unwrap();
-        prepared.record_closed_call(
+        let call_up_slot = bundle.dense_index.expression_slot(call_up).unwrap();
+        let call_parent_slot = bundle
+            .dense_index
+            .expression_slot(call_up_from_parent)
+            .unwrap();
+        bundle.prepared.record_closed_call(
             up_spec,
             call_up_slot,
             prepared_source::side_table::PreparedCallTarget::Machine { spec_id: up_spec },
         );
-        prepared.record_closed_call(
+        bundle.prepared.record_closed_call(
             parent_spec,
             call_parent_slot,
             prepared_source::side_table::PreparedCallTarget::Machine { spec_id: up_spec },
         );
 
-        lower_with_specialization(
-            &syntax,
-            &dense_index,
-            &resolved,
-            &typed,
-            &prepared,
-            Some(parent_spec),
-        )
+        bundle.lower(&syntax, Some(parent_spec))
     };
 
     // Positive: `terminates?` parent + nested unranked cycle stays Silent and lowers cleanly.
@@ -5994,25 +5952,16 @@ fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id(
         lifetime_arguments: Vec::new(),
         arguments: gate_sel_arguments,
     });
-    let ref_gate_sel = syntax.type_references.insert(TypeReferenceNode::Reference {
-        referee: gate_sel_ref,
-        access: language_core::ReferenceAccess::Shared,
-        lifetime: None,
-    });
+    let ref_gate_sel = make_reference_type(
+        &mut syntax,
+        gate_sel_ref,
+        language_core::ReferenceAccess::Shared,
+    );
     let gate_parameter = make_state_parameter(&mut syntax, "gate", 12, ref_gate_sel);
     let gate_parameters = push_parameters(&mut syntax, &[gate_parameter]);
     let gate_name = make_name_expression(&mut syntax, &["gate"]);
-    let gate_code = syntax.expressions.insert_member_expression(
-        TableMemberExpression {
-            receiver: gate_name,
-            access_source_span: fixture_span(13, 18),
-            qualifier: None,
-            member: make_identifier("code", 14),
-            position: None,
-            case_variant: None,
-        },
-        Default::default(),
-    );
+    let gate_code =
+        make_member_expression(&mut syntax, gate_name, "code", fixture_span(13, 18), 14);
     let read_ret_u8 = make_named_type(&mut syntax, "u8");
     let read_statements = expression_body(&mut syntax, gate_code);
     let read_item = push_machine(
@@ -6040,15 +5989,14 @@ fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id(
         lifetime_arguments: Vec::new(),
         arguments: gate_zero_arguments,
     });
-    let local_value = syntax
-        .statements
-        .insert_local_data_statement(TableLocalData {
-            name: make_identifier("value", 21),
-            type_reference: gate_zero_ref,
-            initial_value: ExpressionHandle::invalid(),
-            is_mutable: false,
-            ..Default::default()
-        });
+    let local_value = make_local_data(
+        &mut syntax,
+        "value",
+        21,
+        gate_zero_ref,
+        ExpressionHandle::invalid(),
+        false,
+    );
     let value_expression = make_name_expression(&mut syntax, &["value"]);
     let borrow_value = syntax.expressions.insert(ExpressionNode::Borrow(
         syntax_trees::expression::TableBorrowExpression {
@@ -6057,14 +6005,12 @@ fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id(
         },
     ));
     let callee_read = make_name_expression(&mut syntax, &["read_gate"]);
-    let call_arguments = syntax.expressions.insert_expression_handles([borrow_value]);
-    let call_read = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
-            callee_read,
-            make_identifier("read_gate", 22),
-            call_arguments,
-        ))));
+    let call_read = make_call_with_arguments(
+        &mut syntax,
+        callee_read,
+        make_identifier("read_gate", 22),
+        &[borrow_value],
+    );
     let main_tail = expression_statement(&mut syntax, call_read);
     let main_stmts = push_statements(&mut syntax, &[local_value, main_tail]);
     let main_ret_u8 = make_named_type(&mut syntax, "u8");
@@ -6079,83 +6025,88 @@ fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id(
         main_stmts,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let gate_sym = SymbolId::new(2).unwrap();
     let read_sym = SymbolId::new(3).unwrap();
     let main_sym = SymbolId::new(4).unwrap();
     let selected = SymbolId::new(5).unwrap();
-    resolved
+    bundle
+        .resolved
         .parameter_symbols
         .push((make_identifier("Selected", 10).source_span(), selected));
-    assert!(resolved.bind_type_symbol(&dense_index, selected_ref, selected));
-    resolved.bind_item_symbol(&dense_index, gate_item, gate_sym);
-    resolved.bind_item_symbol(&dense_index, read_item, read_sym);
-    resolved.bind_item_symbol(&dense_index, main_item, main_sym);
+    assert!(bundle.bind_type_symbol(selected_ref, selected));
+    bundle.bind_items(&[
+        (gate_item, gate_sym),
+        (read_item, read_sym),
+        (main_item, main_sym),
+    ]);
 
-    let const_zero_type = typed.type_pool.intern_const_u64(0);
-    let gate_zero_type = typed
+    let const_zero_type = bundle.typed.type_pool.intern_const_u64(0);
+    let gate_zero_type = bundle
+        .typed
         .type_pool
         .intern_generic_instance(gate_sym.raw(), &[const_zero_type.raw()]);
     // Stage 03 lowers const generic params (like `Selected`) to their carrier scalar (`TypeId::U64`).
-    let gate_sel_type = typed
+    let gate_sel_type = bundle
+        .typed
         .type_pool
         .intern_generic_instance(gate_sym.raw(), &[TypeId::U64.raw()]);
-    let ref_gate_sel_type = typed.type_pool.intern_reference(
+    let ref_gate_sel_type = bundle.typed.type_pool.intern_reference(
         gate_sel_type,
         typed_trees::side_table::REFERENCE_ACCESS_SHARED,
     );
-    let ref_gate_zero_type = typed.type_pool.intern_reference(
+    let ref_gate_zero_type = bundle.typed.type_pool.intern_reference(
         gate_zero_type,
         typed_trees::side_table::REFERENCE_ACCESS_SHARED,
     );
 
-    bind_type(&mut typed, &dense_index, u8_ref, TypeId::U8);
-    bind_type(&mut typed, &dense_index, read_ret_u8, TypeId::U8);
-    bind_type(&mut typed, &dense_index, main_ret_u8, TypeId::U8);
-    bind_type(&mut typed, &dense_index, gate_sel_ref, gate_sel_type);
-    bind_type(&mut typed, &dense_index, ref_gate_sel, ref_gate_sel_type);
-    bind_type(&mut typed, &dense_index, gate_zero_ref, gate_zero_type);
-    bind_expression_type(&mut typed, &dense_index, gate_name, ref_gate_sel_type);
-    bind_expression_type(&mut typed, &dense_index, gate_code, TypeId::U8);
-    bind_expression_type(&mut typed, &dense_index, value_expression, gate_zero_type);
-    bind_expression_type(&mut typed, &dense_index, borrow_value, ref_gate_zero_type);
-    bind_expression_type(&mut typed, &dense_index, call_read, TypeId::U8);
+    bundle.bind_types(&[
+        (u8_ref, TypeId::U8),
+        (read_ret_u8, TypeId::U8),
+        (main_ret_u8, TypeId::U8),
+        (gate_sel_ref, gate_sel_type),
+        (ref_gate_sel, ref_gate_sel_type),
+        (gate_zero_ref, gate_zero_type),
+    ]);
+    bundle.bind_expression_types(&[
+        (gate_name, ref_gate_sel_type),
+        (gate_code, TypeId::U8),
+        (value_expression, gate_zero_type),
+        (borrow_value, ref_gate_zero_type),
+        (call_read, TypeId::U8),
+    ]);
 
-    let main_spec = prepared
+    let main_spec = bundle
+        .prepared
         .register_monomorphic_specialization(
             main_sym.raw(),
             2,
             false,
             0,
-            dense_index.expressions.len() as u32,
+            bundle.dense_index.expressions.len() as u32,
         )
         .unwrap();
-    let read_spec = prepared
+    let read_spec = bundle
+        .prepared
         .register_specialization(
             read_sym.raw(),
             1,
             false,
             &[const_zero_type.raw()],
             0,
-            dense_index.expressions.len() as u32,
+            bundle.dense_index.expressions.len() as u32,
         )
         .unwrap();
-    let call_slot = dense_index.expression_slot(call_read).unwrap();
-    prepared.record_closed_call(
+    let call_slot = bundle.dense_index.expression_slot(call_read).unwrap();
+    bundle.prepared.record_closed_call(
         main_spec,
         call_slot,
         PreparedCallTarget::Machine { spec_id: read_spec },
     );
 
-    let elaboration = lower_with_specialization(
-        &syntax,
-        &dense_index,
-        &resolved,
-        &typed,
-        &prepared,
-        Some(main_spec),
-    )
-    .expect("read_gate<Selected=0>(@Gate<0>) must share a single StructuralTypeId");
+    let elaboration = bundle
+        .lower(&syntax, Some(main_spec))
+        .expect("read_gate<Selected=0>(@Gate<0>) must share a single StructuralTypeId");
 
     let read_gate_parameter_type = elaboration
         .module
@@ -6223,18 +6174,18 @@ fn invokes_uninterned_non_generic_boundary_trait_interns_service_and_refuses_unk
             statements,
         );
 
-        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+        let mut bundle = SideTableBundle::new(&syntax, 16);
         let trait_sym = SymbolId::new(1).unwrap();
         let run_sym = SymbolId::new(2).unwrap();
-        resolved.bind_item_symbol(&dense_index, trait_item, trait_sym);
+        bundle.bind_item(trait_item, trait_sym);
         if invoked_name == "HostIo" {
-            resolved.bind_type_symbol(&dense_index, invoke_ref, trait_sym);
+            bundle.bind_type_symbol(invoke_ref, trait_sym);
         }
-        resolved.bind_item_symbol(&dense_index, run_item, run_sym);
-        bind_type(&mut typed, &dense_index, u64_ref, TypeId::U64);
-        bind_expression_type(&mut typed, &dense_index, zero, TypeId::U64);
-        register_monomorphic_specialization(&mut prepared, &dense_index, run_sym);
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        bundle.bind_item(run_item, run_sym);
+        bundle.bind_type(u64_ref, TypeId::U64);
+        bundle.bind_expression_type(zero, TypeId::U64);
+        bundle.register_monomorphic(run_sym);
+        bundle.lower(&syntax, None)
     };
 
     let lowered = build_case("HostIo")
@@ -6319,22 +6270,27 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
             ..Default::default()
         }));
 
-        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
-        let callable = typed.type_pool.intern_machine(&[TypeId::U32], TypeId::U32);
-        bind_type(&mut typed, &dense_index, callback_type, callable);
+        let mut bundle = SideTableBundle::new(&syntax, 16);
+        let callable = bundle
+            .typed
+            .type_pool
+            .intern_machine(&[TypeId::U32], TypeId::U32);
+        bundle.bind_type(callback_type, callable);
         let leaf_sym = SymbolId::new(1).unwrap();
         let outer_sym = SymbolId::new(2).unwrap();
         let entry_sym = SymbolId::new(3).unwrap();
-        resolved.bind_item_symbol(&dense_index, leaf_trait, leaf_sym);
-        resolved.bind_item_symbol(&dense_index, outer_trait, outer_sym);
-        resolved.bind_item_symbol(&dense_index, entry_item, entry_sym);
-        resolved.bind_type_symbol(&dense_index, reach_ref, leaf_sym);
-        resolved.bind_type_symbol(&dense_index, invoke_ref, leaf_sym);
-        register_monomorphic_specialization(&mut prepared, &dense_index, entry_sym);
+        bundle.bind_items(&[
+            (leaf_trait, leaf_sym),
+            (outer_trait, outer_sym),
+            (entry_item, entry_sym),
+        ]);
+        bundle.bind_type_symbol(reach_ref, leaf_sym);
+        bundle.bind_type_symbol(invoke_ref, leaf_sym);
+        bundle.register_monomorphic(entry_sym);
 
-        let mut elaboration =
-            lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-                .expect("boundary trait lowering must succeed");
+        let mut elaboration = bundle
+            .lower(&syntax, None)
+            .expect("boundary trait lowering must succeed");
 
         let boundary_id = elaboration
             .module
@@ -6350,32 +6306,23 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
         let candidate_machine = elaboration.module.machines[0].id;
         super::attach_side_table_provider_selections(
             &mut elaboration,
-            &[super::SideTableProviderSelectionInput {
-                calling_origin: None,
-                composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
-                target_name: "windows_x86_64",
-                schema_name: "SelectedObserveTarget",
-                schema_application: None,
-                trait_symbol_id: outer_sym.raw(),
-                provider_name: "X86ObserveTarget",
-                provider_application: None,
-                conformance_symbol_id: 10,
-                package: None,
-                custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
-                calling_policy: None,
-                selected: true,
-                exported: false,
-                methods: &[super::SideTableProviderMethodInput {
-                    physical_entry: None,
-                    method_name: "observe_target",
-                    requirement_owner: "SelectedObserveTarget",
-                    requirement_name: "SelectedObserveTarget::observe_target",
+            &[fused_provider_selection(
+                "windows_x86_64",
+                "SelectedObserveTarget",
+                outer_sym.raw(),
+                "X86ObserveTarget",
+                10,
+                semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
+                &[provider_method_input(
+                    "observe_target",
+                    "SelectedObserveTarget",
+                    "SelectedObserveTarget::observe_target",
                     candidate_machine,
-                    boundary_id: Some(boundary_id),
-                    parameter_types: &["Callback"],
-                    result_type: None,
-                }],
-            }],
+                    Some(boundary_id),
+                    &["Callback"],
+                    None,
+                )],
+            )],
         )
         .expect("attaching side-table provider selection must succeed");
         (elaboration, boundary_id)
@@ -6502,8 +6449,8 @@ fn invoked_parameters_count_runtime_arguments_and_reject_erased_names() {
             1,
         )
     });
-    let (dense, resolved, typed, prepared) = build_side_tables(&syntax, 8);
-    let mut context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let bundle = SideTableBundle::new(&syntax, 8);
+    let mut context = bundle.context(&syntax);
     let [selected, erased, unknown] = entries;
     assert_eq!(
         context
@@ -6561,26 +6508,30 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
             statements,
         );
 
-        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+        let mut bundle = SideTableBundle::new(&syntax, 16);
         let opaque_sym = SymbolId::new(1).unwrap();
         let carrier_sym = SymbolId::new(2).unwrap();
         let machine_sym = SymbolId::new(3).unwrap();
         let parameter_symbol = SymbolId::new(4).unwrap();
 
-        resolved.bind_item_symbol(&dense_index, opaque_item, opaque_sym);
-        resolved.bind_item_symbol(&dense_index, carrier_item, carrier_sym);
-        resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
-        resolved.bind_type_symbol(&dense_index, opaque_ref, opaque_sym);
-        resolved.bind_type_symbol(&dense_index, carrier_ref, carrier_sym);
-        resolved.bind_expression_symbol(&dense_index, value_expression, parameter_symbol);
+        bundle.bind_items(&[
+            (opaque_item, opaque_sym),
+            (carrier_item, carrier_sym),
+            (machine_item, machine_sym),
+        ]);
+        bundle.bind_type_symbol(opaque_ref, opaque_sym);
+        bundle.bind_type_symbol(carrier_ref, carrier_sym);
+        bundle.bind_expression_symbol(value_expression, parameter_symbol);
 
-        let opaque_type = typed.type_pool.intern_data(opaque_sym.raw());
-        let carrier_type = typed.type_pool.intern_data(carrier_sym.raw());
-        bind_type(&mut typed, &dense_index, u32_ref, TypeId::U32);
-        bind_type(&mut typed, &dense_index, opaque_ref, opaque_type);
-        bind_type(&mut typed, &dense_index, carrier_ref, carrier_type);
-        bind_expression_type(&mut typed, &dense_index, value_expression, opaque_type);
-        register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+        let opaque_type = bundle.typed.type_pool.intern_data(opaque_sym.raw());
+        let carrier_type = bundle.typed.type_pool.intern_data(carrier_sym.raw());
+        bundle.bind_types(&[
+            (u32_ref, TypeId::U32),
+            (opaque_ref, opaque_type),
+            (carrier_ref, carrier_type),
+        ]);
+        bundle.bind_expression_type(value_expression, opaque_type);
+        bundle.register_monomorphic(machine_sym);
 
         let identity_encoding = b"side-table-opaque-test".to_vec();
         let (application_report_fingerprint, conformance_application_commitment) =
@@ -6622,10 +6573,10 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
         super::lower_side_table_compilation(
             SideTableLoweringInput {
                 syntax: &syntax,
-                dense_index: &dense_index,
-                resolved: &resolved,
-                typed: &typed,
-                prepared: &prepared,
+                dense_index: &bundle.dense_index,
+                resolved: &bundle.resolved,
+                typed: &bundle.typed,
+                prepared: &bundle.prepared,
                 entry_specialization: None,
             },
             super::SideTableLoweringRequest {
@@ -6719,17 +6670,8 @@ fn module_qualified_contract_membership_domain_twins() {
         let members = HandleSpan::from_parts(member_start, 1);
 
         let self_in_req = make_name_expression(&mut syntax, &["self"]);
-        let self_value = syntax.expressions.insert_member_expression(
-            TableMemberExpression {
-                receiver: self_in_req,
-                member: make_identifier("value", 40),
-                case_variant: None,
-                access_source_span: fixture_span(35, 45),
-                position: None,
-                qualifier: None,
-            },
-            Default::default(),
-        );
+        let self_value =
+            make_member_expression(&mut syntax, self_in_req, "value", fixture_span(35, 45), 40);
         let domain_path = make_identifier_path(&mut syntax, domain_parts);
         let membership_expression = syntax.expressions.insert_membership_expression(
             TableMembershipExpression {
@@ -6764,23 +6706,25 @@ fn module_qualified_contract_membership_domain_twins() {
             ..Default::default()
         }));
 
-        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+        let mut bundle = SideTableBundle::new(&syntax, 32);
         let domain_sym = SymbolId::new(2).unwrap();
         let data_sym = SymbolId::new(3).unwrap();
         let main_sym = SymbolId::new(4).unwrap();
-        resolved.bind_item_symbol(&dense_index, domain_item, domain_sym);
-        resolved.bind_item_symbol(&dense_index, data_item, data_sym);
-        resolved.bind_item_symbol(&dense_index, main_item, main_sym);
+        bundle.bind_items(&[
+            (domain_item, domain_sym),
+            (data_item, data_sym),
+            (main_item, main_sym),
+        ]);
         for ty_ref in [u64_carrier, u64_field_ty] {
-            bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
+            bundle.bind_type(ty_ref, TypeId::U64);
         }
         for expression in [self_ref, lit_5, self_value] {
-            bind_expression_type(&mut typed, &dense_index, expression, TypeId::U64);
+            bundle.bind_expression_type(expression, TypeId::U64);
         }
-        bind_expression_type(&mut typed, &dense_index, pred, TypeId::BOOL);
-        register_monomorphic_specialization(&mut prepared, &dense_index, main_sym);
+        bundle.bind_expression_type(pred, TypeId::BOOL);
+        bundle.register_monomorphic(main_sym);
 
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        bundle.lower(&syntax, None)
     };
 
     // Positive twin: module-qualified domain `|mod_alias|::Small` resolves and lowers its fact.
@@ -6834,35 +6778,38 @@ fn enclosing_spec_type_args_resolve_compound_generic_data_argument_twins() {
         )
     }));
 
-    let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let boxed_sym = SymbolId::new(2).unwrap();
     let outer_owner_sym = SymbolId::new(3).unwrap();
-    resolved.bind_item_symbol(&dense_index, boxed_item, boxed_sym);
+    bundle.bind_item(boxed_item, boxed_sym);
 
     // A is GenericParam(boxed_sym, 0); T is GenericParam(outer_owner_sym, 0).
-    let parameter_a_type = typed
-        .type_pool
-        .intern(TypeKind::GenericParam, boxed_sym.raw(), 0, 0);
+    let parameter_a_type =
+        bundle
+            .typed
+            .type_pool
+            .intern(TypeKind::GenericParam, boxed_sym.raw(), 0, 0);
     let parameter_t_type =
-        typed
+        bundle
+            .typed
             .type_pool
             .intern(TypeKind::GenericParam, outer_owner_sym.raw(), 0, 0);
     // Compound argument `@T` (`TypeKind::Reference` wrapping `GenericParam(outer_owner_sym, 0)`).
-    let ref_t_type = typed.type_pool.intern_reference(
+    let ref_t_type = bundle.typed.type_pool.intern_reference(
         parameter_t_type,
         typed_trees::side_table::REFERENCE_ACCESS_SHARED,
     );
     // `Boxed<@T>` (`GenericInstance(boxed_sym, [ref_t_ty])`).
-    let boxed_ref_t_type = typed
+    let boxed_ref_t_type = bundle
+        .typed
         .type_pool
         .intern_generic_instance(boxed_sym.raw(), &[ref_t_type.raw()]);
-    bind_type(&mut typed, &dense_index, a_field_type, parameter_a_type);
+    bundle.bind_type(a_field_type, parameter_a_type);
 
     let machine = super::MachineId::new(1).unwrap();
 
     // Positive twin: lowering `Boxed<@T>` inside enclosing specialization `[u64]` resolves `T -> u64`.
-    let mut positive_ctx =
-        super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+    let mut positive_ctx = bundle.context(&syntax);
     positive_ctx.bind_symbol_item(boxed_sym.raw(), boxed_item);
     let lowered = positive_ctx
         .lower_type(machine, boxed_ref_t_type, &[TypeId::U64.raw()])
@@ -6873,8 +6820,7 @@ fn enclosing_spec_type_args_resolve_compound_generic_data_argument_twins() {
     );
 
     // Negative twin: without enclosing spec_type_args, `Boxed<@T>` must still fail closed.
-    let mut negative_ctx =
-        super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+    let mut negative_ctx = bundle.context(&syntax);
     negative_ctx.bind_symbol_item(boxed_sym.raw(), boxed_item);
     assert!(
         negative_ctx
@@ -6924,17 +6870,23 @@ fn qualify_resolves_module_qualified_domain_constraint_twins() {
                 constraints: HandleSpan::from_parts(missing_constraint, 1),
             });
 
-    let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let domain_sym = SymbolId::new(2).unwrap();
-    resolved.bind_item_symbol(&dense_index, domain_item, domain_sym);
-    assert!(resolved.bind_constraint_domain(&dense_index, qualified_ref, 0, domain_sym));
-    bind_type(&mut typed, &dense_index, u64_carrier, TypeId::U64);
-    bind_type(&mut typed, &dense_index, u64_base, TypeId::U64);
-    bind_type(&mut typed, &dense_index, qualified_ref, TypeId::U64);
-    bind_type(&mut typed, &dense_index, missing_ref, TypeId::U64);
+    bundle.bind_item(domain_item, domain_sym);
+    assert!(bundle.resolved.bind_constraint_domain(
+        &bundle.dense_index,
+        qualified_ref,
+        0,
+        domain_sym
+    ));
+    bundle.bind_types(&[
+        (u64_carrier, TypeId::U64),
+        (u64_base, TypeId::U64),
+        (qualified_ref, TypeId::U64),
+        (missing_ref, TypeId::U64),
+    ]);
 
-    let mut context =
-        super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+    let mut context = bundle.context(&syntax);
     context.bind_symbol_item(domain_sym.raw(), domain_item);
     context.bind_domain(domain_sym.raw(), "Small", domain_item);
 
@@ -7002,16 +6954,7 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
     let parameter_storage = make_state_parameter(&mut syntax, "storage", 45, parameter_type);
     let parameters = push_parameters(&mut syntax, &[parameter_storage]);
     let zero_expression = integer(&mut syntax, 0);
-    let val_target = syntax
-        .statements
-        .insert_transition_target(TransitionTargetNode::Value(zero_expression));
-    let ret_arm = syntax
-        .statements
-        .insert_transition_statement(TableTransition {
-            target: val_target,
-            source_span: fixture_span(50, 55),
-            ..Default::default()
-        });
+    let ret_arm = make_spanned_value_transition(&mut syntax, zero_expression, fixture_span(50, 55));
     let statements = push_statements(&mut syntax, &[ret_arm]);
     let machine_item = push_machine(
         &mut syntax,
@@ -7025,37 +6968,41 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
         statements,
     );
 
-    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let mut bundle = SideTableBundle::new(&syntax, 32);
     let layout_storage_sym = SymbolId::new(2).unwrap();
     let value_sym = SymbolId::new(3).unwrap();
     let policy_sym = SymbolId::new(4).unwrap();
     let machine_sym = SymbolId::new(5).unwrap();
-    resolved.bind_item_symbol(&dense_index, layout_storage_item, layout_storage_sym);
-    resolved.bind_item_symbol(&dense_index, value_item, value_sym);
-    resolved.bind_item_symbol(&dense_index, policy_item, policy_sym);
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
-    resolved.layout_storage_symbols.push(layout_storage_sym);
+    bundle.bind_items(&[
+        (layout_storage_item, layout_storage_sym),
+        (value_item, value_sym),
+        (policy_item, policy_sym),
+        (machine_item, machine_sym),
+    ]);
+    bundle
+        .resolved
+        .layout_storage_symbols
+        .push(layout_storage_sym);
 
-    let value_type = typed
+    let value_type = bundle
+        .typed
         .type_pool
         .intern(TypeKind::Data, value_sym.raw(), 0, 0);
-    let policy_type = typed
+    let policy_type = bundle
+        .typed
         .type_pool
         .intern(TypeKind::Data, policy_sym.raw(), 0, 0);
-    let layout_storage_type = typed.type_pool.intern_generic_instance(
+    let layout_storage_type = bundle.typed.type_pool.intern_generic_instance(
         layout_storage_sym.raw(),
         &[value_type.raw(), policy_type.raw()],
     );
 
-    bind_type(&mut typed, &dense_index, value_field_type, TypeId::I8);
-    bind_type(
-        &mut typed,
-        &dense_index,
-        parameter_type,
-        layout_storage_type,
-    );
-    bind_type(&mut typed, &dense_index, u64_ret, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, zero_expression, TypeId::U64);
+    bundle.bind_types(&[
+        (value_field_type, TypeId::I8),
+        (parameter_type, layout_storage_type),
+        (u64_ret, TypeId::U64),
+    ]);
+    bundle.bind_expression_type(zero_expression, TypeId::U64);
 
     // Populate realizations in unsorted order with a duplicate target.
     for target_name in [
@@ -7064,7 +7011,8 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
         "linux_x86_64",
         "windows_x86_64",
     ] {
-        prepared
+        bundle
+            .prepared
             .fixed_layouts
             .push(prepared_source::side_table::PreparedFixedLayoutEntry {
                 layout_storage_type: layout_storage_type.raw(),
@@ -7104,17 +7052,17 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
             });
     }
 
-    prepared.register_monomorphic_specialization(
+    bundle.prepared.register_monomorphic_specialization(
         machine_sym.raw(),
         3,
         false,
         0,
-        dense_index.expressions.len() as u32,
+        bundle.dense_index.expressions.len() as u32,
     );
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("lowering unsorted target layout realizations should succeed");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("lowering unsorted target layout realizations should succeed");
 
     assert_eq!(
         elaboration.module.layouts.target_layout_applications.len(),
@@ -7186,16 +7134,15 @@ fn qualified_result_local_binding_retains_only_the_selected_imported_member() {
         is_boundary: true,
         ..plain_trait(imported("Factory"), HandleSpan::from_parts(slot, 1))
     }));
-    let (dense, mut resolved, typed, prepared) = build_side_tables(&syntax, 8);
+    let mut bundle = SideTableBundle::new(&syntax, 8);
     let owner = SymbolId::new(3).unwrap();
     let member = SymbolId::new(4).unwrap();
-    resolved.bind_item_symbol(&dense, primary, SymbolId::new(1).unwrap());
-    resolved.bind_item_symbol(&dense, dependency, SymbolId::new(2).unwrap());
-    resolved.bind_item_symbol(&dense, service, owner);
-    resolved.boundary_members.push((signature, member));
+    bundle.bind_item(primary, SymbolId::new(1).unwrap());
+    bundle.bind_item(dependency, SymbolId::new(2).unwrap());
+    bundle.bind_item(service, owner);
+    bundle.resolved.boundary_members.push((signature, member));
     for (root, expected) in [(owner, false), (member, true)] {
-        let mut context =
-            super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+        let mut context = bundle.context(&syntax);
         super::declarations::lower_declarations_and_signatures(
             &mut context,
             super::declarations::DeclarationLoweringOptions {
@@ -7377,18 +7324,18 @@ fn boundary_service_fact_collects_authored_domain_memberships() {
         ..plain_trait(trait_name, HandleSpan::from_parts(signature_slot, 1))
     };
 
-    let (dense, mut resolved, _, _) = build_side_tables(&syntax, 8);
+    let mut bundle = SideTableBundle::new(&syntax, 8);
     let owner_symbol = SymbolId::new(1).expect("owner symbol");
     let issued_symbol = SymbolId::new(2).expect("issued symbol");
     let plain_symbol = SymbolId::new(3).expect("plain symbol");
-    resolved.bind_item_symbol(&dense, issued_item, issued_symbol);
-    resolved.bind_item_symbol(&dense, plain_item, plain_symbol);
+    bundle.bind_item(issued_item, issued_symbol);
+    bundle.bind_item(plain_item, plain_symbol);
 
     let sources = source_symbol_table::source_inputs::SourceMap::from_files(Vec::new());
     let fact = super::BoundaryServiceFact::new(
         &syntax,
-        &dense,
-        &resolved,
+        &bundle.dense_index,
+        &bundle.resolved,
         &sources,
         owner_symbol,
         &definition,
@@ -7525,17 +7472,7 @@ fn match_destructure_with_saved_subject_avoids_duplicate_affine_payload_move() {
         },
         Default::default(),
     );
-    let x_member = syntax.expressions.insert_member_expression(
-        TableMemberExpression {
-            receiver: inner_member,
-            access_source_span: fixture_span(82, 84),
-            qualifier: None,
-            member: make_identifier("x", 83),
-            position: None,
-            case_variant: None,
-        },
-        Default::default(),
-    );
+    let x_member = make_member_expression(&mut syntax, inner_member, "x", fixture_span(82, 84), 83);
     let wildcard_pat = syntax
         .expressions
         .insert_match_patterns([MatchPattern::Wildcard]);
@@ -7569,33 +7506,39 @@ fn match_destructure_with_saved_subject_avoids_duplicate_affine_payload_move() {
         statements,
     );
 
-    let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let inner_sym = SymbolId::new(1).unwrap();
     let outer_sym = SymbolId::new(2).unwrap();
     let machine_sym = SymbolId::new(3).unwrap();
     let one_sym = SymbolId::new(4).unwrap();
-    resolved.bind_item_symbol(&dense_index, inner_item, inner_sym);
-    resolved.bind_item_symbol(&dense_index, outer_item, outer_sym);
-    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
-    resolved.bind_expression_symbol(&dense_index, one_head, one_sym);
-    resolved.record_variant_owner(one_sym, outer_sym, 0);
+    bundle.bind_items(&[
+        (inner_item, inner_sym),
+        (outer_item, outer_sym),
+        (machine_item, machine_sym),
+    ]);
+    bundle.bind_expression_symbol(one_head, one_sym);
+    bundle.resolved.record_variant_owner(one_sym, outer_sym, 0);
 
-    let inner_type = typed.type_pool.intern_data(inner_sym.raw());
-    let outer_type = typed.type_pool.intern_data(outer_sym.raw());
-    bind_type(&mut typed, &dense_index, u64_ty, TypeId::U64);
-    bind_type(&mut typed, &dense_index, inner_ty_ref, inner_type);
-    bind_type(&mut typed, &dense_index, parameter_type, outer_type);
-    bind_type(&mut typed, &dense_index, return_type, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, subject_expression, outer_type);
-    bind_expression_type(&mut typed, &dense_index, saved_subject, outer_type);
-    bind_expression_type(&mut typed, &dense_index, inner_member, inner_type);
-    bind_expression_type(&mut typed, &dense_index, x_member, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, fallback_zero, TypeId::U64);
-    bind_expression_type(&mut typed, &dense_index, match_expression, TypeId::U64);
+    let inner_type = bundle.typed.type_pool.intern_data(inner_sym.raw());
+    let outer_type = bundle.typed.type_pool.intern_data(outer_sym.raw());
+    bundle.bind_types(&[
+        (u64_ty, TypeId::U64),
+        (inner_ty_ref, inner_type),
+        (parameter_type, outer_type),
+        (return_type, TypeId::U64),
+    ]);
+    bundle.bind_expression_types(&[
+        (subject_expression, outer_type),
+        (saved_subject, outer_type),
+        (inner_member, inner_type),
+        (x_member, TypeId::U64),
+        (fallback_zero, TypeId::U64),
+        (match_expression, TypeId::U64),
+    ]);
 
-    let elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("parser-rewritten match destructuring of affine sum should lower cleanly");
+    let elaboration = bundle
+        .lower(&syntax, None)
+        .expect("parser-rewritten match destructuring of affine sum should lower cleanly");
 
     // Ensure no spurious duplicate local slot was allocated to move `inner` out of `v`
     // before `SavedSubject.inner.x` reads it.
@@ -7750,10 +7693,14 @@ fn build_program_companion_registers_launch_program_request() {
 fn provider_extent_matches_by_value_and_parameter_position() {
     use prepared_source::side_table::encode_spec_const_value;
     let syntax = SyntaxTrees::new(SourceId(1));
-    let (dense, resolved, mut typed, mut prepared) = build_side_tables(&syntax, 0);
-    let length = typed.type_pool.intern_const_u64(3).raw();
-    let encoded = encode_spec_const_value(prepared.push_const_value(PreparedConstValue::Uint(3)));
-    let context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let mut bundle = SideTableBundle::new(&syntax, 0);
+    let length = bundle.typed.type_pool.intern_const_u64(3).raw();
+    let encoded = encode_spec_const_value(
+        bundle
+            .prepared
+            .push_const_value(PreparedConstValue::Uint(3)),
+    );
+    let context = bundle.context(&syntax);
     let expected = [length, TypeId::U8.raw()];
     let actual = [encoded, TypeId::U8.raw()];
     assert!(context.provider_arguments_match(&expected, &[(0, 3)], &actual));
@@ -7869,24 +7816,26 @@ fn provider_service_synchronous_invocations_sort_by_service_name_not_id() {
         ..Default::default()
     }));
 
-    let (dense_index, mut resolved, typed, mut prepared) = build_side_tables(&syntax, 16);
+    let mut bundle = SideTableBundle::new(&syntax, 16);
     let zeta_sym = SymbolId::new(1).unwrap();
     let alpha_sym = SymbolId::new(2).unwrap();
     let outer_sym = SymbolId::new(3).unwrap();
     let entry_sym = SymbolId::new(4).unwrap();
-    resolved.bind_item_symbol(&dense_index, zeta_trait, zeta_sym);
-    resolved.bind_item_symbol(&dense_index, alpha_trait, alpha_sym);
-    resolved.bind_item_symbol(&dense_index, outer_trait, outer_sym);
-    resolved.bind_item_symbol(&dense_index, entry_item, entry_sym);
-    resolved.bind_type_symbol(&dense_index, reach_zeta, zeta_sym);
-    resolved.bind_type_symbol(&dense_index, reach_alpha, alpha_sym);
-    resolved.bind_type_symbol(&dense_index, invoke_zeta, zeta_sym);
-    resolved.bind_type_symbol(&dense_index, invoke_alpha, alpha_sym);
-    register_monomorphic_specialization(&mut prepared, &dense_index, entry_sym);
+    bundle.bind_items(&[
+        (zeta_trait, zeta_sym),
+        (alpha_trait, alpha_sym),
+        (outer_trait, outer_sym),
+        (entry_item, entry_sym),
+    ]);
+    bundle.bind_type_symbol(reach_zeta, zeta_sym);
+    bundle.bind_type_symbol(reach_alpha, alpha_sym);
+    bundle.bind_type_symbol(invoke_zeta, zeta_sym);
+    bundle.bind_type_symbol(invoke_alpha, alpha_sym);
+    bundle.register_monomorphic(entry_sym);
 
-    let mut elaboration =
-        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-            .expect("boundary trait lowering must succeed");
+    let mut elaboration = bundle
+        .lower(&syntax, None)
+        .expect("boundary trait lowering must succeed");
 
     let boundary_id = elaboration
         .module
@@ -7899,32 +7848,23 @@ fn provider_service_synchronous_invocations_sort_by_service_name_not_id() {
     let candidate_machine = elaboration.module.machines[0].id;
     super::attach_side_table_provider_selections(
         &mut elaboration,
-        &[super::SideTableProviderSelectionInput {
-            calling_origin: None,
-            composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
-            target_name: "macos_x86_64",
-            schema_name: "WindowSurface",
-            schema_application: None,
-            trait_symbol_id: outer_sym.raw(),
-            provider_name: "MacOsWindowSurface",
-            provider_application: None,
-            conformance_symbol_id: 10,
-            package: None,
-            custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
-            calling_policy: None,
-            selected: true,
-            exported: false,
-            methods: &[super::SideTableProviderMethodInput {
-                physical_entry: None,
-                method_name: "step",
-                requirement_owner: "WindowSurface",
-                requirement_name: "WindowSurface::step",
+        &[fused_provider_selection(
+            "macos_x86_64",
+            "WindowSurface",
+            outer_sym.raw(),
+            "MacOsWindowSurface",
+            10,
+            semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
+            &[provider_method_input(
+                "step",
+                "WindowSurface",
+                "WindowSurface::step",
                 candidate_machine,
-                boundary_id: Some(boundary_id),
-                parameter_types: &[],
-                result_type: None,
-            }],
-        }],
+                Some(boundary_id),
+                &[],
+                None,
+            )],
+        )],
     )
     .expect("attaching side-table provider selection must succeed");
 
@@ -7963,62 +7903,7 @@ fn attach_provider_selections_publishes_default_calling_abi_for_package_owned_pr
         let mut elaboration = lowered_addition();
         let machine = elaboration.module.machines[0].id;
         let boundary_id = semantic_vocabulary::BoundaryMachineId::new(1).unwrap();
-        let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
-        let boundary_identity = identities.intern("Lending::write");
-        elaboration.module.identities = identities.build();
-        elaboration.module.interfaces.boundary_machines.push(
-            terminal_psi::BoundaryMachineDeclaration {
-                id: boundary_id,
-                identity: boundary_identity,
-                owner: terminal_psi::NominalDeclarationIdentity::new(boundary_identity),
-                declaration: None,
-                numeric_intrinsic: None,
-                role: terminal_psi::BoundaryDeclarationRole::Callable,
-                kind: semantic_vocabulary::BoundaryRequirementKind::Trait,
-                completion: Default::default(),
-                unconditional_termination: true,
-                attachment: None,
-                parameter_order: Vec::new(),
-                scalar_parameters: Vec::new(),
-                crash_routes: Vec::new(),
-                structural_parameters: Vec::new(),
-                result: terminal_psi::BoundaryMachineResult::Unit,
-                result_reference_regions: Vec::new(),
-                result_lifetimes: Some(Vec::new()),
-                requires: Vec::new(),
-                normal_qualifications: Vec::new(),
-                scalar_domain_requirements: Vec::new(),
-                membership_requires: Vec::new(),
-                membership_ensures: Vec::new(),
-                scalar_requires: Vec::new(),
-                scalar_ensures: Vec::new(),
-                reference_outputs: Vec::new(),
-                program_local_root_introductions: Vec::new(),
-                content_guarantees: Vec::new(),
-                service_reach_is_installation_bound: false,
-                fixed_service_reach: Vec::new(),
-                owning_service: None,
-                published_service_ceiling: Vec::new(),
-                published_synchronous_entries: Vec::new(),
-            },
-        );
-        elaboration
-            .module
-            .execution
-            .callables
-            .boundary_envelopes
-            .push(Some(terminal_psi::TerminalBoundaryEnvelope {
-                boundary: boundary_id,
-                envelope: terminal_psi::TerminalCallableEnvelope {
-                    service_reach: Vec::new(),
-                    invocations: Vec::new(),
-                    suspends: false,
-                    blocks: false,
-                    termination: terminal_psi::TerminalCallableTermination::Terminates {
-                        premises: Vec::new(),
-                    },
-                },
-            }));
+        push_unit_boundary_declaration(&mut elaboration, boundary_id, "Lending::write", None);
         (elaboration, machine, boundary_id)
     };
 
@@ -8026,32 +7911,26 @@ fn attach_provider_selections_publishes_default_calling_abi_for_package_owned_pr
     // so downstream consumers selecting it with CompositionMode::Independent resolve it.
     let (mut pkg_elab, machine, boundary_id) = build_base();
     let package = semantic_vocabulary::PackageKeyIdentity::from_digest([7; 32]).unwrap();
-    let methods = [super::SideTableProviderMethodInput {
-        physical_entry: None,
-        method_name: "write",
-        requirement_owner: "Lending",
-        requirement_name: "Lending::write",
-        candidate_machine: machine,
-        boundary_id: Some(boundary_id),
-        parameter_types: &[],
-        result_type: None,
-    }];
+    let methods = [provider_method_input(
+        "write",
+        "Lending",
+        "Lending::write",
+        machine,
+        Some(boundary_id),
+        &[],
+        None,
+    )];
     let selections = [super::SideTableProviderSelectionInput {
-        calling_origin: None,
-        composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
-        target_name: "linux_x86_64",
-        schema_name: "Lending",
-        schema_application: None,
-        trait_symbol_id: 1,
-        provider_name: "Writer",
-        provider_application: None,
-        conformance_symbol_id: 2,
         package: Some(package),
-        custody: DeclarationCustody::Package(package),
-        calling_policy: None,
-        selected: true,
-        exported: false,
-        methods: &methods,
+        ..fused_provider_selection(
+            "linux_x86_64",
+            "Lending",
+            1,
+            "Writer",
+            2,
+            DeclarationCustody::Package(package),
+            &methods,
+        )
     }];
     super::attach_side_table_provider_selections(&mut pkg_elab, &selections)
         .expect("attaching package-owned provider selection must succeed");
@@ -8073,35 +7952,26 @@ fn attach_provider_selections_publishes_default_calling_abi_for_package_owned_pr
     // Negative twin: an unowned fused local selection without a custom policy or export
     // does not emit an unneeded calling signature.
     let (mut local_elab, machine, boundary_id) = build_base();
-    let methods = [super::SideTableProviderMethodInput {
-        physical_entry: None,
-        method_name: "write",
-        requirement_owner: "Lending",
-        requirement_name: "Lending::write",
-        candidate_machine: machine,
-        boundary_id: Some(boundary_id),
-        parameter_types: &[],
-        result_type: None,
-    }];
+    let methods = [provider_method_input(
+        "write",
+        "Lending",
+        "Lending::write",
+        machine,
+        Some(boundary_id),
+        &[],
+        None,
+    )];
     super::attach_side_table_provider_selections(
         &mut local_elab,
-        &[super::SideTableProviderSelectionInput {
-            calling_origin: None,
-            composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
-            target_name: "linux_x86_64",
-            schema_name: "Lending",
-            schema_application: None,
-            trait_symbol_id: 1,
-            provider_name: "Writer",
-            provider_application: None,
-            conformance_symbol_id: 2,
-            package: None,
-            custody: DeclarationCustody::UnownedUser,
-            calling_policy: None,
-            selected: true,
-            exported: false,
-            methods: &methods,
-        }],
+        &[fused_provider_selection(
+            "linux_x86_64",
+            "Lending",
+            1,
+            "Writer",
+            2,
+            DeclarationCustody::UnownedUser,
+            &methods,
+        )],
     )
     .expect("attaching unowned fused selection must succeed");
     assert!(local_elab.module.boundary_calling_abi(boundary_id).is_err());
@@ -8109,7 +7979,6 @@ fn attach_provider_selections_publishes_default_calling_abi_for_package_owned_pr
 
 #[test]
 fn direct_arrival_preserves_the_typed_scalar_order_and_result() {
-    use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
     let mut elaboration = lowered_addition();
     let entry = super::MachineId::new(1).unwrap();
     elaboration.module.entry = Some(terminal_psi::TargetMachineCallable::Machine(entry));
@@ -8117,21 +7986,19 @@ fn direct_arrival_preserves_the_typed_scalar_order_and_result() {
     super::attach_side_table_program_entry_contracts(
         &mut elaboration,
         &[super::SideTableEntryContractInput {
-            calling_origin: None,
-            entry_schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
-            target_name: "linux_x86_64",
             entry_machine: Some(entry),
-            boundary_schema: "Startup",
-            semantic_arrival_requirement: "Startup::enter",
-            physical_arrival_requirement: Some("Startup::enter"),
-            physical_parameters: &[
-                super::PhysicalEntryType::scalar("Alias", TypeId::I32),
-                super::PhysicalEntryType::scalar("Alias", TypeId::I32),
-            ],
-            physical_result: Some(&super::PhysicalEntryType::scalar("Alias", TypeId::I32)),
-            physical_source_digest: [1; 32],
-            policy_machine: Some(entry),
-            custody: DeclarationCustody::Toolchain,
+            ..hosted_entry_contract(
+                "linux_x86_64",
+                "Startup",
+                "Startup::enter",
+                "Startup::enter",
+                &[
+                    super::PhysicalEntryType::scalar("Alias", TypeId::I32),
+                    super::PhysicalEntryType::scalar("Alias", TypeId::I32),
+                ],
+                Some(&super::PhysicalEntryType::scalar("Alias", TypeId::I32)),
+                Some(entry),
+            )
         }],
         semantic_vocabulary::IntegerType::supported_address_representation(),
     )
