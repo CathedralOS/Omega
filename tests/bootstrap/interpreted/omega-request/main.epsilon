@@ -1,5 +1,5 @@
-// The OCREQ request entry for Omega D: the canonical program boundary that
-// receives one sealed OCREQ V1 request on stdin and publishes the request's
+// The compiler request entry for Omega D: the canonical program boundary that
+// receives one sealed compiler request v1 on stdin and publishes the request's
 // outcome as one OCOUT V1 frame on stdout. Nothing outside the request
 // supplies meaning -- no file system, no environment, no second channel.
 //

@@ -19,7 +19,7 @@ All `.epsilon` members listed in [omega_compiler.epsilon.sources](omega_compiler
 | Phase | Responsibilities | Modules |
 | --- | --- | --- |
 | **Shared IR** | Syntax, token, declaration, type, and outcome tables shared across phases. | [representations.epsilon](representations.epsilon) |
-| **Request & outcomes** | Decode sealed OCREQ requests, validate UTF-8, and encode `Reject` / `Incomplete` / tape output frames. | [request_and_utf8.epsilon](request/request_and_utf8.epsilon), [outcome.epsilon](request/outcome.epsilon) |
+| **Request & outcomes** | Decode sealed compiler requests, validate UTF-8, and encode `Reject` / `Incomplete` / tape output frames. | [request_and_utf8.epsilon](request/request_and_utf8.epsilon), [outcome.epsilon](request/outcome.epsilon) |
 | **Lexing** | Byte classification and streaming significant-token scanning. | [byte_classes.epsilon](source-to-tokens/byte_classes.epsilon), [scan.epsilon](source-to-tokens/scan.epsilon) |
 | **Parsing** | Unit-set/streaming orchestration, recursive-descent/state-machine grammar, AST writers, file imports, type operands, and integer literals. | [unit_set.epsilon](parser/unit_set.epsilon), [parser.epsilon](parser/parser.epsilon), [ast_helpers.epsilon](parser/ast_helpers.epsilon), [file_imports.epsilon](parser/file_imports.epsilon), [type_operands.epsilon](parser/type_operands.epsilon), [integer_literals.epsilon](parser/integer_literals.epsilon) |
 | **Packages & Build** | Source-set framing, package lineage/units, ground `build.omg` execution, dependency/link syntax, and demand-driven reachability. | [packages/README.md](packages/README.md), [build.epsilon](packages/build/build.epsilon), [units.epsilon](packages/units.epsilon), [demand.epsilon](packages/reachability/demand.epsilon) |
@@ -29,7 +29,7 @@ All `.epsilon` members listed in [omega_compiler.epsilon.sources](omega_compiler
 
 ## Request & target contract
 
-- **Request framing:** The [compiler request contract](../../../wiki/spec/build/compiler_request.md) defines the sealed OCREQ input boundary. The v2 construction entry interprets a ground application `build.omg`, resolves target-specific `ProgramEntry` and service providers (`Console::read_byte`, `Console::write_byte`, `ProcessExit::exit_process`), and compiles the selected Alpha target.
+- **Request framing:** The [compiler request contract](../../../wiki/spec/build/compiler_request.md) defines the sealed compiler request input boundary. The v2 construction entry interprets a ground application `build.omg`, resolves target-specific `ProgramEntry` and service providers (`Console::read_byte`, `Console::write_byte`, `ProcessExit::exit_process`), and compiles the selected Alpha target.
 - **Alpha target limits (`AlphaBootstrapV6`):**
   - This emitter limits its own output to **134,217,724 bytes** (128 MiB minus 4-byte framing). Alpha accepts a separate 64-bit length and a raw tape up to the VM memory extent.
   - Constant image buffer: **134,217,724 bytes** ([constant_arrays.epsilon](checking/storage/constant_arrays.epsilon)).

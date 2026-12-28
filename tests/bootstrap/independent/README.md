@@ -92,7 +92,7 @@ The probe reads unmodified working files, excluding Build and `*_test.omg`
 units. Counts include the caller. This measures source construction only.
 
 The `standalone_request` caller checks the structure of the
-[pinned OCREQ V1 request](../interpreted/omega-request/request.bin) for
+[pinned compiler request v1](../interpreted/omega-request/request.bin) for
 one application package targeting Alpha. It checks the subject commitment
 using the bundled core, flips the last commitment byte and checks the exact
 mismatch offset. It restores that byte, changes the fourth magic byte,

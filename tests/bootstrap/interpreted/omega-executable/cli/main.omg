@@ -6,7 +6,7 @@ use {delta_literal_compiler_pkg}/delta_literal_compiler.omg as delta_literals;
 use {epsilon_bootstrap_common}/bytes.omg as epsilon_bytes;
 use {gate_lib}/frames.omg as wire_frames;
 use {gate_lib}/identity.omg as ident;
-use {gate_lib}/ocreq.omg;
+use {gate_lib}/compiler_request.omg;
 use {gate_lib}/process.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -47,7 +47,7 @@ data CliConfig [linear] {
     has_expect: bool8;
     expect_value: i64;
     expect_compile: u64;
-    flag_ocreq: bool8;
+    flag_compiler_request: bool8;
     flag_diagnostic: bool8;
     controls_kind: u8;
     controls_conflict: bool8;
@@ -264,7 +264,7 @@ machine entry_info(
                                                                                             fill_entry(
                                                                                                 move out_name,
                                                                                                 move out_sha,
-                                                                                                "main_ocreq.epsilon",
+                                                                                                "main_compiler_request.epsilon",
                                                                                                 21962u64,
                                                                                                 "622adb33f23bdf9ca90d11cf94d2f6277926aa987184e50875c67a7d3048757d"
                                                                                             )
@@ -386,7 +386,7 @@ machine parse_cli(
         has_expect: false,
         expect_value: 0i64,
         expect_compile: 0u64,
-        flag_ocreq: false,
+        flag_compiler_request: false,
         flag_diagnostic: false,
         controls_kind: CONTROLS_NONE,
         controls_conflict: false,
@@ -580,7 +580,7 @@ machine parse_cli(
         let has_sha: bool8 = state.request_sha256.length > 0u64;
         let has_source: bool8 = state.source_path.length > 0u64;
         let controls_ok: bool8 = !has_controls || (!has_source && !state.has_expect && state.expect_compile == 0u64);
-        let pair_ok: bool8 = !(state.flag_ocreq && state.flag_diagnostic) && !(state.flag_ocreq && has_controls) && !(state.flag_diagnostic && has_controls);
+        let pair_ok: bool8 = !(state.flag_compiler_request && state.flag_diagnostic) && !(state.flag_compiler_request && has_controls) && !(state.flag_diagnostic && has_controls);
         let compiled_ok: bool8 = !state.compiled || has_fixed;
         let fixed_pair_ok: bool8 = has_fixed == has_sha;
         let fixed_combo_ok: bool8 = !has_fixed || (!has_controls && !state.flag_diagnostic && !has_source && !state.has_expect && state.expect_compile == 0u64
@@ -616,7 +616,7 @@ machine parse_cli(
                                                 match |byte_buffer|::bytes_equal(arg_slice, "--expect-compile") {
                                                     true -> 6u8,
                                                     false ->
-                                                        match |byte_buffer|::bytes_equal(arg_slice, "--ocreq") {
+                                                        match |byte_buffer|::bytes_equal(arg_slice, "--compiler-request") {
                                                             true -> 7u8,
                                                             false ->
                                                                 match |byte_buffer|::bytes_equal(arg_slice, "--diagnostic") {
@@ -842,7 +842,7 @@ machine parse_cli(
                 has_expect,
                 expect_value,
                 expect_compile,
-                flag_ocreq,
+                flag_compiler_request,
                 flag_diagnostic,
                 controls_kind,
                 controls_conflict,
@@ -882,7 +882,7 @@ machine parse_cli(
                         controls_conflict,
                         controls_kind,
                         flag_diagnostic,
-                        flag_ocreq,
+                        flag_compiler_request,
                         expect_compile,
                         expect_value,
                         has_expect,
@@ -911,7 +911,7 @@ machine parse_cli(
                         controls_conflict,
                         controls_kind,
                         flag_diagnostic,
-                        flag_ocreq,
+                        flag_compiler_request,
                         expect_compile,
                         expect_value,
                         has_expect,
@@ -941,7 +941,7 @@ machine parse_cli(
                 controls_conflict: bool8,
                 controls_kind: u8,
                 flag_diagnostic: bool8,
-                flag_ocreq: bool8,
+                flag_compiler_request: bool8,
                 expect_compile: u64,
                 expect_value: i64,
                 has_expect: bool8,
@@ -966,7 +966,7 @@ machine parse_cli(
                             has_expect: has_expect,
                             expect_value: expect_value,
                             expect_compile: expect_compile,
-                            flag_ocreq: flag_ocreq,
+                            flag_compiler_request: flag_compiler_request,
                             flag_diagnostic: flag_diagnostic,
                             controls_kind: controls_kind,
                             controls_conflict: controls_conflict,
@@ -993,7 +993,7 @@ machine parse_cli(
                                 has_expect: has_expect,
                                 expect_value: expect_value,
                                 expect_compile: expect_compile,
-                                flag_ocreq: flag_ocreq,
+                                flag_compiler_request: flag_compiler_request,
                                 flag_diagnostic: flag_diagnostic,
                                 controls_kind: controls_kind,
                                 controls_conflict: controls_conflict,
@@ -1035,7 +1035,7 @@ machine parse_cli(
                 controls_conflict: bool8,
                 controls_kind: u8,
                 flag_diagnostic: bool8,
-                flag_ocreq: bool8,
+                flag_compiler_request: bool8,
                 expect_compile: u64,
                 expect_value: i64,
                 has_expect: bool8,
@@ -1072,7 +1072,7 @@ machine parse_cli(
                             controls_conflict,
                             controls_kind,
                             flag_diagnostic,
-                            flag_ocreq,
+                            flag_compiler_request,
                             expect_compile,
                             expect_value,
                             has_expect,
@@ -1100,7 +1100,7 @@ machine parse_cli(
                             controls_conflict,
                             controls_kind,
                             flag_diagnostic,
-                            flag_ocreq,
+                            flag_compiler_request,
                             expect_compile,
                             expect_value,
                             has_expect,
@@ -1128,7 +1128,7 @@ machine parse_cli(
                     controls_conflict: bool8,
                     controls_kind: u8,
                     flag_diagnostic: bool8,
-                    flag_ocreq: bool8,
+                    flag_compiler_request: bool8,
                     expect_compile: u64,
                     expect_value: i64,
                     has_expect: bool8,
@@ -1154,7 +1154,7 @@ machine parse_cli(
                                 has_expect: has_expect,
                                 expect_value: expect_value,
                                 expect_compile: expect_compile,
-                                flag_ocreq: flag_ocreq,
+                                flag_compiler_request: flag_compiler_request,
                                 flag_diagnostic: flag_diagnostic,
                                 controls_kind: controls_kind,
                                 controls_conflict: controls_conflict,
@@ -1181,7 +1181,7 @@ machine parse_cli(
                                     has_expect: has_expect,
                                     expect_value: expect_value,
                                     expect_compile: expect_compile,
-                                    flag_ocreq: flag_ocreq,
+                                    flag_compiler_request: flag_compiler_request,
                                     flag_diagnostic: flag_diagnostic,
                                     controls_kind: controls_kind,
                                     controls_conflict: controls_conflict,
@@ -1222,7 +1222,7 @@ machine parse_cli(
                     controls_conflict: bool8,
                     controls_kind: u8,
                     flag_diagnostic: bool8,
-                    flag_ocreq: bool8,
+                    flag_compiler_request: bool8,
                     expect_compile: u64,
                     expect_value: i64,
                     has_expect: bool8,
@@ -1243,7 +1243,7 @@ machine parse_cli(
                         has_expect: has_expect,
                         expect_value: expect_value,
                         expect_compile: expect_compile,
-                        flag_ocreq: flag_ocreq,
+                        flag_compiler_request: flag_compiler_request,
                         flag_diagnostic: flag_diagnostic,
                         controls_kind: controls_kind,
                         controls_conflict: controls_conflict,
@@ -1437,7 +1437,7 @@ machine parse_cli(
                                 {
                                     mutable next_state: CliConfig = move initial_next_state;
 
-                                    next_state.flag_ocreq = true;
+                                    next_state.flag_compiler_request = true;
                                     parse_loop(arg_index +| 1u64, move next_state)
                                 }
 
@@ -2067,7 +2067,7 @@ machine parse_cli(
             has_expect,
             expect_value,
             expect_compile,
-            flag_ocreq,
+            flag_compiler_request,
             flag_diagnostic,
             controls_kind,
             controls_conflict,
@@ -2106,7 +2106,7 @@ machine parse_cli(
                     controls_conflict,
                     controls_kind,
                     flag_diagnostic,
-                    flag_ocreq,
+                    flag_compiler_request,
                     expect_compile,
                     expect_value,
                     has_expect,
@@ -2133,7 +2133,7 @@ machine parse_cli(
                     controls_conflict,
                     controls_kind,
                     flag_diagnostic,
-                    flag_ocreq,
+                    flag_compiler_request,
                     expect_compile,
                     expect_value,
                     has_expect,
@@ -2161,7 +2161,7 @@ machine parse_cli(
             controls_conflict: bool8,
             controls_kind: u8,
             flag_diagnostic: bool8,
-            flag_ocreq: bool8,
+            flag_compiler_request: bool8,
             expect_compile: u64,
             expect_value: i64,
             has_expect: bool8,
@@ -2183,7 +2183,7 @@ machine parse_cli(
                         has_expect: has_expect,
                         expect_value: expect_value,
                         expect_compile: expect_compile,
-                        flag_ocreq: flag_ocreq,
+                        flag_compiler_request: flag_compiler_request,
                         flag_diagnostic: flag_diagnostic,
                         controls_kind: controls_kind,
                         controls_conflict: controls_conflict,
@@ -2210,7 +2210,7 @@ machine parse_cli(
                             has_expect: has_expect,
                             expect_value: expect_value,
                             expect_compile: expect_compile,
-                            flag_ocreq: flag_ocreq,
+                            flag_compiler_request: flag_compiler_request,
                             flag_diagnostic: flag_diagnostic,
                             controls_kind: controls_kind,
                             controls_conflict: controls_conflict,
@@ -2251,7 +2251,7 @@ machine parse_cli(
             controls_conflict: bool8,
             controls_kind: u8,
             flag_diagnostic: bool8,
-            flag_ocreq: bool8,
+            flag_compiler_request: bool8,
             expect_compile: u64,
             expect_value: i64,
             has_expect: bool8,
@@ -2285,7 +2285,7 @@ machine parse_cli(
                         controls_conflict,
                         controls_kind,
                         flag_diagnostic,
-                        flag_ocreq,
+                        flag_compiler_request,
                         expect_compile,
                         expect_value,
                         has_expect,
@@ -2312,7 +2312,7 @@ machine parse_cli(
                         controls_conflict,
                         controls_kind,
                         flag_diagnostic,
-                        flag_ocreq,
+                        flag_compiler_request,
                         expect_compile,
                         expect_value,
                         has_expect,
@@ -2340,7 +2340,7 @@ machine parse_cli(
                 controls_conflict: bool8,
                 controls_kind: u8,
                 flag_diagnostic: bool8,
-                flag_ocreq: bool8,
+                flag_compiler_request: bool8,
                 expect_compile: u64,
                 expect_value: i64,
                 has_expect: bool8,
@@ -2363,7 +2363,7 @@ machine parse_cli(
                             has_expect: has_expect,
                             expect_value: expect_value,
                             expect_compile: expect_compile,
-                            flag_ocreq: flag_ocreq,
+                            flag_compiler_request: flag_compiler_request,
                             flag_diagnostic: flag_diagnostic,
                             controls_kind: controls_kind,
                             controls_conflict: controls_conflict,
@@ -2390,7 +2390,7 @@ machine parse_cli(
                                 has_expect: has_expect,
                                 expect_value: expect_value,
                                 expect_compile: expect_compile,
-                                flag_ocreq: flag_ocreq,
+                                flag_compiler_request: flag_compiler_request,
                                 flag_diagnostic: flag_diagnostic,
                                 controls_kind: controls_kind,
                                 controls_conflict: controls_conflict,
@@ -2431,7 +2431,7 @@ machine parse_cli(
                 controls_conflict: bool8,
                 controls_kind: u8,
                 flag_diagnostic: bool8,
-                flag_ocreq: bool8,
+                flag_compiler_request: bool8,
                 expect_compile: u64,
                 expect_value: i64,
                 has_expect: bool8,
@@ -2466,7 +2466,7 @@ machine parse_cli(
                             controls_conflict,
                             controls_kind,
                             flag_diagnostic,
-                            flag_ocreq,
+                            flag_compiler_request,
                             expect_compile,
                             expect_value,
                             has_expect,
@@ -2493,7 +2493,7 @@ machine parse_cli(
                             controls_conflict,
                             controls_kind,
                             flag_diagnostic,
-                            flag_ocreq,
+                            flag_compiler_request,
                             expect_compile,
                             expect_value,
                             has_expect,
@@ -2521,7 +2521,7 @@ machine parse_cli(
                     controls_conflict: bool8,
                     controls_kind: u8,
                     flag_diagnostic: bool8,
-                    flag_ocreq: bool8,
+                    flag_compiler_request: bool8,
                     expect_compile: u64,
                     expect_value: i64,
                     has_expect: bool8,
@@ -2545,7 +2545,7 @@ machine parse_cli(
                                 has_expect: has_expect,
                                 expect_value: expect_value,
                                 expect_compile: expect_compile,
-                                flag_ocreq: flag_ocreq,
+                                flag_compiler_request: flag_compiler_request,
                                 flag_diagnostic: flag_diagnostic,
                                 controls_kind: controls_kind,
                                 controls_conflict: controls_conflict,
@@ -2572,7 +2572,7 @@ machine parse_cli(
                                     has_expect: has_expect,
                                     expect_value: expect_value,
                                     expect_compile: expect_compile,
-                                    flag_ocreq: flag_ocreq,
+                                    flag_compiler_request: flag_compiler_request,
                                     flag_diagnostic: flag_diagnostic,
                                     controls_kind: controls_kind,
                                     controls_conflict: controls_conflict,
@@ -2613,7 +2613,7 @@ machine parse_cli(
                     controls_conflict: bool8,
                     controls_kind: u8,
                     flag_diagnostic: bool8,
-                    flag_ocreq: bool8,
+                    flag_compiler_request: bool8,
                     expect_compile: u64,
                     expect_value: i64,
                     has_expect: bool8,
@@ -2649,7 +2649,7 @@ machine parse_cli(
                                 controls_conflict,
                                 controls_kind,
                                 flag_diagnostic,
-                                flag_ocreq,
+                                flag_compiler_request,
                                 expect_compile,
                                 expect_value,
                                 has_expect,
@@ -2676,7 +2676,7 @@ machine parse_cli(
                                 controls_conflict,
                                 controls_kind,
                                 flag_diagnostic,
-                                flag_ocreq,
+                                flag_compiler_request,
                                 expect_compile,
                                 expect_value,
                                 has_expect,
@@ -2704,7 +2704,7 @@ machine parse_cli(
                         controls_conflict: bool8,
                         controls_kind: u8,
                         flag_diagnostic: bool8,
-                        flag_ocreq: bool8,
+                        flag_compiler_request: bool8,
                         expect_compile: u64,
                         expect_value: i64,
                         has_expect: bool8,
@@ -2729,7 +2729,7 @@ machine parse_cli(
                                     has_expect: has_expect,
                                     expect_value: expect_value,
                                     expect_compile: expect_compile,
-                                    flag_ocreq: flag_ocreq,
+                                    flag_compiler_request: flag_compiler_request,
                                     flag_diagnostic: flag_diagnostic,
                                     controls_kind: controls_kind,
                                     controls_conflict: controls_conflict,
@@ -2756,7 +2756,7 @@ machine parse_cli(
                                         has_expect: has_expect,
                                         expect_value: expect_value,
                                         expect_compile: expect_compile,
-                                        flag_ocreq: flag_ocreq,
+                                        flag_compiler_request: flag_compiler_request,
                                         flag_diagnostic: flag_diagnostic,
                                         controls_kind: controls_kind,
                                         controls_conflict: controls_conflict,
@@ -2797,7 +2797,7 @@ machine parse_cli(
                         controls_conflict: bool8,
                         controls_kind: u8,
                         flag_diagnostic: bool8,
-                        flag_ocreq: bool8,
+                        flag_compiler_request: bool8,
                         expect_compile: u64,
                         expect_value: i64,
                         has_expect: bool8,
@@ -2834,7 +2834,7 @@ machine parse_cli(
                                     controls_conflict,
                                     controls_kind,
                                     flag_diagnostic,
-                                    flag_ocreq,
+                                    flag_compiler_request,
                                     expect_compile,
                                     expect_value,
                                     has_expect,
@@ -2861,7 +2861,7 @@ machine parse_cli(
                                     controls_conflict,
                                     controls_kind,
                                     flag_diagnostic,
-                                    flag_ocreq,
+                                    flag_compiler_request,
                                     expect_compile,
                                     expect_value,
                                     has_expect,
@@ -2889,7 +2889,7 @@ machine parse_cli(
                             controls_conflict: bool8,
                             controls_kind: u8,
                             flag_diagnostic: bool8,
-                            flag_ocreq: bool8,
+                            flag_compiler_request: bool8,
                             expect_compile: u64,
                             expect_value: i64,
                             has_expect: bool8,
@@ -2915,7 +2915,7 @@ machine parse_cli(
                                         has_expect: has_expect,
                                         expect_value: expect_value,
                                         expect_compile: expect_compile,
-                                        flag_ocreq: flag_ocreq,
+                                        flag_compiler_request: flag_compiler_request,
                                         flag_diagnostic: flag_diagnostic,
                                         controls_kind: controls_kind,
                                         controls_conflict: controls_conflict,
@@ -2942,7 +2942,7 @@ machine parse_cli(
                                             has_expect: has_expect,
                                             expect_value: expect_value,
                                             expect_compile: expect_compile,
-                                            flag_ocreq: flag_ocreq,
+                                            flag_compiler_request: flag_compiler_request,
                                             flag_diagnostic: flag_diagnostic,
                                             controls_kind: controls_kind,
                                             controls_conflict: controls_conflict,
@@ -2983,7 +2983,7 @@ machine parse_cli(
                             controls_conflict: bool8,
                             controls_kind: u8,
                             flag_diagnostic: bool8,
-                            flag_ocreq: bool8,
+                            flag_compiler_request: bool8,
                             expect_compile: u64,
                             expect_value: i64,
                             has_expect: bool8,
@@ -3021,7 +3021,7 @@ machine parse_cli(
                                         controls_conflict,
                                         controls_kind,
                                         flag_diagnostic,
-                                        flag_ocreq,
+                                        flag_compiler_request,
                                         expect_compile,
                                         expect_value,
                                         has_expect,
@@ -3048,7 +3048,7 @@ machine parse_cli(
                                         controls_conflict,
                                         controls_kind,
                                         flag_diagnostic,
-                                        flag_ocreq,
+                                        flag_compiler_request,
                                         expect_compile,
                                         expect_value,
                                         has_expect,
@@ -3076,7 +3076,7 @@ machine parse_cli(
                                 controls_conflict: bool8,
                                 controls_kind: u8,
                                 flag_diagnostic: bool8,
-                                flag_ocreq: bool8,
+                                flag_compiler_request: bool8,
                                 expect_compile: u64,
                                 expect_value: i64,
                                 has_expect: bool8,
@@ -3103,7 +3103,7 @@ machine parse_cli(
                                             has_expect: has_expect,
                                             expect_value: expect_value,
                                             expect_compile: expect_compile,
-                                            flag_ocreq: flag_ocreq,
+                                            flag_compiler_request: flag_compiler_request,
                                             flag_diagnostic: flag_diagnostic,
                                             controls_kind: controls_kind,
                                             controls_conflict: controls_conflict,
@@ -3130,7 +3130,7 @@ machine parse_cli(
                                                 has_expect: has_expect,
                                                 expect_value: expect_value,
                                                 expect_compile: expect_compile,
-                                                flag_ocreq: flag_ocreq,
+                                                flag_compiler_request: flag_compiler_request,
                                                 flag_diagnostic: flag_diagnostic,
                                                 controls_kind: controls_kind,
                                                 controls_conflict: controls_conflict,
@@ -3171,7 +3171,7 @@ machine parse_cli(
                                 controls_conflict: bool8,
                                 controls_kind: u8,
                                 flag_diagnostic: bool8,
-                                flag_ocreq: bool8,
+                                flag_compiler_request: bool8,
                                 expect_compile: u64,
                                 expect_value: i64,
                                 has_expect: bool8,
@@ -3198,7 +3198,7 @@ machine parse_cli(
                                             has_expect: has_expect,
                                             expect_value: expect_value,
                                             expect_compile: expect_compile,
-                                            flag_ocreq: flag_ocreq,
+                                            flag_compiler_request: flag_compiler_request,
                                             flag_diagnostic: flag_diagnostic,
                                             controls_kind: controls_kind,
                                             controls_conflict: controls_conflict,
@@ -3225,7 +3225,7 @@ machine parse_cli(
                                                 has_expect: has_expect,
                                                 expect_value: expect_value,
                                                 expect_compile: expect_compile,
-                                                flag_ocreq: flag_ocreq,
+                                                flag_compiler_request: flag_compiler_request,
                                                 flag_diagnostic: flag_diagnostic,
                                                 controls_kind: controls_kind,
                                                 controls_conflict: controls_conflict,
@@ -3271,7 +3271,7 @@ machine verify_fixed_point_request(
             let raw: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
             let valid: bool8 = match request_buffer.length >= 16u64 && request_buffer.length <= raw.length {
                 false -> false,
-                true -> validate_ocreq(@raw[0..request_buffer.length], expected_sha256_hex)
+                true -> validate_compiler_request(@raw[0..request_buffer.length], expected_sha256_hex)
             };
             match valid {
                 true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move request_buffer },
@@ -3281,7 +3281,7 @@ machine verify_fixed_point_request(
     };
     outcome
 
-    machine validate_ocreq(
+    machine validate_compiler_request(
         bytes: @[u8],
         expected_sha256_hex: @[u8]
     ) -> bool8
@@ -3293,7 +3293,7 @@ machine verify_fixed_point_request(
         let magic_ok: bool8 = |byte_buffer|::bytes_equal(@bytes[0..8], "OCREQ\x01\x00\x00");
         let subject_size: u64 = |byte_buffer|::read_u32_le(bytes, 8u64) as u64;
         let invocation_size: u64 = |byte_buffer|::read_u32_le(bytes, 12u64) as u64;
-        let extents_ok: bool8 = magic_ok && subject_size <= |ocreq|::OCREQ_SUBJECT_LIMIT && invocation_size <= |ocreq|::OCREQ_INVOCATION_LIMIT
+        let extents_ok: bool8 = magic_ok && subject_size <= |compiler_request|::COMPILER_REQUEST_SUBJECT_LIMIT && invocation_size <= |compiler_request|::COMPILER_REQUEST_INVOCATION_LIMIT
             && bytes.length == 16u64 + subject_size + invocation_size;
         transition extents_ok {
             false -> false,
@@ -3314,7 +3314,7 @@ machine verify_fixed_point_request(
         let outcome: bool8 = match |byte_buffer|::buffer_open(128u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as inv_init } ->
-                match |ocreq|::push_alpha_invocation(move inv_init, subject) {
+                match |compiler_request|::push_alpha_invocation(move inv_init, subject) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                         |byte_buffer|::buffer_close(move kept_buffer);
                         false
@@ -4208,7 +4208,7 @@ machine run_gate(
         crashes? Trap
         crashes? Abort
     {
-        let request_route: bool8 = config.flag_ocreq || !(is_controls || config.flag_diagnostic);
+        let request_route: bool8 = config.flag_compiler_request || !(is_controls || config.flag_diagnostic);
         let outcome: i32 = match blocks? build_sealed_input(repo_root, is_controls, is_fixed, request_route, fixed_path, fixed_sha, source_path) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_seal } -> {
                 |byte_buffer|::buffer_close(move kept_seal);
@@ -4442,7 +4442,7 @@ machine run_gate(
         outcome
     }
 
-    machine push_ocreq_blocking(
+    machine push_compiler_request_blocking(
         seal_init: |byte_buffer|::ByteBuffer,
         source_slice: @[u8],
         snap_name: @[u8]
@@ -4452,7 +4452,7 @@ machine run_gate(
         crashes? Trap
         crashes? Abort
     {
-        |ocreq|::push_ocreq_request(move seal_init, source_slice, snap_name)
+        |compiler_request|::push_compiler_request(move seal_init, source_slice, snap_name)
     }
 
     machine fail_sealed_blocking(
@@ -4465,7 +4465,7 @@ machine run_gate(
         |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
     }
 
-    machine push_source_ocreq(
+    machine push_source_compiler_request(
         seal_init: |byte_buffer|::ByteBuffer,
         source_path: @[u8],
         src_buffer: |byte_buffer|::ByteBuffer
@@ -4487,7 +4487,7 @@ machine run_gate(
                     true -> @source_path[base_name_offset(source_path)..source_path.length],
                     false -> "program.omg"
                 };
-                let res: |byte_buffer|::BufferGrowOutcome = blocks? push_ocreq_blocking(move seal_init, @source_raw[0..src_buffer.length], snap_name);
+                let res: |byte_buffer|::BufferGrowOutcome = blocks? push_compiler_request_blocking(move seal_init, @source_raw[0..src_buffer.length], snap_name);
                 |byte_buffer|::buffer_close(move src_buffer);
                 res
             }
@@ -4495,7 +4495,7 @@ machine run_gate(
         outcome
     }
 
-    machine build_ocreq_from_source(
+    machine build_compiler_request_from_source(
         repo_root: @[u8],
         is_controls: bool8,
         is_fixed: bool8,
@@ -4520,7 +4520,7 @@ machine run_gate(
                         |byte_buffer|::buffer_close(move seal_init);
                         blocks? fail_sealed_blocking()
                     },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buffer } -> blocks? push_source_ocreq(move seal_init, source_path, move src_buffer)
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buffer } -> blocks? push_source_compiler_request(move seal_init, source_path, move src_buffer)
                 }
         };
         outcome
@@ -4549,7 +4549,7 @@ machine run_gate(
                     true ->
                         match is_fixed {
                             true -> blocks? verify_fixed_point_request(fixed_path, fixed_sha, move seal_init),
-                            false -> blocks? build_ocreq_from_source(repo_root, is_controls, is_fixed, source_path, move seal_init)
+                            false -> blocks? build_compiler_request_from_source(repo_root, is_controls, is_fixed, source_path, move seal_init)
                         }
                 }
         };
@@ -6588,7 +6588,7 @@ machine run_gate(
                             let bundle: @[u8] = @bun_raw[0..bundle_buffer.length];
                             let wrote_files: bool8 = blocks? |sources|::host_ensure_dir_all(bundle) && blocks? write_file_in(
                                 bundle,
-                                "compiler.ocreq",
+                                "compiler_request.bin",
                                 request_bytes
                             ) && blocks? write_file_in(bundle, "omega0_compiler_bytecode.tape", omega0_tape) && blocks? write_file_in(
                                 bundle,
@@ -6660,7 +6660,7 @@ machine run_gate(
             mutable man: |byte_buffer|::ByteBuffer = open_zero_buffer();
             let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_two(
                     move man,
-                    "{\n  \"profile\": \"OCREQ V1 alpha_bootstrap construction fixed point\",\n  \"alpha_seed\": \"",
+                    "{\n  \"profile\": \"compiler request v1 alpha_bootstrap construction fixed point\",\n  \"alpha_seed\": \"",
                     alpha_seed
                 ) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_zero_buffer } ->
@@ -6733,7 +6733,7 @@ machine run_gate(
         {
             let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(
                     move buffer,
-                    ",\n  \"artifacts\": {\n    \"compiler.ocreq\": "
+                    ",\n  \"artifacts\": {\n    \"compiler_request.bin\": "
                 ) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_zero_buffer } ->
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_zero_buffer },
@@ -6827,7 +6827,7 @@ machine run_gate(
                                         blocks? fail_bool_alpha()
                                     },
                                     true -> {
-                                        let ran_inner: bool8 = blocks? |ocreq|::run_alpha_tape(
+                                        let ran_inner: bool8 = blocks? |compiler_request|::run_alpha_tape(
                                             @root_raw[0..root_buffer.length],
                                             tape_bytes,
                                             expected_exit,

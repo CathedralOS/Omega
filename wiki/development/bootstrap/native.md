@@ -254,7 +254,7 @@ fixture with these hashes:
 
 The request packs the 714,400-byte bootstrap compiler
 (`30e6ea13e8ccab73633af4887dfb3d5ef00d1c25a114f01496aa2290cd6c9511`) and the
-OCREQ entry, producing a 55-byte result whose emitted program exited 42 with
+compiler request entry, producing a 55-byte result whose emitted program exited 42 with
 empty output. That Omega step took 41.196 seconds; peak child RSS across the
 run was 663,552 KiB (shared-host test run, not a benchmark).
 

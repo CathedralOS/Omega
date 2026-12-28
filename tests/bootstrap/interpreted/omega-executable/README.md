@@ -2,10 +2,10 @@
 
 This gate connects the Epsilon-written bootstrap compiler to its parser and
 Alpha tape encoder through the request pipeline. The gate builds a canonical
-OCREQ V1 request: one application package containing
+compiler request v1: one application package containing
 [program.omg](../../conformance/omega/program.omg) as a single `.omg` file,
 empty edges, the `alpha_bootstrap_tape` product on the `alpha_bootstrap` profile,
-and a BLAKE3 subject commitment. [main_ocreq.epsilon](../../conformance/omega/main_ocreq.epsilon)
+and a BLAKE3 subject commitment. [main_compiler_request.epsilon](../../conformance/omega/main_compiler_request.epsilon)
 checks the request structure and recomputes the commitment over the exact subject
 bytes before executing a Build. A mismatch reports the first differing commitment
 byte in request coordinates. The compiler outputs the unwrapped tape on
@@ -225,14 +225,14 @@ verifying the same output and running the emitted program.
 
 ## Bound customer entries
 
-Every selectable entry file is pinned: `main_ocreq.epsilon`, `main.epsilon`, and
+Every selectable entry file is pinned: `main_compiler_request.epsilon`, `main.epsilon`, and
 the ten control files are test inputs prepended on top of the compiler bundle,
 never part of its source manifest.
 
 | Entry | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `main.epsilon` | 1,769 | `bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f` |
-| `main_ocreq.epsilon` | 21,962 | `622adb33f23bdf9ca90d11cf94d2f6277926aa987184e50875c67a7d3048757d` |
+| `main_compiler_request.epsilon` | 21,962 | `622adb33f23bdf9ca90d11cf94d2f6277926aa987184e50875c67a7d3048757d` |
 | `controls.epsilon` | 3,561 | `34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8` |
 | `controls_b.epsilon` | 3,415 | `a203b581fa3ef00b269a260ba70f5a106451343646c11b2506a2becd986861e0` |
 | `controls_c.epsilon` | 2,856 | `4fa109fa4980fd28815ef66d112a2199f63b23a5c401f9c51e220389f84911a6` |
@@ -252,8 +252,8 @@ This is a component-level regression test, not the final
 [standalone compiler interface](../../../../wiki/spec/build/compiler_request.md).
 It uses the private Epsilon output format and does not implement package
 resolution, Build evaluation, general ProgramEntry selection beyond `main`, full
-Omega checking, or a refinement proof. `main_ocreq.epsilon` is the main entry
-for the `alpha_bootstrap_tape` OCREQ/OCOUT slice; `main.epsilon` stays pinned
+Omega checking, or a refinement proof. `main_compiler_request.epsilon` is the main entry
+for the `alpha_bootstrap_tape` compiler request/OCOUT slice; `main.epsilon` stays pinned
 for `--diagnostic`.
 
 [controls_values.epsilon](../../conformance/omega/values/controls_values.epsilon) uses
@@ -262,7 +262,7 @@ negative cases, emitting length-framed tapes for Alpha execution.
 `tests/bootstrap/compiled_vm/source_test/build.omg` (`--omega-values`) builds that
 path from source and saves the packed compiler, input, request, and output
 (historical timings stay tied to their original sources). This test is separate
-from public OCREQ validation.
+from public compiler request validation.
 
 The peer's `--omega-utf8` test combines the [decoder fixture](../../independent/fixtures/prototype/characters.omg)
 with SourceUnit's append and read operations.
@@ -305,7 +305,7 @@ exact unsuffixed integer, an inexact integer, missing digits, and a suffix.
 ## Check a compiler fixed point
 
 The default gate runs the emitted program with empty input. For a compiler,
-supply a reviewed OCREQ V1 file and its independently recorded SHA-256.
+supply a reviewed compiler request v1 file and its independently recorded SHA-256.
 Choose a fresh build directory and leave the receipt cache unset for a cold run.
 
 ```sh
@@ -318,12 +318,12 @@ The gate checks the Alpha invocation and subject commitment, then passes
 the same request bytes to Omega-in-Epsilon, the resulting Alpha-hosted
 Omega-in-Omega compiler, and its self-compiled successor. Each successor runs on the audited host seed. Both must exit zero
 with empty stderr and a nonempty tape. Only when Omega-in-Omega reproduces its own
-bytes does the gate publish `fixed-point/` with `compiler.ocreq`,
+bytes does the gate publish `fixed-point/` with `compiler_request.bin`,
 `omega0_compiler_bytecode.tape`, `omega_compiler_bytecode.tape`, and
 `manifest.json`. A previous bundle prevents a rerun in that directory.
 
 By default, the Epsilon evaluator receives a four-byte
-length, the Omega-in-Epsilon source with its entry, the entire OCREQ request and
+length, the Omega-in-Epsilon source with its entry, the entire compiler request and
 a copy of the installed core image. The gate captures the core sources in
 `source/library/core` independently and pins the image in the entry
 with its little-endian u32 length and 32-byte BLAKE3 digest. Omega-in-Epsilon checks
@@ -384,11 +384,11 @@ To frame the working compiler capture for this gate, run
 
 ```sh
 omega build --build-dir build/construct tests/bootstrap/independent/construct/cli/build.omg
-./build/construct/omega-program --ocreq --input build/compiler.ocreq
+./build/construct/omega-program --compiler-request --input build/compiler_request.bin
 ```
 
 Supply the printed SHA-256 and request path together. This mode encodes the
-captured files and authored Builds directly as OCREQ V1. The default
+captured files and authored Builds directly as compiler request v1. The default
 [closed-set packet](../../independent/WHOLE_REQUEST.md) remains specific to
 its own constructor. The capture uses content-derived workspace identities
 and the explicit Product graph. The implicit core snapshot binds each
@@ -398,7 +398,7 @@ verify those identities against the admitted toolchain before running Builds.
 This capture does not establish acquisition provenance
 or execute Builds. The optional Python `blake3` module speeds large commitments.
 
-[D](../../conformance/omega/main_ocreq.epsilon) and the
+[D](../../conformance/omega/main_compiler_request.epsilon) and the
 [Alpha entry](../../../../source/application/execution/alpha_entry/alpha_entry.omg)
 allow a 192 MiB subject and 1 MiB invocation plus the 16-byte header.
 D checks the staging limit on the immutable console input view and keeps

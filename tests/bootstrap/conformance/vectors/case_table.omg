@@ -1,4 +1,4 @@
-// Dynamic OS-page-backed case tables for Gamma, Epsilon, and OCREQ V1 vectors.
+// Dynamic OS-page-backed case tables for Gamma, Epsilon, and compiler request v1 vectors.
 
 use byte_arena.omg;
 use {system}/virtual_memory/pages.omg;
@@ -6,7 +6,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 
 const OBSERVATION_ROW_BYTES: u64 = 56u64;
 const PROGRAM_CASE_ROW_BYTES: u64 = 64u64;
-const OCREQ_CASE_ROW_BYTES: u64 = 88u64;
+const COMPILER_REQUEST_CASE_ROW_BYTES: u64 = 88u64;
 
 public data ObservationList [linear] {
     data_buffer: |byte_arena|::ByteBuffer;
@@ -61,22 +61,22 @@ public data ProgramCaseMeta [copy] {
     expected_length: u64;
 }
 
-public data OcreqCaseList [linear] {
+public data CompilerRequestCaseList [linear] {
     data_buffer: |byte_arena|::ByteBuffer;
     index_buffer: |byte_arena|::ByteBuffer;
 }
 
-public data OcreqCaseListOpenOutcome {
-    case Ok(list: OcreqCaseList);
+public data CompilerRequestCaseListOpenOutcome {
+    case Ok(list: CompilerRequestCaseList);
     case Failed;
 }
 
-public data OcreqCaseListStepOutcome {
-    case Ok(list: OcreqCaseList);
-    case Failed(list: OcreqCaseList);
+public data CompilerRequestCaseListStepOutcome {
+    case Ok(list: CompilerRequestCaseList);
+    case Failed(list: CompilerRequestCaseList);
 }
 
-public data OcreqCaseMeta [copy] {
+public data CompilerRequestCaseMeta [copy] {
     ok: bool8;
     label_start: u64;
     label_length: u64;
@@ -421,23 +421,23 @@ public machine program_case_list_push(
     outcome
 }
 
-public machine ocreq_case_list_open(
-) -> OcreqCaseListOpenOutcome
+public machine compiler_request_case_list_open(
+) -> CompilerRequestCaseListOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    let outcome: OcreqCaseListOpenOutcome = match |byte_arena|::buffer_open(65536u64) {
-        |byte_arena|::BufferOpenOutcome::Failed -> OcreqCaseListOpenOutcome::Failed,
+    let outcome: CompilerRequestCaseListOpenOutcome = match |byte_arena|::buffer_open(65536u64) {
+        |byte_arena|::BufferOpenOutcome::Failed -> CompilerRequestCaseListOpenOutcome::Failed,
         |byte_arena|::BufferOpenOutcome::Ok { buffer as data_buffer } ->
             match |byte_arena|::buffer_open(4096u64) {
                 |byte_arena|::BufferOpenOutcome::Failed -> {
                     |byte_arena|::buffer_close(move data_buffer);
-                    OcreqCaseListOpenOutcome::Failed
+                    CompilerRequestCaseListOpenOutcome::Failed
                 },
                 |byte_arena|::BufferOpenOutcome::Ok { buffer as index_buffer } ->
-                    OcreqCaseListOpenOutcome::Ok {
-                        list: OcreqCaseList {
+                    CompilerRequestCaseListOpenOutcome::Ok {
+                        list: CompilerRequestCaseList {
                             data_buffer: move data_buffer,
                             index_buffer: move index_buffer
                         }
@@ -447,8 +447,8 @@ public machine ocreq_case_list_open(
     outcome
 }
 
-public machine ocreq_case_list_close(
-    list: OcreqCaseList
+public machine compiler_request_case_list_close(
+    list: CompilerRequestCaseList
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -458,28 +458,28 @@ public machine ocreq_case_list_close(
     |byte_arena|::buffer_close(move list.index_buffer);
 }
 
-public machine ocreq_case_list_count(
-    list: @OcreqCaseList
+public machine compiler_request_case_list_count(
+    list: @CompilerRequestCaseList
 ) -> u64
     reaches none
 {
-    list.index_buffer.length / OCREQ_CASE_ROW_BYTES
+    list.index_buffer.length / COMPILER_REQUEST_CASE_ROW_BYTES
 }
 
-public machine ocreq_case_list_meta(
-    list: @OcreqCaseList,
+public machine compiler_request_case_list_meta(
+    list: @CompilerRequestCaseList,
     case_index: u64
-) -> OcreqCaseMeta
+) -> CompilerRequestCaseMeta
     reaches none
 {
     let raw: @[u8] = |pages|::as_slice::<u8>(@list.index_buffer.run);
-    let offset: u64 = case_index *| OCREQ_CASE_ROW_BYTES;
-    let valid_index: bool8 = list.index_buffer.length <= raw.length && raw.length >= OCREQ_CASE_ROW_BYTES && list.index_buffer.length >= OCREQ_CASE_ROW_BYTES
-        && offset <= list.index_buffer.length - OCREQ_CASE_ROW_BYTES && offset <= raw.length - OCREQ_CASE_ROW_BYTES && offset <= 0x7FFFFFFFFFFFFFFFu64;
+    let offset: u64 = case_index *| COMPILER_REQUEST_CASE_ROW_BYTES;
+    let valid_index: bool8 = list.index_buffer.length <= raw.length && raw.length >= COMPILER_REQUEST_CASE_ROW_BYTES && list.index_buffer.length >= COMPILER_REQUEST_CASE_ROW_BYTES
+        && offset <= list.index_buffer.length - COMPILER_REQUEST_CASE_ROW_BYTES && offset <= raw.length - COMPILER_REQUEST_CASE_ROW_BYTES && offset <= 0x7FFFFFFFFFFFFFFFu64;
     mutable key_copy: [u8; 32];
-    let outcome: OcreqCaseMeta = match valid_index {
+    let outcome: CompilerRequestCaseMeta = match valid_index {
         false ->
-            OcreqCaseMeta {
+            CompilerRequestCaseMeta {
                 ok: false,
                 label_start: 0u64,
                 label_length: 0u64,
@@ -494,7 +494,7 @@ public machine ocreq_case_list_meta(
             let key_slice: @[u8] = @raw[offset + 56u64..offset + 88u64];
             match key_slice.length == 32u64 {
                 false ->
-                    OcreqCaseMeta {
+                    CompilerRequestCaseMeta {
                         ok: false,
                         label_start: 0u64,
                         label_length: 0u64,
@@ -507,7 +507,7 @@ public machine ocreq_case_list_meta(
                     },
                 true -> {
                     |byte_arena|::copy_bytes(@mutable key_copy[..], 0u64, key_slice);
-                    OcreqCaseMeta {
+                    CompilerRequestCaseMeta {
                         ok: true,
                         label_start: |byte_arena|::read_u64_le(raw, offset),
                         label_length: |byte_arena|::read_u64_le(raw, offset + 8u64),
@@ -525,25 +525,25 @@ public machine ocreq_case_list_meta(
     outcome
 }
 
-public machine ocreq_case_list_push(
-    list: OcreqCaseList,
+public machine compiler_request_case_list_push(
+    list: CompilerRequestCaseList,
     label: @[u8],
     request_bytes: @[u8],
     has_expected_value: bool8,
     expected_value: u64,
     has_key: bool8,
     key_bytes: @[u8]
-) -> OcreqCaseListStepOutcome
+) -> CompilerRequestCaseListStepOutcome
     requires !has_key || key_bytes.length == 32u64
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
     let label_start: u64 = list.data_buffer.length;
-    let outcome: OcreqCaseListStepOutcome = match |byte_arena|::buffer_push_slice(move list.data_buffer, label) {
+    let outcome: CompilerRequestCaseListStepOutcome = match |byte_arena|::buffer_push_slice(move list.data_buffer, label) {
         |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_data } ->
-            OcreqCaseListStepOutcome::Failed {
-                list: OcreqCaseList {
+            CompilerRequestCaseListStepOutcome::Failed {
+                list: CompilerRequestCaseList {
                     data_buffer: move kept_data,
                     index_buffer: move list.index_buffer
                 }
@@ -552,8 +552,8 @@ public machine ocreq_case_list_push(
             let request_start: u64 = after_label.length;
             match |byte_arena|::buffer_push_slice(move after_label, request_bytes) {
                 |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_data } ->
-                    OcreqCaseListStepOutcome::Failed {
-                        list: OcreqCaseList {
+                    CompilerRequestCaseListStepOutcome::Failed {
+                        list: CompilerRequestCaseList {
                             data_buffer: move kept_data,
                             index_buffer: move list.index_buffer
                         }
@@ -584,15 +584,15 @@ public machine ocreq_case_list_push(
                     };
                     match |byte_arena|::buffer_push_slice(move list.index_buffer, @row_bytes[..]) {
                         |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_index } ->
-                            OcreqCaseListStepOutcome::Failed {
-                                list: OcreqCaseList {
+                            CompilerRequestCaseListStepOutcome::Failed {
+                                list: CompilerRequestCaseList {
                                     data_buffer: move after_request,
                                     index_buffer: move kept_index
                                 }
                             },
                         |byte_arena|::BufferGrowOutcome::Ok { buffer as grown_index } ->
-                            OcreqCaseListStepOutcome::Ok {
-                                list: OcreqCaseList {
+                            CompilerRequestCaseListStepOutcome::Ok {
+                                list: CompilerRequestCaseList {
                                     data_buffer: move after_request,
                                     index_buffer: move grown_index
                                 }

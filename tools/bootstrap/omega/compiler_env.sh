@@ -32,7 +32,7 @@ materialize_omega_compiler() {
 }
 
 require_omega_executable_entries() (
-  for entry in main.epsilon main_ocreq.epsilon matrix/controls.epsilon \
+  for entry in main.epsilon main_compiler_request.epsilon matrix/controls.epsilon \
     matrix/controls_b.epsilon matrix/controls_c.epsilon matrix/controls_d.epsilon \
     matrix/controls_e.epsilon matrix/controls_f.epsilon matrix/controls_g.epsilon \
     matrix/controls_h.epsilon matrix/controls_i.epsilon matrix/controls_j.epsilon

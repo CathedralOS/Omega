@@ -14,7 +14,7 @@ Build the conformance runner once (`omega build --build-dir build/bootstrap-tool
 
 A route supplies the adapter for the interface it implements. The compiled routes also use these vectors in their differential checks. The sources in `omega/` exercise the bootstrap compiler through its existing entries. The Epsilon evaluator entry binds its packed source digest. The executable-gate controls use comma-separated Omega transition arms.
 
-The portable [program](omega/program.omg) calls `helper()` twice. It [explicitly discards](../../../wiki/spec/language/effects.md) the first result and returns the second. The [negative case](omega/values/implicit_discard.omg) preserves the original 180-byte source. The checker must reject the implicit discard at byte 143 and leave the tape empty. The diagnostic entry reports rejection as guest exit 1. OCREQ V1 has no [assigned refusal code](../../../wiki/spec/build/compiler_request.md) for this violation.
+The portable [program](omega/program.omg) calls `helper()` twice. It [explicitly discards](../../../wiki/spec/language/effects.md) the first result and returns the second. The [negative case](omega/values/implicit_discard.omg) preserves the original 180-byte source. The checker must reject the implicit discard at byte 143 and leave the tape empty. The diagnostic entry reports rejection as guest exit 1. compiler request v1 has no [assigned refusal code](../../../wiki/spec/build/compiler_request.md) for this violation.
 
 From the repository root, run the positive case through the whole successor chain and check the original source through the diagnostic entry.
 
@@ -35,6 +35,6 @@ Run `epsilon --profile historical-at` to replay the five originally published re
 
 The pure `BuildProduct::Package` at [`vectors/build.omg`](vectors/build.omg) provides the shared conformance vector corpus in Omega so bootstrap test packages can import vectors directly:
 
-- `vectors.omg`: unified facade re-exporting constants, helpers, `GAMMA_CASES` / `INVALID_GAMMA` (`gamma.omg`), Epsilon evaluator, input-view, historical-`@`, and syntax-control cases (`epsilon.omg`, `epsilon_syntax.omg`), OCREQ V1 request/digest/frame builders (`ocreq.omg`), and provenance, lineage, phase3 lineage, service, and multifile OCREQ suites (`ocreq_cases.omg`, `ocreq_multifile.omg`).
+- `vectors.omg`: unified facade re-exporting constants, helpers, `GAMMA_CASES` / `INVALID_GAMMA` (`gamma.omg`), Epsilon evaluator, input-view, historical-`@`, and syntax-control cases (`epsilon.omg`, `epsilon_syntax.omg`), compiler request v1/digest/frame builders (`compiler_request.omg`), and provenance, lineage, phase3 lineage, service, and multifile compiler request suites (`compiler_request_cases.omg`, `compiler_request_multifile.omg`).
 - `byte_arena.omg` & `case_table.omg`: `OsPageMemory`-backed dynamic byte arenas and indexed case tables with explicit capacity growth.
 - `tests.omg`: registered vector self-tests (`omega run --tests --target wasm64_wasi tests/bootstrap/conformance/vectors/build.omg`).

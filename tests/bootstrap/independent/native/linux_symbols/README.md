@@ -28,11 +28,11 @@ same address ranges. A missing file, empty file or lifted coordinate that
 does not point to a named machine stops the tool before it prints any rows.
 A matching name and offset alone cannot verify the source revision.
 
-## Locate an OCREQ source refusal
+## Locate an compiler request source refusal
 
 A deployed compiler can return code 25 without a public source location when
 the failing declaration belongs to the private toolchain. Break at
-`publish_source_outcome` in the [request driver](../../../conformance/omega/main_ocreq.epsilon)
+`publish_source_outcome` in the [request driver](../../../conformance/omega/main_compiler_request.epsilon)
 to see the input offset before the driver translates it. Earlier calls to
 `record_incomplete` can be provisional. This breakpoint only covers outcomes
 that reach source publication.

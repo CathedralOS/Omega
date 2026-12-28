@@ -1069,7 +1069,7 @@ The [archived self-rebuild procedure](https://github.com/CathedralOS/Omega/blob/
 
 ## Parser storage for the 305-unit compiler
 
-The complete compiler needs more rows than the public OCREQ V1 profile has
+The complete compiler needs more rows than the public compiler request v1 profile has
 room for in several independent tables. On the 3,994,901-byte product at
 `e8ef069cde7` (SHA-256 `4dd77c669bdd7efdc3834ffb37e2072e2ccae832c040f5bdd65c56b4dd570db5`),
 the syntax of the compiler sources gives the following lower bounds for the
@@ -1117,7 +1117,7 @@ using fixed numeric ranges. A construction profile with wider tables needs
 disjoint identities and matching checked storage through emission. The public
 entry must still report its specified limits and refusal coordinates.
 [Parser and checker storage](../../../bootstrap/omega/compiler/scalar_compilation.epsilon) ·
-[OCREQ provisions](../../../wiki/spec/build/compiler_request.md)
+[compiler request provisions](../../../wiki/spec/build/compiler_request.md)
 
 ### Full construction and single-unit controls
 

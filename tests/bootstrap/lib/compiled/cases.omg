@@ -3241,7 +3241,7 @@ public machine run_omega_customer(
     {
         let entry_rel: @[u8] = match controls_only {
             true -> "tests/bootstrap/conformance/omega/matrix/controls_b.epsilon",
-            false -> "tests/bootstrap/conformance/omega/main_ocreq.epsilon"
+            false -> "tests/bootstrap/conformance/omega/main_compiler_request.epsilon"
         };
         mutable ok: bool8 = false;
         match blocks? |requests|::append_repo_relative_file(repo_root, entry_rel, move closure_buffer) {
@@ -3266,7 +3266,7 @@ public machine run_omega_customer(
                                 |buffer|::buffer_close(move stdin_init);
                             },
                             false -> {
-                                match blocks? build_ocreq_stdin(repo_root, move stdin_init) {
+                                match blocks? build_compiler_request_stdin(repo_root, move stdin_init) {
                                     |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                         |buffer|::buffer_close(move kept);
                                     },
@@ -3293,7 +3293,7 @@ public machine run_omega_customer(
         ok
     }
 
-    machine build_ocreq_stdin(
+    machine build_compiler_request_stdin(
         repo_root: @[u8],
         stdin_init: |buffer|::ByteBuffer
     ) -> |buffer|::BufferGrowOutcome
@@ -3306,11 +3306,11 @@ public machine run_omega_customer(
         let opened: |buffer|::BufferOpenOutcome = |buffer|::buffer_open(4096u64);
         transition opened {
             |buffer|::BufferOpenOutcome::Failed -> |buffer|::BufferGrowOutcome::Failed { buffer: move stdin_init },
-            |buffer|::BufferOpenOutcome::Ok { buffer as prog_init } -> blocks? load_ocreq_program(repo_root, move stdin_init, move prog_init)
+            |buffer|::BufferOpenOutcome::Ok { buffer as prog_init } -> blocks? load_compiler_request_program(repo_root, move stdin_init, move prog_init)
         }
     }
 
-    machine load_ocreq_program(
+    machine load_compiler_request_program(
         repo_root: @[u8],
         stdin_init: |buffer|::ByteBuffer,
         prog_init: |buffer|::ByteBuffer
@@ -3327,12 +3327,12 @@ public machine run_omega_customer(
             move prog_init
         );
         transition loaded {
-            |sources|::ReadFileOutcome::Failed { buffer as kept } -> finish_ocreq_read(false, move stdin_init, move kept),
-            |sources|::ReadFileOutcome::Ok { buffer as program_buffer } -> finish_ocreq_read(true, move stdin_init, move program_buffer)
+            |sources|::ReadFileOutcome::Failed { buffer as kept } -> finish_compiler_request_read(false, move stdin_init, move kept),
+            |sources|::ReadFileOutcome::Ok { buffer as program_buffer } -> finish_compiler_request_read(true, move stdin_init, move program_buffer)
         }
     }
 
-    machine finish_ocreq_read(
+    machine finish_compiler_request_read(
         loaded: bool8,
         stdin_init: |buffer|::ByteBuffer,
         program_buffer: |buffer|::ByteBuffer
@@ -3342,12 +3342,12 @@ public machine run_omega_customer(
         crashes? Trap
         crashes? Abort
     {
-        let framed: |buffer|::BufferGrowOutcome = frame_ocreq_read(loaded, move stdin_init, @program_buffer);
+        let framed: |buffer|::BufferGrowOutcome = frame_compiler_request_read(loaded, move stdin_init, @program_buffer);
         |buffer|::buffer_close(move program_buffer);
         framed
     }
 
-    machine frame_ocreq_read(
+    machine frame_compiler_request_read(
         loaded: bool8,
         stdin_init: |buffer|::ByteBuffer,
         program_buffer: @|buffer|::ByteBuffer
@@ -3360,7 +3360,7 @@ public machine run_omega_customer(
         let program_storage: @[u8] = |pages|::as_slice::<u8>(@program_buffer.run);
         transition loaded && program_buffer.length <= program_storage.length {
             false -> |buffer|::BufferGrowOutcome::Failed { buffer: move stdin_init },
-            true -> |requests|::frame_ocreq_request(@program_storage[0..program_buffer.length], "program.omg", move stdin_init)
+            true -> |requests|::frame_compiler_request(@program_storage[0..program_buffer.length], "program.omg", move stdin_init)
         }
     }
 

@@ -6,7 +6,7 @@ use {construct_host}/capture.omg;
 use {construct_host}/cli_io.omg;
 use {construct_host}/deployment_verify.omg;
 use {construct_host}/git_ops.omg;
-use {construct_lib}/alpha_ocreq.omg;
+use {construct_lib}/alpha_compiler_request.omg;
 use {construct_lib}/hosted_graph.omg;
 use {construct_lib}/wire_v2.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
@@ -19,7 +19,7 @@ use {system}/console/stderr.omg as stderr_console;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-// Native CLI for hosted deployment packet capture, OCREQ V1 framing, verification,
+// Native CLI for hosted deployment packet capture, compiler request v1 framing, verification,
 // Epsilon compiler invocation, JSON manifest inspection, and diagnostic lookup
 // (`construct.py` replacement).
 data ConstructOptions [linear] {
@@ -29,7 +29,7 @@ data ConstructOptions [linear] {
     include_build: bool8;
     verify_after: bool8;
     emit_manifest: bool8;
-    is_ocreq: bool8;
+    is_compiler_request: bool8;
     has_prepared_revision: bool8;
     target_package: |buffer|::ByteBuffer;
     revision: |buffer|::ByteBuffer;
@@ -59,7 +59,7 @@ machine options_close(
         include_build as _,
         verify_after as _,
         emit_manifest as _,
-        is_ocreq as _,
+        is_compiler_request as _,
         has_prepared_revision as _,
         target_package,
         revision,
@@ -213,7 +213,7 @@ machine main()
                 include_build: true,
                 verify_after: false,
                 emit_manifest: false,
-                is_ocreq: false,
+                is_compiler_request: false,
                 has_prepared_revision: false,
                 target_package: open_buffer("omega"),
                 revision: open_buffer(""),
@@ -246,18 +246,18 @@ machine main()
         let outcome: ConstructOptions = match options.show_help || !options.valid {
             true -> move options,
             false ->
-                match options.is_ocreq && options.epsilon_compiler_path.length > 0u64 {
-                    true -> mark_parse_error(move options, "--epsilon-compiler consumes closed-set packets, use --ocreq without it"),
+                match options.is_compiler_request && options.epsilon_compiler_path.length > 0u64 {
+                    true -> mark_parse_error(move options, "--epsilon-compiler consumes closed-set packets, use --compiler-request without it"),
                     false ->
-                        match options.is_ocreq && (options.verify_after || options.has_prepared_revision) {
+                        match options.is_compiler_request && (options.verify_after || options.has_prepared_revision) {
                             true ->
                                 mark_parse_error(
                                     move options,
                                     "--verify and --prepared-revision check closed-set packets. Use the fixed-point gate to verify an Alpha request."
                                 ),
                             false ->
-                                match options.is_ocreq && options.revision.length > 0u64 {
-                                    true -> mark_parse_error(move options, "--ocreq captures an installed working tree. Use --repo-root to select a checkout."),
+                                match options.is_compiler_request && options.revision.length > 0u64 {
+                                    true -> mark_parse_error(move options, "--compiler-request captures an installed working tree. Use --repo-root to select a checkout."),
                                     false -> move options
                                 }
                         }
@@ -393,14 +393,14 @@ machine main()
                 let is_manifest: bool8 = |buffer|::bytes_equal(flag, "--manifest");
                 let is_include_build: bool8 = |buffer|::bytes_equal(flag, "--include-build") || |buffer|::bytes_equal(flag, "--with-build-sources");
                 let is_no_build: bool8 = |buffer|::bytes_equal(flag, "--no-build");
-                let is_ocreq: bool8 = |buffer|::bytes_equal(flag, "--ocreq");
+                let is_compiler_request: bool8 = |buffer|::bytes_equal(flag, "--compiler-request");
                 match is_help {
                     true -> {
                         |buffer|::buffer_close(move owned_flag_buffer);
                         set_help(move options)
                     },
                     false -> {
-                        let is_bool_flag: bool8 = is_verify || is_manifest || is_include_build || is_no_build || is_ocreq;
+                        let is_bool_flag: bool8 = is_verify || is_manifest || is_include_build || is_no_build || is_compiler_request;
                         match is_bool_flag {
                             true -> {
                                 let updated: ConstructOptions = apply_boolean_flag(
@@ -409,7 +409,7 @@ machine main()
                                     is_manifest,
                                     is_include_build,
                                     is_no_build,
-                                    is_ocreq
+                                    is_compiler_request
                                 );
                                 |buffer|::buffer_close(move owned_flag_buffer);
                                 consumed = 1u8;
@@ -485,7 +485,7 @@ machine main()
             include_build,
             verify_after,
             emit_manifest,
-            is_ocreq,
+            is_compiler_request,
             has_prepared_revision,
             target_package,
             revision,
@@ -507,7 +507,7 @@ machine main()
             include_build: include_build,
             verify_after: verify_after,
             emit_manifest: emit_manifest,
-            is_ocreq: is_ocreq,
+            is_compiler_request: is_compiler_request,
             has_prepared_revision: has_prepared_revision,
             target_package: move target_package,
             revision: move revision,
@@ -539,7 +539,7 @@ machine main()
             include_build,
             verify_after,
             emit_manifest,
-            is_ocreq,
+            is_compiler_request,
             has_prepared_revision,
             target_package,
             revision,
@@ -561,7 +561,7 @@ machine main()
             include_build: include_build,
             verify_after: verify_after,
             emit_manifest: emit_manifest,
-            is_ocreq: is_ocreq,
+            is_compiler_request: is_compiler_request,
             has_prepared_revision: has_prepared_revision,
             target_package: move target_package,
             revision: move revision,
@@ -584,7 +584,7 @@ machine main()
         is_manifest: bool8,
         is_include_build: bool8,
         is_no_build: bool8,
-        flag_ocreq: bool8
+        flag_compiler_request: bool8
     ) -> ConstructOptions
         reaches none
     {
@@ -595,7 +595,7 @@ machine main()
             include_build,
             verify_after,
             emit_manifest,
-            is_ocreq,
+            is_compiler_request,
             has_prepared_revision,
             target_package,
             revision,
@@ -612,10 +612,10 @@ machine main()
         } = move options;
         let next_verify: bool8 = verify_after || is_verify;
         let next_manifest: bool8 = emit_manifest || is_manifest;
-        let next_ocreq: bool8 = is_ocreq || flag_ocreq;
+        let next_compiler_request: bool8 = is_compiler_request || flag_compiler_request;
         let next_build: bool8 = match is_no_build {
             true -> false,
-            false -> include_build || is_include_build || next_ocreq
+            false -> include_build || is_include_build || next_compiler_request
         };
         ConstructOptions {
             valid: valid,
@@ -624,7 +624,7 @@ machine main()
             include_build: next_build,
             verify_after: next_verify,
             emit_manifest: next_manifest,
-            is_ocreq: next_ocreq,
+            is_compiler_request: next_compiler_request,
             has_prepared_revision: has_prepared_revision,
             target_package: move target_package,
             revision: move revision,
@@ -657,7 +657,7 @@ machine main()
             include_build,
             verify_after,
             emit_manifest,
-            is_ocreq,
+            is_compiler_request,
             has_prepared_revision,
             target_package,
             revision,
@@ -681,7 +681,7 @@ machine main()
                     include_build: include_build,
                     verify_after: verify_after,
                     emit_manifest: emit_manifest,
-                    is_ocreq: is_ocreq,
+                    is_compiler_request: is_compiler_request,
                     has_prepared_revision: has_prepared_revision,
                     target_package: set_buffer(move target_package, argument_value),
                     revision: move revision,
@@ -706,7 +706,7 @@ machine main()
                             include_build: include_build,
                             verify_after: verify_after,
                             emit_manifest: emit_manifest,
-                            is_ocreq: is_ocreq,
+                            is_compiler_request: is_compiler_request,
                             has_prepared_revision: has_prepared_revision,
                             target_package: move target_package,
                             revision: set_buffer(move revision, argument_value),
@@ -731,7 +731,7 @@ machine main()
                                     include_build: true,
                                     verify_after: verify_after,
                                     emit_manifest: emit_manifest,
-                                    is_ocreq: is_ocreq,
+                                    is_compiler_request: is_compiler_request,
                                     has_prepared_revision: true,
                                     target_package: move target_package,
                                     revision: set_buffer(move revision, argument_value),
@@ -756,7 +756,7 @@ machine main()
                                             include_build: include_build,
                                             verify_after: verify_after,
                                             emit_manifest: emit_manifest,
-                                            is_ocreq: is_ocreq,
+                                            is_compiler_request: is_compiler_request,
                                             has_prepared_revision: has_prepared_revision,
                                             target_package: move target_package,
                                             revision: move revision,
@@ -781,7 +781,7 @@ machine main()
                                                     include_build: include_build,
                                                     verify_after: verify_after,
                                                     emit_manifest: emit_manifest,
-                                                    is_ocreq: is_ocreq,
+                                                    is_compiler_request: is_compiler_request,
                                                     has_prepared_revision: has_prepared_revision,
                                                     target_package: move target_package,
                                                     revision: move revision,
@@ -806,7 +806,7 @@ machine main()
                                                             include_build: include_build,
                                                             verify_after: verify_after,
                                                             emit_manifest: emit_manifest,
-                                                            is_ocreq: is_ocreq,
+                                                            is_compiler_request: is_compiler_request,
                                                             has_prepared_revision: has_prepared_revision,
                                                             target_package: move target_package,
                                                             revision: move revision,
@@ -831,7 +831,7 @@ machine main()
                                                                     include_build: include_build,
                                                                     verify_after: verify_after,
                                                                     emit_manifest: emit_manifest,
-                                                                    is_ocreq: is_ocreq,
+                                                                    is_compiler_request: is_compiler_request,
                                                                     has_prepared_revision: has_prepared_revision,
                                                                     target_package: move target_package,
                                                                     revision: move revision,
@@ -856,7 +856,7 @@ machine main()
                                                                             include_build: include_build,
                                                                             verify_after: verify_after,
                                                                             emit_manifest: emit_manifest,
-                                                                            is_ocreq: is_ocreq,
+                                                                            is_compiler_request: is_compiler_request,
                                                                             has_prepared_revision: has_prepared_revision,
                                                                             target_package: move target_package,
                                                                             revision: move revision,
@@ -881,7 +881,7 @@ machine main()
                                                                                     include_build: include_build,
                                                                                     verify_after: verify_after,
                                                                                     emit_manifest: emit_manifest,
-                                                                                    is_ocreq: is_ocreq,
+                                                                                    is_compiler_request: is_compiler_request,
                                                                                     has_prepared_revision: has_prepared_revision,
                                                                                     target_package: move target_package,
                                                                                     revision: move revision,
@@ -909,7 +909,7 @@ machine main()
                                                                                             include_build: include_build,
                                                                                             verify_after: verify_after,
                                                                                             emit_manifest: emit_manifest,
-                                                                                            is_ocreq: is_ocreq,
+                                                                                            is_compiler_request: is_compiler_request,
                                                                                             has_prepared_revision: has_prepared_revision,
                                                                                             target_package: move target_package,
                                                                                             revision: move revision,
@@ -937,7 +937,7 @@ machine main()
                                                                                             include_build,
                                                                                             verify_after,
                                                                                             emit_manifest,
-                                                                                            is_ocreq,
+                                                                                            is_compiler_request,
                                                                                             has_prepared_revision,
                                                                                             move target_package,
                                                                                             move revision,
@@ -974,7 +974,7 @@ machine main()
         include_build: bool8,
         verify_after: bool8,
         emit_manifest: bool8,
-        is_ocreq: bool8,
+        is_compiler_request: bool8,
         has_prepared_revision: bool8,
         target_package: |buffer|::ByteBuffer,
         revision: |buffer|::ByteBuffer,
@@ -1009,7 +1009,7 @@ machine main()
                     include_build: include_build,
                     verify_after: verify_after,
                     emit_manifest: emit_manifest,
-                    is_ocreq: is_ocreq,
+                    is_compiler_request: is_compiler_request,
                     has_prepared_revision: has_prepared_revision,
                     target_package: move target_package,
                     revision: move revision,
@@ -1038,7 +1038,7 @@ machine main()
                             include_build: include_build,
                             verify_after: verify_after,
                             emit_manifest: emit_manifest,
-                            is_ocreq: is_ocreq,
+                            is_compiler_request: is_compiler_request,
                             has_prepared_revision: has_prepared_revision,
                             target_package: move target_package,
                             revision: move revision,
@@ -1064,7 +1064,7 @@ machine main()
                                     include_build: include_build,
                                     verify_after: verify_after,
                                     emit_manifest: emit_manifest,
-                                    is_ocreq: is_ocreq,
+                                    is_compiler_request: is_compiler_request,
                                     has_prepared_revision: has_prepared_revision,
                                     target_package: move target_package,
                                     revision: move revision,
@@ -1094,7 +1094,7 @@ machine main()
                                     include_build: include_build,
                                     verify_after: verify_after,
                                     emit_manifest: emit_manifest,
-                                    is_ocreq: is_ocreq,
+                                    is_compiler_request: is_compiler_request,
                                     has_prepared_revision: has_prepared_revision,
                                     target_package: move target_package,
                                     revision: move revision,
@@ -1155,7 +1155,7 @@ machine main()
         match options.show_help {
             true -> {
                 options_close(move options);
-                |console|::Console::write_line("usage: construct [--help] [--target PKG] [--purpose check|executable|library|library-tests|deployments] [--revision REV | --prepared-revision COMMIT] [--repo-root PATH] [--entry-path REL] [--entry-symbol SYM] [--include-build|--with-build-sources|--no-build] [--ocreq] [--epsilon-compiler EXE] [--verify] [--manifest] [--input PATH] [--output PATH] [--packet FILE --reported-location OFFSET]");
+                |console|::Console::write_line("usage: construct [--help] [--target PKG] [--purpose check|executable|library|library-tests|deployments] [--revision REV | --prepared-revision COMMIT] [--repo-root PATH] [--entry-path REL] [--entry-symbol SYM] [--include-build|--with-build-sources|--no-build] [--compiler-request] [--epsilon-compiler EXE] [--verify] [--manifest] [--input PATH] [--output PATH] [--packet FILE --reported-location OFFSET]");
                 |process_exit|::ProcessExit::exit_process(0)
             },
             false ->
@@ -1397,7 +1397,7 @@ machine main()
                 let in_path_slice: @[u8] = @in_path_storage[0..options.input_path.length];
                 let out_path_slice: @[u8] = @out_path_storage[0..options.output_path.length];
                 let compiler_slice: @[u8] = @compiler_storage[0..options.epsilon_compiler_path.length];
-                let format: |capture|::CaptureFormat = match options.is_ocreq {
+                let format: |capture|::CaptureFormat = match options.is_compiler_request {
                     true -> |capture|::CaptureFormat::Alpha,
                     false -> |capture|::CaptureFormat::Deployment { purpose: options.purpose, builds: options.include_build }
                 };
@@ -1456,8 +1456,8 @@ machine main()
             false -> 1i32,
             true -> {
                 let pkt_slice: @[u8] = @pkt_storage[0..pkt_len];
-                match options.is_ocreq {
-                    true -> blocks? handle_ocreq_mode(pkt_slice, in_path_slice, out_path_slice),
+                match options.is_compiler_request {
+                    true -> blocks? handle_compiler_request_mode(pkt_slice, in_path_slice, out_path_slice),
                     false ->
                         match compiler_slice.length > 0u64 {
                             true -> blocks? handle_compiler_mode(pkt_slice, target_slice, in_path_slice, out_path_slice, compiler_slice, options),
@@ -1469,7 +1469,7 @@ machine main()
         outcome
     }
 
-    machine handle_ocreq_mode(
+    machine handle_compiler_request_mode(
         pkt_slice: @[u8],
         in_path_slice: @[u8],
         out_path_slice: @[u8]
@@ -1480,11 +1480,11 @@ machine main()
         crashes? Trap
         crashes? Abort
     {
-        let ocreq_init: |buffer|::ByteBuffer = open_buffer("");
-        let outcome: i32 = match |alpha_ocreq|::ocreq_frame_subject(pkt_slice, 4u32, "alpha_bootstrap", move ocreq_init) {
+        let compiler_request_init: |buffer|::ByteBuffer = open_buffer("");
+        let outcome: i32 = match |alpha_compiler_request|::compiler_request_frame_subject(pkt_slice, 4u32, "alpha_bootstrap", move compiler_request_init) {
             |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer|::buffer_close(move kept);
-                |stderr_console|::ErrorConsole::write_line("failed framing Alpha OCREQ V1 request");
+                |stderr_console|::ErrorConsole::write_line("failed framing Alpha compiler request v1");
                 1i32
             },
             |buffer|::BufferGrowOutcome::Ok { buffer as framed_buffer } -> {
@@ -1504,7 +1504,7 @@ machine main()
                         match ok_write {
                             false -> 1i32,
                             true -> {
-                                print_ocreq_summary(fr_slice);
+                                print_compiler_request_summary(fr_slice);
                                 0i32
                             }
                         }
@@ -1517,7 +1517,7 @@ machine main()
         outcome
     }
 
-    machine print_ocreq_summary(
+    machine print_compiler_request_summary(
         framed: @[u8]
     )
         reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
@@ -1526,7 +1526,7 @@ machine main()
     {
         mutable hex_out: [u8; 64];
         |sha256_stream|::sha256_hex_slice(framed, @mutable hex_out);
-        let msg_init: |buffer|::ByteBuffer = open_buffer("Alpha OCREQ: ");
+        let msg_init: |buffer|::ByteBuffer = open_buffer("Alpha compiler request: ");
         match |buffer|::buffer_push_u64_decimal(move msg_init, framed.length) {
             |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer|::buffer_close(move kept);

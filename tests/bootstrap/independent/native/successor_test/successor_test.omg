@@ -2804,7 +2804,7 @@ machine execute_pipeline(
                             let { ok as stored_ok, report as report_with_co } = move stored_step;
                             match stored_ok {
                                 false -> |report|::ReportStepOutcome { ok: false, report: move report_with_co },
-                                true -> |report|::report_append_passed_stage(move report_with_co, "compiled_omega_ocreq_customer")
+                                true -> |report|::report_append_passed_stage(move report_with_co, "compiled_omega_compiler_request_customer")
                             }
                         }
                     }

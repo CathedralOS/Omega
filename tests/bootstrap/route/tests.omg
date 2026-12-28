@@ -2060,7 +2060,7 @@ public machine test_budget_propagation_and_timeout_refusal_reports()
     |byte_buffer|::buffer_close(move timeout_report);
 }
 
-public machine test_fixed_point_evaluator_limits_and_ocreq_framing()
+public machine test_fixed_point_evaluator_limits_and_compiler_request_framing()
     satisfies BootstrapRouteTests::run
     terminates?
     reaches |virtual_memory|::OsPageMemory
@@ -2078,10 +2078,10 @@ public machine test_fixed_point_evaluator_limits_and_ocreq_framing()
     require_true(|deployment_eval|::parse_deployment_input_limit_from_bytes(missing_cfg) in |epsilon_bytes|::ParseU64Outcome::Invalid);
     require_true(|deployment_eval|::parse_deployment_input_limit_from_bytes(dup_cfg) in |epsilon_bytes|::ParseU64Outcome::Invalid);
 
-    // `frame_ocreq_request` emits deterministic OCREQ\x01\x00\x00 packets.
-    let first_buffer: |byte_buffer|::ByteBuffer = frame_ocreq_or_trap("machine main()->u8{42}", "main.omg");
-    let second_buffer: |byte_buffer|::ByteBuffer = frame_ocreq_or_trap("machine main()->u8{42}", "main.omg");
-    let changed_buffer: |byte_buffer|::ByteBuffer = frame_ocreq_or_trap("machine main()->u8{43}", "main.omg");
+    // `frame_compiler_request` emits deterministic OCREQ\x01\x00\x00 packets.
+    let first_buffer: |byte_buffer|::ByteBuffer = frame_compiler_request_or_trap("machine main()->u8{42}", "main.omg");
+    let second_buffer: |byte_buffer|::ByteBuffer = frame_compiler_request_or_trap("machine main()->u8{42}", "main.omg");
+    let changed_buffer: |byte_buffer|::ByteBuffer = frame_compiler_request_or_trap("machine main()->u8{43}", "main.omg");
     let s_first: @[u8] = |pages|::as_slice::<u8>(@first_buffer.run);
     let s_second: @[u8] = |pages|::as_slice::<u8>(@second_buffer.run);
     let s_changed: @[u8] = |pages|::as_slice::<u8>(@changed_buffer.run);
@@ -2106,7 +2106,7 @@ public machine test_fixed_point_evaluator_limits_and_ocreq_framing()
     require_true(!|compiled_requests|::verify_epsilon_entry_receipt("00000000000000000000000000000000"));
 }
 
-machine frame_ocreq_or_trap(
+machine frame_compiler_request_or_trap(
     source_bytes: @[u8],
     path_bytes: @[u8]
 ) -> |byte_buffer|::ByteBuffer
@@ -2114,7 +2114,7 @@ machine frame_ocreq_or_trap(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |byte_buffer|::ByteBuffer = match |compiled_requests|::frame_ocreq_request(source_bytes, path_bytes, open_test_buffer(512u64)) {
+    let outcome: |byte_buffer|::ByteBuffer = match |compiled_requests|::frame_compiler_request(source_bytes, path_bytes, open_test_buffer(512u64)) {
         |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |byte_buffer|::buffer_close(move kept);

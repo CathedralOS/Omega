@@ -1,7 +1,7 @@
 use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg;
-use ocreq.omg;
+use compiler_request.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
 use {omega}/language/core/cryptography/blake3.omg as blake3_hash;
@@ -725,7 +725,7 @@ machine walk_directory_into_tree(
             LibraryTreeOutcome::Failed
         },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as queue_initial } ->
-            match |ocreq|::push_length_prefixed_field(move queue_initial, "") {
+            match |compiler_request|::push_length_prefixed_field(move queue_initial, "") {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_queue } -> {
                     |byte_buffer|::buffer_close(move kept_queue);
                     library_tree_close(move tree);
@@ -1126,7 +1126,7 @@ machine walk_directory_into_tree(
                                         open_failed_queue_dummy()
                                     },
                                     LibraryTreeOutcome::Ok { tree as after_dir } ->
-                                        match |ocreq|::push_length_prefixed_field(move pending_dirs, child_rel) {
+                                        match |compiler_request|::push_length_prefixed_field(move pending_dirs, child_rel) {
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_queue } ->
                                                 DirQueueState {
                                                     ok: false,
@@ -1581,7 +1581,7 @@ public machine compute_snapshot_identity(
                 true -> {
                     let path_bytes: @[u8] = @paths_slice[span.path_start..(span.path_start + span.path_len)];
                     let content_bytes: @[u8] = @data_slice[span.data_start..(span.data_start + span.data_len)];
-                    match |ocreq|::push_length_prefixed_field(move output, path_bytes) {
+                    match |compiler_request|::push_length_prefixed_field(move output, path_bytes) {
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_path } ->
@@ -1620,7 +1620,7 @@ public machine compute_snapshot_identity(
     }
 }
 
-public machine append_ocreq_snapshot(
+public machine append_compiler_request_snapshot(
     output: |byte_buffer|::ByteBuffer,
     tree: @LibraryTree
 ) -> |byte_buffer|::BufferGrowOutcome
@@ -1714,7 +1714,7 @@ public machine append_ocreq_snapshot(
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_kind } ->
-                            match |ocreq|::push_length_prefixed_field(move after_kind, path_bytes) {
+                            match |compiler_request|::push_length_prefixed_field(move after_kind, path_bytes) {
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_path } ->
@@ -1725,7 +1725,7 @@ public machine append_ocreq_snapshot(
                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_exec } ->
-                                                    match |ocreq|::push_length_prefixed_field(move after_exec, content_bytes) {
+                                                    match |compiler_request|::push_length_prefixed_field(move after_exec, content_bytes) {
                                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_file } ->

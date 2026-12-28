@@ -4,7 +4,7 @@ use git_ops.omg;
 use package_inventory.omg as inventory;
 use {compiler_cases}/buffer.omg;
 use {compiler_cases}/sources.omg;
-use {construct_lib}/alpha_ocreq.omg as alpha;
+use {construct_lib}/alpha_compiler_request.omg as alpha;
 use {construct_lib}/hosted_graph.omg as graph;
 use {construct_lib}/wire_v2.omg;
 use {gate_lib}/snapshot.omg;
@@ -37,7 +37,7 @@ public machine capture(
     subject.root = hosted_package_count;
     subject.core = hosted_package_count;
     subject.files = 0u64;
-    let outcome: |buffer|::BufferOpenOutcome = match hosted_package_count > 0u64 && hosted_package_count <= |alpha|::OCREQ_MAX_PACKAGES && reverse.length == hosted_package_count * 4u64
+    let outcome: |buffer|::BufferOpenOutcome = match hosted_package_count > 0u64 && hosted_package_count <= |alpha|::COMPILER_REQUEST_MAX_PACKAGES && reverse.length == hosted_package_count * 4u64
             && reverse.length <= mapping.length && hosted.strings_arena.length <= raw.length && initialize(
             @mutable subject,
             hosted,
@@ -50,7 +50,7 @@ public machine capture(
             match blocks? installed_library(root) {
                 |snapshot|::LibraryTreeOutcome::Failed -> |buffer|::BufferOpenOutcome::Failed,
                 |snapshot|::LibraryTreeOutcome::Ok { tree as library } -> {
-                    match |buffer|::buffer_open(|alpha|::OCREQ_SUBJECT_LIMIT) {
+                    match |buffer|::buffer_open(|alpha|::COMPILER_REQUEST_SUBJECT_LIMIT) {
                         |buffer|::BufferOpenOutcome::Failed -> {
                             |snapshot|::library_tree_close(move library);
                             |buffer|::BufferOpenOutcome::Failed
@@ -114,7 +114,7 @@ machine finish(
                 0u64
             );
             subject.selected[core] = explicit_core;
-            match |buffer|::buffer_open(|alpha|::OCREQ_SUBJECT_LIMIT) {
+            match |buffer|::buffer_open(|alpha|::COMPILER_REQUEST_SUBJECT_LIMIT) {
                 |buffer|::BufferOpenOutcome::Failed -> |buffer|::BufferOpenOutcome::Failed,
                 |buffer|::BufferOpenOutcome::Ok { buffer } -> {
                     mutable output: |buffer|::ByteBuffer = move buffer;
@@ -382,7 +382,7 @@ machine capture_one(
                             let valid: bool8 = record_identity(subject, index, @tree, identities, used);
                             match valid {
                                 true -> {
-                                    let added: |buffer|::BufferGrowOutcome = |snapshot|::append_ocreq_snapshot(move store, @tree);
+                                    let added: |buffer|::BufferGrowOutcome = |snapshot|::append_compiler_request_snapshot(move store, @tree);
                                     |snapshot|::library_tree_close(move tree);
                                     move added
                                 },
@@ -411,7 +411,7 @@ machine record_identity(
     crashes? Abort
 {
     let count: u64 = |snapshot|::file_count(tree);
-    let outcome: bool8 = match index < 2048u64 && subject.files <= |alpha|::OCREQ_MAX_FILES && count <= |alpha|::OCREQ_MAX_FILES - subject.files {
+    let outcome: bool8 = match index < 2048u64 && subject.files <= |alpha|::COMPILER_REQUEST_MAX_FILES && count <= |alpha|::COMPILER_REQUEST_MAX_FILES - subject.files {
         false -> false,
         true -> {
             subject.files = subject.files +| count;

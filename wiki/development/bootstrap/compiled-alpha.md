@@ -389,7 +389,7 @@ compiled Delta produced the identical 721,484-byte Epsilon execution-adapter
 output (`71a016f53f63501760e3a10632d86c9561aa0e8387b794b074d98ce98a823082`) in
 8.708s vs 354.968s on the reference (uncontrolled runs).
 
-Running the 591,392-byte bootstrap compiler plus OCREQ entry under compiled
+Running the 591,392-byte bootstrap compiler plus compiler request entry under compiled
 Epsilon compiled the 180-byte Omega fixture to 50 Alpha bytes (exit 42, empty
 output) in 95.329s under a 300s limit. No Omega self-rebuild is shown here.
 

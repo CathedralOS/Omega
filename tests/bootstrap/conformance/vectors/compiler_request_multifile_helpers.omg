@@ -1,17 +1,18 @@
-// Shared multi-package/multi-file OCREQ V1 request builders and buffer
-// helpers used by `ocreq_multifile_part1.omg` and `ocreq_multifile_part2.omg`.
+// Shared multi-package/multi-file compiler request v1 builders and buffer
+// helpers used by `compiler_request_multifile_part1.omg` and `compiler_request_multifile_part2.omg`.
 
 use byte_arena.omg;
 use case_table.omg;
-use ocreq.omg;
+use compiler_request.omg;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public machine fill_ws_11(
     digest_out: @mutable [u8; 32]
 )
-    reaches none {
-    |ocreq|::fill_repeated_32(digest_out, 17u8);
+    reaches none
+{
+    |compiler_request|::fill_repeated_32(digest_out, 17u8);
 }
 
 public machine push_ws_lineage_bytes(
@@ -22,39 +23,72 @@ public machine push_ws_lineage_bytes(
     requires workspace_digest.length == 32u64
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_byte(move output, 3u8) {
-        |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
-        |byte_arena|::BufferGrowOutcome::Ok { buffer as after_tag } ->
-            match |byte_arena|::buffer_push_slice(move after_tag, workspace_digest) {
-                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
-                |byte_arena|::BufferGrowOutcome::Ok { buffer as after_digest } -> |ocreq|::push_field(move after_digest, member)
+    crashes? Abort
+{
+    |compiler_request|::push_workspace_lineage(move output, workspace_digest, member)
+}
+
+public machine push_snapshot_files_app_case(
+    list: |case_table|::CompilerRequestCaseList,
+    label: @[u8],
+    file_paths: @[@[u8]],
+    file_bodies: @[@[u8]],
+    anonymous: bool8,
+    has_expected: bool8,
+    expected_exit: u64
+) -> |case_table|::CompilerRequestCaseListStepOutcome
+    requires file_paths.length == file_bodies.length && file_paths.length <= 0xFFFFFFFFu64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: |case_table|::CompilerRequestCaseListStepOutcome = match |byte_arena|::buffer_open(1024u64) {
+        |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list },
+        |byte_arena|::BufferOpenOutcome::Ok { buffer as snapshot_initial } ->
+            match |compiler_request|::push_snapshot_files(move snapshot_initial, file_paths, file_bodies) {
+                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |byte_arena|::buffer_close(move kept_buffer);
+                    |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
+                },
+                |byte_arena|::BufferGrowOutcome::Ok { buffer as snapshot_buffer } -> {
+                    let snapshot_raw: @[u8] = |pages|::as_slice::<u8>(@snapshot_buffer.run);
+                    let safe_length: u64 = |byte_arena|::min_u64(snapshot_buffer.length, snapshot_raw.length);
+                    let snapshot_slice: @[u8] = @snapshot_raw[0..safe_length];
+                    let snapshot_count: u32 = file_paths.length as u32;
+                    let step: |case_table|::CompilerRequestCaseListStepOutcome = match anonymous {
+                        true -> push_anonymous_root_case_with_build(move list, label, 1u32, snapshot_count, snapshot_slice, has_expected, expected_exit),
+                        false -> push_single_named_app_case(move list, label, "app", "app", snapshot_count, snapshot_slice, has_expected, expected_exit)
+                    };
+                    |byte_arena|::buffer_close(move snapshot_buffer);
+                    step
+                }
             }
     };
     outcome
 }
 
 public machine finish_builder_into_case_list(
-    list: |case_table|::OcreqCaseList,
+    list: |case_table|::CompilerRequestCaseList,
     label: @[u8],
-    builder: |ocreq|::OcreqMultiBuilder,
+    builder: |compiler_request|::CompilerRequestMultiBuilder,
     root_package: u32,
     root_role: u32,
     has_expected: bool8,
     expected_exit: u64
-) -> |case_table|::OcreqCaseListStepOutcome
+) -> |case_table|::CompilerRequestCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let estimate: u64 = builder.packages_buffer.length +| builder.edges_buffer.length +| 256u64;
-    let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(estimate) {
+    let outcome: |case_table|::CompilerRequestCaseListStepOutcome = match |byte_arena|::buffer_open(estimate) {
         |byte_arena|::BufferOpenOutcome::Failed -> {
-            |ocreq|::ocreq_multi_builder_close(move builder);
-            |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+            |compiler_request|::compiler_request_multi_builder_close(move builder);
+            |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
         },
         |byte_arena|::BufferOpenOutcome::Ok { buffer as out_init } -> {
             let empty_override: [u8; 0];
-            let finish_res: |byte_arena|::BufferGrowOutcome = |ocreq|::ocreq_multi_builder_finish(
+            let finish_res: |byte_arena|::BufferGrowOutcome = |compiler_request|::compiler_request_multi_builder_finish(
                 @builder,
                 root_package,
                 root_role,
@@ -64,16 +98,16 @@ public machine finish_builder_into_case_list(
                 @empty_override[..],
                 move out_init
             );
-            |ocreq|::ocreq_multi_builder_close(move builder);
+            |compiler_request|::compiler_request_multi_builder_close(move builder);
             match finish_res {
                 |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |byte_arena|::buffer_close(move kept);
-                    |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                    |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                 },
                 |byte_arena|::BufferGrowOutcome::Ok { buffer as req_buffer } -> {
                     let raw: @[u8] = |pages|::as_slice::<u8>(@req_buffer.run);
                     let safe_len: u64 = |byte_arena|::min_u64(req_buffer.length, raw.length);
-                    let step: |case_table|::OcreqCaseListStepOutcome = |case_table|::ocreq_case_list_push(
+                    let step: |case_table|::CompilerRequestCaseListStepOutcome = |case_table|::compiler_request_case_list_push(
                         move list,
                         label,
                         @raw[0..safe_len],
@@ -92,7 +126,7 @@ public machine finish_builder_into_case_list(
 }
 
 public machine push_single_named_app_case(
-    list: |case_table|::OcreqCaseList,
+    list: |case_table|::CompilerRequestCaseList,
     label: @[u8],
     package_name: @[u8],
     member_name: @[u8],
@@ -100,30 +134,31 @@ public machine push_single_named_app_case(
     snapshot_bytes: @[u8],
     has_expected: bool8,
     expected_exit: u64
-) -> |case_table|::OcreqCaseListStepOutcome
+) -> |case_table|::CompilerRequestCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable digest_11: [u8; 32];
     fill_ws_11(@mutable digest_11);
-    let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(64u64) {
-        |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
+    let outcome: |case_table|::CompilerRequestCaseListStepOutcome = match |byte_arena|::buffer_open(64u64) {
+        |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list },
         |byte_arena|::BufferOpenOutcome::Ok { buffer as lin_init } ->
             match push_ws_lineage_bytes(move lin_init, @digest_11[..], member_name) {
                 |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |byte_arena|::buffer_close(move kept);
-                    |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                    |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                 },
                 |byte_arena|::BufferGrowOutcome::Ok { buffer as lin_buffer } ->
-                    match |ocreq|::ocreq_multi_builder_open() {
-                        |ocreq|::OcreqMultiBuilderOpenOutcome::Failed -> {
+                    match |compiler_request|::compiler_request_multi_builder_open() {
+                        |compiler_request|::CompilerRequestMultiBuilderOpenOutcome::Failed -> {
                             |byte_arena|::buffer_close(move lin_buffer);
-                            |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                            |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                         },
-                        |ocreq|::OcreqMultiBuilderOpenOutcome::Ok { builder as init_builder } -> {
+                        |compiler_request|::CompilerRequestMultiBuilderOpenOutcome::Ok { builder as init_builder } -> {
                             let lin_raw: @[u8] = |pages|::as_slice::<u8>(@lin_buffer.run);
                             let safe_lin: u64 = |byte_arena|::min_u64(lin_buffer.length, lin_raw.length);
-                            let add_res: |ocreq|::OcreqMultiBuilderStepOutcome = |ocreq|::ocreq_multi_builder_add_default_named(
+                            let add_res: |compiler_request|::CompilerRequestMultiBuilderStepOutcome = |compiler_request|::compiler_request_multi_builder_add_default_named(
                                 move init_builder,
                                 package_name,
                                 @lin_raw[0..safe_lin],
@@ -138,11 +173,11 @@ public machine push_single_named_app_case(
                             );
                             |byte_arena|::buffer_close(move lin_buffer);
                             match add_res {
-                                |ocreq|::OcreqMultiBuilderStepOutcome::Failed { builder as kept } -> {
-                                    |ocreq|::ocreq_multi_builder_close(move kept);
-                                    |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                                |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Failed { builder as kept } -> {
+                                    |compiler_request|::compiler_request_multi_builder_close(move kept);
+                                    |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                                 },
-                                |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as ready } ->
+                                |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Ok { builder as ready } ->
                                     finish_builder_into_case_list(move list, label, move ready, 0u32, 2u32, has_expected, expected_exit)
                             }
                         }
@@ -153,25 +188,26 @@ public machine push_single_named_app_case(
 }
 
 public machine push_anonymous_root_case_with_build(
-    list: |case_table|::OcreqCaseList,
+    list: |case_table|::CompilerRequestCaseList,
     label: @[u8],
     build_mode: u32,
     snapshot_count: u32,
     snapshot_bytes: @[u8],
     has_expected: bool8,
     expected_exit: u64
-) -> |case_table|::OcreqCaseListStepOutcome
+) -> |case_table|::CompilerRequestCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable core_c: [u8; 32];
     mutable default_d: [u8; 32];
-    |ocreq|::fill_repeated_32(@mutable core_c, 67u8);
-    |ocreq|::fill_repeated_32(@mutable default_d, 68u8);
-    let outcome: |case_table|::OcreqCaseListStepOutcome = match |ocreq|::ocreq_multi_builder_open() {
-        |ocreq|::OcreqMultiBuilderOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
-        |ocreq|::OcreqMultiBuilderOpenOutcome::Ok { builder as init_builder } ->
-            match |ocreq|::ocreq_multi_builder_add_package(
+    |compiler_request|::fill_repeated_32(@mutable core_c, 67u8);
+    |compiler_request|::fill_repeated_32(@mutable default_d, 68u8);
+    let outcome: |case_table|::CompilerRequestCaseListStepOutcome = match |compiler_request|::compiler_request_multi_builder_open() {
+        |compiler_request|::CompilerRequestMultiBuilderOpenOutcome::Failed -> |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list },
+        |compiler_request|::CompilerRequestMultiBuilderOpenOutcome::Ok { builder as init_builder } ->
+            match |compiler_request|::compiler_request_multi_builder_add_package(
                     move init_builder,
                     2u32,
                     build_mode,
@@ -187,11 +223,11 @@ public machine push_anonymous_root_case_with_build(
                     snapshot_count,
                     snapshot_bytes
                 ) {
-                |ocreq|::OcreqMultiBuilderStepOutcome::Failed { builder as kept } -> {
-                    |ocreq|::ocreq_multi_builder_close(move kept);
-                    |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Failed { builder as kept } -> {
+                    |compiler_request|::compiler_request_multi_builder_close(move kept);
+                    |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                 },
-                |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as ready } ->
+                |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Ok { builder as ready } ->
                     finish_builder_into_case_list(move list, label, move ready, 0u32, 2u32, has_expected, expected_exit)
             }
     };
@@ -199,21 +235,22 @@ public machine push_anonymous_root_case_with_build(
 }
 
 public machine push_anonymous_root_case(
-    list: |case_table|::OcreqCaseList,
+    list: |case_table|::CompilerRequestCaseList,
     label: @[u8],
     snapshot_count: u32,
     snapshot_bytes: @[u8],
     has_expected: bool8,
     expected_exit: u64
-) -> |case_table|::OcreqCaseListStepOutcome
+) -> |case_table|::CompilerRequestCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     push_anonymous_root_case_with_build(move list, label, 2u32, snapshot_count, snapshot_bytes, has_expected, expected_exit)
 }
 
 public machine push_pkg_with_anon_root_case(
-    list: |case_table|::OcreqCaseList,
+    list: |case_table|::CompilerRequestCaseList,
     label: @[u8],
     pkg_name: @[u8],
     pkg_member: @[u8],
@@ -229,34 +266,35 @@ public machine push_pkg_with_anon_root_case(
     second_edge_alias: @[u8],
     has_expected: bool8,
     expected_exit: u64
-) -> |case_table|::OcreqCaseListStepOutcome
+) -> |case_table|::CompilerRequestCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable digest_11: [u8; 32];
     mutable core_c: [u8; 32];
     mutable default_d: [u8; 32];
     fill_ws_11(@mutable digest_11);
-    |ocreq|::fill_repeated_32(@mutable core_c, 67u8);
-    |ocreq|::fill_repeated_32(@mutable default_d, 68u8);
-    let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(64u64) {
-        |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
+    |compiler_request|::fill_repeated_32(@mutable core_c, 67u8);
+    |compiler_request|::fill_repeated_32(@mutable default_d, 68u8);
+    let outcome: |case_table|::CompilerRequestCaseListStepOutcome = match |byte_arena|::buffer_open(64u64) {
+        |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list },
         |byte_arena|::BufferOpenOutcome::Ok { buffer as lin_init } ->
             match push_ws_lineage_bytes(move lin_init, @digest_11[..], pkg_member) {
                 |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |byte_arena|::buffer_close(move kept);
-                    |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                    |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                 },
                 |byte_arena|::BufferGrowOutcome::Ok { buffer as lin_buffer } ->
-                    match |ocreq|::ocreq_multi_builder_open() {
-                        |ocreq|::OcreqMultiBuilderOpenOutcome::Failed -> {
+                    match |compiler_request|::compiler_request_multi_builder_open() {
+                        |compiler_request|::CompilerRequestMultiBuilderOpenOutcome::Failed -> {
                             |byte_arena|::buffer_close(move lin_buffer);
-                            |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                            |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                         },
-                        |ocreq|::OcreqMultiBuilderOpenOutcome::Ok { builder as builder0 } -> {
+                        |compiler_request|::CompilerRequestMultiBuilderOpenOutcome::Ok { builder as builder0 } -> {
                             let lin_raw: @[u8] = |pages|::as_slice::<u8>(@lin_buffer.run);
                             let safe_lin: u64 = |byte_arena|::min_u64(lin_buffer.length, lin_raw.length);
-                            let step0: |ocreq|::OcreqMultiBuilderStepOutcome = |ocreq|::ocreq_multi_builder_add_default_named(
+                            let step0: |compiler_request|::CompilerRequestMultiBuilderStepOutcome = |compiler_request|::compiler_request_multi_builder_add_default_named(
                                 move builder0,
                                 pkg_name,
                                 @lin_raw[0..safe_lin],
@@ -271,12 +309,12 @@ public machine push_pkg_with_anon_root_case(
                             );
                             |byte_arena|::buffer_close(move lin_buffer);
                             match step0 {
-                                |ocreq|::OcreqMultiBuilderStepOutcome::Failed { builder as kept } -> {
-                                    |ocreq|::ocreq_multi_builder_close(move kept);
-                                    |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                                |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Failed { builder as kept } -> {
+                                    |compiler_request|::compiler_request_multi_builder_close(move kept);
+                                    |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                                 },
-                                |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as builder1 } ->
-                                    match |ocreq|::ocreq_multi_builder_add_package(
+                                |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Ok { builder as builder1 } ->
+                                    match |compiler_request|::compiler_request_multi_builder_add_package(
                                             move builder1,
                                             2u32,
                                             2u32,
@@ -292,11 +330,11 @@ public machine push_pkg_with_anon_root_case(
                                             root_snapshot_count,
                                             root_snapshot_bytes
                                         ) {
-                                        |ocreq|::OcreqMultiBuilderStepOutcome::Failed { builder as kept } -> {
-                                            |ocreq|::ocreq_multi_builder_close(move kept);
-                                            |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                                        |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Failed { builder as kept } -> {
+                                            |compiler_request|::compiler_request_multi_builder_close(move kept);
+                                            |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                                         },
-                                        |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as builder2 } ->
+                                        |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Ok { builder as builder2 } ->
                                             append_edges_and_finish(
                                                 move list,
                                                 label,
@@ -318,9 +356,9 @@ public machine push_pkg_with_anon_root_case(
     outcome
 
     machine append_edges_and_finish(
-        list: |case_table|::OcreqCaseList,
+        list: |case_table|::CompilerRequestCaseList,
         label: @[u8],
-        builder: |ocreq|::OcreqMultiBuilder,
+        builder: |compiler_request|::CompilerRequestMultiBuilder,
         edge_count: u32,
         first_edge_scope: u32,
         first_edge_alias: @[u8],
@@ -328,46 +366,48 @@ public machine push_pkg_with_anon_root_case(
         second_edge_alias: @[u8],
         has_expected: bool8,
         expected_exit: u64
-    ) -> |case_table|::OcreqCaseListStepOutcome
+    ) -> |case_table|::CompilerRequestCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |case_table|::OcreqCaseListStepOutcome = match edge_count >= 1u32 {
+        crashes? Abort
+    {
+        let outcome: |case_table|::CompilerRequestCaseListStepOutcome = match edge_count >= 1u32 {
             false -> step_second_edge(move list, label, move builder, edge_count, second_edge_scope, second_edge_alias, has_expected, expected_exit),
             true ->
-                match |ocreq|::ocreq_multi_builder_add_edge(move builder, 1u32, first_edge_scope, first_edge_alias, 0u32) {
-                    |ocreq|::OcreqMultiBuilderStepOutcome::Failed { builder as kept } -> {
-                        |ocreq|::ocreq_multi_builder_close(move kept);
-                        |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                match |compiler_request|::compiler_request_multi_builder_add_edge(move builder, 1u32, first_edge_scope, first_edge_alias, 0u32) {
+                    |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Failed { builder as kept } -> {
+                        |compiler_request|::compiler_request_multi_builder_close(move kept);
+                        |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                     },
-                    |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as builder1 } ->
+                    |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Ok { builder as builder1 } ->
                         step_second_edge(move list, label, move builder1, edge_count, second_edge_scope, second_edge_alias, has_expected, expected_exit)
                 }
         };
         outcome
 
         machine step_second_edge(
-            list: |case_table|::OcreqCaseList,
+            list: |case_table|::CompilerRequestCaseList,
             label: @[u8],
-            builder1: |ocreq|::OcreqMultiBuilder,
+            builder1: |compiler_request|::CompilerRequestMultiBuilder,
             edge_count: u32,
             second_edge_scope: u32,
             second_edge_alias: @[u8],
             has_expected: bool8,
             expected_exit: u64
-        ) -> |case_table|::OcreqCaseListStepOutcome
+        ) -> |case_table|::CompilerRequestCaseListStepOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
-            let outcome: |case_table|::OcreqCaseListStepOutcome = match edge_count >= 2u32 {
+            crashes? Abort
+        {
+            let outcome: |case_table|::CompilerRequestCaseListStepOutcome = match edge_count >= 2u32 {
                 false -> finish_builder_into_case_list(move list, label, move builder1, 1u32, 2u32, has_expected, expected_exit),
                 true ->
-                    match |ocreq|::ocreq_multi_builder_add_edge(move builder1, 1u32, second_edge_scope, second_edge_alias, 0u32) {
-                        |ocreq|::OcreqMultiBuilderStepOutcome::Failed { builder as kept } -> {
-                            |ocreq|::ocreq_multi_builder_close(move kept);
-                            |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                    match |compiler_request|::compiler_request_multi_builder_add_edge(move builder1, 1u32, second_edge_scope, second_edge_alias, 0u32) {
+                        |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Failed { builder as kept } -> {
+                            |compiler_request|::compiler_request_multi_builder_close(move kept);
+                            |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                         },
-                        |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as ready } ->
+                        |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Ok { builder as ready } ->
                             finish_builder_into_case_list(move list, label, move ready, 1u32, 2u32, has_expected, expected_exit)
                     }
             };
@@ -383,7 +423,8 @@ public machine replace_all_into_buffer(
 ) -> |byte_arena|::BufferOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_arena|::BufferOpenOutcome = match |byte_arena|::buffer_open(original.length +| replacement.length +| 64u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> |byte_arena|::BufferOpenOutcome::Failed,
         |byte_arena|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
@@ -405,7 +446,8 @@ public machine replace_first_into_buffer(
 ) -> |byte_arena|::BufferOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_arena|::BufferOpenOutcome = match |byte_arena|::buffer_open(original.length +| replacement.length +| 64u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> |byte_arena|::BufferOpenOutcome::Failed,
         |byte_arena|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
@@ -425,7 +467,8 @@ public machine push_indexed_padding(
 ) -> |byte_arena|::BufferOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_arena|::BufferOpenOutcome = match |byte_arena|::buffer_open(original.length +| 32768u64 +| 16u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> |byte_arena|::BufferOpenOutcome::Failed,
         |byte_arena|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
@@ -448,7 +491,7 @@ public machine push_indexed_padding(
 }
 
 public machine push_two_pkg_sorted_case(
-    list: |case_table|::OcreqCaseList,
+    list: |case_table|::CompilerRequestCaseList,
     label: @[u8],
     app_lineage: @[u8],
     app_member: @[u8],
@@ -466,17 +509,22 @@ public machine push_two_pkg_sorted_case(
     second_alias: @[u8],
     has_expected: bool8,
     expected_exit: u64
-) -> |case_table|::OcreqCaseListStepOutcome
+) -> |case_table|::CompilerRequestCaseListStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable app_key: [u8; 32];
     mutable sup_key: [u8; 32];
-    let ok: bool8 = |ocreq|::blake3_package_key("app", app_lineage, @mutable app_key) && |ocreq|::blake3_package_key(sup_name, sup_lineage, @mutable sup_key);
-    let outcome: |case_table|::OcreqCaseListStepOutcome = match ok {
-        false -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
+    let ok: bool8 = |compiler_request|::blake3_package_key("app", app_lineage, @mutable app_key) && |compiler_request|::blake3_package_key(
+        sup_name,
+        sup_lineage,
+        @mutable sup_key
+    );
+    let outcome: |case_table|::CompilerRequestCaseListStepOutcome = match ok {
+        false -> |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list },
         true -> {
-            let app_first: bool8 = |ocreq|::compare_digest_32(@app_key[..], @sup_key[..]) <= 0i32;
+            let app_first: bool8 = |compiler_request|::compare_digest_32(@app_key[..], @sup_key[..]) <= 0i32;
             let root_index: u32 = match app_first {
                 true -> 0u32,
                 false -> 1u32
@@ -485,12 +533,13 @@ public machine push_two_pkg_sorted_case(
                 true -> 1u32,
                 false -> 0u32
             };
-            match |ocreq|::ocreq_multi_builder_open() {
-                |ocreq|::OcreqMultiBuilderOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
-                |ocreq|::OcreqMultiBuilderOpenOutcome::Ok { builder as builder0 } ->
+            match |compiler_request|::compiler_request_multi_builder_open() {
+                |compiler_request|::CompilerRequestMultiBuilderOpenOutcome::Failed ->
+                    |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list },
+                |compiler_request|::CompilerRequestMultiBuilderOpenOutcome::Ok { builder as builder0 } ->
                     match app_first {
                         true ->
-                            match |ocreq|::ocreq_multi_builder_add_default_named(
+                            match |compiler_request|::compiler_request_multi_builder_add_default_named(
                                     move builder0,
                                     "app",
                                     app_lineage,
@@ -503,12 +552,12 @@ public machine push_two_pkg_sorted_case(
                                     app_snaps_count,
                                     app_snaps_bytes
                                 ) {
-                                |ocreq|::OcreqMultiBuilderStepOutcome::Failed { builder as kept } -> {
-                                    |ocreq|::ocreq_multi_builder_close(move kept);
-                                    |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                                |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Failed { builder as kept } -> {
+                                    |compiler_request|::compiler_request_multi_builder_close(move kept);
+                                    |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                                 },
-                                |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as builder1 } ->
-                                    match |ocreq|::ocreq_multi_builder_add_default_named(
+                                |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Ok { builder as builder1 } ->
+                                    match |compiler_request|::compiler_request_multi_builder_add_default_named(
                                             move builder1,
                                             sup_name,
                                             sup_lineage,
@@ -521,11 +570,11 @@ public machine push_two_pkg_sorted_case(
                                             sup_snaps_count,
                                             sup_snaps_bytes
                                         ) {
-                                        |ocreq|::OcreqMultiBuilderStepOutcome::Failed { builder as kept } -> {
-                                            |ocreq|::ocreq_multi_builder_close(move kept);
-                                            |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                                        |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Failed { builder as kept } -> {
+                                            |compiler_request|::compiler_request_multi_builder_close(move kept);
+                                            |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                                         },
-                                        |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as builder2 } ->
+                                        |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Ok { builder as builder2 } ->
                                             add_edges_and_emit(
                                                 move list,
                                                 label,
@@ -543,7 +592,7 @@ public machine push_two_pkg_sorted_case(
                                     }
                             },
                         false ->
-                            match |ocreq|::ocreq_multi_builder_add_default_named(
+                            match |compiler_request|::compiler_request_multi_builder_add_default_named(
                                     move builder0,
                                     sup_name,
                                     sup_lineage,
@@ -556,12 +605,12 @@ public machine push_two_pkg_sorted_case(
                                     sup_snaps_count,
                                     sup_snaps_bytes
                                 ) {
-                                |ocreq|::OcreqMultiBuilderStepOutcome::Failed { builder as kept } -> {
-                                    |ocreq|::ocreq_multi_builder_close(move kept);
-                                    |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                                |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Failed { builder as kept } -> {
+                                    |compiler_request|::compiler_request_multi_builder_close(move kept);
+                                    |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                                 },
-                                |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as builder1 } ->
-                                    match |ocreq|::ocreq_multi_builder_add_default_named(
+                                |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Ok { builder as builder1 } ->
+                                    match |compiler_request|::compiler_request_multi_builder_add_default_named(
                                             move builder1,
                                             "app",
                                             app_lineage,
@@ -574,11 +623,11 @@ public machine push_two_pkg_sorted_case(
                                             app_snaps_count,
                                             app_snaps_bytes
                                         ) {
-                                        |ocreq|::OcreqMultiBuilderStepOutcome::Failed { builder as kept } -> {
-                                            |ocreq|::ocreq_multi_builder_close(move kept);
-                                            |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                                        |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Failed { builder as kept } -> {
+                                            |compiler_request|::compiler_request_multi_builder_close(move kept);
+                                            |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                                         },
-                                        |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as builder2 } ->
+                                        |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Ok { builder as builder2 } ->
                                             add_edges_and_emit(
                                                 move list,
                                                 label,
@@ -602,9 +651,9 @@ public machine push_two_pkg_sorted_case(
     outcome
 
     machine add_edges_and_emit(
-        list: |case_table|::OcreqCaseList,
+        list: |case_table|::CompilerRequestCaseList,
         label: @[u8],
-        builder: |ocreq|::OcreqMultiBuilder,
+        builder: |compiler_request|::CompilerRequestMultiBuilder,
         root_index: u32,
         sup_index: u32,
         edge_count: u32,
@@ -614,28 +663,29 @@ public machine push_two_pkg_sorted_case(
         second_alias: @[u8],
         has_expected: bool8,
         expected_exit: u64
-    ) -> |case_table|::OcreqCaseListStepOutcome
+    ) -> |case_table|::CompilerRequestCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |case_table|::OcreqCaseListStepOutcome = match edge_count >= 1u32 {
+        crashes? Abort
+    {
+        let outcome: |case_table|::CompilerRequestCaseListStepOutcome = match edge_count >= 1u32 {
             false -> step_two(move list, label, move builder, root_index, sup_index, edge_count, second_scope, second_alias, has_expected, expected_exit),
             true ->
-                match |ocreq|::ocreq_multi_builder_add_edge(move builder, root_index, first_scope, first_alias, sup_index) {
-                    |ocreq|::OcreqMultiBuilderStepOutcome::Failed { builder as kept } -> {
-                        |ocreq|::ocreq_multi_builder_close(move kept);
-                        |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                match |compiler_request|::compiler_request_multi_builder_add_edge(move builder, root_index, first_scope, first_alias, sup_index) {
+                    |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Failed { builder as kept } -> {
+                        |compiler_request|::compiler_request_multi_builder_close(move kept);
+                        |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                     },
-                    |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as builder1 } ->
+                    |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Ok { builder as builder1 } ->
                         step_two(move list, label, move builder1, root_index, sup_index, edge_count, second_scope, second_alias, has_expected, expected_exit)
                 }
         };
         outcome
 
         machine step_two(
-            list: |case_table|::OcreqCaseList,
+            list: |case_table|::CompilerRequestCaseList,
             label: @[u8],
-            builder1: |ocreq|::OcreqMultiBuilder,
+            builder1: |compiler_request|::CompilerRequestMultiBuilder,
             root_index: u32,
             sup_index: u32,
             edge_count: u32,
@@ -643,19 +693,20 @@ public machine push_two_pkg_sorted_case(
             second_alias: @[u8],
             has_expected: bool8,
             expected_exit: u64
-        ) -> |case_table|::OcreqCaseListStepOutcome
+        ) -> |case_table|::CompilerRequestCaseListStepOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
-            let outcome: |case_table|::OcreqCaseListStepOutcome = match edge_count >= 2u32 {
+            crashes? Abort
+        {
+            let outcome: |case_table|::CompilerRequestCaseListStepOutcome = match edge_count >= 2u32 {
                 false -> finish_builder_into_case_list(move list, label, move builder1, root_index, 2u32, has_expected, expected_exit),
                 true ->
-                    match |ocreq|::ocreq_multi_builder_add_edge(move builder1, root_index, second_scope, second_alias, sup_index) {
-                        |ocreq|::OcreqMultiBuilderStepOutcome::Failed { builder as kept } -> {
-                            |ocreq|::ocreq_multi_builder_close(move kept);
-                            |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+                    match |compiler_request|::compiler_request_multi_builder_add_edge(move builder1, root_index, second_scope, second_alias, sup_index) {
+                        |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Failed { builder as kept } -> {
+                            |compiler_request|::compiler_request_multi_builder_close(move kept);
+                            |case_table|::CompilerRequestCaseListStepOutcome::Failed { list: move list }
                         },
-                        |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as ready } ->
+                        |compiler_request|::CompilerRequestMultiBuilderStepOutcome::Ok { builder as ready } ->
                             finish_builder_into_case_list(move list, label, move ready, root_index, 2u32, has_expected, expected_exit)
                     }
             };

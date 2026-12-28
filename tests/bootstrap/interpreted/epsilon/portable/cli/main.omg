@@ -5,7 +5,7 @@ use {compiler_cases}/sources.omg;
 use {gate_lib}/epsilon_syntax.omg;
 use {gate_lib}/epsilon_vectors.omg;
 use {gate_lib}/frames.omg as wire_frames;
-use {gate_lib}/ocreq.omg;
+use {gate_lib}/compiler_request.omg;
 use {gate_lib}/process.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -2015,7 +2015,7 @@ machine run_portable_gate(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as with_comp } ->
-                        match blocks? |sources|::read_repo_file(repo_root, "tests/bootstrap/conformance/omega/main_ocreq.epsilon", move with_comp) {
+                        match blocks? |sources|::read_repo_file(repo_root, "tests/bootstrap/conformance/omega/main_compiler_request.epsilon", move with_comp) {
                             |sources|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
                                 |byte_buffer|::buffer_close(move kept_buffer);
                                 false
@@ -2074,28 +2074,28 @@ machine run_portable_gate(
                                         false
                                     },
                                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as oc_init } -> {
-                                        let ocreq_res: |byte_buffer|::BufferGrowOutcome = |ocreq|::push_ocreq_request(
+                                        let compiler_request_res: |byte_buffer|::BufferGrowOutcome = |compiler_request|::push_compiler_request(
                                             move oc_init,
                                             @program_raw[0..prog_buffer.length],
                                             "program.omg"
                                         );
                                         |byte_buffer|::buffer_close(move prog_buffer);
-                                        match ocreq_res {
+                                        match compiler_request_res {
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                                                 |byte_buffer|::buffer_close(move kept_buffer);
                                                 false
                                             },
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as ocreq_buffer } -> {
+                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as compiler_request_buffer } -> {
                                                 let ok: bool8 = blocks? send_omega_to_reference(
                                                     repo_root,
                                                     work_dir,
                                                     eps_buffer,
                                                     guest_buffer,
-                                                    @ocreq_buffer,
+                                                    @compiler_request_buffer,
                                                     receipt_bytes,
                                                     timeout_seconds
                                                 );
-                                                |byte_buffer|::buffer_close(move ocreq_buffer);
+                                                |byte_buffer|::buffer_close(move compiler_request_buffer);
                                                 ok
                                             }
                                         }
@@ -2113,7 +2113,7 @@ machine run_portable_gate(
         work_dir: @[u8],
         eps_buffer: @|byte_buffer|::ByteBuffer,
         guest_buffer: @|byte_buffer|::ByteBuffer,
-        ocreq_buffer: @|byte_buffer|::ByteBuffer,
+        compiler_request_buffer: @|byte_buffer|::ByteBuffer,
         receipt_bytes: @[u8],
         timeout_seconds: u64
     ) -> bool8
@@ -2125,18 +2125,18 @@ machine run_portable_gate(
     {
         let epsilon_raw: @[u8] = |pages|::as_slice::<u8>(@eps_buffer.run);
         let guest_raw: @[u8] = |pages|::as_slice::<u8>(@guest_buffer.run);
-        let ocreq_raw: @[u8] = |pages|::as_slice::<u8>(@ocreq_buffer.run);
-        let outcome: bool8 = match eps_buffer.length <= epsilon_raw.length && guest_buffer.length <= guest_raw.length && ocreq_buffer.length <= ocreq_raw.length {
+        let compiler_request_raw: @[u8] = |pages|::as_slice::<u8>(@compiler_request_buffer.run);
+        let outcome: bool8 = match eps_buffer.length <= epsilon_raw.length && guest_buffer.length <= guest_raw.length && compiler_request_buffer.length <= compiler_request_raw.length {
             false -> false,
             true ->
-                match |byte_buffer|::buffer_open(eps_buffer.length +| guest_buffer.length +| ocreq_buffer.length +| 64u64) {
+                match |byte_buffer|::buffer_open(eps_buffer.length +| guest_buffer.length +| compiler_request_buffer.length +| 64u64) {
                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
                         match |wire_frames|::push_eereq_for_closure(
                                 move req_init,
                                 @epsilon_raw[0..eps_buffer.length],
                                 @guest_raw[0..guest_buffer.length],
-                                @ocreq_raw[0..ocreq_buffer.length]
+                                @compiler_request_raw[0..compiler_request_buffer.length]
                             ) {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                                 |byte_buffer|::buffer_close(move kept_buffer);
@@ -2242,7 +2242,7 @@ machine run_portable_gate(
                                                 false
                                             },
                                             true -> {
-                                                let ran: bool8 = blocks? |ocreq|::run_alpha_tape(
+                                                let ran: bool8 = blocks? |compiler_request|::run_alpha_tape(
                                                     repo_root,
                                                     @out_raw[5..out_res.stdout_buffer.length],
                                                     42i32,

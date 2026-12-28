@@ -1,7 +1,7 @@
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg;
 use {gate_lib}/frames.omg as wire_frames;
-use {gate_lib}/ocreq.omg;
+use {gate_lib}/compiler_request.omg;
 use {gate_lib}/process.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -22,7 +22,7 @@ data CliConfig {
     run_compiler_neg: bool8;
     all_units: bool8;
     controls_b: bool8;
-    omega_ocreq: bool8;
+    omega_compiler_request: bool8;
     emit_requests: bool8;
     timeout_seconds: u64;
     evaluator_path: |byte_buffer|::ByteBuffer;
@@ -176,7 +176,7 @@ machine parse_cli(
         run_compiler_neg: false,
         all_units: false,
         controls_b: false,
-        omega_ocreq: false,
+        omega_compiler_request: false,
         emit_requests: false,
         timeout_seconds: 0u64,
         evaluator_path: move empty_eval,
@@ -413,7 +413,7 @@ machine parse_cli(
                         run_compiler_neg,
                         all_units,
                         controls_b,
-                        omega_ocreq,
+                        omega_compiler_request,
                         emit_requests,
                         timeout_seconds,
                         evaluator_path,
@@ -430,7 +430,7 @@ machine parse_cli(
                                 run_compiler_neg: run_compiler_neg,
                                 all_units: all_units,
                                 controls_b: controls_b,
-                                omega_ocreq: omega_ocreq,
+                                omega_compiler_request: omega_compiler_request,
                                 emit_requests: emit_requests,
                                 timeout_seconds: timeout_seconds,
                                 evaluator_path: move kept_buffer,
@@ -446,7 +446,7 @@ machine parse_cli(
                                     run_compiler_neg: run_compiler_neg,
                                     all_units: all_units,
                                     controls_b: controls_b,
-                                    omega_ocreq: omega_ocreq,
+                                    omega_compiler_request: omega_compiler_request,
                                     emit_requests: emit_requests,
                                     timeout_seconds: timeout_seconds,
                                     evaluator_path: move updated_eval,
@@ -589,7 +589,7 @@ machine parse_cli(
                 {
                     mutable next_state: CliConfig = move initial_next_state;
 
-                    next_state.omega_ocreq = true;
+                    next_state.omega_compiler_request = true;
                     parse_loop(arg_index +| 1u64, move next_state)
                 }
             }
@@ -617,7 +617,7 @@ machine parse_cli(
                                         match |byte_buffer|::bytes_equal(arg_slice, "--controls-b") {
                                             true -> 5u8,
                                             false ->
-                                                match |byte_buffer|::bytes_equal(arg_slice, "--omega-ocreq") {
+                                                match |byte_buffer|::bytes_equal(arg_slice, "--omega-compiler-request") {
                                                     true -> 6u8,
                                                     false ->
                                                         match |byte_buffer|::bytes_equal(arg_slice, "--seconds") {
@@ -657,7 +657,7 @@ machine parse_cli(
             run_compiler_neg,
             all_units,
             controls_b,
-            omega_ocreq,
+            omega_compiler_request,
             emit_requests,
             timeout_seconds,
             evaluator_path,
@@ -673,7 +673,7 @@ machine parse_cli(
                     run_compiler_neg: run_compiler_neg,
                     all_units: all_units,
                     controls_b: controls_b,
-                    omega_ocreq: omega_ocreq,
+                    omega_compiler_request: omega_compiler_request,
                     emit_requests: emit_requests,
                     timeout_seconds: timeout_seconds,
                     evaluator_path: move evaluator_path,
@@ -689,7 +689,7 @@ machine parse_cli(
                         run_compiler_neg: run_compiler_neg,
                         all_units: all_units,
                         controls_b: controls_b,
-                        omega_ocreq: omega_ocreq,
+                        omega_compiler_request: omega_compiler_request,
                         emit_requests: dir_buffer.length > 0u64,
                         timeout_seconds: timeout_seconds,
                         evaluator_path: move evaluator_path,
@@ -1809,7 +1809,7 @@ machine run_compiler_mode(
                         false
                     },
                     true -> {
-                        let executed: bool8 = blocks? |ocreq|::run_alpha_tape(repo_root, @raw[6..outcome.stdout_buffer.length], 42i32, timeout_seconds);
+                        let executed: bool8 = blocks? |compiler_request|::run_alpha_tape(repo_root, @raw[6..outcome.stdout_buffer.length], 42i32, timeout_seconds);
                         |byte_buffer|::buffer_close(move outcome.stdout_buffer);
                         match executed {
                             true -> |console|::Console::write_line("streaming_parse --compiler-positive PASSED"),
@@ -1855,7 +1855,7 @@ machine run_omega_customer_case(
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as with_comp } -> {
                     let read_res: |sources|::ReadFileOutcome = match is_controls {
                         true -> blocks? |sources|::read_repo_file(repo_root, "tests/bootstrap/conformance/omega/matrix/controls_b.epsilon", move with_comp),
-                        false -> blocks? |sources|::read_repo_file(repo_root, "tests/bootstrap/conformance/omega/main_ocreq.epsilon", move with_comp)
+                        false -> blocks? |sources|::read_repo_file(repo_root, "tests/bootstrap/conformance/omega/main_compiler_request.epsilon", move with_comp)
                     };
                     match read_res {
                         |sources|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
@@ -1902,7 +1902,7 @@ machine run_omega_customer_case(
     {
         let stdin_res: |byte_buffer|::BufferGrowOutcome = match is_controls {
             true -> blocks? ok_stdin_passthrough(move stdin_init),
-            false -> blocks? load_program_ocreq(repo_root, move stdin_init)
+            false -> blocks? load_program_compiler_request(repo_root, move stdin_init)
         };
         let guest_raw: @[u8] = |pages|::as_slice::<u8>(@guest_buffer.run);
         let outcome: bool8 = match stdin_res {
@@ -1948,7 +1948,7 @@ machine run_omega_customer_case(
         |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer }
     }
 
-    machine load_program_ocreq(
+    machine load_program_compiler_request(
         repo_root: @[u8],
         output: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
@@ -1974,7 +1974,7 @@ machine run_omega_customer_case(
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                             },
                             true -> {
-                                let res: |byte_buffer|::BufferGrowOutcome = |ocreq|::push_ocreq_request(move output, @raw[0..prog_buffer.length], "program.omg");
+                                let res: |byte_buffer|::BufferGrowOutcome = |compiler_request|::push_compiler_request(move output, @raw[0..prog_buffer.length], "program.omg");
                                 |byte_buffer|::buffer_close(move prog_buffer);
                                 res
                             }
@@ -2083,11 +2083,11 @@ machine run_omega_customer_case(
                                     },
                                     true -> {
                                         |byte_buffer|::buffer_close(move outcome.stdout_buffer);
-                                        blocks? |ocreq|::run_alpha_tape(repo_root, expected_ctrl_tape, 42i32, timeout_seconds)
+                                        blocks? |compiler_request|::run_alpha_tape(repo_root, expected_ctrl_tape, 42i32, timeout_seconds)
                                     }
                                 },
                             false -> {
-                                let executed: bool8 = blocks? |ocreq|::run_alpha_tape(repo_root, @raw[5..outcome.stdout_buffer.length], 42i32, timeout_seconds);
+                                let executed: bool8 = blocks? |compiler_request|::run_alpha_tape(repo_root, @raw[5..outcome.stdout_buffer.length], 42i32, timeout_seconds);
                                 |byte_buffer|::buffer_close(move outcome.stdout_buffer);
                                 executed
                             }
@@ -2314,7 +2314,7 @@ public machine main()
                 },
             false -> {
                 let want_all: bool8 = !(config.run_parser || config.run_compiler_pos || config.run_compiler_neg);
-                let base_ok: bool8 = match config.controls_b || config.omega_ocreq {
+                let base_ok: bool8 = match config.controls_b || config.omega_compiler_request {
                     true -> blocks? ret_bool_blocking(true),
                     false -> {
                         let parser_ok: bool8 = match config.run_parser || want_all {
@@ -2364,7 +2364,7 @@ public machine main()
                     false -> blocks? ret_bool_blocking(base_ok),
                     true -> blocks? run_omega_customer_case(repo_root, work_dir, evaluator_path, closure_bytes, true, config.timeout_seconds)
                 };
-                match ctrl_ok && config.omega_ocreq {
+                match ctrl_ok && config.omega_compiler_request {
                     false -> blocks? ret_bool_blocking(ctrl_ok),
                     true -> blocks? run_omega_customer_case(repo_root, work_dir, evaluator_path, closure_bytes, false, config.timeout_seconds)
                 }

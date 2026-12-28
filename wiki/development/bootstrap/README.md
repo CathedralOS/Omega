@@ -562,7 +562,7 @@ measurements below use the preceding 899,660-byte constructor.
 
 | Run on the seed-built toolchain | Observed result |
 | --- | --- |
-| Same compiler library with the public OCREQ entry, Alpha and Linux Epsilon evaluators | Both compiled `machine main() -> u8 { 42 }` to the same 22-byte tape. It exited 42 on Alpha. Both reported a corrupted OCREQ identity at byte 3. |
+| Same compiler library with the public compiler request entry, Alpha and Linux Epsilon evaluators | Both compiled `machine main() -> u8 { 42 }` to the same 22-byte tape. It exited 42 on Alpha. Both reported a corrupted compiler request identity at byte 3. |
 | Compile the complete 899,660-byte Epsilon constructor to Delta | The construction-profile Linux compiler emitted 18,248,100 bytes in 107.71 CPU seconds. Module SHA-256 `cebf0bfe41ec3c29f1a40cb3fcf9ae126086e46ecd20cca593f5a2222e4e9901`. Attaching the storage runtime produced 18,344,798 bytes of Delta. |
 | Construction entry with a source view passed as its entry-unit number | The Linux Epsilon compiler returned `rejected 18 898277`. Its evaluator independently reported error 18 at the same call. |
 | Entire 305-unit product through the Linux Epsilon evaluator | The 4,894,583-byte sealed request exceeded the conformance input limit and returned host status 253. The construction profile accepted its extent. A same-size damaged header returned a 40-byte `EEOUT` refusal. The valid request reached the 1.5 GiB process guard with empty output. |
@@ -625,7 +625,7 @@ The Delta compiler translated that module and its storage runtime into
 26,367,941 bytes of Gamma (SHA-256 `718ee1a63a37ba76f314f860833bacc19ae58120eb1d404661ca1c4b318fb2be`).
 Both conformance hosts reached the 4 MiB output limit (status 254) on the
 same source. A bad final call produced type error 18 at byte 900,855 on
-both Alpha and Linux. [Public-entry receipts](source-audit.md#public-ocreq-on-alpha-and-linux) · [Construction replay](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#build-from-the-seed)
+both Alpha and Linux. [Public-entry receipts](source-audit.md#public-compiler-request-on-alpha-and-linux) · [Construction replay](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#build-from-the-seed)
 
 The seed-built Linux Omega constructor also compiled the complete, unchanged
 2,082-byte `request.omg` to a 2,071-byte Alpha tape that exited 42. Changing

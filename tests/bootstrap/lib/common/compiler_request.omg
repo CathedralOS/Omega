@@ -1,4 +1,4 @@
-// Shared OCREQ V1 framing, BLAKE3-256 commitments, PackageKeyIdentity,
+// Shared compiler request v1 framing, BLAKE3-256 commitments, PackageKeyIdentity,
 // multi-package request builder, Epsilon literal escaping, and Gamma backend
 // source assembly for `tests/bootstrap/` packages.
 
@@ -8,10 +8,10 @@ use {omega}/language/core/cryptography/blake3.omg as blake3_hash;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-public const OCREQ_SUBJECT_LIMIT: u64 = 201326592u64;
-public const OCREQ_INVOCATION_LIMIT: u64 = 1048576u64;
+public const COMPILER_REQUEST_SUBJECT_LIMIT: u64 = 201326592u64;
+public const COMPILER_REQUEST_INVOCATION_LIMIT: u64 = 1048576u64;
 
-public data OcreqMultiBuilder [linear] {
+public data CompilerRequestMultiBuilder [linear] {
     packages_buffer: |buffer_ops|::ByteBuffer;
     row_offsets_buffer: |buffer_ops|::ByteBuffer;
     edges_buffer: |buffer_ops|::ByteBuffer;
@@ -19,14 +19,14 @@ public data OcreqMultiBuilder [linear] {
     edge_count: u32;
 }
 
-public data OcreqMultiBuilderOpenOutcome {
-    case Ok(builder: OcreqMultiBuilder);
+public data CompilerRequestMultiBuilderOpenOutcome {
+    case Ok(builder: CompilerRequestMultiBuilder);
     case Failed;
 }
 
-public data OcreqMultiBuilderStepOutcome {
-    case Ok(builder: OcreqMultiBuilder);
-    case Failed(builder: OcreqMultiBuilder);
+public data CompilerRequestMultiBuilderStepOutcome {
+    case Ok(builder: CompilerRequestMultiBuilder);
+    case Failed(builder: CompilerRequestMultiBuilder);
 }
 
 public machine blake3_digest(
@@ -39,7 +39,7 @@ public machine blake3_digest(
     |buffer_ops|::copy_bytes(@mutable digest_output[..], 0u64, @computed_digest[..]);
 }
 
-public machine compute_ocreq_commitment(
+public machine compute_compiler_request_commitment(
     subject_bytes: @[u8],
     commitment_output: @mutable [u8; 32]
 )
@@ -62,11 +62,7 @@ public machine push_field(
 {
     let outcome: |buffer_ops|::BufferGrowOutcome = match payload.length > 0xFFFFFFFFu64 {
         true -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move buffer },
-        false ->
-            match |buffer_ops|::buffer_push_u32_le(move buffer, payload.length as u32) {
-                |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_length } -> |buffer_ops|::buffer_push_slice(move after_length, payload)
-            }
+        false -> grow_push_slice(|buffer_ops|::buffer_push_u32_le(move buffer, payload.length as u32), payload)
     };
     outcome
 }
@@ -79,10 +75,7 @@ public machine push_hash_field_be(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |buffer_ops|::BufferGrowOutcome = match |buffer_ops|::buffer_push_u64_be(move buffer, payload.length) {
-        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-        |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_length } -> |buffer_ops|::buffer_push_slice(move after_length, payload)
-    };
+    let outcome: |buffer_ops|::BufferGrowOutcome = grow_push_slice(|buffer_ops|::buffer_push_u64_be(move buffer, payload.length), payload);
     outcome
 }
 
@@ -100,25 +93,19 @@ public machine push_owner(
     let digests_valid: bool8 = core_digest.length == 32u64 && (build_mode != 2u32 || default_digest.length == 32u64);
     let outcome: |buffer_ops|::BufferGrowOutcome = match digests_valid {
         false -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move buffer },
-        true ->
-            match |buffer_ops|::buffer_push_u32_le(move buffer, owner_kind) {
+        true -> {
+            let grow_step_1_0: |buffer_ops|::BufferGrowOutcome = |buffer_ops|::buffer_push_u32_le(move buffer, owner_kind);
+            let grow_step_1_1: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move grow_step_1_0, build_mode);
+            let grow_step_1_2: |buffer_ops|::BufferGrowOutcome = grow_push_slice(move grow_step_1_1, core_digest);
+            match grow_step_1_2 {
                 |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_kind } ->
-                    match |buffer_ops|::buffer_push_u32_le(move after_kind, build_mode) {
-                        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                            |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                        |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_mode } ->
-                            match |buffer_ops|::buffer_push_slice(move after_mode, core_digest) {
-                                |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                    |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_core } ->
-                                    match build_mode == 2u32 {
-                                        false -> |buffer_ops|::BufferGrowOutcome::Ok { buffer: move after_core },
-                                        true -> |buffer_ops|::buffer_push_slice(move after_core, default_digest)
-                                    }
-                            }
+                |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_core } ->
+                    match build_mode == 2u32 {
+                        false -> |buffer_ops|::BufferGrowOutcome::Ok { buffer: move after_core },
+                        true -> |buffer_ops|::buffer_push_slice(move after_core, default_digest)
                     }
             }
+        }
     };
     outcome
 }
@@ -230,36 +217,26 @@ public machine push_invocation_custom(
     crashes? Trap
     crashes? Abort
 {
-    let invalid_input: bool8 = subject_bytes.length > OCREQ_SUBJECT_LIMIT || (has_commitment_override && commitment_override.length != 32u64);
+    let invalid_input: bool8 = subject_bytes.length > COMPILER_REQUEST_SUBJECT_LIMIT || (has_commitment_override && commitment_override.length != 32u64);
     let outcome: |buffer_ops|::BufferGrowOutcome = match invalid_input {
         true -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move output_buffer },
         false -> {
             mutable commitment_digest: [u8; 32];
             match has_commitment_override {
                 true -> |buffer_ops|::copy_bytes(@mutable commitment_digest[..], 0u64, commitment_override),
-                false -> compute_ocreq_commitment(subject_bytes, @mutable commitment_digest)
+                false -> compute_compiler_request_commitment(subject_bytes, @mutable commitment_digest)
             };
-            match |buffer_ops|::buffer_push_u32_le(move output_buffer, product_tag) {
-                |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_product } ->
-                    match push_field(move after_product, target_profile) {
-                        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                            |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                        |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_target } ->
-                            match |buffer_ops|::buffer_push_u32_le(move after_target, 0u32) {
-                                |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                    |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_reserved } ->
-                                    |buffer_ops|::buffer_push_slice(move after_reserved, @commitment_digest[..])
-                            }
-                    }
-            }
+
+            let grow_step_2_0: |buffer_ops|::BufferGrowOutcome = |buffer_ops|::buffer_push_u32_le(move output_buffer, product_tag);
+            let grow_step_2_1: |buffer_ops|::BufferGrowOutcome = grow_push_field(move grow_step_2_0, target_profile);
+            let grow_step_2_2: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move grow_step_2_1, 0u32);
+            grow_push_slice(move grow_step_2_2, @commitment_digest[..])
         }
     };
     outcome
 }
 
-public machine wrap_ocreq_subject(
+public machine wrap_compiler_request_subject(
     output_buffer: |buffer_ops|::ByteBuffer,
     subject_bytes: @[u8]
 ) -> |buffer_ops|::BufferGrowOutcome
@@ -268,10 +245,10 @@ public machine wrap_ocreq_subject(
     crashes? Abort
 {
     let empty_override: [u8; 32];
-    wrap_ocreq_subject_custom(move output_buffer, subject_bytes, 4u32, "alpha_bootstrap", false, @empty_override[..])
+    wrap_compiler_request_subject_custom(move output_buffer, subject_bytes, 4u32, "alpha_bootstrap", false, @empty_override[..])
 }
 
-public machine wrap_ocreq_subject_custom(
+public machine wrap_compiler_request_subject_custom(
     output_buffer: |buffer_ops|::ByteBuffer,
     subject_bytes: @[u8],
     product_tag: u32,
@@ -283,7 +260,7 @@ public machine wrap_ocreq_subject_custom(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |buffer_ops|::BufferGrowOutcome = match subject_bytes.length > OCREQ_SUBJECT_LIMIT {
+    let outcome: |buffer_ops|::BufferGrowOutcome = match subject_bytes.length > COMPILER_REQUEST_SUBJECT_LIMIT {
         true -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move output_buffer },
         false ->
             match |buffer_ops|::buffer_open(target_profile.length +| 64u64) {
@@ -304,7 +281,7 @@ public machine wrap_ocreq_subject_custom(
                         |buffer_ops|::BufferGrowOutcome::Ok { buffer as invocation_buffer } -> {
                             let invocation_raw: @[u8] = |pages|::as_slice::<u8>(@invocation_buffer.run);
                             let invocation_length: u64 = |buffer_ops|::min_u64(invocation_buffer.length, invocation_raw.length);
-                            match invocation_length <= OCREQ_INVOCATION_LIMIT {
+                            match invocation_length <= COMPILER_REQUEST_INVOCATION_LIMIT {
                                 false -> {
                                     |buffer_ops|::buffer_close(move invocation_buffer);
                                     |buffer_ops|::BufferGrowOutcome::Failed { buffer: move output_buffer }
@@ -336,28 +313,22 @@ public machine wrap_ocreq_subject_custom(
     {
         let outcome: |buffer_ops|::BufferGrowOutcome = match subject_bytes.length > 0xFFFFFFFFu64 || invocation_bytes.length > 0xFFFFFFFFu64 {
             true -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move output_buffer },
-            false ->
-                match |buffer_ops|::buffer_push_slice(move output_buffer, "OCREQ\x01\x00\x00") {
+            false -> {
+                let grow_step_3_0: |buffer_ops|::BufferGrowOutcome = |buffer_ops|::buffer_push_slice(move output_buffer, "OCREQ\x01\x00\x00");
+                let grow_step_3_1: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move grow_step_3_0, subject_bytes.length as u32);
+                let grow_step_3_2: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move grow_step_3_1, invocation_bytes.length as u32);
+                match grow_step_3_2 {
                     |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_magic } ->
-                        match |buffer_ops|::buffer_push_u32_le(move after_magic, subject_bytes.length as u32) {
-                            |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_subject_length } ->
-                                match |buffer_ops|::buffer_push_u32_le(move after_subject_length, invocation_bytes.length as u32) {
-                                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                        |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_invocation_length } ->
-                                        |buffer_ops|::buffer_push_two(move after_invocation_length, subject_bytes, invocation_bytes)
-                                }
-                        }
+                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_invocation_length } ->
+                        |buffer_ops|::buffer_push_two(move after_invocation_length, subject_bytes, invocation_bytes)
                 }
+            }
         };
         outcome
     }
 }
 
-public machine push_ocreq_request(
+public machine push_compiler_request(
     output_buffer: |buffer_ops|::ByteBuffer,
     source_bytes: @[u8],
     snapshot_path: @[u8],
@@ -392,7 +363,7 @@ public machine push_ocreq_request(
                 |buffer_ops|::BufferGrowOutcome::Ok { buffer as subject_buffer } -> {
                     let subject_raw: @[u8] = |pages|::as_slice::<u8>(@subject_buffer.run);
                     let subject_length: u64 = |buffer_ops|::min_u64(subject_buffer.length, subject_raw.length);
-                    let framed: |buffer_ops|::BufferGrowOutcome = wrap_ocreq_subject(move output_buffer, @subject_raw[0..subject_length]);
+                    let framed: |buffer_ops|::BufferGrowOutcome = wrap_compiler_request_subject(move output_buffer, @subject_raw[0..subject_length]);
                     |buffer_ops|::buffer_close(move subject_buffer);
                     framed
                 }
@@ -463,23 +434,15 @@ public machine push_ocreq_request(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: |buffer_ops|::BufferGrowOutcome = match |buffer_ops|::buffer_push_u32_le(move buffer, 1u32) {
+        let grow_step_4_0: |buffer_ops|::BufferGrowOutcome = |buffer_ops|::buffer_push_u32_le(move buffer, 1u32);
+        let grow_step_4_1: |buffer_ops|::BufferGrowOutcome = grow_push_owner(move grow_step_4_0, 1u32, 2u32, @core_digest[..], @build_digest[..]);
+        let grow_step_4_2: |buffer_ops|::BufferGrowOutcome = grow_push_field(move grow_step_4_1, "program");
+        let outcome: |buffer_ops|::BufferGrowOutcome = match grow_step_4_2 {
             |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_count } ->
-                match push_owner(move after_count, 1u32, 2u32, @core_digest[..], @build_digest[..]) {
+            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_name } ->
+                match push_lineage_field(move after_name, has_custom_lineage, custom_lineage_field) {
                     |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_owner } ->
-                        match push_field(move after_owner, "program") {
-                            |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_name } ->
-                                match push_lineage_field(move after_name, has_custom_lineage, custom_lineage_field) {
-                                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                        |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_lineage } ->
-                                        append_snapshot_and_tail(move after_lineage, source_bytes, snapshot_path)
-                                }
-                        }
+                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_lineage } -> append_snapshot_and_tail(move after_lineage, source_bytes, snapshot_path)
                 }
         };
         outcome
@@ -498,25 +461,11 @@ public machine push_ocreq_request(
             0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8
         ];
         let trailing_root_footer: [u8; 12] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8];
-        let outcome: |buffer_ops|::BufferGrowOutcome = match |buffer_ops|::buffer_push_slice(move buffer, @empty_fields_and_header[..]) {
-            |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_header } ->
-                match push_field(move after_header, snapshot_path) {
-                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_path } ->
-                        match |buffer_ops|::buffer_push_u32_le(move after_path, 0u32) {
-                            |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_executable } ->
-                                match push_field(move after_executable, source_bytes) {
-                                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                        |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_source } ->
-                                        |buffer_ops|::buffer_push_slice(move after_source, @trailing_root_footer[..])
-                                }
-                        }
-                }
-        };
+        let grow_step_5_0: |buffer_ops|::BufferGrowOutcome = |buffer_ops|::buffer_push_slice(move buffer, @empty_fields_and_header[..]);
+        let grow_step_5_1: |buffer_ops|::BufferGrowOutcome = grow_push_field(move grow_step_5_0, snapshot_path);
+        let grow_step_5_2: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move grow_step_5_1, 0u32);
+        let grow_step_5_3: |buffer_ops|::BufferGrowOutcome = grow_push_field(move grow_step_5_2, source_bytes);
+        let outcome: |buffer_ops|::BufferGrowOutcome = grow_push_slice(move grow_step_5_3, @trailing_root_footer[..]);
         outcome
     }
 }
@@ -623,18 +572,11 @@ public machine blake3_package_key(
                 let repository_end: u64 = take_u32_field_end(payload, owner_end);
                 match repository_end == payload.length && repository_end >= owner_end + 4u64 {
                     false -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move buffer },
-                    true ->
-                        match push_hash_field_be(move buffer, "github") {
-                            |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_kind } ->
-                                match push_hash_field_be(move after_kind, @payload[5u64..owner_end]) {
-                                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                        |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_owner } ->
-                                        push_hash_field_be(move after_owner, @payload[owner_end + 4u64..repository_end])
-                                }
-                        }
+                    true -> {
+                        let grow_step_6_0: |buffer_ops|::BufferGrowOutcome = push_hash_field_be(move buffer, "github");
+                        let grow_step_6_1: |buffer_ops|::BufferGrowOutcome = grow_push_hash_field_be(move grow_step_6_0, @payload[5u64..owner_end]);
+                        grow_push_hash_field_be(move grow_step_6_1, @payload[owner_end + 4u64..repository_end])
+                    }
                 }
             }
         };
@@ -652,11 +594,7 @@ public machine blake3_package_key(
         let path_end: u64 = take_u32_field_end(payload, 1u64);
         let outcome: |buffer_ops|::BufferGrowOutcome = match path_end == payload.length && path_end >= 5u64 {
             false -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move buffer },
-            true ->
-                match push_hash_field_be(move buffer, "gitlab") {
-                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_kind } -> push_hash_field_be(move after_kind, @payload[5u64..path_end])
-                }
+            true -> grow_push_hash_field_be(push_hash_field_be(move buffer, "gitlab"), @payload[5u64..path_end])
         };
         outcome
     }
@@ -676,18 +614,11 @@ public machine blake3_package_key(
                 let path_end: u64 = take_u32_field_end(payload, 33u64);
                 match path_end == payload.length && path_end >= 37u64 {
                     false -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move buffer },
-                    true ->
-                        match push_hash_field_be(move buffer, kind_tag) {
-                            |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_kind } ->
-                                match push_hash_field_be(move after_kind, @payload[1u64..33u64]) {
-                                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                        |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_digest } ->
-                                        push_hash_field_be(move after_digest, @payload[37u64..path_end])
-                                }
-                        }
+                    true -> {
+                        let grow_step_7_0: |buffer_ops|::BufferGrowOutcome = push_hash_field_be(move buffer, kind_tag);
+                        let grow_step_7_1: |buffer_ops|::BufferGrowOutcome = grow_push_hash_field_be(move grow_step_7_0, @payload[1u64..33u64]);
+                        grow_push_hash_field_be(move grow_step_7_1, @payload[37u64..path_end])
+                    }
                 }
             }
         };
@@ -713,17 +644,15 @@ public machine blake3_package_key(
                 };
                 match transport_tag.length > 0u64 {
                     false -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move buffer },
-                    true ->
-                        match push_hash_field_be(move buffer, "git") {
+                    true -> {
+                        let grow_step_8_0: |buffer_ops|::BufferGrowOutcome = push_hash_field_be(move buffer, "git");
+                        let grow_step_8_1: |buffer_ops|::BufferGrowOutcome = grow_push_hash_field_be(move grow_step_8_0, transport_tag);
+                        match grow_step_8_1 {
                             |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                 |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_kind } ->
-                                match push_hash_field_be(move after_kind, transport_tag) {
-                                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                        |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_transport } -> append_git_user(move after_transport, payload, 2u64)
-                                }
+                            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_transport } -> append_git_user(move after_transport, payload, 2u64)
                         }
+                    }
                 }
             }
         };
@@ -843,6 +772,211 @@ public machine blake3_package_key(
     }
 }
 
+public machine grow_push_byte(
+    outcome: |buffer_ops|::BufferGrowOutcome,
+    byte_value: u8
+) -> |buffer_ops|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let next_outcome: |buffer_ops|::BufferGrowOutcome = match outcome {
+        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |buffer_ops|::BufferGrowOutcome::Ok { buffer as active_buffer } -> |buffer_ops|::buffer_push_byte(move active_buffer, byte_value)
+    };
+    next_outcome
+}
+
+public machine grow_push_u32_le(
+    outcome: |buffer_ops|::BufferGrowOutcome,
+    value: u32
+) -> |buffer_ops|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let next_outcome: |buffer_ops|::BufferGrowOutcome = match outcome {
+        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |buffer_ops|::BufferGrowOutcome::Ok { buffer as active_buffer } -> |buffer_ops|::buffer_push_u32_le(move active_buffer, value)
+    };
+    next_outcome
+}
+
+public machine grow_push_slice(
+    outcome: |buffer_ops|::BufferGrowOutcome,
+    payload: @[u8]
+) -> |buffer_ops|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let next_outcome: |buffer_ops|::BufferGrowOutcome = match outcome {
+        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |buffer_ops|::BufferGrowOutcome::Ok { buffer as active_buffer } -> |buffer_ops|::buffer_push_slice(move active_buffer, payload)
+    };
+    next_outcome
+}
+
+public machine grow_push_u16_le(
+    outcome: |buffer_ops|::BufferGrowOutcome,
+    value: u16
+) -> |buffer_ops|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let next_outcome: |buffer_ops|::BufferGrowOutcome = match outcome {
+        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |buffer_ops|::BufferGrowOutcome::Ok { buffer as active_buffer } -> |buffer_ops|::buffer_push_u16_le(move active_buffer, value)
+    };
+    next_outcome
+}
+
+public machine grow_push_field(
+    outcome: |buffer_ops|::BufferGrowOutcome,
+    payload: @[u8]
+) -> |buffer_ops|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let next_outcome: |buffer_ops|::BufferGrowOutcome = match outcome {
+        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |buffer_ops|::BufferGrowOutcome::Ok { buffer as active_buffer } -> push_field(move active_buffer, payload)
+    };
+    next_outcome
+}
+
+public machine grow_push_hash_field_be(
+    outcome: |buffer_ops|::BufferGrowOutcome,
+    payload: @[u8]
+) -> |buffer_ops|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let next_outcome: |buffer_ops|::BufferGrowOutcome = match outcome {
+        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |buffer_ops|::BufferGrowOutcome::Ok { buffer as active_buffer } -> push_hash_field_be(move active_buffer, payload)
+    };
+    next_outcome
+}
+
+public machine grow_push_owner(
+    outcome: |buffer_ops|::BufferGrowOutcome,
+    owner_kind: u32,
+    build_mode: u32,
+    core_digest: @[u8],
+    default_digest: @[u8]
+) -> |buffer_ops|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let next_outcome: |buffer_ops|::BufferGrowOutcome = match outcome {
+        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |buffer_ops|::BufferGrowOutcome::Ok { buffer as active_buffer } -> push_owner(move active_buffer, owner_kind, build_mode, core_digest, default_digest)
+    };
+    next_outcome
+}
+
+public machine push_workspace_lineage(
+    buffer: |buffer_ops|::ByteBuffer,
+    workspace_digest: @[u8],
+    member_path: @[u8]
+) -> |buffer_ops|::BufferGrowOutcome
+    requires workspace_digest.length == 32u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let step_tag: |buffer_ops|::BufferGrowOutcome = |buffer_ops|::buffer_push_byte(move buffer, 3u8);
+    let step_digest: |buffer_ops|::BufferGrowOutcome = grow_push_slice(move step_tag, workspace_digest);
+    grow_push_field(move step_digest, member_path)
+}
+
+public machine push_edge_record(
+    buffer: |buffer_ops|::ByteBuffer,
+    requester_index: u32,
+    scope_tag: u32,
+    alias_bytes: @[u8],
+    target_index: u32
+) -> |buffer_ops|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let step_requester: |buffer_ops|::BufferGrowOutcome = |buffer_ops|::buffer_push_u32_le(move buffer, requester_index);
+    let step_scope: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move step_requester, scope_tag);
+    let step_alias: |buffer_ops|::BufferGrowOutcome = grow_push_field(move step_scope, alias_bytes);
+    grow_push_u32_le(move step_alias, target_index)
+}
+
+public machine grow_push_edge(
+    outcome: |buffer_ops|::BufferGrowOutcome,
+    requester_index: u32,
+    scope_tag: u32,
+    alias_bytes: @[u8],
+    target_index: u32
+) -> |buffer_ops|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let next_outcome: |buffer_ops|::BufferGrowOutcome = match outcome {
+        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |buffer_ops|::BufferGrowOutcome::Ok { buffer as active_buffer } ->
+            push_edge_record(move active_buffer, requester_index, scope_tag, alias_bytes, target_index)
+    };
+    next_outcome
+}
+
+public machine push_slices(
+    buffer: |buffer_ops|::ByteBuffer,
+    slices: @[@[u8]]
+) -> |buffer_ops|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    loop (move buffer, slices, 0u64)
+
+    machine loop(
+        active_buffer: |buffer_ops|::ByteBuffer,
+        slices: @[@[u8]],
+        slice_index: u64
+    ) -> |buffer_ops|::BufferGrowOutcome
+        requires slice_index <= slices.length
+        terminates by slices.length - slice_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        transition slice_index < slices.length {
+            false -> |buffer_ops|::BufferGrowOutcome::Ok { buffer: move active_buffer },
+            true -> advance(move active_buffer, slices, slice_index)
+        }
+
+        machine advance(
+            active_buffer: |buffer_ops|::ByteBuffer,
+            slices: @[@[u8]],
+            slice_index: u64
+        ) -> |buffer_ops|::BufferGrowOutcome
+            requires slice_index < slices.length
+            terminates by slices.length - slice_index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+        {
+            let step: |buffer_ops|::BufferGrowOutcome = |buffer_ops|::buffer_push_slice(move active_buffer, slices[slice_index]);
+            transition step {
+                |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |buffer_ops|::BufferGrowOutcome::Ok { buffer as next_buffer } -> loop (move next_buffer, slices, slice_index + 1u64)
+            }
+        }
+    }
+}
+
 public machine push_snapshot_dir(
     buffer: |buffer_ops|::ByteBuffer,
     entry_path: @[u8]
@@ -851,11 +985,8 @@ public machine push_snapshot_dir(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |buffer_ops|::BufferGrowOutcome = match |buffer_ops|::buffer_push_u32_le(move buffer, 1u32) {
-        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-        |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_kind } -> push_field(move after_kind, entry_path)
-    };
-    outcome
+    let step_kind: |buffer_ops|::BufferGrowOutcome = |buffer_ops|::buffer_push_u32_le(move buffer, 1u32);
+    grow_push_field(move step_kind, entry_path)
 }
 
 public machine push_snapshot_file(
@@ -868,20 +999,10 @@ public machine push_snapshot_file(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |buffer_ops|::BufferGrowOutcome = match |buffer_ops|::buffer_push_u32_le(move buffer, 2u32) {
-        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-        |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_kind } ->
-            match push_field(move after_kind, entry_path) {
-                |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_path } ->
-                    match |buffer_ops|::buffer_push_u32_le(move after_path, executable_flag) {
-                        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                            |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                        |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_executable } -> push_field(move after_executable, content_bytes)
-                    }
-            }
-    };
-    outcome
+    let step_kind: |buffer_ops|::BufferGrowOutcome = |buffer_ops|::buffer_push_u32_le(move buffer, 2u32);
+    let step_path: |buffer_ops|::BufferGrowOutcome = grow_push_field(move step_kind, entry_path);
+    let step_executable: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move step_path, executable_flag);
+    grow_push_field(move step_executable, content_bytes)
 }
 
 public machine push_snapshot_symlink(
@@ -893,41 +1014,135 @@ public machine push_snapshot_symlink(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |buffer_ops|::BufferGrowOutcome = match |buffer_ops|::buffer_push_u32_le(move buffer, 3u32) {
-        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-        |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_kind } ->
-            match push_field(move after_kind, entry_path) {
-                |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_path } -> push_field(move after_path, target_path)
-            }
-    };
-    outcome
+    let step_kind: |buffer_ops|::BufferGrowOutcome = |buffer_ops|::buffer_push_u32_le(move buffer, 3u32);
+    let step_path: |buffer_ops|::BufferGrowOutcome = grow_push_field(move step_kind, entry_path);
+    grow_push_field(move step_path, target_path)
 }
 
-public machine ocreq_multi_builder_open(
-) -> OcreqMultiBuilderOpenOutcome
+public machine grow_push_snapshot_dir(
+    outcome: |buffer_ops|::BufferGrowOutcome,
+    entry_path: @[u8]
+) -> |buffer_ops|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    let outcome: OcreqMultiBuilderOpenOutcome = match |buffer_ops|::buffer_open(4096u64) {
-        |buffer_ops|::BufferOpenOutcome::Failed -> OcreqMultiBuilderOpenOutcome::Failed,
+    let next_outcome: |buffer_ops|::BufferGrowOutcome = match outcome {
+        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |buffer_ops|::BufferGrowOutcome::Ok { buffer as active_buffer } -> push_snapshot_dir(move active_buffer, entry_path)
+    };
+    next_outcome
+}
+
+public machine grow_push_snapshot_file(
+    outcome: |buffer_ops|::BufferGrowOutcome,
+    entry_path: @[u8],
+    executable_flag: u32,
+    content_bytes: @[u8]
+) -> |buffer_ops|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let next_outcome: |buffer_ops|::BufferGrowOutcome = match outcome {
+        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |buffer_ops|::BufferGrowOutcome::Ok { buffer as active_buffer } -> push_snapshot_file(move active_buffer, entry_path, executable_flag, content_bytes)
+    };
+    next_outcome
+}
+
+public machine grow_push_snapshot_symlink(
+    outcome: |buffer_ops|::BufferGrowOutcome,
+    entry_path: @[u8],
+    target_path: @[u8]
+) -> |buffer_ops|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let next_outcome: |buffer_ops|::BufferGrowOutcome = match outcome {
+        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |buffer_ops|::BufferGrowOutcome::Ok { buffer as active_buffer } -> push_snapshot_symlink(move active_buffer, entry_path, target_path)
+    };
+    next_outcome
+}
+
+public machine push_snapshot_files(
+    buffer: |buffer_ops|::ByteBuffer,
+    file_paths: @[@[u8]],
+    file_bodies: @[@[u8]]
+) -> |buffer_ops|::BufferGrowOutcome
+    requires file_paths.length == file_bodies.length
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    loop (move buffer, file_paths, file_bodies, 0u64)
+
+    machine loop(
+        active_buffer: |buffer_ops|::ByteBuffer,
+        file_paths: @[@[u8]],
+        file_bodies: @[@[u8]],
+        entry_index: u64
+    ) -> |buffer_ops|::BufferGrowOutcome
+        requires file_paths.length == file_bodies.length
+        requires entry_index <= file_paths.length
+        terminates by file_paths.length - entry_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        transition entry_index < file_paths.length {
+            false -> |buffer_ops|::BufferGrowOutcome::Ok { buffer: move active_buffer },
+            true -> advance(move active_buffer, file_paths, file_bodies, entry_index)
+        }
+
+        machine advance(
+            active_buffer: |buffer_ops|::ByteBuffer,
+            file_paths: @[@[u8]],
+            file_bodies: @[@[u8]],
+            entry_index: u64
+        ) -> |buffer_ops|::BufferGrowOutcome
+            requires file_paths.length == file_bodies.length
+            requires entry_index < file_paths.length
+            terminates by file_paths.length - entry_index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+        {
+            let step: |buffer_ops|::BufferGrowOutcome = push_snapshot_file(move active_buffer, file_paths[entry_index], 0u32, file_bodies[entry_index]);
+            transition step {
+                |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |buffer_ops|::BufferGrowOutcome::Ok { buffer as next_buffer } -> loop (move next_buffer, file_paths, file_bodies, entry_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine compiler_request_multi_builder_open(
+) -> CompilerRequestMultiBuilderOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: CompilerRequestMultiBuilderOpenOutcome = match |buffer_ops|::buffer_open(4096u64) {
+        |buffer_ops|::BufferOpenOutcome::Failed -> CompilerRequestMultiBuilderOpenOutcome::Failed,
         |buffer_ops|::BufferOpenOutcome::Ok { buffer as packages_buffer } ->
             match |buffer_ops|::buffer_open(4096u64) {
                 |buffer_ops|::BufferOpenOutcome::Failed -> {
                     |buffer_ops|::buffer_close(move packages_buffer);
-                    OcreqMultiBuilderOpenOutcome::Failed
+                    CompilerRequestMultiBuilderOpenOutcome::Failed
                 },
                 |buffer_ops|::BufferOpenOutcome::Ok { buffer as row_offsets_buffer } ->
                     match |buffer_ops|::buffer_open(4096u64) {
                         |buffer_ops|::BufferOpenOutcome::Failed -> {
                             |buffer_ops|::buffer_close(move row_offsets_buffer);
                             |buffer_ops|::buffer_close(move packages_buffer);
-                            OcreqMultiBuilderOpenOutcome::Failed
+                            CompilerRequestMultiBuilderOpenOutcome::Failed
                         },
                         |buffer_ops|::BufferOpenOutcome::Ok { buffer as edges_buffer } ->
-                            OcreqMultiBuilderOpenOutcome::Ok {
-                                builder: OcreqMultiBuilder {
+                            CompilerRequestMultiBuilderOpenOutcome::Ok {
+                                builder: CompilerRequestMultiBuilder {
                                     packages_buffer: move packages_buffer,
                                     row_offsets_buffer: move row_offsets_buffer,
                                     edges_buffer: move edges_buffer,
@@ -941,8 +1156,8 @@ public machine ocreq_multi_builder_open(
     outcome
 }
 
-public machine ocreq_multi_builder_close(
-    builder: OcreqMultiBuilder
+public machine compiler_request_multi_builder_close(
+    builder: CompilerRequestMultiBuilder
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -953,8 +1168,8 @@ public machine ocreq_multi_builder_close(
     |buffer_ops|::buffer_close(move builder.edges_buffer);
 }
 
-public machine ocreq_multi_builder_row_offset(
-    builder: @OcreqMultiBuilder,
+public machine compiler_request_multi_builder_row_offset(
+    builder: @CompilerRequestMultiBuilder,
     row_index: u64
 ) -> u64
     reaches none
@@ -969,8 +1184,8 @@ public machine ocreq_multi_builder_row_offset(
     }
 }
 
-public machine ocreq_multi_builder_add_package(
-    builder: OcreqMultiBuilder,
+public machine compiler_request_multi_builder_add_package(
+    builder: CompilerRequestMultiBuilder,
     owner_kind: u32,
     build_mode: u32,
     core_digest: @[u8],
@@ -984,17 +1199,17 @@ public machine ocreq_multi_builder_add_package(
     package_role: u32,
     snapshot_count: u32,
     snapshot_entries: @[u8]
-) -> OcreqMultiBuilderStepOutcome
+) -> CompilerRequestMultiBuilderStepOutcome
     requires core_digest.length == 32u64 && default_digest.length == 32u64
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
     let row_offset: u64 = 20u64 +| builder.packages_buffer.length;
-    let outcome: OcreqMultiBuilderStepOutcome = match |buffer_ops|::buffer_push_u64_le(move builder.row_offsets_buffer, row_offset) {
+    let outcome: CompilerRequestMultiBuilderStepOutcome = match |buffer_ops|::buffer_push_u64_le(move builder.row_offsets_buffer, row_offset) {
         |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_offsets } ->
-            OcreqMultiBuilderStepOutcome::Failed {
-                builder: OcreqMultiBuilder {
+            CompilerRequestMultiBuilderStepOutcome::Failed {
+                builder: CompilerRequestMultiBuilder {
                     packages_buffer: move builder.packages_buffer,
                     row_offsets_buffer: move kept_offsets,
                     edges_buffer: move builder.edges_buffer,
@@ -1020,8 +1235,8 @@ public machine ocreq_multi_builder_add_package(
                     snapshot_entries
                 ) {
                 |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_packages } ->
-                    OcreqMultiBuilderStepOutcome::Failed {
-                        builder: OcreqMultiBuilder {
+                    CompilerRequestMultiBuilderStepOutcome::Failed {
+                        builder: CompilerRequestMultiBuilder {
                             packages_buffer: move kept_packages,
                             row_offsets_buffer: move next_offsets,
                             edges_buffer: move builder.edges_buffer,
@@ -1030,8 +1245,8 @@ public machine ocreq_multi_builder_add_package(
                         }
                     },
                 |buffer_ops|::BufferGrowOutcome::Ok { buffer as next_packages } ->
-                    OcreqMultiBuilderStepOutcome::Ok {
-                        builder: OcreqMultiBuilder {
+                    CompilerRequestMultiBuilderStepOutcome::Ok {
+                        builder: CompilerRequestMultiBuilder {
                             packages_buffer: move next_packages,
                             row_offsets_buffer: move next_offsets,
                             edges_buffer: move builder.edges_buffer,
@@ -1069,43 +1284,20 @@ public machine ocreq_multi_builder_add_package(
             |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_owner } ->
                 match owner_kind == 1u32 {
                     false -> append_role_and_snapshots(move after_owner, package_role, snapshot_count, snapshot_entries),
-                    true ->
-                        match push_field(move after_owner, package_name) {
+                    true -> {
+                        let grow_step_9_0: |buffer_ops|::BufferGrowOutcome = push_field(move after_owner, package_name);
+                        let grow_step_9_1: |buffer_ops|::BufferGrowOutcome = grow_push_field(move grow_step_9_0, lineage_payload);
+                        let grow_step_9_2: |buffer_ops|::BufferGrowOutcome = grow_push_field(move grow_step_9_1, revision_bytes);
+                        let grow_step_9_3: |buffer_ops|::BufferGrowOutcome = grow_push_field(move grow_step_9_2, tree_bytes);
+                        let grow_step_9_4: |buffer_ops|::BufferGrowOutcome = grow_push_field(move grow_step_9_3, content_bytes);
+                        let grow_step_9_5: |buffer_ops|::BufferGrowOutcome = grow_push_field(move grow_step_9_4, member_bytes);
+                        match grow_step_9_5 {
                             |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                 |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_name } ->
-                                match push_field(move after_name, lineage_payload) {
-                                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                        |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_lineage } ->
-                                        match push_field(move after_lineage, revision_bytes) {
-                                            |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                                |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_revision } ->
-                                                match push_field(move after_revision, tree_bytes) {
-                                                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                                        |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_tree } ->
-                                                        match push_field(move after_tree, content_bytes) {
-                                                            |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                                                |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                                            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_content } ->
-                                                                match push_field(move after_content, member_bytes) {
-                                                                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                                                        |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                                                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_member } ->
-                                                                        append_role_and_snapshots(
-                                                                            move after_member,
-                                                                            package_role,
-                                                                            snapshot_count,
-                                                                            snapshot_entries
-                                                                        )
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
+                            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_member } ->
+                                append_role_and_snapshots(move after_member, package_role, snapshot_count, snapshot_entries)
                         }
+                    }
                 }
         };
         outcome
@@ -1121,20 +1313,15 @@ public machine ocreq_multi_builder_add_package(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: |buffer_ops|::BufferGrowOutcome = match |buffer_ops|::buffer_push_u32_le(move buffer, package_role) {
-            |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_role } ->
-                match |buffer_ops|::buffer_push_u32_le(move after_role, snapshot_count) {
-                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_count } -> |buffer_ops|::buffer_push_slice(move after_count, snapshot_entries)
-                }
-        };
+        let grow_step_10_0: |buffer_ops|::BufferGrowOutcome = |buffer_ops|::buffer_push_u32_le(move buffer, package_role);
+        let grow_step_10_1: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move grow_step_10_0, snapshot_count);
+        let outcome: |buffer_ops|::BufferGrowOutcome = grow_push_slice(move grow_step_10_1, snapshot_entries);
         outcome
     }
 }
 
-public machine ocreq_multi_builder_add_default_named(
-    builder: OcreqMultiBuilder,
+public machine compiler_request_multi_builder_add_default_named(
+    builder: CompilerRequestMultiBuilder,
     package_name: @[u8],
     lineage_payload: @[u8],
     revision_bytes: @[u8],
@@ -1145,7 +1332,7 @@ public machine ocreq_multi_builder_add_default_named(
     build_mode: u32,
     snapshot_count: u32,
     snapshot_entries: @[u8]
-) -> OcreqMultiBuilderStepOutcome
+) -> CompilerRequestMultiBuilderStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
@@ -1154,7 +1341,7 @@ public machine ocreq_multi_builder_add_default_named(
     mutable default_digest: [u8; 32];
     fill_repeated_32(@mutable core_digest, 67u8);
     fill_repeated_32(@mutable default_digest, 68u8);
-    ocreq_multi_builder_add_package(
+    compiler_request_multi_builder_add_package(
         move builder,
         1u32,
         build_mode,
@@ -1172,21 +1359,21 @@ public machine ocreq_multi_builder_add_default_named(
     )
 }
 
-public machine ocreq_multi_builder_add_edge(
-    builder: OcreqMultiBuilder,
+public machine compiler_request_multi_builder_add_edge(
+    builder: CompilerRequestMultiBuilder,
     requester_index: u32,
     edge_scope: u32,
     alias_bytes: @[u8],
     target_index: u32
-) -> OcreqMultiBuilderStepOutcome
+) -> CompilerRequestMultiBuilderStepOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    let outcome: OcreqMultiBuilderStepOutcome = match push_edge(move builder.edges_buffer, requester_index, edge_scope, alias_bytes, target_index) {
+    let outcome: CompilerRequestMultiBuilderStepOutcome = match push_edge(move builder.edges_buffer, requester_index, edge_scope, alias_bytes, target_index) {
         |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_edges } ->
-            OcreqMultiBuilderStepOutcome::Failed {
-                builder: OcreqMultiBuilder {
+            CompilerRequestMultiBuilderStepOutcome::Failed {
+                builder: CompilerRequestMultiBuilder {
                     packages_buffer: move builder.packages_buffer,
                     row_offsets_buffer: move builder.row_offsets_buffer,
                     edges_buffer: move kept_edges,
@@ -1195,8 +1382,8 @@ public machine ocreq_multi_builder_add_edge(
                 }
             },
         |buffer_ops|::BufferGrowOutcome::Ok { buffer as next_edges } ->
-            OcreqMultiBuilderStepOutcome::Ok {
-                builder: OcreqMultiBuilder {
+            CompilerRequestMultiBuilderStepOutcome::Ok {
+                builder: CompilerRequestMultiBuilder {
                     packages_buffer: move builder.packages_buffer,
                     row_offsets_buffer: move builder.row_offsets_buffer,
                     edges_buffer: move next_edges,
@@ -1218,24 +1405,15 @@ public machine ocreq_multi_builder_add_edge(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: |buffer_ops|::BufferGrowOutcome = match |buffer_ops|::buffer_push_u32_le(move buffer, requester_index) {
-            |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_requester } ->
-                match |buffer_ops|::buffer_push_u32_le(move after_requester, edge_scope) {
-                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_scope } ->
-                        match push_field(move after_scope, alias_bytes) {
-                            |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_alias } -> |buffer_ops|::buffer_push_u32_le(move after_alias, target_index)
-                        }
-                }
-        };
+        let grow_step_11_0: |buffer_ops|::BufferGrowOutcome = |buffer_ops|::buffer_push_u32_le(move buffer, requester_index);
+        let grow_step_11_1: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move grow_step_11_0, edge_scope);
+        let grow_step_11_2: |buffer_ops|::BufferGrowOutcome = grow_push_field(move grow_step_11_1, alias_bytes);
+        let outcome: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move grow_step_11_2, target_index);
         outcome
     }
 }
 
-public machine ocreq_multi_finish_slices(
+public machine compiler_request_multi_finish_slices(
     package_count: u32,
     packages_slice: @[u8],
     edge_count: u32,
@@ -1263,7 +1441,7 @@ public machine ocreq_multi_finish_slices(
                 |buffer_ops|::BufferGrowOutcome::Ok { buffer as subject_buffer } -> {
                     let subject_raw: @[u8] = |pages|::as_slice::<u8>(@subject_buffer.run);
                     let subject_length: u64 = |buffer_ops|::min_u64(subject_buffer.length, subject_raw.length);
-                    let framed: |buffer_ops|::BufferGrowOutcome = wrap_ocreq_subject_custom(
+                    let framed: |buffer_ops|::BufferGrowOutcome = wrap_compiler_request_subject_custom(
                         move output_buffer,
                         @subject_raw[0..subject_length],
                         product_tag,
@@ -1291,36 +1469,18 @@ public machine ocreq_multi_finish_slices(
         crashes? Trap
         crashes? Abort
     {
-        let outcome: |buffer_ops|::BufferGrowOutcome = match |buffer_ops|::buffer_push_u32_le(move buffer, package_count) {
-            |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_package_count } ->
-                match |buffer_ops|::buffer_push_slice(move after_package_count, packages_slice) {
-                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_packages } ->
-                        match |buffer_ops|::buffer_push_u32_le(move after_packages, edge_count) {
-                            |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_edge_count } ->
-                                match |buffer_ops|::buffer_push_slice(move after_edge_count, edges_slice) {
-                                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                        |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_edges } ->
-                                        match |buffer_ops|::buffer_push_u32_le(move after_edges, root_package) {
-                                            |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                                |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                            |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_root } ->
-                                                |buffer_ops|::buffer_push_u32_le(move after_root, root_role)
-                                        }
-                                }
-                        }
-                }
-        };
+        let grow_step_12_0: |buffer_ops|::BufferGrowOutcome = |buffer_ops|::buffer_push_u32_le(move buffer, package_count);
+        let grow_step_12_1: |buffer_ops|::BufferGrowOutcome = grow_push_slice(move grow_step_12_0, packages_slice);
+        let grow_step_12_2: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move grow_step_12_1, edge_count);
+        let grow_step_12_3: |buffer_ops|::BufferGrowOutcome = grow_push_slice(move grow_step_12_2, edges_slice);
+        let grow_step_12_4: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move grow_step_12_3, root_package);
+        let outcome: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move grow_step_12_4, root_role);
         outcome
     }
 }
 
-public machine ocreq_multi_builder_finish(
-    builder: @OcreqMultiBuilder,
+public machine compiler_request_multi_builder_finish(
+    builder: @CompilerRequestMultiBuilder,
     root_package: u32,
     root_role: u32,
     product_tag: u32,
@@ -1337,7 +1497,7 @@ public machine ocreq_multi_builder_finish(
     let edges_raw: @[u8] = |pages|::as_slice::<u8>(@builder.edges_buffer.run);
     let packages_length: u64 = |buffer_ops|::min_u64(builder.packages_buffer.length, packages_raw.length);
     let edges_length: u64 = |buffer_ops|::min_u64(builder.edges_buffer.length, edges_raw.length);
-    ocreq_multi_finish_slices(
+    compiler_request_multi_finish_slices(
         builder.package_count,
         @packages_raw[0..packages_length],
         builder.edge_count,
@@ -1630,22 +1790,15 @@ public machine push_delta_request(
 {
     let outcome: |buffer_ops|::BufferGrowOutcome = match subject_bytes.length > 0xFFFFFFFFu64 {
         true -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move output_buffer },
-        false ->
-            match |buffer_ops|::buffer_push_slice(move output_buffer, "DCREQ\x01\x00\x00") {
+        false -> {
+            let grow_step_13_0: |buffer_ops|::BufferGrowOutcome = |buffer_ops|::buffer_push_slice(move output_buffer, "DCREQ\x01\x00\x00");
+            let grow_step_13_1: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move grow_step_13_0, profile);
+            let grow_step_13_2: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move grow_step_13_1, subject_bytes.length as u32);
+            match grow_step_13_2 {
                 |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_magic } ->
-                    match |buffer_ops|::buffer_push_u32_le(move after_magic, profile) {
-                        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                            |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                        |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_profile } ->
-                            match |buffer_ops|::buffer_push_u32_le(move after_profile, subject_bytes.length as u32) {
-                                |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                    |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_length } ->
-                                    |buffer_ops|::buffer_push_two(move after_length, subject_bytes, support_bytes)
-                            }
-                    }
+                |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_length } -> |buffer_ops|::buffer_push_two(move after_length, subject_bytes, support_bytes)
             }
+        }
     };
     outcome
 }
@@ -1663,32 +1816,17 @@ public machine push_eereq_with_digest(
 {
     let outcome: |buffer_ops|::BufferGrowOutcome = match source_bytes.length > 0xFFFFFFFFu64 || stdin_bytes.length > 0xFFFFFFFFu64 {
         true -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move output_buffer },
-        false ->
-            match |buffer_ops|::buffer_push_slice(move output_buffer, "EEREQ\x01\x00\x00") {
+        false -> {
+            let grow_step_14_0: |buffer_ops|::BufferGrowOutcome = |buffer_ops|::buffer_push_slice(move output_buffer, "EEREQ\x01\x00\x00");
+            let grow_step_14_1: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move grow_step_14_0, 1u32);
+            let grow_step_14_2: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move grow_step_14_1, source_bytes.length as u32);
+            let grow_step_14_3: |buffer_ops|::BufferGrowOutcome = grow_push_u32_le(move grow_step_14_2, stdin_bytes.length as u32);
+            let grow_step_14_4: |buffer_ops|::BufferGrowOutcome = grow_push_slice(move grow_step_14_3, closure_digest);
+            match grow_step_14_4 {
                 |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_magic } ->
-                    match |buffer_ops|::buffer_push_u32_le(move after_magic, 1u32) {
-                        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                            |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                        |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_profile } ->
-                            match |buffer_ops|::buffer_push_u32_le(move after_profile, source_bytes.length as u32) {
-                                |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                    |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_source_length } ->
-                                    match |buffer_ops|::buffer_push_u32_le(move after_source_length, stdin_bytes.length as u32) {
-                                        |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                            |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                        |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_stdin_length } ->
-                                            match |buffer_ops|::buffer_push_slice(move after_stdin_length, closure_digest) {
-                                                |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                                    |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                                |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_digest } ->
-                                                    |buffer_ops|::buffer_push_two(move after_digest, source_bytes, stdin_bytes)
-                                            }
-                                    }
-                            }
-                    }
+                |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_digest } -> |buffer_ops|::buffer_push_two(move after_digest, source_bytes, stdin_bytes)
             }
+        }
     };
     outcome
 }
@@ -1737,10 +1875,7 @@ public machine push_delta_bytes_literal(
         let outcome: |buffer_ops|::BufferGrowOutcome = match |buffer_ops|::buffer_push_slice(move output_buffer, "(bytes_single ") {
             |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_open } ->
-                match |buffer_ops|::buffer_push_u64_decimal(move after_open, byte_value as u64) {
-                    |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buffer_ops|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                    |buffer_ops|::BufferGrowOutcome::Ok { buffer as after_digit } -> |buffer_ops|::buffer_push_byte(move after_digit, 41u8)
-                }
+                grow_push_byte(|buffer_ops|::buffer_push_u64_decimal(move after_open, byte_value as u64), 41u8)
         };
         outcome
     }

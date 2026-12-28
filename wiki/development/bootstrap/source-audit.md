@@ -210,11 +210,11 @@ therefore change which implementation is cheaper to run.
 
 These runs use fixed revisions. The four host/target tests predate the 729,482-byte keyword-table evaluator. The wire tape exercises one Omega product; the complete Omega-in-Omega rebuild is still open.
 
-## Public OCREQ on Alpha and Linux
+## Public compiler request on Alpha and Linux
 
-The same Epsilon-written Omega compiler ran on the fixed Alpha seed and on Linux x86-64. Each compiled `machine main() -> u8 { 42 }` through the public OCREQ entry. Both emitted the same 22-byte Alpha tape, which exited 42 on the seed with empty stdout and stderr. Replacing byte 3 of the OCREQ marker with `!` made both report that exact byte. [Public compiler entry at #4634](https://github.com/CathedralOS/Omega/blob/f552e5b8274d73b1435d803a15b1743e581b81e1/tests/bootstrap/conformance/omega/main_ocreq.epsilon)
+The same Epsilon-written Omega compiler ran on the fixed Alpha seed and on Linux x86-64. Each compiled `machine main() -> u8 { 42 }` through the public compiler request entry. Both emitted the same 22-byte Alpha tape, which exited 42 on the seed with empty stdout and stderr. Replacing byte 3 of the compiler request marker with `!` made both report that exact byte. [Public compiler entry at #4634](https://github.com/CathedralOS/Omega/blob/f552e5b8274d73b1435d803a15b1743e581b81e1/tests/bootstrap/conformance/omega/main_ocreq.epsilon)
 
-| OCREQ input | Full Epsilon observation on both hosts | SHA-256 of observation |
+| compiler request input | Full Epsilon observation on both hosts | SHA-256 of observation |
 | --- | --- | --- |
 | Valid, 188 bytes | 27 bytes · guest exit 0 and tape | `405b922ca60e8bc110ec662ee5aee0353bb3d4c2ca4a7fce5d8ade1bbdef23bd` |
 | Bad identity, 188 bytes | 45 bytes · guest exit 1 and malformed OCOUT at byte 3 | `abab215911641d6d1035806c9c9102da44a4e896514be94aca2252b1054c3868` |
@@ -224,7 +224,7 @@ All four evaluator processes exited 0 with empty stderr. Their complete observat
 <details>
 <summary>Host identities, request digests and replay</summary>
 
-At `f552e5b8274d73b1435d803a15b1743e581b81e1`, the packed Omega compiler library plus public entry was 901,333 bytes, SHA-256 `07fed33d92c9ab84c910726e9184dda526d9961271ed1936ac32cac1d05775f8`. The valid OCREQ digest was `4cd8ca519b2e3519ccb19c25ba9ab773be14e465d0472fe90c077c2e906d6d0b` and the changed one was `bd3c30f4994808c730ed3c5d4083ff312e559cbf62c8f541997a2379ac85e9a1`. Both outer EEREQs used wire profile 1. Each bound the Delta library of its own evaluator.
+At `f552e5b8274d73b1435d803a15b1743e581b81e1`, the packed Omega compiler library plus public entry was 901,333 bytes, SHA-256 `07fed33d92c9ab84c910726e9184dda526d9961271ed1936ac32cac1d05775f8`. The valid compiler request digest was `4cd8ca519b2e3519ccb19c25ba9ab773be14e465d0472fe90c077c2e906d6d0b` and the changed one was `bd3c30f4994808c730ed3c5d4083ff312e559cbf62c8f541997a2379ac85e9a1`. Both outer EEREQs used wire profile 1. Each bound the Delta library of its own evaluator.
 
 | Evaluator | Packed library SHA-256 | Executable SHA-256 |
 | --- | --- | --- |
@@ -243,9 +243,9 @@ At the #4634 checkout root, set `EVALUATOR` to the absolute path of either execu
 ```sh
 work=$(mktemp -d)
 "$OMEGA_XTASK_BIN" source-closure bootstrap/omega/compiler/omega_compiler.epsilon.sources "$work/library"
-cat "$work/library" tests/bootstrap/conformance/omega/main_ocreq.epsilon > "$work/public"
+cat "$work/library" tests/bootstrap/conformance/omega/main_compiler_request.epsilon > "$work/public"
 (cd "$EVAL_TREE" && "$OMEGA_XTASK_BIN" source-closure bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources "$work/evaluator-library")
-# Frame OCREQ V1 for tests/bootstrap/conformance/omega/program.omg and wrap in EEREQ
+# Frame compiler request v1 for tests/bootstrap/conformance/omega/program.omg and wrap in EEREQ
 # using omega build --build-dir "$work/check-cli" tests/bootstrap/conformance/check/build.omg
 # (or frame_epsilon_request from tests/bootstrap/lib/compiled/requests.omg), then stamp via seed_env.sh:
 for name in valid bad-identity; do
