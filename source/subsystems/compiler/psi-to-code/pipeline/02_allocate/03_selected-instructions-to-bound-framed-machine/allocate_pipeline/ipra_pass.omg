@@ -75,6 +75,8 @@ public data StreamIpraSession [linear] {
     rec_insts: |dynamic_buffer|::DynamicBuffer<|ipra|::IpraInstRecordDesc>;
     rec_ops: |dynamic_buffer|::DynamicBuffer<|ipra|::IpraOperandDesc>;
     rec_homes: |dynamic_buffer|::DynamicBuffer<u16>;
+    unit_reads: [|ipra|::UnitMask128; 64];
+    unit_writes: [|ipra|::UnitMask128; 64];
 }
 
 public data StreamIpraSessionOutcome {
@@ -99,7 +101,9 @@ public machine release_stream_ipra_session(
         dense_valid,
         rec_insts,
         rec_ops,
-        rec_homes
+        rec_homes,
+        unit_reads as _,
+        unit_writes as _
     } = move session;
     |dynamic_buffer|::release::<u16>(move rec_homes);
     |dynamic_buffer|::release::<|ipra|::IpraOperandDesc>(move rec_ops);
@@ -729,7 +733,10 @@ machine alloc_empty_session_shell(
                                                                             |dynamic_buffer|::release::<|ipra|::CallGraphWaveSpan>(move b_spans);
                                                                             StreamIpraSessionOutcome::Failed
                                                                         },
-                                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as b_rhomes } ->
+                                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as b_rhomes } -> {
+                                                                            mutable init_reads: [|ipra|::UnitMask128; 64];
+                                                                            mutable init_writes: [|ipra|::UnitMask128; 64];
+                                                                            fill_unit_tables(@mutable init_reads[..], @mutable init_writes[..], 0u64);
                                                                             StreamIpraSessionOutcome::Ready {
                                                                                 session: StreamIpraSession {
                                                                                     active: false,
@@ -743,9 +750,12 @@ machine alloc_empty_session_shell(
                                                                                     dense_valid: move b_valid,
                                                                                     rec_insts: move b_rinsts,
                                                                                     rec_ops: move b_rops,
-                                                                                    rec_homes: move b_rhomes
+                                                                                    rec_homes: move b_rhomes,
+                                                                                    unit_reads: init_reads,
+                                                                                    unit_writes: init_writes
                                                                                 }
                                                                             }
+                                                                        }
                                                                     }
                                                             }
                                                     }
@@ -1846,7 +1856,18 @@ data RecordScanTotals [copy] {
     ok: bool8;
     inst_count: u64;
     operand_count: u64;
+    max_vreg: u64;
     frame_scratch: |ipra|::UnitMask128;
+}
+
+machine max_vreg_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    transition left >= right {
+        true -> left,
+        false -> right
+    }
 }
 
 machine count_callee_blocks(
@@ -1863,6 +1884,7 @@ machine count_callee_blocks(
     block_end: u64,
     acc_insts: u64,
     acc_ops: u64,
+    acc_max_vreg: u64,
     acc_scratch: |ipra|::UnitMask128
 ) -> RecordScanTotals
     requires block_cursor <= block_end && block_end <= si_blocks.length && block_end <= si_terminators.length
@@ -1872,6 +1894,7 @@ machine count_callee_blocks(
         ok: false,
         inst_count: acc_insts,
         operand_count: acc_ops,
+        max_vreg: acc_max_vreg,
         frame_scratch: acc_scratch
     };
     let outcome: RecordScanTotals = match block_cursor < block_end {
@@ -1879,6 +1902,7 @@ machine count_callee_blocks(
                 ok: true,
                 inst_count: acc_insts,
                 operand_count: acc_ops,
+                max_vreg: acc_max_vreg,
                 frame_scratch: acc_scratch
             },
         true -> {
@@ -1905,6 +1929,7 @@ machine count_callee_blocks(
                                 istart + ilen,
                                 acc_insts,
                                 acc_ops,
+                                acc_max_vreg,
                                 with_ret
                             );
                             match !step.ok {
@@ -1924,6 +1949,7 @@ machine count_callee_blocks(
                                         block_end,
                                         step.inst_count,
                                         step.operand_count,
+                                        step.max_vreg,
                                         step.frame_scratch
                                     )
                             }
@@ -1944,6 +1970,7 @@ machine count_callee_blocks(
         end_idx: u64,
         ni: u64,
         no: u64,
+        mv: u64,
         sc: |ipra|::UnitMask128
     ) -> RecordScanTotals
         requires cursor <= end_idx && end_idx <= insts.length
@@ -1953,6 +1980,7 @@ machine count_callee_blocks(
             ok: false,
             inst_count: ni,
             operand_count: no,
+            max_vreg: mv,
             frame_scratch: sc
         };
         let outcome: RecordScanTotals = match cursor < end_idx {
@@ -1960,6 +1988,7 @@ machine count_callee_blocks(
                     ok: true,
                     inst_count: ni,
                     operand_count: no,
+                    max_vreg: mv,
                     frame_scratch: sc
                 },
             true -> {
@@ -1991,7 +2020,15 @@ machine count_callee_blocks(
                                     true -> unit_mask_from_preg(unit_mask_from_preg(sc, sp.left), sp.right),
                                     false -> sc
                                 };
-                                count_insts(sp, insts, pregs, spill_slots, cursor + 1u64, end_idx, ni + 1u64, no + dst_ops + hi_ops, next_sc)
+                                let mv_after_dst: u64 = match dst_ops > 0u64 {
+                                    true -> max_vreg_u64(mv, dst),
+                                    false -> mv
+                                };
+                                let next_mv: u64 = match hi_ops > 0u64 {
+                                    true -> max_vreg_u64(mv_after_dst, hi),
+                                    false -> mv_after_dst
+                                };
+                                count_insts(sp, insts, pregs, spill_slots, cursor + 1u64, end_idx, ni + 1u64, no + dst_ops + hi_ops, next_mv, next_sc)
                             }
                         }
                     }
@@ -2337,6 +2374,7 @@ public machine record_stream_callee_clobbers(
                 bstart + blen,
                 0u64,
                 0u64,
+                0u64,
                 with_used
             );
             match !totals.ok {
@@ -2377,9 +2415,13 @@ public machine record_stream_callee_clobbers(
                         true -> 1u64,
                         false -> totals.operand_count
                     };
-                    let home_len: u64 = match b_assigned_preg.length == 0u64 {
-                        true -> 1u64,
+                    let needed_homes: u64 = match totals.max_vreg < b_assigned_preg.length {
+                        true -> totals.max_vreg + 1u64,
                         false -> b_assigned_preg.length
+                    };
+                    let home_len: u64 = match needed_homes == 0u64 {
+                        true -> 1u64,
+                        false -> needed_homes
                     };
                     let grew_ok: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|ipra|::IpraInstRecordDesc>(@mutable session.rec_insts, alloc_insts)
                         && |dynamic_buffer|::ensure_len_zeroed_in_place::<|ipra|::IpraOperandDesc>(@mutable session.rec_ops, alloc_ops) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(
@@ -2392,13 +2434,11 @@ public machine record_stream_callee_clobbers(
                             let inst_slice: @mutable [|ipra|::IpraInstRecordDesc] = |dynamic_buffer|::as_mut_slice::<|ipra|::IpraInstRecordDesc>(@mutable session.rec_insts);
                             let op_slice: @mutable [|ipra|::IpraOperandDesc] = |dynamic_buffer|::as_mut_slice::<|ipra|::IpraOperandDesc>(@mutable session.rec_ops);
                             let home_slice: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable session.rec_homes);
-                            match totals.inst_count > inst_slice.length || totals.operand_count > op_slice.length || b_assigned_preg.length > home_slice.length {
+                            match totals.inst_count > inst_slice.length || totals.operand_count > op_slice.length || needed_homes > home_slice.length
+                                    || needed_homes > b_assigned_preg.length {
                                 true -> {},
                                 false -> {
-                                    fill_home_table(b_assigned_preg, home_slice, b_assigned_preg.length, 0u64);
-                                    mutable unit_reads: [|ipra|::UnitMask128; 64];
-                                    mutable unit_writes: [|ipra|::UnitMask128; 64];
-                                    fill_unit_tables(@mutable unit_reads[..], @mutable unit_writes[..], 0u64);
+                                    fill_home_table(b_assigned_preg, home_slice, needed_homes, 0u64);
                                     let filled: FillCursor = fill_callee_blocks(
                                         arch,
                                         scalar_calls,
@@ -2439,9 +2479,9 @@ public machine record_stream_callee_clobbers(
                                                         ipra_arch,
                                                         @inst_slice[0u64..totals.inst_count],
                                                         @op_slice[0u64..totals.operand_count],
-                                                        @home_slice[0u64..b_assigned_preg.length],
-                                                        @unit_reads[..],
-                                                        @unit_writes[..],
+                                                        @home_slice[0u64..needed_homes],
+                                                        @session.unit_reads[..],
+                                                        @session.unit_writes[..],
                                                         all_pool,
                                                         totals.frame_scratch,
                                                         abi_saved,

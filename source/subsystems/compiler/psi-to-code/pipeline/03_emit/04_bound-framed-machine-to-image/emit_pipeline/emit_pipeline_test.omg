@@ -6891,7 +6891,18 @@ public machine test_caller_sized_hosted_rows(
     mutable copy_tile: |batch|::Tile;
     let copy_rows: [|bound_ir|::BoundInstructionEntry; 1] = [copy64];
     let copy_events: [u8; 1] = [0];
-    require_ok(|batch|::encode_tile(@mutable copy_tile, @copy_rows[..], |bound_ir|::BOUND_ARCH_AARCH64, 0, @copy_events[..], 0, true, true));
+    mutable copy_groups_a64: |batch|::Groups;
+    require_ok(|batch|::encode_tile(
+        @mutable copy_tile,
+        @mutable copy_groups_a64,
+        @copy_rows[..],
+        |bound_ir|::BOUND_ARCH_AARCH64,
+        0,
+        @copy_events[..],
+        0,
+        true,
+        true
+    ));
     let a64_cp: |text|::EncodeCursor = |batch|::publish(code, copy_tile.rows[0], init_current, 0);
     require_ok(a64_cp.status == |emitter|::EMIT_OK && a64_cp.text_len == 16u64 && a64_cp.encoded_count == 1u64);
     require_ok(code[0u64] == 0x40u8 && code[1u64] == 0x04u8 && code[2u64] == 0x40u8 && code[3u64] == 0xadu8 && code[8u64] == 0x00u8 && code[9u64] == 0x04u8
@@ -6941,7 +6952,18 @@ public machine test_caller_sized_hosted_rows(
         @mutable calls[..]
     );
     require_ok(x86_zb.status == |emitter|::EMIT_OK && x86_zb.text_len == 34u64 && code[0u64] == 0x31u8 && code[1u64] == 0xd2u8);
-    require_ok(|batch|::encode_tile(@mutable copy_tile, @copy_rows[..], |bound_ir|::BOUND_ARCH_X86_64, 0, @copy_events[..], 0, true, true));
+    mutable copy_groups_x64: |batch|::Groups;
+    require_ok(|batch|::encode_tile(
+        @mutable copy_tile,
+        @mutable copy_groups_x64,
+        @copy_rows[..],
+        |bound_ir|::BOUND_ARCH_X86_64,
+        0,
+        @copy_events[..],
+        0,
+        true,
+        true
+    ));
     let x86_cp: |text|::EncodeCursor = |batch|::publish(code, copy_tile.rows[0], init_current, 4);
     require_ok(x86_cp.status == |emitter|::EMIT_OK && x86_cp.text_len == 64u64);
     let x86_bad: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
@@ -8829,12 +8851,14 @@ public machine test_live_emit_a64_sub_cmp_fold_across_elided(
 {
     // 1. Positive twin: `sub x3, x1, x2; WORD_ELIDED (0u32); cmp x1, x2` fuses to `subs x3, x1, x2`.
     mutable words_ok: [u32; 3] = [0xcb02_0023u32, 0u32, 0xeb02_003fu32];
-    require_ok(|hosted|::run_a64_post_alloc_passes(@mutable words_ok[..], 3u64));
+    mutable scratch_positions: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable scratch_rewritten: [u32; 3] = [0u32, 0u32, 0u32];
+    require_ok(|hosted|::run_a64_post_alloc_passes(@mutable words_ok[..], 3u64, @mutable scratch_positions[..], @mutable scratch_rewritten[..]));
     require_ok(words_ok[0u64] == 0xeb02_0023u32 && words_ok[1u64] == 0u32 && words_ok[2u64] == 0u32);
 
     // 2. Negative twin: `sub x1, x1, x2; WORD_ELIDED (0u32); cmp x1, x2` overwrites operand `x1` -> untouched.
     mutable words_bad: [u32; 3] = [0xcb02_0021u32, 0u32, 0xeb02_003fu32];
-    require_ok(!|hosted|::run_a64_post_alloc_passes(@mutable words_bad[..], 3u64));
+    require_ok(!|hosted|::run_a64_post_alloc_passes(@mutable words_bad[..], 3u64, @mutable scratch_positions[..], @mutable scratch_rewritten[..]));
     require_ok(words_bad[0u64] == 0xcb02_0021u32 && words_bad[2u64] == 0xeb02_003fu32);
 }
 

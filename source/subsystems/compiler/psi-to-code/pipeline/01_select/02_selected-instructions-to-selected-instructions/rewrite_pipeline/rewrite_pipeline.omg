@@ -5728,6 +5728,7 @@ public machine rewrite_selected_instructions(
 
 public data RewriteBuffers [linear] {
     slab: RewriteSlab;
+    addr_cse: |addr_cse_pass|::AddressCseScratch;
     constants: |ctrack|::ConstantTrackTable;
     work: FunctionWorkspace;
 }
@@ -5743,17 +5744,25 @@ public machine alloc_rewrite_buffers(
 {
     let outcome: RewriteBuffersOutcome = match alloc_rewrite_slab() {
         RewriteSlabOutcome::Failed -> RewriteBuffersOutcome::Failed,
-        RewriteSlabOutcome::Ok { slab } -> {
-            mutable empty_constants: |ctrack|::ConstantTrackTable;
-            mutable empty_work: FunctionWorkspace;
-            RewriteBuffersOutcome::Ok {
-                buffers: RewriteBuffers {
-                    slab: move slab,
-                    constants: empty_constants,
-                    work: empty_work
+        RewriteSlabOutcome::Ok { slab } ->
+            match |addr_cse_pass|::alloc_address_cse_scratch() {
+                |addr_cse_pass|::AddressCseScratchOutcome::Failed -> {
+                    release_rewrite_slab(move slab);
+                    RewriteBuffersOutcome::Failed
+                },
+                |addr_cse_pass|::AddressCseScratchOutcome::Ok { scratch as addr_cse } -> {
+                    mutable empty_constants: |ctrack|::ConstantTrackTable;
+                    mutable empty_work: FunctionWorkspace;
+                    RewriteBuffersOutcome::Ok {
+                        buffers: RewriteBuffers {
+                            slab: move slab,
+                            addr_cse: move addr_cse,
+                            constants: empty_constants,
+                            work: empty_work
+                        }
+                    }
                 }
             }
-        }
     };
     outcome
 }
@@ -5763,7 +5772,8 @@ public machine release_rewrite_buffers(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let RewriteBuffers { slab, .. } = move bufs;
+    let RewriteBuffers { slab, addr_cse, .. } = move bufs;
+    |addr_cse_pass|::release_address_cse_scratch(move addr_cse);
     release_rewrite_slab(move slab);
 }
 
@@ -6124,7 +6134,8 @@ machine run_rewrite_bound_borrowed(
                         0u64,
                         functions,
                         rules.addresses,
-                        rules.scalar
+                        rules.scalar,
+                        @mutable buffers.addr_cse
                     ),
                 false -> {}
             };

@@ -26,6 +26,7 @@ use {encoding_and_layout_aarch64_opt}/arithmetic.omg as a64_opt;
 use {encoding_and_layout_aarch64_opt}/control.omg as a64_ctl;
 use {encoding_and_layout_aarch64_opt}/ldpstp.omg as a64_ldp;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
 use {image_pe}/unwind/unwind.omg as pe_unwind;
 use {native_pcc_witness}/native_pcc_witness.omg as witness;
@@ -607,12 +608,21 @@ machine finish_hosted_image_batch(
 
 // The image owns these initially unmapped buffers. Each large block writes
 // instruction ends and rows from index zero. Only the active prefixes are read.
+data BlockScratch [copy] {
+    tile: |batch|::Tile;
+    groups: |batch|::Groups;
+    a64_words: [u32; 256u64];
+    a64_positions: [u64; 256u64];
+    a64_rewritten: [u32; 256u64];
+}
+
 data BlockStorage [linear] {
     ends: |dynamic_buffer|::DynamicBuffer<u64>;
     rows: |dynamic_buffer|::DynamicBuffer<|x86_codec|::PeepholeSpanRow>;
     events: |dynamic_buffer|::DynamicBuffer<u8>;
     carry: |dynamic_buffer|::DynamicBuffer<|x86_carry|::CarryRowLiveness>;
     live: |dynamic_buffer|::DynamicBuffer<u16>;
+    scratch: |vm_pages|::PageBuffer<BlockScratch>;
 }
 data BlockStorageOutcome {
     case Failed;
@@ -658,14 +668,26 @@ machine create_block_storage(
                                             BlockStorageOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as live } ->
-                                            BlockStorageOutcome::Ok {
-                                                storage: BlockStorage {
-                                                    ends: move ends,
-                                                    rows: move rows,
-                                                    events: move events,
-                                                    carry: move carry,
-                                                    live: move live
-                                                }
+                                            match |vm_pages|::allocate_zeroed::<BlockScratch>(1u64) {
+                                                |vm_pages|::ZeroedAllocation::Failed -> {
+                                                    |dynamic_buffer|::release::<u16>(move live);
+                                                    |dynamic_buffer|::release::<|x86_carry|::CarryRowLiveness>(move carry);
+                                                    |dynamic_buffer|::release::<u8>(move events);
+                                                    |dynamic_buffer|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
+                                                    |dynamic_buffer|::release::<u64>(move ends);
+                                                    BlockStorageOutcome::Failed
+                                                },
+                                                |vm_pages|::ZeroedAllocation::Ready { storage as scratch } ->
+                                                    BlockStorageOutcome::Ok {
+                                                        storage: BlockStorage {
+                                                            ends: move ends,
+                                                            rows: move rows,
+                                                            events: move events,
+                                                            carry: move carry,
+                                                            live: move live,
+                                                            scratch: move scratch
+                                                        }
+                                                    }
                                             }
                                     }
                             }
@@ -680,7 +702,8 @@ machine release_block_storage(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let BlockStorage { ends, rows, events, carry, live } = move storage;
+    let BlockStorage { ends, rows, events, carry, live, scratch } = move storage;
+    |vm_pages|::release_plain::<BlockScratch>(move scratch);
     |dynamic_buffer|::release::<u16>(move live);
     |dynamic_buffer|::release::<|x86_carry|::CarryRowLiveness>(move carry);
     |dynamic_buffer|::release::<u8>(move events);
@@ -698,13 +721,13 @@ machine prepare_block_storage(
         true -> false,
         false -> {
             let row_count: u64 = count * 2u64;
-            |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable storage.ends, count) && |dynamic_buffer|::resize_zeroed_in_place::<|x86_codec|::PeepholeSpanRow>(
+            |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable storage.ends, count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|x86_codec|::PeepholeSpanRow>(
                 @mutable storage.rows,
                 row_count
-            ) && |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable storage.events, row_count) && |dynamic_buffer|::resize_zeroed_in_place::<|x86_carry|::CarryRowLiveness>(
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable storage.events, row_count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|x86_carry|::CarryRowLiveness>(
                 @mutable storage.carry,
                 row_count
-            ) && |dynamic_buffer|::resize_zeroed_in_place::<u16>(@mutable storage.live, row_count)
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(@mutable storage.live, row_count)
         }
     };
     outcome
@@ -1271,7 +1294,6 @@ machine emit_hosted_image_impl(
                             |pcc_witness|::pcc_begin_image(@mutable storage.pcc, selected_profile, workspace.psi_vocabulary_marker, workspace.psi_fingerprint),
                         false -> true
                     };
-                    |dynamic_buffer|::clear::<u8>(@mutable storage.flag_events);
                     let ready: bool8 = pcc_ready && (!capture_pe_unwind || reserve_unwind(
                         storage,
                         steps,
@@ -1280,7 +1302,7 @@ machine emit_hosted_image_impl(
                         bound,
                         bf_functions,
                         first
-                    )) && |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable storage.flag_events, event_count);
+                    )) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable storage.flag_events, event_count);
                     let events: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable storage.flag_events);
                     match ready && (bound.target_arch != |bound_ir|::BOUND_ARCH_X86_64 || events.length >= bound.instruction_count) {
                         false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, first, selected_profile),
@@ -2071,49 +2093,6 @@ machine emit_hosted_image_impl(
         outcome
     }
 
-    machine finish_block_post_alloc_opt(
-        text_store: @mutable [u8],
-        prog: @|bound_ir|::BoundFramedMachineProgram,
-        bound_instructions: @[|bound_ir|::BoundInstructionEntry],
-        istart: u64,
-        ilen: u64,
-        start_length: u64,
-        raw_after: |text|::EncodeCursor,
-        call_patches_before: u64,
-        ws: @|pipeline|::EmitScratch,
-        run_x86_peephole: bool8,
-        dead: bool8,
-        live_gpr_at_end: u16,
-        instruction_ends: @[u64]
-    ) -> |text|::EncodeCursor
-        requires !run_x86_peephole || ilen <= 64u64
-        requires istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
-        requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let same_patches: bool8 = raw_after.status == |pipeline|::EMIT_OK && ws.call_patch_count == call_patches_before && raw_after.text_len <= text_store.length;
-        let opt_text_length: u64 = match {
-            same_patches && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 -> optimize_a64_block_text(text_store, start_length, raw_after.text_len),
-            same_patches && run_x86_peephole && instruction_ends.length == ilen ->
-                optimize_x86_64_block_text(
-                    text_store,
-                    start_length,
-                    raw_after.text_len,
-                    @bound_instructions[istart..istart + ilen],
-                    instruction_ends,
-                    dead,
-                    live_gpr_at_end
-                ),
-            _ -> raw_after.text_len
-        };
-        |text|::EncodeCursor {
-            status: raw_after.status,
-            site: raw_after.site,
-            text_len: opt_text_length,
-            encoded_count: raw_after.encoded_count
-        }
-    }
-
     machine encode_block_with_post_alloc_opt(
         storage: @mutable BlockStorage,
         text_store: @mutable [u8],
@@ -2152,10 +2131,11 @@ machine emit_hosted_image_impl(
         requires bf_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         reaches |virtual_memory|::OsPageMemory
     {
-        mutable tile: |batch|::Tile;
-        let outcome: BlockEncodeResult = match {
-            run_x86_peephole && ilen <= 64u64 -> {
-                match |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable storage.ends, ilen) && storage.ends.length == ilen {
+        let outcome: BlockEncodeResult = match run_x86_peephole {
+            true -> {
+                let row_cap: u64 = ilen *| 2u64;
+                match prepare_block_storage(storage, ilen) && storage.ends.length >= ilen && storage.rows.length >= row_cap && storage.events.length >= row_cap
+                        && storage.carry.length >= row_cap && storage.live.length >= row_cap && storage.scratch.count >= 1u64 {
                     false ->
                         BlockEncodeResult {
                             cursor: |text|::EncodeCursor {
@@ -2167,12 +2147,18 @@ machine emit_hosted_image_impl(
                             rewritten: false
                         },
                     true -> {
+                        let scratch_sl: @mutable [BlockScratch] = |vm_pages|::as_mut_slice::<BlockScratch>(@mutable storage.scratch);
+                        let ends_sl: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable storage.ends);
+                        let rows_sl: @mutable [|x86_codec|::PeepholeSpanRow] = |dynamic_buffer|::as_mut_slice::<|x86_codec|::PeepholeSpanRow>(@mutable storage.rows);
+                        let ev_sl: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable storage.events);
+                        let carry_sl: @mutable [|x86_carry|::CarryRowLiveness] = |dynamic_buffer|::as_mut_slice::<|x86_carry|::CarryRowLiveness>(@mutable storage.carry);
+                        let live_sl: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable storage.live);
                         let raw_after: |text|::EncodeCursor = encode_block_insts(
                             text_store,
                             events,
                             flags_dead_at_end,
-                            @mutable tile,
-                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable storage.ends),
+                            @mutable scratch_sl[0u64],
+                            @mutable ends_sl[..ilen],
                             prog,
                             bound_functions,
                             bound_parameter_moves,
@@ -2192,70 +2178,8 @@ machine emit_hosted_image_impl(
                             call_patch_offsets,
                             calls
                         );
-                        let opt_after: |text|::EncodeCursor = finish_block_post_alloc_opt(
-                            text_store,
-                            prog,
-                            bound_instructions,
-                            istart,
-                            ilen,
-                            text_length,
-                            raw_after,
-                            call_patches_before,
-                            ws,
-                            true,
-                            flags_dead_at_end,
-                            live_gpr_at_end,
-                            |dynamic_buffer|::as_slice::<u64>(@storage.ends)
-                        );
-                        BlockEncodeResult {
-                            cursor: opt_after,
-                            rewritten: opt_after.text_len != raw_after.text_len
-                        }
-                    }
-                }
-            },
-            run_x86_peephole -> {
-                match prepare_block_storage(storage, ilen) && storage.ends.length == ilen && storage.rows.length == storage.events.length && storage.rows.length == storage.carry.length
-                        && storage.rows.length == storage.live.length {
-                    false ->
-                        BlockEncodeResult {
-                            cursor: |text|::EncodeCursor {
-                                status: |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                                site: istart,
-                                text_len: text_length,
-                                encoded_count: encoded_count
-                            },
-                            rewritten: false
-                        },
-                    true -> {
-                        let raw_after: |text|::EncodeCursor = encode_block_insts(
-                            text_store,
-                            events,
-                            flags_dead_at_end,
-                            @mutable tile,
-                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable storage.ends),
-                            prog,
-                            bound_functions,
-                            bound_parameter_moves,
-                            bound_blocks,
-                            bound_instructions,
-                            bound_terminators,
-                            bf_trapping,
-                            bf_argument_rows,
-                            spill_slot_count,
-                            istart,
-                            0u64,
-                            ilen,
-                            text_length,
-                            encoded_count,
-                            ws,
-                            slot_calls,
-                            call_patch_offsets,
-                            calls
-                        );
-
                         match raw_after.status == |pipeline|::EMIT_OK && ws.call_patch_count == call_patches_before && text_length < raw_after.text_len
-                                && raw_after.text_len <= text_store.length {
+                                && raw_after.text_len <= text_store.length && ilen >= 2u64 {
                             false -> BlockEncodeResult { cursor: raw_after, rewritten: false },
                             true -> {
                                 let compacted: u64 = optimize_x86_64_block_with_buffers(
@@ -2263,13 +2187,13 @@ machine emit_hosted_image_impl(
                                     text_length,
                                     raw_after.text_len,
                                     @bound_instructions[istart..istart + ilen],
-                                    |dynamic_buffer|::as_slice::<u64>(@storage.ends),
+                                    @ends_sl[..ilen],
                                     flags_dead_at_end,
                                     live_gpr_at_end,
-                                    |dynamic_buffer|::as_mut_slice::<|x86_codec|::PeepholeSpanRow>(@mutable storage.rows),
-                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable storage.events),
-                                    |dynamic_buffer|::as_mut_slice::<|x86_carry|::CarryRowLiveness>(@mutable storage.carry),
-                                    |dynamic_buffer|::as_mut_slice::<u16>(@mutable storage.live)
+                                    @mutable rows_sl[..row_cap],
+                                    @mutable ev_sl[..row_cap],
+                                    @mutable carry_sl[..row_cap],
+                                    @mutable live_sl[..row_cap]
                                 );
                                 BlockEncodeResult {
                                     cursor: |text|::EncodeCursor {
@@ -2285,8 +2209,8 @@ machine emit_hosted_image_impl(
                     }
                 }
             },
-            _ -> {
-                match |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable storage.ends, ilen) && storage.ends.length == ilen {
+            false -> {
+                match |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable storage.ends, ilen) && storage.ends.length >= ilen && storage.scratch.count >= 1u64 {
                     false ->
                         BlockEncodeResult {
                             cursor: |text|::EncodeCursor {
@@ -2298,12 +2222,14 @@ machine emit_hosted_image_impl(
                             rewritten: false
                         },
                     true -> {
+                        let scratch_sl: @mutable [BlockScratch] = |vm_pages|::as_mut_slice::<BlockScratch>(@mutable storage.scratch);
+                        let ends_sl: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable storage.ends);
                         let raw_after: |text|::EncodeCursor = encode_block_insts(
                             text_store,
                             events,
                             flags_dead_at_end,
-                            @mutable tile,
-                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable storage.ends),
+                            @mutable scratch_sl[0u64],
+                            @mutable ends_sl[..ilen],
                             prog,
                             bound_functions,
                             bound_parameter_moves,
@@ -2323,24 +2249,19 @@ machine emit_hosted_image_impl(
                             call_patch_offsets,
                             calls
                         );
-                        let opt_after: |text|::EncodeCursor = finish_block_post_alloc_opt(
-                            text_store,
-                            prog,
-                            bound_instructions,
-                            istart,
-                            ilen,
-                            text_length,
-                            raw_after,
-                            call_patches_before,
-                            ws,
-                            false,
-                            flags_dead_at_end,
-                            live_gpr_at_end,
-                            |dynamic_buffer|::as_slice::<u64>(@storage.ends)
-                        );
+                        let same_patches: bool8 = raw_after.status == |pipeline|::EMIT_OK && ws.call_patch_count == call_patches_before && raw_after.text_len <= text_store.length;
+                        let opt_text_length: u64 = match same_patches && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 {
+                            true -> optimize_a64_block_text_with_block_scratch(text_store, text_length, raw_after.text_len, @mutable scratch_sl[0u64]),
+                            false -> raw_after.text_len
+                        };
                         BlockEncodeResult {
-                            cursor: opt_after,
-                            rewritten: opt_after.text_len != raw_after.text_len
+                            cursor: |text|::EncodeCursor {
+                                status: raw_after.status,
+                                site: raw_after.site,
+                                text_len: opt_text_length,
+                                encoded_count: raw_after.encoded_count
+                            },
+                            rewritten: opt_text_length != raw_after.text_len
                         }
                     }
                 }
@@ -2356,7 +2277,7 @@ machine emit_hosted_image_impl(
         text_store: @mutable [u8],
         events: @[u8],
         flags_dead_at_end: bool8,
-        tile: @mutable |batch|::Tile,
+        block_scratch: @mutable BlockScratch,
         instruction_ends: @mutable [u64],
         prog: @|bound_ir|::BoundFramedMachineProgram,
         bound_functions: @[|bound_ir|::BoundFunctionEntry],
@@ -2406,6 +2327,12 @@ machine emit_hosted_image_impl(
                     true -> remaining,
                     false -> |batch|::TILE_SIZE
                 };
+                match ioffset == 0u64 {
+                    true -> {
+                        block_scratch.tile.live = |flags|::FlagsLivenessCursor { .. };
+                    },
+                    false -> {}
+                };
                 let ready: bool8 = match slot == 0 {
                     false -> true,
                     true -> {
@@ -2414,7 +2341,8 @@ machine emit_hosted_image_impl(
                             false -> false,
                             true ->
                                 |batch|::encode_tile(
-                                    tile,
+                                    @mutable block_scratch.tile,
+                                    @mutable block_scratch.groups,
                                     @bound_instructions[islot..islot + tile_length],
                                     prog.target_arch,
                                     spill_slot_count,
@@ -2435,18 +2363,18 @@ machine emit_hosted_image_impl(
                         },
                     true -> {
                         let instruction: @|bound_ir|::BoundInstructionEntry = @bound_instructions[islot];
-                        let operands: |batch|::Operands = tile.operands[slot];
-                        let row: |batch|::Encoding = tile.rows[slot];
+                        let operands: |batch|::Operands = block_scratch.tile.operands[slot];
+                        let row: |batch|::Encoding = block_scratch.tile.rows[slot];
                         let spill_left: bool8 = operands.reload_left;
                         let spill_right: bool8 = operands.reload_right;
                         let spill_destination: bool8 = operands.store_result;
                         let low: u8 = operands.destination;
                         let after_left: u64 = match spill_left {
-                            true -> |batch|::append(text_store, text_length, tile.left_loads[slot]),
+                            true -> |batch|::append(text_store, text_length, block_scratch.tile.left_loads[slot]),
                             false -> text_length
                         };
                         let after_right: u64 = match spill_right {
-                            true -> |batch|::append(text_store, after_left, tile.right_loads[slot]),
+                            true -> |batch|::append(text_store, after_left, block_scratch.tile.right_loads[slot]),
                             false -> after_left
                         };
                         let is_call_with_arguments: bool8 = (instruction.opcode == |machine_forms|::OP_CALL_DIRECT || instruction.opcode == |machine_forms|::OP_CALL_EXTERNAL)
@@ -2599,7 +2527,7 @@ machine emit_hosted_image_impl(
                                                 )
                                         };
                                         let final_length: u64 = match spill_destination {
-                                            true -> |batch|::append(text_store, after_pair, tile.result_stores[slot]),
+                                            true -> |batch|::append(text_store, after_pair, block_scratch.tile.result_stores[slot]),
                                             false -> after_pair
                                         };
                                         match final_length > |text|::REL32_SPAN {
@@ -2615,7 +2543,7 @@ machine emit_hosted_image_impl(
                                                     text_store,
                                                     events,
                                                     flags_dead_at_end,
-                                                    tile,
+                                                    block_scratch,
                                                     instruction_ends,
                                                     prog,
                                                     bound_functions,
@@ -2767,12 +2695,12 @@ machine emit_hosted_image_impl(
 // PC-relative instruction so zero relocations or intra-block branch offsets can shift.
 machine run_a64_post_alloc_passes(
     words: @mutable [u32],
-    word_count: u64
+    word_count: u64,
+    scratch_positions: @mutable [u64],
+    scratch_rewritten: @mutable [u32]
 ) -> bool8
-    requires word_count <= words.length && word_count <= 256u64
+    requires word_count <= words.length && word_count <= scratch_positions.length && word_count <= scratch_rewritten.length && word_count <= 256u64
 {
-    mutable scratch_positions: [u64; 256u64];
-    mutable scratch_rewritten: [u32; 256u64];
     mutable anchors: [|a64_opt|::AnchorSlot; 31u64];
     mutable empty_esc: [|a64_opt|::A64EscapeRange; 0] = [];
     let c_qcopy: bool8 = |a64_opt|::fold_q_copy_loads(@mutable words[..word_count], true, true, @empty_esc[..], 0u64);
@@ -2790,23 +2718,58 @@ machine run_a64_post_alloc_passes(
 
 machine find_block_slot_by_id(
     bf_blocks: @[|bound_ir|::BoundBlockEntry],
-    cursor: u64,
+    start_slot: u64,
     end_slot: u64,
     target_id: u64
 ) -> u64
-    requires cursor <= end_slot && end_slot <= bf_blocks.length
+    requires start_slot <= end_slot && end_slot <= bf_blocks.length
     ensures result <= end_slot
-    terminates by end_slot - cursor
 {
-    let outcome: u64 = match cursor >= end_slot {
+    let outcome: u64 = match start_slot >= end_slot {
         true -> end_slot,
-        false ->
-            match bf_blocks[cursor].block_id == target_id {
-                true -> cursor,
-                false -> find_block_slot_by_id(bf_blocks, cursor + 1u64, end_slot, target_id)
+        false -> {
+            let first_id: u64 = bf_blocks[start_slot].block_id;
+            match target_id >= first_id {
+                true -> {
+                    let delta: u64 = target_id - first_id;
+                    match delta < end_slot - start_slot {
+                        true -> {
+                            let direct: u64 = start_slot + delta;
+                            match direct < end_slot && direct < bf_blocks.length && bf_blocks[direct].block_id == target_id {
+                                true -> direct,
+                                false -> scan_slot(bf_blocks, start_slot, end_slot, target_id)
+                            }
+                        },
+                        false -> scan_slot(bf_blocks, start_slot, end_slot, target_id)
+                    }
+                },
+                false -> scan_slot(bf_blocks, start_slot, end_slot, target_id)
             }
+        }
     };
     outcome
+
+    machine scan_slot(
+        blocks: @[|bound_ir|::BoundBlockEntry],
+        cursor: u64,
+        limit: u64,
+        wanted: u64
+    ) -> u64
+        requires cursor <= limit && limit <=
+        blocks.length
+        ensures result <= limit
+        terminates by limit - cursor
+    {
+        let outcome: u64 = match cursor >= limit {
+            true -> limit,
+            false ->
+                match blocks[cursor].block_id == wanted {
+                    true -> cursor,
+                    false -> scan_slot(blocks, cursor + 1u64, limit, wanted)
+                }
+        };
+        outcome
+    }
 }
 
 machine a64_successor_flags_dead(
@@ -2916,6 +2879,45 @@ machine optimize_a64_block_text(
     start_length: u64,
     end_length: u64
 ) -> u64 {
+    mutable words: [u32; 256u64];
+    mutable scratch_positions: [u64; 256u64];
+    mutable scratch_rewritten: [u32; 256u64];
+    optimize_a64_block_text_with_scratch(
+        text_store,
+        start_length,
+        end_length,
+        @mutable words[..],
+        @mutable scratch_positions[..],
+        @mutable scratch_rewritten[..]
+    )
+}
+
+machine optimize_a64_block_text_with_block_scratch(
+    text_store: @mutable [u8],
+    start_length: u64,
+    end_length: u64,
+    block_scratch: @mutable BlockScratch
+) -> u64 {
+    optimize_a64_block_text_with_scratch(
+        text_store,
+        start_length,
+        end_length,
+        @mutable block_scratch.a64_words[..],
+        @mutable block_scratch.a64_positions[..],
+        @mutable block_scratch.a64_rewritten[..]
+    )
+}
+
+machine optimize_a64_block_text_with_scratch(
+    text_store: @mutable [u8],
+    start_length: u64,
+    end_length: u64,
+    words: @mutable [u32],
+    scratch_positions: @mutable [u64],
+    scratch_rewritten: @mutable [u32]
+) -> u64
+    requires words.length >= 256u64 && scratch_positions.length >= 256u64 && scratch_rewritten.length >= 256u64
+{
     let outcome: u64 = match start_length >= end_length || end_length > text_store.length || ((end_length - start_length) & 3u64) != 0u64 {
         true -> end_length,
         false -> {
@@ -2923,12 +2925,11 @@ machine optimize_a64_block_text(
             match word_count < 2u64 || word_count > 256u64 {
                 true -> end_length,
                 false -> {
-                    mutable words: [u32; 256u64];
                     let safe: bool8 = decode_and_check_block(text_store, start_length, end_length, word_count, 0u64, @mutable words[..word_count]);
                     match !safe {
                         true -> end_length,
                         false -> {
-                            let changed: bool8 = run_a64_post_alloc_passes(@mutable words[..], word_count);
+                            let changed: bool8 = run_a64_post_alloc_passes(words, word_count, scratch_positions, scratch_rewritten);
                             match !changed {
                                 true -> end_length,
                                 false -> compact_a64_words(@words[..word_count], 0u64, text_store, start_length, end_length)
