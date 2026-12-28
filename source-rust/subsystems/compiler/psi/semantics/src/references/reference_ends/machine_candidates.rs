@@ -2,6 +2,11 @@
 
 use super::*;
 
+// The position map stores one-based indices so a zero slot means no retained input.
+pub(super) fn retained_input_index(encoded: u32) -> Option<usize> {
+    encoded.checked_sub(1).map(|index| index as usize)
+}
+
 pub(super) fn machine_candidates(
     module: &TerminalModule,
     type_index: &StructuralTypeIndex<'_>,
@@ -507,7 +512,7 @@ pub(super) fn machine_candidates(
             .collect();
         let lookup_retained_idx = |at: DescriptorPosition| -> Option<usize> {
             let raw = retained_by_pos.get(at, &predecessors).copied().unwrap_or(0);
-            (raw != 0).then_some((raw - 1) as usize)
+            retained_input_index(raw)
         };
         // Find the loans that supplied each input at birth, before edge
         // cleanup can retire their descriptor homes.
@@ -668,8 +673,8 @@ pub(super) fn machine_candidates(
             {
                 for &(pos_idx, ref auth_set) in &parent.authorized.by_pos {
                     let raw = retained_by_pos.by_pos[pos_idx as usize];
-                    if raw != 0 {
-                        check_match(auth_set, indexed_retained[(raw - 1) as usize].2);
+                    if let Some(index) = retained_input_index(raw) {
+                        check_match(auth_set, indexed_retained[index].2);
                     }
                 }
                 if !retained_by_pos.overflow.is_empty() {
@@ -777,8 +782,8 @@ pub(super) fn machine_candidates(
             {
                 for &(pos_idx, ref auth_set) in &parent.rep.authorized.by_pos {
                     let raw = retained_by_pos.by_pos[pos_idx as usize];
-                    if raw != 0 {
-                        check_sym_match(auth_set, indexed_retained[(raw - 1) as usize].2);
+                    if let Some(index) = retained_input_index(raw) {
+                        check_sym_match(auth_set, indexed_retained[index].2);
                     }
                 }
                 if !retained_by_pos.overflow.is_empty() {
